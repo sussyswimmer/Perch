@@ -1,0 +1,91 @@
+namespace settings
+
+layer Counting: layout.Ids {
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "id${n.fetch_add(1, .Relaxed) + 1}" }
+}
+
+priv fn combo(code: u32, mods: u32) -> Option<launcher.Combo> { .Some(launcher.Combo.new(code, mods)) }
+
+test "the file the Swift app writes reads, and ours has the same shape" {
+    let text = "[\n  {\n    \"action\" : {\n      \"kind\" : \"url\",\n      \"value\" : \"https:\\/\\/example.com\"\n    },\n    \"combo\" : {\n      \"code\" : 9,\n      \"mods\" : 768\n    },\n    \"id\" : \"A\"\n  },\n  {\n    \"action\" : {\n      \"kind\" : \"script\",\n      \"value\" : \"say hi\"\n    },\n    \"id\" : \"B\"\n  }\n]"
+    let list = read_own(.Some(text))
+    assert list == [
+        Binding { id: "A", combo: combo(9, 768), kind: .Url, value: "https://example.com" }
+        Binding { id: "B", kind: .Script, value: "say hi" }
+    ]
+    let back = own_text(list)
+    assert read_own(.Some(back.clone())) == list
+    assert !back.contains("null") && back.contains("\n")
+    assert read_own(.None) == standard_own()
+    assert read_own(.Some("[{\"id\":\"A\",\"action\":{\"kind\":\"fax\",\"value\":\"\"}}]")) == standard_own()
+    assert read_own(.Some("[]")).is_empty()
+}
+
+test "what a shortcut is called" {
+    let commands = launcher.quick_commands([])
+    let named = [
+        (Kind.App, "", "Open an app"), (.App, "/Applications/Mail.app", "Open Mail"), (.File, "", "Open a file or folder")
+        (.File, "~/Documents/", "Open Documents"), (.Url, "https://a@example.com/x?y", "Open example.com"), (.Url, "example.com", "Open example.com")
+        (.Command, "no", "Quick command"), (.Shortcut, "Lights", "Run “Lights”"), (.Script, "\nsay hi\nls", "Script: say hi"), (.Script, "", "Script: empty")
+        (.Snippet, ";sig", "Paste ;sig"), (.Feature, "shot.pin", "Pin Last Screenshot"), (.Feature, "tile.left", "Window: Left Half"), (.Feature, "x", "Perch feature")
+    ]
+    for (kind, value, title) in named { assert Binding { id: "a", kind, value: value.clone() }.title(commands) == title }
+    assert Binding { id: "a", kind: .Command, value: commands[0].id.clone() }.title(commands) == commands[0].title
+}
+
+test "keys of a part that is off stay free" {
+    let p = prefs.Table.new()
+    let commands: Vec<launcher.QuickCommand> = []
+    let list = standard_own()
+    p.set_flag(prefs.SHORTCUTS_ENABLED, true)
+    p.set_flag(prefs.CLIPS_ENABLED, true)
+    p.set_flag(prefs.SHOTS_ENABLED, false)
+    assert [w.id.clone() for w in wanted_keys(list, commands, p)] == ["user.clipboard", "user.focus"]
+    p.set_word(prefs.NOTCH_HIDDEN_TABS, "clips")
+    assert wanted_keys(list, commands, p).len() == 1
+    p.set_flag(prefs.SHORTCUTS_ENABLED, false)
+    assert wanted_keys(list, commands, p).is_empty()
+}
+
+test "warnings name who has the keys" {
+    let commands: Vec<launcher.QuickCommand> = []
+    let list = standard_own()
+    list.push(Binding { id: "twin", combo: list[0].combo, kind: .App, value: "/Applications/Mail.app" })
+    let u = KeyUse {}
+    let first = own_warnings(list[0], list, ["Mail: Paste"], commands, u)
+    assert first[0] == "The same keys are on “Open Mail”. Only one of the two will run."
+    assert first[first.len() - 1] == "Used by Mail: Paste."
+    u.refused = ["user.clipboard"]
+    assert own_warnings(list[0], list, [], commands, u)[0] == "Another app holds ⇧⌘V, so this shortcut cannot be taken."
+    u.perch = [Wanted { id: "ring", combo: launcher.Combo.new(9, 768), title: "Window ring" }]
+    assert own_warnings(list[0], list, [], commands, u)[0] == "Perch already uses ⇧⌘V for Window ring. Only one of the two will run."
+    u.system = [launcher.Combo.new(9, 768)]
+    assert own_warnings(list[0], list, [], commands, u)[0].starts_with("macOS uses ⇧⌘V itself, so Perch leaves it alone.")
+    assert own_warnings(Binding { id: "n", kind: .App }, list, [], commands, u).is_empty()
+}
+
+test "the screenshot keys travel with the shortcuts" {
+    let p = prefs.Table.new()
+    assert shot_keys(p)[1] == ("area", combo(21, 768))
+    p.apply(with_shots(p, [("area", Option.None), ("full", combo(1, 256))]))
+    assert shot_keys(p) == [("full", combo(1, 256)), ("area", Option.None), ("picker", combo(23, 768))]
+    let .Import(i) = read_import(export_text(standard_own(), p)) else { assert false; return }
+    assert i.list == standard_own() && i.shots.len() == 3
+    let fresh = prefs.Table.new()
+    fresh.apply(with_shots(fresh, i.shots))
+    assert shot_keys(fresh) == shot_keys(p)
+}
+
+test "a file is shown in full before it comes in" {
+    let text = "{\"version\":1,\"shortcuts\":[{\"id\":\"1\",\"action\":{\"kind\":\"script\",\"value\":\"rm x\\nls\"},\"combo\":{\"code\":9,\"mods\":0}},{\"id\":\"2\",\"action\":{\"kind\":\"feature\",\"value\":\"focus\"},\"combo\":{\"code\":5,\"mods\":256}},{\"id\":\"3\",\"action\":{\"kind\":\"app\",\"value\":\"\"}}],\"screenshots\":{\"area\":null}}"
+    let .Import(i) = read_import(text) else { assert false; return }
+    assert i.scripts == 1 && i.title() == "Import 3 shortcuts?" && i.detail().contains(" 1 of them is a shell script, which can")
+    assert i.listing(launcher.Keyboard.us()) == "no keys   shell script, 2 lines, 7 characters:\nrm x\nls\n\n⌘G   Perch Feature: focus\n\nno keys   Open App: (nothing chosen)\n\nAlso sets 1 screenshot keys."
+    let list = standard_own()
+    provide { Counting } { assert i.merge(mut list, false) == "Added 1, changed the keys of 1, and set the screenshot keys." }
+    assert list.len() == 4 && list[1].combo == combo(5, 256) && list[3].id == "id1"
+    provide { Counting } { assert i.merge(mut list, true) == "Added 1, and set the screenshot keys." }
+    assert read_import("[]") is .Wrong("That file is not a set of Perch shortcuts.")
+    assert read_import("{\"version\":1,\"shortcuts\":[]}") is .Wrong("That file has no shortcuts in it.")
+}

@@ -1,0 +1,64 @@
+/// What macOS lets Perch do, with the button that changes it.
+namespace settings
+
+const LEAVES: str = "Leaves this Mac only for: weather (Open-Meteo), Spotify artwork and queue, lyrics (LRCLIB), link previews when on, the pictures of link tiles, AI answers (your provider, your key), Swoop when on (pictures of your screen and your request, to the service you chose), web searches, currency rates, the speed test (Apple), your license, updates of Perch and your apps, and the speech model."
+
+priv struct Permit { title: str, grant: Grant, status: str = "", action: str = "", msg: Msg = Msg.Look, second: bool = false }
+
+priv fn permit(mut v: ui.View<Msg>, one: Permit) {
+    let on = film.RAISED
+    let given = one.grant == .Yes
+    let symbol = match one.grant { .Yes => "checkmark.circle.fill", .No | .NotAsked => "exclamationmark.circle", .Unknown => "circle.dashed" }
+    let told = match one.grant { .Yes => "Allowed", .No | .NotAsked => "Not allowed", .Unknown => "Not checked" }
+    film.plain_row(mut v, one.title, { mut v =>
+        v.row("words", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.row("mark", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v => film.symbol(mut v, "symbol", symbol, 14.0, on, if given { 1.0 } else { film.SECONDARY }) }
+            v.row("text", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                film.words(mut v, "title", one.title, 13.0, on)
+                film.words(mut v, "status", if one.status != "" { one.status } else { told }, 11.0, on, film.SECONDARY)
+            }
+        }
+        if !given && one.action != "" {
+            v.col("buttons", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .End }) { mut v =>
+                film.button(mut v, "allow", one.action, on, film.ButtonSpec { height: 22.0 }, one.msg.clone())
+                v.describe_label("${one.action} ${one.title}")
+                if one.second { film.button(mut v, "restart", "Restart Perch", on, film.ButtonSpec { height: 22.0 }, .Ask(.Relaunch)) }
+            }
+        }
+    })
+}
+
+priv fn player(mut v: ui.View<Msg>, id: str, name: str, grant: Grant) {
+    let (status, action, msg): (str, str, Msg) = match grant {
+        .No => ("", "Open Settings…", .Permit(.Automation))
+        .NotAsked => ("Not asked yet", "Allow…", .AskPlayer { id: id.clone() })
+        .Yes | .Unknown => ("", "", .Look)
+    }
+    permit(mut v, Permit { title: "Control ${name}", grant, status, action, msg })
+}
+
+/// A permission macOS asks for once. After that only its own settings change it.
+priv fn asked_once(mut v: ui.View<Msg>, title: str, grant: Grant, what: Permission) {
+    let fresh = grant == .NotAsked
+    permit(mut v, Permit { title: title.clone(), grant, status: if fresh { "Not asked yet" } else { "" }, action: if fresh { "Allow…" } else { "Open Settings…" }, msg: .Permit(what) })
+}
+
+pub fn State.permission_cards(s: State, mut v: ui.View<Msg>) {
+    let f = s.facts
+    film.card(mut v, "keys", "Windows and keys", { mut v =>
+        permit(mut v, Permit { title: "Screen Recording", grant: f.screen, action: "Allow…", msg: .Permit(.Screen), second: true })
+        permit(mut v, Permit { title: "Accessibility", grant: f.access, action: "Allow…", msg: .Permit(.Access) })
+        if f.secure_input { film.plain_row(mut v, "secure", { mut v => film.status_line(mut v, "line", "lock.fill", "Secure input is on. Until it ends, keys pass Perch by.") }) }
+    })
+    film.card(mut v, "music", "Music", { mut v =>
+        player(mut v, "com.spotify.client", "Spotify", f.spotify)
+        player(mut v, "com.apple.Music", "Music", f.music)
+    })
+    film.card(mut v, "folders", "Folders", { mut v =>
+        permit(mut v, Permit { title: "Full Disk Access", grant: f.disk, action: "Open Settings…", msg: .Permit(.Disk) })
+        film.action_row(mut v, "files", "Downloads, Desktop and Documents", "", "Open Settings…", .Permit(.Folders))
+    })
+    film.card(mut v, "microphone", "Microphone", { mut v => asked_once(mut v, "Microphone", f.microphone, .Microphone) })
+    film.card(mut v, "calendar", "Calendar", { mut v => asked_once(mut v, "Calendar", f.calendar, .Calendar) })
+    film.card(mut v, "privacy", "Privacy", { mut v => film.plain_row(mut v, "text", { mut v => film.words(mut v, "text", LEAVES, 13.0, film.RAISED) }) })
+}

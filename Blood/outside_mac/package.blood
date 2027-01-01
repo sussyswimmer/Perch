@@ -1,0 +1,22 @@
+/// The weather, the calendar, the focus session, the quick toggles and the screen time on a Mac.
+Package {
+    name: "outside_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "outside", caps: [.Fs] }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["NSCalendar", "currentCalendar", "minimumDaysInFirstWeek"]
+        macos: Link { frameworks: ["Foundation"] }
+    }
+}

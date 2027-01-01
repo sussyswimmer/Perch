@@ -10,7 +10,7 @@ fn with_notes() -> State needs { layout.Ids } {
     s
 }
 
-priv fn State.say(mut s: State, move m: Msg) needs { layout.Ids } {
+fn State.say(mut s: State, move m: Msg) needs { layout.Ids } {
     let none = ui.Cmds.new<Msg>()
     update(mut s, move m, mut none)
 }

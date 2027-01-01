@@ -1,0 +1,168 @@
+/// The drawn sheet, the shelf and the tiles under a pointer and a keyboard.
+namespace folders
+
+priv struct Held { s: State, p: prefs.Table, w: world.World, one: Option<layout.Tile> = .None, asks: Vec<Ask> = [] }
+
+priv fn heard(mut h: Held, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    for a in told(mut h.s, move m, h.p, h.w) { h.asks.push(a.clone()) }
+    c
+}
+
+priv fn sheet(h: Held, mut v: ui.View<Msg>) { draw(.Sheet, h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+
+priv fn list(h: Held, mut v: ui.View<Msg>) { popover(SHELF_POPOVER, h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+
+priv fn one_tile(h: Held, mut v: ui.View<Msg>) {
+    if h.one is .Some(one) { tile(h.s, one, film.Tile.new(layout.palette("film")), h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+}
+
+/// The first `count` of these files, in the open sheet of a folder.
+priv fn with_files(count: u64) -> Held {
+    let t = folder("f", "/Users/me/Documents")
+    let w = world_with([t.clone()])
+    let s = demo_sheet(w, t)
+    s.tiles = [t.clone()]
+    if s.files is .Ready(all) { s.files = .Ready([all[i].clone() for i in 0..least(count, all.len())]) }
+    Held { s, p: prefs.Table.new(), w }
+}
+
+priv fn opened(s: State) -> place.Rect { if s.sheet is .Some(one) { s.target(one) } else { place.Rect {} } }
+
+test "a click opens a file, a pull takes it along, and the pointer's way between is neither" {
+    let h = with_files(20)
+    let to = opened(h.s)
+    let w = ui.Scene.open<Msg>(1024, SCREEN.w.to_f32(), SCREEN.h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    let (x, y) = ((to.x + INSET + CELL / 2.0).to_f32(), (to.y + HEADER + 40.0).to_f32())
+    w.input_with(mut h, .Down { x, y }, sheet, heard)
+    w.input_with(mut h, .Move { x: x + 30.0, y }, sheet, heard)
+    assert h.asks == [Ask.Pull { path: "/Users/me/Documents/Invoices 2026", shelf: false }]
+    w.input_with(mut h, .Up { x: x + 30.0, y }, sheet, heard)
+    assert h.asks.len() == 1 && h.s.is_open()
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    h.asks = []
+    w.input_with(mut h, .Down { x: x + 104.0, y }, sheet, heard)
+    w.input_with(mut h, .Up { x: x + 104.0, y }, sheet, heard)
+    assert h.asks.contains(Ask.Shared(.OpenPath("/Users/me/Documents/Sketches"))) && !h.s.is_open()
+}
+
+test "a click beside the sheet and the Escape key close it, and one on it does not" {
+    let h = with_files(20)
+    let to = opened(h.s)
+    let w = ui.Scene.open<Msg>(1024, SCREEN.w.to_f32(), SCREEN.h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    w.input_with(mut h, .Down { x: to.x.to_f32() + 8.0, y: to.y.to_f32() + 100.0 }, sheet, heard)
+    w.input_with(mut h, .Up { x: to.x.to_f32() + 8.0, y: to.y.to_f32() + 100.0 }, sheet, heard)
+    assert h.s.is_open()
+    w.input_with(mut h, .Key { key: .Right, mods: ui.Mods {} }, sheet, heard)
+    assert h.s.sheet is .Some(one) && one.page == 1
+    w.input_with(mut h, .Key { key: .Escape, mods: ui.Mods {} }, sheet, heard)
+    assert !h.s.is_open() && h.s.sheet is .Some(_)
+    let h = with_files(3)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    w.input_with(mut h, .Down { x: 10.0, y: 10.0 }, sheet, heard)
+    w.input_with(mut h, .Up { x: 10.0, y: 10.0 }, sheet, heard)
+    assert !h.s.is_open()
+}
+
+test "the name of a group is typed in its sheet" {
+    let t = group("g", [SAFARI, MAIL])
+    let world_now = world_with([t.clone()])
+    let h = Held { s: demo_sheet(world_now, t), p: prefs.Table.new(), w: world_now }
+    h.s.tiles = [t.clone()]
+    let to = opened(h.s)
+    let w = ui.Scene.open<Msg>(1024, SCREEN.w.to_f32(), SCREEN.h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    let (x, y) = (middle_x(to).to_f32(), to.y.to_f32() + 29.0)
+    let .Some(tip) = h.s.name_tip() else { assert false
+        return }
+    assert tip.text == "Click to rename the group" && tip.area.holds(x.to_f64(), y.to_f64())
+    w.input_with(mut h, .Down { x, y }, sheet, heard)
+    w.input_with(mut h, .Up { x, y }, sheet, heard)
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    // The arrows move the caret here, and do not turn the page.
+    w.input_with(mut h, .Key { key: .Char { ch: 97u32 }, mods: ui.Mods { cmd: true } }, sheet, heard)
+    w.input_with(mut h, .Commit { text: "W" }, sheet, heard)
+    assert h.s.typed is .Some(text) && text.contains("W")
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    w.input_with(mut h, .Key { key: .Enter, mods: ui.Mods {} }, sheet, heard)
+    assert h.s.typed is .None && h.asks.any({ a => a is .Edit(.Name { id, .. }) && id == "g" })
+}
+
+priv const SECOND: u64 = 1_000_000_000
+
+test "the sheet grows out of its tile" {
+    let h = with_files(3)
+    if h.s.sheet is .Some(one) { h.s.sheet = .Some(Sheet { shown: false, ..one.clone() }) }
+    let to = opened(h.s)
+    let w = ui.Scene.open<Msg>(1024, SCREEN.w.to_f32(), SCREEN.h.to_f32())
+    let sh = ui.FakeShell {}
+    let pane = ui.Id.root().child("sheet").child("pane place").child("pane")
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    assert w.rect_of(pane) is .Some(r) && r.w == 56.0 && r.h == 56.0
+    w.input_with(mut h, .Tick { now_ns: SECOND }, sheet, heard)
+    let _ = told(mut h.s, .Fly, h.p, h.w)
+    w.invalidate()
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    w.input_with(mut h, .Tick { now_ns: SECOND + 80_000_000 }, sheet, heard)
+    w.invalidate()
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    assert w.rect_of(pane) is .Some(r) && r.w > 60.0 && r.w < to.w.to_f32() - 10.0
+    for i in 1u64..40 {
+        w.input_with(mut h, .Tick { now_ns: SECOND + i * 100_000_000 }, sheet, heard)
+        let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    }
+    assert w.rect_of(pane) is .Some(r) && (r.w - to.w.to_f32()).abs() < 0.5 && (r.x - to.x.to_f32()).abs() < 0.5
+}
+
+test "two clicks open a file on the shelf, and its button takes it off" {
+    let w = world_with([spec("s", .Shelf)])
+    let h = Held { s: State {}, p: prefs.Table.new(), w }
+    h.p.put("shelf", .Words { texts: ["/a/one.txt", "/a/two.txt"] })
+    let (wide, high) = shelf_size(2)
+    let scene = ui.Scene.open<Msg>(256, wide.to_f32(), high.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(h, mut sh, ui.OutlineText {}, list)
+    let y: f32 = 12.0 + 22.0 + 8.0 + 18.0
+    for _ in 0..2 {
+        assert h.asks.is_empty()
+        scene.input_with(mut h, .Down { x: 60.0, y }, list, heard)
+        scene.input_with(mut h, .Up { x: 60.0, y }, list, heard)
+    }
+    assert h.asks.contains(Ask.Shared(.OpenPath("/a/one.txt")))
+    h.asks = []
+    scene.input_with(mut h, .Move { x: 61.0, y }, list, heard)
+    let _ = scene.step_with(h, mut sh, ui.OutlineText {}, list)
+    // The labels lie over the buttons they are for.
+    let tips = shelf_tips(h.p)
+    assert tips.len() == 4 && tips[0].text == "Show in Finder" && tips[1].text == "Remove from Shelf"
+    for (i, what) in [(0u64, Ask.Shared(.Reveal(["/a/one.txt"]))), (1u64, Ask.Shared(.Set(prefs.words("shelf", ["/a/two.txt"]))))] {
+        let (x, y) = ((tips[i].area.x + 10.0).to_f32(), (tips[i].area.y + 10.0).to_f32())
+        scene.input_with(mut h, .Down { x, y }, list, heard)
+        scene.input_with(mut h, .Up { x, y }, list, heard)
+        assert h.asks.contains(what)
+    }
+}
+
+test "a shelf that scrolls has no labels" {
+    let p = prefs.Table.new()
+    assert shelf_tips(p).is_empty()
+    p.put("shelf", .Words { texts: ["/a/${i}" for i in 0..40] })
+    assert shelf_tips(p).is_empty()
+}
+
+test "a tile takes its click, also under its badge and its dot" {
+    let t = folder("f", "/Users/me/Documents")
+    let w = world_with([t.clone()])
+    let h = Held { s: state_with([t.clone()], []), p: prefs.Table.new(), w, one: .Some(t) }
+    h.s.fresh = [Fresh { id: "f", path: "/Users/me/Documents", count: 1 }]
+    let scene = ui.Scene.open<Msg>(64, 56.0, 56.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(h, mut sh, ui.OutlineText {}, one_tile)
+    scene.input_with(mut h, .Down { x: 48.0, y: 8.0 }, one_tile, heard)
+    scene.input_with(mut h, .Up { x: 48.0, y: 8.0 }, one_tile, heard)
+    assert h.s.is_open() && h.s.fresh_in("f") == 0
+}

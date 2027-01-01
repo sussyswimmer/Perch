@@ -1,0 +1,168 @@
+/// The card of a widget and the preview of an open app: which one is there, and what is to happen when.
+namespace hover
+
+/// The card that is open, or on its way in or out.
+@derive(Eq, Show)
+pub struct Card {
+    /// The tile it belongs to.
+    pub id: str
+    pub kind: layout.Kind
+    pub topic: Topic
+    /// Where the tile is.
+    pub tile: place.Rect
+}
+
+/// A window of another app, small.
+@derive(Eq, Show)
+pub struct Thumb {
+    /// The number of the window.
+    pub id: u32
+    pub title: str = ""
+    /// Where the window is, with y going down from the top of the first display.
+    pub frame: place.Rect = place.Rect {}
+    /// Its picture, as pixels held under a number, or nothing yet.
+    pub picture: Option<world.Held> = Option.None
+    /// There will be no picture.
+    pub failed: bool = false
+}
+
+/// The windows of an open app.
+@derive(Eq, Show)
+pub struct Preview {
+    /// The piece of the bar it belongs to, and where that is.
+    pub id: str
+    pub icon: place.Rect
+    pub app: world.App
+    pub thumbs: Vec<Thumb> = []
+    pub loading: bool = true
+    /// Perch may not look at the screen.
+    pub barred: bool = false
+}
+
+pub struct State {
+    /// The piece of the bar under the pointer.
+    over: str = ""
+    /// The same while it is one that can open a card, or a preview.
+    on_tile: str = ""
+    on_icon: str = ""
+    pub card: Option<Card> = Option.None
+    /// The card is grown. It is there a little before and a little after.
+    pub open: bool = false
+    /// The card's window has its level and its shape.
+    pub dressed: bool = false
+    /// Someone types into the card.
+    pub typing: bool = false
+    /// The card should open, but something is in the way.
+    waiting: bool = false
+    /// The pointer was on the card.
+    inside: bool = false
+    /// What else is open or works over the bar, by name.
+    blocks: Vec<str> = []
+    pub preview: Option<Preview> = Option.None
+    pub preview_dressed: bool = false
+    /// Perch may move the windows of other apps.
+    pub trusted: bool = false
+    /// The person was sent to allow looking at the screen.
+    pub asked: bool = false
+    on_preview: bool = false
+    /// Counts the previews and the cards, so that a late answer finds out it is late.
+    pub turn: u64 = 0
+    pub shown: u64 = 0
+    /// When something is to happen, or 0.
+    show_at: f64 = 0.0
+    hide_at: f64 = 0.0
+    grow_at: f64 = 0.0
+    gone_at: f64 = 0.0
+    peek_at: f64 = 0.0
+    unpeek_at: f64 = 0.0
+    reload_at: f64 = 0.0
+    /// When the pointer was last near the card and the preview.
+    near_card: f64 = 0.0
+    near_preview: f64 = 0.0
+    /// When the pointer was last looked at.
+    looked: f64 = 0.0
+    alarm: Alarm = Alarm {}
+}
+
+/// The next time something is to happen. Each has its own number, so the timer starts anew.
+@derive(Copy, Eq, Show)
+struct Alarm { at: f64 = 0.0, from: f64 = 0.0, number: u64 = 0 }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// Something is to happen now.
+    Due
+    /// The window was given its level and its shape.
+    Dressed(Win)
+    /// Someone begins to type into the card, or is done. The content of the card says it.
+    Typing(bool)
+    /// The card lost the keyboard.
+    KeysGone
+    /// Something else lies over the bar or works there, or no longer does: the folder sheet, Swoop.
+    Block { by: str, on: bool }
+    CloseCard
+    ClosePreview
+    /// What Perch may do, in answer to `Ask.Look`.
+    Allowed { turn: u64, see: bool, control: bool }
+    Found { turn: u64, thumbs: Vec<Thumb> }
+    Taken { turn: u64, id: u32, picture: Option<world.Held> }
+    /// A window was closed.
+    Shut { turn: u64, id: u32 }
+    Focus { id: u32 }
+    Close { id: u32 }
+    Allow
+    Restart
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// Something for the app or for another feature.
+    Shared(world.Ask)
+    /// Wants the windows of an app and a picture of each. The pictures of the turn before can go.
+    Look { turn: u64, pid: i32 }
+    /// The pictures can go.
+    Forget
+    /// Brings a window to the front, or the app alone.
+    Front { app: world.App, thumb: Thumb }
+    Shut { turn: u64, pid: i32, thumb: Thumb }
+    /// Lets the person allow Perch to look at the screen.
+    AskToSee
+}
+
+/// The card is there and not on its way out.
+pub fn State.is_up(s: State) -> bool { s.card is .Some(_) && s.gone_at == 0.0 }
+
+/// Where the card stands, as long as there is one.
+pub fn State.stand(s: State, w: world.World) -> Option<Stand> {
+    let Option.Some(c) = s.card else { return .None }
+    .Some(Stand { bar: w.bar.rect, radius: w.bar.radius, tile: c.tile, screen: w.first_display().frame })
+}
+
+pub fn Preview.inside(p: Preview) -> Inside {
+    if p.barred { .Barred } else if !p.thumbs.is_empty() { .Windows(p.thumbs.len()) } else if p.loading { .Waiting } else { .Empty }
+}
+
+/// Where the preview is on the screen.
+pub fn State.preview_rect(s: State, p: prefs.Table, w: world.World) -> Option<place.Rect> {
+    let Option.Some(one) = s.preview else { return .None }
+    .Some(preview_place(one.inside().size(), one.icon, lift(p, w), w.first_display().frame))
+}
+
+/// True while a dock that hides itself has to stay: a card is there, or the pointer is on the preview
+/// or on its way to it.
+pub fn State.holds(s: State, p: prefs.Table, w: world.World) -> bool {
+    if s.is_up() { return true }
+    if s.preview_rect(p, w) is .Some(r) { r.grown(16.0).holds(w.pointer.x, w.pointer.y) } else { false }
+}
+
+/// True while the pointer has to be looked at: something is open, or about to be.
+pub fn State.needs_pointer(s: State, _w: world.World) -> bool {
+    s.card is .Some(_) || s.preview is .Some(_) || s.waiting || s.show_at != 0.0 || s.peek_at != 0.0
+}
+
+/// How far an icon grows out of the bar under the pointer.
+fn lift(p: prefs.Table, w: world.World) -> f64 { if p.flag(prefs.MAGNIFY) { w.bar.side * (p.number(prefs.MAGNIFY_SCALE) - 1.0) } else { 0.0 } }
+
+@derive(Copy, Eq, Show)
+pub enum Win { Card, Preview }

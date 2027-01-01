@@ -1,6 +1,6 @@
 namespace core
 
-/// So often the settings are told of again when telling of them changed some more.
+/// So often the features are told of each other again when telling them changed some more.
 priv const ROUNDS: i64 = 4
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layout.Ids } {
@@ -8,9 +8,18 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
     match move msg {
         .Dock(m) => s.to_dock(move m)
         .Notes(m) => s.to_notes(move m)
+        .Folders(m) => s.to_folders(move m)
+        .Hover(m) => s.to_hover(move m)
+        .Library(m) => s.to_library(move m)
+        .Settings(m) => s.to_settings(move m)
+        .Gauges(m) => s.to_gauges(move m)
+        .Clocks(m) => s.to_clocks(move m)
+        .Outside(m) => s.to_outside(move m)
+        .Music(m) => s.to_music(move m)
         .News(news) => s.hear(news)
         .Set(change) => s.prefs.apply(move change)
         .Run(id) => s.run(id)
+        .Link(address) => if music.is_spotify_link(address) { s.to_music(.Link { address: move address }) } else { s.to_clocks(.Link(move address)) }
         .Second => s.to_dock(.Second)
         .Woken => {}
         .LookAtApps => s.asks.push(.LookAtApps)
@@ -19,24 +28,35 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
         .Quit => cmds.quit()
     }
     for _ in 0..ROUNDS {
-        if s.prefs.version == s.heard { break }
-        s.heard = s.prefs.version
-        s.hear(.Settings)
+        let set = s.prefs.version != s.heard
+        if set { s.heard = s.prefs.version; s.hear(.Settings) }
+        let told = s.tell()
+        let moved = s.see_bar()
+        if s.stale { s.stale = false; s.hear(.Facts) } else if !set && !told && !moved { break }
     }
-    s.see_bar()
     if s.redraw { s.turns += 1 }
 }
 
 /// Tells every feature what is new.
 fn State.hear(mut s: State, news: world.News) needs { layout.Ids } {
     match news {
-        .Started => { s.hear_apps(); s.hear_screens(); s.dock.still = s.world.still }
+        .Started => { s.hear_apps(); s.hear_screens(); s.dock.still = s.world.still; let _ = s.tell() }
         .Apps | .Front => s.hear_apps()
         .Displays => s.hear_screens()
         .Still => s.dock.still = s.world.still
         _ => {}
     }
+    // What is worth reading now depends on these too.
+    if news is .Started | .Apps | .Bar | .Popover | .Locked | .Unlocked | .Sleep | .Wake | .ScreensOff | .ScreensOn { s.stale = true }
     s.to_notes(.News(news))
+    s.to_folders(.News(news))
+    s.to_hover(.News(news))
+    s.to_library(.News(news))
+    s.to_settings(.News(news))
+    s.to_gauges(.News(news))
+    s.to_clocks(.News(news))
+    s.to_outside(.News(news))
+    s.to_music(.News(news))
 }
 
 priv fn State.hear_apps(mut s: State) needs { layout.Ids } {
@@ -51,12 +71,19 @@ priv fn State.hear_screens(mut s: State) needs { layout.Ids } {
 }
 
 fn State.to_dock(mut s: State, move m: dock.Msg) needs { layout.Ids } {
+    // What floats over the bar belongs to the Space that goes, or is in the way of the app that comes.
+    if m is .Select(_) { s.to_hover(.CloseCard) } else if m is .Open { .. } { s.to_hover(.ClosePreview) }
+    let menu_of = if m is .Menu { id } { id.clone() } else { "" }
     let out: Vec<dock.Ask> = []
     dock.update(mut s.dock, move m, mut s.prefs, s.world.now(), mut out)
     for ask in move out {
         match move ask {
-            .Menu(entries) => s.asks.push(.Menu(film.wrapped(move entries, { move m => Msg.Dock(move m) })))
-            .Question(q) => s.asks.push(.Question(film.asked(move q, { move m => Msg.Dock(move m) })))
+            .Menu(entries) => {
+                let all = s.own_entries(menu_of)
+                for one in film.wrapped(move entries, { move m => Msg.Dock(move m) }) { all.push(one.clone()) }
+                s.asks.push(.Menu(move all))
+            }
+            .Question(q) => s.question(move q, { move m => .Dock(move m) })
             .OpenWith { path, files } => s.wish(.OpenWith { files: move files, app: move path })
             .Reveal { path } => s.wish(.Reveal([move path]))
             .OpenAddress { address } => s.wish(.OpenAddress(move address))
@@ -66,20 +93,9 @@ fn State.to_dock(mut s: State, move m: dock.Msg) needs { layout.Ids } {
             .Settings { pane } => s.wish(.Settings { pane: move pane })
             .CustomizeIcon { path } => s.wish(.IconPicker { path: move path })
             .Shelve { files } => s.wish(.Shelve { files: move files })
-            .DroppedOn { tile, files } => if tile.kind == .Shelf { s.wish(.Shelve { files: move files }) }
+            .DroppedOn { tile, files } => s.to_folders(.Given { tile: move tile, files: move files })
             .QuitPerch => s.wish(.Quit)
             other => s.asks.push(.Dock(move other))
         }
-    }
-}
-
-fn State.to_notes(mut s: State, move m: notes.Msg) needs { layout.Ids } {
-    let out: Vec<notes.Ask> = []
-    notes.update(mut s.notes, move m, s.prefs, s.world, mut out)
-    for ask in move out {
-        s.asks.push(match move ask {
-            .Menu(entries) => .MenuIn { win: .Notes(.Pad), x: notes.MENU_AT.0, y: notes.MENU_AT.1, entries: film.wrapped(move entries, { move m => Msg.Notes(move m) }) }
-            other => .Notes(move other)
-        })
     }
 }

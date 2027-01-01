@@ -1,0 +1,373 @@
+/// Every part of Perch that has a switch, in the order of the Features pane: what it is called, what
+/// it needs, and where it is kept.
+namespace settings
+
+pub fn groups() -> Vec<Group> { [
+    Group { id: "dock", title: "Dock", switches: dock_switches() }
+    Group { id: "notch", title: "Notch Panel", switches: notch_switches() }
+    Group { id: "daylight", title: "Daylight", switches: daylight_switches() }
+    Group { id: "notices", title: "Notices", switches: notices_switches() }
+    Group { id: "clipboard", title: "Clipboard", switches: clipboard_switches() }
+    Group { id: "music", title: "Music", switches: music_switches() }
+    Group { id: "windows", title: "Windows and Keys", switches: windows_switches() }
+    Group { id: "launcher", title: "Launcher", switches: launcher_switches() }
+    Group { id: "dictation", title: "Dictation", switches: dictation_switches() }
+    Group { id: "swoop", title: "Swoop", switches: swoop_switches() }
+    Group { id: "tally", title: "Calculator", switches: tally_switches() }
+    Group { id: "system", title: "Screenshots and Finder", switches: system_switches() }
+    Group { id: "phone", title: "Phone", switches: phone_switches() }
+    Group { id: "perch", title: "Perch Itself", switches: perch_switches() }
+    Group { id: "tool.panel", title: "Menu Bar Panel", switches: tool_panel_switches() }
+    Group { id: "tool.windows", title: "Window Fixes", switches: tool_windows_switches() }
+    Group { id: "tool.finder", title: "Finder", switches: tool_finder_switches() }
+    Group { id: "tool.mouse", title: "Mouse", switches: tool_mouse_switches() }
+    Group { id: "tool.keyboard", title: "Keyboard", switches: tool_keyboard_switches() }
+    Group { id: "tool.apps", title: "Apps", switches: tool_apps_switches() }
+    Group { id: "tool.files", title: "Clipboard and Files", switches: tool_files_switches() }
+    Group { id: "tool.sound", title: "Sound", switches: tool_sound_switches() }
+    Group { id: "tool.energy", title: "Energy", switches: tool_energy_switches() }
+    Group { id: "tool.keys", title: "Tools on a Key", switches: tool_keys_switches() }
+    Group { id: "tool.shots", title: "Screenshot Options", switches: tool_shots_switches() }
+    Group { id: "tool.notify", title: "Notifications", switches: tool_notify_switches() }
+    Group { id: "tool.system", title: "System", switches: tool_system_switches() }
+    Group { id: "tool.appleApps", title: "Apple Apps", switches: tool_appleapps_switches() }
+] }
+
+priv fn dock_switches() -> Vec<Switch> { [
+    Switch { id: "dock", title: "Perch dock", store: .Flag(prefs.DOCK_ENABLED) }
+    Switch { id: "dock.hideSystem", title: "Hide the system Dock", store: .Flag(prefs.HIDE_NATIVE_DOCK), needs: "dock" }
+    Switch { id: "dock.magnify", title: "Magnification", store: .Flag(prefs.MAGNIFY), needs: "dock" }
+    Switch { id: "dock.indicators", title: "Dots under open apps", store: .Flag(prefs.INDICATORS), needs: "dock" }
+    Switch { id: "dock.running", title: "Open apps that are not in the dock", store: .Flag(prefs.SHOW_RUNNING), needs: "dock" }
+    Switch { id: "dock.previews", title: "Window previews", store: .Flag(prefs.PREVIEWS), needs: "dock" }
+    Switch { id: "dock.cards", title: "Widgets that open into cards", store: .Flag(prefs.HOVER_CARDS), needs: "dock" }
+    Switch { id: "icons", title: "Custom icons", store: .Flag(prefs.ICONS_ENABLED) }
+    Switch { id: "icons.motion", title: "Play animated icons under the pointer", store: .Flag(prefs.ICONS_MOTION), needs: "icons" }
+    Switch { id: "icons.assistants", title: "Let assistants change icons", store: .Flag(ICONS_ASSISTANTS), needs: "icons" }
+    Switch { id: "dock.perDisplay", title: "A dock on every display", store: .Flag(prefs.PER_DISPLAY), needs: "dock" }
+    Switch { id: "dock.spaces", title: "Space switcher", store: .Flag(prefs.SHOW_SPACES), needs: "dock" }
+    Switch { id: "dock.spaceKeys", title: "Keys that switch Spaces", store: .SpaceKeys }
+] }
+
+priv fn notch_switches() -> Vec<Switch> { [
+    Switch { id: "notch", title: "Notch panel", store: .Flag(prefs.NOTCH_ENABLED) }
+    Switch { id: "notch.tab.home", title: "Widgets tab", store: .Tab { name: "home" }, needs: "notch" }
+    Switch { id: "notch.tab.live", title: "Now tab", store: .Tab { name: "live" }, needs: "notch" }
+    Switch { id: "notch.tab.calendar", title: "Calendar tab", store: .Tab { name: "calendar" }, needs: "notch" }
+    Switch { id: "notch.tab.shelf", title: "Shelf tab", store: .Tab { name: "shelf" }, needs: "notch" }
+    Switch { id: "notch.tab.clips", title: "Clipboard tab", store: .Tab { name: "clips" }, needs: "notch" }
+    Switch { id: "notch.tab.timer", title: "Timer tab", store: .Tab { name: "timer" }, needs: "notch" }
+    Switch { id: "notch.music", title: "Music beside the pill", store: .Flag(prefs.NOTCH_SHOW_MUSIC), needs: "notch" }
+    Switch { id: "notch.timer", title: "Timers beside the pill", store: .Flag(prefs.NOTCH_SHOW_TIMER), needs: "notch" }
+    Switch { id: "notch.claude", title: "Claude Code sessions", store: .Flag(prefs.NOTCH_SHOW_CLAUDE), needs: "notch" }
+] }
+
+priv fn daylight_switches() -> Vec<Switch> { [
+    Switch { id: "daylight", title: "Daylight", store: .Daylight(.Enabled) }
+    Switch { id: "daylight.menuBar", title: "Readout in the menu bar", store: .Daylight(.MenuBar), needs: "daylight" }
+    Switch { id: "daylight.notch", title: "Chip beside the notch", store: .Flag(prefs.NOTCH_SHOW_DAYLIGHT), needs: "daylight" }
+    Switch { id: "daylight.notice", title: "Notice when a range ends", store: .Daylight(.Notice), needs: "daylight" }
+] }
+
+priv fn notices_switches() -> Vec<Switch> { [
+    Switch { id: "notice.power", title: "Power", store: .Flag(prefs.NOTCH_NOTICE_POWER), needs: "notch" }
+    Switch { id: "notice.audio", title: "Bluetooth headphones", store: .Flag(prefs.NOTCH_NOTICE_AUDIO), needs: "notch" }
+    Switch { id: "notice.downloads", title: "Finished downloads", store: .Flag(prefs.NOTCH_NOTICE_DOWNLOADS), needs: "notch" }
+    Switch { id: "cleaner.weeklyUpdates", title: "App updates, once a week", store: .Flag(WEEKLY_UPDATES) }
+] }
+
+priv fn clipboard_switches() -> Vec<Switch> { [
+    Switch { id: "clips", title: "Clipboard history", store: .Flag(prefs.CLIPS_ENABLED), needs: "notch" }
+    Switch { id: "clips.screenshots", title: "Collect new screenshots", store: .Flag(prefs.CLIPS_SCREENSHOTS), needs: "clips" }
+    Switch { id: "clips.copyScreenshots", title: "Copy new screenshots", store: .Flag(prefs.CLIPS_COPY_SCREENSHOTS) }
+    Switch { id: "clips.links", title: "Titles and pictures for copied links", store: .Flag(prefs.CLIPS_LINK_PREVIEWS), needs: "clips" }
+    Switch { id: "clips.grabKey", title: "Text from the screen on ⌃⌥⌘T", store: .Flag(prefs.TEXT_GRAB_KEY) }
+] }
+
+priv fn music_switches() -> Vec<Switch> { [
+    Switch { id: "music.lockScreen", title: "Music on the lock screen", store: .Flag(prefs.LOCK_SCREEN_MUSIC) }
+    Switch { id: "music.songTheme", title: "Colors from the album art", store: .Flag(prefs.SONG_THEME) }
+    Switch { id: "music.log", title: "Listening log", store: .Flag(prefs.MUSIC_LOG) }
+] }
+
+priv fn windows_switches() -> Vec<Switch> { [
+    Switch { id: "switcher", title: "Windows on ⌘ Tab", store: .Flag(prefs.SWITCHER) }
+    Switch { id: "ring", title: "Window ring", store: .Flag(prefs.RING_ENABLED), ask: .Access { why: "The window ring moves and sizes the windows of other apps, and macOS allows that only with Accessibility." } }
+    Switch { id: "tiling.drag", title: "Snap a window dragged to an edge", store: .Flag(prefs.TILING_DRAG), needs: "ring" }
+    Switch { id: "tiling.animate", title: "Glide windows into place", store: .Flag(prefs.TILING_ANIMATE), needs: "ring" }
+    Switch { id: "shortcuts", title: "Custom shortcuts", store: .Flag(prefs.SHORTCUTS_ENABLED) }
+] }
+
+priv fn launcher_switches() -> Vec<Switch> { [
+    Switch { id: "launcher", title: "Launcher", store: .Flag(prefs.LAUNCHER_ENABLED) }
+    Switch { id: "launcher.clipboard", title: "Clipboard history in the launcher", store: .Flag(prefs.LAUNCHER_CLIPBOARD), needs: "launcher" }
+    Switch { id: "launcher.ai", title: "AI answers", store: .Flag(prefs.AI_ENABLED), needs: "launcher" }
+    Switch { id: "snippets", title: "Snippets", store: .Flag(prefs.SNIPPETS_ENABLED), ask: .Access { why: "To replace a trigger as you type it, Perch has to see the keys and type the text, and macOS allows that only with Accessibility." } }
+    Switch { id: "launcher.page.emoji", title: "Search Emoji & Symbols", store: .Command { id: "page.emoji" }, needs: "launcher" }
+    Switch { id: "launcher.page.files", title: "Search Files", store: .Command { id: "page.files" }, needs: "launcher" }
+    Switch { id: "launcher.page.schedule", title: "My Schedule", store: .Command { id: "page.schedule" }, needs: "launcher" }
+    Switch { id: "launcher.page.menu", title: "Search Menu Items", store: .Command { id: "page.menu" }, needs: "launcher" }
+    Switch { id: "launcher.page.windows", title: "Switch Windows", store: .Command { id: "page.windows" }, needs: "launcher" }
+    Switch { id: "launcher.page.quicklinks", title: "Search Quicklinks", store: .Command { id: "page.quicklinks" }, needs: "launcher" }
+    Switch { id: "launcher.page.sheets", title: "Search Sheets", store: .Command { id: "page.sheets" }, needs: "launcher" }
+    Switch { id: "launcher.notes", title: "Floating notes", store: .Command { id: "notes" }, needs: "launcher" }
+    Switch { id: "launcher.windows", title: "Window commands in the launcher", store: .Command { id: "windows.manage" }, needs: "launcher" }
+    Switch { id: "launcher.ai.commands", title: "AI commands on selected text", store: .Command { id: "ai.commands" }, needs: "launcher.ai" }
+    Switch { id: "launcher.utilities", title: "Timer, generators, ports and text tools", store: .Command { id: "utilities" }, needs: "launcher" }
+    Switch { id: "launcher.ai.control", title: "AI can act on this Mac", store: .Command { id: "ai.control" }, needs: "launcher.ai" }
+    Switch { id: "launcher.ai.noask", title: "Do everything without asking", store: .NotCommand { id: "ai.asks" }, needs: "launcher.ai.control" }
+] }
+
+priv fn dictation_switches() -> Vec<Switch> { [
+    Switch { id: "dictation", title: "Dictation", store: .Flag(prefs.DICTATION_ENABLED) }
+] }
+
+priv fn swoop_switches() -> Vec<Switch> { [
+    Switch { id: "swoop", title: "Swoop", store: .Flag(prefs.SWOOP_ENABLED) }
+] }
+
+priv fn tally_switches() -> Vec<Switch> { [
+    Switch { id: "tally", title: "Calculator", store: .Flag(prefs.TALLY_ENABLED) }
+    Switch { id: "tally.floating", title: "Keep the calculator above other windows", store: .Flag(prefs.TALLY_FLOATING), needs: "tally" }
+    Switch { id: "tally.total", title: "Show the total", store: .Flag(prefs.TALLY_TOTAL), needs: "tally" }
+    Switch { id: "tally.dividers", title: "Dividers reset variables", store: .Flag(prefs.TALLY_DIVIDERS), needs: "tally" }
+] }
+
+priv fn system_switches() -> Vec<Switch> { [
+    Switch { id: "shots", title: "Screenshot tool", store: .Flag(prefs.SHOTS_ENABLED), ask: .Screen { why: "A screenshot is a picture of the screen, and macOS lets an app take one only with Screen Recording." } }
+    Switch { id: "shots.freeze", title: "Freeze the screen while choosing an area", store: .Flag(prefs.SHOTS_FREEZE), needs: "shots" }
+    Switch { id: "finder.cut", title: "Cut and paste for files", store: .Flag(prefs.FINDER_CUT), ask: .Access { why: "To turn ⌘X and ⌘V into a move, Perch has to see those keys while Finder is in front, and macOS allows that only with Accessibility." } }
+    Switch { id: "finder.newFile", title: "New File in Finder's menu", store: .Flag(prefs.FINDER_NEW_FILE) }
+    Switch { id: "wheel", title: "Wheel while you drag a file", store: .Flag(prefs.WHEEL_ENABLED) }
+] }
+
+priv fn phone_switches() -> Vec<Switch> { [
+    Switch { id: "carrier", title: "Pictures from a phone", store: .Flag(prefs.CARRIER_ENABLED) }
+    Switch { id: "carrier.effect", title: "Arrival animation on the whole screen", store: .Flag(prefs.CARRIER_EFFECT), needs: "carrier" }
+] }
+
+priv fn perch_switches() -> Vec<Switch> { [
+    Switch { id: "menuBar", title: "Icon in the menu bar", store: .Flag(prefs.MENU_BAR_ICON) }
+    Switch { id: "screenTime", title: "Screen time count", store: .Flag(prefs.SCREEN_TIME_ENABLED) }
+    Switch { id: "updates", title: "Check for updates", store: .Flag(prefs.UPDATES_AUTOMATIC) }
+    Switch { id: "whatsNew", title: "What's New after updates", store: .Flag(prefs.WHATS_NEW_AUTOMATIC) }
+    Switch { id: "film", title: "Perch film after updates", store: .Flag(prefs.WHATS_NEW_FILM) }
+] }
+
+priv fn tool_panel_switches() -> Vec<Switch> { [
+    Switch { id: "tool.panel", title: "Panel under the menu bar icon", store: .Flag(prefs.PANEL_ENABLED) }
+    Switch { id: "tool.readouts", title: "Readings in the menu bar", store: .Flag(prefs.MONITOR_READOUTS) }
+    Switch { id: "tool.alerts", title: "Alerts for heat, load and a full disk", store: .Flag(prefs.MONITOR_ALERTS) }
+] }
+
+priv fn tool_windows_switches() -> Vec<Switch> { [
+    Switch { id: "tool.quitOnClose", title: "Quit an app when its last window closes", store: .Flag(prefs.WINDOWS_QUIT_ON_CLOSE), ask: .Access { why: "To see when the last window of an app closes, Perch has to read the windows of other apps. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.maximize", title: "Green button fills the screen", store: .Flag(prefs.WINDOWS_MAXIMIZE), ask: .Access { why: "To size the window whose green button you click, Perch has to see the click and move the window. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.dockMinimize", title: "Dock click minimizes", store: .Flag(prefs.WINDOWS_DOCK_MINIMIZE), ask: .Access { why: "To put the windows of an app away, Perch has to reach them. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.dockCycle", title: "Dock click goes round the windows", store: .Flag(prefs.WINDOWS_DOCK_CYCLE), ask: .Access { why: "To bring the next window of an app forward, Perch has to reach its windows. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.focusFollows", title: "Window under the pointer comes forward", store: .Flag(prefs.WINDOWS_FOCUS_FOLLOWS), ask: .Access { why: "To bring the window under the pointer forward, Perch has to reach the windows of other apps. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.unminimize", title: "Coming back to an app brings back its minimized windows", store: .Flag(prefs.WINDOWS_UNMINIMIZE), ask: .Access { why: "To bring windows back from the Dock, Perch has to reach the windows of other apps. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.yellowHides", title: "Yellow button hides the app", store: .Flag(prefs.WINDOWS_YELLOW_HIDES), ask: .Access { why: "To see a click on the yellow button, Perch has to see the clicks and read the button under them. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.redHides", title: "Red button hides chosen apps after the last window", store: .Flag(prefs.WINDOWS_RED_HIDES), ask: .Access { why: "To see a click on the red button, Perch has to see the clicks and read the button under them. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.redBlocked", title: "Red button does nothing in chosen apps", store: .Flag(prefs.WINDOWS_RED_BLOCKED), ask: .Access { why: "To hold a click on the red button back, Perch has to see the clicks and read the button under them. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.modifierDrag", title: "Move and size windows with keys held", store: .Flag(prefs.WINDOWS_MODIFIER_DRAG), ask: .Access { why: "To move the window under the pointer, Perch has to see the pointer and reach the windows of other apps. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.dockMiddle", title: "Middle click on an app in Perch's dock", store: .Flag(prefs.WINDOWS_DOCK_MIDDLE), ask: .Access { why: "To put the windows of an app away, Perch has to reach them. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.dockShiftNew", title: "⇧-click on an open app in Perch's dock opens a new window", store: .Flag(prefs.WINDOWS_DOCK_SHIFT_NEW), ask: .Access { why: "To open a new window, Perch has to press ⌘N in that app. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.dockFolderReveal", title: "⌥-click on a folder in Perch's dock shows it in Finder", store: .Flag(prefs.WINDOWS_DOCK_FOLDER_REVEAL) }
+    Switch { id: "tool.dockFinderAlt", title: "Finder in Perch's dock opens another file manager", store: .Flag(prefs.WINDOWS_DOCK_FINDER_ALT) }
+] }
+
+priv fn tool_finder_switches() -> Vec<Switch> { [
+    Switch { id: "tool.returnOpens", title: "Return opens, ⇧Return renames", store: .Flag(prefs.FINDER_RETURN_OPENS), ask: .Access { why: "To change what Return does in Finder, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.renameKey", title: "F2 renames in Finder", store: .Flag(prefs.FILES_RENAME_KEY), ask: .Access { why: "To start the rename, Perch has to press Return in Finder. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.deleteTrash", title: "Delete moves to the Trash", store: .Flag(prefs.FINDER_DELETE_TRASH), ask: .Access { why: "To change what Delete does in Finder, Perch has to see the keys. macOS allows that only with Accessibility." }, clears: .Some(prefs.FINDER_DELETE_BACK) }
+    Switch { id: "tool.deleteBack", title: "Delete goes back a folder", store: .Flag(prefs.FINDER_DELETE_BACK), ask: .Access { why: "To change what Delete does in Finder, Perch has to see the keys. macOS allows that only with Accessibility." }, clears: .Some(prefs.FINDER_DELETE_TRASH) }
+    Switch { id: "tool.escUp", title: "Esc goes up a folder", store: .Flag(prefs.FINDER_ESC_UP), ask: .Access { why: "To change what Esc does in Finder, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.pasteAsFile", title: "⌘V with a picture or text makes a file", store: .Flag(prefs.FINDER_PASTE_AS_FILE), ask: .Access { why: "To see ⌘V in Finder, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.reopenTab", title: "⇧⌘T reopens a closed window", store: .Flag(prefs.FINDER_REOPEN_TAB), ask: .Access { why: "To see ⇧⌘T in Finder, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.middleClick", title: "Middle click on a sidebar item opens a tab", store: .Flag(prefs.FINDER_MIDDLE_CLICK), ask: .Access { why: "To see the click and the item under it, Perch has to see the clicks and read Finder's sidebar. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.fitColumns", title: "Fit column widths to names (Experimental)", store: .Flag(prefs.FINDER_FIT_COLUMNS), ask: .Access { why: "To reach the column edges, Perch has to read Finder's windows and click for you. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.finderNewWindow", title: "Finder opens a window when it comes forward with none", store: .Flag(prefs.FINDER_NEW_WINDOW) }
+    Switch { id: "tool.quitCloses", title: "⌘Q closes Finder's windows", store: .Flag(prefs.FINDER_QUIT_CLOSES), ask: .Access { why: "To see ⌘Q in Finder, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.finderVisor", title: "Key that shows and hides Finder", store: .Flag(prefs.FINDER_VISOR) }
+    Switch { id: "tool.terminalVisor", title: "Key that shows and hides the terminal", store: .Flag(prefs.FINDER_TERMINAL_VISOR) }
+    Switch { id: "tool.invert", title: "Key that inverts the selection", store: .Flag(prefs.FINDER_INVERT) }
+    Switch { id: "tool.moveCopy", title: "Keys that move or copy the selection to a folder", store: .Flag(prefs.FINDER_MOVE_COPY) }
+] }
+
+priv fn tool_mouse_switches() -> Vec<Switch> { [
+    Switch { id: "tool.scrollInvert", title: "Reverse the mouse wheel", store: .Flag(prefs.MOUSE_INVERT), ask: .Access { why: "To change what the wheel does, Perch has to see the wheel turn. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.scrollSideways", title: "Scroll sideways while holding a key", store: .Flag(prefs.MOUSE_SIDEWAYS), ask: .Access { why: "To turn the wheel sideways, Perch has to see the wheel turn. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.scrollSmooth", title: "Smooth wheel scrolling", store: .Flag(prefs.MOUSE_SMOOTH), ask: .Access { why: "To smooth the wheel, Perch has to see the wheel turn. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.scrollLinear", title: "Same distance for every notch", store: .Flag(prefs.MOUSE_LINEAR), ask: .Access { why: "To even out the wheel, Perch has to see the wheel turn. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.sideButtons", title: "Side buttons go back and forward", store: .Flag(prefs.MOUSE_SIDE_BUTTONS), ask: .Access { why: "To turn a mouse button into keys, Perch has to see the button. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.buttonKeys", title: "Keys on the extra mouse buttons", store: .Flag(prefs.MOUSE_BUTTON_KEYS), ask: .Access { why: "To turn a mouse button into keys, Perch has to see the button. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.clickFilter", title: "Ignore double clicks from a worn button", store: .Flag(prefs.MOUSE_CLICK_FILTER), ask: .Access { why: "To drop a click, Perch has to see the clicks. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.centerOnWake", title: "Pointer to the middle of the screen after waking", store: .Flag(prefs.MOUSE_CENTER_ON_WAKE) }
+    Switch { id: "tool.autoHidePointer", title: "Hide the pointer while it rests (Experimental)", store: .Flag(prefs.MOUSE_AUTO_HIDE) }
+    Switch { id: "tool.trackpadMiddle", title: "A tap with three or more fingers is a middle click (Experimental)", store: .Flag(prefs.MOUSE_TRACKPAD_MIDDLE), ask: .Access { why: "To click for you, Perch has to make clicks, and macOS allows that only with Accessibility. macOS allows that only with Accessibility." } }
+] }
+
+priv fn tool_keyboard_switches() -> Vec<Switch> { [
+    Switch { id: "tool.keyDebounce", title: "Ignore a key that repeats by itself", store: .Flag(prefs.KEYS_DEBOUNCE), ask: .Access { why: "To drop a key press, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.superKey", title: "One key for ⌃⌥⇧⌘", store: .Flag(prefs.KEYS_SUPER), ask: .Access { why: "To turn one key into four, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.quitHold", title: "Hold ⌘Q to quit", store: .Flag(prefs.KEYS_QUIT_HOLD), ask: .Access { why: "To hold ⌘Q back, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.closeHold", title: "Hold ⌘W to close", store: .Flag(prefs.KEYS_CLOSE_HOLD), ask: .Access { why: "To hold ⌘W back, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.quitDoubleTap", title: "Press ⌘Q or ⌘W twice instead of holding", store: .Flag(prefs.KEYS_DOUBLE_TAP), ask: .Access { why: "To hold ⌘Q and ⌘W back, Perch has to see the keys. macOS allows that only with Accessibility." }, clears: .Some(prefs.KEYS_SHIFT_GUARD) }
+    Switch { id: "tool.quitShift", title: "⇧⌘Q quits and ⇧⌘W closes instead", store: .Flag(prefs.KEYS_SHIFT_GUARD), ask: .Access { why: "To hold ⌘Q and ⌘W back, Perch has to see the keys. macOS allows that only with Accessibility." }, clears: .Some(prefs.KEYS_DOUBLE_TAP) }
+    Switch { id: "tool.capsNoDelay", title: "Caps Lock reacts at once", store: .Flag(prefs.KEYS_CAPS_NO_DELAY) }
+    Switch { id: "tool.keyboardLightKeys", title: "Keys for the keyboard light (Experimental)", store: .Flag(prefs.KEYS_KEYBOARD_LIGHT) }
+] }
+
+priv fn tool_apps_switches() -> Vec<Switch> { [
+    Switch { id: "tool.autoQuit", title: "Quit or hide apps left unused", store: .Flag(prefs.APPS_AUTO_QUIT) }
+    Switch { id: "tool.dmgLicense", title: "Agree to disk image licenses (Experimental)", store: .Flag(prefs.APPS_DMG_LICENSE), ask: .Access { why: "To press Agree, Perch has to read and press the buttons of the license window. macOS allows that only with Accessibility." } }
+] }
+
+priv fn tool_files_switches() -> Vec<Switch> { [
+    Switch { id: "tool.pastePlain", title: "Paste as plain text", store: .Flag(prefs.FILES_PASTE_PLAIN), ask: .Access { why: "To paste for you, Perch has to press ⌘V. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.cleanURL", title: "Take tracking out of copied links", store: .Flag(prefs.FILES_CLEAN_URL) }
+    Switch { id: "tool.clearClipboard", title: "Empty the clipboard after a while", store: .Flag(prefs.FILES_CLEAR_CLIPBOARD) }
+    Switch { id: "tool.clearOnLock", title: "Also empty it when the Mac sleeps or locks", store: .Flag(prefs.FILES_CLEAR_ON_LOCK), needs: "tool.clearClipboard" }
+    Switch { id: "tool.noUniversalClipboard", title: "Keep the clipboard off other devices", store: .Flag(prefs.FILES_NO_UNIVERSAL_CLIPBOARD) }
+    Switch { id: "tool.dmgInstall", title: "Offer to install downloaded disk images", store: .Flag(prefs.FILES_DMG_INSTALL) }
+    Switch { id: "tool.airdropMove", title: "Move AirDrop arrivals out of Downloads", store: .Flag(prefs.FILES_AIRDROP_MOVE) }
+    Switch { id: "tool.airdropNoFinder", title: "Finder stays back when AirDrop delivers", store: .Flag(prefs.FILES_AIRDROP_NO_FINDER) }
+    Switch { id: "tool.airdropTarget", title: "Choose an AirDrop device by itself (Experimental)", store: .Flag(prefs.FILES_AIRDROP_TARGET), ask: .Access { why: "To pick the device in the AirDrop window, Perch has to read and press its buttons. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.downloadsArchive", title: "Move old downloads into a folder", store: .Flag(prefs.FILES_DOWNLOADS_ARCHIVE) }
+    Switch { id: "tool.icsAutoOpen", title: "Add downloaded invites to Calendar, then trash them", store: .Flag(prefs.FILES_ICS_OPEN) }
+] }
+
+priv fn tool_sound_switches() -> Vec<Switch> { [
+    Switch { id: "tool.mixer", title: "Volume for each app", store: .Flag(prefs.SOUND_MIXER), ask: .SystemAudio { why: "To change the volume of one app, Perch takes that app's sound and plays it at the level you set. macOS calls that System Audio Recording. Nothing is recorded or kept." } }
+    Switch { id: "tool.outputKey", title: "Key for the next output", store: .Flag(prefs.SOUND_OUTPUT_KEY) }
+    Switch { id: "tool.devicePriority", title: "Preferred devices first", store: .Flag(prefs.SOUND_PRIORITY) }
+    Switch { id: "tool.micKey", title: "Key that mutes the microphone", store: .Flag(prefs.SOUND_MIC_KEY) }
+    Switch { id: "tool.musicBlock", title: "Keep Music closed", store: .Flag(prefs.SOUND_MUSIC_BLOCK), ask: .Access { why: "To tell a press of the play key from you opening Music, Perch has to see the key. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.mediaKeysTarget", title: "Media keys go to a chosen player", store: .Flag(prefs.SOUND_MEDIA_TARGET), ask: .Access { why: "To send the play keys to one player, Perch has to see them. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.muteWhileTyping", title: "Mute the microphone while typing", store: .Flag(prefs.SOUND_MUTE_TYPING), ask: .Access { why: "To know when you type, Perch has to see the keys. It does not keep them. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.volumeCapOnWake", title: "Lower a loud volume after waking", store: .Flag(prefs.SOUND_VOLUME_CAP) }
+    Switch { id: "tool.inputKey", title: "Key for the next input", store: .Flag(prefs.SOUND_INPUT_KEY) }
+] }
+
+priv fn tool_energy_switches() -> Vec<Switch> { [
+    Switch { id: "tool.awakeDisplay", title: "Keep Awake holds the display on", store: .Flag(prefs.AWAKE_DISPLAY) }
+    Switch { id: "tool.bluetoothSleep", title: "Bluetooth off while the Mac sleeps", store: .Flag(prefs.ENERGY_BLUETOOTH_SLEEP) }
+] }
+
+priv fn tool_keys_switches() -> Vec<Switch> { [
+    Switch { id: "tool.colorKey", title: "Key for the color picker", store: .Flag(prefs.TOOLS_COLOR_KEY) }
+    Switch { id: "tool.tallyKey", title: "Key for the calculator", store: .Flag(prefs.TOOLS_TALLY_KEY), needs: "tally" }
+    Switch { id: "tool.cameraKey", title: "Key for the camera mirror", store: .Flag(prefs.TOOLS_CAMERA_KEY) }
+    Switch { id: "tool.translateKey", title: "Key for Capture and Translate", store: .Flag(prefs.SCREEN_TRANSLATE_KEY) }
+    Switch { id: "tool.qrKey", title: "Key for scanning a QR code", store: .Flag(prefs.SCREEN_QR_KEY) }
+] }
+
+priv fn tool_shots_switches() -> Vec<Switch> { [
+    Switch { id: "tool.shotsAutoEdit", title: "Open the editor after each capture", store: .Flag(prefs.SHOTS_AUTO_EDIT), needs: "shots" }
+    Switch { id: "tool.shotsPointer", title: "Pointer in screenshots", store: .Flag(prefs.SHOTS_POINTER), needs: "shots" }
+    Switch { id: "tool.shotsArchive", title: "Move old screenshots into a folder", store: .Flag(prefs.SHOTS_ARCHIVE) }
+] }
+
+priv fn tool_notify_switches() -> Vec<Switch> { [
+    Switch { id: "tool.hideShortcutsBanners", title: "Close the banners of running shortcuts", store: .Flag(prefs.NOTIFY_HIDE_SHORTCUTS_BANNERS), ask: .Access { why: "To close a banner, Perch has to read and press the buttons of Notification Center. macOS allows that only with Accessibility." } }
+] }
+
+priv fn tool_system_switches() -> Vec<Switch> { [
+    Switch { id: "tool.noTextClippings", title: "Dragged text never makes a clipping file", store: .Flag(prefs.SYSTEM_NO_TEXT_CLIPPINGS) }
+] }
+
+priv fn tool_appleapps_switches() -> Vec<Switch> { [
+    Switch { id: "tool.safariDeleteNav", title: "Delete goes back in Safari", store: .Flag(prefs.APPS_SAFARI_DELETE_NAV), ask: .Access { why: "To change what Delete does in Safari, Perch has to see the keys. macOS allows that only with Accessibility." } }
+    Switch { id: "tool.textEditBlank", title: "TextEdit opens a blank document", store: .Flag(prefs.APPS_TEXT_EDIT_BLANK) }
+] }
+
+/// The symbols of the tools, for lists that show one before the name.
+pub const TOOL_SYMBOLS: [(str, str); 86] = [
+    ("tool.panel", "menubar.arrow.down.rectangle")
+    ("tool.readouts", "textformat.123")
+    ("tool.alerts", "bell.badge.fill")
+    ("tool.quitOnClose", "xmark.app.fill")
+    ("tool.maximize", "arrow.up.left.and.arrow.down.right")
+    ("tool.dockMinimize", "dock.arrow.down.rectangle")
+    ("tool.dockCycle", "rectangle.stack.fill")
+    ("tool.focusFollows", "cursorarrow.motionlines")
+    ("tool.scrollInvert", "arrow.up.arrow.down")
+    ("tool.scrollSideways", "arrow.left.arrow.right")
+    ("tool.scrollSmooth", "wave.3.forward")
+    ("tool.scrollLinear", "line.diagonal")
+    ("tool.sideButtons", "computermouse.fill")
+    ("tool.buttonKeys", "keyboard.badge.ellipsis")
+    ("tool.clickFilter", "cursorarrow.click.2")
+    ("tool.keyDebounce", "keyboard.fill")
+    ("tool.superKey", "capslock.fill")
+    ("tool.quitHold", "hand.raised.fill")
+    ("tool.closeHold", "hand.raised.square.fill")
+    ("tool.pastePlain", "doc.plaintext.fill")
+    ("tool.cleanURL", "link")
+    ("tool.renameKey", "pencil.line")
+    ("tool.dmgInstall", "shippingbox.fill")
+    ("tool.clearClipboard", "timer")
+    ("tool.mixer", "slider.horizontal.3")
+    ("tool.outputKey", "hifispeaker.2.fill")
+    ("tool.devicePriority", "list.number")
+    ("tool.micKey", "mic.slash.fill")
+    ("tool.musicBlock", "music.note.list")
+    ("tool.bluetoothSleep", "moon.zzz.fill")
+    ("tool.awakeDisplay", "display")
+    ("tool.colorKey", "eyedropper.halffull")
+    ("tool.tallyKey", "plus.forwardslash.minus")
+    ("tool.cameraKey", "web.camera.fill")
+    ("tool.unminimize", "macwindow.badge.plus")
+    ("tool.yellowHides", "minus.circle.fill")
+    ("tool.redHides", "xmark.circle.fill")
+    ("tool.redBlocked", "nosign")
+    ("tool.modifierDrag", "arrow.up.and.down.and.arrow.left.and.right")
+    ("tool.dockMiddle", "computermouse")
+    ("tool.dockShiftNew", "plus.rectangle.on.rectangle")
+    ("tool.dockFolderReveal", "folder.badge.gearshape")
+    ("tool.dockFinderAlt", "folder.circle.fill")
+    ("tool.centerOnWake", "dot.circle.viewfinder")
+    ("tool.autoHidePointer", "cursorarrow.slash")
+    ("tool.trackpadMiddle", "hand.tap.fill")
+    ("tool.quitDoubleTap", "2.circle.fill")
+    ("tool.quitShift", "shift.fill")
+    ("tool.capsNoDelay", "capslock")
+    ("tool.keyboardLightKeys", "light.max")
+    ("tool.clearOnLock", "lock.rectangle.stack.fill")
+    ("tool.noUniversalClipboard", "iphone.slash")
+    ("tool.airdropMove", "arrow.down.doc.fill")
+    ("tool.airdropNoFinder", "rectangle.on.rectangle.slash")
+    ("tool.airdropTarget", "antenna.radiowaves.left.and.right")
+    ("tool.downloadsArchive", "archivebox.fill")
+    ("tool.icsAutoOpen", "calendar.badge.plus")
+    ("tool.mediaKeysTarget", "playpause.fill")
+    ("tool.muteWhileTyping", "keyboard.badge.ellipsis")
+    ("tool.volumeCapOnWake", "speaker.badge.exclamationmark.fill")
+    ("tool.inputKey", "mic.fill")
+    ("tool.translateKey", "character.bubble.fill")
+    ("tool.qrKey", "qrcode.viewfinder")
+    ("tool.returnOpens", "return")
+    ("tool.deleteTrash", "trash.fill")
+    ("tool.deleteBack", "delete.left.fill")
+    ("tool.escUp", "arrow.up.doc.fill")
+    ("tool.pasteAsFile", "doc.on.clipboard.fill")
+    ("tool.reopenTab", "arrow.uturn.backward.circle.fill")
+    ("tool.middleClick", "sidebar.left")
+    ("tool.fitColumns", "rectangle.split.3x1.fill")
+    ("tool.finderNewWindow", "macwindow")
+    ("tool.quitCloses", "xmark.rectangle.fill")
+    ("tool.finderVisor", "folder.fill")
+    ("tool.terminalVisor", "terminal.fill")
+    ("tool.invert", "checklist")
+    ("tool.moveCopy", "folder.badge.plus")
+    ("tool.autoQuit", "timer.circle.fill")
+    ("tool.dmgLicense", "signature")
+    ("tool.hideShortcutsBanners", "bell.slash.fill")
+    ("tool.noTextClippings", "doc.text.fill")
+    ("tool.safariDeleteNav", "safari.fill")
+    ("tool.textEditBlank", "doc.fill")
+    ("tool.shotsAutoEdit", "pencil.tip.crop.circle")
+    ("tool.shotsPointer", "cursorarrow")
+    ("tool.shotsArchive", "archivebox")
+]

@@ -1,0 +1,101 @@
+/// Where everything in the sheet is, in points from the top left corner of the display.
+namespace folders
+
+pub const CELL: f64 = 104.0
+pub const ICON: f64 = 64.0
+/// The most one page shows.
+pub const PER_PAGE: u64 = 18
+pub const HEADER: f64 = 58.0
+pub const INSET: f64 = 22.0
+/// How many icons a tile shows of what it holds.
+pub const CLUSTER: u64 = 9
+pub const ROUND: f64 = 16.0
+
+pub fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+fn most(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+priv fn rows_of(count: u64, columns: u64) -> u64 { (count + columns - 1) / columns }
+
+/// The cells of a sheet.
+@derive(Copy, Eq, Show)
+pub struct Grid {
+    pub columns: u64
+    pub rows: u64
+    pub pages: u64
+}
+
+/// Files always have the same room, so the sheet does not jump once they are read. Apps have as much
+/// as they need.
+pub fn grid(files: bool, count: u64) -> Grid {
+    let pages = most(rows_of(count, PER_PAGE), 1)
+    if files { return Grid { columns: 6, rows: 3, pages } }
+    let columns = least(most(count, 3), 6)
+    Grid { columns, rows: most(rows_of(least(most(count, 1), PER_PAGE), columns), 1), pages }
+}
+
+pub fn Grid.width(g: Grid) -> f64 { g.columns.to_f64() * CELL + INSET * 2.0 }
+pub fn Grid.height(g: Grid) -> f64 { HEADER + g.rows.to_f64() * CELL + (if g.pages > 1 { 26.0 } else { 0.0 }) + 16.0 }
+
+/// A rect of AppKit, seen from the top left corner of the display.
+pub fn local(r: place.Rect, display: place.Rect) -> place.Rect {
+    place.Rect { x: r.x - display.x, y: display.far() - r.far(), w: r.w, h: r.h }
+}
+
+pub fn middle_x(r: place.Rect) -> f64 { r.x + r.w / 2.0 }
+pub fn middle_y(r: place.Rect) -> f64 { r.y + r.h / 2.0 }
+
+/// Where the open sheet is: above its tile, or in the middle for a tile that is not on the bar.
+pub fn target(g: Grid, display: place.Rect, origin: place.Rect, above: bool) -> place.Rect {
+    let (w, h) = (g.width(), g.height())
+    if !above { return place.Rect { x: (display.w - w) / 2.0, y: ((display.h - h) / 2.0).max(40.0), w, h } }
+    let x = (middle_x(origin) - w / 2.0).max(16.0).min((display.w - w - 16.0).max(16.0))
+    place.Rect { x, y: (origin.y - 22.0 - h).max(40.0), w, h }
+}
+
+/// Where the icon with this number on the page sits in the open sheet.
+pub fn grid_slot(i: u64, columns: u64, sheet: place.Rect) -> place.Rect {
+    place.Rect {
+        x: sheet.x + INSET + (i % columns).to_f64() * CELL + (CELL - ICON) / 2.0
+        y: sheet.y + HEADER + (i / columns).to_f64() * CELL + 4.0
+        w: ICON, h: ICON
+    }
+}
+
+/// The small icons a tile shows of what it holds.
+@derive(Copy, Eq, Show)
+pub struct Cluster { pub columns: u64, pub rows: u64, pub side: f64, pub gap: f64 }
+
+pub fn cluster(count: u64, h: f64) -> Cluster {
+    let shown = least(count, CLUSTER)
+    let columns: u64 = if shown <= 1 { 1 } else if shown <= 4 { 2 } else { 3 }
+    let u = h / 56.0
+    let gap = 2.0 * u
+    Cluster { columns, rows: rows_of(shown, columns), side: (h - 14.0 * u - gap * (columns - 1).to_f64()) / columns.to_f64(), gap }
+}
+
+/// Where the same icon sits on the tile. What the tile does not show comes out of its middle.
+pub fn mini_slot(i: u64, count: u64, origin: place.Rect) -> place.Rect {
+    let c = cluster(count, origin.h)
+    if i >= CLUSTER { return place.Rect { x: middle_x(origin) - c.side / 2.0, y: middle_y(origin) - c.side / 2.0, w: c.side, h: c.side } }
+    let w = c.columns.to_f64() * c.side + c.gap * (c.columns - 1).to_f64()
+    let h = c.rows.to_f64() * c.side + c.gap * (most(c.rows, 1) - 1).to_f64()
+    place.Rect {
+        x: middle_x(origin) - w / 2.0 + (i % c.columns).to_f64() * (c.side + c.gap)
+        y: middle_y(origin) - h / 2.0 + (i / c.columns).to_f64() * (c.side + c.gap)
+        w: c.side, h: c.side
+    }
+}
+
+/// The rect at `t` of the way from `a` to `b`. A bouncing spring goes a little past the end.
+pub fn between(a: place.Rect, b: place.Rect, t: f64) -> place.Rect {
+    place.Rect { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, w: (a.w + (b.w - a.w) * t).max(0.0), h: (a.h + (b.h - a.h) * t).max(0.0) }
+}
+
+const SHELF_ROW: f64 = 36.0
+/// How high the list of the shelf gets before it scrolls.
+priv const SHELF_LIST: f64 = 320.0
+
+/// The height of the shelf's list with that many files.
+pub fn shelf_list(count: u64) -> f64 { (count.to_f64() * (SHELF_ROW + 2.0) - 2.0).max(0.0).min(SHELF_LIST) }
+
+/// The size of the shelf's popover.
+pub fn shelf_size(count: u64) -> (f64, f64) { (300.0, if count == 0 { 65.0 } else { 54.0 + shelf_list(count) }) }

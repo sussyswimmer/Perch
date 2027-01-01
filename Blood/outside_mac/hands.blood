@@ -1,0 +1,161 @@
+/// What the weather, the calendar, the focus session, the toggles and the screen time do through
+/// macOS. `Hands` is kept by the loop; `work` runs on a worker. Nothing here has a window of its own,
+/// so nobody hands one over.
+namespace outside_mac
+
+/// `std.Unsafe` stands beside both, for Grayscale and the brightness: macOS has them only as private
+/// calls.
+pub layer Work = { mac_system.Work, mac_windows.AppReach, mac_sound.Hal, mac.Apps, Weeks }
+pub layer Loop = {
+    mac_system.Hearing, mac_system.Places, mac_system.PlaceNames, mac_system.Calendars, mac_system.CalendarQuestion, mac_system.Private
+    mac_system.Lights, mac_menus.ChooseWork, mac_input.Reads, mac.Pipe, mac.Apps, objc.BlockSys, objc.DarwinBlockRuntime
+}
+
+/// The marks of what macOS answers later.
+const ACCESS: u32 = 1
+const CALENDARS: u32 = 2
+const PLACE: u32 = 3
+const NAME: u32 = 4
+const APP: u32 = 5
+
+pub struct Hands {
+    /// The way to the calendars, from the first time someone looks at them.
+    store: Option<mac_system.CalendarStore> = Option.None
+    ear: Option<mac_system.Ear> = Option.None
+    finder: Option<mac_system.Finder> = Option.None
+    question: Option<mac_system.PlaceQuestion> = Option.None
+    /// The place that is being named.
+    spot: mac_system.Spot = mac_system.Spot { latitude: 0.0, longitude: 0.0 }
+    /// The window for picking an app is open.
+    choosing: bool = false
+}
+
+pub enum Job {
+    LookAround
+    Weather { question: outside.Question, now: f64 }
+    ReadDays { store: mac_system.CalendarStore, range: outside.Range, from: f64, to: f64 }
+    Hide { pid: i32 }
+    ReadSite { pid: i32, bundle_id: str }
+    NameApps(Vec<str>)
+    ReadSwitches { all: bool }
+    Turn { id: str, on: bool }
+    FlipSystem { id: str }
+    Shortcut(str)
+    ReadUsage { dir: str }
+    WriteUsage { dir: str, text: str }
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<outside.Msg, Job>) -> Hands { Hands {} }
+
+/// Nothing of this feature stays on the screen outside Perch's windows, so there is nothing to keep.
+pub fn keep(mut _h: Hands, _s: outside.State, _p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<outside.Msg, Job>) needs { Loop } {}
+
+pub fn take(mut h: Hands, ask: outside.Ask, _s: outside.State, _p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<outside.Msg, Job>) needs { Loop, std.Unsafe } {
+    match ask {
+        // The app answers these: they belong to other features, or to all of them.
+        .Shared(_) | .Menu(_) | .Label { .. } | .CloseNotch | .Chime | .KeepAwake { .. } | .LetSleep => {}
+        .LookAround => out.jobs.push(.LookAround)
+        .Weather(question) => out.long.push(.Weather { question: question.clone(), now: w.now() })
+        .Locate => h.locate(door, mut out)
+        .NamePlace { latitude, longitude } => {
+            if h.question is .Some(q) { let _ = q.end() }
+            h.spot = mac_system.Spot { latitude, longitude }
+            h.question = mac_system.name_place(h.spot, door.box, door.tag(NAME))
+            if h.question is .None { out.heard.push(.Named { latitude, longitude, name: "Here" }) }
+        }
+        .CalendarAccess => {
+            h.open_store(door)
+            out.heard.push(.CalendarIs(access()))
+        }
+        .AskForCalendar => {
+            h.open_store(door)
+            if h.store is .Some(s) { s.ask(door.box, door.tag(ACCESS)) }
+        }
+        .ReadDays { range, from, to } => if h.store is .Some(store) { out.jobs.push(.ReadDays { store, range, from, to }) }
+        .HideApp { pid } => out.jobs.push(.Hide { pid })
+        // The first script for a browser waits until the person has answered macOS.
+        .ReadSite { pid, bundle_id } => out.long.push(.ReadSite { pid, bundle_id: bundle_id.clone() })
+        .ChooseApp => if !h.choosing {
+            h.choosing = true
+            mac_menus.choose_files_later(0, mac_menus.Opening { kinds: [mac_menus.KIND_APP], start: "/Applications" }, door.tag(APP), door.box)
+        }
+        .NameApps(ids) => out.jobs.push(.NameApps(ids.clone()))
+        .ReadSwitches { all } => out.jobs.push(.ReadSwitches { all })
+        // The dark look goes through another app, which macOS may first ask the person about.
+        .Turn { id, on } => if id == "dark" { out.long.push(.Turn { id: id.clone(), on }) } else { out.jobs.push(.Turn { id: id.clone(), on }) }
+        .FlipSystem { id } => out.jobs.push(.FlipSystem { id: id.clone() })
+        .StepBrightness { up } => {
+            let display = mac_system.main_display()
+            let _ = mac_system.set_brightness(display, mac_system.stepped_level(mac_system.brightness(display), if up { 1.0 } else { -1.0 }))
+        }
+        // A shortcut runs as long as it likes.
+        .Shortcut(name) => out.long.push(.Shortcut(name.clone()))
+        .ReadUsage => out.jobs.push(.ReadUsage { dir: w.dir.clone() })
+        .WriteUsage(text) => out.jobs.push(.WriteUsage { dir: w.dir.clone(), text: text.clone() })
+        .LookIdle => out.heard.push(.Idle(mac_input.Reads.idle(0, ANY_INPUT)))
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: outside.State, _w: world.World, door: mac.Door, mut out: mac.Out<outside.Msg, Job>) needs { Loop } {
+    if n.kind != .Job || n.area() != door.area { return }
+    match n.mark() {
+        ACCESS => out.heard.push(.CalendarIs(access()))
+        CALENDARS => out.heard.push(.CalendarNews)
+        PLACE => h.hear_place(mac_system.place_news(n), mut out)
+        NAME => if h.question is .Some(q) {
+            h.question = .None
+            out.heard.push(.Named { latitude: h.spot.latitude, longitude: h.spot.longitude, name: q.end() })
+        }
+        APP => {
+            h.choosing = false
+            let paths = mac_menus.chosen(n)
+            if paths.is_empty() { return }
+            let id = mac.bundle_id_of(paths[0])
+            if id != "" { out.heard.push(.AppChosen { bundle_id: id }) }
+        }
+        _ => {}
+    }
+}
+
+/// Stops listening. The store stays: a worker may still be reading from it, and Perch ends right after.
+pub fn end(mut h: Hands, _s: outside.State) needs { Loop } {
+    if h.ear is .Some(e) { e.end() }
+    if h.question is .Some(q) { let _ = q.end() }
+    if h.finder is .Some(f) { f.end() }
+    h.ear = .None
+    h.question = .None
+    h.finder = .None
+}
+
+/// Any input of any kind: the number macOS has for it when asked how long ago the last one was.
+priv const ANY_INPUT: u32 = 0xFFFF_FFFF
+
+priv fn access() -> outside.Access needs { mac_system.Calendars } { known_access(mac_system.calendar_access()) }
+
+fn known_access(a: mac_system.Access) -> outside.Access { match a { .NotAsked => .NotAsked, .Granted => .Granted, .Denied => .Denied } }
+
+/// Opens the calendars once and listens for changes by other apps.
+priv fn Hands.open_store(mut h: Hands, door: mac.Door) needs { Loop } {
+    if h.store is .Some(_) { return }
+    h.store = mac_system.open_calendars()
+    if h.store is .Some(s) { h.ear = s.watch(door.box, door.tag(CALENDARS)) }
+}
+
+priv fn Hands.locate(mut h: Hands, door: mac.Door, mut out: mac.Out<outside.Msg, Job>) needs { Loop } {
+    if h.finder is .None { h.finder = mac_system.open_finder(door.box, door.tag(PLACE)) }
+    let .Some(f) = h.finder else { out.heard.push(.Located(.Lost)); return }
+    if f.look() == .Denied { out.heard.push(.Located(.Refused)) }
+}
+
+priv fn Hands.hear_place(mut h: Hands, news: mac_system.PlaceNews, mut out: mac.Out<outside.Msg, Job>) needs { Loop } {
+    let .Some(f) = h.finder else { return }
+    match news {
+        .AccessChanged => match f.access() {
+            .Denied => out.heard.push(.Located(.Refused))
+            .Granted => { let _ = f.look() }
+            .NotAsked => {}
+        }
+        .Found { spot } => out.heard.push(.Located(.At { latitude: spot.latitude, longitude: spot.longitude }))
+        .Lost => out.heard.push(.Located(.Lost))
+    }
+}

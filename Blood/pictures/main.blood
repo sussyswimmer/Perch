@@ -55,6 +55,120 @@ fn noting() -> core.State needs { layout.Ids } {
     s
 }
 
+/// A dock with these tiles, and made-up content in every feature. A tile's id is its place, from 0.
+fn filled(kinds: [layout.Kind]) -> core.State needs { layout.Ids } {
+    let tiles: Vec<layout.Tile> = []
+    for k in kinds { tiles.push(layout.Tile { id: "${tiles.len()}", ..layout.Tile.new(k) }) }
+    let space = layout.Space { id: "one", tiles: move tiles, pinned: [], look: layout.palette("Dark") }
+    let s = core.State.new(prefs.Table.new(), layout.Layout { spaces: [space], current: 0, displays: std.BTreeMap.new() })
+    s.world.demo = true
+    s.world.home = "/Users/sam"
+    s.world.version = "2.4"
+    s.world.here.now = NOW
+    s.folders = folders.State.demo()
+    s.gauges = gauges.State.demo(NOW)
+    s.clocks = clocks.demo(s.world)
+    s.outside = outside.State.demo(s.world.here)
+    s.music = music.demo(s.world)
+    s.prefs.put("shelf", .Words { texts: ["/Users/sam/Desktop/Budget.xlsx", "/Users/sam/Downloads/Poster.png", "/Users/sam/notes.txt"] })
+    // The sound the tile plays is the one that is chosen.
+    s.prefs.apply(prefs.word(prefs.AMBIENCE_KIND, "waves"))
+    s
+}
+
+/// What a click or macOS would tell.
+fn tell(mut s: core.State, move msg: core.Msg) needs { layout.Ids } {
+    let none = ui.Cmds.new<core.Msg>()
+    core.update(mut s, move msg, mut none)
+}
+
+/// The tiles by their category, so that each bar fits on a screen.
+fn bars(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let all: Vec<(str, Vec<layout.Kind>)> = [
+        ("clocks", [layout.Kind.DotClock, .DigitalClock, .NumeralClock, .TimeConverter, .Date, .MonthGrid, .DaysLeft, .Daylight, .Events])
+        ("gauges", [layout.Kind.Monitor, .Cpu, .Ram, .Network, .Disk, .Battery, .TopMemory, .TopCpu, .Pomodoro])
+        ("music", [layout.Kind.Music, .Sounds, .Weather, .Toggles, .ScreenTime, .Listening, .Focus, .Tally])
+        ("apps", [layout.Kind.ActiveApps, .AppGroup, .Folder, .Downloads, .Shelf, .Shortcuts, .Apps, .App, .Link, .Trash])
+    ]
+    let good = true
+    for (name, kinds) in all {
+        let s = filled(kinds)
+        good = draw(.Dock, "${dir}/bar_${name}.png", mut s) && good
+    }
+    good
+}
+
+/// The cards over their tiles, the windows of an app, and the sheets.
+fn over_tiles(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    for (name, kind) in [("clock", layout.Kind.DotClock), ("calendar", .Date), ("weather", .Weather), ("music", .Music), ("system", .Monitor)] {
+        let s = filled([.Pomodoro, kind, .Trash])
+        tell(mut s, .Woken)
+        s.hover = hover.demo_card(s.world, "1")
+        s.world.card = .Some("1")
+        good = draw(.Hover(.Card), "${dir}/card_${name}.png", mut s) && good
+    }
+    let apps = demo()
+    tell(mut apps, .Woken)
+    apps.world.apps = [world.App { pid: 101, name: "Safari", path: "/Applications/Safari.app" }]
+    for spot in apps.world.bar.spots {
+        if spot.path == "/Applications/Safari.app" {
+            apps.hover = hover.demo_preview(apps.world, spot.id, [hover.Thumb { id: 1, title: "Example page" }, hover.Thumb { id: 2, title: "Inbox with a rather long title" }])
+            break
+        }
+    }
+    good = draw(.Hover(.Preview), "${dir}/preview.png", mut apps) && good
+    for (name, kind) in [("apps", layout.Kind.ActiveApps), ("folder", .Downloads)] {
+        let s = filled([.Pomodoro, kind, .Trash])
+        tell(mut s, .Woken)
+        s.folders = folders.demo_sheet(s.world, s.dock.layout.tiles()[1])
+        good = draw(.Folders(.Sheet), "${dir}/sheet_${name}.png", mut s) && good
+    }
+    good
+}
+
+/// Each popover, opened by the message of the click that opens it.
+fn popovers(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    let all = [
+        ("pomodoro", core.Msg.Clocks(.PomodoroPanel(.Spot("1"))))
+        ("sounds", .Music(.SoundPanel { id: "0" }))
+        ("volume", .Music(.Act { at: "0", act: .Volume }))
+        ("queue", .Music(.Act { at: "0", act: .Queue }))
+    ]
+    for (name, msg) in all {
+        let s = filled([.Music, .Pomodoro, .Shelf])
+        tell(mut s, .Woken)
+        tell(mut s, msg.clone())
+        good = draw(.Popover, "${dir}/popover_${name}.png", mut s) && good
+    }
+    let s = filled([.Shelf])
+    tell(mut s, .Woken)
+    let shelf = s.dock.layout.tiles()[0].clone()
+    tell(mut s, .Folders(.Tap { tile: shelf, side: 52.0, radius: 14.0 }))
+    draw(.Popover, "${dir}/popover_shelf.png", mut s) && good
+}
+
+/// The windows of their own: the Library, an icon, the panel, and the pages of the settings that
+/// belong to features.
+fn windows(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    let s = filled([.DotClock, .Music, .Trash])
+    s.library = library.State.demo()
+    good = draw(.Library(.Library), "${dir}/library_presets.png", mut s) && good
+    s.library.shop.section = .All
+    good = draw(.Library(.Library), "${dir}/library_all.png", mut s) && good
+    good = draw(.Library(.Icon), "${dir}/library_icon.png", mut s) && good
+    good = draw(.Library(.Panel), "${dir}/panel.png", mut s) && good
+    s.library = library.State {}
+    s.settings = settings.State.demo()
+    for id in ["general", "widgets", "appearance", "panel", "daylight", "focus", "music"] {
+        s.settings.router.go(id)
+        good = draw(.Settings(.Window), "${dir}/settings_${id}.png", mut s) && good
+    }
+    good
+}
+
 fn draw(win: core.Win, path: str, mut s: core.State) -> bool needs { ui.WindowHost, layout.Ids } {
     let r = runner.Runner.open_headless<core.Win, core.Msg>()
     defer r.close()
@@ -71,7 +185,11 @@ fn run(dir: str) -> u8 needs { ui.WindowHost, layout.Ids } {
     let four = noting()
     let all = draw(.Dock, "${dir}/dock.png", mut one) && draw(.Dock, "${dir}/dock_edit.png", mut two) && draw(.Dock, "${dir}/dock_drag.png", mut three)
         && draw(.Notes(.Pad), "${dir}/notes.png", mut four)
-    if all { 0 } else { 1 }
+    let more = bars(dir)
+    let over = over_tiles(dir)
+    let open = popovers(dir)
+    let own = windows(dir)
+    if all && more && over && open && own { 0 } else { 1 }
 }
 
 pub fn main() -> u8 { provide { ui.WindowHost, std.sys.Random = std.sys.Random.Live, layout.Ids = layout.Ids.Live } { run(".") } }

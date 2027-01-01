@@ -1,0 +1,181 @@
+/// What takes time: the disk, other programs and questions that other apps answer.
+namespace settings_mac
+
+pub enum Job {
+    Facts { known: settings.Facts, home: str }
+    AskPlayer { id: str, known: settings.Facts, home: str }
+    Check { permission: settings.Permission, why: str, known: settings.Facts, home: str }
+    Apps { home: str }
+    Names
+    Moving { dir: str, icons: Vec<(str, str)> }
+    Wallpaper { path: str }
+    Own { dir: str }
+    Snippets { dir: str }
+    Save { path: str, text: str }
+    /// `key` is the sign on the key, and the apps are their processes with their names.
+    Users { id: str, combo: launcher.Combo, key: Option<str>, apps: Vec<(i32, str)> }
+    Export { path: str, text: str }
+    Import { path: str }
+    Script { source: str, home: str }
+    Shortcut { name: str, home: str }
+    /// `id` is a new id for the place that asks for one, and `paste` the key with the v.
+    Snippet { text: str, here: almanac.Here, id: str, paste: u16 }
+}
+
+pub fn work(job: Job, _door: mac.Door, tell: |move settings.Msg|) needs { Work } {
+    match job {
+        .Facts { known, home } => tell(.Facts(all_facts(known, home)))
+        .AskPlayer { id, known, home } => {
+            let _ = mac_system.may_send(id, true)
+            tell(.Facts(all_facts(known, home)))
+        }
+        .Check { permission, why, known, home } => if !all_facts(known, home).gives(permission) { tell(.Explain { permission, why: why.clone() }) }
+        .Apps { home } => tell(.Apps(all_apps(home)))
+        .Names => tell(.Names(shortcut_names()))
+        .Moving { dir, icons } => tell(.Moving([path.clone() for (path, picture) in icons if is_there("${dir}/Icons/${settings.film_of(picture)}")]))
+        .Wallpaper { path } => {
+            let picture = mac_screen.read_picture(path, WALLPAPER) ?? mac_screen.Picture {}
+            tell(.Wallpaper { path: path.clone(), looks: settings.wallpaper_looks(picture.width, picture.height, picture.rgba) })
+        }
+        .Own { dir } => {
+            tell(.OwnRead(text_of("${dir}/${settings.OWN_FILE}")))
+            tell(.Snippets(snippets_in(dir)))
+        }
+        .Snippets { dir } => tell(.Snippets(snippets_in(dir)))
+        .Save { path, text } => { let _ = write(path, text) }
+        .Users { id, combo, key, apps } => tell(.Users { id: id.clone(), combo, users: users_of(combo, key, apps) })
+        .Export { path, text } => tell(.Exported { problem: write(path, text) ?? "" })
+        .Import { path } => tell(.ImportRead { text: if size_of(path) < settings.LARGEST_IMPORT { text_of(path) ?? "" } else { "" } })
+        .Script { source, home } => tell(.ScriptEnded { source: source.clone(), status: mac_system.run_quietly("/bin/zsh", ["-c", source.clone()], home).status })
+        .Shortcut { name, home } => { let _ = mac_system.run_quietly("/usr/bin/shortcuts", ["run", name.clone()], home) }
+        .Snippet { text, here, id, paste } => if put_in(text, here, id, paste) { tell(.Ask(world.tell("settings", "doc.on.clipboard", "Copied the snippet", "Press ⌘V. Typing it needs Accessibility"))) }
+    }
+}
+
+/// How large the desktop picture is read: more than enough for its colours.
+const WALLPAPER: u64 = 320
+const SPOTIFY: str = "com.spotify.client"
+const MUSIC: str = "com.apple.Music"
+
+fn granted(yes: bool) -> settings.Grant { if yes { .Yes } else { .No } }
+
+fn player(id: str) -> settings.Grant needs { Work } {
+    match mac_system.may_send(id, false) { .Allowed => .Yes, .Denied => .No, .NotAsked => .NotAsked, .NotRunning => .Unknown }
+}
+
+/// The facts with what the loop could not ask without stopping.
+fn all_facts(known: settings.Facts, home: str) -> settings.Facts needs { Work } {
+    settings.Facts {
+        access: granted(mac_windows.is_trusted())
+        screen: granted(mac_screen.may_see())
+        disk: granted(mac_system.full_disk_access(home))
+        calendar: match mac_system.calendar_access() { .Granted => .Yes, .Denied => .No, .NotAsked => .NotAsked }
+        spotify: player(SPOTIFY)
+        music: player(MUSIC)
+        dock_hidden: mac_windows.SystemDock.is_hidden()
+        ..known.clone()
+    }
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// The text of a file, or nothing when it is not there or not text.
+fn text_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return .None }
+    .Some(move text)
+}
+
+fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return 0 }
+    st.len
+}
+
+/// Writes a file in one step, for this person alone from its first byte on. Answers what went wrong.
+fn write(path: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    let parts = path.split("/")
+    std.sys.Fs.make_dir_all(std.text.join([p.clone() for p in parts[0..parts.len() - 1]], "/")) catch { _ => {} }
+    let file = std.sys.AtomicFile.create(path, 0o600u32) catch { e => return .Some("${e}") }
+    file.write_all(std.bytes.of_str(text)) catch { e => { std.sys.AtomicFile.abort(move file); return .Some("${e}") } }
+    std.sys.AtomicFile.commit(move file) catch { e => return .Some("${e}") }
+    .None
+}
+
+fn snippets_in(dir: str) -> Vec<launcher.Snippet> needs { std.sys.Fs } {
+    let .Some(text) = text_of("${dir}/${launcher.SNIPPETS_FILE}") else { return [] }
+    launcher.read_snippets(std.bytes.of_str(text)) ?? []
+}
+
+/// The names of the shortcuts of the app Shortcuts, in the order of the alphabet.
+fn shortcut_names() -> Vec<str> needs { Work } {
+    let all = [launcher.trim(line) for line in mac_system.run("/usr/bin/shortcuts", ["list"]).out.split("\n")]
+    all.retain({ n => n != "" })
+    all.sort_by({ a, b => mac_system.plain_order(a, b) })
+    all
+}
+
+/// The apps of this Mac as the list in Settings has them.
+fn all_apps(home: str) -> Vec<settings.Installed> needs { Work } {
+    let folders: Vec<str> = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", "${home}/Applications", "/System/Library/CoreServices/Applications"]
+    // One level down, for the folders some apps install into.
+    for name in names_in("/Applications") { if !name.ends_with(".app") && !name.starts_with(".") { folders.push("/Applications/${name}") } }
+    let paths: Vec<str> = []
+    for folder in folders { for name in names_in(folder) { if name.ends_with(".app") { paths.push("${folder}/${name}") } } }
+    paths.push("/System/Library/CoreServices/Finder.app")
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<settings.Installed> = []
+    for path in paths {
+        if !seen.insert(path.clone()) { continue }
+        mac.pooled() { out.push(settings.Installed { name: mac.shown_name(path), path: path.clone(), bundle_id: mac.bundle_id_of(path) }) }
+    }
+    out.sort_by({ a, b => mac_system.finder_order(a.name, b.name) })
+    out
+}
+
+fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) catch { _ => return [] }
+    [one.name.clone() for one in all]
+}
+
+/// How many apps are named, and how long in nanoseconds the search may take.
+const MOST_USERS: u64 = 4
+const SEARCH: u64 = 4_000_000_000
+
+/// The open apps that have a menu item on these keys, as "App: Menu Item". Asks each of them in turn.
+fn users_of(combo: launcher.Combo, key: Option<str>, apps: [(i32, str)]) -> Vec<str> needs { Work } {
+    let out: Vec<str> = []
+    if !mac_windows.is_trusted() { return out }
+    let ends = std.sys.Clock.now() + SEARCH
+    for (pid, name) in apps {
+        if out.len() >= MOST_USERS || std.sys.Clock.now() >= ends { break }
+        if mac_windows.command_on_keys(pid, combo.code, combo.mods, key, ends) is .Some(title) { out.push("${if name == "" { "An app" } else { name }}: ${title}") }
+    }
+    out
+}
+
+/// More than this on the clipboard is not taken along, and the text is typed instead.
+const MOST_KEPT: u64 = 30_000_000
+
+/// Puts a snippet where the cursor is. Without the permission it is copied instead, and then this
+/// answers true.
+fn put_in(text: str, here: almanac.Here, id: str, paste: u16) -> bool needs { Work } {
+    let trusted = mac_windows.is_trusted()
+    // A shortcut's own keys would turn the typing into commands.
+    if trusted { mac_input.wait_for_free_keys() }
+    let full = launcher.expand(text, here, || id.clone(), || mac_screen.board_text(.Clipboard) ?? "")
+    if !trusted {
+        let _ = mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: [] })
+        return true
+    }
+    if full == "" { return false }
+    std.sys.Clock.sleep(std.time.millis(12))
+    if mac_input.is_typed(full) { mac_input.type_text(full); return false }
+    let .Some(items) = mac_screen.board_items(.Clipboard, MOST_KEPT) else { mac_input.type_text(full); return false }
+    // Other programs that watch the clipboard pass over what has this mark.
+    let marks: Vec<str> = [mac_screen.TRANSIENT]
+    let .Some(ours) = mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: marks.clone(), only_here: true }) else { return false }
+    mac_input.press(paste, mac_input.COMMAND)
+    // The app in front reads the clipboard in this time. What someone copies meanwhile stays.
+    std.sys.Clock.sleep(std.time.millis(450))
+    let _ = mac_screen.put_back(.Clipboard, items, marks, ours)
+    false
+}

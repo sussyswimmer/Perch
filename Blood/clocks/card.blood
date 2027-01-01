@@ -1,0 +1,235 @@
+/// The card of the clocks: the time at home, other cities, the globe, and a curve of the day to drag.
+namespace clocks
+
+/// The card is 604 by 292 with 18 around it. The cities stand at the left and the globe at the right.
+const CITIES_WIDTH: f32 = 322.0
+const GLOBE_WIDTH: f32 = 228.0
+const CELL_WIDTH: f32 = 157.0
+const CURVE_HIGH: f64 = 54.0
+
+/// `t` is the tile a card is drawn with.
+fn State.clock_card<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let .Some(a) = s.atlas else { return }
+    let at = w.now() + s.card.by.offset.to_f64() * 60.0
+    let list = s.places(one, p, w)
+    v.row("clock", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets.all(18.0), align: .Start }) { mut v =>
+        v.col("left", ui.Box { w: points(CITIES_WIDTH), h: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.col("top", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                s.card_head(a, t, at, p, w, mut v, { move m => wrap(move m) })
+                if s.card.query == "" { s.cities(a, one, list, t, at, p, w, mut v, { move m => wrap(move m) }) } else { s.found(a, one, t, at, p, w, mut v, { move m => wrap(move m) }) }
+            }
+            s.city_field(one, t, mut v, { move m => wrap(move m) })
+        }
+        v.col("right", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+            v.row("room", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => s.globe(a, one, list, t, at, w, mut v, { move m => wrap(move m) }) }
+            s.card_hint(a, list, t, at, p, w, mut v)
+        }
+    }
+}
+
+/// "9:41 AM" in a zone.
+priv fn hour_text(a: Atlas, zone: str, at: f64, p: prefs.Table, w: world.World) -> str {
+    let .Some(z) = a.zone(zone) else { return "" }
+    daylight.clock_text(z, instant_of(at), counts_to_24(p, w))
+}
+
+priv fn set<M>(mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight = .Regular) {
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: ui.Font { tabular_digits: true, ..film.type_of(size, weight) } }))
+}
+
+priv fn State.card_head<M: std.Storable>(s: State, a: Atlas, t: film.Tile, at: f64, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let offset = s.card.by.offset
+    let home = a.home(w)
+    v.row("head", ui.Box { w: .Fill, h: points(64.0), align: .Start, justify: .SpaceBetween }) { mut v =>
+        v.col("now", ui.Box { w: .Hug, gap: 1.0, align: .Start }) { mut v =>
+            set(mut v, "time", hour_text(a, w.here.zone_name, at, p, w), 29.0, t.fg(), .Medium)
+            set(mut v, "home", if offset == 0 { home.name } else { "${home.name}  ${daylight.offset_text(offset).lower()}" }, 12.0, if offset == 0 { t.fg() } else { line_ink(t) }, .Semibold)
+            set(mut v, "day", w.here.full_day(at), 11.0, t.dim())
+        }
+        let wall = almanac.wall(w.here.zone, at)
+        day_curve(t, (wall.second / 60).to_f64() / 1440.0, mut v)
+        v.on_click(wrap(.ResetCurve))
+        hand(mut v, .Curve, CURVE_WIDTH, .None, { move m => wrap(move m) })
+        adjust(mut v, .Curve, offset, { move m => wrap(move m) })
+        v.describe_label("Try another time")
+    }
+}
+
+priv fn curve_point(share: f64) -> ui.canvas.Pt {
+    let height = (1.0 - (share * std.f64.TAU).cos()) / 2.0
+    ui.canvas.Pt.new((5.0 + share * (CURVE_WIDTH - 10.0)).to_f32(), (CURVE_HIGH - 6.0 - height * (CURVE_HIGH - 12.0)).to_f32())
+}
+
+/// The day as a wave from midnight to midnight, over the horizon while it is light, with a dot at the time.
+priv fn day_curve<M>(t: film.Tile, now: f64, mut v: ui.View<M>) {
+    let (wide, high) = (CURVE_WIDTH, CURVE_HIGH)
+    let (wave, level, halo, dot) = (t.shade(0.4), t.shade(0.2), t.shade(0.14), t.fg())
+    v.canvas_static("curve", ui.Size { w: wide.to_f32(), h: high.to_f32() }) { mut c =>
+        for step in 1..=48 {
+            c.line(curve_point((step - 1).to_f64() / 48.0), curve_point(step.to_f64() / 48.0), ui.canvas.StrokeStyle { width: 1.2, ink: wave, caps: ui.CAP_ROUND })
+        }
+        c.line(ui.canvas.Pt.new(0.0, high.to_f32() / 2.0), ui.canvas.Pt.new(wide.to_f32(), high.to_f32() / 2.0), ui.canvas.StrokeStyle { width: 1.0, ink: level })
+        let at = curve_point(now)
+        disc(mut c, at.x.to_f64(), at.y.to_f64(), 16.0, halo)
+        disc(mut c, at.x.to_f64(), at.y.to_f64(), 8.0, dot)
+    }
+}
+
+/// Two cities in a row.
+priv fn pairs<M>(mut v: ui.View<M>, count: u64, cell: |u64, mut ui.View<M>| -> ()) {
+    v.col("cities", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        for line in 0..(count + 1) / 2 {
+            v.row_at("line", line, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                for i in line * 2..std.num.min(line * 2 + 2, count) { v.row_at("place", i, ui.Box { w: .Hug, h: .Hug }) { mut v => cell(i, mut v) } }
+            }
+        }
+    }
+}
+
+priv fn State.cities<M: std.Storable>(s: State, a: Atlas, one: layout.Tile, list: [globe.WorldPlace], t: film.Tile, at: f64, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    pairs(mut v, list.len(), { i, mut v =>
+        let place = list[i]
+        v.stack("city", ui.Box { w: points(CELL_WIDTH), h: points(52.0) }) { mut v =>
+            let over = list.len() > 3 && v.hover_within(v.scope_id())
+            city_cell(t, place, difference(a, place, at, w), hour_text(a, place.zone, at, p, w), at, s.card.target == .Some(i), over, mut v)
+            v.on_click(wrap(.Target { tile: one.clone(), at: i }))
+            if over {
+                v.row("corner", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(3.0), align: .Start, justify: .End }) { mut v =>
+                    v.row("remove", ui.Box { w: points(22.0), h: points(22.0), align: .Center, justify: .Center }) { mut v => sign(mut v, "x", "xmark", 8.5, t.dim(), 3u8) }
+                    v.on_click(wrap(.Remove { tile: one.clone(), at: i }))
+                    v.describe_label("Remove ${place.name}")
+                }
+            }
+        }
+    })
+}
+
+/// What the field finds: up to four cities with their countries.
+priv fn State.found<M: std.Storable>(s: State, a: Atlas, one: layout.Tile, t: film.Tile, at: f64, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let cities = a.world.search(s.card.query, 4)
+    if cities.is_empty() {
+        v.row("none", ui.Box { w: .Fill, h: points(60.0), align: .Center, justify: .Center }) { mut v => set(mut v, "text", "No city by that name. Pick the place on the globe.", 12.0, t.dim()) }
+        return
+    }
+    pairs(mut v, cities.len(), { i, mut v =>
+        let place = cities[i].place()
+        city_cell(t, place, cities[i].country, hour_text(a, place.zone, at, p, w), at, false, false, mut v)
+        v.on_click(wrap(.Choose { tile: one.clone(), place }))
+    })
+}
+
+priv fn sign<M>(mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 2u8) {
+    v.icon_styled(key, name, ui.Size { w: size * 1.4, h: size * 1.4 }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    v.decorative()
+}
+
+priv fn city_cell<M>(t: film.Tile, place: globe.WorldPlace, under: str, time: str, at: f64, chosen: bool, over: bool, mut v: ui.View<M>) {
+    let day = place.is_day(at.to_i64())
+    let look = ui.Style { pressed_opacity: .Some(0.7), transition: film.ease(), ..cell_look(t, if chosen { .Some(sun_ink(t)) } else { .None }) }
+    v.col("cell", ui.Box { w: points(CELL_WIDTH), h: points(52.0), gap: 5.0, pad: ui.Insets.xy(11.0, 0.0), justify: .Center, style: v.style(look) }) { mut v =>
+        v.row("first", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            set(mut v, "name", film.fitted(mut v, place.name, 12.5, .Semibold, 112.0), 12.5, t.fg(), .Semibold)
+            if over { v.rect("space", ui.Box { w: points(15.0), h: points(15.0) }) } else { sign(mut v, "sky", if day { "sun.max.fill" } else { "moon.fill" }, 11.0, if day { sun_ink(t) } else { moon_ink(t) }) }
+        }
+        v.row("second", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let side = v.measure_text(time, film.type_of(11.5, .Semibold))
+            set(mut v, "under", film.fitted(mut v, under, 11.0, .Regular, 125.0 - side), 11.0, t.dim())
+            set(mut v, "time", time, 11.5, t.fg(), .Semibold)
+        }
+    }
+    v.describe_label("${place.name}, ${if day { "Day" } else { "Night" }}, $under, $time")
+}
+
+priv fn State.city_field<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.row("field", ui.Box { w: .Fill, h: points(18.0), gap: 7.0, pad: ui.Insets { left: 2.0 }, align: .Center }) { mut v =>
+        sign(mut v, "plus", "plus", 10.0, t.dim())
+        let empty = s.card.query == ""
+        let look = ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.all(0.0), font: film.type_of(12.0, .Regular), caret_ink: .Some(t.fg()), color: .Some(if empty { t.dim() } else { t.fg() }) }
+        v.field("city", "Add city", s.card.query, ui.FieldSpec { w: .Fill, h: points(18.0), style: v.style(look) }, { move text => wrap(.Query(move text)) })
+        v.on_key(.Enter, ui.Mods {}, wrap(.Submit { tile: one.clone() }))
+        v.on_key(.Escape, ui.Mods {}, wrap(.LeaveField))
+        v.on_input_masked(ui.InputMask.focus_change(), { move ev => if ev.kind == .Focus { .Send(wrap(.Typing(true))) } else if ev.kind == .Blur { .Send(wrap(.Typing(false))) } else { .Pass } })
+        v.describe_label("Add city")
+    }
+}
+
+/// The line under the globe: the place under the pointer, or what a click will do.
+priv fn State.card_hint<M>(s: State, a: Atlas, list: [globe.WorldPlace], t: film.Tile, at: f64, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    v.row("hint", ui.Box { w: .Fill, h: points(16.0), align: .Center, justify: .Center }) { mut v =>
+        if s.card.pointed is .Some(place) {
+            let time = "  ${hour_text(a, place.zone, at, p, w)}"
+            let side = v.measure_text(time, film.type_of(11.0, .Regular))
+            set(mut v, "name", film.fitted(mut v, place.name, 11.0, .Semibold, GLOBE_WIDTH - side), 11.0, t.fg(), .Semibold)
+            set(mut v, "time", time, 11.0, t.dim())
+            return
+        }
+        let text = if s.card.target is .Some(i) && i < list.len() { "Click a place to replace ${list[i].name}" } else { "Click any place. Drag to turn, scroll to zoom." }
+        let wide = v.measure_text(text, film.type_of(11.0, .Regular))
+        set(mut v, "text", text, if wide > GLOBE_WIDTH { 11.0 * (GLOBE_WIDTH / wide).max(0.8) } else { 11.0 }, t.dim())
+    }
+}
+
+/// How the globe stands now: on its way to a city it takes seven tenths of a second.
+priv fn State.seen_camera<M>(s: State, w: world.World, mut v: ui.View<M>) -> globe.Camera {
+    let to = s.camera(w)
+    let spring = motion.Spring { duration: globe.TURN_SECONDS.to_f32(), bounce: 0.0 }
+    let way = v.spring("turn", s.card.turns.to_f32(), motion.Token { enter: spring, exit: spring }).to_f64() - s.card.turns.to_f64() + 1.0
+    if w.still || way >= 1.0 { return to }
+    let .Some(from) = s.card.turned_from else { return to }
+    let share = way.max(0.0)
+    globe.Camera { latitude: from.latitude + (to.latitude - from.latitude) * share, longitude: from.longitude + (to.longitude - from.longitude) * share }
+}
+
+priv fn State.globe<M: std.Storable>(s: State, a: Atlas, one: layout.Tile, list: [globe.WorldPlace], t: film.Tile, at: f64, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let side = GLOBE_WIDTH.to_f64()
+    let camera = s.seen_camera(w, mut v)
+    let disk = globe.Disk.fit(side, side, s.card.zoom)
+    let land = a.world.picture(disk, camera, at.to_i64())
+    let chosen: Option<globe.WorldPlace> = if s.card.target is .Some(i) && i < list.len() { .Some(list[i].clone()) } else { .None }
+    let marks = globe.pins(disk, camera, a.home(w), list, chosen, s.card.pointed)
+    let radius = disk.radius.to_f32()
+    let face = ui.Style { bg: .Some(t.shade(globe.DISK_INK)), radius, border_w: globe.RIM_LINE.to_f32(), border: .Some(t.shade(globe.RIM_INK)) }
+    v.stack("globe", ui.Box { w: points(GLOBE_WIDTH), h: points(GLOBE_WIDTH) }) { mut v =>
+        v.row("rim", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(0.5) }) { mut v => v.rect("disk", ui.Box { w: .Fill, h: .Fill, style: v.style(face) }) }
+        land_dots(mut v, "night", GLOBE_WIDTH, land.night, land.dot, t.shade(globe.NIGHT_INK))
+        land_dots(mut v, "day", GLOBE_WIDTH, land.day, land.dot, t.shade(globe.DAY_INK))
+        v.canvas_static("pins", ui.Size { w: GLOBE_WIDTH, h: GLOBE_WIDTH }) { mut c =>
+            for mark in marks {
+                let ink = match mark.pin { .Other | .Chosen => sun_ink(t), .Home => red_ink(t, 3.0), .Pointed => t.fg() }
+                disc(mut c, mark.at.x, mark.at.y, mark.gap, film.paint(t.bar.color))
+                disc(mut c, mark.at.x, mark.at.y, mark.width, ink)
+                if mark.ring is .Some(d) {
+                    c.arc(ui.canvas.Pt.new(mark.at.x.to_f32(), mark.at.y.to_f32()), d.to_f32() * 0.5, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: globe.RING_LINE.to_f32(), ink })
+                }
+            }
+        }
+    }
+    hand(mut v, .Globe, side, .Some(one.clone()), { move m => wrap(move m) })
+    v.describe_label(globe.GLOBE_LABEL)
+    watch_globe(mut v, side, s.card.pointed is .Some(_), { move m => wrap(move m) })
+}
+
+/// The pointer names a place, and the wheel brings the globe nearer.
+priv fn watch_globe<M>(mut v: ui.View<M>, side: f64, named: bool, wrap: |move Msg| -> M) {
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave).with(.Wheel), { move ev =>
+        let msg: Option<Msg> = match ev.kind {
+            .Move => .Some(.Point { at: globe.Xy { x: (ev.x - ev.rect.x).to_f64(), y: (ev.y - ev.rect.y).to_f64() }, side })
+            .Leave => if named { .Some(.Unpoint) } else { .None }
+            .Wheel { dx, dy, precise } => {
+                let step: f64 = if precise { -1.0 } else { -1.0 / 40.0 }
+                .Some(.Zoom { across: dx.to_f64() * step, down: dy.to_f64() * step, precise })
+            }
+            _ => .None
+        }
+        if msg is .Some(m) { .Send(wrap(m.clone())) } else { .Pass }
+    })
+}
+
+priv fn land_dots<M>(mut v: ui.View<M>, key: str, side: f32, at: [globe.Xy], width: f64, ink: ui.Color) {
+    for part in 0..(at.len() + LINES - 1) / LINES {
+        v.canvas_static("$key$part", ui.Size { w: side, h: side }) { mut c =>
+            for i in part * LINES..std.num.min(at.len(), (part + 1) * LINES) { disc(mut c, at[i].x, at[i].y, width, ink) }
+        }
+        v.decorative()
+    }
+}

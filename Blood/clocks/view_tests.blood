@@ -1,0 +1,147 @@
+/// What the clocks draw, touched as someone touches it.
+namespace clocks
+
+enum Shown { Tile, Card, Panel, Page }
+
+/// A window drawn on paper. What its controls ask of the app is kept in `asked`.
+struct Desk { shown: Shown, one: layout.Tile, s: State, w: world.World, p: prefs.Table = prefs.Table.new(), asked: Vec<Ask> = [] }
+
+fn paint(d: Desk, mut v: ui.View<Msg>) {
+    match d.shown {
+        .Tile => tile(d.s, d.one, film.Tile.new(layout.palette("Dark")), d.p, d.w, mut v, { move m => move m })
+        .Card => card("clock", d.one, d.s, d.p, d.w, mut v, { move m => move m })
+        .Panel => popover(POMODORO_PANEL, d.s, mut v, { move m => move m })
+        .Page => pane("daylight", d.s, d.p, d.w, mut v, { move m => move m })
+    }
+}
+
+/// A control was touched: it happens at once, and the window is drawn again with it.
+fn keep(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let out: Vec<Ask> = []
+    provide { Counting } { update(mut d.s, move msg, d.p, d.w, mut out) }
+    d.asked.append_move(move out)
+    move cmds
+}
+
+/// A desk at 9:20 on Friday 13 November 2026, in a zone without summer time.
+fn desk(move shown: Shown, kind: layout.Kind, size: layout.Size) -> Desk {
+    let w = here("UTC", 0)
+    w.here.now = 1_794_561_600.0
+    w.demo = true
+    w.card = if shown is .Card { .Some("clock") } else { .None }
+    Desk { shown, one: layout.Tile { id: "t", kind, size }, s: demo(w), w }
+}
+
+fn send(mut scene: ui.Scene<Msg>, mut d: Desk, events: Vec<ui.Input>) {
+    let sh = ui.FakeShell {}
+    for e in events {
+        let _ = scene.step_with(d, mut sh, ui.OutlineText {}, paint)
+        scene.input_with(mut d, e, paint, keep)
+    }
+    let _ = scene.step_with(d, mut sh, ui.OutlineText {}, paint)
+}
+
+fn click(mut scene: ui.Scene<Msg>, mut d: Desk, x: f32, y: f32) { send(mut scene, mut d, [.Move { x, y }, .Down { x, y }, .Up { x, y }]) }
+
+test "a converter is dragged in quarter hours and clicked back to now" {
+    let d = desk(.Tile, .TimeConverter, .Medium)
+    let scene = ui.Scene.open<Msg>(512, 130.0, 56.0)
+    send(mut scene, mut d, [.Move { x: 40.0, y: 30.0 }, .Down { x: 40.0, y: 30.0 }, .Move { x: 60.0, y: 30.0 }, .Move { x: 80.0, y: 30.0 }, .Up { x: 80.0, y: 30.0 }])
+    let moved = d.s.converter("t").offset
+    assert moved > 0 && moved % 15 == 0
+    assert d.asked.any({ a => a == .Tap })
+    click(mut scene, mut d, 40.0, 30.0)
+    assert d.s.converter("t").offset == 0
+}
+
+test "the faces open the calendar and a converter does not" {
+    for kind in [layout.Kind.DotClock, .DigitalClock, .NumeralClock, .Date, .MonthGrid, .DaysLeft, .Daylight] {
+        let d = desk(.Tile, kind, .Medium)
+        let scene = ui.Scene.open<Msg>(1024, 130.0, 56.0)
+        click(mut scene, mut d, 40.0, 30.0)
+        let wanted: Vec<Ask> = if kind == .DaysLeft || kind == .Daylight { [] } else { [.Shared(.OpenApp { path: "", bundle_id: CALENDAR })] }
+        assert d.asked == wanted
+    }
+}
+
+test "on the card a city is chosen, the globe turns with the hand, and a place takes the city's place" {
+    let d = desk(.Card, .DigitalClock, .Medium)
+    let scene = ui.Scene.open<Msg>(2048, 604.0, 292.0)
+    // New York is the second city.
+    click(mut scene, mut d, 220.0, 120.0)
+    assert d.s.card.target == .Some(1)
+    let aimed = d.s.camera(d.w)
+    assert (aimed.longitude + 74.0).abs() < 1.0
+    // A drag of the globe is no click.
+    send(mut scene, mut d, [.Move { x: 470.0, y: 130.0 }, .Down { x: 470.0, y: 130.0 }, .Move { x: 500.0, y: 130.0 }, .Move { x: 520.0, y: 130.0 }, .Up { x: 520.0, y: 130.0 }])
+    assert d.s.camera(d.w).longitude < aimed.longitude - 5.0
+    assert d.asked.is_empty() && d.s.card.target == .Some(1)
+    // The curve of the day moves the time of all of them, and a click brings it back.
+    send(mut scene, mut d, [.Move { x: 260.0, y: 40.0 }, .Down { x: 260.0, y: 40.0 }, .Move { x: 280.0, y: 40.0 }, .Move { x: 300.0, y: 40.0 }, .Up { x: 300.0, y: 40.0 }])
+    assert d.s.card.by.offset > 60
+    click(mut scene, mut d, 260.0, 40.0)
+    assert d.s.card.by.offset == 0
+}
+
+test "a globe that stands at home is turned by the hand too" {
+    let d = desk(.Card, .DigitalClock, .Medium)
+    let scene = ui.Scene.open<Msg>(2048, 604.0, 292.0)
+    assert d.s.card.camera is .None
+    let home = d.s.camera(d.w)
+    send(mut scene, mut d, [.Move { x: 470.0, y: 130.0 }, .Down { x: 470.0, y: 130.0 }, .Move { x: 430.0, y: 130.0 }, .Move { x: 420.0, y: 130.0 }, .Up { x: 420.0, y: 130.0 }])
+    assert d.s.camera(d.w).longitude > home.longitude + 5.0
+}
+
+test "the field of the card finds cities, and Escape ends it" {
+    let d = desk(.Card, .DigitalClock, .Medium)
+    let scene = ui.Scene.open<Msg>(2048, 604.0, 292.0)
+    click(mut scene, mut d, 120.0, 265.0)
+    assert d.s.card.typing && d.asked == [.CardKeys(true)]
+    send(mut scene, mut d, [.Commit { text: "syd" }])
+    assert d.s.card.query == "syd"
+    send(mut scene, mut d, [.Key { key: .Escape }])
+    assert d.s.card.query == "" && !d.s.card.typing
+}
+
+test "the buttons of the Pomodoro's settings change them" {
+    let d = desk(.Panel, .Pomodoro, .Medium)
+    let scene = ui.Scene.open<Msg>(1024, PANEL_WIDTH.to_f32(), PANEL_HEIGHT.to_f32())
+    click(mut scene, mut d, 293.0, 56.0)
+    let .Some(one) = d.s.pomodoro else { assert false; return }
+    assert one.settings.focus == 26
+    click(mut scene, mut d, 287.0, 193.0)
+    let .Some(two) = d.s.pomodoro else { assert false; return }
+    assert !two.settings.auto_break && two.settings.focus == 26
+}
+
+/// Presses the middle of a control of the page.
+fn touch(mut scene: ui.Scene<Msg>, mut d: Desk, id: ui.Id) {
+    let r = scene.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w > 0.0
+    click(mut scene, mut d, r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+test "on the page a range is added, opened and removed, and a style is chosen" {
+    let d = desk(.Page, .Daylight, .Medium)
+    let scene = ui.Scene.open<Msg>(4096, 620.0, 1700.0)
+    send(mut scene, mut d, [.Move { x: 1.0, y: 1.0 }])
+    let page = ui.key("form")
+    touch(mut scene, mut d, page.child("bar").child("rows").child("style").child("controls").child("styles").child(style_title(.Hours)))
+    let .Some(one) = d.s.watch else { assert false; return }
+    assert one.settings.menu_style == .Hours && one.settings.ranges.len() == 1
+    touch(mut scene, mut d, page.child("ranges").child("rows").child("add").child("button"))
+    let .Some(two) = d.s.watch else { assert false; return }
+    assert two.settings.ranges.len() == 2
+    touch(mut scene, mut d, page.child("editor").child("rows").child("remove").child("button"))
+    let .Some(three) = d.s.watch else { assert false; return }
+    assert three.settings.ranges.len() == 1
+}
+
+test "every tile says something to a screen reader" {
+    for kind in KINDS {
+        let d = desk(.Tile, kind, kind.info().sizes[0])
+        let scene = ui.Scene.open<Msg>(1024, 130.0, 56.0)
+        send(mut scene, mut d, [.Move { x: 1.0, y: 1.0 }])
+        assert scene.a11y_count() > 0
+    }
+}

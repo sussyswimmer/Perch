@@ -11,6 +11,14 @@ pub enum Job {
     /// Puts the system Dock away again when something brought it back.
     WatchSystemDock { dragging: bool }
     Notes(notes_mac.Job)
+    Folders(folders_mac.Job)
+    Hover(hover_mac.Job)
+    Library(library_mac.Job)
+    Settings(settings_mac.Job)
+    Gauges(gauges_mac.Job)
+    Clocks(clocks_mac.Job)
+    Outside(outside_mac.Job)
+    Music(music_mac.Job)
     /// Makes the pixels of a picture; answered with `Answer.Painted` under the same number.
     Paint { number: u64, want: film.Want }
 }
@@ -22,7 +30,8 @@ pub enum Answer {
 }
 
 /// The ways to the workers. The jobs of one feature go to one worker, so they are done in the order
-/// they were asked for; what takes long goes to two others and holds nobody up.
+/// they were asked for. What takes long goes to six others and holds nobody up: a question of macOS that
+/// waits for an answer, a film and a script of the person's own can all be at work at once.
 linear struct Lanes {
     one: std.sync.Sink<Job>
     two: std.sync.Sink<Job>
@@ -55,7 +64,7 @@ fn Lanes.close(move l: Lanes) {
 }
 
 /// Takes jobs until there are no more. Each answer goes back to the loop, and a note wakes it.
-fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker } {
+fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker, std.Unsafe } {
     let brush = Brush {}
     while true {
         let job = jobs.recv() catch { _ => return }
@@ -77,7 +86,7 @@ fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac
 
 priv fn mark_of(job: Job) -> u32 { match job { .SystemDock { .. } | .WatchSystemDock { .. } => MARK_SYSTEM_DOCK, _ => 0 } }
 
-fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker } {
+fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker, std.Unsafe } {
     match job {
         .Ask(.Dock(.Learn { path })) => tell(.Dock(.Known { path: path.clone(), bundle_id: mac.bundle_id_of(path), name: mac.shown_name(path) }))
         .Ask(.Dock(.Hide { pid })) => { let _ = mac_windows.hide_app(pid, true) }
@@ -95,10 +104,19 @@ fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker } {
         }
         .Paint { .. } => {}
         .Notes(j) => notes_mac.work(j, door(core.NOTES, box), { move m => tell(.Notes(move m)) })
+        .Folders(j) => folders_mac.work(j, door(core.FOLDERS, box), { move m => tell(.Folders(move m)) })
+        .Hover(j) => hover_mac.work(j, door(core.HOVER, box), { move m => tell(.Hover(move m)) })
+        .Library(j) => library_mac.work(j, door(core.LIBRARY, box), { move m => tell(.Library(move m)) })
+        .Settings(j) => settings_mac.work(j, door(core.SETTINGS, box), { move m => tell(.Settings(move m)) })
+        .Gauges(j) => gauges_mac.work(j, door(core.GAUGES, box), { move m => tell(.Gauges(move m)) })
+        .Clocks(j) => clocks_mac.work(j, door(core.CLOCKS, box), { move m => tell(.Clocks(move m)) })
+        .Outside(j) => outside_mac.work(j, door(core.OUTSIDE, box), { move m => tell(.Outside(move m)) })
+        .Music(j) => music_mac.work(j, door(core.MUSIC, box), { move m => tell(.Music(move m)) })
     }
 }
 
-/// What any feature may ask of macOS. The rest belongs to features that are not written yet.
+/// What any feature may ask of macOS and a worker can do. What is left belongs to features that are not
+/// written yet.
 priv fn fulfil(ask: world.Ask) needs { Worker } {
     match ask {
         .OpenPath(path) => { let _ = mac_windows.open_path(path) }

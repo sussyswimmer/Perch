@@ -1,0 +1,69 @@
+/// The rows a tile of this package puts first in its menu, and the words of its tool tip.
+namespace clocks
+
+/// A label other than the one the tile has.
+priv fn labelled(title: str, one: layout.Tile, label: Option<str>) -> film.Entry<Msg> {
+    film.checked(title, one.label == label, .Label { id: one.id.clone(), label: label.clone() })
+}
+
+/// What stands over the dock's own rows in the menu of a tile. Empty where there is nothing to add.
+pub fn tile_menu(s: State, one: layout.Tile, w: world.World, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let list: Vec<film.Entry<Msg>> = []
+    if one.kind == .NumeralClock {
+        let round = one.label == .Some("round")
+        list.push(film.item(if round { globe.TO_SQUARE } else { globe.TO_ROUND }, .Label { id: one.id.clone(), label: if round { .None } else { .Some("round") } }))
+        list.push(film.checked(globe.SECOND_HAND, p.flag(prefs.ANALOG_SECONDS), .SecondHand))
+    } else if one.kind == .TimeConverter {
+        if s.converter(one.id).offset != 0 {
+            list.push(film.item(daylight.BACK_TO_NOW, .BackToNow { id: one.id.clone() }))
+            list.push(.Line)
+        }
+        if s.atlas is .Some(a) {
+            let shown = a.cities(one.label ?? "", w)
+            let names = ["First City", "Second City", "Third City"]
+            for slot in 0..std.num.min(shown.len(), daylight.cities_shown(one.size == .Wide)) {
+                list.push(.Sub { title: names[slot].clone(), items: [
+                    film.checked(name, shown[slot].zone == zone && shown[slot].name == name, .City { tile: one.clone(), slot, zone: zone.clone() })
+                    for (zone, name) in daylight.CITIES
+                ] })
+            }
+        }
+        list.push(.Line)
+        list.push(.Title(daylight.CONVERTER_HELP))
+    } else if one.kind == .Daylight {
+        let .Some(watch) = s.watch else { return list }
+        list.push(.Title("Show"))
+        list.push(labelled("Active Range", one, .None))
+        for range in watch.settings.ranges { list.push(labelled(named(range.name), one, .Some(range.id.clone()))) }
+        list.push(.Line)
+        list.push(film.item("Daylight Settings…", .OpenPane))
+    } else if one.kind == .Pomodoro {
+        let .Some(timer) = s.pomodoro else { return list }
+        list.push(film.item(timer.menu_button(), .StartStop))
+        list.push(film.item(timer.skip_button(), .Skip))
+        list.push(film.item("Reset Timer", .Reset))
+    }
+    if list.len() > 0 { list.push(.Line) }
+    list
+}
+
+/// What shows while the pointer rests on a tile. Empty for a tile without one.
+pub fn tip(s: State, one: layout.Tile, p: prefs.Table, w: world.World) -> str {
+    match one.kind {
+        .DotClock | .DigitalClock | .NumeralClock | .Date | .MonthGrid => "Open Calendar"
+        .DaysLeft => if one.size == .Wide { "One dot for each day of the year" } else { "One dot for each day of the month" }
+        .TimeConverter => daylight.CONVERTER_HELP
+        .Daylight => if s.daylight_of(one, p, w) is .Some((state, settings)) { daylight_tip(state, settings.remaining, p, w) } else { "" }
+        _ => ""
+    }
+}
+
+/// What the launcher and the keys start by an id of theirs.
+pub fn run_id(id: str) -> Option<Msg> {
+    match id {
+        "pomodoro" => .Some(.StartStop)
+        "daylight.menuBar" => .Some(.ToggleReadout)
+        "daylight.settings" => .Some(.OpenPane)
+        _ => .None
+    }
+}

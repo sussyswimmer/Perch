@@ -1,0 +1,104 @@
+/// What the rest of Perch shows of the outside: tiles, cards, a tab, a page of the settings, and what
+/// stands beside the notch.
+namespace outside
+
+/// The timers. Each runs only while what it feeds can be seen, or while a session or a wait needs it.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    let sight = s.sight
+    if sight.weather { sh.every("outside-weather", std.time.millis(60_000), wrap(.WeatherTick)) }
+    if sight.events || sight.card { sh.every("outside-calendar", std.time.millis(300_000), wrap(.CalendarTick)) }
+    // The line of now moves once a minute, and the tab reads the calendar at the same time.
+    if sight.tab { sh.every("outside-tab", std.time.millis(60_000), wrap(.CalendarTick)) }
+    if s.session is .Some(_) { sh.every("outside-focus", std.time.millis(1000), wrap(.FocusTick)) }
+    if s.sites_at != 0.0 { sh.every("outside-sites", std.time.millis(1000), wrap(.SitesTick)) }
+    if sight.toggles { sh.every("outside-switches", std.time.millis(5000), wrap(.SwitchesTick)) }
+    if s.look_at != 0.0 { sh.every("outside-switched", std.time.millis(500), wrap(.SwitchedTick)) }
+    // Nobody is at a Mac that sleeps or is locked, so nothing is counted there.
+    if s.usage.counting && is_there(w) { sh.every("outside-usage", std.time.millis(30_000), wrap(.UsageTick)) }
+}
+
+/// The tiles of this package: Events, Weather, Toggles, ScreenTime and Focus.
+pub fn tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    match one.kind {
+        .Events => events_tile(s, one, t, w, mut v, wrap)
+        .Weather => weather_tile(s, one, t, p, w, mut v, wrap)
+        .Toggles => toggles_tile(s, one, t, p, w, mut v, wrap)
+        .ScreenTime => usage_tile(s, one, t, p, w, mut v)
+        .Focus => focus_tile(s, one, t, p, w, mut v, wrap)
+        _ => {}
+    }
+}
+
+/// What a tile says while the pointer rests on it, or nothing.
+pub fn tip(s: State, one: layout.Tile, p: prefs.Table) -> str {
+    match one.kind {
+        .Weather => weather_tip(s)
+        .Focus => focus_tip(s, p)
+        _ => ""
+    }
+}
+
+/// What a right click on a tile adds to the top of its menu, with the line under it. Empty for a tile
+/// that has nothing of its own.
+pub fn tile_menu(s: State, one: layout.Tile, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = []
+    match one.kind {
+        .Weather => {
+            out.push(film.item("Refresh Now", .RefreshWeather))
+            out.push(film.item("Choose City…", .Wish(.Settings { pane: "widgets" })))
+            if one.size != .Compact {
+                let told = one.label == .Some(SENTENCE)
+                out.push(film.checked("Standard Style", !told, .Label { id: one.id.clone(), label: .None }))
+                out.push(film.checked("Sentence Style", told, .Label { id: one.id.clone(), label: .Some(SENTENCE) }))
+            }
+        }
+        .Toggles => for it in SWITCHES {
+            let shown = shown_switches(one).contains(it.id)
+            out.push(film.item("${if shown { "Hide" } else { "Show" }} ${it.title}", .Label { id: one.id.clone(), label: .Some(switched_label(one, it.id)) }))
+        }
+        .Focus => {
+            if s.session is .None {
+                out.push(film.item("Turn On Focus", .StartFocus))
+                out.push(.Sub { title: "Length", items: [film.checked("${n} minutes", n == minutes(p), .Minutes(n)) for n in LENGTHS] })
+            }
+            out.push(film.item("Blocked Apps and Sites…", .FocusSettings { from_notch: true }))
+        }
+        _ => return out
+    }
+    out.push(.Line)
+    out
+}
+
+/// The inside of a hover card: "calendar" (404 by 214) or "weather" (328 by 280).
+pub fn card<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if name == "calendar" { days_card(s, p, w, mut v, wrap) }
+    if name == "weather" { weather_card(s, p, w, mut v) }
+}
+
+/// The inside of the notch's tab "calendar", 112 high and `wide` across.
+pub fn tab<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, wide: f32 = 756.0) {
+    if name == "calendar" { days_tab(s, p, w, wide, mut v, wrap) }
+}
+
+/// A piece of the tab "live": "focus", 270 wide and 112 high.
+pub fn piece<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if name == "focus" { focus_card(s, p, w, notch_tile().radius(), mut v, wrap) }
+}
+
+/// What stands beside the closed notch. The focus session has one chip, at the right.
+pub fn beside<M: std.Storable>(source: str, left: bool, s: State, p: prefs.Table, w: world.World, side: f32, mut v: ui.View<M>) {
+    if source == "focus" && !left { focus_beside(s, p, w, side, mut v) }
+}
+
+/// The page "focus" of the settings, the whole page with its margins.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if id == "focus" { film.form(mut v, "form") { mut v => focus_pane(s, p, mut v, wrap) } }
+}
+
+/// What the launcher starts: "focus", and "toggle.<id>" for each switch of the system.
+pub fn run_id(id: str) -> Option<Msg> {
+    if id == "focus" { return .Some(.StartFocus) }
+    if !id.starts_with("toggle.") { return .None }
+    let of = id["toggle.".len()..].clone()
+    match switch_of(of) { .Some(one) => if one.sort == .System { .Some(.Flip { id: of }) } else { .None }, .None => .None }
+}

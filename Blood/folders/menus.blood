@@ -1,0 +1,80 @@
+/// The menus and the one question of this package, in the words of the Swift app.
+namespace folders
+
+/// "Customize Icon…", and "Reset Icon" for what has one.
+priv fn icon_items(path: str, p: prefs.Table, mut out: Vec<film.Entry<Msg>>) {
+    if !p.flag(prefs.ICONS_ENABLED) { return }
+    out.push(film.item("Customize Icon…", Msg.PickIcon { path: path.clone() }))
+    if p.pairs(prefs.CUSTOM_ICONS).any({ one => one.0 == path }) { out.push(film.item("Reset Icon", Msg.ResetIcon { path: path.clone() })) }
+}
+
+/// The menu of an app or a file in the open sheet.
+pub fn State.cell_menu(s: State, path: str, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let .Some(one) = s.sheet else { return [] }
+    match one.source {
+        .Folder { .. } => if s.files is .Ready(files) && files.find({ f => f.path == path }) is .Some(f) { file_menu(f, p) } else { [] }
+        _ => app_menu(path, one.source, p)
+    }
+}
+
+priv fn app_menu(path: str, source: Source, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let out = [film.item("Open", Msg.Open { path: path.clone(), app: true })]
+    if source is .Group { id } {
+        out.push(film.item("Move Back to the Dock", Msg.Change(.Back { id: id.clone(), path: path.clone() })))
+        out.push(film.item("Remove from Group", Msg.Change(.Leave { id: id.clone(), path: path.clone() })))
+    } else {
+        out.push(film.item("Keep in Dock", Msg.Change(.Keep { path: path.clone() })))
+        out.push(film.item("Hide", Msg.Hide { path: path.clone() }))
+        out.push(film.item("Quit", Msg.QuitApp { path: path.clone() }))
+    }
+    out.push(.Line)
+    icon_items(path, p, mut out)
+    out.push(film.item("Show in Finder", Msg.Reveal { path: path.clone() }))
+    out
+}
+
+priv fn file_menu(f: File, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let out = [
+        film.item("Open", Msg.Open { path: f.path.clone(), app: false })
+        film.item("Show in Finder", Msg.Reveal { path: f.path.clone() })
+        film.item("Quick Look", Msg.QuickLook { path: f.path.clone() })
+    ]
+    if f.takes_icon() && p.flag(prefs.ICONS_ENABLED) { out.push(film.item("Customize Icon…", Msg.PickIcon { path: f.path.clone() })) }
+    out.push(.Line)
+    out.push(film.item("Copy File", Msg.CopyFile { path: f.path.clone() }))
+    out.push(film.item("Copy Name", Msg.CopyText { text: f.name() }))
+    out.push(film.item("Copy Path", Msg.CopyText { text: f.path.clone() }))
+    out.push(.Line)
+    out.push(film.item("Move to Trash", Msg.Throw { path: f.path.clone() }))
+    out
+}
+
+/// What the menu of a tile starts with, above the lines every tile has.
+pub fn menu_head(t: layout.Tile, p: prefs.Table, w: world.World) -> Vec<film.Entry<Msg>> {
+    match t.kind {
+        .Folder | .Downloads => {
+            let path = folder_of(t, w)
+            let out = [film.item("Open in Finder", Msg.OpenFolder { path: path.clone() })]
+            icon_items(path, p, mut out)
+            out
+        }
+        .Trash => [film.item("Open Trash", Msg.OpenTrash), film.item("Empty Trash…", Msg.AskToEmpty)]
+        _ => []
+    }
+}
+
+pub fn shortcuts_menu(p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = [film.item(name, Msg.RunShortcut { name: name.clone() }) for name in p.words(prefs.SHORTCUT_NAMES)]
+    if out.is_empty() { out.push(.Title("No shortcuts chosen")) }
+    out.push(.Line)
+    out.push(film.item("Choose Shortcuts…", Msg.ChooseShortcuts))
+    out
+}
+
+fn empty_question() -> film.Question<Msg> {
+    film.Question {
+        title: "Empty the Trash?"
+        detail: "Items in the Trash are deleted permanently."
+        answers: [film.Answer { title: "Empty Trash", msg: .Some(Msg.Empty) }, film.Answer { title: "Cancel" }]
+    }
+}

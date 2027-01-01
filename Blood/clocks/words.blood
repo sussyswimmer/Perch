@@ -1,0 +1,145 @@
+/// What Daylight says about the range in progress, wherever it says it.
+namespace clocks
+
+pub fn named(name: str) -> str { if name == "" { "Untitled" } else { name.clone() } }
+
+/// The name on the tile: the range in progress, the next one, or Daylight itself.
+fn daylight_title(one: daylight.State) -> str {
+    if one.off { return "Daylight" }
+    if one.now is .Some(n) { return named(n.name) }
+    if one.next_name is .Some(n) { named(n) } else { "Daylight" }
+}
+
+/// "Starts 09:00" while nothing is going, or "No range today".
+fn idle_line(one: daylight.State, p: prefs.Table, w: world.World) -> str {
+    if one.off { return "Off" }
+    let .Some(next) = one.next else { return "No range today" }
+    if is_today(next, w) { "Starts ${clock_at(next, p, w)}" } else { "No range today" }
+}
+
+fn left(remaining: bool) -> str { if remaining { "left" } else { "done" } }
+
+fn daylight_spoken(one: daylight.State, remaining: bool, p: prefs.Table, w: world.World) -> str {
+    if one.off { return "Daylight is off" }
+    let title = daylight_title(one)
+    let .Some(n) = one.now else { return "$title, ${idle_line(one, p, w)}" }
+    "$title, ${daylight.spoken_text(n.whole_minutes(remaining))} ${left(remaining)}, ${(n.share(remaining) * 100.0).round().to_i64()} percent"
+}
+
+fn daylight_tip(one: daylight.State, remaining: bool, p: prefs.Table, w: world.World) -> str {
+    if one.off { return "Daylight is off. Turn it on in Settings, Daylight." }
+    let .Some(n) = one.now else { return idle_line(one, p, w) }
+    "${daylight_title(one)}: ${daylight.hours_text(n.whole_minutes(remaining))} ${left(remaining)}, until ${clock_at(n.end, p, w)}"
+}
+
+/// The words in the ring of the small tile.
+fn ring_words(one: daylight.State, settings: daylight.Settings, p: prefs.Table, w: world.World) -> str {
+    if one.off { return "Off" }
+    if one.now is .Some(n) {
+        if settings.menu_text == .Time || settings.menu_text == .Minutes { return daylight.short_text(n.whole_minutes(settings.remaining)) }
+        return daylight.percent_text(n.share(settings.remaining))
+    }
+    if one.next is .Some(t) && is_today(t, w) { return clock_at(t, p, w) }
+    "–"
+}
+
+/// How many dots a stretch has: one for every quarter hour, or every five minutes on the wide tile.
+fn stretch_dots(one: daylight.State, wide: bool) -> u64 {
+    let (step, most): (f64, f64) = if wide { (300.0, 96.0) } else { (900.0, 48.0) }
+    let from: Option<std.time.Timestamp> = if one.now is .Some(n) { .Some(n.start) } else { one.next }
+    let to: Option<std.time.Timestamp> = if one.now is .Some(n) { .Some(n.end) } else { one.next_end }
+    let (.Some(a), .Some(b)) = (from, to) else { return if wide { 64 } else { 32 } }
+    std.f64.min(most, std.f64.max(1.0, (daylight.seconds_between(a, b) / step).ceil())).to_u64()
+}
+
+/// Columns and rows for so many dots, with as few left over in the last row as can be.
+fn dot_grid(count: u64, most: u64, least: u64) -> (u64, u64) {
+    if count <= least { return (least, 1) }
+    let columns = most
+    let rows = (count + most - 1) / most
+    for r in [2u64, 3, 1, 4] {
+        let c = (count + r - 1) / r
+        if c < least || c > most { continue }
+        if c * r - count < columns * rows - count {
+            columns = c
+            rows = r
+        }
+    }
+    (columns, rows)
+}
+
+/// The readout of the menu bar in one line: "Daylight: Workday, 3h 12m left (63%)".
+pub fn daylight_summary(one: daylight.Watch, p: prefs.Table, w: world.World) -> str {
+    let remaining = one.settings.remaining
+    if one.now is .Some(n) {
+        return "Daylight: ${named(n.name)}, ${daylight.hours_text(n.whole_minutes(remaining))} ${left(remaining)} (${daylight.percent_text(n.share(remaining))})"
+    }
+    if one.next is .Some(t) && is_today(t, w) {
+        let name = if one.next_name is .Some(n) { named(n) } else { "next range" }
+        return "Daylight: $name starts ${clock_at(t, p, w)}"
+    }
+    "Daylight: no range today"
+}
+
+/// Everything in the menu of the menu bar item that only tells: the last rows are buttons.
+pub fn daylight_rows(one: daylight.Watch, p: prefs.Table, w: world.World) -> Vec<str> {
+    let soon: Option<std.time.Timestamp> = if one.next is .Some(t) && is_today(t, w) { .Some(t) } else { .None }
+    if one.now is .Some(n) {
+        let remaining = one.settings.remaining
+        let rows: Vec<str> = [
+            named(n.name)
+            "${daylight.hours_text(n.whole_minutes(true))} left · ${daylight.percent_text(n.share(remaining))} ${left(remaining)}"
+            "Ends ${clock_at(n.end, p, w)}"
+        ]
+        if soon is .Some(t) { rows.push("Next: ${named(one.next_name ?? "")} ${clock_at(t, p, w)}") }
+        return rows
+    }
+    ["Daylight", if soon is .Some(t) { "Starts ${clock_at(t, p, w)}" } else { "No range today" }]
+}
+
+fn span_text(s: daylight.Span, p: prefs.Table, w: world.World) -> str { "${time_text(s.start, p, w)} – ${time_text(s.end, p, w)}" }
+
+/// "09:00 – 17:00, every day", or the days it is on.
+fn range_line(range: daylight.Range, sunday_first: bool, p: prefs.Table, w: world.World) -> str {
+    if range.same_every_day { return if range.every_day.on { "${span_text(range.every_day, p, w)}, every day" } else { "Off" } }
+    let days: Vec<str> = []
+    let spans: Vec<daylight.Span> = []
+    for day in daylight.week(sunday_first) {
+        let .Some(span) = range.span(day) else { continue }
+        days.push(day.title(w.here.dates.short_days))
+        spans.push(span)
+    }
+    if spans.len() == 0 { return "No days" }
+    let names = std.text.join(days, ", ")
+    if spans.all(|s| s.start == spans[0].start && s.end == spans[0].end) { "$names · ${span_text(spans[0], p, w)}" } else { names }
+}
+
+/// "Ends the next day at 02:00." when the end is at or before the start.
+fn next_day(span: daylight.Span, p: prefs.Table, w: world.World) -> str {
+    if !span.on || !span.overnight() { return "" }
+    if span.start == span.end { "Runs a full day." } else { "Ends the next day at ${time_text(span.end, p, w)}." }
+}
+
+/// A warning when this range runs at the same time as another on some day of the week.
+fn overlaps(ranges: [daylight.Range], id: str, first_day: i64, w: world.World) -> str {
+    let on = [r.clone() for r in ranges if r.enabled]
+    let .Some(mine) = on.find({ r => r.id == id }) else { return "" }
+    let zone = w.here.zone.clone()
+    let now = instant_of(w.now())
+    let week = daylight.add_days(zone, daylight.start_of_day(zone, now), -((daylight.weekday_at(zone, now).number() - first_day + 7) % 7))
+    let own = daylight.occurrences(zone, [mine], week, 0, 6)
+    let found: Vec<str> = []
+    for other in on {
+        if other.id == id { continue }
+        let days: Vec<i64> = []
+        for b in daylight.occurrences(zone, [other.clone()], week, -1, 7) {
+            for a in own {
+                if a.start.ns < b.end.ns && b.start.ns < a.end.ns { days.push(daylight.weekday_at(zone, if a.start.ns > b.start.ns { a.start } else { b.start }).number()) }
+            }
+        }
+        if days.len() == 0 { continue }
+        let names = [d.title(w.here.dates.short_days) for d in daylight.week(first_day == 1) if days.any(|n| n == d.number())]
+        found.push("${named(other.name)} on ${std.text.join(names, ", ")}")
+    }
+    if found.len() == 0 { "" } else { "Overlaps ${std.text.join(found, "; ")}. The one that started last is shown." }
+}

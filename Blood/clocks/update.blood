@@ -1,0 +1,259 @@
+/// What happens to the clocks. Everything about the Mac comes in with the message or the `World`.
+namespace clocks
+
+/// Ranges and one-offs get the same kind of id as tiles.
+pub layer RangeIds: daylight.Ids needs { layout.Ids } {
+    fn next() -> str { layout.Ids.next() }
+}
+
+const CALENDAR: str = "com.apple.iCal"
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Tick => s.tick(p, w, mut out)
+        .Atlas(a) => s.atlas = .Some(move a)
+        .Manners { first_day, least_days, natural } => { s.first_day = first_day; s.least_days = least_days; s.natural = natural }
+        .OpenCalendar => out.push(.Shared(.OpenApp { path: "", bundle_id: CALENDAR }))
+        .SecondHand => out.push(.Shared(.Set(p.turned(prefs.ANALOG_SECONDS))))
+        .Label { id, label } => out.push(.SetLabel { id, label })
+        .Drag { held, across, down, unit } => s.drag(held, across, down, unit, w, mut out)
+        .Drop { held, at, side, tile } => s.drop(held, at, side, tile, p, w, mut out)
+        .LetGo => s.let_go()
+        .Scroll { id, across, down, precise } => {
+            let by = s.converter(id)
+            if by.scroll(daylight.Scroll { x: across, y: down, natural: s.natural, precise }) { out.push(.Tap) }
+            s.keep(id, by)
+        }
+        .Leave { id } => { let by = s.converter(id); by.end_scroll(); s.keep(id, by) }
+        .Step { held, steps } => match held {
+            .Tile(id) => { let by = s.converter(id); if by.move_by(steps) { out.push(.Tap) }; s.keep(id, by) }
+            .Curve => { let _ = s.card.by.move_by(steps) }
+            .Globe => {}
+        }
+        .BackToNow { id } => s.settle(id, mut out)
+        .City { tile, slot, zone } => {
+            let .Some(a) = s.atlas else { return }
+            let list = a.cities(tile.label ?? "", w)
+            if slot < list.len() { list[slot] = a.city(zone, w) }
+            out.push(.SetLabel { id: tile.id.clone(), label: .Some(globe.label(list)) })
+        }
+        .Target { tile, at } => s.aim(tile, at, p, w)
+        .Choose { tile, place } => s.choose(tile, place, p, w, mut out)
+        .Remove { tile, at } => {
+            let list = s.places(tile, p, w)
+            if at >= list.len() || list.len() <= 3 { return }
+            let _ = list.remove(at) catch { _ => return }
+            s.card.target = .None
+            s.save_places(tile, list, mut out)
+        }
+        .Query(text) => s.card.query = text
+        .Submit { tile } => {
+            let .Some(a) = s.atlas else { return }
+            for city in a.world.search(s.card.query, 1) { s.choose(tile, city.place(), p, w, mut out) }
+        }
+        .Typing(on) => s.typing(on, mut out)
+        .LeaveField => { s.card.query = ""; s.typing(false, mut out) }
+        .Point { at, side } => {
+            if s.grip is .Some(_) { return }
+            let .Some(a) = s.atlas else { return }
+            s.card.pointed = a.world.pick(at, side, s.card.zoom, s.camera(w))
+        }
+        .Unpoint => { s.card.pointed = .None; s.card.carried = 0.0 }
+        .Zoom { across, down, precise } => {
+            s.card.carried += (if s.natural { across - down } else { down - across }) * (if precise { 1.0 } else { 10.0 })
+            let steps = (s.card.carried / 8.0).trunc()
+            s.card.carried -= steps * 8.0
+            if steps != 0.0 { s.card.zoom = globe.zoomed(s.card.zoom, steps) }
+        }
+        .ResetCurve => { let _ = s.card.by.back_to_now() }
+        .StartStop => s.start_stop(p, w, mut out)
+        .Skip => { let .Some(one) = s.pomodoro.clone() else { return }; one.skip(); s.pomodoro = .Some(one) }
+        .Reset => { let .Some(one) = s.pomodoro.clone() else { return }; one.reset(); s.pomodoro = .Some(one) }
+        .PomodoroSettings(new) => s.change_pomodoro(new, mut out)
+        .PickSound => {
+            let .Some(one) = s.pomodoro else { return }
+            let chosen = daylight.sound_named(one.settings.sound).name
+            out.push(.Menu([film.checked(x.label(), x.name == chosen, .PomodoroSettings(daylight.PomodoroSettings { sound: x.name.clone(), ..one.settings.clone() })) for x in daylight.sounds()]))
+        }
+        .OpenPane => out.push(.Shared(.Settings { pane: "daylight" }))
+        .Chime => { if s.pomodoro is .Some(one) { out.push(.Play { sound: one.settings.sound.clone(), volume: one.settings.volume }) } }
+        .PomodoroPanel(by) => out.push(.Shared(if w.shows(POMODORO_PANEL) { .ClosePopover { name: POMODORO_PANEL } } else { .Popover { name: POMODORO_PANEL, by, w: PANEL_WIDTH, h: PANEL_HEIGHT } }))
+        more => s.daylight(move more, p, w, mut out)
+    }
+    s.want_atlas(w, mut out)
+    s.show_live(p, w, mut out)
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let clock = clock_now(p, w)
+    match news {
+        .Started => {
+            // A picture keeps what it was made with.
+            if w.demo { return }
+            out.push(.LookAround)
+            let asks: Vec<daylight.Ask> = []
+            let one = provide { RangeIds } {
+                daylight.Watch.open(daylight.read_settings(p.json(daylight.SETTINGS_KEY) ?? ""), daylight.read_one_offs(p.json(daylight.ONE_OFFS_KEY) ?? ""), last_ended(p), clock, mut asks)
+            }
+            one.start(clock, mut asks)
+            s.watch = .Some(one)
+            pass_on(asks, mut out)
+            s.pomodoro = .Some(daylight.Pomodoro.open(
+                daylight.read_pomodoro_settings(p.json(daylight.POMODORO_SETTINGS_KEY) ?? ""), daylight.read_pomodoro_day(p.json(daylight.POMODORO_DAY_KEY) ?? ""), clock.zone, clock.t
+            ))
+        }
+        .Wake | .ScreensOn | .Unlocked | .Day => {
+            if news == .Day { out.push(.LookAround) }
+            let asks: Vec<daylight.Ask> = []
+            if s.watch is .Some(seen) {
+                let one = seen.clone()
+                one.apply(clock, mut asks)
+                s.watch = .Some(one)
+            }
+            pass_on(asks, mut out)
+            s.count(p, w, mut out)
+        }
+        .Settings => {
+            // The switches of Daylight stand on other panes too.
+            if s.watch is .Some(one) && p.json(daylight.SETTINGS_KEY) is .Some(text) {
+                let saved = provide { RangeIds } { daylight.read_settings(text) }
+                if !one.demo && saved != one.settings { s.change_daylight(saved, p, w, mut out) }
+            }
+            if s.pomodoro is .Some(one) && p.json(daylight.POMODORO_SETTINGS_KEY) is .Some(text) {
+                let saved = daylight.read_pomodoro_settings(text)
+                if saved != one.settings { s.change_pomodoro(saved, mut out) }
+            }
+        }
+        .Facts => if w.card != .Some("clock") && s.card != (Card {}) {
+            if s.card.typing { out.push(.CardKeys(false)) }
+            s.card = Card {}
+        }
+        _ => {}
+    }
+}
+
+fn last_ended(p: prefs.Table) -> str { if p.saved(daylight.LAST_ENDED_KEY) is .Some(.Word { text }) { text.clone() } else { "" } }
+
+/// What Daylight asks for, in the words of this package.
+fn pass_on(asks: [daylight.Ask], mut out: Vec<Ask>) {
+    for ask in asks {
+        match ask {
+            .SaveSettings { json } => out.push(.Shared(.Set(prefs.json(daylight.SETTINGS_KEY, json))))
+            .SaveOneOffs { json } => out.push(.Shared(.Set(prefs.json(daylight.ONE_OFFS_KEY, json))))
+            .SaveLastEnded { key } => out.push(.Shared(.Set(.Put { key: daylight.LAST_ENDED_KEY, value: .Word { text: key.clone() } })))
+            .TellEnded { name, id } => out.push(.TellEnded { name: name.clone(), id: id.clone() })
+            .Notice { title, detail } => out.push(.Shared(.Tell {
+                source: "daylight", symbol: daylight.NOTICE_SYMBOL, title: title.clone(), detail: detail.clone(), seconds: daylight.NOTICE_SECONDS.to_f64()
+            }))
+            .RunShortcut { name } => out.push(.RunShortcut(name.clone()))
+            .WriteFile { json } => out.push(.WriteFile(json.clone()))
+            // The Mac half compares what the item shows after every message.
+            .DrawMenuBar => {}
+        }
+    }
+}
+
+priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let clock = clock_now(p, w)
+    let asks: Vec<daylight.Ask> = []
+    if s.watch is .Some(seen) {
+        let one = seen.clone()
+        let awake = !w.asleep && !w.locked
+        if one.alarm is .Some(a) && a.at.ns <= clock.t.ns { one.ring(a.ring, clock, awake, mut asks) }
+        if one.end_alarm is .Some(a) && a.at.ns <= clock.t.ns { one.ring(a.ring, clock, awake, mut asks) }
+        s.watch = .Some(one)
+    }
+    pass_on(asks, mut out)
+    s.count(p, w, mut out)
+}
+
+/// Counts the Pomodoro on to now.
+priv fn State.count(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let clock = clock_now(p, w)
+    let asks: Vec<daylight.PomodoroAsk> = []
+    if s.pomodoro is .Some(seen) && seen.running {
+        let one = seen.clone()
+        one.tick(clock.zone, clock.t, mut asks)
+        s.pomodoro = .Some(one)
+    }
+    s.counted = w.now()
+    pass_pomodoro(asks, mut out)
+}
+
+fn pass_pomodoro(asks: [daylight.PomodoroAsk], mut out: Vec<Ask>) {
+    for ask in asks {
+        out.push(match ask {
+            .SaveSettings { json } => .Shared(.Set(prefs.json(daylight.POMODORO_SETTINGS_KEY, json)))
+            .SaveDay { json } => .Shared(.Set(prefs.json(daylight.POMODORO_DAY_KEY, json)))
+            .Play { sound, volume } => .Play { sound: sound.clone(), volume }
+        })
+    }
+}
+
+priv fn State.start_stop(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    // The seconds since the last look belong to the focus time of a session that is stopped now.
+    s.count(p, w, mut out)
+    let asks: Vec<daylight.PomodoroAsk> = []
+    if s.pomodoro is .Some(seen) {
+        let one = seen.clone()
+        one.toggle(in_focus(w), instant_of(w.now()), mut asks)
+        s.pomodoro = .Some(one)
+    }
+    pass_pomodoro(asks, mut out)
+}
+
+priv fn State.change_pomodoro(mut s: State, new: daylight.PomodoroSettings, mut out: Vec<Ask>) {
+    let asks: Vec<daylight.PomodoroAsk> = []
+    if s.pomodoro is .Some(seen) {
+        let one = seen.clone()
+        one.change(new, mut asks)
+        s.pomodoro = .Some(one)
+    }
+    pass_pomodoro(asks, mut out)
+}
+
+fn State.change_daylight(mut s: State, new: daylight.Settings, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let asks: Vec<daylight.Ask> = []
+    if s.watch is .Some(seen) {
+        let one = seen.clone()
+        one.change(new, clock_now(p, w), mut asks)
+        s.watch = .Some(one)
+    }
+    pass_on(asks, mut out)
+}
+
+/// The world is read once, the first time something shows a place.
+priv fn State.want_atlas(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if s.atlas_asked || s.atlas is .Some(_) || !(w.shows_tile([.TimeConverter]) || w.card == .Some("clock")) { return }
+    s.atlas_asked = true
+    out.push(.LoadAtlas)
+}
+
+/// Tells the notch what goes on beside it.
+priv fn State.show_live(s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let timer: Option<world.Live> = .None
+    if s.pomodoro is .Some(one) && one.running && p.flag(prefs.NOTCH_SHOW_TIMER) {
+        timer = .Some(world.Live { source: "pomodoro", left: 24.0, right: if one.remaining >= 6000.0 { 99.0 } else { 90.0 } })
+    }
+    let chip: Option<world.Live> = .None
+    // The ring, seven points a letter, and the gaps.
+    if s.chip(p, w) is .Some(c) { chip = .Some(world.Live { source: "daylight", left: 0.0, right: 32.0 + 7.0 * std.text.grapheme_count(c.text).to_f64() }) }
+    for (source, live) in [("pomodoro", timer), ("daylight", chip)] {
+        if w.live.find({ l => l.source == source }) != live { out.push(.Shared(.Publish(.Live { source: source.clone(), live: live.clone() }))) }
+    }
+}
+
+/// What stands beside the notch: the share of the ring and the time left.
+pub struct Chip { pub share: f64, pub text: str, pub name: str, pub remaining: bool }
+
+/// The readout beside the notch is ambient: a recording, a focus session or a timer goes before it.
+pub fn State.chip(s: State, p: prefs.Table, w: world.World) -> Option<Chip> {
+    let .Some(one) = s.watch else { return .None }
+    let .Some(now) = one.now else { return .None }
+    if !p.flag(prefs.NOTCH_SHOW_DAYLIGHT) || !one.settings.enabled { return .None }
+    if w.live.any({ l => l.source == "recording" || l.source == "focus" || l.source == "sleep timer" }) { return .None }
+    if p.flag(prefs.NOTCH_SHOW_TIMER) && (s.pomodoro_runs() || w.live.any({ l => l.source == "timer" })) { return .None }
+    let remaining = one.settings.remaining
+    .Some(Chip { share: now.share(remaining), text: daylight.hours_text(now.whole_minutes(remaining)), name: now.name.clone(), remaining })
+}

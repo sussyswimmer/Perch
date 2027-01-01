@@ -1,0 +1,121 @@
+/// Questions for the two services Perch asks about music, and what their answers say.
+namespace music
+
+@derive(Eq, Show)
+pub struct Request {
+    pub url: str
+    pub method: str = "GET"
+    pub headers: Vec<(str, str)> = []
+    pub body: str = ""
+    /// Seconds without a word that end it.
+    pub patience: f64 = 10.0
+}
+
+/// A text as it may stand in an address or a form.
+fn escaped(text: str) -> str {
+    let digits = std.bytes.of_str("0123456789ABCDEF")
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(text) {
+        let plain = b >= 0x61 && b <= 0x7A || b >= 0x41 && b <= 0x5A || b >= 0x30 && b <= 0x39 || b == 0x2D || b == 0x2E || b == 0x5F || b == 0x7E
+        if plain { out.push(b) } else {
+            out.push(0x25u8)
+            out.push(digits[(b >> 4).to_u64()])
+            out.push(digits[(b & 15).to_u64()])
+        }
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+/// Names and values as a query or a form.
+fn form(fields: [(str, str)]) -> str {
+    let out = ""
+    for f in fields {
+        let (name, value) = f
+        out = "${out}${if out == "" { "" } else { "&" }}${escaped(name)}=${escaped(value)}"
+    }
+    out
+}
+
+/// The text a part of an address stands for. None when it is not text.
+fn unescaped(text: str) -> Option<str> {
+    let bytes = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == 0x25u8 && i + 2 < bytes.len() && digit(bytes[i + 1]) is .Some(high) && digit(bytes[i + 2]) is .Some(low) {
+            out.push(high * 16u8 + low)
+            i += 3
+        } else {
+            out.push(bytes[i])
+            i += 1
+        }
+    }
+    try std.text.from_utf8(out)
+}
+
+priv fn digit(b: u8) -> Option<u8> {
+    if b >= 0x30 && b <= 0x39 { .Some(b - 0x30) } else if b >= 0x41 && b <= 0x46 { .Some(b - 0x37) } else if b >= 0x61 && b <= 0x66 { .Some(b - 0x57) } else { .None }
+}
+
+fn json_of(text: str) -> Option<std.json.Value> { try std.json.decode_value_bytes(std.bytes.of_str(text), 64) }
+
+fn member(value: std.json.Value, name: str) -> Option<std.json.Value> { try value.get(name) }
+
+fn text_at(value: std.json.Value, name: str) -> Option<str> {
+    let found = member(value, name) ?? return .None
+    found.as_str()
+}
+
+fn items_of(value: std.json.Value) -> Vec<std.json.Value> {
+    match value { .List { items } => items.view_of().to_vec(), _ => [] }
+}
+
+// --- Lyrics ---
+
+priv const LYRICS: str = "https://lrclib.net/api/"
+/// What the service asks its callers to send.
+priv const CALLER: (str, str) = ("User-Agent", "Perch (macOS dock app)")
+
+/// The question for the lyrics of this very recording.
+pub fn lyrics_request(m: world.Media) -> Request {
+    let fields: Vec<(str, str)> = [("track_name", m.title.clone()), ("artist_name", m.artist.clone())]
+    if m.album != "" { fields.push(("album_name", m.album.clone())) }
+    if m.length > 0.0 && m.length < 86400.0 { fields.push(("duration", "${m.length.round().to_i64()}")) }
+    Request { url: "${LYRICS}get?${form(fields.view_of())}", headers: [(CALLER.0.clone(), CALLER.1.clone())] }
+}
+
+/// The question for any recording of the track, when there was no answer to the first.
+pub fn lyrics_search(m: world.Media) -> Request {
+    Request { url: "${LYRICS}search?${form([("track_name", m.title.clone()), ("artist_name", m.artist.clone())])}", headers: [(CALLER.0.clone(), CALLER.1.clone())] }
+}
+
+/// What an answer of the lyrics service was worth.
+@derive(Eq, Show)
+pub enum LyricsAnswer {
+    /// Nobody answered: the same question may be asked again later.
+    Silence
+    /// There is no such track, and that is worth remembering.
+    Nothing
+    Found(tracks.Lyrics)
+}
+
+/// The answer to either question. `status` is 0 when no server answered.
+pub fn lyrics_answer(status: i64, text: str) -> LyricsAnswer {
+    if status == 404 { return .Nothing }
+    if status != 200 { return .Silence }
+    let Option.Some(root) = json_of(text) else { return .Nothing }
+    let all = items_of(root)
+    // A search answers with a list: the first with times is best, else the first.
+    let record = if root.is_object() { root } else if all.is_empty() { return .Nothing } else { all[all.find_index({ r => (text_at(r, "syncedLyrics") ?? "") != "" }) ?? 0].clone() }
+    let timed = tracks.timed_lines(text_at(record, "syncedLyrics") ?? "")
+    if !timed.is_empty() { return .Found(tracks.Lyrics { finding: .Synced, lines: move timed }) }
+    let plain = tracks.plain_lines(text_at(record, "plainLyrics") ?? "")
+    .Found(if plain.is_empty() { tracks.Lyrics { finding: .Nothing } } else { tracks.Lyrics { finding: .Plain, lines: move plain } })
+}
+
+/// What both questions together say. A track with neither answered stays unknown.
+pub fn both_answers(first: LyricsAnswer, second: LyricsAnswer) -> Option<tracks.Lyrics> {
+    if first is .Found(l) { return .Some(l.clone()) }
+    if second is .Found(l) { return .Some(l.clone()) }
+    if first == .Silence && second == .Silence { .None } else { .Some(tracks.Lyrics { finding: .Nothing }) }
+}

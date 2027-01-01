@@ -1,0 +1,53 @@
+/// The mark against the numbers of its drawing.
+namespace library
+
+priv fn close(a: f64, b: f64) -> bool { (a - b).abs() < 0.001 }
+
+test "the mark covers the box its drawing says" {
+    let b = FULL.bounds()
+    assert close(b.x, 6.0) && close(b.y, 32.0)
+    assert close(b.x + b.w, 72.0 + 20.2 * 1.36)
+    assert close(b.y + b.h, 46.4 + 22.3 * 1.36)
+    let s = SMALL.bounds()
+    assert close(s.x + s.w, 72.0 + 20.2 * 1.72)
+}
+
+test "bar, bird and gap are where they belong" {
+    assert FULL.holds(7.0, 38.0) && !FULL.holds(6.2, 32.5)
+    // The gap between the bar and the belly, and the body over it.
+    assert !FULL.holds(50.0, 45.0) && FULL.holds(72.0, 56.0)
+    // The eye is a hole, and the small drawing has none.
+    assert !FULL.holds(72.0 + 10.9 * 1.36, 46.4 + 17.6 * 1.36)
+    assert SMALL.holds(72.0 + 10.9 * 1.72, 48.0 + 17.6 * 1.72)
+    // Beak and tail.
+    assert FULL.holds(72.0 + 18.0 * 1.36, 46.4 + 16.6 * 1.36)
+    assert FULL.holds(72.0 - 19.0 * 1.36, 46.4 + 11.0 * 1.36)
+}
+
+test "the menu bar's picture is the small mark in the middle" {
+    let p = SMALL.pixels(44, 32, film.BLACK)
+    assert p.len() == 44 * 32 * 4
+    // As wide as the picture: the bar reaches the left edge, and nothing is above the head.
+    let foot: u64 = 0
+    for y in 0..32 { for x in 0..44 { if p[(y * 44 + x) * 4 + 3] > 128u8 { foot = y } } }
+    assert foot > 24
+    assert p[3] == 0u8
+}
+
+test "the app's icon has clear corners, a plate and the mark on it" {
+    let p = icon_pixels(128)
+    assert p[3] == 0u8
+    assert at(p, 128, 64, 20) == (22u8, 23u8, 25u8, 255u8)
+    // On the bar of the mark.
+    let m = FULL.bounds()
+    let k = 824.0 * 0.64 / 8.0 / m.w
+    let y = 64.0 - 103.0 * 0.015 + (m.y + m.h / 2.0 - 38.0) * k
+    assert at(p, 128, 50, y.round().to_u64()) == (244u8, 243u8, 239u8, 255u8)
+    let whole = icon_pixels(64, false)
+    assert at(whole, 64, 0, 0) == (22u8, 23u8, 25u8, 255u8)
+}
+
+priv fn at(p: [u8], side: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let i = (y * side + x) * 4
+    (p[i], p[i + 1], p[i + 2], p[i + 3])
+}

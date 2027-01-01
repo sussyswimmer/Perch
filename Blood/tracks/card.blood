@@ -1,0 +1,222 @@
+/// The music card in every look and shape: a flat one in the dock, a tall one in the notch.
+namespace tracks
+
+pub struct Card {
+    pub style: CardStyle = .FullArt
+    pub w: f32
+    pub h: f32
+    pub radius: f32 = 20.0
+    /// The fill of the card where no picture covers it: the ground of a window, or the fill of a tile.
+    pub ground: film.Ground = film.GROUND
+    pub hover: bool = false
+    /// The lyrics are shown instead of the title.
+    pub lyrics: bool = false
+    /// The second the playhead is held at.
+    pub held: Option<f64> = Option.None
+    /// The seconds the title has been running, while the pointer is over the card.
+    pub run: Option<f64> = Option.None
+    /// Less motion is asked for.
+    pub still: bool = false
+    /// A square card is one button. Here it only shows its symbol, and whoever draws it takes the click.
+    pub bare: bool = false
+}
+
+priv enum Shape { Square, Tall, Over, Wide }
+
+priv fn Card.shape(c: Card) -> Shape {
+    if c.w < c.h * 1.25 && c.h < c.w * 1.25 { .Square } else if c.h > c.w { .Tall } else if c.style == .FullArt { .Over } else { .Wide }
+}
+
+pub fn Card.is_square(c: Card) -> bool { c.shape() is .Square }
+
+/// The height the picture of a tall card may have: the words, the bar, the two rows of buttons, the
+/// gaps and the padding take the rest, so nothing is pushed out.
+priv fn Card.room(c: Card) -> f32 { (c.h - (if c.lyrics { 184.0 } else { 166.0 }) * (c.w / 230.0)).max(40.0) }
+
+/// The side of the record, and of the square cover. 0 where the card has none.
+priv fn Card.sides(c: Card) -> (f32, f32) {
+    match c.shape() {
+        .Square => {
+            let side = c.w.min(c.h)
+            match c.style { .Vinyl | .Sleeve => (side * 0.86, 0.0), .FullArt => (0.0, 0.0), _ => (0.0, side * 0.74) }
+        }
+        .Tall => {
+            let s = c.w / 230.0
+            match c.style {
+                .FullArt => (0.0, 24.0 * s)
+                .Vinyl => (c.w * 0.92, 0.0)
+                .Sleeve => { let side = (c.w * 0.62).min(c.room() / 1.45); (side, side) }
+                _ => (0.0, (c.w - 44.0 * s).min(c.room()))
+            }
+        }
+        .Over => (0.0, 24.0 * (c.h / 132.0))
+        .Wide => {
+            let side = c.h - 22.0 * (c.h / 132.0)
+            match c.style { .Vinyl => (side, 0.0), .Sleeve => (side * 0.94, side), _ => (0.0, side) }
+        }
+    }
+}
+
+/// The pictures a card needs. `name` has to be the same as in `card`.
+pub fn card_pictures(mut out: Vec<film.Want>, name: str, m: world.Media, c: Card) {
+    if c.style == .FullArt { want_cover(mut out, "${name}.back", m, c.w.to_f64(), c.h.to_f64()) }
+    let (disc, side) = c.sides()
+    if disc > 0.0 { want_cover(mut out, "${name}.label", m, (disc * 0.4).to_f64(), (disc * 0.4).to_f64()) }
+    if side > 0.0 { want_cover(mut out, "${name}.art", m, side.to_f64(), side.to_f64()) }
+}
+
+/// The dark veil over a cover that fills a card.
+const VEIL: f64 = 0.55
+
+/// The card. `at` is the time of the clock. While it plays it wants a message every second, and three a
+/// second while its lyrics are shown or its title runs.
+pub fn card<M: std.Storable>(mut v: ui.View<M>, key: str, pics: film.Pictures, name: str, now: Now, at: f64, c: Card, wrap: |move Act| -> M) {
+    let back = "${name}.back"
+    let is_covered = c.style == .FullArt && pics.has(back)
+    let on = if is_covered {
+        film.Ground { color: film.mixed(now.media.tint ?? layout.Rgb.grey(0.4), film.BLACK, VEIL), solid: false }
+    } else if c.style == .Light { film.Ground { color: film.INK } } else { c.ground }
+    let look = Look { on, ink: if c.style == .Light { film.ON_INK } else { film.WHITE } }
+    // Only what reaches over the edge is cut. The cut runs along a circle, so a card with a picture is
+    // round like one, and the others have the softer corner of the rest.
+    let does_cut = is_covered || c.style == .Vinyl && c.shape() is .Tall
+    let shape = ui.Style { radius: c.radius, squircle: !is_covered, clip_children: does_cut }
+    v.stack(key, ui.Box { w: .Fixed { pt: c.w }, h: .Fixed { pt: c.h }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: if is_covered { .None } else { .Some(on.fill()) }, ..shape }) }) { mut v =>
+        if is_covered {
+            let _ = film.picture(mut v, "back", pics, back)
+            v.decorative()
+            v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.paint(film.BLACK, film.strength(now.media.tint ?? layout.Rgb.grey(0.4), film.BLACK, VEIL))) }) })
+        }
+        match c.shape() {
+            .Square => square(mut v, pics, name, now, at, c, { move a => wrap(move a) })
+            .Tall => tall(mut v, pics, name, now, at, c, look, { move a => wrap(move a) })
+            .Over => over(mut v, pics, name, now, at, c, look, { move a => wrap(move a) })
+            .Wide => wide(mut v, pics, name, now, at, c, look, { move a => wrap(move a) })
+        }
+    }
+}
+
+/// The picture part of a card: the cover, or a record.
+priv fn visual<M>(mut v: ui.View<M>, pics: film.Pictures, name: str, now: Now, at: f64, c: Card, side: f32) {
+    match c.style {
+        .Vinyl => record(mut v, "record", pics, "${name}.label", now.media, at, c.still, side)
+        .Sleeve => v.stack("sleeve", ui.Box { w: .Fixed { pt: side * 1.38 }, h: .Fixed { pt: side } }) { mut v =>
+            v.row("behind", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v => record(mut v, "record", pics, "${name}.label", now.media, at, c.still, side * 0.94) }
+            cover(mut v, "art", pics, "${name}.art", side, cover_corner(side))
+        }
+        _ => cover(mut v, "art", pics, "${name}.art", side, cover_corner(side))
+    }
+}
+
+priv fn square<M>(mut v: ui.View<M>, pics: film.Pictures, name: str, now: Now, at: f64, c: Card, wrap: |move Act| -> M) {
+    let (disc, art) = c.sides()
+    let middle = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }
+    if disc > 0.0 { v.row("disc", middle) { mut v => record(mut v, "record", pics, "${name}.label", now.media, at, c.still, disc) } }
+    if art > 0.0 { v.row("cover", middle) { mut v => cover(mut v, "art", pics, "${name}.art", art, cover_corner(art)) } }
+    if !c.hover && now.media.playing { return }
+    let side = c.w.min(c.h)
+    let g = v.open_row("press", ui.Box { style: v.style(ui.Style { bg: .Some(c.ground.veil(film.BLACK, 0.4)), radius: c.radius, squircle: !(c.style == .FullArt) }), ..middle })
+    v.icon_styled("symbol", if now.media.playing { "pause.fill" } else { "play.fill" }, ui.Size { w: side * 0.32, h: side * 0.32 }, ui.IconSpec { weight: 1u8, pt_size: side * 0.24 }, v.style(ui.Style { color: .Some(film.paint(film.WHITE)) }))
+    v.end(move g)
+    if c.bare { return }
+    v.on_click(wrap(.Player(.Toggle)))
+    v.describe_label("${if now.media.playing { "Pause" } else { "Play" }} ${now.media.title}")
+}
+
+/// The title. A new one comes up from below.
+priv fn heading<M>(mut v: ui.View<M>, now: Now, c: Card, look: Look, s: f32, room: f32) {
+    title(mut v, "title", Title { text: now.media.title.clone(), size: 16.0 * s, weight: .Bold, color: look.color(1.0), run: if c.still { .None } else { c.run } }, room)
+}
+
+priv fn artist<M>(mut v: ui.View<M>, now: Now, look: Look, size: f32, room: f32) {
+    let text = film.fitted(mut v, now.media.artist, size, .Medium, room)
+    v.text("artist", text, v.style(ui.Style { color: .Some(look.color(0.7)), font: film.type_of(size, .Medium) }))
+}
+
+/// The small cover with the artist and the album.
+priv fn chip<M>(mut v: ui.View<M>, pics: film.Pictures, name: str, now: Now, look: Look, s: f32, w: f32) {
+    let side = 24.0 * s
+    let room = w - 30.0 * s
+    v.row("chip", ui.Box { w: .Fixed { pt: w }, gap: 6.0 * s, align: .Center }) { mut v =>
+        cover(mut v, "art", pics, "${name}.art", side, cover_corner(side))
+        v.col("names", ui.Box { w: .Fixed { pt: room } }) { mut v =>
+            let who = film.fitted(mut v, now.media.artist, 10.5 * s, .Bold, room)
+            v.text("artist", who, v.style(ui.Style { color: .Some(look.color(1.0)), font: film.type_of(10.5 * s, .Bold) }))
+            if !now.media.album.is_empty() {
+                let album = film.fitted(mut v, now.media.album, 9.0 * s, .Medium, room)
+                v.text("album", album, v.style(ui.Style { color: .Some(look.color(0.7)), font: film.type_of(9.0 * s, .Medium) }))
+            }
+        }
+    }
+}
+
+priv fn foot<M: std.Storable>(mut v: ui.View<M>, now: Now, at: f64, c: Card, look: Look, s: f32, full: bool, w: f32, wrap: |move Act| -> M) {
+    progress(mut v, "progress", now.media, at, Bar { look, size: 8.5 * s, stacked: false, held: c.held }, w, { move a => wrap(move a) })
+    v.row("buttons", ui.Box { w: .Fixed { pt: w }, justify: .Center }) { mut v =>
+        controls(mut v, "controls", now, Controls { look, size: 11.0 * s, lyrics: c.lyrics, full }, w, { move a => wrap(move a) })
+    }
+}
+
+priv fn over<M: std.Storable>(mut v: ui.View<M>, pics: film.Pictures, name: str, now: Now, at: f64, c: Card, look: Look, wrap: |move Act| -> M) {
+    let s = c.h / 132.0
+    let w = c.w - 24.0 * s
+    v.col("over", ui.Box { w: .Fill, h: .Fill, gap: 2.0 * s, pad: ui.Insets { left: 12.0 * s, top: 9.0 * s, right: 12.0 * s, bottom: 9.0 * s } }) { mut v =>
+        chip(mut v, pics, name, now, look, s, w)
+        v.spacer("room", .Hug, .Fill)
+        if c.lyrics { words(mut v, "lyrics", now, at, Words { look, size: 11.0 * s }, w, 44.0 * s) } else { heading(mut v, now, c, look, s, w) }
+        foot(mut v, now, at, c, look, s, c.w > c.h * 2.6, w, { move a => wrap(move a) })
+    }
+}
+
+priv fn wide<M: std.Storable>(mut v: ui.View<M>, pics: film.Pictures, name: str, now: Now, at: f64, c: Card, look: Look, wrap: |move Act| -> M) {
+    let s = c.h / 132.0
+    let side = c.h - 22.0 * s
+    let w = c.w - 36.0 * s - (if c.style == .Sleeve { side * 1.38 } else { side })
+    v.row("wide", ui.Box { w: .Fill, h: .Fill, gap: 12.0 * s, align: .Center, pad: ui.Insets { left: 12.0 * s, top: 10.0 * s, right: 12.0 * s, bottom: 10.0 * s } }) { mut v =>
+        visual(mut v, pics, name, now, at, c, side)
+        v.col("words", ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 2.0 * s }) { mut v =>
+            if c.lyrics {
+                // What the bar, the buttons and the gaps leave.
+                words(mut v, "lyrics", now, at, Words { look, size: 11.0 * s }, w, (c.h - 20.0 * s - 12.0 - 18.7 * s - 4.0 * s).max(20.0))
+            } else {
+                heading(mut v, now, c, look, s, w)
+                artist(mut v, now, look, 11.0 * s, w)
+                v.spacer("room", .Hug, .Fill)
+            }
+            foot(mut v, now, at, c, look, s, c.w > c.h * 3.4, w, { move a => wrap(move a) })
+        }
+    }
+}
+
+priv fn tall<M: std.Storable>(mut v: ui.View<M>, pics: film.Pictures, name: str, now: Now, at: f64, c: Card, look: Look, wrap: |move Act| -> M) {
+    let s = c.w / 230.0
+    let w = (c.w - 28.0 * s).max(1.0)
+    let room = c.room()
+    let (disc, side) = c.sides()
+    if c.style == .Vinyl {
+        // The record shows its lower half, as if it came out of the top of the card.
+        v.col("top", ui.Box { w: .Fill, h: .Fixed { pt: 14.0 * s + c.w * 0.58 }, align: .Center, justify: .End }) { mut v => record(mut v, "record", pics, "${name}.label", now.media, at, c.still, disc) }
+    }
+    v.col("tall", ui.Box { w: .Fill, h: .Fill, gap: 5.0 * s, align: .Center, pad: ui.Insets.all(14.0 * s) }) { mut v =>
+        match c.style {
+            .FullArt => chip(mut v, pics, name, now, look, s, w)
+            .Vinyl => v.spacer("record", .Hug, .Fixed { pt: (c.w * 0.52).min(room) })
+            .Sleeve => v.stack("sleeve", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side * 1.45 } }) { mut v =>
+                v.col("behind", ui.Box { w: .Fill, h: .Fixed { pt: side * 1.06 }, justify: .End }) { mut v => record(mut v, "record", pics, "${name}.label", now.media, at, c.still, disc) }
+                v.col("front", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => cover(mut v, "art", pics, "${name}.art", side, cover_corner(side)) }
+            }
+            _ => cover(mut v, "art", pics, "${name}.art", side, cover_corner(side))
+        }
+        v.spacer("room", .Hug, .Fill)
+        if c.lyrics {
+            words(mut v, "lyrics", now, at, Words { look, size: 12.0 * s, centered: true }, w, 58.0 * s)
+        } else {
+            v.col("names", ui.Box { w: .Fixed { pt: w }, gap: 5.0 * s }) { mut v =>
+                heading(mut v, now, c, look, s, w)
+                artist(mut v, now, look, 12.0 * s, w)
+            }
+        }
+        progress(mut v, "progress", now.media, at, Bar { look, size: 9.5 * s, held: c.held }, w, { move a => wrap(move a) })
+        controls(mut v, "controls", now, Controls { look, size: 12.5 * s, lyrics: c.lyrics, stacked: true }, w, { move a => wrap(move a) })
+    }
+}

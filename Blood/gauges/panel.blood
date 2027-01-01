@@ -1,0 +1,260 @@
+/// The tabs of the panel under the menu bar icon that are about the Mac itself: "awake", "system",
+/// "network", "disks" and "power". The panel, its other tabs and its pages belong to another
+/// feature. `page` opens one of its pages by name.
+namespace gauges
+
+/// What another feature knows and a tab shows.
+@derive(Copy)
+pub struct Beside {
+    /// The disk images in Downloads, or None while nobody has counted.
+    pub images: Option<u64> = Option.None
+}
+
+/// The panel closes before these are done.
+pub fn Msg.closes_panel(m: Msg) -> bool {
+    match m { .SleepDisplays => true, .Wish(wish) => if wish is .Set(_) { false } else { true }, _ => false }
+}
+
+/// The inside of a tab: groups of cards under each other, 336 wide.
+pub fn panel_tab<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, beside: Beside, mut v: ui.View<M>, wrap: |move Msg| -> M, page: |str| -> M) {
+    v.col("gauges", ui.Box { w: .Fixed { pt: WIDE }, h: .Hug, gap: 12.0 }) { mut v =>
+        if name == "awake" { s.awake_tab(p, w, mut v, wrap) }
+        else if name == "system" { s.system_tab(w, mut v, wrap, page) }
+        else if name == "network" { s.network_tab(mut v, wrap, page) }
+        else if name == "disks" { s.disks_tab(w, beside, mut v, wrap, page) }
+        else if name == "power" { s.power_tab(mut v, wrap) }
+    }
+}
+
+priv fn settings(pane: str) -> Msg { .Wish(.Settings { pane: pane.clone() }) }
+
+/// A setting of the tools as a card.
+priv fn flag_card<M>(mut v: ui.View<M>, symbol: str, title: str, flag: prefs.Flag, p: prefs.Table, wrap: |move Msg| -> M) {
+    let is_on = p.flag(flag)
+    toggle(mut v, title, symbol, title, "", is_on, wrap(.Wish(.Set(prefs.turn(flag, !is_on)))))
+}
+
+// --- Keep awake ------------------------------------------------------------------------------------
+
+priv fn State.awake_tab<M: std.Storable>(s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    section_with(mut v, "keep", "Keep Awake", "Keep Awake in Settings", wrap(settings("tools"))) { mut v =>
+        toggle(mut v, "awake", "cup.and.saucer.fill", "Keep the Mac awake", s.awake.summary(w.here), s.awake.on, wrap(.ToggleAwake))
+        sheet(mut v, "length", 8.0) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                film.words(mut v, "title", "Stay awake for", 11.0, ON, film.SECONDARY)
+                v.spacer("space", .Fill, .Hug)
+                film.words(mut v, "stop", stop_title(STOPS[s.awake.stop()]), 11.0, ON, if s.awake.on { 1.0 } else { film.LABEL }, .Medium)
+            }
+            v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                film.symbol(mut v, "short", "moon.zzz.fill", 11.0, ON, film.SECONDARY)
+                let scale = film.Scale { max: LAST.to_f64(), step: 1.0, w: INNER - 46.0 }
+                film.slider(mut v, "slider", "Stay awake for", s.awake.stop().to_f64(), ON, scale, { x => wrap(.AwakeStop(x)) })
+                film.symbol(mut v, "long", "infinity", 12.0, ON, film.SECONDARY, 2u8)
+            }
+        }
+        flag_card(mut v, "display", "Keep Awake holds the display on", prefs.AWAKE_DISPLAY, p, wrap)
+    }
+    section(mut v, "displays", "Displays") { mut v =>
+        for i in 0..s.screens.len() { v.col_ix(i, ui.Box { w: .Fill, h: .Hug }) { mut v => s.screen_card(s.screens[i], mut v, wrap) } }
+        open_row(mut v, "sleep", "moon.fill", "Sleep the displays now", "", false, wrap(.SleepDisplays))
+    }
+    section(mut v, "asleep", "While the Mac sleeps") { mut v =>
+        flag_card(mut v, "moon.zzz.fill", "Bluetooth off while the Mac sleeps", prefs.ENERGY_BLUETOOTH_SLEEP, p, wrap)
+    }
+}
+
+priv fn State.screen_card<M: std.Storable>(_s: State, one: Screen, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    sheet(mut v, "screen", 6.0) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            film.symbol(mut v, "symbol", if one.inside { "laptopcomputer" } else { "display" }, 12.0, ON, film.SECONDARY)
+            film.words(mut v, "name", film.fitted(mut v, one.name, 13.0, .Medium, 160.0), 13.0, ON, 1.0, .Medium)
+            v.spacer("space", .Fill, .Hug)
+            film.words(mut v, "detail", one.detail, 11.0, ON, film.LABEL)
+        }
+        if one.brightness is .Some(level) {
+            v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                film.symbol(mut v, "less", "sun.min.fill", 11.0, ON, film.SECONDARY)
+                film.slider(mut v, "slider", "Brightness of ${one.name}", level, ON, film.Scale { w: INNER - 46.0 }, { x => wrap(.Brightness { screen: one.id, level: x }) })
+                film.symbol(mut v, "more", "sun.max.fill", 12.0, ON, film.SECONDARY)
+            }
+        } else {
+            film.words(mut v, "fixed", "Brightness can’t be set", 11.0, ON, film.SECONDARY)
+        }
+    }
+}
+
+// --- System ----------------------------------------------------------------------------------------
+
+priv fn State.system_tab<M: std.Storable>(s: State, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, page: |str| -> M) {
+    let now = s.now
+    let f = s.facts
+    section_with(mut v, "system", "System", "Readings and alerts in Settings", wrap(settings("panel"))) { mut v =>
+        v.row("stats", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            stat(mut v, "Processor", if now.temperature is .Some(x) { degrees(x) } else { "–" }, "thermometer.medium", 1.0)
+            stat(mut v, "Battery", if f.health.temperature is .Some(x) { degrees(x) } else { "–" }, "battery.75percent", 1.0)
+            stat(mut v, "Fans", if now.fan() is .Some(x) { "${whole_near(x)} rpm" } else { "None" }, "fan.fill", 1.0)
+        }
+        sheet(mut v, "usage", 10.0) { mut v =>
+            usage(mut v, "Processor", now.cpu, percent(now.cpu), s.past.cpu)
+            if now.gpu is .Some(gpu) { usage(mut v, "Graphics", gpu, percent(gpu), s.past.gpu) }
+            usage(mut v, "Memory", now.memory(), "${bytes(now.memory_used)} of ${bytes(now.memory_total)}", [])
+        }
+        sheet(mut v, "state", 7.0) { mut v =>
+            let (pressure, bright) = if f.pressure >= 4 { ("Critical", BAD) } else if f.pressure >= 2 { ("High", WARN) } else { ("Normal", GOOD) }
+            reading(mut v, "Memory pressure", pressure, bright)
+            reading(mut v, "Running for", span(if f.started == 0.0 { 0.0 } else { w.now() - f.started }))
+            let heat = if now.heat <= 0 { "Normal" } else if now.heat == 1 { "Warm" } else if now.heat == 2 { "Hot" } else { "Too hot" }
+            reading(mut v, "Heat", heat, if now.heat <= 0 { 1.0 } else { WARN })
+        }
+    }
+    if !now.top_work.is_empty() {
+        section(mut v, "work", "Using the most processor") { mut v => loads(mut v, now.top_work, true) }
+    }
+    if !now.top_memory.is_empty() {
+        section(mut v, "memory", "Using the most memory") { mut v => loads(mut v, now.top_memory, false) }
+    }
+    open_row(mut v, "processes", "list.bullet.rectangle.fill", "Processes", "", true, page("processes"))
+}
+
+priv fn whole_near(x: f64) -> str { "${nearest(x)}" }
+
+priv fn usage<M>(mut v: ui.View<M>, title: str, value: f64, text: str, past: [f64]) {
+    v.col(title, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End }) { mut v =>
+            film.words(mut v, "title", title, 11.0, ON, film.SECONDARY)
+            v.spacer("space", .Fill, .Hug)
+            if past.len() > 1 { spark(mut v, "past", ui.Size { w: 70.0, h: 16.0 }, past, film.level(value), .Some(1.0)) }
+            v.row("value", ui.Box { w: .Hug, h: .Hug, min_w: 40.0, justify: .End }) { mut v => film.words(mut v, "text", text, 12.0, ON, 1.0, .Semibold) }
+        }
+        meter(mut v, "meter", value, film.level(value))
+    }
+    v.describe_label("${title} ${text}")
+}
+
+priv fn loads<M>(mut v: ui.View<M>, list: [Load], of_work: bool) {
+    sheet(mut v, "loads", 7.0) { mut v =>
+        for i in 0..list.len() {
+            let one = list[i]
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.icon_styled("icon", one.path, ui.Size { w: 18.0, h: 18.0 }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+                v.decorative()
+                film.words(mut v, "name", film.fitted(mut v, one.name, 13.0, .Medium, 200.0), 13.0, ON, 1.0, .Medium)
+                v.spacer("space", .Fill, .Hug)
+                film.words(mut v, "value", if of_work { percent(one.value) } else { bytes(one.value) }, 12.0, ON, film.SECONDARY, .Semibold)
+            }
+        }
+    }
+}
+
+// --- Network ---------------------------------------------------------------------------------------
+
+priv fn State.network_tab<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M, page: |str| -> M) {
+    section_with(mut v, "network", "Network", "Readings in Settings", wrap(settings("panel"))) { mut v =>
+        v.row("flows", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            flow_card(mut v, "Download", "arrow.down", s.now.down, s.past.down, GOOD)
+            flow_card(mut v, "Upload", "arrow.up", s.now.up, s.past.up, 1.0)
+        }
+        sheet(mut v, "address", 0.0) { mut v => reading(mut v, "This Mac on the network", s.facts.address ?? "Not connected") }
+    }
+    section(mut v, "speed", "Speed test") { mut v =>
+        sheet(mut v, "card", 8.0) { mut v =>
+            if s.speed is .Some(speed) {
+                reading(mut v, "Download", megabits(speed.0))
+                reading(mut v, "Upload", megabits(speed.1))
+            }
+            if s.test_failed { note(mut v, "failed", "exclamationmark.triangle", "The test did not finish. Check the connection.") }
+            let title = if s.testing { "Measuring…" } else if s.speed is .None { "Measure the connection" } else { "Measure again" }
+            wide_button(mut v, "measure", title, wrap(.MeasureSpeed), !s.testing)
+        }
+    }
+    open_row(mut v, "ports", "point.3.connected.trianglepath.dotted", "Ports", "", true, page("ports"))
+}
+
+priv fn flow_card<M>(mut v: ui.View<M>, title: str, symbol: str, value: f64, past: [f64], strength: f64) {
+    let look = film.pane_style(ON, film.RADIUS_L, ui.Insets.all(10.0))
+    v.col(title, ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: v.style(look) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            film.symbol(mut v, "symbol", symbol, 10.0, ON, strength, 3u8)
+            film.words(mut v, "title", title, 11.0, ON, film.SECONDARY)
+        }
+        film.words(mut v, "value", rate(value), 17.0, ON, 1.0, .Semibold)
+        spark(mut v, "past", ui.Size { w: (WIDE - 8.0) * 0.5 - 20.0, h: 26.0 }, past, strength, .None)
+    }
+    v.describe_label("${title} ${rate(value)}")
+}
+
+// --- Disks -----------------------------------------------------------------------------------------
+
+priv fn State.disks_tab<M: std.Storable>(s: State, w: world.World, beside: Beside, mut v: ui.View<M>, wrap: |move Msg| -> M, page: |str| -> M) {
+    section_with(mut v, "disks", "Disks", "Alerts in Settings", wrap(settings("panel"))) { mut v =>
+        if s.facts.volumes.is_empty() { sheet(mut v, "reading", 0.0) { mut v => note(mut v, "note", "info.circle", "Reading the disks…") } }
+        for i in 0..s.facts.volumes.len() { v.col_ix(i, ui.Box { w: .Fill, h: .Hug }) { mut v => volume_card(s.facts.volumes[i], w, mut v, wrap) } }
+    }
+    section(mut v, "room", "Make room") { mut v =>
+        open_row(mut v, "cleaner", "internaldrive.fill", "Perch Cleaner", "", true, wrap(.Wish(.Cleaner { page: "" })))
+        let caption = match beside.images { .None => "", .Some(0) => "None in Downloads", .Some(n) => "${n} in Downloads" }
+        open_row(mut v, "images", "shippingbox.fill", "Disk Images", caption, true, page("images"))
+    }
+}
+
+priv fn volume_card<M: std.Storable>(one: Volume, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let marks = cleaner.Marks { point: w.here.numbers.decimal.clone(), group: w.here.numbers.grouping.clone() }
+    sheet(mut v, "volume", 7.0) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            film.symbol(mut v, "symbol", if one.inside { "internaldrive.fill" } else { "externaldrive.fill" }, 13.0, ON, film.SECONDARY)
+            film.words(mut v, "name", film.fitted(mut v, one.name, 13.0, .Medium, 150.0), 13.0, ON, 1.0, .Medium)
+            v.spacer("space", .Fill, .Hug)
+            film.words(mut v, "free", "${cleaner.size_text(one.free, marks)} free", 12.0, ON, 1.0, .Semibold)
+            if one.ejectable { small_button(mut v, "eject", "eject.fill", "Eject ${one.name}", 10.0, ui.Size { w: 24.0, h: 22.0 }, ON, wrap(.Eject { path: one.path.clone() })) }
+        }
+        meter(mut v, "meter", one.used(), film.level(one.used()))
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+            film.words(mut v, "used", "${percent(one.used())} used", 11.0, ON, film.SECONDARY)
+            v.spacer("space", .Fill, .Hug)
+            film.words(mut v, "total", "of ${cleaner.size_text(one.total, marks)}", 11.0, ON, film.LABEL)
+        }
+    }
+}
+
+// --- Power -----------------------------------------------------------------------------------------
+
+priv fn State.power_tab<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    section_with(mut v, "power", "Power", "Alerts in Settings", wrap(settings("panel"))) { mut v =>
+        if s.now.battery is .Some(b) {
+            let health = s.facts.health
+            sheet(mut v, "charge", 8.0) { mut v =>
+                v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Baseline }) { mut v =>
+                    film.words(mut v, "level", percent(b.level), 22.0, ON, 1.0, .Semibold)
+                    film.words(mut v, "state", if b.charging { "Charging" } else if b.plugged { "Plugged in, not charging" } else { "On battery" }, 11.0, ON, film.SECONDARY)
+                    v.spacer("space", .Fill, .Hug)
+                    if health.minutes_left is .Some(m) {
+                        film.words(mut v, "left", "${span(m.to_f64() * 60.0)}${if b.charging { " until full" } else { " left" }}", 12.0, ON, film.SECONDARY, .Semibold)
+                    }
+                }
+                meter(mut v, "meter", b.level, if b.level <= 0.1 { BAD } else if b.level <= 0.2 { WARN } else { GOOD }, 7.0)
+            }
+            sheet(mut v, "health", 7.0) { mut v =>
+                if health.health is .Some(x) { reading(mut v, "Battery health", percent(x), if x < 0.8 { WARN } else { 1.0 }) }
+                if health.cycles is .Some(n) { reading(mut v, "Charge cycles", "${n}") }
+                if health.temperature is .Some(x) { reading(mut v, "Battery temperature", "${tenths(x)}°") }
+                if health.watts is .Some(x) && x.abs() > 0.05 { reading(mut v, if x > 0.0 { "Charging at" } else { "Using" }, "${tenths(x.abs())} W") }
+            }
+            open_row(mut v, "low", "leaf.fill", "Turn on Low Power Mode", "", false, wrap(.LowPower))
+        } else {
+            sheet(mut v, "none", 0.0) { mut v => note(mut v, "note", "powerplug.fill", "No battery") }
+        }
+    }
+    if !s.facts.gadgets.is_empty() {
+        section(mut v, "devices", "Connected devices") { mut v =>
+            sheet(mut v, "list", 9.0) { mut v =>
+                for i in 0..s.facts.gadgets.len() {
+                    let one = s.facts.gadgets[i]
+                    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                        reading(mut v, one.name, "${one.percent}%")
+                        meter(mut v, "meter", one.percent.to_f64() / 100.0, if one.percent <= 15 { BAD } else if one.percent <= 30 { WARN } else { GOOD })
+                    }
+                }
+            }
+        }
+    }
+}

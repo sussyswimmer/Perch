@@ -1,0 +1,303 @@
+/// What the folders do through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+///
+/// What a worker makes for the loop, such as a picture, comes in a box whose number a note brings.
+/// Every box belongs to `Hands` from then on, so that none is left behind.
+namespace folders_mac
+
+pub layer Loop = {
+    mac_menus.All, mac_input.Work, mac_screen.Work, mac_screen.Panel, mac_windows.AppReach
+    mac_system.Trash, mac_system.Recycler, mac_system.Watching, Button
+}
+
+/// The marks of the notes.
+priv const DROPS: u32 = 1
+priv const PULLED: u32 = 2
+priv const THROWN: u32 = 3
+const READ: u32 = 4
+const LOOKED: u32 = 5
+const PICTURE: u32 = 6
+const ART: u32 = 7
+const WATCHED: u32 = 8
+/// From here on a mark is the number of a picture that was asked for, and from there on that of a
+/// watched folder.
+const PICTURES: u32 = 0x10_0000
+const WATCHES: u32 = 0x80_0000
+/// The numbers start over after this many.
+const ROUND: u32 = 0x6F_FFFF
+
+/// The sheet lies right under the bar, so that it grows out from behind it.
+priv const LEVEL: i64 = mac_menus.LEVEL_DOCK - 1
+
+struct Reading { number: u32, path: str, newest_first: bool, again: bool = false }
+
+struct Asked { number: u32, path: str }
+
+/// A folder that is watched. `box` is 0 until the watch has begun.
+struct Watched { number: u32, id: str, path: str, box: u64 = 0 }
+
+pub struct Hands {
+    /// The sheet's window, or 0, and the display it covers.
+    host: u64 = 0
+    over: place.Rect = place.Rect {}
+    /// The sheet wants the front and the keys as soon as it shows.
+    wants_front: bool = false
+    drops: Option<mac_menus.DropSpot> = Option.None
+    takes: bool = false
+    tip: Option<folders.Tip> = Option.None
+    /// The popover that has the labels of the shelf, and how many files it has them for.
+    shelf: u64 = 0
+    shelf_tips: u64 = 0
+    /// The window a file was pulled out of.
+    pulled_from: u64 = 0
+    /// The last number given to a reading, a picture or a watch.
+    last: u32 = 0
+    /// Folders being read. A folder that changes meanwhile is read once more, not once for each change.
+    reading: Vec<Reading> = []
+    looking: bool = false
+    look_again: bool = false
+    /// Small pictures that were asked for and are still wanted, and the boxes of those that came.
+    asked: Vec<Asked> = []
+    boxes: Vec<u64> = []
+    art_asked: bool = false
+    art: Vec<u64> = []
+    watched: Vec<Watched> = []
+}
+
+fn Hands.number(mut h: Hands) -> u32 { h.last = h.last % ROUND + 1; h.last }
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut out: mac.Out<folders.Msg, Job>) -> Hands needs { Loop } {
+    out.heard.push(.Double { seconds: double_click() })
+    Hands {}
+}
+
+/// Brings what macOS shows in line with what the folders say. It does nothing when nothing changed.
+/// `popover` is the window of the open popover, whosever it is, or 0.
+pub fn keep(mut h: Hands, s: folders.State, p: prefs.Table, w: world.World, door: mac.Door, host: |folders.Win| -> u64, popover: u64, mut out: mac.Out<folders.Msg, Job>) needs { Loop } {
+    h.keep_watches(s.watches(w), mut out)
+    h.keep_shelf_tips(p, w, popover)
+    if !h.art_asked && w.shows_tile([.Trash]) { h.art_asked = true; out.jobs.push(.Art) }
+    let now = if s.sheet is .Some(_) { host(.Sheet) } else { 0 }
+    if now != h.host {
+        h.strip()
+        h.host = now
+        if now != 0 { h.dress(door) }
+    }
+    let .Some(one) = s.sheet else { h.wants_front = false; return }
+    if h.host == 0 { out.again = true; return }
+    if !s.dressed { out.heard.push(.Dressed) }
+    if one.display != h.over {
+        h.over = one.display
+        let _ = mac_menus.set_frame(h.host, mac_menus.Area { x: h.over.x, y: h.over.y, width: h.over.w, height: h.over.h })
+    }
+    h.keep_drops(s.group_open() is .Some(_))
+    h.keep_tip(s.name_tip())
+    if !h.wants_front { return }
+    if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
+    h.wants_front = false
+    let _ = mac_menus.bring_front(h.host)
+    let _ = mac_menus.front_with_keys(h.host)
+}
+
+pub fn take(mut h: Hands, ask: folders.Ask, _s: folders.State, _p: prefs.Table, w: world.World, door: mac.Door, popover: u64, mut out: mac.Out<folders.Msg, Job>) needs { Loop } {
+    match ask {
+        .Front => h.wants_front = true
+        .IfOption { yes, no } => out.heard.push(if mac_input.modifiers() & mac_input.OPTION != 0 { yes.clone() } else { no.clone() })
+        .Name(paths) => out.jobs.push(.Name { paths: paths.clone() })
+        .Read { path, newest_first } => h.read(path, newest_first, mut out)
+        .Draw { paths } => if paths.is_empty() { h.drop_pictures() } else { h.draw(paths, scale_of(w, h.over), door) }
+        .Pull { path, shelf } => {
+            h.pulled_from = if shelf { popover } else { h.host }
+            let cargo = mac_menus.Cargo { items: [mac_menus.Load { file: path.clone() }] }
+            if !mac_menus.drag_out(h.pulled_from, cargo, door.tag(PULLED), door.box) { h.pulled_from = 0 }
+        }
+        .QuickLook { path } => { let _ = mac_screen.show_file(path) }
+        .CopyFile { path } => { let _ = mac_screen.put_files(.Clipboard, [path.clone()]) }
+        .Throw { files } => mac_system.recycle(files, door.box, door.tag(THROWN))
+        .Hide { path } => for pid in open_copies(path) { let _ = mac_windows.hide_app(pid, true) }
+        .QuitApp { path } => for pid in open_copies(path) { let _ = mac_windows.quit_app(pid) }
+        .LookAtTrash => h.look("${w.home}/.Trash", mut out)
+        // The Finder may take its time, and macOS may ask first whether Perch may speak to it.
+        .EmptyTrash => out.long.push(.EmptyTrash)
+        .RunShortcut { name } => out.long.push(.RunShortcut { name: name.clone() })
+        .ListShortcuts => out.long.push(.ListShortcuts)
+        // The app does these.
+        .Shared(_) | .Menu(_) | .Question(_) | .Edit(_) | .ResetIcon { .. } | .CloseNotch => {}
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: folders.State, w: world.World, _door: mac.Door, mut out: mac.Out<folders.Msg, Job>) needs { Loop } {
+    if n.kind != .Job { return }
+    match n.mark() {
+        DROPS => dragged(mac_menus.drag_of(n), mut out)
+        PULLED => { let_go_of_button(h.pulled_from); h.pulled_from = 0 }
+        THROWN => out.heard.push(.Thrown)
+        READ => h.was_read(n.a.to_u32(), mut out)
+        LOOKED => {
+            h.looking = false
+            if h.look_again { h.look_again = false; h.look("${w.home}/.Trash", mut out) }
+        }
+        PICTURE => h.hold(n.a.to_u32(), n.b.to_u64(), mut out)
+        ART => {
+            h.art = [n.a.to_u64(), n.b.to_u64()]
+            out.heard.push(.TrashArt { empty: n.a.to_u64(), full: n.b.to_u64() })
+        }
+        WATCHED => h.began(n.a.to_u32(), n.b.to_u64())
+        _ => {
+            let mark = n.mark()
+            if mark >= WATCHES { h.changed(mark - WATCHES, mut out) } else if mark >= PICTURES { h.came(mark - PICTURES, n, mut out) }
+        }
+    }
+}
+
+/// Ends every watch and lets go of every picture. Nothing outside Perch was changed.
+pub fn end(mut h: Hands, _s: folders.State) needs { Loop } {
+    h.strip()
+    h.host = 0
+    for one in h.watched { end_watch(one.box) }
+    h.watched = []
+    h.drop_pictures()
+    for one in h.art { free(one) }
+    h.art = []
+    mac_screen.hide_file()
+}
+
+/// Gives the sheet's window its place among the others. It can be seen only after this.
+priv fn Hands.dress(mut h: Hands, door: mac.Door) needs { Loop } {
+    let _ = mac_menus.set_level(h.host, LEVEL)
+    let _ = mac_menus.set_spaces(h.host, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+    let _ = mac_menus.set_non_activating(h.host, true)
+    let _ = mac_menus.set_takes_keys(h.host, true)
+    let _ = mac_menus.set_hides_when_inactive(h.host, false)
+    let _ = mac_menus.set_click_through(h.host, false)
+    let _ = mac_menus.set_shadow(h.host, false)
+    let _ = mac_menus.set_movable(h.host, false, false)
+    h.drops = mac_menus.take_drops(h.host, mac_menus.Takes {}, door.tag(DROPS), door.box)
+    h.takes = false
+    if h.drops is .Some(spot) { spot.allow(false) }
+}
+
+/// Takes back what `dress` gave.
+priv fn Hands.strip(mut h: Hands) needs { Loop } {
+    if h.drops is .Some(spot) { spot.remove() }
+    h.drops = .None
+    h.takes = false
+    h.tip = .None
+    h.over = place.Rect {}
+}
+
+/// Files can be let go over an open group only.
+priv fn Hands.keep_drops(mut h: Hands, takes: bool) needs { Loop } {
+    if h.takes == takes { return }
+    h.takes = takes
+    if h.drops is .Some(spot) { spot.allow(takes) }
+}
+
+priv fn Hands.keep_tip(mut h: Hands, tip: Option<folders.Tip>) needs { Loop } {
+    if tip == h.tip { return }
+    let list: Vec<folders.Tip> = []
+    if tip is .Some(one) { list.push(one.clone()) }
+    lay_tips(h.host, list)
+    h.tip = tip.clone()
+}
+
+/// The popover is the app's, but what its buttons say is known here.
+priv fn Hands.keep_shelf_tips(mut h: Hands, p: prefs.Table, w: world.World, popover: u64) needs { Loop } {
+    let mine = if w.shows(folders.SHELF_POPOVER) { popover } else { 0 }
+    let count = if mine == 0 { 0 } else { folders.shelf(p).len() }
+    if mine == h.shelf && count == h.shelf_tips { return }
+    h.shelf = mine
+    h.shelf_tips = count
+    if mine != 0 { lay_tips(mine, folders.shelf_tips(p)) }
+}
+
+priv fn lay_tips(host: u64, tips: [folders.Tip]) needs { Loop } {
+    let _ = mac_menus.set_tips(host, [mac_menus.Tip { x: t.area.x, y: t.area.y, width: t.area.w, height: t.area.h, text: t.text.clone() } for t in tips])
+}
+
+fn dragged(drag: mac_menus.Drag, mut out: mac.Out<folders.Msg, Job>) {
+    match drag.phase {
+        .Entered | .Moved => out.heard.push(.Hover { x: drag.x, y: drag.y })
+        .Left => out.heard.push(.Away)
+        .Dropped => out.heard.push(.Dropped { x: drag.x, y: drag.y, files: [one.file.clone() for one in drag.items if one.file != ""] })
+    }
+}
+
+/// The process numbers of an app's open copies.
+priv fn open_copies(path: str) -> Vec<i32> needs { Loop } {
+    let id = mac.bundle_id_of(path)
+    if id == "" { return [] }
+    [a.pid for a in mac_windows.apps_with_id(id)]
+}
+
+/// Pixels to a point on the display with this frame.
+priv fn scale_of(w: world.World, over: place.Rect) -> f64 { if w.displays.find({ d => d.frame == over }) is .Some(d) { d.scale } else { 2.0 } }
+
+/// A folder may make macOS ask the person first, so this does not stand in the way of other work.
+fn Hands.read(mut h: Hands, path: str, newest_first: bool, mut out: mac.Out<folders.Msg, Job>) {
+    for one in mut h.reading { if one.path == path && one.newest_first == newest_first { one.again = true; return } }
+    let number = h.number()
+    h.reading.push(Reading { number, path: path.clone(), newest_first })
+    out.long.push(.Read { number, path: path.clone(), newest_first })
+}
+
+fn Hands.was_read(mut h: Hands, number: u32, mut out: mac.Out<folders.Msg, Job>) {
+    let again: Option<(str, bool)> = .None
+    if h.reading.find({ one => one.number == number }) is .Some(one) && one.again { again = .Some((one.path.clone(), one.newest_first)) }
+    h.reading.retain({ one => one.number != number })
+    if again is .Some((path, newest_first)) { h.read(path, newest_first, mut out) }
+}
+
+fn Hands.look(mut h: Hands, path: str, mut out: mac.Out<folders.Msg, Job>) {
+    if h.looking { h.look_again = true; return }
+    h.looking = true
+    out.jobs.push(.Look { path: path.clone() })
+}
+
+priv fn Hands.draw(mut h: Hands, paths: [str], scale: f64, door: mac.Door) needs { Loop } {
+    for path in paths {
+        if h.asked.any({ one => one.path == path }) { continue }
+        let number = h.number()
+        if mac_screen.glance(path, folders.THUMB, folders.THUMB, scale, door.tag(PICTURES + number), door.box) { h.asked.push(Asked { number, path: path.clone() }) }
+    }
+}
+
+/// A small picture is there. Copying its pixels is work for a worker.
+priv fn Hands.came(h: Hands, number: u32, n: mac.Note, mut out: mac.Out<folders.Msg, Job>) needs { Loop } {
+    if h.asked.any({ one => one.number == number }) { out.jobs.push(.Keep { number, note: n }) } else { mac_screen.let_go(n) }
+}
+
+/// Keeps a picture's box, or throws it away when the folder was closed meanwhile.
+fn Hands.hold(mut h: Hands, number: u32, box: u64, mut out: mac.Out<folders.Msg, Job>) {
+    let path = if h.asked.find({ one => one.number == number }) is .Some(one) { one.path.clone() } else { "" }
+    if path == "" { free(box); return }
+    h.boxes.push(box)
+    out.heard.push(.Thumb(folders.Thumb { path, number: box, serial: number.to_u64() }))
+}
+
+fn Hands.drop_pictures(mut h: Hands) {
+    for box in h.boxes { free(box) }
+    h.boxes = []
+    h.asked = []
+}
+
+/// Watches what is to be watched, and nothing else.
+priv fn Hands.keep_watches(mut h: Hands, wanted: [folders.Watch], mut out: mac.Out<folders.Msg, Job>) needs { Loop } {
+    for one in h.watched { if !wanted.any({ it => it.id == one.id && it.path == one.path }) { end_watch(one.box) } }
+    h.watched.retain({ one => wanted.any({ it => it.id == one.id && it.path == one.path }) })
+    for one in wanted {
+        if h.watched.any({ it => it.id == one.id && it.path == one.path }) { continue }
+        let number = h.number()
+        h.watched.push(Watched { number, id: one.id.clone(), path: one.path.clone() })
+        out.jobs.push(.Watch { number, path: one.path.clone() })
+    }
+}
+
+/// A watch has begun. Nobody may want it any more.
+priv fn Hands.began(mut h: Hands, number: u32, box: u64) needs { Loop } {
+    for one in mut h.watched { if one.number == number { one.box = box; return } }
+    end_watch(box)
+}
+
+fn Hands.changed(h: Hands, number: u32, mut out: mac.Out<folders.Msg, Job>) {
+    if h.watched.find({ one => one.number == number }) is .Some(one) { out.heard.push(.Changed { id: one.id.clone() }) }
+}

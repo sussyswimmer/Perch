@@ -1,0 +1,98 @@
+/// The hover card "system": every reading at once, one of them large with its last minute.
+namespace gauges
+
+/// What is inside the card, and the room its contents are drawn in.
+pub const CARD: ui.Size = ui.Size { w: 428.0, h: 318.0 }
+
+priv const WHITE: layout.Rgb = layout.Rgb { r: 1.0, g: 1.0, b: 1.0 }
+priv const SUN_ON_LIGHT: str = "#B06A00"
+priv const SUN_ON_DARK: str = "#FFD60A"
+
+priv fn light(x: f64) -> f64 { if x <= 0.03928 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) } }
+
+priv fn brightness(c: layout.Rgb) -> f64 { 0.2126 * light(c.r) + 0.7152 * light(c.g) + 0.0722 * light(c.b) }
+
+fn contrast(a: layout.Rgb, b: layout.Rgb) -> f64 {
+    let (x, y) = (brightness(a), brightness(b))
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// The line of a graph: the accent of the look, or yellow where the accent is only the ink. Yellow is
+/// moved toward the ink until it can be read on the bar as a word can.
+fn line(t: film.Tile) -> layout.Rgb {
+    let (_, colorful, _) = t.accent().hsb()
+    if colorful > 0.1 { return t.accent() }
+    let sun = layout.Rgb.hex(if t.is_light() { SUN_ON_LIGHT } else { SUN_ON_DARK })
+    for step in 0..10 {
+        let mixed = film.mixed(sun, t.ink(), step.to_f64() / 10.0)
+        if contrast(mixed, t.bar.color) >= 4.5 { return mixed }
+    }
+    t.ink()
+}
+
+/// One field of the card. On a bright bar it is lighter than the bar, and on graphite too. On a deep
+/// color it is darker, as the tiles are, so the small print stays clear.
+priv fn field(t: film.Tile) -> ui.Color {
+    if t.is_light() { t.bar.ink(WHITE, 0.5) }
+    else if contrast(WHITE, t.bar.color) < 12.0 { t.bar.ink(layout.Rgb.grey(0.0), 0.26) }
+    else { t.bar.ink(t.ink(), 0.075) }
+}
+
+priv fn words<M>(mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight = .Medium) {
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: film.type_of(size, weight) }))
+}
+
+/// The reading that is shown large: the one picked, or the one the tile under the pointer shows.
+pub fn State.shown(s: State) -> Gauge {
+    let g = s.picked ?? s.first
+    if s.history(g) is .Some(_) { g } else { .Cpu }
+}
+
+/// The card, 428 by 318. Its other names are not ours.
+pub fn card<M: std.Storable>(s: State, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let t = film.Tile.new(if w.bar.look is .Some(look) { look.clone() } else { layout.palette("Dark") })
+    let big = s.shown()
+    v.col("system", ui.Box { w: .Fixed { pt: CARD.w }, h: .Fixed { pt: CARD.h }, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        s.large(big, t, mut v)
+        for row in 0..3 {
+            v.row_ix(row, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                for i in (row * 3)..(row * 3 + 3) {
+                    let g = GAUGES[i]
+                    s.small(g, g == big, t, mut v)
+                    // Only a reading with a past can be shown large.
+                    if s.history(g) is .Some(_) { v.on_click(wrap(.Pick(g))) }
+                    v.describe_label(g.title())
+                }
+            }
+        }
+    }
+}
+
+priv fn State.large<M>(s: State, g: Gauge, t: film.Tile, mut v: ui.View<M>) {
+    let (value, _) = s.now.show(g)
+    let look = ui.Style { bg: .Some(field(t)), radius: 12.0, squircle: true }
+    v.col("large", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(12.0), style: v.style(look) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Baseline }) { mut v =>
+            words(mut v, "value", value, 19.0, t.fg(), .Semibold)
+            words(mut v, "name", g.title(), 12.0, t.fg())
+            v.spacer("space", .Fill, .Hug)
+            words(mut v, "note", "Last minute", 11.0, t.dim(), .Regular)
+        }
+        let size = ui.Size { w: CARD.w - 52.0, h: 68.0 }
+        t.sparkline(mut v, "graph", size, s.history(g) ?? [], film.Spark { color: film.paint(line(t)), ceiling: g.ceiling() })
+    }
+}
+
+priv fn State.small<M>(s: State, g: Gauge, chosen: bool, t: film.Tile, mut v: ui.View<M>) {
+    let (value, note) = s.now.show(g)
+    let edge = if chosen { film.paint(line(t)) } else { ui.Color.clear() }
+    let look = ui.Style { bg: .Some(field(t)), radius: 10.0, squircle: true, border_w: 1.2, border: .Some(edge) }
+    v.col(g.title(), ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0), justify: .Center, style: v.style(look) }) { mut v =>
+        words(mut v, "name", g.title(), 11.5, t.fg())
+        v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            words(mut v, "value", value, 11.5, t.dim())
+            v.spacer("space", .Fill, .Hug)
+            if !note.is_empty() { words(mut v, "note", note, 10.0, t.dim()) }
+        }
+    }
+}

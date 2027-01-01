@@ -1,0 +1,40 @@
+/// The tool tips of a window. A view gives a part its tip with `View.describe_click_label`, which
+/// `ui` keeps beside the part and uses for nothing else on a Mac. The app reads them here after a
+/// frame and hands them to the system, which waits for the pointer and draws them.
+namespace runner
+
+@derive(Eq)
+pub struct TipPart { pub place: ui.Rect, pub text: str }
+
+/// Every part of the window that has a tip, cut to what is seen of it: a row scrolled out of sight
+/// has none. In the order of the view, so a part comes after the part that holds it.
+pub fn Runner.tips<WinId: std.Eq, Msg>(r: runner.Runner<WinId, Msg>, id: WinId) -> Vec<TipPart> {
+    let .Some(at) = find_live(r, id) else { return [] }
+    let parts: Vec<TipPart> = []
+    for mark in r.live[at].session.scene.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL || mark.value_len == 0 { continue }
+        let place = seen_of(r.live[at].session.scene, mark.node.to_u64())
+        if place.w <= 0.0 || place.h <= 0.0 { continue }
+        let from = mark.value_at.to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(r.live[at].session.scene.slab.v.decl.bytes.view_of()[from..from + mark.value_len.to_u64()])
+        let text = std.text.from_utf8(letters) ?? ""
+        if text.is_empty() { continue }
+        parts.push(TipPart { place, text })
+    }
+    parts
+}
+
+priv fn seen_of<Msg>(scene: ui.Scene<Msg>, node: u64) -> ui.Rect {
+    let place = ui.engine.a11y_node_rect(scene.slab.v.decl, scene.slab.shown, node)
+    let up = node
+    loop {
+        if up >= scene.slab.v.decl.parent.len() { break () }
+        let next = scene.slab.v.decl.parent[up].to_u64()
+        if next >= up { break () }
+        up = next
+        let cuts = scene.slab.v.decl.clips_children(up) || scene.slab.v.decl.kind[up] is .Scroll | .List { at: _ }
+        if cuts { place = ui.engine.clip_to(ui.engine.a11y_inner_clip_rect(scene.slab.shown, up), place) }
+    }
+    place
+}

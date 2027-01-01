@@ -1,0 +1,184 @@
+/// The focus session as a tile, in the notch, beside it, and its page of the settings.
+namespace outside
+
+fn focus_tip(s: State, p: prefs.Table) -> str { if s.session is .Some(_) { "On until the time is up" } else { "Turn on focus for ${minutes(p)} minutes" } }
+
+/// One switch turns the session on, and it stays on until the time is up.
+fn focus_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let wide = (t.h * one.size.units()).round().to_f32()
+    v.stack("focus", ui.Box { w: pt(wide), h: pt(t.h.to_f32()) }) { mut v =>
+        t.shell(mut v, "tile", one.size.units()) { mut v => focus_body(s, one, t, p, w, mut v, wrap) }
+        // The edge of the tile lights up as the session runs.
+        if s.session is .Some(now) { lit_edge(mut v, wide, t.h.to_f32(), t.radius(), now.part(w.now()), t.fg()) }
+    }
+}
+
+priv fn focus_body<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let u = t.u()
+    let on = s.session is .Some(_)
+    let (apps, sites) = (kept_apps(p).len(), kept_sites(p).len())
+    v.row("row", ui.Box { w: .Fill, gap: 8.0 * u, align: .Center, pad: ui.Insets.xy(9.0 * u, 0.0) }) { mut v =>
+        v.col("time", ui.Box { w: .Hug, gap: u }) { mut v =>
+            t.label(mut v, "label", if on { "Locked in" } else if s.note is .Some(_) { "Timer running" } else { "Focus" })
+            // A click on the time steps through the usual lengths while nothing runs.
+            figures(t, mut v, "clock", s.focus_clock(p, w.now()), 19.0, t.fg(), .Bold)
+            if !on { v.on_click(wrap(.NextLength)) }
+            v.describe_label("${s.focus_clock(p, w.now())}. ${if on { "Time left" } else { "Click to change the length" }}")
+            // Nothing is blocked while the switch is off: the apps and sites are only on the list.
+            if one.size != .Wide { t.text(mut v, "count", "${apps + sites}${if on { " blocked" } else { " on the list" }}", 9.5, t.dim()) }
+        }
+        v.spacer("space", .Fill, .Hug)
+        if one.size == .Wide {
+            v.col("list", ui.Box { w: .Hug, gap: 2.0 * u }) { mut v =>
+                t.label(mut v, "label", "Keeps away")
+                figures(t, mut v, "apps", count_of(apps, "app"), 9.0, t.fg(), .Semibold)
+                figures(t, mut v, "sites", count_of(sites, "site"), 9.0, t.fg(), .Semibold)
+            }
+            v.spacer("more", .Fill, .Hug)
+        }
+        lever(on, t, mut v)
+        if !on { v.on_click(wrap(.StartFocus)) }
+        v.describe_switch(on)
+        v.describe_label(if on { "Focus is on" } else { "Turn on focus" })
+    }
+}
+
+/// The switch of the film in the tile's ink: a capsule, solid when on, with a round knob that carries
+/// the lock. It goes on with a click and comes off by itself when the time is up.
+priv fn lever<M: std.Storable>(on: bool, t: film.Tile, mut v: ui.View<M>) {
+    let u = t.u()
+    let track = ui.Style {
+        corners: .Capsule, border_w: 1.0, border: .Some(if on { t.fg() } else { t.shade(0.3) })
+        bg: .Some(if on { t.fg() } else { ui.Color.clear() }), ..pressable()
+    }
+    v.row("lever", ui.Box { w: pt(31.0 * u), h: pt(18.0 * u), align: .Center, justify: if on { .End } else { .Start }, pad: ui.Insets.xy(3.0 * u, 0.0), style: v.style(track) }) { mut v =>
+        let knob = ui.Style { corners: .Circle, animate: true, transition: film.ease(), bg: .Some(if !on { t.shade(0.64) } else if t.is_light() { film.paint(film.WHITE) } else { film.paint(film.BLACK) }) }
+        v.row("knob", ui.Box { w: pt(12.0 * u), h: pt(12.0 * u), align: .Center, justify: .Center, style: v.style(knob) }) { mut v =>
+            if on { glyph(mut v, "lock", "lock.fill", 7.0 * u, t.fg(), 4u8) }
+        }
+    }
+}
+
+/// A tile's edge half a point inside it, clockwise from the middle of its right side. Its corners bend
+/// the way the tile's own do, so the line lies on them.
+fn edge_of(w: f32, h: f32, corner: f32) -> Vec<(f32, f32)> {
+    let r = (corner - 0.5).max(0.1)
+    let (x0, y0, x1, y1) = (0.5f32, 0.5f32, w - 0.5, h - 0.5)
+    let out: Vec<(f32, f32)> = [(x1, (y0 + y1) / 2.0)]
+    for (cx, cy, turn) in [(x1 - r, y1 - r, 0i64), (x0 + r, y1 - r, 1), (x0 + r, y0 + r, 2), (x1 - r, y0 + r, 3)] {
+        for i in 0..13i64 {
+            let a = i.to_f64() / 12.0 * 1.5707963
+            let (x, y) = (a.cos().max(0.0).pow(2.0 / 2.7).to_f32() * r, a.sin().max(0.0).pow(2.0 / 2.7).to_f32() * r)
+            out.push(match turn { 0 => (cx + x, cy + y), 1 => (cx - y, cy + x), 2 => (cx - x, cy - y), _ => (cx + y, cy - x) })
+        }
+    }
+    out.push((x1, (y0 + y1) / 2.0))
+    out
+}
+
+priv fn between(a: (f32, f32), b: (f32, f32)) -> f32 { ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)).sqrt() }
+
+/// The first `part` of a tile's edge.
+priv fn lit_edge<M: std.Storable>(mut v: ui.View<M>, w: f32, h: f32, corner: f32, part: f64, ink: ui.Color) {
+    v.canvas_static("edge", ui.Size { w, h }) { mut c =>
+        let line = edge_of(w, h, corner)
+        let all: f32 = 0.0
+        for i in 1..line.len() { all += between(line[i - 1], line[i]) }
+        let left = part.clamp(0.0, 1.0).to_f32() * all
+        let pen = ui.canvas.StrokeStyle { width: 1.0, ink, caps: ui.CAP_ROUND }
+        for i in 1..line.len() {
+            let (from, to) = (line[i - 1], line[i])
+            let step = between(from, to)
+            if left <= 0.0 || step <= 0.0 { continue }
+            let k = (left / step).min(1.0)
+            c.line(ui.canvas.Pt.new(from.0, from.1), ui.canvas.Pt.new(from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k), pen)
+            left -= step
+        }
+    }
+    v.decorative()
+}
+
+/// The focus session in the notch, 270 wide.
+fn focus_card<M: std.Storable>(s: State, p: prefs.Table, w: world.World, radius: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let on = s.session is .Some(_)
+    let ground = film.RAISED
+    // What it holds is higher than the tile less its margin, so the space above and below gives way.
+    v.col("focus", ui.Box { w: .Fill, h: .Fill, gap: 3.0, pad: ui.Insets.xy(12.0, 6.0), style: v.style(film.pane_style(ground, radius)) }) { mut v =>
+        film.label(mut v, "label", "Focus session", ground)
+        v.row("time", ui.Box { w: .Fill, h: pt(36.0), align: .Center }) { mut v =>
+            v.text("clock", s.focus_clock(p, w.now()), v.style(ui.Style { color: .Some(if on { film.paint(film.INK) } else { ground.white(film.SECONDARY) }), font: even(film.type_of(34.0, .Semibold)) }))
+        }
+        film.words(mut v, "note", s.note ?? "${kept_apps(p).len()} apps and ${kept_sites(p).len()} sites kept away", 10.5, ground, film.SECONDARY)
+        v.spacer("space", .Hug, .Fill)
+        v.row("chips", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+            if on {
+                v.row("locked", ui.Box { w: .Hug, h: pt(24.0), gap: 5.0, align: .Center }) { mut v =>
+                    film.symbol(mut v, "lock", "lock.fill", 11.0, ground, 1.0, 3u8)
+                    film.words(mut v, "text", "Locked until the time is up", 11.0, ground, 1.0, .Semibold)
+                }
+            } else {
+                for n in QUICK_LENGTHS { chip(mut v, "${n}", n == minutes(p), ground, wrap(.Minutes(n))) }
+                chip(mut v, "±", false, ground, wrap(.Lengths))
+                chip(mut v, "Start", true, ground, wrap(.StartFocus))
+            }
+            chip(mut v, "Edit", false, ground, wrap(.FocusSettings { from_notch: true }))
+        }
+    }
+}
+
+/// Filled is the film's ink block with dark type; the others are quiet rounded boxes.
+fn chip<M: std.Storable>(mut v: ui.View<M>, title: str, filled: bool, on: film.Ground, move msg: M) {
+    let ink = film.paint(film.INK)
+    let (fill, edge) = if filled { (ink, ink) } else { (on.white(film.CONTROL), on.white(film.HAIRLINE)) }
+    let look = ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(edge), radius: film.RADIUS_S, squircle: true, ..pressable() }
+    v.row("chip-${title}", ui.Box { w: .Hug, h: pt(24.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(look) }) { mut v =>
+        v.text("title", title, v.style(ui.Style { color: .Some(if filled { film.paint(film.ON_INK) } else { ink }), font: film.type_of(11.0, .Semibold) }))
+    }
+    v.on_click(move msg)
+    v.describe_label(title)
+}
+
+/// Beside the notch: a ring that fills and the time that is left.
+fn focus_beside<M: std.Storable>(s: State, p: prefs.Table, w: world.World, side: f32, mut v: ui.View<M>) {
+    let .Some(one) = s.session else { return }
+    v.row("focus", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        notch_tile().ring(mut v, "ring", side, one.part(w.now()), film.paint(film.INK), 2.5)
+        v.text("left", s.focus_clock(p, w.now()), v.style(ui.Style { color: .Some(film.paint(film.INK)), font: even(film.type_of(11.0, .Semibold)) }))
+    }
+}
+
+/// The page of the settings. `films.form` is around it.
+fn focus_pane<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let apps = kept_apps(p)
+    film.card(mut v, "apps", "Apps kept away") { mut v =>
+        if apps.is_empty() { film.plain_row(mut v, "none") { mut v => film.words(mut v, "text", "No apps yet.", 13.5, film.RAISED, film.SECONDARY) } }
+        for i in 0..apps.len() {
+            let id = apps[i].clone()
+            let g = film.open_row(mut v, "app-${i}")
+            let found = s.kept.find({ k => k.id == id })
+            let name = match found.clone() { .Some(k) => k.name.clone(), .None => id.clone() }
+            let here = found is .Some(_)
+            v.row("app", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let ink = film.RAISED.white(film.SECONDARY)
+                v.icon_styled("icon", if found is .Some(k) { k.path } else { "app.dashed" }, ui.Size { w: 20.0, h: 20.0 }, ui.IconSpec { kind: if here { .File } else { .Symbol }, pt_size: 15.0 }, v.style(ui.Style { color: .Some(ink) }))
+                v.decorative()
+                film.words(mut v, "text", name, 13.5, film.RAISED, if here { 1.0 } else { film.SECONDARY })
+            }
+            film.icon_button(mut v, "remove", "minus", "Remove ${name} from the list", film.RAISED, 22.0, wrap(.RemoveApp { bundle_id: id.clone() }))
+            v.end(move g)
+        }
+        film.plain_row(mut v, "add") { mut v => film.button(mut v, "button", "Add App…", film.RAISED, film.ButtonSpec {}, wrap(.AddApp)) }
+    }
+    film.card(mut v, "sites", "Sites kept away") { mut v =>
+        film.row(mut v, "row", "Sites", "") { mut v =>
+            film.field(mut v, "field", "Sites", "youtube.com, x.com", s.sites ?? joined(kept_sites(p)), film.FieldSpec { w: pt(300.0) }, { move text => wrap(.TypeSites(move text)) })
+            v.on_key(.Enter, ui.Mods {}, wrap(.SitesDone))
+        }
+    }
+}
+
+priv fn joined(sites: [str]) -> str {
+    let out = ""
+    for site in sites { out.push(if out == "" { site.clone() } else { ", ${site}" }) }
+    out
+}

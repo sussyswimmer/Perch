@@ -1,0 +1,109 @@
+/// The buttons of a player.
+namespace tracks
+
+/// How the buttons of a player stand.
+pub struct Controls {
+    pub look: Look = Look {}
+    pub size: f32 = 13.0
+    /// The lyrics are shown.
+    pub lyrics: bool = false
+    /// With the buttons for the sound, and the one for the lyrics.
+    pub full: bool = true
+    /// In two rows over the whole width.
+    pub stacked: bool = false
+    /// Without what needs an unlocked Mac: favorites change the library, and the rest opens windows.
+    pub locked: bool = false
+}
+
+priv struct Face {
+    symbol: str
+    name: str
+    size: f32
+    /// None for a button that is not a switch.
+    on: Option<bool> = Option.None
+    act: Act
+}
+
+/// The buttons in the order they stand, for each row.
+priv fn rows_of(now: Now, c: Controls) -> Vec<Vec<Face>> {
+    let small = c.size * 0.8
+    let shuffle = Face { symbol: "shuffle", name: if now.shuffle { "Turn Shuffle Off" } else { "Turn Shuffle On" }, size: small, on: .Some(now.shuffle), act: .Player(.Shuffle) }
+    let back = Face { symbol: "backward.fill", name: "Previous Track", size: c.size, act: .Player(.Back) }
+    let play = Face { symbol: if now.media.playing { "pause.fill" } else { "play.fill" }, name: if now.media.playing { "Pause" } else { "Play" }, size: c.size * 1.35, act: .Player(.Toggle) }
+    let next = Face { symbol: "forward.fill", name: "Next Track", size: c.size, act: .Player(.Next) }
+    let lyrics = Face { symbol: "quote.bubble", name: if c.lyrics { "Hide Lyrics" } else { "Show Lyrics" }, size: small, on: .Some(c.lyrics), act: .Lyrics(!c.lyrics) }
+    let full = Face { symbol: "arrow.up.left.and.arrow.down.right", name: "Full-Screen Player", size: small, on: .Some(false), act: .FullScreen }
+    let first: Vec<Face> = []
+    let second: Vec<Face> = []
+    if c.full && !c.locked || c.stacked && !c.locked {
+        second.push(Face { symbol: "speaker.wave.2.fill", name: "Volume", size: small, on: .Some(false), act: .Volume })
+        second.push(Face { symbol: "hifispeaker.fill", name: "Sound output", size: small, on: .Some(false), act: .Outputs })
+        second.push(Face { symbol: if now.sleeping { "moon.fill" } else { "moon" }, name: "Sleep timer", size: small, on: .Some(now.sleeping), act: .Sleep })
+        if now.queue { second.push(Face { symbol: "list.bullet", name: "Up Next", size: small, on: .Some(false), act: .Queue }) }
+    }
+    if !c.stacked { first = move second; second = [] }
+    first.push(move shuffle)
+    first.push(move back)
+    first.push(move play)
+    first.push(move next)
+    let liked: Option<bool> = if c.locked { .None } else { now.liked }
+    if liked is .Some(yes) {
+        first.push(Face { symbol: if yes { "heart.fill" } else { "heart" }, name: if yes { "Remove from Favorites" } else { "Add to Favorites" }, size: small, on: .Some(yes), act: .Player(.Love) })
+    }
+    if c.locked { first.push(move lyrics); return [move first] }
+    if !c.stacked {
+        first.push(move full)
+        if c.full { first.push(move lyrics) }
+        return [move first]
+    }
+    if liked is .Some(_) { second.push(move lyrics) } else { first.push(move lyrics) }
+    second.push(move full)
+    [move first, move second]
+}
+
+/// The buttons, `w` wide when they are stacked and as wide as they need to be otherwise.
+pub fn controls<M>(mut v: ui.View<M>, key: str, now: Now, c: Controls, w: f32, wrap: |move Act| -> M) {
+    let rows = rows_of(now, c)
+    let side = c.size * 1.7
+    if !c.stacked {
+        v.row(key, ui.Box { w: .Hug, gap: c.size * 0.95, align: .Center }) { mut v => for f in rows[0] { face(mut v, f, c.look, side, wrap(f.act)) } }
+        return
+    }
+    v.col(key, ui.Box { w: .Fixed { pt: w }, gap: c.size * 0.3 }) { mut v =>
+        for i in 0..rows.len() {
+            v.row_ix(i, ui.Box { w: .Fill }) { mut v =>
+                for f in rows[i] { v.row_at("cell", rows[i].find_index({ g => g.symbol == f.symbol }) ?? 0, ui.Box { w: .Fill, justify: .Center }) { mut v => face(mut v, f, c.look, side, wrap(f.act)) } }
+            }
+        }
+    }
+}
+
+priv fn face<M>(mut v: ui.View<M>, f: Face, l: Look, side: f32, move msg: M) {
+    let on = f.on ?? true
+    let is_switched = f.on ?? false
+    let under = if is_switched { Look { on: l.on.under(l.ink, 0.12), ink: l.ink } } else { l }
+    let fixed = ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }
+    let g = v.open_stack(f.symbol, ui.Box { style: v.style(ui.Style { pressed_opacity: .Some(0.7), transition: film.ease() }), ..fixed })
+    // A pane of its own: one that takes the pointer paints over what is behind it.
+    v.rect("pane", ui.Box { style: v.style(ui.Style { corners: .Circle, bg: .Some(if is_switched { l.color(0.12) } else { ui.Color.clear() }) }), ..fixed })
+    v.row("middle", fixed) { mut v =>
+        v.icon_styled("symbol", f.symbol, ui.Size { w: f.size * 1.3, h: f.size * 1.3 }, ui.IconSpec { weight: 2u8, pt_size: f.size }, v.style(ui.Style { color: .Some(under.color(if on { 1.0 } else { 0.7 })) }))
+    }
+    v.end(move g)
+    v.on_click(move msg)
+    v.describe_label(f.name)
+    if f.on is .Some(yes) && (f.act is .Player(_) || f.act is .Lyrics(_) || f.act is .Sleep) { v.describe_switch(yes) }
+}
+
+/// What the popover of the volume holds: the volume of the player itself, not of the Mac.
+pub fn volume<M: std.Storable>(mut v: ui.View<M>, now: Now, on: film.Ground, wrap: |move Act| -> M) {
+    v.row("volume", ui.Box { w: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+        film.symbol(mut v, "less", "speaker.fill", 13.0, on, film.SECONDARY)
+        film.slider(mut v, "level", "Volume of the player", now.volume, on, film.Scale { min: 0.0, max: 100.0, w: 150.0 }, { level => wrap(.Player(.Volume(level))) })
+        film.symbol(mut v, "more", "speaker.wave.3.fill", 13.0, on, film.SECONDARY)
+    }
+}
+
+/// The size of that popover.
+pub const VOLUME_W: f64 = 224.0
+pub const VOLUME_H: f64 = 44.0

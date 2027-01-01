@@ -1,0 +1,78 @@
+/// The switches of the Mac on the toggles tile.
+namespace outside
+
+@derive(Copy, Eq, Show)
+pub enum Sort {
+    /// On or off.
+    Steady
+    /// Does one thing at each press, with no on or off to show.
+    Once
+    /// On or off, read from macOS and told of in a notice: these can also be flipped from the launcher.
+    System
+}
+
+@derive(Eq, Show)
+pub struct Switch { pub id: str, pub title: str, pub symbol: str, pub sort: Sort = .Steady }
+
+pub const SWITCHES: [Switch; 19] = [
+    Switch { id: "dnd", title: "Focus", symbol: "moon.fill" }
+    Switch { id: "dark", title: "Dark Mode", symbol: "circle.lefthalf.filled" }
+    Switch { id: "awake", title: "Keep Awake", symbol: "cup.and.saucer.fill" }
+    Switch { id: "icons", title: "Desktop Icons", symbol: "eye.slash.fill" }
+    Switch { id: "mic", title: "Mic Mute", symbol: "mic.slash.fill" }
+    Switch { id: "brighter", title: "Brightness Up", symbol: "sun.max.fill", sort: .Once }
+    Switch { id: "dimmer", title: "Brightness Down", symbol: "sun.min.fill", sort: .Once }
+    Switch { id: "louder", title: "Volume Up", symbol: "speaker.wave.3.fill", sort: .Once }
+    Switch { id: "quieter", title: "Volume Down", symbol: "speaker.wave.1.fill", sort: .Once }
+    Switch { id: "mute", title: "Mute", symbol: "speaker.slash.fill", sort: .Once }
+    Switch { id: "lock", title: "Lock Screen", symbol: "lock.fill", sort: .Once }
+    Switch { id: "wifi", title: "Wi-Fi", symbol: "wifi" }
+    Switch { id: "nightShift", title: "Night Shift", symbol: "sunset.fill", sort: .System }
+    Switch { id: "trueTone", title: "True Tone", symbol: "sun.max.fill", sort: .System }
+    Switch { id: "grayscale", title: "Grayscale", symbol: "camera.filters", sort: .System }
+    Switch { id: "corners", title: "Hot Corners", symbol: "rectangle.dashed", sort: .System }
+    Switch { id: "menuBar", title: "Hide the Menu Bar", symbol: "menubar.rectangle", sort: .System }
+    Switch { id: "fnKeys", title: "Standard Function Keys", symbol: "fn", sort: .System }
+    Switch { id: "widgets", title: "Desktop Widgets", symbol: "square.grid.2x2.fill", sort: .System }
+]
+
+/// The ones a tile has until others are chosen.
+const STANDARD: [str; 5] = ["dnd", "dark", "awake", "icons", "mic"]
+
+/// Focus has no switch an app may press. A shortcut of this name, made once in Shortcuts with the action
+/// Set Focus (Toggle), does it, and the button only remembers what it was last set to.
+pub const SHORTCUT: str = "Perch Focus"
+pub const DND: prefs.Flag = prefs.Flag { key: "toggles.dnd", fallback: false }
+
+pub fn switch_of(id: str) -> Option<Switch> {
+    for one in SWITCHES { if one.id == id { return .Some(one.clone()) } }
+    .None
+}
+
+/// The buttons that were chosen for a tile, which keeps them in its label.
+pub fn chosen_switches(label: Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if label is .Some(text) { for id in text.split(",") { if switch_of(id) is .Some(_) { out.push(id.clone()) } } }
+    if out.is_empty() { [id.clone() for id in STANDARD] } else { out }
+}
+
+/// How many of them a tile of this size has room for.
+pub fn switch_room(size: layout.Size) -> u64 { if size == .Wide { 5 } else { 3 } }
+
+/// The ones it draws. The rest wait in line until there is room.
+pub fn shown_switches(one: layout.Tile) -> Vec<str> {
+    let all = chosen_switches(one.label)
+    [all[i].clone() for i in 0..std.num.min<u64>(all.len(), switch_room(one.size))]
+}
+
+/// The label of a tile after its menu hid or showed a button. A button just shown takes the last place on
+/// a full tile, so it is seen at once.
+pub fn switched_label(one: layout.Tile, id: str) -> str {
+    let was_shown = shown_switches(one).contains(id)
+    let now = chosen_switches(one.label)
+    now.retain({ other => other != id })
+    if !was_shown { now.insert(std.num.min<u64>(now.len(), switch_room(one.size) - 1), id.clone()) catch { _ => {} } }
+    let out = ""
+    for id in now { out.push(if out == "" { id.clone() } else { ",${id}" }) }
+    out
+}

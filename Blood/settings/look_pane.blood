@@ -1,0 +1,63 @@
+/// The colors of the dock: the ready-made palettes and the ones taken from the wallpaper.
+namespace settings
+
+const SWATCH_W: f32 = (CONTENT_W - 32.0 - 24.0) / 3.0
+
+pub fn State.palettes<M: std.Storable>(s: State, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let now = s.look()
+    let all = layout.palettes()
+    let choices = [(l.palette.clone(), l.clone(), l == now, true) for l in all]
+    for i in 0..3 {
+        let name = ["Wallpaper", "Wallpaper Deep", "Wallpaper Bright"][i]
+        let can = i < s.wall_looks.len() && s.wall_looks[i].palette != ""
+        choices.push((name.clone(), if can { s.wall_looks[i].clone() } else { all[0].clone() }, now.palette == name, can))
+    }
+    film.card(mut v, "palette", "Palette", { mut v =>
+        v.col("grid", ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: ui.Insets.xy(16.0, 13.0) }) { mut v =>
+            let i: u64 = 0
+            while i < choices.len() {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                    for k in i..std.num.min(i + 3, choices.len()) {
+                        let (name, look, chosen, can) = choices[k]
+                        s.swatch(name, look, chosen, can, p, pics, mut v, { one, move t, mut v => tile(one, move t, mut v) })
+                        if can { v.on_click(wrap(.Wear(look.clone()))) } else { v.describe(ui.DISABLED, "") }
+                        v.describe_radio(chosen)
+                        v.describe_label("${name} palette")
+                    }
+                }
+                i += 3
+            }
+        }
+    })
+}
+
+pub fn State.look(s: State) -> layout.Look { if s.layout is .Some(l) { l.space().look.clone() } else { layout.palette("Dark") } }
+
+/// The real bar of this Space in the colors of one palette, big enough to tell them apart.
+priv fn State.swatch<M: std.Storable>(s: State, name: str, look: layout.Look, chosen: bool, can: bool, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, tile: |layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let on = film.RAISED
+    let st = v.style(ui.Style { opacity: if can { 1.0f32 } else { film.DISABLED }, pressed_opacity: .Some(0.8) })
+    v.col(name, ui.Box { w: .Fixed { pt: SWATCH_W }, h: .Hug, gap: 6.0, style: st }) { mut v =>
+        on_wall(mut v, "pane", .Fill, 84.0, film.RADIUS_M, if chosen { film.paint(film.INK) } else { on.white(film.HAIRLINE) }, 0.0, pics, { mut v =>
+            bar(mut v, "bar", s.shown_tiles(p, true), look, 40.0, SWATCH_W.to_f64() - 14.0, { one, move t, mut v => tile(one, move t, mut v) })
+        })
+        v.row("name", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            film.words(mut v, "text", name, 12.0, on, if chosen { 1.0 } else { film.SECONDARY }, if chosen { .Semibold } else { .Regular })
+            if chosen { film.symbol(mut v, "mark", "checkmark", 9.0, on, 1.0, 3u8) }
+        }
+    }
+}
+
+/// What the wallpaper pictures cannot say in a word: why a choice is grey, for the tips.
+pub fn wall_tip(i: u64, can: bool) -> str { if !can { "Can’t read this wallpaper" } else if i == 0 { "Greys taken from the wallpaper" } else { "The wallpaper’s own color" } }
+
+pub fn State.shades(s: State, mut v: ui.View<Msg>) {
+    let look = s.look()
+    film.card(mut v, "bar", "Bar", { mut v =>
+        film.slider_row(mut v, "border", "Border", "", look.border, percent(look.border), film.Scale { max: 0.6 }, { x => .Wear(layout.Look { border: x, ..look.clone() }) })
+    })
+    film.card(mut v, "tiles", "Tiles", { mut v =>
+        film.slider_row(mut v, "strength", "Tile strength", "", look.tile_opacity, percent(look.tile_opacity), film.Scale {}, { x => .Wear(layout.Look { tile_opacity: x, ..look.clone() }) })
+        film.toggle_row(mut v, "mono", "One color for every gauge", "", look.mono, .Wear(layout.Look { mono: !look.mono, ..look.clone() }))
+    })
+}

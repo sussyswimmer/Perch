@@ -1,0 +1,82 @@
+/// What the pieces of the players say and where they move.
+namespace tracks
+
+test "times are minutes and two figures of seconds, also past an hour" {
+    let all: Vec<(f64, str)> = [(0.0, "0:00"), (5.9, "0:05"), (65.0, "1:05"), (485.0, "8:05"), (4320.0, "72:00"), (-3.0, "0:00")]
+    for (seconds, text) in all { assert clock(seconds) == text }
+}
+
+test "every style is found by the word it is saved as" {
+    for s in CARD_STYLES { assert CardStyle.of(s.name()) == .Some(s) }
+    for s in PLAYER_STYLES { assert PlayerStyle.of(s.name()) == .Some(s) }
+    assert CardStyle.of("") is .None && PlayerStyle.of("sleeve") is .None
+}
+
+test "timed lyrics are read, put in order, and an empty line is a note" {
+    let lines = timed_lines("[ti:Song]\n[00:12.50] First\r\n[00:10]Before\nno time\n[01:02.00]   \n[bad] x\n[1:2:3] y")
+    assert [l.text.clone() for l in lines] == ["Before", "First", "♪"]
+    assert [l.at for l in lines] == [10.0, 12.5, 62.0]
+}
+
+test "the line that is sung is the last one begun, and it lights up a little early" {
+    let l = Lyrics { finding: .Synced, lines: timed_lines("[00:10] a\n[00:20] b") }
+    assert l.index_at(9.0) is .None
+    assert l.index_at(9.86) == .Some(0)
+    assert l.index_at(19.8) == .Some(0)
+    assert l.index_at(500.0) == .Some(1)
+    assert Lyrics { finding: .Plain, ..l }.index_at(500.0) is .None
+}
+
+test "plain lyrics are their rows without the empty ones" {
+    assert [l.text.clone() for l in plain_lines(" One \n\n\t\nTwo")] == ["One", "Two"]
+}
+
+priv struct Seen { heard: Vec<Act> = [] }
+
+priv fn playing() -> Now { demo_now(1000.0, .None) }
+
+priv fn dark() -> Look { Look { on: film.GROUND, ink: film.INK } }
+
+priv fn bars(_s: Seen, mut v: ui.View<Act>) { progress(mut v, "bar", playing().media, 1000.0, Bar { look: dark(), left: false, above: true }, 200.0, { move a => move a }) }
+
+priv fn card_of_six(_s: Seen, mut v: ui.View<Act>) {
+    card(mut v, "card", film.Pictures {}, "card", playing(), 1000.0, Card { style: .FullArt, w: 260.0, h: 112.0, ground: film.GROUND }, { move a => move a })
+}
+
+priv fn hears(mut s: Seen, move a: Act, move c: ui.Cmds<Act>) -> ui.Cmds<Act> { s.heard.push(move a); c }
+
+test "a press on the bar sets the place, and it is let go where the hand lifts" {
+    let s = Seen {}
+    let w = ui.Scene.open<Act>(64, 200.0, 40.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bars)
+    let size = w.vp()
+    assert size.w == 200.0
+    // The times stand over the bar, so the bar is at the foot.
+    for y in [20.0f32, 24.0, 28.0] {
+        w.input_with(mut s, .Down { x: 50.0, y }, bars, hears)
+        w.input_with(mut s, .Move { x: 100.0, y }, bars, hears)
+        w.input_with(mut s, .Up { x: 100.0, y }, bars, hears)
+        if !s.heard.is_empty() { break }
+    }
+    let seek: Vec<f64> = []
+    for a in s.heard { if a is .Player(.Seek(at)) { seek.push(at) } }
+    assert seek.len() == 1
+    assert (seek[0] - 485.0 * 0.5).abs() < 3.0
+}
+
+test "the buttons of a card stand in the order of the player" {
+    let s = Seen {}
+    let w = ui.Scene.open<Act>(256, 260.0, 112.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, card_of_six)
+    let x: f32 = 60.0
+    while x < 220.0 {
+        w.input_with(mut s, .Down { x, y: 98.0 }, card_of_six, hears)
+        w.input_with(mut s, .Up { x, y: 98.0 }, card_of_six, hears)
+        x += 4.0
+    }
+    let order: Vec<Act> = []
+    for a in s.heard { if order.is_empty() || order[order.len() - 1] != a { order.push(a.clone()) } }
+    assert order == [Act.Player(.Shuffle), Act.Player(.Back), Act.Player(.Toggle), Act.Player(.Next), Act.FullScreen]
+}

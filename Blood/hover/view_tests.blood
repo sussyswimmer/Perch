@@ -1,0 +1,59 @@
+/// What the views work out by themselves.
+namespace hover
+
+priv fn cuts_of(text: str) -> Vec<u64> {
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    cuts
+}
+
+test "a long title loses its middle, and no letter is cut in two" {
+    let text = "Übergröße.txt"
+    let cuts = cuts_of(text)
+    assert without_middle(text, cuts, 0) == "\u{2026}"
+    assert without_middle(text, cuts, 1) == "Ü\u{2026}"
+    assert without_middle(text, cuts, 6) == "Übe\u{2026}txt"
+    assert without_middle("one two", cuts_of("one two"), 6) == "one\u{2026}two"
+}
+
+test "the close button of every window in the preview is where its tip is" {
+    let first = close_place(0)
+    assert first.x == 18.0
+    assert first.y == 46.0
+    assert close_place(7).x == 18.0 + 7.0 * 210.0
+    let (wide, high) = Inside.Windows(8).size()
+    assert close_place(7).right() < wide && first.y + first.h < high
+}
+
+priv fn on(hex: str) -> film.Tile {
+    let w = world.World.new(0.0)
+    w.bar.look = .Some(layout.Look { bar_hex: hex.clone(), vivid: .Some(true), ..layout.palette("Dark") })
+    card_tile(w)
+}
+
+test "the second ink of a card is stronger on a bar of middle brightness" {
+    assert on("#1C1C1C").dimness == on("#000000").dimness
+    assert on("#3A4A6B").dimness == 0.76
+    assert on("#F4F3EF").is_light()
+    assert on("#F4F3EF").dimness < 0.76
+}
+
+test "pictures are asked for only for the windows that have one" {
+    let s = State { preview: .Some(Preview {
+        id: "a", icon: place.Rect {}, app: world.App { pid: 7, name: "A" }, thumbs: [Thumb { id: 4, picture: .Some(world.Held { number: 9, serial: 2 }) }, Thumb { id: 5 }, Thumb { id: 6, failed: true }]
+    }) }
+    let wants = pictures(.Preview, s)
+    assert wants.len() == 1
+    assert wants[0].name == "window 4"
+    assert wants[0].source == film.Source.Held { number: 9, serial: 2 }
+    assert wants[0].w == 190.0
+    assert pictures(.Card, s).is_empty()
+}
+
+test "without a card and a preview there is no window to place" {
+    let w = world.World.new(0.0)
+    assert State {}.stand(w) is .None
+    assert State {}.preview_rect(prefs.Table.new(), w) is .None
+    assert !State {}.needs_pointer(w)
+    assert !State {}.holds(prefs.Table.new(), w)
+}

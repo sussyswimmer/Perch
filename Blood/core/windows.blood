@@ -12,28 +12,153 @@ pub fn shell(s: State, mut sh: runner.Shell<Win, Msg>) {
         sh.window_with(.Popover, "Perch", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: p.rect.w.to_f32(), h: p.rect.h.to_f32() }, origin: .Some(at) } })
     }
     notes.windows(s.notes, s.world, mut sh, { w => .Notes(w) }, { move m => .Notes(move m) })
+    folders.windows(s.folders, s.world, mut sh, { w => .Folders(w) }, { move m => .Folders(move m) })
+    hover.windows(s.hover, s.prefs, s.world, mut sh, { w => .Hover(w) }, { move m => .Hover(move m) })
+    library.windows(s.library, s.prefs, s.world, mut sh, { w => .Library(w) }, { move m => .Library(move m) }, { name => gauges.tab_height(name, s.gauges, gauges.Beside {}) })
+    settings.windows(s.settings, s.world, mut sh, { w => .Settings(w) }, { move m => .Settings(move m) })
+    gauges.timers(s.gauges, mut sh, { move m => .Gauges(move m) })
+    clocks.windows(s.clocks, s.prefs, s.world, mut sh, { move m => .Clocks(move m) })
+    outside.windows(s.outside, s.world, mut sh, { move m => .Outside(move m) })
+    music.windows(s.music, s.prefs, s.world, mut sh, { move m => .Music(move m) })
 }
 
 pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
+    let pics = s.pictures_of(win)
     match win {
-        .Dock => dock.view(s.dock, s.prefs, mut v, { move m => .Dock(move m) }, { move one, move t, mut v => tile(s, one, t, mut v) })
-        .Popover => popover(s, mut v)
+        .Dock => dock.view_with(
+            s.dock, s.prefs, mut v, { move m => .Dock(move m) }, { move one, move t, mut v => live_tile(s, one, t, pics, mut v) }
+            { id, path, side, style, mut v => s.library.draw_icon(id, path, side, s.world, pics, mut v, style) }
+            { one, t, mut v => s.library.draw_link(one.id, one.path ?? "", library.link_title(one), t, pics, mut v) }
+        )
+        .Popover => popover(s, pics, mut v)
         .Notes(w) => notes.draw(w, s.notes, s.world, mut v, { move m => .Notes(move m) })
+        .Folders(w) => folders.draw(w, s.folders, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) })
+        .Hover(w) => hover.draw(w, s.hover, s.world, pics, mut v, { move m => .Hover(move m) }, { name, mut v => card(s, name, pics, mut v) })
+        .Library(w) => library.draw(
+            w, s.library, s.dock.layout, s.prefs, s.world, pics, mut v, { move m => .Library(move m) }
+            { move one, move t, mut v => shown_tile(s, one, t, pics, mut v) }, { name, mut v => tab(s, name, mut v) }
+        )
+        .Settings(w) => settings.draw(
+            w, s.settings, s.prefs, s.world, pics, mut v, { move m => .Settings(move m) }, { id, mut v => pane(s, id, mut v) }
+            { one, move t, mut v => s.library.draw_piece(one.id, one.clone(), t.clone(), s.world, pics, mut v, { move one, move t, mut v => shown_tile(s, one, t, pics, mut v) }) }
+        )
     }
 }
 
-/// The pictures the windows would like to show.
-pub fn wanted(_s: State) -> Vec<(Win, Vec<film.Want>)> {
+/// The pictures the open windows would like to show.
+pub fn wanted(s: State) -> Vec<(Win, Vec<film.Want>)> {
     let all: Vec<(Win, Vec<film.Want>)> = []
+    let t = film.Tile.new(s.dock.look(), s.dock.icon_size(s.prefs))
+    let bar: Vec<film.Want> = []
+    for one in s.dock.layout.tiles() { s.want_tile(one, t, mut bar) }
+    if s.prefs.flag(prefs.SHOW_RUNNING) {
+        for path in s.dock.unplaced() { for want in s.library.icon_wants(path, path, t.h, s.prefs, s.world) { bar.push(want.clone()) } }
+    }
+    all.push((.Dock, move bar))
+    if s.folders.sheet is .Some(_) { all.push((.Folders(.Sheet), folders.pictures(.Sheet, s.folders, s.world))) }
+    if s.hover.card is .Some(one) { all.push((.Hover(.Card), music.card_pictures(one.topic.name(), s.music))) }
+    if s.hover.preview is .Some(one) {
+        let wants = hover.pictures(.Preview, s.hover)
+        for want in s.library.icon_wants("preview icon", one.app.path, hover.ICON, s.prefs, s.world) { wants.push(want.clone()) }
+        all.push((.Hover(.Preview), move wants))
+    }
+    for win in [library.Win.Library, .Icon, .Panel] {
+        let wants = library.pictures(win, s.library, s.dock.layout, s.prefs, s.world)
+        if !wants.is_empty() { all.push((.Library(win), move wants)) }
+    }
+    if s.settings.open {
+        let wants = settings.pictures(.Window, s.settings, s.world)
+        if s.settings.staged(s.prefs, s.world) is .Some(stage) { for one in stage.0 { s.want_tile(one, stage.1, mut wants) } }
+        all.push((.Settings(.Window), move wants))
+    }
     all
 }
 
+/// The pictures of a tile, by names that start with its id.
+priv fn State.want_tile(s: State, one: layout.Tile, t: film.Tile, mut out: Vec<film.Want>) {
+    for want in s.library.piece_wants(one.id, one, t.h, s.prefs, s.world) { out.push(want.clone()) }
+    for want in folders.tile_pictures(s.folders, one, t, s.prefs, s.world) { out.push(want.clone()) }
+    for want in music.tile_pictures(s.music, one, t, s.prefs, s.world) { out.push(want.clone()) }
+}
+
 /// A tile on the bar. Each kind is drawn by the package it belongs to.
-priv fn tile(_s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<Msg>) {
-    t.shell(mut v, "tile", 1.0, { mut v => t.label(mut v, "name", one.kind.info().title) })
+priv fn tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
+    if gauges.TILES.any({ k => k == one.kind }) { gauges.tile(s.gauges, one, t, mut v) }
+    else if clocks.KINDS.any({ k => k == one.kind }) { clocks.tile(s.clocks, one, t, s.prefs, s.world, mut v, { move m => .Clocks(move m) }) }
+    else {
+        match one.kind {
+            .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => folders.tile(s.folders, one, t, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) })
+            .Events | .Weather | .Toggles | .ScreenTime | .Focus => outside.tile(s.outside, one, t, s.prefs, s.world, mut v, { move m => .Outside(move m) })
+            .Music | .Listening | .Sounds => music.tile(s.music, one, t, s.prefs, s.world, pics, mut v, { move m => .Music(move m) })
+            _ => t.shell(mut v, "tile", 1.0, { mut v => t.label(mut v, "name", one.kind.info().title) })
+        }
+    }
+}
+
+/// A tile on the bar itself, which says more while the pointer rests on it.
+priv fn live_tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
+    tile(s, one, t, pics, mut v)
+    film.tip(mut v, s.tip(one))
+}
+
+/// What a tile says while the pointer rests on it, or nothing.
+pub fn State.tip(s: State, one: layout.Tile) -> str {
+    if gauges.TILES.any({ k => k == one.kind }) { return gauges.tip(s.gauges, one.kind) }
+    if clocks.KINDS.any({ k => k == one.kind }) { return clocks.tip(s.clocks, one, s.prefs, s.world) }
+    match one.kind {
+        .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => s.folders.tip(one, s.world)
+        .Events | .Weather | .Toggles | .ScreenTime | .Focus => outside.tip(s.outside, one, s.prefs)
+        .Music | .Listening | .Sounds => music.tip(s.music, one)
+        _ => ""
+    }
+}
+
+/// A tile in a picture of a bar. What is around it takes the clicks, so it has none.
+priv fn shown_tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let from = v.decl.len()
+    tile(s, one, t, pics, mut v)
+    for i in from..v.decl.len() { v.decl.msg[i] = .None }
+    for i in 0..v.decl.marks.len() {
+        if v.decl.marks[i].node.to_u64() >= from { v.decl.marks[i].draggable = false; v.decl.marks[i].input_mask = 0 }
+    }
 }
 
 /// What the open popover shows. Its name says whose it is.
-priv fn popover(s: State, mut v: ui.View<Msg>) {
-    film.sheet(mut v, "popover", { mut _v => {} })
+priv fn popover(s: State, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let Option.Some(open) = s.world.popover else { return }
+    if open.name == folders.SHELF_POPOVER { folders.popover(open.name, s.folders, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) }); return }
+    film.sheet(mut v, "popover", { mut v =>
+        if open.name == clocks.POMODORO_PANEL { clocks.popover(open.name, s.clocks, mut v, { move m => .Clocks(move m) }) }
+        else { music.popover(open.name, s.music, s.prefs, s.world, mut v, { move m => .Music(move m) }) }
+    })
+}
+
+/// The inside of the card that opens over a tile.
+priv fn card(s: State, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    match name {
+        "clock" => if s.card_of() is .Some(one) { clocks.card(name, one, s.clocks, s.prefs, s.world, mut v, { move m => .Clocks(move m) }) }
+        "calendar" | "weather" => outside.card(name, s.outside, s.prefs, s.world, mut v, { move m => .Outside(move m) })
+        "music" => music.card(name, s.music, hover.card_tile(s.world), s.world, pics, mut v, { move m => .Music(move m) })
+        "system" => gauges.card(s.gauges, s.world, mut v, { move m => .Gauges(move m) })
+        _ => {}
+    }
+}
+
+/// The tile the card belongs to.
+priv fn State.card_of(s: State) -> Option<layout.Tile> { s.dock.layout.tile(s.hover.card?.id) }
+
+/// A tab or a page of the panel in the menu bar. The ones about tools, loudness and controls are not there yet.
+priv fn tab(s: State, name: str, mut v: ui.View<Msg>) {
+    gauges.panel_tab(name, s.gauges, s.prefs, s.world, gauges.Beside {}, mut v, { move m => .Gauges(move m) }, { page => .Library(.Open(library.page_named(page) ?? .Processes)) })
+}
+
+/// A page of the settings that belongs to a feature.
+priv fn pane(s: State, id: str, mut v: ui.View<Msg>) {
+    match id {
+        "panel" => gauges.pane(s.prefs, mut v, { move c => .Set(move c) })
+        "daylight" => clocks.pane(id, s.clocks, s.prefs, s.world, mut v, { move m => .Clocks(move m) })
+        "focus" => outside.pane(id, s.outside, s.prefs, mut v, { move m => .Outside(move m) })
+        "music" => music.pane(id, s.music, s.prefs, mut v, { move m => .Music(move m) }, { mut _v => {} })
+        _ => {}
+    }
 }

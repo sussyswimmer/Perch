@@ -1,0 +1,99 @@
+namespace settings
+
+priv fn on(id: str, code: u32) -> Wanted { Wanted { id: id.clone(), combo: launcher.Combo.new(code, 256), title: "T ${id}" } }
+
+/// Lets every key be taken but those with the number in `taken_elsewhere`.
+priv fn act(mut r: Registry, taken_elsewhere: [u32] = []) -> Vec<KeyStep> {
+    let all = r.steps()
+    for s in all { if s is .Take { number, .. } { r.answer(number, !taken_elsewhere.any({ n => n == number })) } }
+    all
+}
+
+test "a key is taken once, kept through a change and given back when its owner goes" {
+    let r = Registry {}
+    r.set("user.", [on("user.a", 1), on("user.b", 2), Wanted { id: "user.c", combo: launcher.Combo.new(3, 0), title: "" }])
+    assert act(mut r).len() == 2
+    assert act(mut r).is_empty()
+    assert r.pressed(101) == .Some("user.a")
+    assert r.holds("user.b") && !r.holds("user.c")
+    r.set("shots.", [on("shots.area", 4)])
+    assert act(mut r) == [KeyStep.Take { combo: launcher.Combo.new(4, 256), number: 103 }]
+    // Other keys for one of them: the number of the old ones answers to nobody.
+    r.set("user.", [on("user.a", 5)])
+    assert act(mut r) == [KeyStep.Drop { number: 101 }, KeyStep.Drop { number: 102 }, KeyStep.Take { combo: launcher.Combo.new(5, 256), number: 104 }]
+    assert r.pressed(101).is_none() && r.pressed(104) == .Some("user.a")
+    r.set("user.", []); r.set("shots.", [])
+    assert !r.is_empty()
+    assert act(mut r).len() == 2
+    assert r.is_empty()
+}
+
+test "a new name alone does not take the key again" {
+    let r = Registry {}
+    r.set("user.", [on("user.a", 1)])
+    let _ = act(mut r)
+    r.set("user.", [Wanted { id: "user.a", combo: launcher.Combo.new(1, 256), title: "New" }])
+    assert act(mut r).is_empty()
+    assert r.key_use([]).perch[0].title == "New"
+}
+
+test "what macOS keeps is given up, and taken when macOS lets it go" {
+    let r = Registry {}
+    r.set("user.", [on("user.a", 1)])
+    let _ = act(mut r)
+    r.hear_system([launcher.Combo.new(1, 256)])
+    assert act(mut r) == [KeyStep.Drop { number: 101 }]
+    assert r.key_use([]).warnings("user.a", launcher.Combo.new(1, 256)).len() == 1
+    r.hear_system([])
+    assert act(mut r).len() == 1 && r.holds("user.a")
+}
+
+test "nothing is taken or answered while a shortcut is recorded" {
+    let r = Registry {}
+    r.set("user.", [on("user.a", 1)])
+    let _ = act(mut r)
+    r.pause(true)
+    assert act(mut r) == [KeyStep.Drop { number: 101 }]
+    assert r.pressed(101).is_none()
+    r.pause(false)
+    assert act(mut r).len() == 1
+    assert r.pressed(101) == .Some("user.a")
+}
+
+test "a key another app holds is named and tried again" {
+    let r = Registry {}
+    r.set("user.", [on("user.a", 1)])
+    let _ = act(mut r, [101])
+    assert r.key_use([]).refused == ["user.a"]
+    assert act(mut r).len() == 1
+    assert r.key_use([]).refused.is_empty()
+}
+
+test "the list of macOS leaves out what is off, what has no key and what needs fn" {
+    let all = [
+        SystemKey { on: true, code: 49, mods: 256 }
+        SystemKey { on: false, code: 50, mods: 256 }
+        SystemKey { on: true, code: 65535, mods: 256 }
+        SystemKey { on: true, code: 8, mods: 0x20000 }
+        SystemKey { on: true, code: 126, mods: 0x21000 }
+    ]
+    assert held_by_system(all) == [launcher.Combo.new(49, 256), launcher.Combo.new(126, 4096)]
+}
+
+test "a picture is made small by averages, whatever its shape" {
+    let left: Vec<u8> = []
+    for _ in 0u64..10 { for x in 0u64..100 { for v in if x < 50 { [255u8, 0, 0, 255] } else { [0u8, 0, 255, 255] } { left.push(v) } } }
+    let small = swatch(100, 10, left)
+    assert small.len() == SWATCH * SWATCH
+    assert small[0] == layout.Rgb { r: 1.0, g: 0.0, b: 0.0 }
+    assert small[SWATCH * SWATCH - 1] == layout.Rgb { r: 0.0, g: 0.0, b: 1.0 }
+    assert swatch(100, 11, left).is_empty()
+    assert wallpaper_looks(100, 10, left)[1].palette == "Wallpaper Deep"
+    assert wallpaper_looks(0, 0, [])[0].palette == ""
+}
+
+test "the frames of an icon lie beside its picture" {
+    assert film_of("mail.png") == "mail.film.png"
+    assert film_of("a.b") == "a.film.png"
+    assert film_of("plain") == "plain.film.png"
+}

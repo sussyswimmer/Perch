@@ -1,0 +1,67 @@
+/// The icons of apps and folders: which have a picture of the person's own, and where it is from.
+namespace settings
+
+/// Where the icon of a path comes from, in a word, or nothing while it is the one macOS gives.
+pub fn State.icon_source(s: State, path: str, p: prefs.Table) -> Option<str> {
+    let own = p.pairs(prefs.CUSTOM_ICONS)
+    let key = if own.any({ o => o.0 == path }) { path.clone() } else if own.find({ o => o.0.ends_with(".app") && same_app(o.0, path, s.apps) }) is .Some(o) { o.0.clone() } else { "" }
+    if key == "" && !p.words(prefs.ICONS_IN_FINDER).any({ f => f == path }) { return .None }
+    if s.moving.any({ m => m == path }) { return .Some("Animated") }
+    let at = if key == "" { path.clone() } else { key }
+    let from = if p.pairs(prefs.ICON_SOURCES).find({ o => o.0 == at }) is .Some(o) { o.1.clone() } else { "" }
+    .Some(match from { "folder" => "Folder", "file" => "Picture", "assistant" => "Assistant", _ => "Custom" })
+}
+
+/// The folders and apps of the list as paths with their names, the changed ones first.
+pub fn State.icon_rows(s: State, p: prefs.Table, home: str) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("${home}/${n}", n.clone()) for n in ["Desktop", "Documents", "Downloads"]]
+    if s.layout is .Some(l) {
+        for t in l.tiles() {
+            if t.kind != .Folder { continue }
+            if t.path is .Some(path) { if !all.any({ a => a.0 == path }) { all.push((path.clone(), last_part(path))) } }
+        }
+    }
+    for a in s.apps { all.push((a.path.clone(), a.name.clone())) }
+    let wanted = launcher.trim(s.icon_query)
+    let first: Vec<(str, str)> = []
+    let rest: Vec<(str, str)> = []
+    for a in all {
+        if wanted != "" && !found_in(a.1, wanted) { continue }
+        if s.icon_source(a.0, p) is .Some(_) { first.push(a.clone()) } else { rest.push(a.clone()) }
+    }
+    for a in rest { first.push(a.clone()) }
+    first
+}
+
+pub fn State.icon_cards(s: State, p: prefs.Table, w: world.World, mut v: ui.View<Msg>) {
+    let c = Catalog.new()
+    film.card(mut v, "use", "", { mut v => part(mut v, c, "icons", p); part(mut v, c, "icons.motion", p) })
+    if !p.flag(prefs.ICONS_ENABLED) {
+        // The list is at rest as a whole. What it would change is not in use.
+        film.card(mut v, "off", "Apps and Folders", { mut v => film.action_row(mut v, "folder", "Another folder", "", "Choose Folder…", .Pick(.IconFolder), false) })
+        return
+    }
+    film.card(mut v, "icons", "Apps and Folders", { mut v =>
+        film.plain_row(mut v, "find", { mut v => s.find_field(mut v, "Search", "Search apps and folders", s.icon_query, { move t => .FindIcon { text: move t } }) })
+        let rows = s.icon_rows(p, w.home)
+        let empty = if !s.apps_read { "Reading Applications" } else if rows.is_empty() { "No results" } else { "" }
+        list(mut v, "list", 9.0 * 34.0 + 4.0, empty, { mut v => for r in rows { s.icon_line(r.0, r.1, p, mut v) } })
+        film.action_row(mut v, "folder", "Another folder", "", "Choose Folder…", .Pick(.IconFolder))
+    })
+}
+
+priv fn State.icon_line(s: State, path: str, name: str, p: prefs.Table, mut v: ui.View<Msg>) {
+    let on = film.RAISED
+    let open: Msg = .Ask(.IconPicker { path: path.clone() })
+    line(mut v, path, 34.0, false, { mut v =>
+        icon(mut v, path, 24.0)
+        film.words(mut v, "name", film.fitted(mut v, name, 13.0, .Regular, 260.0), 13.0, on)
+        let from = s.icon_source(path, p)
+        if from is .Some(word) { film.words(mut v, "source", word, 11.5, on, film.SECONDARY) }
+        room(mut v)
+        if from is .Some(_) { film.icon_button(mut v, "reset", "arrow.uturn.backward", "Reset the icon of ${name}", on, 22.0, .ResetIcon { path: path.clone() }) }
+        film.button(mut v, "change", "Change…", on, film.ButtonSpec { height: 22.0 }, open.clone())
+        v.describe_label("Change the icon of ${name}")
+    })
+    v.on_click(.Tap { row: path.clone(), then: [open.clone()] })
+}

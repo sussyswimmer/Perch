@@ -1,0 +1,25 @@
+/// The mouse button: how fast a double click is, and letting go of it after a drag.
+namespace folders_mac
+
+/// Belongs to the main thread, as AppKit wants it.
+pub extern service Button {
+    @objc_class("NSEvent") fn cls() -> objc.ObjcClass
+    @objc("doubleClickInterval") fn interval(c: objc.ObjcClass) -> f64
+    @objc_class("NSApplication") fn app_cls() -> objc.ObjcClass
+    @objc("sharedApplication") fn app(c: objc.ObjcClass) -> mac.Obj
+    @objc("postEvent:atStart:") fn post(app: mac.Obj, event: mac.Obj, first: bool)
+}
+
+/// The kind of event that lets the left button go.
+priv const LEFT_UP: u64 = 2
+
+/// Two clicks within this many seconds are one double click, as the person set it.
+fn double_click() -> f64 needs { Button } { Button.interval(Button.cls()) }
+
+/// Tells the window that the button is up. macOS keeps that to itself when a drag out of the window
+/// ends, and the window would go on waiting for it.
+fn let_go_of_button(host: u64) needs { Button, mac_menus.Own, mac_menus.Basic, mac.Windows } {
+    let .Some(w) = mac.Windows.of_host(host) else { return }
+    let up = mac_menus.Own.press(mac_menus.Basic.event_cls(), LEFT_UP, mac_menus.Own.mouse_in(w), 0, 0.0, mac_menus.Own.number(w), .None, 0, 1, 0.0f32)
+    if up is .Some(e) { Button.post(Button.app(Button.app_cls()), e, false) }
+}

@@ -1,0 +1,323 @@
+/// The rules: when a card or a preview opens, when it goes, and what keeps it.
+namespace hover
+
+/// How long the pointer rests on a tile before its card opens: the first one, and the next ones.
+const SHOW_AFTER: f64 = 0.24
+const NEXT_AFTER: f64 = 0.17
+const HIDE_AFTER: f64 = 0.28
+/// A card is drawn flat once before it grows, and grows back before it goes.
+const GROW_AFTER: f64 = 0.02
+const GONE_AFTER: f64 = 0.24
+/// The same for the preview of an app.
+const PEEK_AFTER: f64 = 0.38
+const NEXT_PEEK_AFTER: f64 = 0.08
+const UNPEEK_AFTER: f64 = 0.32
+const RELOAD_AFTER: f64 = 0.4
+/// When the pointer was nowhere near for this long, what is open goes. The pointer can leave so fast
+/// that no leaving is told.
+const FAR_FOR: f64 = 0.6
+/// The pointer is looked at a few times a second. Before something closes, the next look is waited
+/// for, but not longer than this.
+const LATE: f64 = 0.15
+/// A timer may come this much early.
+const SLACK: f64 = 0.004
+/// The one popover that belongs to a card.
+const OWN_POPOVER: str = "card.volume"
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(.Pointer) => { s.look(p, w, mut out); return }
+        .News(news) => s.hear(news, p, w, mut out)
+        .Due => {}
+        .Dressed(.Card) => if s.card is .Some(_) && !s.dressed {
+            s.dressed = true
+            if !s.open && s.gone_at == 0.0 { s.grow_at = w.now() + GROW_AFTER }
+        }
+        .Dressed(.Preview) => s.preview_dressed = s.preview is .Some(_)
+        .Typing(on) => s.typing = on && s.card is .Some(_)
+        .KeysGone => if s.typing { s.typing = false; if s.on_tile == "" { s.hide_later(w) } }
+        .Block { by, on } => {
+            s.blocks = [one.clone() for one in s.blocks if one != by]
+            if on {
+                s.blocks.push(by.clone())
+                s.close_card(w, mut out)
+                s.close_preview(mut out)
+            }
+        }
+        .CloseCard => s.close_card(w, mut out)
+        .ClosePreview => s.close_preview(mut out)
+        .Allowed { turn, see, control } => if turn == s.turn {
+            s.trusted = control
+            s.change({ mut one => one.barred = !see; if !see { one.loading = false } })
+        }
+        .Found { turn, thumbs } => if turn == s.turn { s.change({ mut one => one.loading = false; one.thumbs = thumbs.clone() }) }
+        .Taken { turn, id, picture } => if turn == s.turn {
+            s.change({ mut one => for t in mut one.thumbs { if t.id == id { t.picture = picture; t.failed = picture is .None } } })
+        }
+        .Shut { turn, id } => if turn == s.turn && s.preview is .Some(_) {
+            s.change({ mut one => one.thumbs = [t.clone() for t in one.thumbs if t.id != id] })
+            s.reload_at = w.now() + RELOAD_AFTER
+        }
+        .Focus { id } => if s.preview is .Some(one) && one.thumbs.find({ t => t.id == id }) is .Some(t) {
+            out.push(.Front { app: one.app.clone(), thumb: t.clone() })
+            s.close_preview(mut out)
+        }
+        .Close { id } => if s.trusted && s.preview is .Some(one) && one.thumbs.find({ t => t.id == id }) is .Some(t) {
+            out.push(.Shut { turn: s.turn, pid: one.app.pid, thumb: t.clone() })
+        }
+        .Allow => { s.asked = true; out.push(.AskToSee) }
+        .Restart => out.push(.Shared(.Relaunch))
+    }
+    s.run_due(p, w, mut out)
+    s.set_alarm(w.now())
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Hover => s.move_over(p, w, mut out)
+        .Bar => s.follow_bar(p, w, mut out)
+        .Popover => if w.popover is .Some(one) && one.name != OWN_POPOVER && s.is_up() { s.close_card(w, mut out) }
+        .Settings => {
+            if !p.flag(prefs.HOVER_CARDS) { s.close_card(w, mut out) }
+            if !p.flag(prefs.PREVIEWS) { s.close_preview(mut out) }
+        }
+        // Nobody can look at them now, and a card keeps reading while it is open.
+        .Sleep | .ScreensOff | .Locked => { s.close_card(w, mut out); s.close_preview(mut out) }
+        _ => {}
+    }
+}
+
+/// The pointer came to another piece of the bar, or left it.
+priv fn State.move_over(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.bar.over == s.over { return }
+    let now = w.now()
+    s.over = w.bar.over.clone()
+    if s.on_tile != "" { s.on_tile = ""; s.waiting = false; s.show_at = 0.0; s.hide_later(w) }
+    if s.on_icon != "" { s.on_icon = ""; s.peek_at = 0.0; s.unpeek_later(now) }
+    let Option.Some(spot) = w.bar.under() else { return }
+    if Topic.of(spot.kind) is .Some(topic) { s.enter_tile(spot, topic, p, w, mut out) }
+    // An icon that is carried over the others must not open them.
+    if spot.kind == .App && !w.bar.busy { s.enter_icon(spot, p, w, mut out) }
+}
+
+priv fn State.enter_tile(mut s: State, spot: world.Spot, topic: Topic, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.on_tile = spot.id.clone()
+    s.hide_at = 0.0
+    if !p.flag(prefs.HOVER_CARDS) || w.bar.busy { s.close_card(w, mut out); return }
+    if s.is_up() && s.card is .Some(c) && c.id == spot.id { return }
+    // With nothing playing there is nothing to show.
+    if topic == .Music && !w.media.loaded { s.on_tile = ""; s.hide_later(w); return }
+    s.begin(w)
+}
+
+priv fn State.enter_icon(mut s: State, spot: world.Spot, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.on_icon = spot.id.clone()
+    s.unpeek_at = 0.0
+    if !p.flag(prefs.PREVIEWS) || running(spot, w) is .None { s.close_preview(mut out); return }
+    if s.preview is .Some(one) && one.id == spot.id { return }
+    s.peek_at = w.now() + (if s.preview is .Some(_) { NEXT_PEEK_AFTER } else { PEEK_AFTER })
+}
+
+/// The app behind an icon, when it is open.
+fn running(spot: world.Spot, w: world.World) -> Option<world.App> {
+    w.apps.find({ a => a.path != "" && a.path == spot.path })
+}
+
+/// Waits a moment before the card opens: on the way over the bar no card should.
+priv fn State.begin(mut s: State, w: world.World) {
+    if s.in_the_way(w) { s.waiting = true; return }
+    s.show_at = w.now() + (if s.is_up() { NEXT_AFTER } else { SHOW_AFTER })
+}
+
+/// Something else is open over the bar, or works there, or the person types or holds the button.
+/// The button is as it was at the last look, which may be long ago when nothing was open.
+priv fn State.in_the_way(s: State, w: world.World) -> bool {
+    !s.blocks.is_empty() || s.typing || w.popover is .Some(_) || (w.pressed && s.is_recent(w))
+}
+
+priv fn State.is_recent(s: State, w: world.World) -> bool { w.now() - s.looked < 2.0 * LATE }
+
+/// What keeps an open card wherever the pointer is.
+priv fn State.held(s: State, w: world.World) -> bool { s.typing || w.shows(OWN_POPOVER) || w.pressed }
+
+priv fn State.on_card(s: State, w: world.World) -> bool {
+    if s.card is .Some(c) && s.stand(w) is .Some(g) { g.reach(c.topic).holds(w.pointer.x, w.pointer.y) } else { false }
+}
+
+priv fn State.hide_later(mut s: State, w: world.World) { s.hide_at = if s.is_up() { w.now() + HIDE_AFTER } else { 0.0 } }
+
+priv fn State.unpeek_later(mut s: State, now: f64) { s.unpeek_at = if s.preview is .Some(_) { now + UNPEEK_AFTER } else { 0.0 } }
+
+priv fn State.show(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let Option.Some(spot) = w.bar.spot(s.on_tile) else { return }
+    let Option.Some(topic) = Topic.of(spot.kind) else { return }
+    let now = w.now()
+    s.close_preview(mut out)
+    let same = if s.card is .Some(c) { c.id == spot.id } else { false }
+    if !same { s.typing = false }
+    s.near_card = now
+    s.hide_at = 0.0
+    s.card = .Some(Card { id: spot.id.clone(), kind: spot.kind, topic, tile: spot.rect })
+    if !s.is_open_now() {
+        s.shown += 1
+        s.gone_at = 0.0
+        s.grow_at = if s.dressed { now + GROW_AFTER } else { 0.0 }
+    }
+    out.push(.Shared(.Publish(.Card(.Some(topic.name())))))
+}
+
+priv fn State.is_open_now(s: State) -> bool { s.open && s.gone_at == 0.0 }
+
+/// Lets the card shrink back into the bar, and forgets what was to open.
+priv fn State.close_card(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.show_at = 0.0
+    s.hide_at = 0.0
+    s.grow_at = 0.0
+    s.typing = false
+    s.waiting = false
+    s.inside = false
+    if s.card is .None || s.gone_at != 0.0 { return }
+    if w.shows(OWN_POPOVER) { out.push(.Shared(.ClosePopover { name: OWN_POPOVER })) }
+    s.open = false
+    s.gone_at = w.now() + GONE_AFTER
+}
+
+priv fn State.close_preview(mut s: State, mut out: Vec<Ask>) {
+    s.peek_at = 0.0
+    s.unpeek_at = 0.0
+    s.reload_at = 0.0
+    s.on_preview = false
+    s.preview_dressed = false
+    if s.preview is .None { return }
+    s.preview = .None
+    s.turn += 1
+    out.push(.Forget)
+}
+
+priv fn State.change(mut s: State, how: |mut Preview|) {
+    match move std.mem.replace(mut s.preview, .None) {
+        .Some(one) => { let it = one; how(mut it); s.preview = .Some(move it) }
+        .None => {}
+    }
+}
+
+/// Shows the windows of the app under the pointer.
+priv fn State.peek(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let Option.Some(spot) = w.bar.spot(s.on_icon) else { return }
+    let Option.Some(app) = running(spot, w) else { return }
+    s.near_preview = w.now()
+    s.unpeek_at = 0.0
+    s.load(Preview { id: spot.id.clone(), icon: spot.rect, app }, mut out)
+}
+
+priv fn State.load(mut s: State, move one: Preview, mut out: Vec<Ask>) {
+    s.turn += 1
+    s.reload_at = 0.0
+    out.push(.Look { turn: s.turn, pid: one.app.pid })
+    s.preview = .Some(move one)
+}
+
+/// The bar changed: what hangs on it moves along, or goes.
+priv fn State.follow_bar(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.bar.away || w.bar.busy { s.close_card(w, mut out); s.close_preview(mut out); return }
+    if s.card is .Some(c) {
+        if w.bar.spot(c.id) is .Some(spot) { s.card = .Some(Card { tile: spot.rect, ..c.clone() }) }
+        else { if s.on_tile == s.over { s.on_tile = "" }; s.close_card(w, mut out) }
+    }
+    if s.preview is .Some(one) {
+        if w.bar.spot(one.id) is .Some(spot) { s.change({ mut it => it.icon = spot.rect }) }
+        else if w.bar.spots.is_empty() { s.close_preview(mut out) }
+    }
+    s.move_over(p, w, mut out)
+}
+
+/// One look at the pointer. It draws again only when something came of it.
+priv fn State.look(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now()
+    let before = s.face()
+    s.looked = now
+    if s.waiting && !s.in_the_way(w) { s.waiting = false; if s.on_tile != "" { s.begin(w) } }
+    if s.show_at != 0.0 && s.in_the_way(w) { s.show_at = 0.0; s.waiting = true }
+    s.look_at_card(now, w, mut out)
+    s.look_at_preview(now, p, w, mut out)
+    s.run_due(p, w, mut out)
+    s.set_alarm(now)
+    if s.face() != before { out.push(.Shared(.Redraw)) }
+}
+
+priv fn State.look_at_card(mut s: State, now: f64, w: world.World, mut out: Vec<Ask>) {
+    if !s.is_up() { s.inside = false; return }
+    let Option.Some(c) = s.card else { return }
+    let Option.Some(g) = s.stand(w) else { return }
+    let here = s.on_card(w)
+    if here { s.show_at = 0.0; s.hide_at = 0.0 } else if s.inside && s.on_tile == "" { s.hide_later(w) }
+    s.inside = here
+    let (x, y) = (w.pointer.x, w.pointer.y)
+    let near = s.held(w) || g.around(c.topic).holds(x, y) || (s.on_tile == c.id && w.bar.rect.grown(8.0).holds(x, y))
+    if near { s.near_card = now } else if now - s.near_card > FAR_FOR { s.close_card(w, mut out) }
+}
+
+priv fn State.look_at_preview(mut s: State, now: f64, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let Option.Some(r) = s.preview_rect(p, w) else { s.on_preview = false; return }
+    let (x, y) = (w.pointer.x, w.pointer.y)
+    let here = r.holds(x, y)
+    if here { s.unpeek_at = 0.0 } else if s.on_preview && s.on_icon == "" { s.unpeek_later(now) }
+    s.on_preview = here
+    // The icons grow out of the bar, and the gap below it belongs to it.
+    let bar = w.bar.rect
+    let foot = w.first_display().frame.y
+    let round = place.Rect { x: bar.x, y: foot, w: bar.w, h: bar.far() - foot + lift(p, w) }.grown(16.0)
+    if round.holds(x, y) || r.grown(16.0).holds(x, y) { s.near_preview = now }
+    else if now - s.near_preview > FAR_FOR { s.close_preview(mut out) }
+}
+
+/// Does what is due.
+priv fn State.run_due(mut s: State, _p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now()
+    if is_due(s.show_at, now) {
+        s.show_at = 0.0
+        if s.in_the_way(w) { s.waiting = true } else if !w.bar.busy { s.show(w, mut out) }
+    }
+    if s.is_ripe(s.hide_at, now) {
+        s.hide_at = 0.0
+        if !s.held(w) && !s.on_card(w) { s.close_card(w, mut out) }
+    }
+    if is_due(s.grow_at, now) { s.grow_at = 0.0; s.open = true }
+    if is_due(s.gone_at, now) {
+        s.gone_at = 0.0
+        s.card = .None
+        s.dressed = false
+        out.push(.Shared(.Publish(.Card(.None))))
+    }
+    if is_due(s.peek_at, now) { s.peek_at = 0.0; if !w.bar.busy { s.peek(w, mut out) } }
+    if s.is_ripe(s.unpeek_at, now) { s.close_preview(mut out) }
+    if is_due(s.reload_at, now) && s.preview is .Some(one) {
+        s.load(Preview { id: one.id.clone(), icon: one.icon, app: one.app.clone() }, mut out)
+    }
+}
+
+priv fn is_due(at: f64, now: f64) -> bool { at != 0.0 && now + SLACK >= at }
+
+/// Due, and the pointer was looked at since.
+priv fn State.is_ripe(s: State, at: f64, now: f64) -> bool { is_due(at, now) && (is_due(at, s.looked) || is_due(at + LATE, now)) }
+
+/// When something that waits for a look at the pointer happens without one.
+priv fn latest(at: f64, now: f64) -> f64 { if is_due(at, now) { at + LATE } else { at } }
+
+/// Sets the timer for the next thing to happen.
+priv fn State.set_alarm(mut s: State, now: f64) {
+    let next: f64 = 0.0
+    for at in [s.show_at, latest(s.hide_at, now), s.grow_at, s.gone_at, s.peek_at, latest(s.unpeek_at, now), s.reload_at] {
+        if at != 0.0 && (next == 0.0 || at < next) { next = at }
+    }
+    if next == s.alarm.at { return }
+    s.alarm = Alarm { at: next, from: now, number: s.alarm.number + 1 }
+}
+
+/// What a look at the pointer can change that has to be drawn or timed.
+@derive(Copy, Eq, Show)
+struct Face { alarm: u64, open: bool, there: bool, shown: u64, turn: u64 }
+
+priv fn State.face(s: State) -> Face {
+    Face { alarm: s.alarm.number, open: s.open, there: s.card is .Some(_), shown: s.shown, turn: s.turn }
+}

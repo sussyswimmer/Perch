@@ -1,0 +1,65 @@
+/// Lyrics, with or without the times of their lines.
+namespace tracks
+
+@derive(Copy, Eq, Show)
+pub enum Finding {
+    /// Nobody asked yet.
+    Idle
+    Loading
+    /// There are none, or nobody could be asked.
+    Nothing
+    Plain
+    /// Each line has the second it is sung at.
+    Synced
+}
+
+@derive(Eq, Show)
+pub struct Line { pub at: f64 = 0.0, pub text: str }
+
+@derive(Eq, Show)
+pub struct Lyrics { pub finding: Finding = .Idle, pub lines: Vec<Line> = [] }
+
+/// A line lights up this much before its second, so that the eye has it when the ear does.
+priv const AHEAD: f64 = 0.15
+
+/// The line that is sung at a second of the track.
+pub fn Lyrics.index_at(l: Lyrics, at: f64) -> Option<u64> {
+    if l.finding != .Synced { return .None }
+    let found: Option<u64> = .None
+    for i in 0..l.lines.len() {
+        if l.lines[i].at > at + AHEAD { break }
+        found = .Some(i)
+    }
+    found
+}
+
+/// Lines of the form "[01:23.45] words", in the order they are sung. Rows without a time are left out.
+pub fn timed_lines(text: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for row in rows(text) {
+        if !row.starts_with("[") { continue }
+        let Option.Some(close) = row.find_sub_in(0, row.len(), "]") else { continue }
+        let Option.Some(at) = stamp(row[1..close]) else { continue }
+        let words = row[close + 1..].trim()
+        let line = Line { at, text: if words.is_empty() { "♪" } else { words.clone() } }
+        // Lines of the same second stay in the order of the text.
+        let place = out.len()
+        while place > 0 && out[place - 1].at > at { place -= 1 }
+        out.insert(place, move line) catch { _ => {} }
+    }
+    out
+}
+
+/// The rows of lyrics without times.
+pub fn plain_lines(text: str) -> Vec<Line> { [Line { text: r.trim().clone() } for r in rows(text) if !r.trim().is_empty()] }
+
+priv fn rows(text: str) -> Vec<str> { [r.clone() for r in text.replace("\r\n", "\n").split("\n")] }
+
+/// "01:23.45" in seconds.
+priv fn stamp(text: str) -> Option<f64> {
+    let parts: Vec<str> = [p.clone() for p in text.split(":") if !p.is_empty()]
+    if parts.len() != 2 { return .None }
+    let minutes = std.num.parse_f64(parts[0]) catch { _ => return .None }
+    let seconds = std.num.parse_f64(parts[1]) catch { _ => return .None }
+    .Some(minutes * 60.0 + seconds)
+}

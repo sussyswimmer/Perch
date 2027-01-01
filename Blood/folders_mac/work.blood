@@ -1,0 +1,112 @@
+/// What takes time: reading folders, drawing, and programs of macOS. On a worker.
+namespace folders_mac
+
+pub layer Work = {
+    mac_screen.Work, mac_system.FileReading, mac_system.Watching, mac_system.Scripts, mac_system.Signals, mac_system.Basic
+    mac.Apps, mac.Class, mac.Queue, mac.Pipe, std.sys.Process, std.sys.Clock
+}
+
+/// A sheet shows no more files than this, as in the Swift app.
+const MOST: u64 = 180
+/// The Trash is drawn this many pixels wide, which is enough for the largest tile on a fine display.
+priv const ART_SIDE: u64 = 256
+priv const SHORTCUTS: str = "/usr/bin/shortcuts"
+/// The list of shortcuts comes at once or not at all.
+priv const LIST_TIME: f64 = 20.0
+
+/// The numbers in `number` and `mark` come back in the note that says the job is over.
+pub enum Job {
+    Name { paths: Vec<str> }
+    Read { number: u32, path: str, newest_first: bool }
+    Look { path: str }
+    /// Keeps the small picture a note brought.
+    Keep { number: u32, note: mac.Note }
+    Art
+    Watch { number: u32, path: str }
+    EmptyTrash
+    RunShortcut { name: str }
+    ListShortcuts
+}
+
+pub fn work(job: Job, door: mac.Door, tell: |move folders.Msg|) needs { Work } {
+    match job {
+        .Name { paths } => tell(.Names([(one.clone(), mac.shown_name(one)) for one in paths]))
+        .Read { number, path, newest_first } => {
+            tell(.Read { path: path.clone(), files: files_in(path, newest_first) })
+            let _ = door.knock(READ, number.to_i64())
+        }
+        .Look { path } => {
+            // Without Full Disk Access macOS keeps the Trash closed, and the tile shows it empty.
+            let full = if mac_system.folder_paths(path) is .Some(all) { !all.is_empty() } else { false }
+            tell(.Trash { full })
+            let _ = door.knock(LOOKED)
+        }
+        .Keep { number, note } => if mac_screen.glance_of(note) is .Some(picture) { hand_box(door, PICTURE, number, boxed(move picture)) }
+        .Art => {
+            let empty = drawn("NSTrashEmpty")
+            let full = drawn("NSTrashFull")
+            if !door.knock(ART, empty.to_i64(), full.to_i64()) { free(empty); free(full) }
+        }
+        .Watch { number, path } => if mac_system.watch_folder(path, door.box, door.tag(WATCHES + number)) is .Some(one) {
+            let held = match std.hot.try_box_new_shared<mac_system.FolderWatch>(one) { .Ok(n) => n, .Err(_) => 0u64 }
+            if held == 0 || !door.knock(WATCHED, number.to_i64(), held.to_i64()) { end_watch(held); if held == 0 { one.end() } }
+        }
+        .EmptyTrash => {
+            let _ = mac_system.run_script("tell application \"Finder\" to empty trash")
+            tell(.Thrown)
+        }
+        .RunShortcut { name } => { let _ = mac_system.run(SHORTCUTS, ["run", name.clone()]) }
+        .ListShortcuts => {
+            let said = mac_system.run_within(SHORTCUTS, ["list"], LIST_TIME)
+            let names = [line.trim().clone() for line in said.out.split("\n") if line.trim() != ""]
+            tell(.Shortcuts(in_order(names, c"localizedCaseInsensitiveCompare:")))
+        }
+    }
+}
+
+/// What a folder holds, without hidden files: the newest first, or in the Finder's order. None when
+/// macOS does not let Perch read it.
+fn files_in(path: str, newest_first: bool) -> Option<Vec<folders.File>> needs { mac_screen.Work, mac_system.FileReading } {
+    if newest_first {
+        let all = mac_system.folder_facts(path)?
+        all.sort_by({ a, b => if a.arrived() > b.arrived() { .Less } else if a.arrived() < b.arrived() { .Greater } else { .Equal } })
+        return .Some([as_file(all[i]) for i in 0..std.num.min(all.len(), MOST)])
+    }
+    let places: std.Map<str, str> = std.Map.new()
+    for one in mac_system.folder_paths(path)? { places.insert(folders.last(one), one.clone()) }
+    let names = in_order(places.keys_view().to_vec(), c"localizedStandardCompare:")
+    let out: Vec<folders.File> = []
+    for name in names {
+        if out.len() == MOST { break }
+        if places.get_cloned(name) is .Some(place) && mac_system.about_file(place) is .Some(f) { out.push(as_file(f)) }
+    }
+    .Some(out)
+}
+
+priv fn as_file(f: mac_system.FileFacts) -> folders.File { folders.File { path: f.path.clone(), folder: f.folder, package: f.package } }
+
+/// Texts in the order one of macOS's own rules gives.
+fn in_order(texts: [str], rule: std.ffi.CStr) -> Vec<str> needs { mac_screen.Work } {
+    mac.pooled() {
+        let list = mac.array_of([o for one in texts if mac.ns(one) is .Some(o)])
+        mac.texts_of(.Some(mac_screen.Disk.sorted(list, mac_screen.Names.selector(rule))))
+    }
+}
+
+priv fn drawn(name: str) -> u64 needs { Work } { if mac_screen.named_icon(name, ART_SIDE) is .Some(p) { boxed(move p) } else { 0 } }
+
+/// Puts a picture where the window library can read it. Gives the number of its box, or 0.
+priv fn boxed(move p: mac_screen.Picture) -> u64 { match std.hot.try_box_new_shared<mac_screen.Picture>(move p) { .Ok(n) => n, .Err(_) => 0 } }
+
+priv fn hand_box(door: mac.Door, mark: u32, number: u32, box: u64) needs { mac.Pipe } {
+    if box != 0 && !door.knock(mark, number.to_i64(), box.to_i64()) { free(box) }
+}
+
+fn free(box: u64) { if box != 0 { let _ = std.hot.try_box_drop<mac_screen.Picture>(box) } }
+
+/// Ends the watch in this box.
+fn end_watch(box: u64) needs { mac_system.Watching } {
+    if box == 0 { return }
+    if std.hot.try_with_box<mac_system.FolderWatch, mac_system.FolderWatch>(box, { one => one }) is .Some(one) { one.end() }
+    let _ = std.hot.try_box_drop<mac_system.FolderWatch>(box)
+}

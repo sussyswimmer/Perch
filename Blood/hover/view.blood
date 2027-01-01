@@ -1,0 +1,109 @@
+/// The two windows: the card with whatever the app puts into it, and the preview of an open app.
+namespace hover
+
+/// The windows there are now, and the timer of the next thing to happen.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.stand(w) is .Some(g) {
+        let r = g.window()
+        let kind = clear_window(r, s.dressed || w.demo)
+        sh.window_with(win(.Card), "Perch", runner.WindowSpec { kind, theme: .Dark, capacity: 1024 })
+    }
+    if s.preview_rect(p, w) is .Some(r) {
+        sh.window_with(win(.Preview), "Perch", runner.WindowSpec { kind: clear_window(r, s.preview_dressed || w.demo), theme: .Dark })
+    }
+    if s.alarm.at != 0.0 {
+        // A new number starts the timer anew.
+        let wait = ((s.alarm.at - s.alarm.from) * 1000.0).ceil().max(1.0).to_i64()
+        sh.every("hover ${s.alarm.number}", std.time.millis(wait), wrap(.Due))
+    }
+}
+
+priv fn clear_window(r: place.Rect, visible: bool) -> runner.WindowKind {
+    .OverlayHud { size: ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, origin: .Some(runner.Point.new(r.x.to_f32(), r.y.to_f32())), visible }
+}
+
+/// `inside` draws the content of a card, by the name `World.card` has.
+pub fn draw<M: std.Storable>(win: Win, s: State, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, inside: |str, mut ui.View<M>| -> ()) {
+    match win {
+        .Card => s.draw_card(w, mut v, { name, mut v => inside(name, mut v) })
+        .Preview => s.draw_preview(pics, mut v, { move m => wrap(move m) })
+    }
+}
+
+priv fn same(duration: f32, bounce: f32) -> motion.Token {
+    motion.Token { enter: motion.Spring { duration, bounce }, exit: motion.Spring { duration, bounce } }
+}
+
+priv fn State.draw_card<M: std.Storable>(s: State, w: world.World, mut v: ui.View<M>, inside: |str, mut ui.View<M>| -> ()) {
+    let Option.Some(card) = s.card else { return }
+    let Option.Some(g) = s.stand(w) else { return }
+    let (wide, high) = card.topic.size()
+    let fit = g.fit(wide)
+    let open = s.open || w.demo
+    // It grows with a little swing, and goes faster than it came.
+    let pace = if w.still { same(0.12, 0.0) } else if s.is_up() { same(0.38, 0.18) } else { same(0.18, 0.0) }
+    let seen = v.spring("seen", if open { 1.0 } else { 0.0 }, pace).clamp(0.0, 1.0)
+    let h = if w.still { high.to_f32() } else { v.spring("high", if open { high.to_f32() } else { 0.0 }, pace).max(0.0) }
+    // A card that opens anew does not slide over from where the last one stood.
+    let x = v.spring("x${s.shown}", fit.x.to_f32(), pace)
+    let wide = v.spring("wide${s.shown}", wide.to_f32(), pace)
+    let left = v.spring("left${s.shown}", if fit.flush_left { 0.0 } else { 1.0 }, pace)
+    let right = v.spring("right${s.shown}", if fit.flush_right { 0.0 } else { 1.0 }, pace)
+    if h <= 0.5 { return }
+    let paint = Paint.of(look_of(w))
+    let bar = g.bar
+    let pane = Pane {
+        x, w: wide, h, left, right, line: HEADROOM.to_f32(), bar_x: (bar.x - g.screen.x).to_f32(), bar_w: bar.w.to_f32(), bar_h: bar.h.to_f32(), round: g.radius.to_f32()
+    }
+    let all = v.style(ui.Style { opacity: if w.still { seen } else { 1.0 } })
+    v.stack("card", ui.Box { w: .Fill, h: .Fill, style: all }) { mut v =>
+        let low = pane.line - (if fit.floating { LIFT.to_f32() } else { 0.0 })
+        if fit.floating {
+            let look = ui.Style { bg: .Some(film.paint(paint.top)), radius: (h / 2.0).min(CORNER.to_f32()), squircle: true, border_w: 1.0, border: .Some(paint.edge) }
+            v.col("body", at(x, low - h)) { mut v =>
+                v.rect("fill", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: h }, style: v.style(look) })
+                v.decorative()
+            }
+        } else { pane.fill(paint, mut v) }
+        content(card, x, low, wide, h, high.to_f32(), if w.still { 1.0 } else { seen }, mut v, { name, mut v => inside(name, mut v) })
+        if !fit.floating { pane.edge(paint, mut v) }
+    }
+}
+
+/// The content stands on the foot of the card and comes into view as the card grows.
+priv fn content<M: std.Storable>(card: Card, x: f32, low: f32, wide: f32, h: f32, high: f32, seen: f32, mut v: ui.View<M>, inside: |str, mut ui.View<M>| -> ()) {
+    let r = (h / 2.0).min(CORNER.to_f32())
+    let cut = ui.Style { opacity: seen, clip_children: true, radii: .Some(ui.CornerRadii { tl: r, tr: r }) }
+    v.col("content", at(x, low - h)) { mut v =>
+        v.col("cut", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: h }, justify: .End, style: v.style(cut) }) { mut v =>
+            v.col("of ${card.id}", ui.Box { w: .Fixed { pt: card.topic.size().0.to_f32() }, h: .Fixed { pt: high }, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+                inside(card.topic.name(), mut v)
+            }
+        }
+    }
+}
+
+priv fn look_of(w: world.World) -> layout.Look { match w.bar.look { .Some(l) => l.clone(), .None => layout.palette("Dark") } }
+
+/// The tile a card's content is drawn with: the colors of the bar, with every gauge and sign allowed
+/// its color.
+pub fn card_tile(w: world.World) -> film.Tile {
+    let own = look_of(w)
+    let top = Paint.of(own).top
+    let t = film.Tile.new(layout.Look { bar_hex: top.to_hex(), bar_opacity: 1.0, blur: false, tile_opacity: 0.0, vivid: .Some(true), ..own })
+    // On a bar of middle brightness the second ink has to be stronger.
+    if !t.is_light() && contrast(film.WHITE, top) < 12.0 { t.dimness = 0.76 }
+    t
+}
+
+/// The contrast of two colors after WCAG: from 1 to 21.
+priv fn contrast(a: layout.Rgb, b: layout.Rgb) -> f64 {
+    let (x, y) = (brightness(a), brightness(b))
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+priv fn brightness(c: layout.Rgb) -> f64 {
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
+
+priv fn linear(x: f64) -> f64 { if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) } }

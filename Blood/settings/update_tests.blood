@@ -1,0 +1,174 @@
+namespace settings
+
+/// One message through the rules, with the settings changed as the app would do it.
+priv fn step(mut s: State, move msg: Msg, mut p: prefs.Table, w: world.World) -> Vec<Ask> needs { layout.Ids } {
+    let out: Vec<Ask> = []
+    update(mut s, move msg, p, w, mut out)
+    for a in out { if a is .Shared(.Set(change)) { p.apply(change.clone()) } }
+    out
+}
+
+test "opening at a pane empties the search and reads what the pane shows" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        s.query = "old"
+        let out = step(mut s, .Show { pane: "icons" }, mut p, w)
+        assert s.open && s.query == "" && s.router.pane == "icons"
+        assert out == [.Front, .Read { pane: "icons" }]
+        s.query = "spotlight"
+        let _ = step(mut s, .Show { pane: "" }, mut p, w)
+        assert s.query == "spotlight"
+        let _ = step(mut s, .Submit, mut p, w)
+        assert s.router.pane == "launcher"
+        let _ = step(mut s, .Close, mut p, w)
+        assert !s.open
+        let again = step(mut s, .Show { pane: "" }, mut p, w)
+        assert s.router.pane == "launcher" && again == [.Front, .Read { pane: "launcher" }]
+    }
+}
+
+test "only a pane that shows something of the Mac is read again" {
+    provide { Counting } {
+        let (s, p, w) = (State { open: true }, prefs.Table.new(), world.World.new(0.0))
+        assert step(mut s, .Look, mut p, w) == [.Read { pane: "general" }]
+        let _ = step(mut s, .Go { pane: "dock" }, mut p, w)
+        assert step(mut s, .Look, mut p, w).is_empty()
+        s.open = false
+        s.router.pane = "general"
+        assert step(mut s, .Look, mut p, w).is_empty()
+    }
+}
+
+test "a part that needs a permission says why before macOS asks" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        let _ = step(mut s, .Turn { id: "ring", on: false }, mut p, w)
+        let out = step(mut s, .Turn { id: "ring", on: true }, mut p, w)
+        assert p.flag(prefs.RING_ENABLED)
+        let .Check { permission, why } = out[1].clone() else { assert false; return }
+        assert permission == .Access && why.ends_with("macOS allows that only with Accessibility.")
+        let asked = step(mut s, .Explain { permission, why: why.clone() }, mut p, w)
+        let .Question(q) = asked[0].clone() else { assert false; return }
+        assert q.title == "Perch needs Accessibility for this" && q.detail == why
+        assert q.answers[0].title == "Continue" && q.answers[0].msg == .Some(.Permit(.Access)) && q.answers[1].title == "Not Now"
+        assert step(mut s, .Turn { id: "ring", on: false }, mut p, w).len() == 1
+        let shots = step(mut s, .Explain { permission: .Screen, why: "Because." }, mut p, w)
+        let .Question(q) = shots[0].clone() else { assert false; return }
+        assert q.detail == "Because. Perch sees the grant after it restarts."
+    }
+}
+
+test "keys are recorded for a shortcut, and hot keys rest meanwhile" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        p.set_flag(prefs.SHORTCUTS_ENABLED, true)
+        let out = step(mut s, .OwnRead(.None), mut p, w)
+        assert s.own.len() == 3 && out.len() == 1 && out[0] is .Keys { .. }
+        assert step(mut s, .Record { id: "user.focus" }, mut p, w) == [.Recording { on: true }]
+        assert step(mut s, .Recorded { code: 5, mods: 0 }, mut p, w) == [.Beep]
+        assert s.recording == "user.focus"
+        let done = step(mut s, .Recorded { code: 5, mods: launcher.COMMAND }, mut p, w)
+        let combo = launcher.Combo.new(5, launcher.COMMAND)
+        assert s.own[1].combo == .Some(combo) && s.recording == ""
+        assert done[0] is .SaveOwn { .. } && done[1] is .Keys { .. }
+        assert done[2] == .FindUsers { id: "focus", combo } && done[3] == .Recording { on: false }
+        let _ = step(mut s, .Users { id: "focus", combo, users: ["Mail: Find"] }, mut p, w)
+        assert s.users_of("focus") == ["Mail: Find"]
+        let _ = step(mut s, .Record { id: "user.focus" }, mut p, w)
+        let _ = step(mut s, .Recorded { code: launcher.DELETE, mods: 0 }, mut p, w)
+        assert s.own[1].combo is .None && s.users_of("focus").is_empty()
+        // The keys of another part go back to it.
+        let _ = step(mut s, .Record { id: "tally" }, mut p, w)
+        assert step(mut s, .Recorded { code: 5, mods: launcher.COMMAND }, mut p, w)[0] == .NewKeys { id: "tally", combo: .Some(combo) }
+    }
+}
+
+test "nothing is saved before the file was read" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        assert step(mut s, .AddOwn, mut p, w).is_empty()
+    }
+}
+
+test "what a shortcut does" {
+    provide { Counting } {
+        let (s, p, w) = (State { own_read: true }, prefs.Table.new(), world.World.new(0.0))
+        w.home = "/Users/a"
+        ran(mut s, .File, "~/x", mut p, w, .OpenFile { path: "/Users/a/x" })
+        ran(mut s, .Url, " example.com ", mut p, w, .Shared(.OpenAddress("https://example.com")))
+        ran(mut s, .Url, "mailto:a@b.c", mut p, w, .Shared(.OpenAddress("mailto:a@b.c")))
+        ran(mut s, .App, "", mut p, w, .Shared(world.tell("settings", "questionmark.folder", "Nothing to open", "The shortcut has no file yet")))
+        ran(mut s, .Snippet, ";x", mut p, w, .Shared(world.tell("settings", "text.badge.xmark", "No snippet ;x", "It was removed or renamed")))
+        ran(mut s, .Script, "ls", mut p, w, .Script { source: "ls" })
+        ran(mut s, .Script, "ls", mut p, w, .Shared(note("terminal", "The script is still running", "Its last run has not ended", 3.0)))
+        assert step(mut s, .ScriptEnded { source: "ls", status: 2 }, mut p, w) == [.Shared(note("terminal", "The script failed", "It ended with status 2", 4.0))]
+        p.set_flag(prefs.SHOTS_ENABLED, false)
+        ran(mut s, .Feature, "shot.area", mut p, w, .Shared(note("switch.2", "The screenshot tool is switched off", "Turn it on in Settings, Screenshots", 4.0)))
+        p.set_flag(prefs.SHOTS_ENABLED, true)
+        ran(mut s, .Feature, "shot.area", mut p, w, .Shared(.Run("shot.area")))
+        ran(mut s, .Feature, "tile.left", mut p, w, .Shared(.Run("tile.left")))
+        s.own = [Binding { id: "b", kind: .Feature, value: "daylight.menuBar" }]
+        let _ = step(mut s, .RunOwn { id: "user.b" }, mut p, w)
+        assert Switch { id: "", title: "", store: .Daylight(.MenuBar) }.is_on(p)
+    }
+}
+
+priv fn ran(mut s: State, kind: Kind, value: str, mut p: prefs.Table, w: world.World, want: Ask) needs { layout.Ids } {
+    s.own = [Binding { id: "a", kind, value: value.clone() }]
+    assert step(mut s, .RunOwn { id: "user.a" }, mut p, w) == [want.clone()]
+}
+
+priv fn dock_of(tiles: [layout.Tile]) -> layout.Layout {
+    let space = layout.Space { id: "s", tiles: [t.clone() for t in tiles], pinned: [], look: layout.palette("Dark") }
+    layout.Layout { spaces: [space], current: 0, displays: std.BTreeMap.new() }
+}
+
+test "the list of the dock changes the dock and leaves the widgets in place" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        s.apps = [
+            Installed { name: "Mail", path: "/Applications/Mail.app", bundle_id: "m" }
+            Installed { name: "Mail", path: "/System/Mail.app", bundle_id: "m" }
+            Installed { name: "Notes", path: "/Applications/Notes.app", bundle_id: "n" }
+        ]
+        let l = dock_of([layout.Tile.app("/Applications/Mail.app"), layout.Tile.new(.Cpu), layout.Tile.app("/Applications/Maps.app")])
+        let _ = step(mut s, .Layout { layout: l.clone(), editing: false }, mut p, w)
+        let first = (s.layout ?? l).tiles()[0].id.clone()
+        let _ = step(mut s, .MoveRow { id: first, to: 1 }, mut p, w)
+        assert titles(s) == ["Maps", "cpu", "Mail"]
+        assert step(mut s, .TurnApp { path: "/System/Mail.app" }, mut p, w).len() == 1
+        assert titles(s) == ["Maps", "cpu"]
+        s.app_query = "not"
+        let _ = step(mut s, .AddFirst, mut p, w)
+        assert titles(s).len() == 3
+        assert step(mut s, .AddFirst, mut p, w).is_empty()
+        let _ = step(mut s, .AddGap { after: "", style: .Line }, mut p, w)
+        assert s.chosen != ""
+        let _ = step(mut s, .SetGap { id: s.chosen.clone(), style: .Large }, mut p, w)
+        assert ((s.layout ?? l).tile(s.chosen) ?? layout.Tile.new(.Cpu)).gap_style() == .Large
+        let _ = step(mut s, .RemoveChosen, mut p, w)
+        assert s.chosen == ""
+        let _ = step(mut s, .DockApps(["/Applications/Safari.app", "/Applications/Music.app"]), mut p, w)
+        assert titles(s) == ["Safari", "Music", "cpu"]
+        let _ = step(mut s, .TurnName { name: "Lights" }, mut p, w)
+        assert p.words(prefs.SHORTCUT_NAMES) == ["Lights"]
+        let _ = step(mut s, .TurnName { name: "Lights" }, mut p, w)
+        assert p.words(prefs.SHORTCUT_NAMES).is_empty()
+    }
+}
+
+priv fn titles(s: State) -> Vec<str> {
+    let .Some(l) = s.layout else { return [] }
+    [if t.path is .Some(p) { app_name(p) } else { t.kind.name() } for t in l.tiles()]
+}
+
+test "a permission macOS gives no answer for is not asked for" {
+    let f = Facts { access: .Yes, screen: .No, calendar: .NotAsked }
+    assert f.gives(.Access) && f.gives(.SystemAudio) && f.gives(.Folders)
+    assert !f.gives(.Screen) && !f.gives(.Calendar) && !f.gives(.Disk)
+}
+
+test "the panes that list apps are the ones named so" {
+    let named: Vec<str> = [p.1.clone() for p in PANES if lists_apps(p.0)]
+    assert named.len() == 2 && named[0] == "Apps" && named[1] == "Icons"
+}

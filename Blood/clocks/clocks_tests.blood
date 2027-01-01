@@ -1,0 +1,302 @@
+namespace clocks
+
+layer Counting: layout.Ids { fn next() -> str { "NEW" } }
+
+/// A State that has started, and its world: Friday 13 November 2026, 9:20 in New York.
+fn started(p: prefs.Table) -> (State, world.World, Vec<Ask>) needs { layout.Ids } {
+    let w = here("America/New_York", -5)
+    w.here.now = 1_794_579_600.0
+    let s = State {}
+    let out: Vec<Ask> = []
+    update(mut s, .News(.Started), p, w, mut out)
+    (s, w, out)
+}
+
+fn say(mut s: State, move msg: Msg, p: prefs.Table, w: world.World) -> Vec<Ask> needs { layout.Ids } {
+    let out: Vec<Ask> = []
+    update(mut s, move msg, p, w, mut out)
+    out
+}
+
+/// A bar with one tile of a kind, so many times as wide as high.
+fn with_tile(w: world.World, kind: layout.Kind, units: f64) -> world.World {
+    let out = w.clone()
+    out.bar.spots = [world.Spot { id: "t", kind, rect: place.Rect { w: 56.0 * units, h: 56.0 } }]
+    out
+}
+
+test "nothing ticks while no clock can be seen" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        p.set_json(daylight.SETTINGS_KEY, daylight.write_settings(daylight.Settings { enabled: false, ranges: [] }))
+        let (s, w, _) = started(p)
+        assert s.next_look(p, w) == .None
+        w.here.now += 20.5
+        assert s.next_look(p, with_tile(w, .Date, 1.0)) == .None
+        // 9:20:20 is followed by 9:21, and with seconds by 9:20:21.
+        assert s.next_look(p, with_tile(w, .DigitalClock, 1.0)) == .Some(1_794_579_660.0)
+        assert s.next_look(p, with_tile(w, .DotClock, 2.3)) == .Some(1_794_579_660.0)
+        assert s.next_look(p, with_tile(w, .DotClock, 4.2)) == .Some(1_794_579_621.0)
+        assert s.next_look(p, with_tile(w, .NumeralClock, 1.0)) == .Some(1_794_579_621.0)
+        p.set_flag(prefs.ANALOG_SECONDS, false)
+        assert s.next_look(p, with_tile(w, .NumeralClock, 1.0)) == .Some(1_794_579_660.0)
+        w.asleep = true
+        assert s.next_look(p, with_tile(w, .DotClock, 4.2)) == .None
+    }
+}
+
+test "a Pomodoro counts every second while it is seen and seldom while it is not" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        p.set_json(daylight.SETTINGS_KEY, daylight.write_settings(daylight.Settings { enabled: false, ranges: [] }))
+        p.set_flag(prefs.NOTCH_SHOW_TIMER, false)
+        let (s, w, _) = started(p)
+        let _ = say(mut s, .StartStop, p, w)
+        assert s.pomodoro_runs()
+        assert ((s.next_look(p, w) ?? 0.0) - w.now() - 4.0).abs() < 0.01
+        let seen = with_tile(w, .Pomodoro, 2.3)
+        assert ((s.next_look(p, seen) ?? 0.0) - w.now() - 1.0).abs() < 0.01
+        // The whole session counts although nobody looked.
+        for _ in 0..380 {
+            if !s.pomodoro_runs() { break }
+            w.here.now = s.next_look(p, w) ?? 0.0
+            let _ = say(mut s, .Tick, p, w)
+        }
+        let one = s.pomodoro ?? daylight.Pomodoro.open(daylight.read_pomodoro_settings(""), daylight.read_pomodoro_day(""), time.TimeZone.utc(), instant_of(0.0))
+        assert one.today.sessions == 1
+        assert one.today.focus_seconds.round() == 1500.0
+        assert one.phase == .ShortBreak
+    }
+}
+
+test "the end of a phase plays the chosen sound and is saved" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        p.set_json(daylight.POMODORO_SETTINGS_KEY, "{\"focus\":1,\"shortBreak\":5,\"longBreak\":15,\"cycle\":4,\"autoBreak\":false,\"autoFocus\":false,\"sound\":\"Nope\",\"volume\":0.4}")
+        let (s, w, _) = started(p)
+        let _ = say(mut s, .StartStop, p, w)
+        w.here.now += 61.0
+        let asks = say(mut s, .Tick, p, w)
+        assert asks.any({ a => a is .Play { .. } })
+        assert asks.any({ a => a is .Shared(.Set(_)) })
+        // A session of Focus holds the timer.
+        w.live = [world.Live { source: "focus" }]
+        let _ = say(mut s, .StartStop, p, w)
+        assert !s.pomodoro_runs()
+    }
+}
+
+test "what runs beside the notch is told once" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        workday(mut p)
+        let (s, w, first) = started(p)
+        assert !first.any({ a => a is .Shared(.Publish(_)) })
+        p.set_flag(prefs.NOTCH_SHOW_DAYLIGHT, true)
+        // 9:20 of a day from 9 to 17: "7h 40m" is six letters.
+        let chip = world.Live { source: "daylight", left: 0.0, right: 74.0 }
+        assert say(mut s, .Tick, p, w) == [.Shared(.Publish(.Live { source: "daylight", live: .Some(chip.clone()) }))]
+        w.live = [chip]
+        assert say(mut s, .Tick, p, w) == []
+        let asks = say(mut s, .StartStop, p, w)
+        assert asks.len() == 2
+        assert asks[0] == .Shared(.Publish(.Live { source: "pomodoro", live: .Some(world.Live { source: "pomodoro", left: 24.0, right: 90.0 }) }))
+        assert asks[1] == .Shared(.Publish(.Live { source: "daylight", live: .None }))
+    }
+}
+
+test "a converter moves in quarter hours and comes back with a click" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        let (s, w, _) = started(p)
+        let at = globe.Xy { x: 0.0, y: 0.0 }
+        assert say(mut s, .Drag { held: .Tile("t"), across: 2.0, down: 0.0, unit: 1.0 }, p, w) == []
+        assert say(mut s, .Drag { held: .Tile("t"), across: 21.0, down: 0.0, unit: 1.0 }, p, w) == [.Tap]
+        assert s.converter("t").offset == 60
+        let _ = say(mut s, .Drop { held: .Tile("t"), at, side: 0.0, tile: .None }, p, w)
+        assert s.converter("t").offset == 60 && s.grip == .None
+        let _ = say(mut s, .Scroll { id: "t", across: 16.0, down: 0.0, precise: true }, p, w)
+        assert s.converter("t").offset == 90
+        let _ = say(mut s, .Drag { held: .Tile("t"), across: 1.0, down: 1.0, unit: 1.0 }, p, w)
+        assert say(mut s, .Drop { held: .Tile("t"), at, side: 0.0, tile: .None }, p, w) == [.Tap]
+        assert s.converter("t").offset == 0 && s.moved.is_empty()
+    }
+}
+
+test "the card changes the cities of its tile, or those of all plain clocks" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        let (s, w, _) = started(p)
+        w.card = .Some("clock")
+        assert say(mut s, .News(.Facts), p, w) == [.LoadAtlas]
+        assert say(mut s, .News(.Facts), p, w) == []
+        let _ = say(mut s, .Atlas(november()), p, w)
+        let clock = layout.Tile { id: "c", kind: .DotClock, size: .Medium }
+        let converter = layout.Tile { id: "t", kind: .TimeConverter, size: .Medium, label: .Some("Asia/Tokyo") }
+        let sydney = november().city("Australia/Sydney", w)
+        let saved = say(mut s, .Choose { tile: clock, place: sydney.clone() }, p, w)
+        assert saved.len() == 1 && saved[0] is .Shared(.Set(.Put { .. }))
+        let asks = say(mut s, .Choose { tile: converter.clone(), place: sydney }, p, w)
+        assert asks.len() == 1
+        let text = match asks[0] { .SetLabel { id, label } => "$id ${label ?? ""}", _ => "" }
+        assert text.starts_with("t Australia/Sydney|Sydney|") && text.contains(",Asia/Tokyo|Tokyo|")
+        // A city that is aimed at turns the globe, a second click lets go of it.
+        let _ = say(mut s, .Target { tile: converter.clone(), at: 0 }, p, w)
+        assert s.card.target == .Some(0) && s.card.turns == 1 && ((s.camera(w).longitude + 360.0) % 360.0 - 139.0).abs() < 2.0
+        let _ = say(mut s, .Target { tile: converter.clone(), at: 0 }, p, w)
+        assert s.card.target == .None
+        // Three cities are the fewest.
+        assert say(mut s, .Remove { tile: converter.clone(), at: 0 }, p, w) == []
+        w.card = .None
+        let _ = say(mut s, .News(.Facts), p, w)
+        assert s.card == (Card {})
+    }
+}
+
+test "typing asks for the keys and gives them back" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        let (s, w, _) = started(p)
+        let _ = say(mut s, .Atlas(november()), p, w)
+        assert say(mut s, .Typing(true), p, w) == [.CardKeys(true)]
+        let _ = say(mut s, .Query("syd"), p, w)
+        let asks = say(mut s, .Submit { tile: layout.Tile { id: "c", kind: .Date, size: .Compact } }, p, w)
+        assert asks.len() == 2 && asks[1] == .CardKeys(false) && s.card.query == ""
+    }
+}
+
+test "times are read as they are typed" {
+    assert typed_time("9:30") == .Some(daylight.ClockTime { hour: 9, minute: 30 })
+    assert typed_time("17") == .Some(daylight.ClockTime { hour: 17, minute: 0 })
+    assert typed_time("5 pm") == .Some(daylight.ClockTime { hour: 17, minute: 0 })
+    assert typed_time("12:15\u{202F}AM") == .Some(daylight.ClockTime { hour: 0, minute: 15 })
+    assert typed_time("9:3") == .None && typed_time("") == .None && typed_time("25") == .None && typed_time("13 pm") == .None
+}
+
+/// One range from 9 to 17 on every day.
+fn workday(mut p: prefs.Table) {
+    p.set_json(daylight.SETTINGS_KEY, daylight.write_settings(daylight.Settings { ranges: [daylight.Range {
+        id: "W", name: "Workday", every_day: daylight.Span { start: daylight.ClockTime { hour: 9, minute: 0 }, end: daylight.ClockTime { hour: 17, minute: 0 } }
+    }] }))
+}
+
+test "the pane adds, moves and removes ranges" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        workday(mut p)
+        let (s, w, _) = started(p)
+        assert say(mut s, .PaneShown, p, w) == [.ListShortcuts]
+        let first = s.pane.range.clone()
+        let _ = say(mut s, .OpenRange(first.clone()), p, w)
+        // It opens anew each time, and a shortcut made meanwhile is found.
+        assert s.pane.range == "" && say(mut s, .PaneShown, p, w) == [.ListShortcuts] && s.pane.range == first && first != ""
+        let _ = say(mut s, .AddRange, p, w)
+        assert range_names(s) == "Workday Range 2" && s.pane.range == "NEW"
+        let _ = say(mut s, .MoveRange { id: "NEW", by: -1 }, p, w)
+        let _ = say(mut s, .MoveRange { id: "NEW", by: -1 }, p, w)
+        assert range_names(s) == "Range 2 Workday"
+        let _ = say(mut s, .SameHours { id: "NEW", same: false }, p, w)
+        let _ = say(mut s, .TypeTime { slot: Slot { range: "NEW", day: 2, end: true }, text: "9:0" }, p, w)
+        assert s.pane.draft is .Some(_)
+        let _ = say(mut s, .TypeTime { slot: Slot { range: "NEW", day: 2, end: true }, text: "9:00" }, p, w)
+        let one = watch_of(s)
+        assert next_day(hours_of(one.settings.ranges[0], 2), p, w) == "Runs a full day."
+        assert overlaps(one.settings.ranges, "NEW", 1, w) == "Overlaps Workday on Sun, Mon, Tue, Wed, Thu, Fri, Sat. The one that started last is shown."
+        assert range_line(one.settings.ranges[0], true, p, w) == "Sun, Mon, Tue, Wed, Thu, Fri, Sat"
+        assert range_line(one.settings.ranges[1], true, p, w) == "9:00 AM – 5:00 PM, every day"
+        let _ = say(mut s, .RemoveRange("NEW"), p, w)
+        assert range_names(s) == "Workday" && s.pane.range != "NEW"
+    }
+}
+
+fn watch_of(s: State) -> daylight.Watch {
+    if s.watch is .Some(one) { return one.clone() }
+    let asks: Vec<daylight.Ask> = []
+    daylight.Watch.open(daylight.Settings {}, [], "", daylight.Clock { t: instant_of(0.0), zone: time.TimeZone.utc(), twenty_four: false }, mut asks)
+}
+
+fn range_names(s: State) -> str { if s.watch is .Some(one) { std.text.join([r.name.clone() for r in one.settings.ranges], " ") } else { "" } }
+
+test "a link changes the ranges, and a wrong one says so" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        workday(mut p)
+        let (s, w, _) = started(p)
+        let _ = say(mut s, .Link("perch://daylight/off?range=Workday"), p, w)
+        let one = watch_of(s)
+        assert !one.settings.ranges[0].enabled
+        let asks = say(mut s, .Link("perch://daylight/on?range=Nap"), p, w)
+        assert asks.len() == 1 && asks[0] is .Shared(.Tell { .. })
+    }
+}
+
+test "the words of Daylight" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        workday(mut p)
+        let (s, w, _) = started(p)
+        let one = watch_of(s)
+        assert daylight_summary(one, p, w) == "Daylight: Workday, 7h 40m left (96%)"
+        assert daylight_rows(one, p, w) == ["Workday", "7h 40m left · 96% left", "Ends 5:00 PM"]
+        let now = one.state(.None, clock_now(p, w))
+        assert daylight_tip(now, true, p, w) == "Workday: 7h 40m left, until 5:00 PM"
+        assert daylight_spoken(now, false, p, w) == "Workday, 20 minutes done, 4 percent"
+        assert ring_words(now, one.settings, p, w) == "96%"
+        assert stretch_dots(now, false) == 32 && stretch_dots(now, true) == 96
+        w.here.now -= 7200.0
+        let _ = say(mut s, .News(.Day), p, w)
+        let before = watch_of(s)
+        assert daylight_summary(before, p, w) == "Daylight: Workday starts 9:00 AM"
+        assert idle_line(before.state(.None, clock_now(p, w)), p, w) == "Starts 9:00 AM"
+    }
+}
+
+test "the dots of a stretch leave few places empty" {
+    assert dot_grid(5, 18, 8) == (8, 1)
+    assert dot_grid(32, 18, 8) == (16, 2)
+    assert dot_grid(33, 18, 8) == (11, 3)
+    assert dot_grid(96, 34, 16) == (32, 3)
+    assert dot_grid(64, 34, 16) == (32, 2)
+}
+
+test "the wheel brings the globe nearer, a step for every eight points" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        let (s, w, _) = started(p)
+        assert s.natural && s.card.zoom == 1.0
+        let _ = say(mut s, .Zoom { across: 0.0, down: -5.0, precise: true }, p, w)
+        assert s.card.zoom == 1.0
+        let _ = say(mut s, .Zoom { across: 0.0, down: -5.0, precise: true }, p, w)
+        assert s.card.zoom == globe.zoomed(1.0, 1.0)
+        // The other way of scrolling, with a wheel that counts in lines.
+        s.natural = false
+        s.card.carried = 0.0
+        s.card.zoom = 1.0
+        let _ = say(mut s, .Zoom { across: 0.0, down: 1.0, precise: false }, p, w)
+        assert s.card.zoom == globe.zoomed(1.0, 1.0)
+    }
+}
+
+test "the month starts where the calendar of the Mac starts it, and the weeks are counted as there" {
+    let friday = almanac.Civil { year: 2026, month: 11, day: 13 }
+    // 1 November 2026 is a Sunday.
+    assert month_lead(friday, 1) == 0 && month_lead(friday, 2) == 6
+    assert day_of_year(friday) == 317 && day_of_year(almanac.Civil { year: 2028, month: 12, day: 31 }) == 366
+    // ISO weeks, and those of the United States.
+    assert week_of_year(friday, 2, 4) == 46 && week_of_year(friday, 1, 1) == 46
+    assert week_of_year(almanac.Civil { year: 2027, month: 1, day: 1 }, 2, 4) == 53
+    assert week_of_year(almanac.Civil { year: 2027, month: 1, day: 1 }, 1, 1) == 1
+    assert week_of_year(almanac.Civil { year: 2026, month: 12, day: 31 }, 1, 1) == 1
+}
+
+test "a tile has a tip, and the launcher reaches the Pomodoro and Daylight" {
+    let w = here("UTC", 0)
+    w.here.now = 1_794_561_600.0
+    let p = prefs.Table.new()
+    let s = demo(w)
+    let tip_of = [tip(s, layout.Tile { id: "t", kind, size: .Medium }, p, w) for kind in KINDS]
+    // The workday of the pictures always ends at half past five.
+    assert tip_of[7] == "Workday: 3h 9m left, until 5:30 PM"
+    assert run_id("pomodoro") == .Some(.StartStop) && run_id("daylight.menuBar") == .Some(.ToggleReadout)
+    assert run_id("daylight.settings") == .Some(.OpenPane) && run_id("notes") == .None
+}

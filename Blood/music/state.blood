@@ -1,0 +1,225 @@
+/// What plays, and what was heard of it. One service watches the players; whoever shows music reads
+/// `world.media`, or takes `State.now` when it shows the buttons too.
+namespace music
+
+pub struct State {
+    pub media: world.Media = world.Media {}
+    /// The player, the title and the artist: another one is another track.
+    pub key: str = ""
+    pub shuffle: bool = false
+    pub liked: Option<bool> = Option.None
+    pub volume: f64 = 50.0
+    pub glow: Option<world.Held> = Option.None
+    /// The look the cover would give the dock.
+    cover_look: Option<layout.Look> = Option.None
+    /// The player that a click opens while none runs: the first that is on this Mac.
+    pub installed: str = ""
+    /// The windows of other features that show music now, and which of them show its lyrics.
+    watchers: Vec<str> = []
+    /// Somebody wanted to know what plays when it was last asked.
+    attended: bool = false
+    /// The players were asked and did not answer yet. An answer from before an order is thrown away.
+    reading: bool = false
+    stale: bool = false
+    /// A volume is on its way, and the one to send after it.
+    turning: bool = false
+    next_volume: Option<f64> = Option.None
+    /// Where the lyrics are shown: the id of a tile, "card", or the name of a watcher.
+    lyrics_at: Vec<str> = []
+    pub lyrics: tracks.Lyrics = tracks.Lyrics {}
+    lyrics_key: str = ""
+    /// The lyrics that were found since the start, by the key of their track.
+    known: Vec<(str, tracks.Lyrics)> = []
+    /// The playhead is held: where, and at which second.
+    held: Option<(str, f64)> = Option.None
+    /// The piece of the bar under the pointer, and since when.
+    over: str = ""
+    over_since: f64 = 0.0
+    /// A music tile is pulled up, to float: which, and how far it went.
+    lift: Option<Lift> = Option.None
+    /// When the marks beside the notch dim after the music paused.
+    rest_until: f64 = 0.0
+    beside: bool = false
+    session: Session = Session {}
+    /// This week and the one before. They are read again when one of them may have changed.
+    pub this_week: Week = Week {}
+    pub last_week: Week = Week {}
+    weeks_from: f64 = 0.0
+    pub spotify: Spotify = Spotify {}
+    queue_open: bool = false
+    pub sounds: Sounds = Sounds {}
+}
+
+/// A tile that is pulled up with the pointer.
+@derive(Eq, Show)
+pub struct Lift { pub id: str, pub dx: f64, pub dy: f64 }
+
+/// The background sound.
+pub struct Sounds {
+    pub playing: bool = false
+    /// Why it does not play.
+    pub problem: Option<str> = Option.None
+    sound: Sound = .Rain
+    volume: f64 = 0.5
+}
+
+/// What one player answered.
+@derive(Eq, Show)
+pub struct Reading {
+    pub title: str
+    pub artist: str
+    pub album: str = ""
+    /// The bundle id of the player.
+    pub app: str
+    pub playing: bool = false
+    pub at: f64 = 0.0
+    pub length: f64 = 0.0
+    /// Where the cover can be loaded, if the player says so.
+    pub artwork: Option<str> = Option.None
+    pub shuffle: bool = false
+    pub volume: f64 = 50.0
+    pub liked: Option<bool> = Option.None
+}
+
+pub fn Reading.key(r: Reading) -> str { "${r.app}\t${r.title}\t${r.artist}" }
+
+/// The one to show: what plays, else the first with a track.
+pub fn best(all: [Reading]) -> Option<Reading> {
+    if all.is_empty() { return .None }
+    .Some(all[all.find_index({ r => r.playing }) ?? 0].clone())
+}
+
+/// A cover that was loaded, with what was made of it.
+@derive(Eq, Show)
+pub struct Cover { pub held: world.Held, pub glow: world.Held, pub tint: layout.Rgb, pub look: Option<layout.Look> }
+
+/// What a player can be told.
+@derive(Copy, Eq, Show)
+pub enum Order { PlayPause, Next, Previous, Shuffle, Like(bool), Volume(f64), Seek(f64) }
+
+/// A loudspeaker, a headset and the like.
+@derive(Eq, Show)
+pub struct Output { pub id: u32, pub name: str, pub on: bool }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// Time to ask the players again.
+    Tick
+    /// Nothing but another picture: lyrics, the waves and a running title move on.
+    Beat
+    /// The music has paused long enough for the marks beside the notch to dim.
+    Rested
+    Read(Option<Reading>)
+    Installed(str)
+    Cover { key: str, cover: Option<Cover> }
+    Lyrics { key: str, lyrics: Option<tracks.Lyrics> }
+    /// A volume has arrived at the player.
+    Turned
+    /// A piece of a player was used. `at` says where: the id of a tile, "card", or the watcher's name.
+    Act { at: str, act: tracks.Act }
+    /// A window of another feature shows music, or does not any more.
+    Watch { who: str, on: bool }
+    OpenPlayer
+    Float
+    Lift(Lift)
+    /// The pulled tile was let go.
+    Drop
+    Outputs(Vec<Output>)
+    UseOutput { id: u32 }
+    /// Writes a word on a tile: the style of its card, or its week.
+    Mark { id: str, label: Option<str> }
+    Weeks { this: Week, last: Week }
+    Written
+    PlaySound
+    SoundPanel { id: str }
+    Choose(Sound)
+    /// Why the sound did not start, or None when it plays.
+    Started(Option<str>)
+    Set(prefs.Change)
+    Connect
+    Disconnect
+    /// Someone opened an address that starts with perch://spotify.
+    Link { address: str }
+    Signed(bool)
+    SignedIn(Option<Access>)
+    Renewed(Option<Access>)
+    LoadQueue
+    Queued(Option<Vec<Track>>)
+    Skip { id: str }
+    /// The player had its time to go on to the next track.
+    Step
+    CheckPermission
+    OpenFullScreen
+    /// A list of the settings was clicked.
+    Choices(List)
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// Asks the players, in this order, until one plays.
+    Read { players: Vec<str> }
+    /// Which of these is on this Mac first.
+    Installed { players: Vec<str> }
+    Order { player: str, order: Order }
+    /// The same, with a word when it is done.
+    Turn { player: str, volume: f64 }
+    /// From the address, or from Music itself when there is none.
+    Cover { key: str, app: str, address: Option<str> }
+    Lyrics { key: str, first: Request, second: Request }
+    Outputs
+    UseOutput { id: u32 }
+    Menu(Vec<film.Entry<Msg>>)
+    Mark { id: str, label: Option<str> }
+    /// Opens the sleep timer's choices. They belong to another feature.
+    Sleep { by: world.Anchor }
+    Write(Play)
+    Weeks { this: (f64, f64), last: (f64, f64) }
+    SoundOn { sound: Sound, volume: f64 }
+    SoundOff
+    SoundVolume(f64)
+    /// Whether the Keychain holds a sign-in.
+    LookSigned
+    SignIn(Request)
+    Renew { client: str }
+    SignOut
+    Queue(Request)
+}
+
+/// What a player shows now.
+pub fn State.now(s: State, w: world.World) -> tracks.Now {
+    tracks.Now {
+        media: s.media.clone(), shuffle: s.shuffle, liked: s.liked, volume: s.volume, lyrics: s.lyrics.clone()
+        queue: s.spotify.connected && s.media.app == tracks.SPOTIFY, sleeping: w.live.any({ l => l.source == "sleep timer" }), glow: s.glow.clone()
+    }
+}
+
+/// Whether the lyrics are shown in this place.
+pub fn State.lyrics_in(s: State, at: str) -> bool { s.lyrics_at.any({ a => a == at }) }
+
+/// The second the playhead is held at in this place.
+pub fn State.held_in(s: State, at: str) -> Option<f64> { if s.held is .Some((who, x)) && who == at { .Some(x) } else { .None } }
+
+/// How long the pointer has been over this piece of the bar.
+pub fn State.over_for(s: State, id: str, w: world.World) -> Option<f64> { if id != "" && s.over == id { .Some(w.now() - s.over_since) } else { .None } }
+
+/// The player a click opens: the one that has the track, else the first on this Mac.
+pub fn State.to_open(s: State) -> str { if s.media.loaded { s.media.app.clone() } else { s.installed.clone() } }
+
+/// The popovers of this feature, and how wide they are.
+pub const VOLUME: str = "music.volume"
+/// The same from the card over a tile. `hover` keeps the card open below a popover of this name.
+pub const CARD_VOLUME: str = "card.volume"
+pub const QUEUE: str = "music.queue"
+pub const SOUNDS_PANEL: str = "music.sounds"
+/// The place of the hover card in `Act` and `State.lyrics_in`.
+pub const CARD: str = "card"
+
+/// True while a popover may have to hang at the pointer, so that someone has to keep its place.
+pub fn needs_pointer(_s: State, w: world.World) -> bool { w.card == .Some("music") }
+
+/// Whether this held picture is the cover of now, or its light.
+pub fn State.holds(s: State, number: u64) -> bool {
+    s.media.cover is .Some(c) && c.number == number || s.glow is .Some(g) && g.number == number
+}

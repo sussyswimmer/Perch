@@ -7,11 +7,25 @@ pub enum Win {
     /// The one popover there can be. The feature it belongs to draws it.
     Popover
     Notes(notes.Win)
+    /// The files or the apps of a tile, over the whole display.
+    Folders(folders.Win)
+    Hover(hover.Win)
+    Library(library.Win)
+    Settings(settings.Win)
 }
 
 /// The features' numbers. A note from macOS carries the number of the one it is for, and the jobs of
-/// one number are done in order. 0 is the app itself.
+/// one number are done in order. 0 is the app itself. Four numbers apart share a thread, so a feature
+/// that may have to wait for another app is not on the one of the notes.
 pub const NOTES: u32 = 1
+pub const FOLDERS: u32 = 2
+pub const HOVER: u32 = 3
+pub const LIBRARY: u32 = 4
+pub const SETTINGS: u32 = 5
+pub const GAUGES: u32 = 6
+pub const CLOCKS: u32 = 7
+pub const OUTSIDE: u32 = 8
+pub const MUSIC: u32 = 9
 
 pub struct State {
     pub prefs: prefs.Table
@@ -19,6 +33,14 @@ pub struct State {
     pub world: world.World
     pub dock: dock.State
     pub notes: notes.State = notes.State {}
+    pub folders: folders.State = folders.State {}
+    pub hover: hover.State = hover.State {}
+    pub library: library.State = library.State {}
+    pub settings: settings.State = settings.State {}
+    pub gauges: gauges.State = gauges.State {}
+    pub clocks: clocks.State = clocks.State {}
+    pub outside: outside.State = outside.State {}
+    pub music: music.State = music.State {}
     /// What the services still have to do, in order.
     pub asks: Vec<Ask> = []
     /// The pictures each window has. The app fills them in.
@@ -34,11 +56,17 @@ pub struct State {
     pub turns: u64 = 0
     /// The state of the settings the features have been told of.
     heard: u64
+    /// What the features were told of each other last.
+    told: Told = Told {}
+    /// The features have not been told yet that the world is another one.
+    stale: bool = false
 }
 
 pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State {
     let heard = p.version
-    State { prefs: move p, world: world.World.new(0.0), dock: dock.State.new(move l), heard }
+    let s = State { prefs: move p, world: world.World.new(0.0), dock: dock.State.new(move l), heard }
+    s.settings.commands = launcher.quick_commands([])
+    s
 }
 
 /// The pictures a window has.
@@ -54,12 +82,22 @@ pub fn State.hides_system_dock(s: State) -> bool { s.prefs.flag(prefs.DOCK_ENABL
 pub enum Msg {
     Dock(dock.Msg)
     Notes(notes.Msg)
+    Folders(folders.Msg)
+    Hover(hover.Msg)
+    Library(library.Msg)
+    Settings(settings.Msg)
+    Gauges(gauges.Msg)
+    Clocks(clocks.Msg)
+    Outside(outside.Msg)
+    Music(music.Msg)
     /// Something in `State.world` is new. The app has put it there.
     News(world.News)
     /// A change of a setting, from a pane.
     Set(prefs.Change)
     /// Starts one of the things the launcher, a key or a link can ask for, by its id.
     Run(str)
+    /// An address of Perch's own that was opened somewhere, such as the one a sign-in ends with.
+    Link(str)
     Second
     /// Something is waiting in the inbox. The loop reads it after this turn.
     Woken
@@ -78,6 +116,14 @@ pub enum Ask {
     /// What only the dock asks for. What others ask for as well comes as one of the wishes below.
     Dock(dock.Ask)
     Notes(notes.Ask)
+    Folders(folders.Ask)
+    Hover(hover.Ask)
+    Library(library.Ask)
+    Settings(settings.Ask)
+    Gauges(gauges.Ask)
+    Clocks(clocks.Ask)
+    Outside(outside.Ask)
+    Music(music.Ask)
     /// What any feature may ask of macOS, or of a feature that is not written yet.
     Shared(world.Ask)
     /// Shows a menu at the pointer, and sends the message of what is chosen.

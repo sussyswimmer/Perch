@@ -48,6 +48,8 @@ pub struct State {
     pub hidden: bool = false
     /// When the pointer left the bar; 0 while it is there.
     pub left_at: f64 = 0.0
+    /// The look taken from the song that plays, in place of the Space's own.
+    pub song: Option<layout.Look> = Option.None
     /// Something that belongs to the bar is open above it, so it stays.
     pub held: bool = false
     /// The id of the piece under the pointer, or empty.
@@ -57,6 +59,9 @@ pub struct State {
 }
 
 pub fn State.new(move l: layout.Layout) -> State { State { layout: move l, bundles: std.Map.new(), names: std.Map.new() } }
+
+/// The look the bar is drawn with.
+pub fn State.look(s: State) -> layout.Look { if s.song is .Some(one) { one.clone() } else { s.layout.space().look.clone() } }
 
 @derive(Eq, Show)
 pub enum Msg {
@@ -129,6 +134,16 @@ pub enum Msg {
     CopySpace(u64)
     AskDelete(u64)
     Delete { space: str }
+
+    /// A new tile at the end of the bar, from the Library. A folder brings its path, a link its name too.
+    AddTile { kind: layout.Kind, size: layout.Size, path: str, label: str }
+    /// Lays the bar out like the preset of this name, or as it was before that.
+    UsePreset(str)
+    UndoPreset
+    /// What a tile keeps beside its kind: a style, a range, its cities.
+    SetLabel { id: str, label: Option<str> }
+    /// A layout that was changed elsewhere, to be shown and saved.
+    Take(layout.Layout)
 }
 
 @derive(Eq, Show)

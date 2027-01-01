@@ -1,0 +1,55 @@
+/// What takes a moment, and is done on a worker.
+namespace clocks_mac
+
+pub shareable extern service Calendars {
+    @objc_class("NSCalendar") fn cls() -> objc.ObjcClass
+    @objc("currentCalendar") fn current(c: objc.ObjcClass) -> mac.Obj
+    @objc("firstWeekday") fn first_day(c: mac.Obj) -> u64
+    @objc("minimumDaysInFirstWeek") fn least_days(c: mac.Obj) -> u64
+}
+
+pub shareable extern service Order {
+    @objc("sortedArrayUsingSelector:") fn sorted(list: mac.Obj, how: objc.ObjcSel) -> mac.Obj
+}
+
+const SHORTCUTS: str = "/usr/bin/shortcuts"
+/// How long the list of the shortcuts may take, in seconds. Without an answer there are none.
+const LIST_LIMIT: f64 = 30.0
+/// Where a shortcut reads the progress: Get File, then Get Dictionary.
+const FILE: str = "daylight.json"
+
+pub fn work(job: Job, _door: mac.Door, tell: |move clocks.Msg|) needs { Work } {
+    match job {
+        .LookAround => {
+            let (first_day, least_days) = mac.pooled({ || {
+                let c = Calendars.current(Calendars.cls())
+                (Calendars.first_day(c).to_i64(), Calendars.least_days(c).to_i64())
+            } })
+            tell(.Manners { first_day, least_days, natural: mac_system.setting_on(mac_system.EVERYWHERE, "com.apple.swipescrolldirection", true) })
+        }
+        .LoadAtlas => tell(.Atlas(clocks.load_atlas()))
+        .ListShortcuts => tell(.Shortcuts(in_order(names_in(mac_system.run_within(SHORTCUTS, ["list"], LIST_LIMIT).out))))
+        .RunShortcut(name) => { let _ = mac_system.run(SHORTCUTS, ["run", name.clone()]) }
+        .WriteFile { dir, json } => { let _ = write_file(dir, json) }
+    }
+}
+
+/// One name a line.
+fn names_in(text: str) -> Vec<str> { [line.trim().clone() for line in text.lines() if line.trim() != ""] }
+
+/// The order of the alphabet as the person's language has it, large and small letters alike.
+fn in_order(names: [str]) -> Vec<str> needs { mac_system.Work, Order } {
+    mac.pooled({ || {
+        let list = mac.array_of([o for one in names if mac.ns(one) is .Some(o)])
+        mac.texts_of(.Some(Order.sorted(list, mac_system.Optional.selector(c"localizedCaseInsensitiveCompare:"))))
+    } })
+}
+
+/// In one step, so that nobody reads half of it.
+fn write_file(dir: str, json: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    let file = std.sys.AtomicFile.create("${dir}/${FILE}", 0o644u32) catch { _ => return false }
+    file.write_all(std.bytes.of_str(json)) catch { _ => { std.sys.AtomicFile.abort(move file); return false } }
+    std.sys.AtomicFile.commit(move file) catch { _ => return false }
+    true
+}

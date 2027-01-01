@@ -1,0 +1,46 @@
+/// The readings of the card, each with its name, its value and its past.
+namespace gauges
+
+/// In the order of the card.
+pub const GAUGES: [Gauge; 9] = [.Cpu, .Gpu, .Memory, .Temperature, .Fan, .Disk, .Download, .Upload, .Battery]
+
+/// The past of a reading. None for those that hardly move and for what the Mac
+/// does not say: they are never shown large.
+pub fn State.history(s: State, g: Gauge) -> Option<Vec<f64>> {
+    match g {
+        .Cpu => .Some(s.past.cpu.clone())
+        .Gpu => if s.now.gpu is .Some(_) { .Some(s.past.gpu.clone()) } else { .None }
+        .Memory => .Some(s.past.memory.clone())
+        .Temperature => if s.now.temperature is .Some(_) { .Some(s.past.temperature.clone()) } else { .None }
+        .Download => .Some(s.past.down.clone())
+        .Upload => .Some(s.past.up.clone())
+        .Fan | .Disk | .Battery => .None
+    }
+}
+
+pub fn Gauge.title(g: Gauge) -> str {
+    match g {
+        .Cpu => "CPU", .Gpu => "GPU", .Memory => "Memory", .Temperature => "Temperature", .Fan => "Fan"
+        .Disk => "Disk", .Download => "Download", .Upload => "Upload", .Battery => "Battery"
+    }
+}
+
+/// The top of the curve. None: as high as the highest value in it.
+pub fn Gauge.ceiling(g: Gauge) -> Option<f64> {
+    match g { .Temperature => .Some(110.0), .Download | .Upload => .None, _ => .Some(1.0) }
+}
+
+/// The value as text, and a word about it or "".
+pub fn Reading.show(r: Reading, g: Gauge) -> (str, str) {
+    match g {
+        .Cpu => (percent(r.cpu), if r.cores.is_empty() { "" } else { "${r.cores.len()} cores" })
+        .Gpu => (if r.gpu is .Some(x) { percent(x) } else { "–" }, "")
+        .Memory => (percent(r.memory()), bytes(r.memory_used))
+        .Temperature => (if r.temperature is .Some(x) { degrees(x) } else { "–" }, "")
+        .Fan => if r.fan() is .Some(x) { ("${x.to_i64()}", "rpm") } else { ("None", "") }
+        .Disk => (bytes(r.disk_free), "free")
+        .Download => (rate(r.down), "")
+        .Upload => (rate(r.up), "")
+        .Battery => if r.battery is .Some(b) { (percent(b.level), if b.charging { "charging" } else { "" }) } else { ("None", "") }
+    }
+}

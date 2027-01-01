@@ -1,0 +1,72 @@
+/// The page "music" of the settings.
+namespace music
+
+/// A list of the page that opens as a menu.
+@derive(Copy, Eq, Show)
+pub enum List { Tile, Card, Floating, Player }
+
+const TILE_STYLES: [(str, str); 3] = [("plain", "Plain"), ("tint", "Artwork color"), ("dark", "Dark")]
+
+priv fn List.key(l: List) -> prefs.Word { match l { .Tile => prefs.MUSIC_STYLE, .Card => prefs.MUSIC_CARD_STYLE, .Floating => prefs.MUSIC_FLOAT_STYLE, .Player => prefs.MUSIC_PLAYER_STYLE } }
+
+/// What the list offers: the word that is saved, and what the person reads.
+fn List.options(l: List) -> Vec<(str, str)> {
+    match l {
+        .Tile => TILE_STYLES.to_vec()
+        .Card | .Floating => [(one.name(), one.title()) for one in tracks.CARD_STYLES]
+        .Player => [(one.name(), one.title()) for one in tracks.PLAYER_STYLES]
+    }
+}
+
+/// The line that is chosen: the saved word, or the first where the word is none of them.
+fn List.chosen(l: List, p: prefs.Table) -> u64 { let now = p.word(l.key()); l.options().find_index({ o => o.0 == now }) ?? 0 }
+
+fn List.menu(l: List, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let chosen = l.chosen(p)
+    let all = l.options()
+    let out: Vec<film.Entry<Msg>> = []
+    for i in 0u64..all.len() { out.push(film.checked(all[i].1, i == chosen, Msg.Set(prefs.word(l.key(), all[i].0)))) }
+    move out
+}
+
+/// The page. `between` draws the section of the lock screen, which belongs to the feature that draws
+/// there.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, between: |mut ui.View<M>| -> ()) {
+    if id != "music" { return }
+    film.form(mut v, "music") { mut v =>
+        film.card(mut v, "tile", "Tile in the dock", { mut v =>
+            flag(mut v, "Hide the tile when nothing is playing", prefs.MEDIA_HIDE_IDLE, p, { move m => wrap(move m) })
+            list(mut v, "Style", .Tile, p, { move m => wrap(move m) })
+        })
+        film.card(mut v, "players", "Cards and players", { mut v =>
+            list(mut v, "Card in the panel", .Card, p, { move m => wrap(move m) })
+            list(mut v, "Floating player", .Floating, p, { move m => wrap(move m) })
+            list(mut v, "Full-screen player", .Player, p, { move m => wrap(move m) })
+            flag(mut v, "Particles follow the real sound", prefs.MUSIC_REAL_SOUND, p, { move m => wrap(move m) })
+            film.plain_row(mut v, "open", { mut v =>
+                film.button(mut v, "full", "Open the Full-Screen Player", film.RAISED, film.ButtonSpec {}, wrap(.OpenFullScreen))
+                film.button(mut v, "float", "Show the Floating Player", film.RAISED, film.ButtonSpec {}, wrap(.Float))
+            })
+        })
+        between(mut v)
+        film.card(mut v, "colors", "Song colors", { mut v => flag(mut v, "Take the colors from the album art", prefs.MUSIC_SONG_THEME, p, { move m => wrap(move m) }) })
+        film.card(mut v, "log", "Listening log", { mut v => flag(mut v, "Listening log", prefs.MUSIC_LOG, p, { move m => wrap(move m) }) })
+        film.card(mut v, "queue", "Spotify queue", { mut v =>
+            film.row(mut v, "client", "Client ID", "", { mut v =>
+                film.field(mut v, "text", "Client ID", "From your app at developer.spotify.com", p.word(SPOTIFY_CLIENT), film.FieldSpec { w: .Fixed { pt: 280.0 } }, { move text => wrap(.Set(prefs.word(SPOTIFY_CLIENT, text))) })
+            })
+            let connected = s.spotify.connected
+            film.action_row(mut v, "next", "Up Next", s.spotify.note ?? "", if connected { "Disconnect" } else { "Connect to Spotify…" }, wrap(if connected { .Disconnect } else { .Connect }))
+        }, "Redirect URI: ${REDIRECT}")
+        film.card(mut v, "permission", "Permission", { mut v => film.action_row(mut v, "control", "Control of Spotify and Music", "", "Check Permission…", wrap(.CheckPermission)) })
+    }
+}
+
+priv fn flag<M: std.Storable>(mut v: ui.View<M>, title: str, of: prefs.Flag, p: prefs.Table, wrap: |move Msg| -> M) {
+    let on = p.flag(of)
+    film.toggle_row(mut v, of.key, title, "", on, wrap(.Set(prefs.turn(of, !on))))
+}
+
+priv fn list<M: std.Storable>(mut v: ui.View<M>, title: str, l: List, p: prefs.Table, wrap: |move Msg| -> M) {
+    film.choice_row(mut v, l.key().key, title, "", l.options()[l.chosen(p)].1, wrap(.Choices(l)))
+}

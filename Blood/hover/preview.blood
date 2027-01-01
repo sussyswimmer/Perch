@@ -1,0 +1,124 @@
+/// The windows of an open app over its icon.
+namespace hover
+
+/// The room a picture has in its box.
+priv const PICTURE: (f64, f64) = (190.0, 115.0)
+
+/// The side of the app's icon in the header.
+pub const ICON: f64 = 18.0
+
+/// The name under which the app gives the header an icon the person chose. Without such a picture the
+/// Finder's icon is shown.
+pub const OWN_ICON: str = "preview icon still"
+
+/// The pictures of a window that the app has to keep ready.
+pub fn pictures(win: Win, s: State) -> Vec<film.Want> {
+    let wants: Vec<film.Want> = []
+    if win == .Preview && s.preview is .Some(one) {
+        for t in one.thumbs {
+            if t.picture is .Some(held) { wants.push(film.Want { name: "window ${t.id}", source: .Held { number: held.number, serial: held.serial }, w: PICTURE.0, h: PICTURE.1, fit: .Inside }) }
+        }
+    }
+    wants
+}
+
+fn State.draw_preview<M: std.Storable>(s: State, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let Option.Some(one) = s.preview else { return }
+    let on = film.GROUND
+    let (pad, gap) = (PAD.to_f32(), GAP.to_f32())
+    let pane = v.style(film.pane_style(on, film.RADIUS_XL, ui.Insets.all(pad)))
+    v.col("pane", ui.Box { w: .Fill, h: .Fill, gap, style: pane }) { mut v =>
+        v.row("app", ui.Box { h: .Fixed { pt: HEADER.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
+            if !film.picture(mut v, "icon", pics, OWN_ICON) {
+                v.icon("icon", one.app.path, ui.Size { w: ICON.to_f32(), h: ICON.to_f32() }, ui.IconSpec { kind: .File, tint: .Native {} })
+            }
+            v.decorative()
+            let name = film.fitted(mut v, one.app.name, 13.0, .Semibold, one.inside().size().0.to_f32() - 2.0 * pad - 24.0)
+            film.words(mut v, "name", name, 13.0, on, 1.0, .Semibold)
+        }
+        match one.inside() {
+            .Barred => s.barred(on, mut v, { move m => wrap(move m) })
+            .Waiting => {
+                v.row("waiting", ui.Box { w: .Fixed { pt: WAITING.0.to_f32() }, h: .Fixed { pt: WAITING.1.to_f32() }, align: .Center, justify: .Center }) { mut v =>
+                    ui.kit.spinner(mut v, "wait", 16.0, on.white(film.SECONDARY))
+                }
+            }
+            .Empty => film.words(mut v, "none", "No open windows", 12.0, on, film.SECONDARY)
+            .Windows(_) => v.row("windows", ui.Box { w: .Hug, h: .Hug, gap }) { mut v =>
+                for t in one.thumbs { s.thumb(t, pics, on, mut v, { move m => wrap(move m) }) }
+            }
+        }
+    }
+}
+
+/// What to do while Perch may not look at the screen.
+priv fn State.barred<M: std.Storable>(s: State, on: film.Ground, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let text = if s.asked { "Turned Screen Recording on for Perch? Perch sees it after a restart." } else { "Window previews need Screen Recording access." }
+    v.col("barred", ui.Box { w: .Fixed { pt: ASKING.to_f32() }, h: .Hug, gap: UNDER.to_f32() }) { mut v =>
+        v.text_box("why", text, .Fill, .Hug, v.style(ui.Style { color: .Some(on.white(film.SECONDARY)), font: film.type_of(12.0) }))
+        v.row("buttons", ui.Box { h: .Fixed { pt: BUTTON.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
+            let low = film.ButtonSpec { height: BUTTON.to_f32() }
+            if s.asked { film.button(mut v, "restart", "Restart Perch", on, low, wrap(.Restart)) }
+            film.button(mut v, "allow", if s.asked { "Open Settings\u{2026}" } else { "Grant Access\u{2026}" }, on, low, wrap(.Allow))
+        }
+    }
+}
+
+/// One window: its picture in a box, and its title.
+priv fn State.thumb<M: std.Storable>(s: State, t: Thumb, pics: film.Pictures, on: film.Ground, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let title = if t.title == "" { "Untitled" } else { t.title.clone() }
+    v.col("window ${t.id}", ui.Box { w: .Fixed { pt: THUMB.0.to_f32() }, h: .Hug, gap: UNDER.to_f32(), align: .Center }) { mut v =>
+        let well = film.WELL
+        let box = v.style(ui.Style {
+            bg: .Some(well.fill()), hover_bg: .Some(well.white(film.HOVER)), radius: film.RADIUS_M, squircle: true
+            border_w: 1.0, border: .Some(well.white(film.HAIRLINE)), hover_border: .Some(film.paint(film.INK)), inherit_hover: true, transition: film.ease()
+        })
+        v.stack("box", ui.Box { w: .Fixed { pt: THUMB.0.to_f32() }, h: .Fixed { pt: THUMB.1.to_f32() }, style: box }) { mut v =>
+            v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                if film.picture(mut v, "picture", pics, "window ${t.id}", ui.Style { radius: film.RADIUS_XS, squircle: true }) { v.decorative() }
+                else if t.failed { film.symbol(mut v, "none", "macwindow", 30.0, well, film.SECONDARY) }
+                else { ui.kit.spinner(mut v, "wait", 16.0, well.white(film.SECONDARY)) }
+            }
+            if s.trusted {
+                v.col("corner", at(CLOSE_IN.to_f32(), CLOSE_IN.to_f32())) { mut v =>
+                    let round = v.style(ui.Style {
+                        bg: .Some(film.LIFTED.fill()), radius: 10.0, border_w: 1.0, border: .Some(film.LIFTED.white(film.STRONG))
+                        opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true
+                    })
+                    v.row("close", ui.Box { w: .Fixed { pt: CLOSE.to_f32() }, h: .Fixed { pt: CLOSE.to_f32() }, align: .Center, justify: .Center, style: round }) { mut v =>
+                        film.symbol(mut v, "sign", "xmark", 10.0, film.LIFTED, 1.0, 3u8)
+                    }
+                    v.on_click(wrap(.Close { id: t.id }))
+                    v.describe_label("Close Window")
+                }
+            }
+        }
+        let font = film.type_centered(11.0)
+        let name = middled(mut v, title, 11.0, 190.0)
+        v.text("title", name, v.style(ui.Style { font, color: .Some(on.white(film.SECONDARY)), hover_color: .Some(film.paint(film.INK)), inherit_hover: true }))
+    }
+    v.on_click(wrap(.Focus { id: t.id }))
+    v.describe_label(title)
+}
+
+/// `text` on one line of at most `room` points: a longer one loses its middle.
+priv fn middled<Msg>(mut v: ui.View<Msg>, text: str, size: f32, room: f32) -> str {
+    let font = film.type_of(size)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    // `low` letters stay for sure, `high` are too many.
+    let low: u64 = 0
+    let high = cuts.len() - 1
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if v.measure_text(without_middle(text, cuts, middle), font) <= room { low = middle } else { high = middle }
+    }
+    without_middle(text, cuts, low)
+}
+
+/// The first and the last of `text`, `keep` letters in all.
+priv fn without_middle(text: str, cuts: [u64], keep: u64) -> str {
+    let after = keep / 2
+    "${text[0..cuts[keep - after]].trim_end()}\u{2026}${text[cuts[cuts.len() - 1 - after]..text.len()].trim_start()}"
+}

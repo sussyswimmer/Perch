@@ -1,0 +1,21 @@
+/// The Widget Library, own icons and the menu bar icon on a Mac: the looks of the windows, the icon
+/// itself, the files of icons and of sites.
+Package {
+    name: "library_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "film" }
+        Dep { name: "layout" }
+        Dep { name: "library", caps: [.Fs] }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    // How large a picture is in points is only known to an image of AppKit.
+    ffi: Ffi { symbols: ["NSImage", "alloc", "initWithContentsOfFile:", "size"] }
+}

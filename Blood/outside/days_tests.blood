@@ -1,0 +1,156 @@
+/// The calendar, the focus list and the count of the screen time.
+namespace outside
+
+/// Friday 2026-01-09 12:30 in Greenwich.
+priv const FRIDAY: f64 = 1767961800.0
+priv const DAY: i64 = 20462
+
+priv fn here() -> almanac.Here { world.World.new(FRIDAY).here }
+
+priv fn event(id: str, from: f64, to: f64) -> Event {
+    let start = (DAY * 86400).to_f64()
+    Event { id: id.clone(), title: id.clone(), start: start + from * 3600.0, end: start + to * 3600.0 }
+}
+
+test "the tile shows the next three that are not over" {
+    let a = Agenda {}
+    let (from, to) = a.bounds(.Coming, here())
+    assert from == (DAY * 86400).to_f64() && to - from == 7.0 * 86400.0
+    a.take(.Coming, from, [event("late", 20.0, 21.0), event("over", 8.0, 9.0), event("now", 12.0, 13.0), event("next", 30.0, 31.0), event("far", 50.0, 51.0)], here())
+    assert [e.id.clone() for e in a.items] == ["now", "late", "next"]
+}
+
+test "an answer for a day that is no longer shown is dropped" {
+    let a = Agenda { card: Page.at(DAY, DAY) }
+    let (from, _to) = a.bounds(.Day(.Card), here())
+    a.card = Page.at(DAY + 1, DAY)
+    a.take(.Day(.Card), from, [event("x", 1.0, 2.0)], here())
+    assert a.card.events.is_empty()
+}
+
+test "an event over several days marks each of them, and ends before its last moment" {
+    let month = first_of_month(DAY)
+    assert almanac.Civil.from_days(month) == almanac.Civil { year: 2026, month: 1, day: 1 }
+    let a = Agenda { card: Page.at(DAY, DAY) }
+    let (from, to) = a.bounds(.Month, here())
+    assert to - from == 31.0 * 86400.0
+    // From the 9th, 22:00 to midnight of the 11th to the 12th; one from before the month; one at a moment.
+    a.take(.Month, from, [event("trip", 22.0, 72.0), event("old", -480.0, -168.0), event("call", 120.0, 120.0)], here())
+    assert a.card.busy == [1, 9, 10, 11, 14]
+}
+
+test "no two events in a row overlap" {
+    assert lanes([event("a", 9.0, 11.0), event("b", 10.0, 12.0), event("c", 11.0, 12.0), event("d", 11.5, 13.0)]) == [0u64, 1u64, 0u64, 2u64]
+    assert hours_of(event("night", -2.0, 3.0), (DAY * 86400).to_f64()) == (0.0, 3.0)
+    assert hours_of(event("late", 23.0, 30.0), (DAY * 86400).to_f64()) == (23.0, 24.0)
+}
+
+test "where a day opens" {
+    assert first_hour([], DAY, here()) == 11
+    assert first_hour([], DAY + 1, here()) == 8
+    assert first_hour([event("x", 38.5, 39.0)], DAY + 1, here()) == 14
+}
+
+test "when an item is" {
+    assert when(event("a", 9.0, 20.0), here()) == "9:00\u{202F}AM"
+    assert when(event("b", 33.0, 34.0), here()) == "Sat"
+    assert when(Event { all_day: true, ..event("c", 0.0, 24.0) }, here()) == "All day"
+    assert when(Event { all_day: true, ..event("d", 48.0, 72.0) }, here()) == "Sun"
+}
+
+test "the months go on over the year" {
+    let january = first_of_month(DAY)
+    assert almanac.Civil.from_days(month_after(january, -1)) == almanac.Civil { year: 2025, month: 12, day: 1 }
+    assert almanac.Civil.from_days(month_after(january, 13)) == almanac.Civil { year: 2027, month: 2, day: 1 }
+    assert days_in(month_after(january, 1)) == 28
+}
+
+priv fn day(y: i64, m: i64, d: i64) -> i64 { almanac.Civil { year: y, month: m, day: d }.days() }
+
+test "the weeks of the year" {
+    let here_week = Region {}
+    let iso = Region { first_day: 2, first_week: 4 }
+    assert here_week.week_of_year(day(2026, 1, 9)) == 2 && iso.week_of_year(day(2026, 1, 9)) == 2
+    assert here_week.week_of_year(day(2026, 12, 31)) == 1 && iso.week_of_year(day(2026, 12, 31)) == 53
+    assert here_week.week_of_year(day(2027, 1, 1)) == 1 && iso.week_of_year(day(2027, 1, 1)) == 53
+    assert iso.week_of_year(day(2024, 12, 30)) == 1 && here_week.week_of_year(day(2024, 12, 28)) == 52
+    assert iso.week_of_year(day(2023, 1, 1)) == 52
+    assert here_week.lead(day(2026, 1, 1)) == 4 && iso.lead(day(2026, 1, 1)) == 3
+    assert iso.week() == [2, 3, 4, 5, 6, 7, 1] && iso.letter(1, true) == "S" && iso.letter(4, false) == "W"
+}
+
+test "a clock in both forms" {
+    let zone = here().zone
+    assert clock(zone, FRIDAY, false) == "12:30 PM" && clock(zone, FRIDAY, true) == "12:30"
+    assert clock(zone, FRIDAY - 12.0 * 3600.0, false) == "12:30 AM" && clock(zone, FRIDAY - 9.0 * 3600.0, true) == "03:30"
+    assert countdown(1062.0) == "17:42" && countdown(5400.0) == "90:00" && countdown(-3.0) == "0:00"
+    let p = prefs.Table.new()
+    assert !full_clock(p, here())
+    p.set_word(prefs.CLOCK_FORMAT, "twentyFour")
+    assert full_clock(p, here())
+}
+
+test "a site is matched by whole parts" {
+    assert is_same_site("x.com", "https://x.com/home") && is_same_site("x.com", "https://mobile.x.com/a?b=c")
+    assert !is_same_site("x.com", "https://www.netflix.com/browse") && !is_same_site("x.com", "https://x.community/")
+    assert is_same_site("youtube", "https://www.youtube.com/") && is_same_site("youtube", "https://youtube.co.uk/")
+    assert !is_same_site("", "https://x.com/") && !is_same_site("   ", "https://x.com/") && !is_same_site("x.com", "")
+}
+
+test "an entry copied from a browser" {
+    assert is_same_site(" https://www.YouTube.com/shorts/?x=1 ", "https://www.youtube.com/shorts/abc")
+    assert !is_same_site("youtube.com/shorts", "https://www.youtube.com/watch?v=1")
+    assert !is_same_site("youtube.com/shorts", "https://www.youtube.com/shortsighted")
+    assert is_same_site("youtube.com/*", "https://youtube.com/watch") && is_same_site("*.reddit.com", "https://old.reddit.com/r/a")
+    assert is_same_site("localhost:3000", "http://me:secret@localhost:8080/#top")
+    assert is_same_site("münchen.de/straße", "https://xn--mnchen-3ya.de/stra%C3%9Fe/1")
+}
+
+test "the field of the sites" {
+    assert read_sites(" YouTube.com,  x.com\nreddit.com ,,") == ["youtube.com", "x.com", "reddit.com"]
+    assert read_sites("").is_empty()
+}
+
+test "the list keeps the five sites until someone changes it" {
+    let p = prefs.Table.new()
+    assert kept_sites(p).len() == 5 && kept_apps(p).is_empty() && minutes(p) == 25
+    p.put(SITES_KEY, .Words { texts: [] })
+    p.set_whole(MINUTES, 0)
+    assert kept_sites(p).is_empty() && minutes(p) == 25
+    assert next_length(25) == 50 && next_length(50) == 90 && next_length(90) == 25 && next_length(40) == 25
+}
+
+priv fn counting() -> Usage { Usage { loaded: true, counting: true, front: "/Applications/Mail.app", since: FRIDAY } }
+
+priv fn later(seconds: f64) -> almanac.Here { world.World.new(FRIDAY + seconds).here }
+
+test "time goes to the app that was in front" {
+    let u = counting()
+    u.account(3.0, true, "/Applications/Notes.app", later(30.0))
+    u.account(3.0, true, "/Applications/Notes.app", later(100.0))
+    assert u.top(3, later(100.0)) == [("/Applications/Notes.app", 70.0), ("/Applications/Mail.app", 30.0)]
+    assert u.total(0, later(100.0)) == 100.0 && u.total(1, later(100.0)) == 0.0
+}
+
+test "nobody there, nothing counted" {
+    let u = counting()
+    u.account(120.0, true, "a", later(30.0))
+    u.account(0.0, false, "b", later(60.0))
+    // A gap this long means that Perch or the Mac was not running.
+    u.account(0.0, true, "c", later(181.0))
+    assert u.total(0, later(181.0)) == 0.0
+    // An app without a file is nobody's time.
+    u.front = ""
+    u.account(0.0, true, "d", later(200.0))
+    assert u.total(0, later(200.0)) == 0.0 && u.front == "d"
+}
+
+test "a week and the day are kept" {
+    let u = Usage { loaded: true, days: read_usage("{\"2026-01-09\":{\"/a.app\":60},\"2026-01-02\":{\"/a.app\":30.5},\"2026-01-01\":{\"/a.app\":10}}") }
+    u.prune(here())
+    assert u.total(0, here()) == 60.0 && u.total(7, here()) == 30.5 && u.total(8, here()) == 0.0
+    assert read_usage(u.written()) == u.days
+    assert read_usage("nonsense").is_empty()
+}
+
+test "spans" { assert span(59.0) == "0m" && span(3599.0) == "59m" && span(7500.0) == "2h 5m" }

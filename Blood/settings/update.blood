@@ -1,0 +1,372 @@
+/// What happens in the settings window.
+namespace settings
+
+priv fn share(mut out: Vec<Ask>, move change: prefs.Change) { out.push(.Shared(.Set(move change))) }
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let before = s.router.pane.clone()
+    match move msg {
+        .News(news) => match news {
+            .Started => out.push(.Read { pane: "" })
+            .Settings | .Facts => s.give_keys(p, mut out)
+            _ => {}
+        }
+        .Show { pane } => s.show(pane, mut out)
+        .Close => s.close(mut out)
+        .Carry => out.push(.Carry)
+        .Dressed => s.dressed = s.open
+        .Go { pane } => s.router.go(pane)
+        .Back => s.router.go_back()
+        .Forward => s.router.go_forward()
+        .Step { by } => {
+            s.router.step(by)
+            let (y, h) = side_place(s.router.pane)
+            out.push(.ScrollTo { y, h })
+        }
+        .Find => out.push(.Focus)
+        .Query { text } => s.query = move text
+        .Submit => {
+            let found = hits(s.query)
+            if !found.is_empty() { s.router.go(found[0].pane) }
+        }
+        .Look => if s.open && looks_again(s.router.pane) { out.push(.Read { pane: s.router.pane.clone() }) }
+
+        .Set(change) => share(mut out, move change)
+        .Turn { id, on } => s.turn(id, on, p, mut out)
+        .Menu(entries) => out.push(.Menu(move entries))
+        .Ask(ask) => out.push(.Shared(move ask))
+        .Permit(permission) => out.push(.Permit(permission))
+        .Explain { permission, why } => explain(permission, why, mut out)
+        .Login { on } => { s.login_problem = ""; out.push(.Login { on }) }
+
+        .Facts(facts) => s.facts = move facts
+        .LoginFailed { reason } => s.login_problem = move reason
+        .Apps(apps) => { s.apps = move apps; s.apps_read = true }
+        .Names(names) => { s.names = move names; s.names_read = true }
+        .Wallpaper { path, looks } => { s.wallpaper = .Some(move path); s.wall_looks = move looks }
+        .Layout { layout, editing } => {
+            s.editing = editing
+            if layout.tile(s.chosen) is .None { s.chosen = "" }
+            s.layout = .Some(move layout)
+        }
+        .Snippets(list) => s.snippets = move list
+        .Keys(keys) => s.keys = move keys
+
+        .Edit { on } => { s.editing = on; out.push(.Edit { on }) }
+        .FindApp { text } => s.app_query = move text
+        .FindIcon { text } => s.icon_query = move text
+        .Pick(pick) => out.push(.Pick(move pick))
+        .Picked { pick, path } => s.picked(pick, path, p, w, mut out)
+        .AskPlayer { id } => out.push(.AskPlayer { id: move id })
+        .Moving(paths) => s.moving = move paths
+        .Hang { id, to } => s.hung = if to is .Some(at) { .Some((id.clone(), at)) } else { .None }
+        .Tap { row, then } => {
+            let second = s.tapped == row && w.now() - s.tapped_at < DOUBLE
+            s.tapped = if second { "" } else { row.clone() }
+            s.tapped_at = w.now()
+            if second { for m in then { update(mut s, m.clone(), p, w, mut out) } }
+        }
+        .ResetIcon { path } => out.push(.ResetIcon { path: move path })
+        .CopyDock => out.push(.Question(film.Question {
+            title: "Replace the apps in the dock with those of the system Dock?"
+            detail: "The current order and all spacers are removed."
+            answers: [film.Answer { title: "Replace Apps", msg: .Some(.RemoveChosenAndCopy), danger: true }, film.Answer { title: "Cancel" }]
+        }))
+        .RemoveChosenAndCopy => { s.chosen = ""; out.push(.ReadDock) }
+
+        .OwnRead(text) => {
+            s.own = read_own(text)
+            s.own_read = true
+            s.give_keys(p, mut out)
+        }
+        .Record { id } => s.record(if s.recording == id { "" } else { id }, mut out)
+        .Recorded { code, mods } => s.recorded(code, mods, p, mut out)
+        .ClearKeys { id } => s.set_keys(id, .None, p, mut out)
+        .Users { id, combo, users } => s.found_users(id, combo, users)
+        .Exported { problem } => s.own_note = if problem == "" { own_exported(s.own.len()) } else { "Could not save: ${problem}" }
+        .Export => out.push(.Export { text: export_text(s.own, p) })
+        .Import => out.push(.Import)
+        .ImportRead { text } => match read_import(text) {
+            .Import(i) => s.import = .Some(move i)
+            .Wrong(why) => s.own_note = move why
+        }
+        .DropImport => s.import = .None
+        .TakeImport { scripts } => s.take_import(scripts, p, mut out)
+        .RunOwn { id } => {
+            let head = OWN_HEAD.len()
+            let own = if id.starts_with(OWN_HEAD) { id[head..id.len()].clone() } else { id.clone() }
+            if s.own.find({ b => b.id == own }) is .Some(b) { let b = b.clone(); s.run(b, p, w, mut out) }
+        }
+        .ScriptEnded { source, status } => {
+            s.running.retain({ r => r != source })
+            if status != 0 { out.push(.Shared(note("terminal", "The script failed", "It ended with status ${status}", 4.0))) }
+        }
+        other => if !s.change_own(other, p, mut out) { s.change_dock(other, p, mut out) }
+    }
+    if s.router.pane != before && s.open { s.entered(mut out) }
+}
+
+/// Two clicks closer than this are a double click.
+const DOUBLE: f64 = 0.5
+
+priv fn note(symbol: str, title: str, detail: str, seconds: f64) -> world.Ask {
+    .Tell { source: "settings", symbol: symbol.clone(), title: title.clone(), detail: detail.clone(), seconds }
+}
+
+priv fn State.show(mut s: State, pane: str, mut out: Vec<Ask>) {
+    let before = s.router.pane.clone()
+    // The window comes back to the sidebar, not to the results of an old search.
+    if pane != "" || !s.open { s.query = "" }
+    if pane != "" { s.router.go(pane) }
+    let was = s.open
+    s.open = true
+    out.push(.Front)
+    // A change of the pane is noticed by whoever called.
+    if !was && s.router.pane == before { s.entered(mut out) }
+}
+
+priv fn State.close(mut s: State, mut out: Vec<Ask>) {
+    s.record("", mut out)
+    s.open = false
+    s.dressed = false
+    s.import = .None
+}
+
+/// A pane came up: what was half done in the one before ends, and what it shows is read.
+priv fn State.entered(mut s: State, mut out: Vec<Ask>) {
+    s.record("", mut out)
+    out.push(.Read { pane: s.router.pane.clone() })
+}
+
+priv fn State.turn(mut s: State, id: str, on: bool, p: prefs.Table, mut out: Vec<Ask>) {
+    let .Some(one) = Catalog.new().find(id) else { return }
+    let changes = one.turn(on, p)
+    if changes.is_empty() { return }
+    for c in changes { share(mut out, c.clone()) }
+    if !on { return }
+    match one.ask {
+        .No => {}
+        .Access { why } => out.push(.Check { permission: .Access, why: why.clone() })
+        .Screen { why } => out.push(.Check { permission: .Screen, why: why.clone() })
+        // macOS does not say whether this one is given, so it is always explained.
+        .SystemAudio { why } => explain(.SystemAudio, why, mut out)
+    }
+}
+
+/// Says in one line why a permission is needed, and only then lets macOS ask for it.
+priv fn explain(permission: Permission, why: str, mut out: Vec<Ask>) {
+    let name = match permission {
+        .Access => "Accessibility"
+        .Screen => "Screen Recording"
+        .SystemAudio => "System Audio Recording"
+        .Disk => "Full Disk Access"
+        _ => return
+    }
+    let on: Option<Msg> = .None
+    if permission != .SystemAudio { on = .Some(.Permit(permission)) }
+    out.push(.Question(film.Question {
+        title: "Perch needs ${name} for this"
+        detail: if permission == .Screen { "${why} Perch sees the grant after it restarts." } else { why.clone() }
+        answers: [film.Answer { title: "Continue", msg: move on }, film.Answer { title: "Not Now" }]
+    }))
+}
+
+priv fn State.picked(mut s: State, pick: Pick, path: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    match pick {
+        .FinderApp => share(mut out, prefs.word(prefs.WINDOWS_DOCK_FINDER_APP, path))
+        .OwnApp { id } | .OwnFile { id } => { let _ = s.change_own(.SetValue { id: id.clone(), value: path.clone() }, p, mut out) }
+        .IconFolder => out.push(.Shared(.IconPicker { path: path.clone() }))
+    }
+}
+
+// The dock
+
+priv fn State.change_dock(mut s: State, msg: Msg, p: prefs.Table, mut out: Vec<Ask>) needs { layout.Ids } {
+    if msg is .TurnName { name } {
+        let names = p.words(prefs.SHORTCUT_NAMES)
+        if names.any({ n => n == name }) { names.retain({ n => n != name }) } else { names.push(name.clone()) }
+        share(mut out, prefs.words(prefs.SHORTCUT_NAMES, names))
+        return
+    }
+    if msg is .Choose { id } { s.chosen = id.clone(); return }
+    let .Some(now) = s.layout else { return }
+    let l = now.clone()
+    match msg {
+        .RemoveTile { id } => s.take_out(mut l, id)
+        .RemoveChosen => { let id = s.chosen.clone(); s.take_out(mut l, id) }
+        .MoveRow { id, to } => { s.hung = .None; let _ = move_row(mut l, id, to) }
+        .AddGap { after, style } => s.chosen = add_gap(mut l, after, style)
+        .SetGap { id, style } => if l.tile(id) is .Some(t) {
+            let gap = layout.Tile.gap(style)
+            let _ = l.replace(layout.Tile { id: t.id.clone(), ..move gap })
+        }
+        .SetSize { id, size } => if l.tile(id) is .Some(t) { let _ = l.replace(layout.Tile { size, ..t.clone() }) }
+        .AddFirst => {
+            if launcher.trim(s.app_query) == "" { return }
+            let .Some(first) = matching_apps(s.apps, s.app_query).find({ a => !has_app(l, a.path, s.apps) }) else { return }
+            let _ = keep_app(mut l, first.path, s.apps)
+        }
+        .TurnApp { path } => if has_app(l, path, s.apps) { drop_app(mut l, path, s.apps) } else { let _ = keep_app(mut l, path, s.apps) }
+        .AddGroup => { let _ = l.add(layout.Tile.new(.AppGroup)) }
+        .DockApps(entries) => take_dock(mut l, entries)
+        .AddSpace { copy } => l.add_space(copy)
+        .Wear(look) => l.set_look(look)
+        _ => return
+    }
+    if l == now { return }
+    s.layout = .Some(l.clone())
+    out.push(.Layout(move l))
+}
+
+priv fn State.take_out(mut s: State, mut l: layout.Layout, id: str) {
+    if s.chosen == id { s.chosen = "" }
+    let _ = l.remove(id)
+}
+
+// The own shortcuts
+
+/// True when the message was about the own shortcuts.
+priv fn State.change_own(mut s: State, msg: Msg, p: prefs.Table, mut out: Vec<Ask>) -> bool needs { layout.Ids } {
+    match msg {
+        .AddOwn => s.own.push(Binding { id: layout.Ids.next(), kind: .App })
+        .RemoveOwn { id } => {
+            s.own.retain({ b => b.id != id })
+            s.users.retain({ u => u.0 != id })
+        }
+        .SetKind { id, kind } => {
+            let value = match kind {
+                .Command => if s.commands.is_empty() { "" } else { s.commands[0].id.clone() }
+                .Feature => FEATURES[0].0.clone()
+                .Snippet => if s.snippets.is_empty() { "" } else { s.snippets[0].trigger.clone() }
+                _ => ""
+            }
+            for b in mut s.own { if b.id == id && b.kind != kind { b.kind = kind; b.value = value.clone() } }
+        }
+        .SetValue { id, value } => for b in mut s.own { if b.id == id { b.value = value.clone() } }
+        _ => return false
+    }
+    s.keep_own(p, mut out)
+    true
+}
+
+priv fn State.keep_own(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    // Nothing is written before the file was read, or the person's shortcuts would be lost.
+    if !s.own_read { return }
+    out.push(.SaveOwn { text: own_text(s.own) })
+    s.give_keys(p, mut out)
+}
+
+/// Tells which hot keys are wanted now. A part that went on or off changes them too.
+priv fn State.give_keys(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    if !s.own_read { return }
+    let keys = wanted_keys(s.own, s.commands, p)
+    if s.given == .Some(keys.clone()) { return }
+    s.given = .Some(keys.clone())
+    out.push(.Keys { head: OWN_HEAD, keys: move keys })
+}
+
+priv fn State.record(mut s: State, id: str, mut out: Vec<Ask>) {
+    if s.recording == id { return }
+    let was = s.recording != ""
+    s.recording = id.clone()
+    if was != (id != "") { out.push(.Recording { on: id != "" }) }
+}
+
+priv fn State.recorded(mut s: State, code: u32, mods: u32, p: prefs.Table, mut out: Vec<Ask>) {
+    if s.recording == "" { return }
+    let id = s.recording.clone()
+    match launcher.recorded(code, mods) {
+        .Cancelled => {}
+        .Removed => s.set_keys(id, .None, p, mut out)
+        .Made(combo) => s.set_keys(id, .Some(combo), p, mut out)
+        // The person goes on pressing keys until some fit.
+        .Refused => { out.push(.Beep); return }
+    }
+    s.record("", mut out)
+}
+
+priv fn State.set_keys(mut s: State, id: str, combo: Option<launcher.Combo>, p: prefs.Table, mut out: Vec<Ask>) {
+    if !id.starts_with(OWN_HEAD) { out.push(.NewKeys { id: id.clone(), combo }); return }
+    let own = id[OWN_HEAD.len()..id.len()].clone()
+    for b in mut s.own { if b.id == own { b.combo = combo } }
+    s.users.retain({ u => u.0 != own })
+    s.keep_own(p, mut out)
+    if combo is .Some(c) { out.push(.FindUsers { id: own, combo: c }) }
+}
+
+priv fn State.found_users(mut s: State, id: str, combo: launcher.Combo, users: [str]) {
+    // Only if the keys are still the ones that were looked for.
+    let .Some(b) = s.own.find({ b => b.id == id }) else { return }
+    if b.combo != .Some(combo) { return }
+    s.users.retain({ u => u.0 != id })
+    if !users.is_empty() { s.users.push((id.clone(), [u.clone() for u in users])) }
+}
+
+pub fn State.users_of(s: State, id: str) -> Vec<str> {
+    let .Some(found) = s.users.find({ u => u.0 == id }) else { return [] }
+    found.1.clone()
+}
+
+priv fn State.take_import(mut s: State, scripts: bool, p: prefs.Table, mut out: Vec<Ask>) needs { layout.Ids } {
+    let .Some(i) = s.import.clone() else { return }
+    s.import = .None
+    s.own_note = i.merge(mut s.own, scripts)
+    s.keep_own(p, mut out)
+    if !i.shots.is_empty() { share(mut out, with_shots(p, i.shots)) }
+}
+
+/// Does what the keys of a shortcut say.
+priv fn State.run(mut s: State, b: Binding, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let v = b.value.clone()
+    match b.kind {
+        .App | .File => if v == "" {
+            out.push(.Shared(world.tell("settings", "questionmark.folder", "Nothing to open", "The shortcut has no file yet")))
+        } else {
+            out.push(.OpenFile { path: if v.starts_with("~") { "${w.home}${v[1..v.len()]}" } else { v } })
+        }
+        .Url => {
+            let text = launcher.trim(v)
+            if text != "" { out.push(.Shared(.OpenAddress(if text.contains("://") || text.starts_with("mailto:") { text } else { "https://${text}" }))) }
+        }
+        .Command => if v != "" { out.push(.Shared(.Run(v))) }
+        .Shortcut => if v != "" { out.push(.Shortcut { name: v }) }
+        .Script => {
+            if launcher.trim_lines(v) == "" { return }
+            // A script that hangs is not started again on each press.
+            if s.running.any({ r => r == v }) {
+                out.push(.Shared(note("terminal", "The script is still running", "Its last run has not ended", 3.0)))
+                return
+            }
+            s.running.push(v.clone())
+            out.push(.Script { source: v })
+        }
+        .Snippet => if s.snippets.find({ n => n.trigger == v }) is .Some(n) { out.push(.Snippet { text: n.text.clone() }) } else {
+            out.push(.Shared(world.tell("settings", "text.badge.xmark", "No snippet ${v}", "It was removed or renamed")))
+        }
+        .Feature => s.run_feature(v, p, mut out)
+    }
+}
+
+priv fn off(name: str, pane: str) -> Ask { .Shared(note("switch.2", "${name} is switched off", "Turn it on in Settings, ${pane}", 4.0)) }
+
+/// Starts a part of Perch, or says where to switch it on.
+priv fn State.run_feature(mut s: State, id: str, p: prefs.Table, mut out: Vec<Ask>) {
+    if id.starts_with("shot.") && !p.flag(prefs.SHOTS_ENABLED) { out.push(off("The screenshot tool", "Screenshots")); return }
+    match id {
+        "launcher" => if !p.flag(prefs.LAUNCHER_ENABLED) { out.push(off("The launcher", "Launcher")); return }
+        "clipboard" => {
+            if !p.flag(prefs.CLIPS_ENABLED) { out.push(off("The clipboard history", "Clipboard")); return }
+            if !shows_tab(p, "clips") { out.push(off("The Clipboard tab", "Features")); return }
+        }
+        "daylight.menuBar" => {
+            let on = Switch { id: "", title: "", store: .Daylight(.Enabled) }
+            if !on.is_on(p) { out.push(off("Daylight", "Daylight")); return }
+            let bar = Switch { id: "", title: "", store: .Daylight(.MenuBar) }
+            for c in bar.turn(!bar.is_on(p), p) { share(mut out, c.clone()) }
+            return
+        }
+        "daylight.settings" => { s.show("daylight", mut out); return }
+        _ => {}
+    }
+    if FEATURES.any({ f => f.0 == id }) { out.push(.Shared(.Run(id.clone()))) }
+}

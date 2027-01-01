@@ -1,0 +1,68 @@
+/// Keeping the Mac awake: for a time, or until someone ends it.
+namespace gauges
+
+/// The stops of the slider, in minutes. The first is off and the last has no end.
+pub const STOPS: [Option<i64>; 9] = [.Some(0), .Some(15), .Some(30), .Some(60), .Some(120), .Some(180), .Some(300), .Some(480), .None]
+
+const LAST: u64 = 8
+
+pub fn stop_title(stop: Option<i64>) -> str {
+    let .Some(minutes) = stop else { return "Until off" }
+    if minutes == 0 { return "Off" }
+    if minutes < 60 { return "${minutes} min" }
+    if minutes == 60 { "1 hour" } else { "${minutes / 60} hours" }
+}
+
+/// Where the slider stands. A time between two stops counts as the longer one.
+pub fn Awake.stop(a: Awake) -> u64 {
+    if !a.on { return 0 }
+    let .Some(length) = a.length else { return LAST }
+    for i in 1..LAST { if STOPS[i] is .Some(m) && m >= length { return i } }
+    LAST
+}
+
+/// "Until 4:30 PM", or nothing without an end.
+pub fn Awake.summary(a: Awake, here: almanac.Here) -> str {
+    if !a.on || a.until == 0.0 { return "" }
+    "Until ${here.clock(a.until, here.zone)}"
+}
+
+/// What the others may know.
+fn Awake.fact(a: Awake) -> world.Fact { .Awake(if a.on { Option.Some(a.until) } else { Option.None }) }
+
+fn State.keep_awake(mut s: State, minutes: Option<i64>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let display = p.flag(prefs.AWAKE_DISPLAY)
+    let until = match minutes { .Some(m) => w.now() + m.to_f64() * 60.0, .None => 0.0 }
+    s.awake = Awake { on: true, display, length: minutes, until }
+    out.push(.KeepAwake { display })
+    out.push(.Shared(.Publish(s.awake.fact())))
+}
+
+fn State.let_sleep(mut s: State, mut out: Vec<Ask>) {
+    if !s.awake.on { return }
+    s.awake = Awake {}
+    out.push(.LetSleep)
+    out.push(.Shared(.Publish(s.awake.fact())))
+}
+
+fn State.move_to_stop(mut s: State, to: f64, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let i = nearest(std.num.clamp(to, 0.0, LAST.to_f64())).to_u64()
+    if i == s.awake.stop() { return }
+    if i == 0 { s.let_sleep(mut out) } else { s.keep_awake(STOPS[i], p, w, mut out) }
+}
+
+/// The time may be over though the timer has not said so, after the lid was closed.
+fn State.check_awake(mut s: State, now: f64, mut out: Vec<Ask>) { if s.awake.on && s.awake.until != 0.0 && now >= s.awake.until { s.let_sleep(mut out) } }
+
+/// Whether the display stays on was changed while the Mac is kept awake: ask again for the time left.
+fn State.follow_display_setting(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !s.awake.on || s.awake.display == p.flag(prefs.AWAKE_DISPLAY) { return }
+    let left: Option<i64> = if s.awake.until == 0.0 { .None } else { .Some(std.num.max(up((s.awake.until - w.now()) / 60.0), 1)) }
+    s.keep_awake(left, p, w, mut out)
+}
+
+/// The next whole number from here.
+priv fn up(value: f64) -> i64 {
+    let n = value.to_i64()
+    if value > n.to_f64() { n + 1 } else { n }
+}

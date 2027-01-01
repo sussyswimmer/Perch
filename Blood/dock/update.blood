@@ -113,6 +113,14 @@ pub fn update(mut s: State, move msg: Msg, mut p: prefs.Table, now: f64, mut out
             s.layout.remove_space(i)
             s.changed(mut out)
         }
+
+        .AddTile { kind, size, path, label } => {
+            if s.layout.add(layout.Tile { size, path: given(path), label: given(label), ..layout.Tile.new(kind) }) { s.changed(mut out) }
+        }
+        .UsePreset(name) => if layout.presets().find({ one => one.name == name }) is .Some(one) { s.layout.apply_preset(one); s.changed(mut out) }
+        .UndoPreset => { s.layout.undo_preset(); s.changed(mut out) }
+        .SetLabel { id, label } => if s.layout.tile(id) is .Some(t) { s.replace(layout.Tile { label, ..t }, mut out) }
+        .Take(l) => { s.layout = move l; s.changed(mut out) }
     }
 }
 
@@ -188,3 +196,6 @@ pub fn State.name(s: State, path: str) -> str {
 
 /// True while something on the bar changes with time alone.
 pub fn State.needs_seconds(s: State) -> bool { !s.launching.is_empty() }
+
+/// A text that may be missing, as the Library sends it: empty for none.
+fn given(text: str) -> Option<str> { if text == "" { .None } else { .Some(text.clone()) } }

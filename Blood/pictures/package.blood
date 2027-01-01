@@ -4,12 +4,21 @@ Package {
     version: "0.1.0"
     entry: "pictures.main"
     deps: [
+        Dep { name: "clocks", caps: [.Fs] }
         Dep { name: "core", caps: [.Fs] }
         Dep { name: "dock" }
+        Dep { name: "folders", caps: [.Fs] }
+        Dep { name: "gauges", caps: [.Fs] }
+        Dep { name: "hover", caps: [.Fs] }
         Dep { name: "layout" }
+        Dep { name: "library", caps: [.Fs] }
+        Dep { name: "music", caps: [.Fs] }
         Dep { name: "notes", caps: [.Fs] }
+        Dep { name: "outside", caps: [.Fs] }
         Dep { name: "prefs" }
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "runner", allow_ffi: true }
+        Dep { name: "settings", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "world", caps: [.Fs] }
     ]
 }

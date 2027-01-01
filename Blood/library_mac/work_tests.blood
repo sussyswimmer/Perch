@@ -1,0 +1,108 @@
+namespace library_mac
+
+/// The same order in both packages, as an icon is asked for by the place of its colour.
+test "the colours and symbols of a folder are those that are drawn" {
+    let all = colours()
+    assert(all.len() == library.FOLDER_COLOURS.len())
+    for i in 0..all.len() {
+        let (name, r, g, b) = library.FOLDER_COLOURS[i]
+        assert("${all[i]}".ends_with(name))
+        if all[i].tint() is .Some(t) { assert((t.r, t.g, t.b) == (r, g, b)) } else { assert(i == 0) }
+    }
+    let drawn = mac_screen.folder_symbols()
+    assert(drawn.len() == library.FOLDER_SYMBOLS.len())
+    for i in 0..drawn.len() { assert(drawn[i] == library.FOLDER_SYMBOLS[i]) }
+}
+
+test "a folder that was put together is asked for as it is" {
+    let style = style_of(library.Folder { colour: 3, symbol: "globe" })
+    assert(style == mac_screen.FolderStyle { colour: .Red, symbol: "globe", emoji: "" })
+    assert(style_of(library.Folder { colour: 99, emoji: "x" }).colour == .Standard)
+}
+
+test "only names of files in the folder itself are taken away" {
+    assert(is_plain_name("4F1C.film.png"))
+    for bad in ["", ".", "..", "../layout.json", "a/b.png"] { assert(!is_plain_name(bad)) }
+}
+
+test "apps are looked for where macOS and other apps put them" {
+    let all = app_folders("/Users/me", ["Safari.app", ".localized", "Adobe", "Utilities"])
+    assert(all.len() == 8 && all[4] == "/Users/me/Applications" && all[6] == "/Applications/Adobe")
+}
+
+test "each line of the menu of the icon has its message" {
+    let s = library.State {}
+    let p = prefs.Table.new()
+    let sent: Vec<library.Msg> = []
+    let items = menu_items(library.status_menu(s, p), mut sent)
+    assert(!items.is_empty() && sent.len() > 10)
+    assert(sent[sent.len() - 1] == library.Msg.Do(.Quit))
+    if items[items.len() - 1] is .Entry(last) { assert(last.title == "Quit Perch" && last.id == sent.len().to_u32()) } else { assert(false) }
+}
+
+test "a held picture is there until it is let go" {
+    let one = hold(mac_screen.Picture { width: 1, height: 1, rgba: [1u8, 2, 3, 4] }, 7)
+    let Option.Some(held) = one else { assert(false); return }
+    assert(held.number != 0 && held.serial == 7)
+    let found: u64 = 0
+    let _ = std.hot.try_with_box<mac_screen.Picture, ()>(held.number, { p => found = p.rgba.len() })
+    assert(found == 4)
+    let_go(held)
+    assert(std.hot.try_with_box<mac_screen.Picture, ()>(held.number, { _ => () }) is .None)
+    let_go(world.Held {})
+}
+
+/// Does a job and gives what it said.
+fn heard_from(job: Job) -> Vec<library.Msg> needs { Work } {
+    let out: Vec<library.Msg> = []
+    work(job, mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 0 }, { move m => out.push(move m) })
+    out
+}
+
+@target(os: "macos")
+test "icons are made, unpacked and taken away as files" {
+    provide { std.Unsafe, Work } {
+        let dir = "/tmp/perch-library-test"
+        std.sys.Fs.remove_tree(dir) catch { _ => () }
+        defer std.sys.Fs.remove_tree(dir) catch { _ => () }
+
+        // A folder, which comes with its own outline.
+        let made = heard_from(.Make { dir: dir.clone(), path: "/tmp", ticket: 1, folder: library.Folder { colour: 3, symbol: "globe" }, name: "A" })
+        assert(made == [library.Msg.Made { path: "/tmp", ticket: 1, source: "folder", result: .Made { file: "A.png", moves: false, trimmed: false } }])
+        let facts = mac_screen.facts_of("${dir}/Icons/A.png") ?? mac_screen.Facts {}
+        assert(facts.width == 512 && facts.height == 512)
+        assert(points_across("${dir}/Icons/A.png") == 512.0)
+
+        // Its file is a picture, whatever it is called.
+        std.sys.Fs.write("${dir}/words.txt", [65u8, 66]) catch { _ => return }
+        std.sys.Fs.copy_file("${dir}/Icons/A.png", "${dir}/nameless") catch { _ => return }
+        assert(can_be_icon("${dir}/Icons/A.png") && can_be_icon("${dir}/nameless") && !can_be_icon("${dir}/words.txt"))
+        let read = heard_from(.Read { dir: dir.clone(), path: "/tmp", ticket: 2, file: "${dir}/nameless", name: "B" })
+        assert(read == [library.Msg.Made { path: "/tmp", ticket: 2, source: "file", result: .Made { file: "B.png", moves: false, trimmed: false } }])
+        if heard_from(.Read { dir: dir.clone(), path: "/tmp", ticket: 3, file: "${dir}/words.txt", name: "C" })[0] is .Made { result, .. } { assert(result is .Failed(_)) } else { assert(false) }
+        assert(!mac.is_there("${dir}/Icons/C.png"))
+
+        // No film lies beside a still icon.
+        assert(heard_from(.Unpack { dir: dir.clone(), file: "B.png", serial: 1 }) == [library.Msg.Unpacked { file: "B.png", frames: [], times: [] }])
+        assert(names_in(icons_in(dir)).len() == 2)
+        assert(heard_from(.Drop { dir: dir.clone(), files: ["A.png", "A.film.png", "../words.txt"] }).is_empty())
+        assert(heard_from(.ListIcons { dir: dir.clone() }) == [library.Msg.Files(["B.png"])] && mac.is_there("${dir}/words.txt"))
+
+        if heard_from(.Preview { folder: library.Folder { emoji: "x" }, serial: 4 })[0] is .Preview(held) {
+            assert(held.number != 0 && held.serial == 4)
+            let _ = heard_from(.Forget([held]))
+            assert(std.hot.try_with_box<mac_screen.Picture, ()>(held.number, { _ => () }) is .None)
+        } else { assert(false) }
+    }
+}
+
+@target(os: "macos")
+test "the Finder is always among the apps, by its name" {
+    provide { std.Unsafe, Work } {
+        let apps = installed_apps("/Users/nobody")
+        assert(apps.any({ a => a.path == "/System/Library/CoreServices/Finder.app" && a.name == "Finder" }))
+        for i in 1..apps.len() { assert(mac_system.finder_order(apps[i - 1].name, apps[i].name) != .Greater) }
+        assert(!apps.any({ a => a.name.ends_with(".app") }))
+        assert(!real_path("/tmp").is_empty())
+    }
+}

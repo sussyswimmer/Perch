@@ -1,0 +1,450 @@
+/// What happens to what plays.
+namespace music
+
+/// The players are asked in this order.
+priv const PLAYERS: [str; 2] = [tracks.SPOTIFY, tracks.MUSIC]
+
+/// A player may be this many seconds from where the clock expects it before the playhead jumps.
+priv const SLACK: f64 = 1.5
+/// The marks beside the notch dim this long after the music paused.
+priv const REST: f64 = 2.0
+/// How much of each side of the notch they take, with the gap that follows: the cover beside a notch of 32
+/// points, and the waves.
+pub const BESIDE_LEFT: f64 = 30.0
+pub const BESIDE_RIGHT: f64 = 24.0
+/// How many tracks' lyrics are remembered.
+priv const REMEMBERED: u64 = 200
+/// The player needs this long to go on to the next track, and then a moment to say so.
+priv const STEP_WAIT: f64 = 0.9
+priv const STEP_REST: f64 = 0.3
+/// The queue that Spotify gives can be this many tracks behind what its app shows.
+priv const STEPS: u64 = 7
+
+@derive(Copy, Eq, Show)
+enum Need { Nobody, Log, Shown }
+
+fn running(w: world.World) -> Vec<str> { [id.clone() for id in PLAYERS if w.runs(id)] }
+
+/// Who wants to know what plays.
+fn State.need(s: State, p: prefs.Table, w: world.World) -> Need {
+    let notch = p.flag(prefs.NOTCH_ENABLED) && p.flag(prefs.NOTCH_SHOW_MUSIC)
+    if notch || !s.watchers.is_empty() || w.card == .Some("music") || w.shows_tile([.Music]) { return .Shown }
+    // The bar hides, and the log goes on.
+    if p.flag(prefs.MUSIC_LOG) && w.bar.spots.any({ t => t.kind == .Music }) { .Log } else { .Nobody }
+}
+
+/// Nobody can see anything. While the Mac is locked only the card on the lock screen needs the player.
+fn State.rests(s: State, w: world.World) -> bool { w.asleep || (w.locked && !s.watchers.any({ a => a == "lockScreen" })) }
+
+/// The seconds between two looks at the players, or None while nobody needs one.
+fn State.pace(s: State, p: prefs.Table, w: world.World) -> Option<f64> {
+    if w.demo || s.rests(w) || running(w).is_empty() { return .None }
+    match s.need(p, w) { .Nobody => .None, .Log => .Some(9.0), .Shown => if s.media.playing { .Some(1.0) } else { .Some(3.0) } }
+}
+
+/// Whether something of it moves now, so that it has to be drawn a few times a second.
+fn State.moves(s: State, p: prefs.Table, w: world.World) -> bool {
+    if w.demo || s.rests(w) { return false }
+    if s.sounds.playing && !w.still && w.shows_tile([.Sounds]) { return true }
+    if !s.media.loaded { return false }
+    if w.bar.under() is .Some(t) && t.kind == .Music && !w.still { return true }
+    if !s.media.playing { return false }
+    let words = s.lyrics_at.any({ a => a != CARD || w.card == .Some("music") })
+    words || (s.beside && !w.still)
+}
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    match move msg {
+        .News(news) => s.news(news, p, w, mut out)
+        .Tick => s.read(w, mut out)
+        .Beat | .Rested => {}
+        .Read(reading) => s.hear(reading, p, w, mut out)
+        .Installed(id) => s.installed = id
+        .Cover { key, cover } => if key == s.key { s.wear(cover, mut out) }
+        .Lyrics { key, lyrics } => s.learn_lyrics(key, lyrics)
+        .Turned => {
+            s.turning = false
+            if s.next_volume is .Some(v) { s.next_volume = .None; s.turn(v, mut out) }
+        }
+        .Act { at, act } => s.act(at, act, p, w, mut out)
+        .Watch { who, on } => {
+            s.watchers.retain({ a => a != who })
+            if on { s.watchers.push(who) } else { s.lyrics_at.retain({ a => a != who }) }
+            s.attend(p, w, mut out)
+        }
+        .OpenPlayer => s.open_player(mut out)
+        .Float => out.push(.Shared(.Run("player.float")))
+        .OpenFullScreen => out.push(.Shared(.Player))
+        .Lift(l) => s.lift = .Some(l)
+        .Drop => {
+            if s.lift is .Some(l) && is_far(l) { out.push(.Shared(.Run("player.float.here"))) }
+            s.lift = .None
+        }
+        .Outputs(all) => out.push(.Menu([film.checked(o.name, o.on, Msg.UseOutput { id: o.id }) for o in all]))
+        .UseOutput { id } => out.push(.UseOutput { id })
+        .Mark { id, label } => out.push(.Mark { id, label })
+        .Weeks { this, last } => { s.this_week = this; s.last_week = last }
+        .Written => { s.weeks_from = 0.0; s.look_back(w, mut out) }
+        .PlaySound => if s.sounds.playing { s.hush(w, mut out) } else { s.sound(p, w, mut out) }
+        .SoundPanel { id } => out.push(.Shared(.Popover { name: SOUNDS_PANEL, by: .Spot(id), w: SOUNDS_W, h: SOUNDS_H }))
+        .Choose(sound) => out.push(.Shared(.Set(prefs.word(prefs.AMBIENCE_KIND, sound.name()))))
+        .Started(problem) => {
+            s.sounds.playing = s.sounds.playing && problem is .None
+            s.sounds.problem = problem
+        }
+        .Set(change) => out.push(.Shared(.Set(change)))
+        .Connect => if s.spotify.sign_in(p.word(SPOTIFY_CLIENT)) is .Some(page) { out.push(.Shared(.OpenAddress(page))) }
+        .Disconnect => {
+            out.push(.SignOut)
+            s.spotify.access = .None
+            s.spotify.connected = false
+            s.spotify.tracks = []
+        }
+        .Link { address } => if s.spotify.answered(p.word(SPOTIFY_CLIENT), address) is .Some(ask) { out.push(.SignIn(ask)) }
+        .Signed(yes) => s.spotify.connected = yes
+        .SignedIn(access) => if s.admit(access) {
+            s.spotify.connected = true
+            s.spotify.note = .None
+            s.load_queue(p, w, mut out)
+        }
+        .Renewed(access) => if s.admit(access) { s.load_queue(p, w, mut out) }
+        .LoadQueue => s.load_queue(p, w, mut out)
+        .Queued(found) => {
+            if found is .Some(all) { s.spotify.tracks = all.clone() }
+            if w.shows(QUEUE) { out.push(.Shared(.SizePopover { name: QUEUE, w: QUEUE_W, h: s.queue_height() })) }
+        }
+        .Skip { id } => if s.spotify.tracks.find({ t => t.id == id }) is .Some(t) {
+            s.spotify.sought = t.name.clone()
+            s.spotify.steps = STEPS
+            s.go_on(p, w, mut out)
+        }
+        .Step => s.step(p, w, mut out)
+        .Choices(l) => out.push(.Menu(l.menu(p)))
+        .CheckPermission => out.push(.Shared(.Settings { pane: "permissions" }))
+    }
+}
+
+priv fn State.news(mut s: State, n: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.demo { return }
+    match n {
+        .Started => {
+            out.push(.Installed { players: [id.clone() for id in PLAYERS] })
+            if p.word(SPOTIFY_CLIENT).trim() != "" { out.push(.LookSigned) }
+        }
+        .Apps => if s.installed == "" { out.push(.Installed { players: [id.clone() for id in PLAYERS] }) }
+        .Wake | .ScreensOn | .Unlocked => if s.attended { s.read(w, mut out) }
+        .Hover => if s.over != w.bar.over { s.over = w.bar.over.clone(); s.over_since = w.now() }
+        .Popover => {
+            let shown = w.shows(QUEUE)
+            if shown && !s.queue_open { s.load_queue(p, w, mut out) }
+            s.queue_open = shown
+        }
+        .Settings => {
+            s.count(p, w, mut out)
+            s.follow_sound(p, mut out)
+        }
+        .Quitting => {
+            if s.session.close() is .Some(play) { out.push(.Write(play)) }
+            if s.sounds.playing { s.hush(w, mut out) }
+            return
+        }
+        _ => {}
+    }
+    if w.card != .Some("music") { s.lyrics_at.retain({ a => a != CARD }) }
+    s.attend(p, w, mut out)
+    s.tell_beside(p, w, mut out)
+    s.look_back(w, mut out)
+}
+
+/// Starts to watch the players, or stops.
+priv fn State.attend(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.demo { return }
+    let wanted = s.need(p, w) != .Nobody && !running(w).is_empty()
+    if wanted == s.attended { return }
+    s.attended = wanted
+    if wanted { s.read(w, mut out) } else { s.clear(p, w, mut out) }
+}
+
+fn State.read(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let players = running(w)
+    if w.demo || players.is_empty() || !s.attended || s.reading || s.rests(w) { return }
+    s.reading = true
+    out.push(.Read { players })
+}
+
+/// After an order the players are asked again at once. What they said before it does not count.
+priv fn State.read_again(mut s: State, w: world.World, mut out: Vec<Ask>) { if s.reading { s.stale = true } else { s.read(w, mut out) } }
+
+priv fn State.publish(mut s: State, m: world.Media, mut out: Vec<Ask>) {
+    if s.media == m { return }
+    s.media = m.clone()
+    out.push(.Shared(.Publish(.Media(m.clone()))))
+}
+
+/// Takes what the players said.
+fn State.hear(mut s: State, move found: Option<Reading>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.reading = false
+    if s.stale { s.stale = false; s.read(w, mut out); return }
+    if !s.attended { return }
+    let .Some(r) = move found else { s.clear(p, w, mut out); return }
+    let now = w.now()
+    let key = r.key()
+    let is_new = key != s.key
+    let m = s.media.clone()
+    // The playhead only moves when the player is not where the clock says it should be.
+    if is_new || r.playing != m.playing || (m.now_at(now) - r.at).abs() > SLACK { m.at = r.at; m.as_of = now }
+    if m.playing && !r.playing { s.rest_until = now + REST }
+    m.loaded = true
+    m.playing = r.playing
+    m.title = r.title.clone()
+    m.artist = r.artist.clone()
+    m.album = r.album.clone()
+    m.app = r.app.clone()
+    m.length = r.length
+    s.shuffle = r.shuffle
+    s.liked = r.liked
+    if !s.turning { s.volume = r.volume }
+    s.key = key.clone()
+    s.publish(m, mut out)
+    if is_new {
+        s.held = .None
+        // The old cover stays until the new one is there.
+        if r.artwork is .Some(_) || r.app == tracks.MUSIC { out.push(.Cover { key, app: r.app.clone(), address: r.artwork.clone() }) } else { s.wear(.None, mut out) }
+        s.want_lyrics(mut out)
+    }
+    s.count(p, w, mut out)
+    s.tell_beside(p, w, mut out)
+}
+
+/// Nothing plays, or nobody wants to know.
+priv fn State.clear(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.key = ""
+    s.held = .None
+    s.glow = .None
+    s.cover_look = .None
+    s.spotify.sought = ""
+    s.spotify.step_at = 0.0
+    if s.media.playing { s.rest_until = 0.0 }
+    s.publish(world.Media {}, mut out)
+    s.want_lyrics(mut out)
+    s.count(p, w, mut out)
+    s.tell_beside(p, w, mut out)
+}
+
+priv fn State.wear(mut s: State, cover: Option<Cover>, mut out: Vec<Ask>) {
+    let m = s.media.clone()
+    if cover is .Some(c) {
+        m.cover = .Some(c.held)
+        m.tint = .Some(c.tint)
+        s.glow = .Some(c.glow)
+        s.cover_look = c.look.clone()
+    } else {
+        m.cover = .None
+        m.tint = .None
+        s.glow = .None
+        s.cover_look = .None
+    }
+    s.publish(m, mut out)
+}
+
+/// Counts the seconds the track has played, and writes what ended.
+priv fn State.count(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.session.step(s.key, s.media, p.flag(prefs.MUSIC_LOG), w.now()) is .Some(play) { out.push(.Write(play)) }
+}
+
+/// The marks beside the notch are dim: the music has paused for a while.
+fn State.dims(s: State, w: world.World) -> bool { !s.media.playing && w.now() >= s.rest_until }
+
+/// Lets the notch know whether the music wants its place beside it.
+priv fn State.tell_beside(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let want = p.flag(prefs.NOTCH_SHOW_MUSIC) && s.media.loaded
+    if want == s.beside { return }
+    s.beside = want
+    let live: Option<world.Live> = if want { Option.Some(world.Live { source: "music", left: BESIDE_LEFT, right: BESIDE_RIGHT }) } else { .None }
+    out.push(.Shared(.Publish(.Live { source: "music", live })))
+}
+
+// --- Lyrics ---
+
+/// Asks for the lyrics of the track while someone shows them, unless they are known.
+priv fn State.want_lyrics(mut s: State, mut out: Vec<Ask>) {
+    if s.key == "" || s.lyrics_at.is_empty() {
+        if s.lyrics_key != s.key { s.lyrics = tracks.Lyrics {}; s.lyrics_key = "" }
+        return
+    }
+    if s.lyrics_key == s.key { return }
+    s.lyrics_key = s.key.clone()
+    for (key, lyrics) in s.known { if key == s.key { s.lyrics = lyrics.clone(); return } }
+    s.lyrics = tracks.Lyrics { finding: .Loading }
+    out.push(.Lyrics { key: s.key.clone(), first: lyrics_request(s.media), second: lyrics_search(s.media) })
+}
+
+priv fn State.learn_lyrics(mut s: State, key: str, found: Option<tracks.Lyrics>) {
+    let .Some(lyrics) = found else {
+        // The service could not be reached. Nothing is remembered, so showing the lyrics again asks again.
+        if key == s.lyrics_key { s.lyrics_key = ""; s.lyrics = tracks.Lyrics { finding: .Nothing } }
+        return
+    }
+    if s.known.len() >= REMEMBERED { let _ = s.known.remove(0) catch { _ => ("", tracks.Lyrics {}) } }
+    s.known.push((key.clone(), lyrics.clone()))
+    if key == s.lyrics_key { s.lyrics = lyrics.clone() }
+}
+
+// --- Orders ---
+
+/// What a popover of the piece hangs on: the tile, else the place of the pointer.
+priv fn hook(at: str, w: world.World) -> world.Anchor {
+    if w.bar.spot(at) is .Some(_) { return .Spot(at.clone()) }
+    let here = place.Rect { x: w.pointer.x, y: w.pointer.y, w: 0.0, h: 0.0 }
+    if at == "notch" { .Under(here) } else { .At(here) }
+}
+
+priv fn State.act(mut s: State, at: str, act: tracks.Act, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match act {
+        .Player(a) => s.obey(a, p, w, mut out)
+        .Scrub(x) => s.held = if x is .Some(x) { .Some((at.clone(), x)) } else { .None }
+        .Lyrics(on) => {
+            s.lyrics_at.retain({ a => a != at })
+            if on { s.lyrics_at.push(at.clone()) }
+            if s.lyrics.finding == .Nothing && s.lyrics_key == "" { s.lyrics = tracks.Lyrics {} }
+            s.want_lyrics(mut out)
+        }
+        .FullScreen => out.push(.Shared(.Player))
+        .Volume => out.push(.Shared(.Popover { name: if at == CARD { CARD_VOLUME } else { VOLUME }, by: hook(at, w), w: tracks.VOLUME_W, h: tracks.VOLUME_H }))
+        .Outputs => out.push(.Outputs)
+        .Sleep => out.push(.Sleep { by: hook(at, w) })
+        .Queue => out.push(.Shared(.Popover { name: QUEUE, by: hook(at, w), w: QUEUE_W, h: s.queue_height() }))
+    }
+}
+
+/// Tells the player something. What it changes shows at once, before the player has answered.
+pub fn State.obey(mut s: State, act: world.MediaAct, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if act == .Open { s.open_player(mut out); return }
+    if !s.media.loaded { return }
+    let m = s.media.clone()
+    let now = w.now()
+    if act is .Seek(to) {
+        s.held = .None
+        if m.length <= 0.0 { return }
+        m.at = to.clamp(0.0, m.length)
+        m.as_of = now
+        s.publish(m, mut out)
+    }
+    if w.demo {
+        // The pictures have no player behind them.
+        if act == .Toggle {
+            m.at = m.now_at(now)
+            m.as_of = now
+            m.playing = !m.playing
+            s.publish(m, mut out)
+        }
+        return
+    }
+    // A click on a picture of the past must not start the player again.
+    if !w.runs(s.media.app) { return }
+    let order: Order = match act {
+        .Toggle => .PlayPause
+        .Next => .Next
+        .Back => .Previous
+        .Shuffle => { s.shuffle = !s.shuffle; .Shuffle }
+        .Love => {
+            let Option.Some(liked) = s.liked else { return }
+            s.liked = .Some(!liked)
+            .Like(!liked)
+        }
+        .Seek(_) => .Seek(s.media.at.floor())
+        .Volume(v) => { s.turn(v.clamp(0.0, 100.0).round(), mut out); return }
+        .Repeat | .Open => return
+    }
+    out.push(.Order { player: s.media.app.clone(), order })
+    s.read_again(w, mut out)
+    s.count(p, w, mut out)
+}
+
+/// A slider gives more volumes than a player can take, so only the latest waits for the one under way.
+priv fn State.turn(mut s: State, to: f64, mut out: Vec<Ask>) {
+    s.volume = to
+    if s.turning { s.next_volume = .Some(to); return }
+    s.turning = true
+    out.push(.Turn { player: s.media.app.clone(), volume: to })
+}
+
+priv fn State.open_player(s: State, mut out: Vec<Ask>) { if s.to_open() != "" { out.push(.Shared(.OpenApp { path: "", bundle_id: s.to_open() })) } }
+
+/// A tile pulled up this far floats when it is let go.
+priv const FLOATS: f64 = 46.0
+
+pub fn is_far(l: Lift) -> bool { l.dy.abs() > FLOATS }
+
+// --- The week ---
+
+/// Reads the weeks for whoever shows them, when they may have changed.
+priv fn State.look_back(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if w.demo || !(w.shows_tile([.Listening]) || s.watchers.any({ a => a == "player" })) { return }
+    let (from, to) = week_of(w.here, 0)
+    if s.weeks_from == from { return }
+    s.weeks_from = from
+    out.push(.Weeks { this: (from, to), last: week_of(w.here, 1) })
+}
+
+// --- Background sounds ---
+
+priv fn State.sound(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.sounds.sound = Sound.of(p.word(prefs.AMBIENCE_KIND))
+    s.sounds.volume = p.number(prefs.AMBIENCE_VOLUME).clamp(0.0, 1.0)
+    s.sounds.problem = .None
+    s.sounds.playing = true
+    if !w.demo { out.push(.SoundOn { sound: s.sounds.sound, volume: s.sounds.volume }) }
+}
+
+priv fn State.hush(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.sounds.playing = false
+    if !w.demo { out.push(.SoundOff) }
+}
+
+/// Another sound or another volume was chosen while one plays.
+priv fn State.follow_sound(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    let sound = Sound.of(p.word(prefs.AMBIENCE_KIND))
+    let volume = p.number(prefs.AMBIENCE_VOLUME).clamp(0.0, 1.0)
+    let (other, louder) = (sound != s.sounds.sound, volume != s.sounds.volume)
+    s.sounds.sound = sound
+    s.sounds.volume = volume
+    if !s.sounds.playing { return }
+    if other { out.push(.SoundOn { sound, volume }) } else if louder { out.push(.SoundVolume(volume)) }
+}
+
+// --- The queue ---
+
+/// Takes the access a sign-in or a renewal gave. Without one the person reads why.
+priv fn State.admit(mut s: State, access: Option<Access>) -> bool {
+    if access is .None { s.spotify.note = .Some("Spotify did not give access. Check the Client ID and the redirect address."); return false }
+    s.spotify.access = access.clone()
+    true
+}
+
+priv fn State.load_queue(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.demo || !s.spotify.connected { return }
+    if s.spotify.access is .Some(a) && a.until > w.now() { out.push(.Queue(queue_request(a))) } else { out.push(.Renew { client: p.word(SPOTIFY_CLIENT).trim().clone() }) }
+}
+
+/// The next step on the way to a track of the queue, or its end.
+priv fn State.go_on(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.media.title == s.spotify.sought || s.spotify.steps == 0 {
+        s.spotify.sought = ""
+        s.spotify.step_at = 0.0
+        s.load_queue(p, w, mut out)
+        return
+    }
+    s.spotify.steps -= 1
+    s.obey(.Next, p, w, mut out)
+    s.spotify.step_at = w.now() + STEP_WAIT
+    s.spotify.asked = false
+}
+
+priv fn State.step(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.spotify.sought == "" { s.spotify.step_at = 0.0; return }
+    if s.spotify.asked { s.go_on(p, w, mut out); return }
+    s.spotify.asked = true
+    s.spotify.step_at = w.now() + STEP_REST
+    s.read_again(w, mut out)
+}

@@ -1,0 +1,315 @@
+/// The weather: what is asked of Open-Meteo, how its answers are read, and how old an answer may be.
+/// Nothing here goes to the network. `Question.answer` is handed the way to fetch an address.
+namespace outside
+
+@derive(Eq, Show)
+pub struct Hour { pub at: f64, pub temp: f64, pub code: i64, pub day: bool }
+
+@derive(Eq, Show)
+pub struct Report {
+    pub city: str
+    pub temp: f64
+    pub feels: f64
+    pub wind: f64
+    pub code: i64
+    pub day: bool
+    pub high: f64
+    pub low: f64
+    pub sunrise: Option<f64> = Option.None
+    pub sunset: Option<f64> = Option.None
+    pub hours: Vec<Hour> = []
+    /// The clock of the city, as seconds ahead of Greenwich.
+    pub offset: i64 = 0
+    pub imperial: bool = false
+    pub humidity: Option<f64> = Option.None
+    pub wind_from: Option<f64> = Option.None
+    pub rain: Option<f64> = Option.None
+    pub uv: Option<f64> = Option.None
+}
+
+/// A place whose weather is asked for. The one the Mac itself is at has "@here" as its query.
+/// Kept under `weather.place` in the form the Swift app wrote, so a city is looked up only once.
+@derive(Eq, Show, std.Json)
+pub struct Spot { pub query: str, pub name: str, pub latitude: f64, pub longitude: f64 }
+
+pub const HERE: str = "@here"
+pub const PLACE_KEY: str = "weather.place"
+
+/// How long an answer stays good, and how often it is looked at.
+pub const GOOD_FOR: f64 = 900.0
+pub const PATIENCE: f64 = 12.0
+
+pub const NO_DATA: str = "No weather data"
+pub const NO_CITY: str = "Set a city in Settings"
+pub const NOT_FOUND: str = "City not found"
+pub const OFFLINE: str = "No connection"
+
+@derive(Eq, Show)
+pub struct Question {
+    /// Tells two questions apart: the place and the units.
+    pub key: str
+    pub query: str
+    /// Known already: where the Mac is, or the city as it was found before.
+    pub spot: Option<Spot>
+    pub imperial: bool
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Found(Report)
+    /// The server answered, but not with the weather.
+    Failed(str)
+    /// No answer, or none that can be read.
+    Silent
+}
+
+@derive(Eq, Show)
+pub struct Answer {
+    pub key: str
+    pub said: Outcome
+    /// The city was looked up, and this is where it is.
+    pub spot: Option<Spot> = Option.None
+}
+
+/// The city that was typed, or the one the time zone is named after.
+pub fn city_query(p: prefs.Table, here: almanac.Here) -> str {
+    let typed = p.word(prefs.WEATHER_CITY).trim()
+    if typed != "" { return typed.clone() }
+    let parts = here.zone_name.split("/")
+    parts[parts.len() - 1].replace("_", " ")
+}
+
+pub fn in_fahrenheit(p: prefs.Table, r: Region) -> bool {
+    match p.word(prefs.WEATHER_UNITS) { "imperial" => true, "metric" => false, _ => r.imperial }
+}
+
+/// `value` with a fixed number of places behind the point.
+pub fn fixed(value: f64, places: i64) -> str {
+    let scale: f64 = if places == 2 { 100.0 } else { 1000.0 }
+    let all = (value.abs() * scale).round().to_i64()
+    let unit = scale.to_i64()
+    let sign = if value < 0.0 && all != 0 { "-" } else { "" }
+    "${sign}${all / unit}.${almanac.padded(all % unit, places.to_u64())}"
+}
+
+/// Text as it stands in the query of an address.
+fn escaped(text: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(text) {
+        let plain = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 46u8 || b == 95u8 || b == 126u8
+        if plain { out.push_char(std.text.Char(b.to_u32())) } else { out.push("%${hex(b / 16u8)}${hex(b % 16u8)}") }
+    }
+    out
+}
+
+fn hex(digit: u8) -> str { let at = digit.to_u64(); "0123456789ABCDEF"[at..at + 1].clone() }
+
+pub fn place_address(query: str) -> str { "https://geocoding-api.open-meteo.com/v1/search?name=${escaped(query)}&count=1" }
+
+pub fn forecast_address(spot: Spot, imperial: bool) -> str {
+    let units = if imperial { "temperature_unit=fahrenheit&wind_speed_unit=mph" } else { "temperature_unit=celsius&wind_speed_unit=kmh" }
+    let now = "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,is_day"
+    let hourly = "temperature_2m,weather_code,is_day,precipitation_probability,uv_index"
+    let daily = "temperature_2m_max,temperature_2m_min,sunrise,sunset"
+    "https://api.open-meteo.com/v1/forecast?latitude=${fixed(spot.latitude, 3)}&longitude=${fixed(spot.longitude, 3)}&current=${now}&hourly=${hourly}&daily=${daily}&timezone=auto&forecast_days=2&${units}"
+}
+
+/// Asks where the city is, if that is not known, and then for its weather. `get` gives the body of an
+/// answer, or nothing when none came.
+pub fn Question.answer(q: Question, now: f64, get: |str| -> Option<Vec<u8>>) -> Answer {
+    let found: Option<Spot> = .None
+    let spot = match q.spot.clone() {
+        .Some(s) => s
+        .None => {
+            if q.query == "" { return Answer { key: q.key.clone(), said: .Failed(NO_CITY) } }
+            let .Some(body) = get(place_address(q.query)) else { return Answer { key: q.key.clone(), said: .Silent } }
+            let .Some(root) = root_of(body) else { return Answer { key: q.key.clone(), said: .Silent } }
+            let .Some(s) = read_place(root, q.query) else { return Answer { key: q.key.clone(), said: .Failed(NOT_FOUND) } }
+            found = .Some(s.clone())
+            s
+        }
+    }
+    let .Some(body) = get(forecast_address(spot, q.imperial)) else { return Answer { key: q.key.clone(), said: .Silent, spot: found } }
+    let .Some(root) = root_of(body) else { return Answer { key: q.key.clone(), said: .Silent, spot: found } }
+    let said: Outcome = match read_forecast(root, spot.name, q.imperial, now) { .Some(r) => .Found(r), .None => .Failed(NO_DATA) }
+    Answer { key: q.key.clone(), said, spot: found }
+}
+
+/// The document, or nothing when the text is not JSON at all.
+fn root_of(body: [u8]) -> Option<std.json.Cursor> {
+    let c = std.json.Cursor.new(body)
+    let probe = c
+    probe.skip_value() catch { _ => { return .None } }
+    .Some(c)
+}
+
+priv fn field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> { c.opt_field(key) catch { _ => .None } }
+
+priv fn number(c: Option<std.json.Cursor>) -> Option<f64> {
+    let .Some(at) = c else { return .None }
+    let value = at.as_f64() catch { _ => { return .None } }
+    .Some(value)
+}
+
+priv fn text_of(c: std.json.Cursor) -> Option<str> {
+    let text = c.as_str() catch { _ => { return .None } }
+    .Some(text)
+}
+
+/// One value of a list, by itself. The lists of an answer are short.
+@derive(Eq, Show)
+enum Cell { Number(f64), Text(str), Other }
+
+fn Cell.number(c: Cell) -> Option<f64> { if c is .Number(x) { .Some(x) } else { .None } }
+
+priv fn cells(c: Option<std.json.Cursor>) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let .Some(list) = c else { return out }
+    let walk = list
+    while true {
+        let next = walk.next_elem() catch { _ => .None }
+        let .Some(one) = next else { break }
+        out.push(if number(.Some(one)) is .Some(x) { .Number(x) } else if text_of(one) is .Some(t) { .Text(t.clone()) } else { .Other })
+    }
+    out
+}
+
+/// A number cut to a whole one. What is missing, broken or absurd is 0.
+priv fn whole(value: Option<f64>) -> i64 {
+    let .Some(x) = value else { return 0 }
+    if x.is_finite() && x.abs() < 1000000.0 { x.trunc().to_i64() } else { 0 }
+}
+
+pub fn read_place(root: std.json.Cursor, query: str) -> Option<Spot> {
+    let .Some(results) = field(root, "results") else { return .None }
+    let first = results.index(0) catch { _ => { return .None } }
+    let .Some(latitude) = number(field(first, "latitude")) else { return .None }
+    let .Some(longitude) = number(field(first, "longitude")) else { return .None }
+    let name = match field(first, "name") { .Some(c) => text_of(c) ?? query.clone(), .None => query.clone() }
+    .Some(Spot { query: query.clone(), name, latitude, longitude })
+}
+
+/// "2026-01-09T14:00" on a clock `offset` seconds ahead of Greenwich.
+pub fn read_moment(text: str, offset: i64) -> Option<f64> {
+    if text.len() != 16 || text[4..5] != "-" || text[7..8] != "-" || text[10..11] != "T" || text[13..14] != ":" { return .None }
+    let .Some(year) = digits(text[0..4]) else { return .None }
+    let .Some(month) = digits(text[5..7]) else { return .None }
+    let .Some(day) = digits(text[8..10]) else { return .None }
+    let .Some(hour) = digits(text[11..13]) else { return .None }
+    let .Some(minute) = digits(text[14..16]) else { return .None }
+    if month < 1 || month > 12 || day < 1 || day > almanac.month_length(year, month) || hour > 23 || minute > 59 { return .None }
+    let days = almanac.Civil { year, month, day }.days()
+    .Some((days * almanac.DAY_SECONDS + hour * 3600 + minute * 60 - offset).to_f64())
+}
+
+priv fn digits(text: str) -> Option<i64> {
+    let out: i64 = 0
+    for b in std.bytes.of_str(text) {
+        if b < 48u8 || b > 57u8 { return .None }
+        out = out * 10 + (b - 48u8).to_i64()
+    }
+    .Some(out)
+}
+
+/// The weather of an answer, or nothing when it has no temperature for now.
+pub fn read_forecast(root: std.json.Cursor, city: str, imperial: bool, now: f64) -> Option<Report> {
+    let .Some(current) = field(root, "current") else { return .None }
+    let .Some(temp) = number(field(current, "temperature_2m")) else { return .None }
+    let offset = whole(number(field(root, "utc_offset_seconds")))
+    let daily = field(root, "daily")
+    let hourly = field(root, "hourly")
+    let times = [moment_of(c, offset) for c in column(hourly, "time")]
+    let temps = column(hourly, "temperature_2m")
+    let codes = column(hourly, "weather_code")
+    let days = column(hourly, "is_day")
+    let hours: Vec<Hour> = []
+    for i in 0..times.len() {
+        if hours.len() >= 7 { break }
+        let .Some(at) = times[i] else { continue }
+        if at <= now || i >= temps.len() { continue }
+        let .Some(warm) = temps[i].number() else { continue }
+        hours.push(Hour {
+            at, temp: warm
+            code: if i < codes.len() { whole(codes[i].number()) } else { 0 }
+            day: if i < days.len() { days[i].number() != .Some(0.0) } else { true }
+        })
+    }
+    // The chance of rain and the UV index are given for the hour that ends at their time, so the hour
+    // going on now is in the first entry still to come.
+    let present = times.find_index({ t => if t is .Some(at) { at > now } else { false } })
+    .Some(Report {
+        city: city.clone(), temp
+        feels: number(field(current, "apparent_temperature")) ?? temp
+        wind: number(field(current, "wind_speed_10m")) ?? 0.0
+        code: whole(number(field(current, "weather_code")))
+        day: number(field(current, "is_day")) != .Some(0.0)
+        high: first_number(daily, "temperature_2m_max") ?? temp
+        low: first_number(daily, "temperature_2m_min") ?? temp
+        sunrise: first_moment(daily, "sunrise", offset)
+        sunset: first_moment(daily, "sunset", offset)
+        hours, offset, imperial
+        humidity: number(field(current, "relative_humidity_2m"))
+        wind_from: number(field(current, "wind_direction_10m"))
+        rain: hour_value(hourly, "precipitation_probability", present)
+        uv: hour_value(hourly, "uv_index", present)
+    })
+}
+
+priv fn column(c: Option<std.json.Cursor>, key: str) -> Vec<Cell> { match c { .Some(at) => cells(field(at, key)), .None => [] } }
+
+priv fn moment_of(c: Cell, offset: i64) -> Option<f64> { if c is .Text(t) { read_moment(t, offset) } else { .None } }
+
+priv fn first_number(c: Option<std.json.Cursor>, key: str) -> Option<f64> {
+    let all = column(c, key)
+    if all.is_empty() { .None } else { all[0].number() }
+}
+
+priv fn first_moment(c: Option<std.json.Cursor>, key: str, offset: i64) -> Option<f64> {
+    let all = column(c, key)
+    if all.is_empty() { .None } else { moment_of(all[0], offset) }
+}
+
+priv fn hour_value(c: Option<std.json.Cursor>, key: str, at: Option<u64>) -> Option<f64> {
+    let .Some(i) = at else { return .None }
+    let all = column(c, key)
+    if i < all.len() { all[i].number() } else { .None }
+}
+
+/// The name of a WMO weather code and the symbol that shows it.
+pub fn condition(code: i64, day: bool) -> (str, str) {
+    if code == 0 { return ("Clear", if day { "sun.max.fill" } else { "moon.stars.fill" }) }
+    if code == 1 || code == 2 { return ("Partly cloudy", if day { "cloud.sun.fill" } else { "cloud.moon.fill" }) }
+    if code == 45 || code == 48 { return ("Fog", "cloud.fog.fill") }
+    if code >= 51 && code <= 57 { return ("Drizzle", "cloud.drizzle.fill") }
+    if code >= 61 && code <= 67 { return ("Rain", "cloud.rain.fill") }
+    if code >= 71 && code <= 77 { return ("Snow", "cloud.snow.fill") }
+    if code >= 80 && code <= 82 { return ("Showers", "cloud.heavyrain.fill") }
+    if code == 85 || code == 86 { return ("Snow showers", "cloud.snow.fill") }
+    if code >= 95 && code <= 99 { return ("Thunder", "cloud.bolt.rain.fill") }
+    ("Cloudy", "cloud.fill")
+}
+
+/// Where the wind comes from, as a point of the compass.
+pub fn compass(degrees: f64) -> str {
+    let names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+    names[whole(.Some((degrees / 45.0).round())).rem_floor(8).to_u64()].clone()
+}
+
+/// "17°"
+pub fn degrees(value: f64) -> str { "${whole(.Some(value.round()))}°" }
+
+/// The clock of the city.
+pub fn Report.zone(r: Report) -> time.TimeZone { time.TimeZone.fixed(r.offset.to_i32(), "") }
+
+/// A made-up report for pictures.
+pub fn Report.demo(here: almanac.Here) -> Report {
+    let day = almanac.wall(here.zone, here.now).day
+    Report {
+        city: "Lisbon", temp: 17.0, feels: 16.0, wind: 12.0, code: 1, day: true, high: 19.0, low: 12.0
+        sunrise: .Some(almanac.instant(here.zone, day, 7 * 3600 + 32 * 60).to_f64())
+        sunset: .Some(almanac.instant(here.zone, day, 17 * 3600 + 16 * 60).to_f64())
+        hours: [Hour { at: here.now + i.to_f64() * 3600.0, temp: 17.0 - i.to_f64(), code: if i > 2 { 61 } else { 2 }, day: i < 3 } for i in 1..8i64]
+        offset: almanac.offset(here.zone, here.now.to_i64())
+        humidity: .Some(60.0), wind_from: .Some(270.0), rain: .Some(10.0), uv: .Some(3.0)
+    }
+}

@@ -1,0 +1,111 @@
+/// The Daylight pane: its ranges, and the links that change them from outside.
+namespace clocks
+
+fn State.daylight(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let .Some(one) = s.watch.clone() else { return }
+    let old = one.settings.clone()
+    match move msg {
+        .Link(text) => {
+            let .Some(link) = daylight.read_link(text) else { return }
+            let asks: Vec<daylight.Ask> = []
+            let it = one.clone()
+            it.follow(link, layout.Ids.next(), clock_now(p, w), mut asks)
+            s.watch = .Some(it)
+            pass_on(asks, mut out)
+        }
+        .Daylight(new) => s.change_daylight(new, p, w, mut out)
+        .ToggleReadout => {
+            if old.enabled { s.change_daylight(daylight.Settings { menu_bar: !old.menu_bar, ..old }, p, w, mut out); return }
+            out.push(.Shared(.Tell { source: "shortcut", symbol: "switch.2", title: "Daylight is switched off", detail: "Turn it on in Settings, Daylight", seconds: 4.0 }))
+        }
+        .PaneShown => {
+            s.pane.range = if old.ranges.len() > 0 { old.ranges[0].id.clone() } else { "" }
+            s.pane.draft = .None
+            // Another one may have been made since.
+            out.push(.ListShortcuts)
+        }
+        .Shortcuts(names) => s.pane.shortcuts = names
+        .OpenRange(id) => { s.pane.range = if s.pane.range == id { "" } else { id }; s.pane.draft = .None }
+        .AddRange => {
+            let id = layout.Ids.next()
+            let name = if old.ranges.len() == 0 { "Workday" } else { "Range ${old.ranges.len() + 1}" }
+            let list = old.ranges.clone()
+            list.push(daylight.Range { id: id.clone(), name })
+            s.change_ranges(list, p, w, mut out)
+            s.pane.range = id
+        }
+        .MoveRange { id, by } => {
+            let list = old.ranges
+            let .Some(at) = list.find_index({ r => r.id == id }) else { return }
+            let to = at.to_i64() + by
+            if to < 0 || to >= list.len().to_i64() { return }
+            list.swap(at, to.to_u64())
+            s.change_ranges(list, p, w, mut out)
+        }
+        .RemoveRange(id) => {
+            let list = [r.clone() for r in old.ranges if r.id != id]
+            if s.pane.range == id { s.pane.range = if list.len() > 0 { list[0].id.clone() } else { "" } }
+            s.change_ranges(list, p, w, mut out)
+        }
+        .EditRange(range) => s.change_ranges([if r.id == range.id { range.clone() } else { r.clone() } for r in old.ranges], p, w, mut out)
+        .SameHours { id, same } => {
+            let .Some(range) = old.ranges.find({ r => r.id == id }) else { return }
+            if !same {
+                // Each day starts from the shared hours.
+                for day in daylight.week(true) { if range.per_day.get_cloned(day.number()) is .None { range.per_day.insert(day.number(), range.every_day) } }
+            }
+            s.daylight(.EditRange(daylight.Range { same_every_day: same, ..range }), p, w, mut out)
+        }
+        .TypeTime { slot, text } => {
+            if typed_time(text) is .Some(t) && old.ranges.find({ r => r.id == slot.range }) is .Some(range) {
+                let span = hours_of(range, slot.day)
+                let new = if slot.end { daylight.Span { end: t, ..span } } else { daylight.Span { start: t, ..span } }
+                s.daylight(.EditRange(with_hours(range, slot.day, new)), p, w, mut out)
+            }
+            s.pane.draft = .Some(Draft { slot, text })
+        }
+        .EndTime => s.pane.draft = .None
+        .PickShortcut(id) => {
+            let .Some(range) = old.ranges.find({ r => r.id == id }) else { return }
+            let chosen = range.shortcut_at_end
+            let names = s.pane.shortcuts.clone()
+            // The chosen one stays in the list even when it is gone from this Mac.
+            if chosen != "" && !names.any({ n => n == chosen }) { names.insert(0, chosen.clone()) catch { _ => return } }
+            let list: Vec<film.Entry<Msg>> = [film.checked("None", chosen == "", .EditRange(daylight.Range { shortcut_at_end: "", ..range.clone() }))]
+            for n in names { list.push(film.checked(n, n == chosen, .EditRange(daylight.Range { shortcut_at_end: n.clone(), ..range.clone() }))) }
+            out.push(.Menu(list))
+        }
+        .Copy(text) => out.push(.Shared(.Copy(text)))
+        _ => {}
+    }
+}
+
+priv fn State.change_ranges(mut s: State, ranges: [daylight.Range], p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(one) = s.watch else { return }
+    s.change_daylight(daylight.Settings { ranges: ranges.to_vec(), ..one.settings.clone() }, p, w, mut out)
+}
+
+/// The hours of a day, 0 being every day. A day that was never set has the shared hours and is off.
+fn hours_of(range: daylight.Range, day: i64) -> daylight.Span {
+    if day == 0 { return range.every_day }
+    range.per_day.get_cloned(day) ?? daylight.Span { on: false, ..range.every_day }
+}
+
+fn with_hours(range: daylight.Range, day: i64, span: daylight.Span) -> daylight.Range {
+    if day == 0 { return daylight.Range { every_day: span, ..range.clone() } }
+    let days = range.per_day.clone()
+    days.insert(day, span)
+    daylight.Range { per_day: days, ..range.clone() }
+}
+
+/// A time as someone types it: "9:30", "17", "5 pm".
+fn typed_time(text: str) -> Option<daylight.ClockTime> {
+    let low = text.lower()
+    let half: Option<bool> = if low.contains("p") { .Some(true) } else if low.contains("a") { .Some(false) } else { .None }
+    let digits = ""
+    for c in low.chars() { if c == ':' || (c >= '0' && c <= '9') { digits.push_char(c) } }
+    let .Some(time) = daylight.clock_time(if digits.contains(":") { digits } else { "$digits:00" }) else { return .None }
+    let .Some(after_noon) = half else { return .Some(time) }
+    if time.hour < 1 || time.hour > 12 { return .None }
+    .Some(daylight.ClockTime { hour: time.hour % 12 + (if after_noon { 12 } else { 0 }), ..time })
+}

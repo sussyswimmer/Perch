@@ -1,0 +1,71 @@
+/// What one feature has to know of another. Nobody has to think of it where things change: after every
+/// message what there is now is held against what was told last.
+namespace core
+
+struct Told {
+    layout: Option<layout.Layout> = Option.None
+    editing: bool = false
+    /// The open apps without a place, and the tiles that hold folders or apps.
+    open: Vec<str> = []
+    tiles: Vec<layout.Tile> = []
+    /// The tab or the page that the panel in the menu bar shows.
+    tab: Option<str> = Option.None
+    /// The pane about Daylight is in sight.
+    daylight: bool = false
+    typing: bool = false
+    /// Something of the tiles with folders is open over the bar, where the card of a tile would be.
+    sheet: bool = false
+    shelf: bool = false
+}
+
+priv fn holds_things(one: layout.Tile) -> bool { one.kind is .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf }
+
+/// Tells the features what changed in another one. True when there was something to tell.
+fn State.tell(mut s: State) -> bool needs { layout.Ids } {
+    let news = false
+    let song = s.music.song_look(s.prefs, s.dock.layout.space().look)
+    if song != s.dock.song { s.dock.song = move song; s.redraw = true; news = true }
+    s.dock.playing = s.world.media.loaded
+    s.dock.held = s.world.popover is .Some(_) || s.folders.is_open() || s.hover.holds(s.prefs, s.world)
+    s.library.around.editing = s.dock.editing
+    s.settings.place_problem = s.outside.whereabouts.problem.clone() ?? ""
+
+    let same = if s.told.layout is .Some(l) { l == s.dock.layout } else { false }
+    let moved = !same
+    if !same || s.told.editing != s.dock.editing {
+        news = true
+        s.told.layout = .Some(s.dock.layout.clone())
+        s.told.editing = s.dock.editing
+        s.to_settings(.Layout { layout: s.dock.layout.clone(), editing: s.dock.editing })
+    }
+    let open = s.dock.unplaced()
+    if moved || open != s.told.open {
+        let tiles: Vec<layout.Tile> = []
+        for space in s.dock.layout.spaces { for one in space.tiles { if holds_things(one) { tiles.push(one.clone()) } } }
+        if open != s.told.open || tiles != s.told.tiles {
+            news = true
+            s.told.open = open.clone()
+            s.told.tiles = tiles.clone()
+            s.to_folders(.Around { open: move open, tiles: move tiles })
+        }
+    }
+    let tab = s.library.panel_shows(s.prefs)
+    if tab != s.told.tab { news = true; s.told.tab = tab.clone(); s.to_gauges(.Tab(move tab)) }
+
+    let daylight = s.settings.open && s.settings.router.pane == "daylight"
+    if daylight != s.told.daylight {
+        news = true
+        s.told.daylight = daylight
+        if daylight { s.to_clocks(.PaneShown) }
+    }
+    let typing = s.hover.typing
+    if typing != s.told.typing {
+        news = true
+        s.told.typing = typing
+        if !typing { s.to_clocks(.Typing(false)) }
+    }
+    let (sheet, shelf) = (s.folders.is_open(), s.world.shows("folders.shelf"))
+    if sheet != s.told.sheet { news = true; s.told.sheet = sheet; s.to_hover(.Block { by: "folder", on: sheet }) }
+    if shelf != s.told.shelf { news = true; s.told.shelf = shelf; s.to_hover(.Block { by: "shelf", on: shelf }) }
+    news
+}

@@ -1,0 +1,354 @@
+/// What the folders know, what can happen to them, and what they ask for.
+namespace folders
+
+/// The files on the shelf, the newest first. The name is the Swift app's.
+pub const SHELF: str = "shelf"
+/// The popover of the shelf.
+pub const SHELF_POPOVER: str = "folders.shelf"
+/// The sheet needs this long to fly back into its tile.
+pub const LEAVING: f64 = 0.34
+/// How long a download pushes its icon down.
+pub const DIP: f64 = 0.1
+/// Files pulled further than this are on their way out of the window.
+pub const PULL: f64 = 3.0
+/// A press that slips less than this is still a click.
+pub const SLIP: f64 = 12.5
+/// The watch of the Trash, whose tile has no folder of its own.
+pub const TRASH: str = "trash"
+
+/// What a sheet shows.
+@derive(Eq, Show)
+pub enum Source {
+    /// The open apps that have no place on the bar.
+    OpenApps
+    Group { id: str }
+    Folder { path: str, newest_first: bool }
+}
+
+@derive(Eq, Show)
+pub struct Sheet {
+    /// The tile it grew out of.
+    pub id: str
+    pub source: Source
+    /// The display, and the tile as macOS places it: from the bottom left of the main display.
+    pub display: place.Rect
+    pub origin: place.Rect
+    /// Opens above the tile. In the middle when the tile is not on the bar.
+    pub above: bool = true
+    pub radius: f64 = 0.0
+    pub page: u64 = 0
+    /// True from the moment it may fly, false again when it flies back.
+    pub shown: bool = false
+    /// When it is gone for good, or 0 while it is open.
+    pub gone_at: f64 = 0.0
+}
+
+@derive(Eq, Show)
+pub struct File {
+    pub path: str
+    pub folder: bool = false
+    /// A folder that macOS shows as one file, such as an app.
+    pub package: bool = false
+}
+
+pub fn File.name(f: File) -> str { last(f.path) }
+
+/// A plain folder or an app: not a package such as a photo library, whose look is its own.
+pub fn File.takes_icon(f: File) -> bool { f.folder && (!f.package || f.path.ends_with(".app")) }
+
+@derive(Eq, Show)
+pub enum Files { Loading, Closed, Ready(Vec<File>) }
+
+/// A small picture of what is in a file, in a box of the Mac half.
+@derive(Eq, Show)
+pub struct Thumb { pub path: str, pub number: u64, pub serial: u64 }
+
+/// How many times something changed in the folder of a tile since it was opened last.
+@derive(Eq, Show)
+pub struct Fresh { pub id: str, pub path: str, pub count: u64 = 0 }
+
+/// A folder macOS is to watch.
+@derive(Eq, Show)
+pub struct Watch { pub id: str, pub path: str }
+
+@derive(Eq, Show)
+pub struct Click { pub path: str = "", pub at: f64 = 0.0 }
+
+/// Boxes of the Mac half with the Trash, empty and full. 0 is none.
+@derive(Copy, Eq, Show)
+pub struct Art { pub empty: u64 = 0, pub full: u64 = 0 }
+
+pub struct State {
+    pub sheet: Option<Sheet> = Option.None
+    /// The sheet's window has its look and its place, and may be shown.
+    pub dressed: bool = false
+    /// The open apps without a place, and the tiles of this package on the bar and in the notch.
+    pub open_apps: Vec<str> = []
+    pub tiles: Vec<layout.Tile> = []
+    /// Tiles that are drawn elsewhere than on the bar, such as in the notch, where they are.
+    pub places: Vec<world.Spot> = []
+    /// What the Finder calls things, by path.
+    pub names: std.Map<str, str> = std.Map.new()
+    /// The picture files of the icons the person chose, by path.
+    pub icons: std.Map<str, str> = std.Map.new()
+    pub files: Files = Files.Loading
+    pub thumbs: Vec<Thumb> = []
+    /// A group name being typed. None while the text is as the group is called.
+    pub typed: Option<str> = Option.None
+    /// Apps are held over the sheet.
+    pub held: bool = false
+    /// The last tile that was clicked, and the last file on the shelf.
+    pub tapped: Click = Click {}
+    pub picked: Click = Click {}
+    /// Two clicks within this time are one double click. The Mac half knows the person's own.
+    pub double: f64 = 0.5
+    /// The file that left the window with the pointer since the button went down.
+    pub pulled: str = ""
+    pub fresh: Vec<Fresh> = []
+    /// The Downloads tile on which something has just landed, and until when it shows that.
+    pub dip: Click = Click {}
+    pub trash_full: bool = false
+    pub trash_art: Art = Art {}
+    /// The Trash could be seen when this was last looked at.
+    pub trash_seen: bool = false
+    /// What the Shortcuts app has, for the settings. None before it was asked.
+    pub shortcuts: Option<Vec<str>> = Option.None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// From the bar and the notch, whenever one of them changes: the open apps without a place, and the
+    /// tiles of this package, whether they can be seen or not.
+    Around { open: Vec<str>, tiles: Vec<layout.Tile> }
+    Places(Vec<world.Spot>)
+    Names(Vec<(str, str)>)
+    Icons(Vec<(str, str)>)
+    /// A click on a tile. `side` and `radius` are those it is drawn with.
+    Tap { tile: layout.Tile, side: f64, radius: f64 }
+    /// The sheet of a tile opens, or closes when it is the open one.
+    Toggle { tile: layout.Tile, side: f64, radius: f64 }
+    /// The sheet's window is ready.
+    Dressed
+    /// The sheet leaves its tile.
+    Fly
+    Close
+    Step { by: i64 }
+    Page { to: u64 }
+    Type { text: str }
+    Rename
+    /// The contents of the sheet's folder. None when macOS does not let Perch in.
+    Read { path: str, files: Option<Vec<File>> }
+    Thumb(Thumb)
+    /// Something changed in the folder of this watch.
+    Changed { id: str }
+    Tick
+    /// Files are held over the sheet's window, or no longer.
+    Hover { x: f64, y: f64 }
+    Away
+    Dropped { x: f64, y: f64, files: Vec<str> }
+    /// Files let go over a tile.
+    Given { tile: layout.Tile, files: Vec<str> }
+    /// The button goes down on a file, pulls it out, or is let go again.
+    Press
+    Pull { path: str, shelf: bool }
+    LetGo { path: str, app: bool }
+    /// Opens a file or an app of the sheet, and closes the sheet.
+    Open { path: str, app: bool }
+    OpenFolder { path: str }
+    Reveal { path: str }
+    QuickLook { path: str }
+    CopyFile { path: str }
+    CopyText { text: str }
+    Throw { path: str }
+    /// Files went into the Trash, or did not.
+    Thrown
+    Hide { path: str }
+    QuitApp { path: str }
+    Change(Edit)
+    PickIcon { path: str }
+    ResetIcon { path: str }
+    /// The menu of a cell in the sheet.
+    CellMenu { path: str }
+    OpenTrash
+    AskToEmpty
+    Empty
+    Trash { full: bool }
+    TrashArt { empty: u64, full: u64 }
+    RunShortcut { name: str }
+    ChooseShortcuts
+    ListShortcuts
+    Shortcuts(Vec<str>)
+    Shelve { files: Vec<str> }
+    Unshelve { path: str }
+    ClearShelf
+    ShelfReveal { path: str }
+    /// The button goes up on a file of the shelf. Twice opens it.
+    ShelfClick { path: str }
+    ShelfOpen { path: str }
+    /// How fast two clicks have to be.
+    Double { seconds: f64 }
+    /// Keeps a click on the sheet from reaching the veil under it.
+    Stay
+}
+
+/// A change to what the person has on the bar and in the notch. `edited` makes it.
+@derive(Eq, Show)
+pub enum Edit {
+    /// Apps go into a group, as far as there is room.
+    Fill { id: str, files: Vec<str> }
+    Leave { id: str, path: str }
+    /// Out of the group and onto the bar.
+    Back { id: str, path: str }
+    Name { id: str, label: Option<str> }
+    Keep { path: str }
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    Edit(Edit)
+    /// Gives an app or a folder its own icon back.
+    ResetIcon { path: str }
+    /// Closes the notch, which would lie over what comes next.
+    CloseNotch
+    /// Sends `yes` while the Option key is down, else `no`.
+    IfOption { yes: Msg, no: Msg }
+    /// Brings the sheet to the front, with the keys.
+    Front
+    Name(Vec<str>)
+    Read { path: str, newest_first: bool }
+    /// Small pictures of these files. An empty list lets go of all there are.
+    Draw { paths: Vec<str> }
+    Pull { path: str, shelf: bool }
+    QuickLook { path: str }
+    CopyFile { path: str }
+    Throw { files: Vec<str> }
+    Hide { path: str }
+    QuitApp { path: str }
+    LookAtTrash
+    EmptyTrash
+    RunShortcut { name: str }
+    ListShortcuts
+}
+
+/// The last part of a path.
+pub fn last(path: str) -> str {
+    let parts = [one.clone() for one in path.split("/") if one != ""]
+    if parts.is_empty() { path.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+/// The folder a path is in, by name.
+pub fn parent(path: str) -> str {
+    let parts = [one.clone() for one in path.split("/") if one != ""]
+    if parts.len() < 2 { "/" } else { parts[parts.len() - 2].clone() }
+}
+
+priv fn stem(name: str) -> str { if name.ends_with(".app") { name[0..name.len() - 4].clone() } else { name.clone() } }
+
+/// What the person knows an app or a folder by.
+pub fn State.name(s: State, path: str, w: world.World) -> str {
+    if s.names.get_cloned(path) is .Some(n) { return n.clone() }
+    if w.apps.find({ a => a.path == path }) is .Some(a) && a.name != "" { return a.name.clone() }
+    stem(last(path))
+}
+
+/// The name of a group: its own, or that of its first two apps.
+pub fn State.group_title(s: State, t: layout.Tile, w: world.World) -> str {
+    if t.label is .Some(l) { return l.clone() }
+    let apps = t.paths ?? Vec.new<str>()
+    if apps.is_empty() { return "Empty Group" }
+    let names = std.text.join([s.name(one, w) for one in apps[0..least(apps.len(), 2)]], ", ")
+    if apps.len() > 2 { "${names}…" } else { names }
+}
+
+pub fn State.tile(s: State, id: str) -> Option<layout.Tile> { s.tiles.find({ t => t.id == id }) }
+
+/// The folder of a tile.
+pub fn folder_of(t: layout.Tile, w: world.World) -> str {
+    if t.kind == .Folder && t.path is .Some(path) { path.clone() } else { "${w.home}/Downloads" }
+}
+
+/// What a tile opens, if it opens into a sheet.
+pub fn source_of(t: layout.Tile, w: world.World) -> Option<Source> {
+    match t.kind {
+        .ActiveApps => .Some(.OpenApps)
+        .AppGroup => .Some(.Group { id: t.id.clone() })
+        .Folder | .Downloads => .Some(.Folder { path: folder_of(t, w), newest_first: t.kind == .Downloads })
+        _ => .None
+    }
+}
+
+/// The apps of a sheet. None for a folder.
+pub fn State.apps(s: State, source: Source) -> Vec<str> {
+    match source {
+        .OpenApps => s.open_apps.clone()
+        .Group { id } => if s.tile(id) is .Some(t) { t.paths ?? Vec.new<str>() } else { [] }
+        .Folder { .. } => []
+    }
+}
+
+pub fn State.title(s: State, source: Source, w: world.World) -> str {
+    match source {
+        .OpenApps => "Active Apps"
+        .Group { id } => if s.tile(id) is .Some(t) { s.group_title(t, w) } else { "App Group" }
+        .Folder { path, .. } => s.name(path, w)
+    }
+}
+
+/// How many things are in the sheet.
+pub fn State.count(s: State, source: Source) -> u64 {
+    if !(source is .Folder { .. }) { return s.apps(source).len() }
+    if s.files is .Ready(files) { files.len() } else { 0 }
+}
+
+pub fn State.grid(s: State, source: Source) -> Grid { grid(source is .Folder { .. }, s.count(source)) }
+
+/// The page that is shown. What the sheet holds may have shrunk since it was chosen.
+pub fn State.page(s: State, one: Sheet) -> u64 { least(one.page, s.grid(one.source).pages - 1) }
+
+/// The files on the page that is shown.
+pub fn State.page_files(s: State) -> Vec<File> {
+    let .Some(one) = s.sheet else { return [] }
+    let .Ready(files) = s.files else { return [] }
+    let from = s.page(one) * PER_PAGE
+    if from >= files.len() { return [] }
+    [f.clone() for f in files[from..least(files.len(), from + PER_PAGE)]]
+}
+
+/// True while a sheet is open or on its way. The hover cards stay away, and the bar stays up.
+pub fn State.is_open(s: State) -> bool { s.sheet is .Some(one) && one.gone_at == 0.0 }
+
+/// The files on the shelf.
+pub fn shelf(p: prefs.Table) -> Vec<str> { p.words(SHELF) }
+
+/// Whether a tile can be seen, on the bar or in the open notch.
+pub fn State.is_seen(s: State, t: layout.Tile, w: world.World) -> bool {
+    w.bar.spot(t.id) is .Some(_) || s.places.any({ one => one.id == t.id }) && w.notch_tiles.contains(t.kind)
+}
+
+/// The folders to watch: those of the tiles that can be seen and were opened before, so that macOS
+/// never asks about a folder nobody clicked; and the Trash while its tile can be seen.
+pub fn State.watches(s: State, w: world.World) -> Vec<Watch> {
+    let out = [Watch { id: f.id.clone(), path: f.path.clone() } for f in s.fresh]
+    if w.shows_tile([.Trash]) && w.home != "" { out.push(Watch { id: TRASH, path: "${w.home}/.Trash" }) }
+    out
+}
+
+/// How often something changed in the folder of a tile since it was opened last.
+pub fn State.fresh_in(s: State, id: str) -> u64 { if s.fresh.find({ f => f.id == id }) is .Some(f) { f.count } else { 0 } }
+
+/// What VoiceOver and the small label beside a tile say.
+pub fn State.tip(s: State, t: layout.Tile, w: world.World) -> str {
+    match t.kind {
+        .ActiveApps => if s.open_apps.is_empty() { "Active Apps: every open app is in the dock" } else { "Active Apps" }
+        .AppGroup => (t.label ?? "App Group").clone()
+        .Folder | .Downloads => s.name(folder_of(t, w), w)
+        .Trash => "Trash"
+        .Shortcuts => "Shortcuts"
+        .Shelf => "File Shelf"
+        _ => ""
+    }
+}

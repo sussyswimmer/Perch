@@ -6,7 +6,10 @@ namespace core
 priv const SAME_CLICK: f64 = 0.25
 
 /// The features that have to know where the pointer is, and the popover that closes with a click beside it.
-pub fn State.needs_pointer(s: State) -> bool { s.dock.needs_pointer(s.prefs) || s.world.popover is .Some(_) }
+pub fn State.needs_pointer(s: State) -> bool {
+    s.dock.needs_pointer(s.prefs) || s.world.popover is .Some(_)
+        || s.hover.needs_pointer(s.world) || library.needs_pointer(s.library, s.world) || music.needs_pointer(s.music, s.world)
+}
 
 fn State.look_at_pointer(mut s: State, x: f64, y: f64, pressed: bool, clicks: u64) needs { layout.Ids } {
     s.world.pointer = place.Point { x, y }
@@ -21,10 +24,11 @@ fn State.look_at_pointer(mut s: State, x: f64, y: f64, pressed: bool, clicks: u6
     s.hear(.Pointer)
 }
 
-/// Writes down where the bar and its pieces are, and tells the features when something moved.
-fn State.see_bar(mut s: State) needs { layout.Ids } {
+/// Writes down where the bar and its pieces are, and tells the features when something moved. True when
+/// there was something to tell.
+fn State.see_bar(mut s: State) -> bool needs { layout.Ids } {
     let now = s.bar()
-    if now == s.world.bar { return }
+    if now == s.world.bar { return false }
     let hover = now.over != s.world.bar.over
     let moved = world.Bar { over: s.world.bar.over.clone(), aim: s.world.bar.aim.clone(), ..now.clone() } != s.world.bar
     s.world.bar = move now
@@ -33,6 +37,7 @@ fn State.see_bar(mut s: State) needs { layout.Ids } {
         s.hear(.Bar)
     }
     if hover { s.hear(.Hover) }
+    true
 }
 
 /// A part of a window on the screen. `corner` is the window's upper left one.
@@ -46,7 +51,7 @@ priv fn State.bar(s: State) -> world.Bar {
     let corner = place.Point { x: all.x + ((all.w.to_f32() - size.w) / 2.0).to_f64(), y: all.y + size.h.to_f64() }
     let (pieces, bar, radius) = s.dock.pieces(s.prefs)
     world.Bar {
-        rect: on_screen(bar, corner), radius, side: s.dock.icon_size(s.prefs), look: .Some(s.dock.layout.space().look.clone())
+        rect: on_screen(bar, corner), radius, side: s.dock.icon_size(s.prefs), look: .Some(s.dock.look())
         spots: [world.Spot { id: one.id.clone(), kind: one.kind, path: one.path.clone(), rect: on_screen(one.rect, corner) } for one in pieces]
         over: s.dock.over.clone(), aim: s.dock.aim.clone(), away: s.dock.hidden, busy: s.dock.editing || s.dock.drag is .Some(_)
     }

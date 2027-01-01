@@ -1,0 +1,57 @@
+namespace settings
+
+test "the search finds a pane by its name first and then single settings" {
+    assert hits("  ").is_empty()
+    let spaces = hits("space")
+    assert spaces[0] == Hit { pane: "spaces", text: "Spaces" }
+    assert spaces.any({ h => h == Hit { pane: "spaces", text: "New Space" } })
+    assert hits("ICONS")[0].pane == "icons"
+    assert hits("wéathér") == [Hit { pane: "widgets", text: "Weather" }]
+    assert hits("spotlight") == [Hit { pane: "launcher", text: "Spotlight" }]
+    assert hits("nothing like this").is_empty()
+}
+
+test "every pane has words, a place in the sidebar and a symbol" {
+    let order = sidebar_order()
+    assert order.len() == PANES.len()
+    for p in PANES {
+        assert !keywords(p.0).is_empty()
+        assert order.any({ id => id == p.0 })
+        assert p.3.len() > 10
+    }
+    assert pane_info("cleaner").outline() == "internaldrive"
+    assert pane_info("features").outline() == "switch.2"
+    assert pane_info("gone").id == "general"
+}
+
+test "the way back and forward" {
+    let r = Router {}
+    r.go("dock")
+    r.go("dock")
+    r.go("icons")
+    assert r.back == ["general", "dock"]
+    r.go_back()
+    assert r.pane == "dock" && r.forward == ["icons"]
+    r.go_forward()
+    assert r.pane == "icons" && r.forward.is_empty()
+    r.go_back()
+    r.go_back()
+    r.go_back()
+    assert r.pane == "general" && r.forward == ["icons", "dock"]
+    r.go("music")
+    assert r.forward.is_empty() && r.back == ["general"]
+    r.go("no such pane")
+    assert r.pane == "music"
+}
+
+test "the arrow keys stop at the ends of the sidebar" {
+    let r = Router {}
+    r.step(-1)
+    assert r.pane == "general"
+    r.step(2)
+    assert r.pane == "cleaner"
+    r.step(1)
+    assert r.pane == "dock"
+    r.step(99)
+    assert r.pane == "permissions"
+}

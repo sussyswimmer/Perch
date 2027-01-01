@@ -96,7 +96,7 @@ pub fn State.pieces(s: State, p: prefs.Table) -> (Vec<Piece>, ui.Rect, f64) {
         }
         out.push(Piece { id: one.id.clone(), kind, path, rect: ui.Rect { x: f.left + one.x.to_f32(), y: f.top + PAD_TOP, w: one.w.to_f32(), h: h.to_f32() } })
     }
-    (move out, ui.Rect { x: f.left, y: f.top, w: f.wide, h: bar_height(h) }, s.layout.space().look.radius * h / 56.0)
+    (move out, ui.Rect { x: f.left, y: f.top, w: f.wide, h: bar_height(h) }, s.look().radius * h / 56.0)
 }
 
 /// The piece of the bar under a point of the window.
@@ -112,8 +112,17 @@ pub fn State.piece_at(s: State, p: prefs.Table, x: f64, y: f64) -> Option<Place>
 
 /// Draws the dock. `tile` draws every tile that is neither an app, a gap nor a link.
 pub fn view<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    view_with(s, p, mut v, wrap, tile, { _id, path, side, style, mut v => plain_icon(path, side, style, mut v) }, { one, t, mut v => plain_link(one, t, mut v) })
+}
+
+/// The same where the person's own icons and the pictures of the sites are known. `icon` draws the one of
+/// an app as large as it is told and calls it "icon", `link` the face of a link's tile.
+pub fn view_with<M: std.Storable>(
+    s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()
+    icon: |str, str, f64, ui.Style, mut ui.View<M>| -> (), link: |layout.Tile, film.Tile, mut ui.View<M>| -> ()
+) {
     let h = s.icon_size(p)
-    let look = s.layout.space().look
+    let look = s.look()
     let t = film.Tile.new(look, h)
     let places = s.places(p, h)
     let f = s.frame(p, places, h)
@@ -135,10 +144,10 @@ pub fn view<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: 
         for i in 0..places.len() {
             // The piece in the hand goes last, over all the others.
             if s.drag is .Some(d) && d.live && d.id == places[i].id { held = .Some(i); continue }
-            if s.piece(p, t, f, places[i], mut v, wrap, { move one, move t, mut v => tile(move one, move t, mut v) }) { over = .Some(i) }
+            if s.piece(p, t, f, places[i], mut v, wrap, { move one, move t, mut v => tile(move one, move t, mut v) }, icon, link) { over = .Some(i) }
         }
-        if held is .Some(i) { let _ = s.piece(p, t, f, places[i], mut v, wrap, { move one, move t, mut v => tile(move one, move t, mut v) }) }
-        if over is .Some(i) && held is .None && !s.editing && s.piece_name(places[i]) is .Some(name) {
+        if held is .Some(i) { let _ = s.piece(p, t, f, places[i], mut v, wrap, { move one, move t, mut v => tile(move one, move t, mut v) }, icon, link) }
+        if over is .Some(i) && held is .None && !s.editing && s.piece_name(places[i], p) is .Some(name) {
             bubble(name, f.left + (places[i].x + places[i].w / 2.0).to_f32(), f.window.w, f.top + PAD_TOP - s.grown(p, h) - 30.0, mut v)
         }
         if s.drag is .Some(d) && d.removing && held is .Some(i) {
@@ -161,10 +170,10 @@ priv fn State.grown(s: State, p: prefs.Table, h: f64) -> f32 {
 
 priv fn State.grows(s: State, p: prefs.Table) -> bool { p.flag(prefs.MAGNIFY) && !s.still && !s.editing && !(s.drag is .Some(_)) }
 
-/// The name that floats over a piece under the pointer.
-priv fn State.piece_name(s: State, one: Place) -> Option<str> {
+/// The name that floats over a piece under the pointer. An open app shows its windows there instead.
+priv fn State.piece_name(s: State, one: Place, p: prefs.Table) -> Option<str> {
     match one.what {
-        .App(path) => if path == "" { .None } else { .Some(s.name(path)) }
+        .App(path) => if path == "" || (p.flag(prefs.PREVIEWS) && s.app(path) is .Some(_)) { .None } else { .Some(s.name(path)) }
         .Tile(t) => if t.kind == .Link { .Some(link_name(t)) } else { .None }
         _ => .None
     }
@@ -172,7 +181,7 @@ priv fn State.piece_name(s: State, one: Place) -> Option<str> {
 
 /// One piece of the bar at its place, or where the hand holds it. True while the pointer is on an
 /// icon that shows its name.
-priv fn State.piece<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, f: Frame, one: Place, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) -> bool {
+priv fn State.piece<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, f: Frame, one: Place, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> (), icon: |str, str, f64, ui.Style, mut ui.View<M>| -> (), link: |layout.Tile, film.Tile, mut ui.View<M>| -> ()) -> bool {
     let side = f.h.to_f32()
     let w = one.w.to_f32()
     let x = f.left + one.x.to_f32()
@@ -190,10 +199,10 @@ priv fn State.piece<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, f: 
         let body = v.style(ui.Style { animate: true, transition: move_in, opacity: faded })
         v.stack("piece", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: side + PAD_BOTTOM }, style: body }) { mut v =>
             match one.what {
-                .App(path) => if path == "" { s.no_app(t, one.id, mut v, wrap) } else { over = s.icon(p, t, one.id, path, mut v, wrap) }
+                .App(path) => if path == "" { s.no_app(t, one.id, mut v, wrap) } else { over = s.icon(p, t, one.id, path, mut v, wrap, icon) }
                 .Gap(g) => s.gap(t, one.id, g, w, mut v, wrap)
                 .Divider => divider(t, mut v)
-                .Tile(kept) => if kept.kind == .Link { over = s.link(p, t, kept, mut v, wrap) } else {
+                .Tile(kept) => if kept.kind == .Link { over = s.link(p, t, kept, mut v, wrap, link) } else {
                     v.col("tile", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: side } }) { mut v => tile(kept.clone(), t.clone(), mut v) }
                     v.on_right_click(wrap(.Menu { id: one.id.clone() }))
                     s.aimed(t, kept, w, mut v)
@@ -309,15 +318,19 @@ priv fn dashed(mut c: ui.canvas.Ctx, w: f32, h: f32, r: f32, ink: ui.Color) {
     c.arc(ui.canvas.Pt.new(x0 + r, y0 + r), r, 2.0 * quarter, 3.0 * quarter, pen)
 }
 
+priv fn plain_icon<M>(path: str, side: f64, style: ui.Style, mut v: ui.View<M>) {
+    let look = v.style(style)
+    v.icon_styled("icon", path, ui.Size { w: side.to_f32(), h: side.to_f32() }, ui.IconSpec { kind: .File, tint: .Native {} }, look)
+}
+
 /// An app: its icon, growing under the pointer, and a dot while it runs. True while the pointer is on it.
-priv fn State.icon<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, id: str, path: str, mut v: ui.View<M>, wrap: |move Msg| -> M) -> bool {
+priv fn State.icon<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, id: str, path: str, mut v: ui.View<M>, wrap: |move Msg| -> M, face: |str, str, f64, ui.Style, mut ui.View<M>| -> ()) -> bool {
     let side = t.h.to_f32()
     let over = v.is_hovered(v.scope_id().child("icon"))
     let grown = if over && s.grows(p) { p.number(prefs.MAGNIFY_SCALE).to_f32() } else { 1.0 }
     let scale = v.spring("grow", grown, motion.REFLOW)
     let faded: f32 = if s.is_launching(path) { 0.45 } else { 1.0 }
-    let look = v.style(ui.Style { opacity: faded, pressed_opacity: .Some(0.6), scale, anchor_y: 1.0 })
-    v.icon_styled("icon", path, ui.Size { w: side, h: side }, ui.IconSpec { kind: .File, tint: .Native {} }, look)
+    face(id, path, t.h, ui.Style { opacity: faded, pressed_opacity: .Some(0.6), scale, anchor_y: 1.0 }, mut v)
     v.on_click(wrap(.Open { path: path.clone() }))
     held(mut v, id, { move m => wrap(move m) })
     v.on_right_click(wrap(.Menu { id: id.clone() }))
@@ -346,40 +359,42 @@ priv fn State.no_app<M: std.Storable>(s: State, t: film.Tile, id: str, mut v: ui
     v.describe_label("Choose app")
 }
 
-/// A web address: the first letter of its name on a tile, with a small arrow so that it is not taken
-/// for an app.
-priv fn State.link<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, kept: layout.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M) -> bool {
+/// A web address on its tile, which grows under the pointer like an icon.
+priv fn State.link<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, kept: layout.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M, face: |layout.Tile, film.Tile, mut ui.View<M>| -> ()) -> bool {
     let h = t.h.to_f32()
-    let side = h * 0.84
-    let name = link_name(kept)
     let over = v.is_hovered(v.scope_id().child("link"))
     let scale = v.spring("grow", if over && s.grows(p) { p.number(prefs.MAGNIFY_SCALE).to_f32() } else { 1.0 }, motion.REFLOW)
     let whole = v.style(ui.Style { scale, anchor_y: 1.0, pressed_opacity: .Some(0.6) })
-    v.stack("link", ui.Box { w: .Fixed { pt: h }, h: .Fixed { pt: h }, style: whole }) { mut v =>
-        let plate = v.style(ui.Style { bg: .Some(t.fill()), border_w: 1.0, border: .Some(t.edge()), radius: film.corner(side), squircle: true })
-        v.col("middle", at(h * 0.08, h * 0.08)) { mut v =>
-            v.row("plate", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: plate }) { mut v =>
-                if address(kept.path ?? "") is .Some(_) {
-                    t.text(mut v, "letter", first_sign(name), h * 0.44 / t.u(), t.fg(), .Bold)
-                } else {
-                    let ink = v.style(ui.Style { color: .Some(t.dim()) })
-                    v.icon_styled("plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)
-                }
-            }
-        }
-        let far = h * (0.08 + 0.84 + 0.05 - 0.26)
-        let disc = v.style(ui.Style { bg: .Some(film.LIFTED.fill()), border_w: 1.0, border: .Some(film.LIFTED.white(film.HAIRLINE)), radius: h * 0.13 })
-        v.col("corner", at(far, far)) { mut v =>
-            v.row("disc", ui.Box { w: .Fixed { pt: h * 0.26 }, h: .Fixed { pt: h * 0.26 }, align: .Center, justify: .Center, style: disc }) { mut v =>
-                film.symbol(mut v, "arrow", "arrow.up.right", h * 0.13, film.LIFTED, 1.0, 3u8)
-            }
-        }
-    }
+    v.stack("link", ui.Box { w: .Fixed { pt: h }, h: .Fixed { pt: h }, style: whole }) { mut v => face(kept, t, mut v) }
     v.on_click(wrap(.Follow { id: kept.id.clone() }))
     held(mut v, kept.id, { move m => wrap(move m) })
     v.on_right_click(wrap(.Menu { id: kept.id.clone() }))
-    v.describe_label("Link: ${name}")
+    v.describe_label("Link: ${link_name(kept)}")
     over
+}
+
+/// The first letter of a link's name on a tile, with a small arrow so that it is not taken for an app.
+priv fn plain_link<M: std.Storable>(kept: layout.Tile, t: film.Tile, mut v: ui.View<M>) {
+    let h = t.h.to_f32()
+    let side = h * 0.84
+    let plate = v.style(ui.Style { bg: .Some(t.fill()), border_w: 1.0, border: .Some(t.edge()), radius: film.corner(side), squircle: true })
+    v.col("middle", at(h * 0.08, h * 0.08)) { mut v =>
+        v.row("plate", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: plate }) { mut v =>
+            if address(kept.path ?? "") is .Some(_) {
+                t.text(mut v, "letter", first_sign(link_name(kept)), h * 0.44 / t.u(), t.fg(), .Bold)
+            } else {
+                let ink = v.style(ui.Style { color: .Some(t.dim()) })
+                v.icon_styled("plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)
+            }
+        }
+    }
+    let far = h * (0.08 + 0.84 + 0.05 - 0.26)
+    let disc = v.style(ui.Style { bg: .Some(film.LIFTED.fill()), border_w: 1.0, border: .Some(film.LIFTED.white(film.HAIRLINE)), radius: h * 0.13 })
+    v.col("corner", at(far, far)) { mut v =>
+        v.row("disc", ui.Box { w: .Fixed { pt: h * 0.26 }, h: .Fixed { pt: h * 0.26 }, align: .Center, justify: .Center, style: disc }) { mut v =>
+            film.symbol(mut v, "arrow", "arrow.up.right", h * 0.13, film.LIFTED, 1.0, 3u8)
+        }
+    }
 }
 
 /// The first letter or digit, as a capital.

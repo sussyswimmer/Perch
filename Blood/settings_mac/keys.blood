@@ -1,0 +1,57 @@
+/// The keys of the whole app: the one list of hot keys and what macOS has of it. Every feature with a
+/// hot key gives its keys here under a head of its own, and asks here whose a pressed one is.
+namespace settings_mac
+
+/// After this many seconds the shortcuts of macOS are looked at again.
+const LOOK_AGAIN: f64 = 4.0
+
+pub struct Keys {
+    priv list: settings.Registry
+    priv held: mac_input.HotKeys
+    /// What each key types, or nothing before the first look.
+    priv typed: Vec<str> = []
+    priv looked_at: f64 = 0.0
+    priv changed: bool = true
+    priv told: settings.KeyUse = settings.KeyUse {}
+    priv recorder: Option<mac_input.Monitor> = Option.None
+}
+
+fn Keys.open(box: mac.Inbox) -> Keys { Keys { list: settings.Registry.new(), held: mac_input.HotKeys.open(box) } }
+
+/// Gives all keys whose ids begin with `head`, in place of those before.
+fn Keys.give(mut k: Keys, head: str, keys: [settings.Wanted]) { k.list.set(head, keys); k.changed = true }
+
+fn Keys.pause(mut k: Keys, on: bool) { k.list.pause(on); k.changed = true }
+
+/// Brings macOS in line with the list. Answers what Settings has to know when that is new. `looking` says
+/// that somebody sees the keys, and then the keyboard is read again as well.
+fn Keys.refresh(mut k: Keys, now: f64, looking: bool) -> Option<settings.KeyUse> needs { Loop } {
+    let due = now - k.looked_at >= LOOK_AGAIN || now < k.looked_at
+    if !k.changed && (!due || (k.list.is_empty() && !looking)) { return .None }
+    k.changed = false
+    k.looked_at = now
+    if looking || k.typed.is_empty() { k.typed = mac_input.typed_keys() }
+    k.list.hear_system(settings.held_by_system([settings.SystemKey { on: s.on, code: s.code, mods: s.mods } for s in mac_input.system_shortcuts()]))
+    for step in k.list.steps() {
+        match step {
+            .Drop { number } => k.held.let_go(number)
+            .Take { combo, number } => k.list.answer(number, k.held.take(mac_input.Combo { code: combo.code, mods: combo.mods }, number))
+        }
+    }
+    let use_now = k.list.key_use(k.typed)
+    if use_now == k.told { return .None }
+    k.told = use_now.clone()
+    .Some(use_now)
+}
+
+/// The keys go to the recorder, and to nothing else in Perch.
+fn Keys.record(mut k: Keys, on: bool, door: mac.Door) needs { Loop } {
+    if k.recorder is .Some(m) { m.stop(); k.recorder = .None }
+    if on { k.recorder = mac_input.watch_own([mac.KEY_DOWN], door.area.to_u8(), door.box, mac_input.Rule { keep: .EveryKey, window: 0 }) }
+    k.pause(on)
+}
+
+fn Keys.close(mut k: Keys) needs { Loop } {
+    if k.recorder is .Some(m) { m.stop(); k.recorder = .None }
+    k.held.close()
+}

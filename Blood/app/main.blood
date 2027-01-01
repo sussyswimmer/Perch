@@ -10,29 +10,50 @@ const MOVE_DELAY: f64 = 3.5
 /// How often the system Dock is looked at while it is put away.
 const DOCK_WATCH: f64 = 2.0
 
-/// Who a `.Job` note in the inbox is for. With 0 it only wakes the loop.
 /// How often the pointer is looked at while someone wants to know, and how long the loop sleeps else.
 const LOOK_MS: u64 = 120
 const IDLE_MS: u64 = 60_000
 const LOOK_LEAST: f64 = 0.1
 
+/// Who a `.Job` note in the inbox is for. With 0 it only wakes the loop.
 const MARK_MAC: u32 = 1
 const MARK_SIGNAL: u32 = 2
 const MARK_DROP: u32 = 3
 const MARK_SYSTEM_DOCK: u32 = 4
+const MARK_LINK: u32 = 5
+/// How often the jobs that take long are looked at before Perch ends without them, 20 ms apart.
+const LAST_LOOKS: u64 = 25
 
 /// What a worker may use.
-pub layer Worker = { mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, mac_views.Metals, mac.Class, mac.Value, mac.Text, mac.Pool, std.sys.Fs, notes_mac.Work }
+pub layer Worker = {
+    mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, mac_views.Metals, mac.Class, mac.Value, mac.Text, mac.Pool, std.sys.Fs
+    notes_mac.Work, folders_mac.Work, hover_mac.Work, library_mac.Work, settings_mac.Work, gauges_mac.Work, clocks_mac.Work, outside_mac.Work, music_mac.Work
+}
 
 /// What the loop may use as well.
 pub layer Loop = {
     Worker, mac_menus.All, mac_windows.Screens, mac_system.Styling, mac_system.Facts, mac.Kinds
     std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.Unsafe, layout.Ids, ui.WindowHost
-    notes_mac.Loop
+    notes_mac.Loop, folders_mac.Loop, hover_mac.Loop, library_mac.Loop, settings_mac.Loop, gauges_mac.Loop, clocks_mac.Loop, outside_mac.Loop, music_mac.Loop
 }
 
 /// The services of macOS, each once.
-pub layer Mac = { mac_menus.All, mac_windows.All, mac_screen.Work, mac_views.All, mac_input.All, mac_system.Styling, mac_system.Facts, mac.Kinds }
+pub layer Mac = {
+    mac_menus.All, mac_windows.All, mac_screen.Work, mac_screen.Panel, mac_screen.Desk, mac_screen.Layers, mac_screen.Printer, mac_views.All, mac_input.All, mac.Kinds
+    mac_sound.Hal, mac_sound.Chime, mac_sound.Consent, mac_sound.Script, mac_sound.Process, mac_sound.Looper
+    Talking, folders_mac.Button, library_mac.Sizes, clocks_mac.Calendars, clocks_mac.Order, outside_mac.Weeks, music_mac.Sqlite
+}
+
+/// `mac_system` one by one: its own layers of everything hold the clock and the files of `std.sys.Host` too.
+pub layer Talking = {
+    mac_system.Styling, mac_system.Facts, mac_system.Announcer, mac_system.Attributes, mac_system.Batteries, mac_system.Broadcasts
+    mac_system.Calendars, mac_system.CalendarQuestion, mac_system.Dates, mac_system.Ears, mac_system.Ejector, mac_system.Files, mac_system.Found
+    mac_system.Kettle, mac_system.Keychain, mac_system.Lights, mac_system.Machine, mac_system.Memory, mac_system.Movers, mac_system.Names
+    mac_system.Optional, mac_system.PlaceNames, mac_system.Places, mac_system.Plists, mac_system.Processes, mac_system.Radio, mac_system.Recycler
+    mac_system.Region, mac_system.Registry, mac_system.Scripts, mac_system.Settings, mac_system.Shapes, mac_system.Signals, mac_system.Signatures
+    mac_system.Sockets, mac_system.Spotlight, mac_system.Tasks, mac_system.Trash, mac_system.Urls, mac_system.Watching, mac_system.Web
+    mac_system.Words, mac_system.Writers
+}
 
 fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1e9 }
 
@@ -72,6 +93,13 @@ struct Desk {
     files: bool = false
     /// The popover's window has its shape.
     dressed: u64 = 0
+    /// The card's window that lets clicks through, and what of it does not.
+    card: u64 = 0
+    card_solid: Vec<mac_menus.Area> = []
+    /// The tips each window has.
+    tipped: Vec<Tipped> = []
+    /// A new copy of Perch waits for this one to end.
+    relaunching: bool = false
 }
 
 /// Gives the layout to a worker when it is due. `now` writes it whatever the time.
@@ -94,6 +122,9 @@ fn see_to_system_dock(s: core.State, mut desk: Desk, lanes: Lanes) {
     desk.dock_busy = lanes.send_long(move job)
 }
 
+/// The tips a window was given last.
+struct Tipped { win: core.Win, host: u64, tips: Vec<runner.TipPart> }
+
 /// Reads what macOS and the workers said since the last turn.
 fn listen(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, answers: std.sync.Channel<Answer>, mut round: Round) needs { Loop } {
     let apps_changed = false
@@ -114,18 +145,28 @@ fn listen(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk:
                 if note.tag == MARK_MAC && mac_menus.event_of(note) is .Some(event) {
                     if take_in(event, mut s.world) is .Some(news) { round.heard.push(.News(news)) }
                 }
+                if note.tag == MARK_LINK { round.heard.push(.Link(mac_menus.link_of(note))) }
+                if mac_input.heard(note) is .Some(.HotKey { number }) { hands.hot_key(note, number, s, desk.box, lanes, mut round) }
                 if note.tag == MARK_DROP { if dropped(note, mut desk.files) is .Some(msg) { round.heard.push(msg) } }
             }
             _ => {}
         }
     }
-    if apps_changed && see_apps(mut s.world) { round.heard.push(.News(.Apps)) }
+    if apps_changed { hear_apps(mut s.world, mut round) }
     while answers.try_recv() is .Ok(answer) {
         match move answer {
             .Say(msg) => round.heard.push(move msg)
             .Painted { number, picture } => desk.gallery.take(number, picture, mut r)
         }
     }
+}
+
+/// Reads the open apps, and says when they or the one in front changed.
+fn hear_apps(mut w: world.World, mut round: Round) needs { mac.Workspace, mac.Text } {
+    let front = w.front
+    if !see_apps(mut w) { return }
+    round.heard.push(.News(.Apps))
+    if w.front != front { round.heard.push(.News(.Front)) }
 }
 
 /// True for a folder, and for a link to one.
@@ -175,6 +216,8 @@ fn turn(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: D
     see_to_system_dock(s, mut desk, lanes)
     see_to_dock_window(s, r.window_handle(.Dock), r.is_open(.Dock), mut desk)
     see_to_popover(handle_of(r, .Popover), mut desk)
+    see_to_card(s, handle_of(r, .Hover(.Card)), mut desk)
+    see_to_tips(r, mut desk)
 }
 
 /// Tells the state where the pointer is, while someone wants to know. The loop then wakes up for it, and
@@ -231,6 +274,38 @@ fn see_to_popover(host: u64, mut desk: Desk) needs { Loop } {
     let _ = mac_menus.set_shadow(host, true)
 }
 
+/// Lets clicks through beside the card, whose window is larger than what it shows.
+fn see_to_card(s: core.State, host: u64, mut desk: Desk) needs { Loop } {
+    let .Some(p) = desk.passage else { return }
+    if host != desk.card {
+        if desk.card != 0 { p.drop(desk.card) }
+        desk.card = host
+        desk.card_solid = []
+    }
+    if host == 0 { return }
+    let shape = hover_mac.shape(s.hover, s.world)
+    if shape.solid == desk.card_solid { return }
+    let _ = p.set(host, shape)
+    desk.card_solid = shape.solid.clone()
+}
+
+/// Gives the windows the tips their views ask for. A window whose tips come from the feature's own half
+/// asks for none here and is left alone.
+fn see_to_tips(r: runner.Runner<core.Win, core.Msg>, mut desk: Desk) needs { Loop } {
+    // A window that was closed and opened again has none.
+    if desk.tipped.any({ one => one.host != handle_of(r, one.win) }) { desk.tipped = [one.clone() for one in desk.tipped if one.host == handle_of(r, one.win)] }
+    for win in [core.Win.Dock, .Popover, .Hover(.Card), .Library(.Library), .Library(.Icon), .Settings(.Window)] {
+        let host = handle_of(r, win)
+        if host == 0 { continue }
+        let tips = r.tips(win)
+        let same = if desk.tipped.find({ one => one.win == win }) is .Some(one) { one.tips == tips } else { tips.is_empty() }
+        if same { continue }
+        let _ = mac_menus.set_tips(host, [mac_menus.Tip { x: one.place.x.to_f64(), y: one.place.y.to_f64(), width: one.place.w.to_f64(), height: one.place.h.to_f64(), text: one.text.clone() } for one in tips])
+        desk.tipped = [one.clone() for one in desk.tipped if one.win != win]
+        desk.tipped.push(Tipped { win, host, tips: move tips })
+    }
+}
+
 /// The app's windows, and what else wakes the loop.
 fn shell(s: core.State, desk: Desk, mut sh: runner.Shell<core.Win, core.Msg>) {
     core.shell(s, mut sh)
@@ -254,6 +329,7 @@ fn run() -> u8 needs { Loop } {
     look_around(mut s.world, dir)
     mac.watch_workspace(box)
     let _ = mac_menus.watch_mac(EVENTS, MARK_MAC, box)
+    let links = mac_menus.take_links(MARK_LINK, box)
     let signals = mac_menus.watch_signals(MARK_SIGNAL, box)
     mac.be_accessory()
 
@@ -268,8 +344,12 @@ fn run() -> u8 needs { Loop } {
         let two = fork { work(second, answers, box) }
         let three = fork { work(third, answers, box) }
         let four = fork { work(fourth, answers, box) }
-        let long = fork { work(slow, answers, box) }
-        let longer = fork { work(slow, answers, box) }
+        let long1 = fork { work(slow, answers, box) }
+        let long2 = fork { work(slow, answers, box) }
+        let long3 = fork { work(slow, answers, box) }
+        let long4 = fork { work(slow, answers, box) }
+        let long5 = fork { work(slow, answers, box) }
+        let long6 = fork { work(slow, answers, box) }
         let r = runner.Runner.open<core.Win, core.Msg>()
         defer r.close()
         let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), long: slow.sink() }
@@ -294,11 +374,23 @@ fn run() -> u8 needs { Loop } {
         std.tasks.Task.join_ok(move two)
         std.tasks.Task.join_ok(move three)
         std.tasks.Task.join_ok(move four)
-        std.tasks.Task.join_ok(move long)
-        std.tasks.Task.join_ok(move longer)
+        // Nobody else sees to the system Dock now.
+        if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
+        // A shortcut or a script of the person's own can take for ever. It goes on by itself; Perch ends.
+        let tries: u64 = 0
+        while !(long1.is_finished() && long2.is_finished() && long3.is_finished() && long4.is_finished() && long5.is_finished() && long6.is_finished()) {
+            if tries == LAST_LOOKS { std.sys.Process.exit(0) }
+            tries += 1
+            std.tasks.sleep(std.time.millis(20)) catch { _ => {} }
+        }
+        std.tasks.Task.join_ok(move long1)
+        std.tasks.Task.join_ok(move long2)
+        std.tasks.Task.join_ok(move long3)
+        std.tasks.Task.join_ok(move long4)
+        std.tasks.Task.join_ok(move long5)
+        std.tasks.Task.join_ok(move long6)
     }
-    // Nobody else sees to the system Dock now.
-    if s.hides_system_dock() { mac_windows.SystemDock.restore(false) }
+    if links is .Some(door) { door.close() }
     mac_menus.SignalWatch.stop(move signals)
     std.sync.Channel.release(move first)
     std.sync.Channel.release(move second)

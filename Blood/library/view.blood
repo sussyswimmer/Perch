@@ -1,0 +1,50 @@
+/// The three windows: the Widget Library, the icon of one app or folder, the panel under the icon in
+/// the menu bar.
+namespace library
+
+@derive(Copy, Eq, Show)
+pub enum Win { Library, Icon, Panel }
+
+/// The windows that are open, and what wakes them. `tall` says how tall the content of a tab or a
+/// page of the panel is, by its name, `PANEL_INSIDE` points wide.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M, tall: |str| -> f64) {
+    if s.shop.open {
+        let kind = runner.WindowKind.Standard { initial_size: SHOP_SIZE, min: .Some(SHOP_SIZE), visible: s.shop.dressed || w.demo }
+        sh.window_with(win(.Library), "Widget Library", runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.CloseLibrary))
+    }
+    if s.picker.open {
+        let size = s.picker.size()
+        let kind = runner.WindowKind.Standard { initial_size: size, min: .Some(size), visible: s.picker.dressed || w.demo }
+        sh.window_with(win(.Icon), "Icon for ${s.name(s.picker.path)}", runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.CloseIcon))
+    }
+    if s.panel_shows(p) is .Some(name) {
+        let r = s.panel.place(tall(name))
+        let origin = runner.Point.new(r.x.to_f32(), r.y.to_f32())
+        let kind = runner.WindowKind.OverlayHud { size: ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, origin: .Some(origin), visible: s.panel.dressed || w.demo }
+        sh.window_with(win(.Panel), "Perch", runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.ClosePanel))
+    }
+    if !s.later.is_empty() { sh.every("library later", std.time.millis(50), wrap(.Tick)) }
+    if s.play is .Some(_) { sh.every("library icon", std.time.millis(33), wrap(.Frame)) }
+    else if !s.reels.is_empty() { sh.every("library rest", std.time.seconds(5), wrap(.Tick)) }
+}
+
+/// `tile` draws a tile of the dock, `tab` what a tab or a page of the panel holds, by its name.
+pub fn draw<M: std.Storable>(win: Win, s: State, l: layout.Layout, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> (), tab: |str, mut ui.View<M>| -> ()) {
+    match win {
+        .Library => s.draw_shop(l, w, pics, mut v, { move m => wrap(move m) }, { move one, move t, mut v => tile(move one, move t, mut v) })
+        .Icon => v.scope("icon window", { move m => wrap(move m) }, { mut v => s.draw_picker(p, w, pics, mut v) })
+        .Panel => s.draw_panel(p, mut v, { move m => wrap(move m) }, { name, mut v => tab(name, mut v) })
+    }
+}
+
+/// The pictures a window shows.
+pub fn pictures(win: Win, s: State, l: layout.Layout, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    match win {
+        .Library => s.shop_wants(l, p, w)
+        .Icon => s.picker_wants(p, w)
+        .Panel => []
+    }
+}

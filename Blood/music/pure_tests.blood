@@ -1,0 +1,125 @@
+/// Requests and answers as text, the sign-in, the log and the sounds.
+namespace music
+
+fn song() -> world.Media { world.Media { title: "Bread & Butter", artist: "Niña", album: "", length: 200.4 } }
+
+test "the lyrics service is asked for the recording, then for the track" {
+    let first = lyrics_request(song())
+    assert first.url == "https://lrclib.net/api/get?track_name=Bread%20%26%20Butter&artist_name=Ni%C3%B1a&duration=200"
+    assert first.method == "GET" && first.patience == 10.0
+    let m = song()
+    m.album = "One"
+    m.length = 90000.0
+    assert lyrics_request(m).url.ends_with("&album_name=One")
+    assert lyrics_search(m).url == "https://lrclib.net/api/search?track_name=Bread%20%26%20Butter&artist_name=Ni%C3%B1a"
+}
+
+test "answers of the lyrics service" {
+    let timed = lyrics_answer(200, "{\"syncedLyrics\":\"[00:01.50] One\\n[00:03.00] Two\",\"plainLyrics\":\"One\"}")
+    let .Found(l) = timed else { assert false; return }
+    assert l.finding == .Synced && l.lines.len() == 2 && l.lines[0].at == 1.5
+    let .Found(plain) = lyrics_answer(200, "{\"syncedLyrics\":null,\"plainLyrics\":\" One \\n\\nTwo\"}") else { assert false; return }
+    assert plain.finding == .Plain && plain.lines.len() == 2 && plain.lines[0].text == "One"
+    let .Found(none) = lyrics_answer(200, "{\"instrumental\":true}") else { assert false; return }
+    assert none.finding == .Nothing
+    // A search: the first with times wins over the first.
+    let .Found(best) = lyrics_answer(200, "[{\"plainLyrics\":\"a\"},{\"syncedLyrics\":\"[00:02.00] b\"}]") else { assert false; return }
+    assert best.finding == .Synced
+    assert lyrics_answer(200, "[]") == .Nothing
+    assert lyrics_answer(404, "") == .Nothing
+    assert lyrics_answer(0, "") == .Silence && lyrics_answer(503, "busy") == .Silence
+    assert both_answers(.Silence, .Silence) is .None
+    let .Some(missing) = both_answers(.Nothing, .Silence) else { assert false; return }
+    assert missing.finding == .Nothing
+}
+
+test "a link's values are read once, decoded, and the first counts" {
+    let link = "perch://spotify?code=a%2Fb&state=s&code=evil#x=1"
+    assert link_value(link, "code") == .Some("a/b")
+    assert link_value(link, "state") == .Some("s")
+    assert link_value(link, "x") is .None && link_value("perch://spotify", "code") is .None
+}
+
+test "the sign-in goes out without a secret and comes back only with its own state" {
+    // The pair from the standard's own example.
+    assert challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    provide { std.sys.Random = std.sys.Random.Live, layout.Ids = layout.Ids.Live } {
+        let s = Spotify {}
+        assert s.sign_in("  ") is .None && s.note == .Some("Paste the Client ID of your Spotify app first.")
+        let .Some(page) = s.sign_in(" abc ") else { assert false; return }
+        assert page.starts_with("https://accounts.spotify.com/authorize?client_id=abc&response_type=code&redirect_uri=perch%3A%2F%2Fspotify&code_challenge_method=S256&code_challenge=")
+        assert page.ends_with("&scope=user-read-playback-state%20user-read-currently-playing")
+        assert s.verifier.len() == 64 && s.state.len() == 16
+        assert s.answered("abc", "perch://spotify?code=x&state=wrong") is .None && s.note == .Some("Spotify did not sign in.")
+        assert s.answered("abc", "perch://spotify?error=access_denied") is .None && s.note == .Some("Spotify did not sign in: access_denied")
+        let state = s.state.clone()
+        let .Some(ask) = s.answered(" abc", "perch://spotify?code=x+y&state=${state}") else { assert false; return }
+        assert ask.method == "POST" && ask.url == "https://accounts.spotify.com/api/token"
+        assert ask.body == "grant_type=authorization_code&code=x%2By&redirect_uri=perch%3A%2F%2Fspotify&code_verifier=${s.verifier}&client_id=abc"
+        // The same answer does not count twice.
+        assert s.answered("abc", "perch://spotify?code=x&state=${state}") is .None
+    }
+}
+
+test "the access ends a minute early and brings what renews it" {
+    let .Some((a, next)) = access_of("{\"access_token\":\"t\",\"expires_in\":100,\"refresh_token\":\"r\"}", 1000.0) else { assert false; return }
+    assert a == (Access { token: "t", until: 1040.0 }) && next == .Some("r")
+    let .Some((b, none)) = access_of("{\"access_token\":\"t\"}", 0.0) else { assert false; return }
+    assert b.until == 3540.0 && none is .None
+    assert access_of("{\"error\":\"invalid_grant\"}", 0.0) is .None
+    assert next_access("abc", "r").body == "grant_type=refresh_token&refresh_token=r&client_id=abc"
+}
+
+test "the next five tracks" {
+    let item = "{\"id\":\"i\",\"name\":\"N\",\"artists\":[{\"name\":\"A\"},{\"name\":\"B\"}]}"
+    let .Some(all) = queue_of("{\"queue\":[${item},{\"id\":\"j\"},${item},${item},${item},${item}]}") else { assert false; return }
+    assert all.len() == 5
+    assert all[0] == (Track { id: "0i", name: "N", artist: "A" }) && all[1] == (Track { id: "1j", name: "Track", artist: "" })
+    assert queue_of("{\"error\":{}}") is .None
+}
+
+test "a track counts once it played for thirty seconds" {
+    let s = Session {}
+    let m = song()
+    m.playing = true
+    assert s.step("k", m, true, 100.0) is .None
+    for i in 1..6 { assert s.step("k", m, true, 100.0 + i.to_f64() * 5.0) is .None }
+    // Twenty five seconds are too few, and the sleep of an hour counts as ten.
+    assert s.seconds == 25.0
+    assert s.step("k", m, true, 4000.0) is .None && s.seconds == 35.0
+    m.playing = false
+    assert s.step("k", m, true, 4005.0) is .None && s.seconds == 35.0
+    let other = song()
+    other.title = "Next"
+    assert s.step("o", other, true, 4010.0) == .Some(Play { title: "Bread & Butter", artist: "Niña", started: 100.0, seconds: 35.0 })
+    assert s.close() is .None
+    // Switched off: what counts is written, then the track is forgotten.
+    other.playing = true
+    for i in 1..8 { assert s.step("o", other, true, 4010.0 + i.to_f64() * 5.0) is .None }
+    assert s.step("o", other, false, 4050.0) is .Some(_)
+    assert s.step("o", other, false, 4055.0) is .None && s.seconds == 0.0
+}
+
+test "lengths of time" {
+    assert span(0.0) == "0m" && span(3599.0) == "59m" && span(3600.0) == "1h 0m" && span(4000.0) == "1h 6m"
+}
+
+test "the sounds are as loud as the ones the Swift app makes" {
+    // Peak and loudness of two seconds, as its own check prints them, and three samples on the way.
+    let all: Vec<(Sound, f64, f64, [f64; 3])> = [
+        (.Rain, 0.7385521, 0.2523064, [0.09016863, 0.25825685, -0.5700993]), (.Waves, 0.88602346, 0.2234761, [-0.03968673, 0.09127789, -0.65448743])
+        (.Fire, 0.89332557, 0.23937143, [0.09687085, -0.32781774, -0.08874355]), (.Wind, 0.9077628, 0.22227786, [-0.049224094, 0.054286152, -0.6245577])
+        (.Cafe, 0.7887796, 0.21817245, [0.13914046, 0.17406736, 0.06915782])
+    ]
+    for (sound, peak, rms, some) in all {
+        let made = samples_of(sound, 44100.0, 88200)
+        let (most, sum): (f64, f64) = (0.0, 0.0)
+        for v in made {
+            most = most.max(v.to_f64().abs())
+            sum += v.to_f64() * v.to_f64()
+        }
+        assert (most - peak).abs() < 0.005 && ((sum / 88200.0).sqrt() - rms).abs() < 0.0005
+        assert (made[999].to_f64() - some[0]).abs() < 0.001 && (made[44099].to_f64() - some[1]).abs() < 0.01 && (made[88199].to_f64() - some[2]).abs() < 0.03
+    }
+    assert Sound.of("cafe").title() == "Café" && Sound.of("no such sound") == .Rain
+}

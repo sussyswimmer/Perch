@@ -1,0 +1,409 @@
+/// The rules of the Library, of own icons and of the panel under the menu bar icon.
+namespace library
+
+/// A click that closes the panel from outside may be the one on its icon: for this long it does not
+/// open again.
+pub const SAME_CLICK: f64 = 0.25
+/// What a button of the panel starts waits until the panel is gone.
+const AFTER_PANEL: f64 = 0.12
+/// A screenshot from the menu waits until the menu is gone.
+const AFTER_MENU: f64 = 0.25
+/// The list of installed apps is read again after this long.
+const APPS_LAST: f64 = 60.0
+/// An icon plays when the pointer has rested on it this long.
+const REST: f64 = 0.1
+/// How many unpacked icons are kept, and for how long after they last played.
+const REELS: u64 = 3
+const REEL_LASTS: f64 = 30.0
+/// A moving icon plays no longer than this.
+const LONGEST: f64 = 6.0
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Do(ask) => out.push(.Shared(move ask))
+        .DoSoon(ask) => s.later.push(Later { at: w.now() + AFTER_MENU, ask: move ask })
+        .Tick => s.tick(w, mut out)
+        .Carry(win) => out.push(.Carry(win))
+
+        .OpenLibrary { presets } => {
+            if presets { s.shop.section = .Presets; s.shop.query = "" }
+            s.shop.open = true
+            out.push(.FrontLibrary)
+        }
+        .CloseLibrary => { s.shop.open = false; s.shop.dressed = false }
+        .LibraryDressed => s.shop.dressed = s.shop.open
+        .Search(text) => s.shop.query = move text
+        .Choose(section) => { s.shop.section = section; s.shop.query = "" }
+        .EditDock => out.push(.Edit(!s.around.editing))
+        .Add { kind, size } => match kind {
+            .Folder => out.push(.AskFolder { kind, size })
+            .Link => out.push(.AskLink { kind, size })
+            _ => out.push(.Add { kind, size, path: "", label: "" })
+        }
+        .Told { kind, size, path, label } => if !path.trim().is_empty() { out.push(.Add { kind, size, path: move path, label: move label }) }
+        .Use(name) => { s.shop.applied = name.clone(); out.push(.UsePreset(move name)) }
+        .UndoUse => { s.shop.applied = ""; out.push(.UndoPreset) }
+
+        .PickIcon { path } => s.pick(path, w, mut out)
+        .CloseIcon => s.close_picker(mut out)
+        .IconDressed => s.picker.dressed = s.picker.open
+        .About { path, folder, name } => s.learn(path, folder, name, mut out)
+        .CanPaste(yes) => s.picker.can_paste = yes
+        .Aimed(yes) => s.picker.aimed = yes
+        .TakeFile { path, file } => { s.picker.aimed = false; out.push(.Judge { path: move path, file: move file }) }
+        .Readable { path, file, yes } => if yes {
+            let ticket = s.take_ticket(path, .Some(Note { text: "Reading ${file_name(file)}", busy: true }))
+            out.push(.Read { path: move path, ticket, file: move file })
+        } else {
+            s.say(path, .Some(Note { text: "That file is not a picture or a film", warning: true }))
+        }
+        .ChooseFile => if s.picker.open { out.push(.ChooseFile { path: s.picker.path.clone(), name: s.name(s.picker.path) }) }
+        .Paste => if s.picker.open { out.push(.Paste { path: s.picker.path.clone() }) }
+        .NothingToPaste { path } => s.say(path, .Some(Note { text: "Nothing to paste", warning: true }))
+        .Made { path, ticket, source, result } => s.made(path, ticket, source, result, p, w, mut out)
+        .ResetIcon { path } => s.reset(path, p, mut out)
+        .TakenOff { path, gone, there } => s.taken_off(path, gone, there, p, mut out)
+        .Colour(i) => if i < FOLDER_COLOURS.len() { s.picker.made.colour = i; s.show_folder(mut out) }
+        .Symbol(name) => { s.picker.made.symbol = move name; s.picker.made.emoji = ""; s.show_folder(mut out) }
+        .Emoji(text) => {
+            s.picker.made.emoji = first_sign(text)
+            if !s.picker.made.emoji.is_empty() { s.picker.made.symbol = "" }
+            s.show_folder(mut out)
+        }
+        .Preview(held) => if s.picker.open && s.picker.folder {
+            s.forget([s.picker.preview], mut out)
+            s.picker.preview = held
+        } else {
+            s.forget([held], mut out)
+        }
+        .UseFolder => if s.picker.open && s.picker.folder && !s.picker.made.is_plain() {
+            let path = s.picker.path.clone()
+            let ticket = s.take_ticket(path, .None)
+            out.push(.Make { path: move path, ticket, folder: s.picker.made.clone() })
+        }
+        .Files(names) => s.files = move names
+        .Resolved(pairs) => for one in move pairs { s.real.push(move one) }
+        .Over { name, path } => s.over(name, path, p, w, mut out)
+        .Away { name } => if s.play.clone() is .Some(one) && one.name == name && one.since > w.now() { s.play = .None }
+        .Unpacked { file, frames, times } => s.unpacked(file, move frames, move times, w, mut out)
+        .Frame => s.turn_reel(w)
+
+        .SearchApps(text) => s.search = move text
+        .NeedApps => if s.apps_at == 0.0 || w.now() - s.apps_at > APPS_LAST {
+            s.apps_at = w.now()
+            out.push(.ListApps)
+        }
+        .Apps(list) => { s.apps = move list; s.resolve(p, w, mut out) }
+        .ChooseFolder => out.push(.ChooseFolder)
+
+        .NeedSite(address) => s.need_site(address, mut out)
+        .SitePicture { host, width } => for i in 0..s.sites.len() { if s.sites[i].host == host { s.sites[i].width = width } }
+
+        .Status { other, icon, area } => {
+            // The other button, or ⌥, shows the menu; so does any click while the panel is off.
+            if other || !p.flag(prefs.PANEL_ENABLED) { s.close_panel(w); out.push(.StatusMenu) }
+            else if s.panel.open { s.close_panel(w) }
+            else if w.now() - s.panel.closed_at > SAME_CLICK { s.open_panel(icon, area, .None, p, mut out) }
+        }
+        .ShowTab { tab, icon, area } => s.open_panel(icon, area, .Some(tab), p, mut out)
+        .ChooseTab(tab) => { s.panel.page = .None; out.push(.Shared(.Set(prefs.word(prefs.PANEL_TAB, tab.id())))) }
+        .Open(page) => if s.panel.open {
+            s.panel.page = .Some(page)
+            if shown_tabs(p).any({ t => t == Tab.Tools }) { out.push(.Shared(.Set(prefs.word(prefs.PANEL_TAB, Tab.Tools.id())))) }
+        }
+        .Back => s.panel.page = .None
+        .Leave => if s.panel.page is .Some(_) { s.panel.page = .None } else { s.close_panel(w) }
+        .ClosePanel => s.close_panel(w)
+        .PanelDressed => s.panel.dressed = s.panel.open
+        .PanelAt(rect) => if s.panel.open { s.panel.rect = rect }
+        .Run(ask) => {
+            s.close_panel(w)
+            s.later.push(Later { at: w.now() + AFTER_PANEL, ask: move ask })
+        }
+    }
+}
+
+/// The panel closes with a click beside it, so it follows the pointer while it is open.
+pub fn needs_pointer(s: State, _w: world.World) -> bool { s.panel.open }
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started => {
+            out.push(.ListIcons)
+            s.resolve(p, w, mut out)
+            s.need_sites(w, mut out)
+        }
+        .Bar => { s.resolve(p, w, mut out); s.need_sites(w, mut out); s.look_under(p, w, mut out) }
+        .Hover => s.look_under(p, w, mut out)
+        // Something may have been copied in the meantime.
+        .Front => if s.picker.open { out.push(.LookAtClipboard) }
+        .Settings => {
+            if !p.flag(prefs.ICONS_ENABLED) || !p.flag(prefs.ICONS_MOTION) { s.play = .None }
+            if s.panel.open && !p.flag(prefs.PANEL_ENABLED) { s.close_panel(w) }
+            s.resolve(p, w, mut out)
+        }
+        .Still => if w.still { s.play = .None }
+        .Pointer => if s.panel.open {
+            let before = s.panel.clicks
+            s.panel.clicks = .Some(w.clicks)
+            let (x, y) = (w.pointer.x, w.pointer.y)
+            let on_icon = s.panel.icon is .Some(r) && r.holds(x, y)
+            if before is .Some(n) && n != w.clicks && s.panel.rect.w > 0.0 && !on_icon && !s.panel.rect.holds(x, y) { s.close_panel(w); out.push(.Shared(.Redraw)) }
+        }
+        .Displays | .Sleep | .ScreensOff | .Locked => if s.panel.open { s.close_panel(w) }
+        _ => {}
+    }
+}
+
+priv fn State.tick(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let due = [one.ask.clone() for one in s.later if one.at <= w.now()]
+    s.later.retain({ one => one.at > w.now() })
+    for one in move due { out.push(.Shared(move one)) }
+    let old: Vec<world.Held> = []
+    for r in s.reels { if w.now() - r.used > REEL_LASTS { for f in r.frames { old.push(f) } } }
+    s.reels.retain({ r => w.now() - r.used <= REEL_LASTS })
+    s.forget(old, mut out)
+}
+
+/// Lets go of pictures the Mac half holds.
+priv fn State.forget(mut _s: State, held: [world.Held], mut out: Vec<Ask>) {
+    let real = [h for h in held if h.number != 0]
+    if !real.is_empty() { out.push(.Forget(move real)) }
+}
+
+// --- The window for an icon ---------------------------------------------------------------------
+
+priv fn State.pick(mut s: State, path: str, _w: world.World, mut out: Vec<Ask>) {
+    if path.is_empty() { return }
+    out.push(.Shared(.ClosePopover { name: "" }))
+    if s.picker.path != path || !s.picker.open {
+        s.forget([s.picker.preview], mut out)
+        // Until macOS has said so, only an app is known not to be a folder that can be made.
+        s.picker = Picker { open: true, dressed: s.picker.open && s.picker.dressed, path: path.clone(), folder: !is_app(path), can_paste: s.picker.can_paste }
+        out.push(.About { path: path.clone() })
+        if s.picker.folder { s.show_folder(mut out) }
+    }
+    out.push(.LookAtClipboard)
+    out.push(.FrontIcon)
+}
+
+priv fn State.close_picker(mut s: State, mut out: Vec<Ask>) {
+    s.forget([s.picker.preview], mut out)
+    s.picker = Picker {}
+    if s.play.clone() is .Some(one) && one.name == PICKED { s.play = .None }
+}
+
+/// The name the icon in the window goes by.
+pub const PICKED: str = "picked"
+
+priv fn State.learn(mut s: State, path: str, folder: bool, name: str, mut out: Vec<Ask>) {
+    if !name.is_empty() {
+        s.names.retain({ k => k.path != path })
+        s.names.push(Known { path: path.clone(), name: name.clone() })
+    }
+    if s.picker.open && s.picker.path == path && s.picker.folder != folder {
+        s.picker.folder = folder
+        if folder { s.show_folder(mut out) }
+    }
+}
+
+priv fn State.show_folder(mut s: State, mut out: Vec<Ask>) { if s.picker.open && s.picker.folder { out.push(.Preview(s.picker.made.clone())) } }
+
+priv fn State.say(mut s: State, path: str, note: Option<Note>) {
+    s.notes.retain({ one => let (k, _) = one; k != path })
+    if note is .Some(n) { s.notes.push((path.clone(), n.clone())) }
+}
+
+/// The ticket of a picture that was pasted: it was there at once, so nothing can have overtaken it.
+pub const AT_ONCE: u64 = 0
+
+/// Starts to read something for a path. What was being read for it before no longer counts.
+priv fn State.take_ticket(mut s: State, path: str, note: Option<Note>) -> u64 {
+    s.tickets = s.tickets + 1
+    s.reading.retain({ r => r.path != path })
+    s.reading.push(Reading { path: path.clone(), ticket: s.tickets })
+    if note is .Some(_) { s.say(path, note) }
+    s.tickets
+}
+
+priv fn State.made(mut s: State, path: str, ticket: u64, source: str, result: Outcome, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let current = ticket == AT_ONCE || s.reading.any({ r => r.path == path && r.ticket == ticket })
+    match result {
+        .Made { file, moves, trimmed } => {
+            if !current { out.push(.Drop([file.clone(), film_name(file)])); return }
+            s.reading.retain({ r => r.path != path })
+            let kept = Kept.of(p)
+            let gone = kept.adopt(path, file, source, s.real)
+            s.drop_files(gone, mut out)
+            s.files.push(file.clone())
+            if moves { s.files.push(film_name(file)) }
+            for change in move kept.changes() { out.push(.Shared(.Set(move change))) }
+            s.say(path, .Some(news_of(kept, path, moves, trimmed, p, w)))
+        }
+        .Failed(text) => if current {
+            s.reading.retain({ r => r.path != path })
+            s.say(path, .Some(Note { text: text.clone(), warning: true }))
+        }
+    }
+}
+
+/// What is said about a new icon.
+priv fn news_of(k: Kept, path: str, moves: bool, trimmed: bool, p: prefs.Table, w: world.World) -> Note {
+    if k.finder.any({ f => f == path }) { return Note { text: "Changed in Perch. Finder still shows the icon Perch gave it before.", warning: true } }
+    if !moves { return Note { text: "Changed in Perch" } }
+    if !p.flag(prefs.ICONS_MOTION) { return Note { text: "Stays on its first frame: animated icons are off" } }
+    if w.still { return Note { text: "Stays on its first frame: Reduce Motion is on" } }
+    Note { text: if trimmed { "The first ${LONGEST.to_i64()} seconds play when the pointer comes to it" } else { "Plays when the pointer comes to it" } }
+}
+
+/// Files nobody needs any more, with the frames that were unpacked from them.
+priv fn State.drop_files(mut s: State, gone: [str], mut out: Vec<Ask>) {
+    if gone.is_empty() { return }
+    s.files.retain({ f => !gone.any({ g => g == f }) })
+    let held: Vec<world.Held> = []
+    for r in s.reels { if gone.any({ g => g == r.file }) { for f in r.frames { held.push(f) } } }
+    s.reels.retain({ r => !gone.any({ g => g == r.file }) })
+    if s.play.clone() is .Some(one) && gone.any({ g => g == one.file }) { s.play = .None }
+    s.forget(held, mut out)
+    out.push(.Drop([g.clone() for g in gone]))
+}
+
+priv fn State.reset(mut s: State, path: str, p: prefs.Table, mut out: Vec<Ask>) {
+    s.reading.retain({ r => r.path != path })
+    let kept = Kept.of(p)
+    let gone = kept.reset(path, s.real)
+    s.drop_files(gone, mut out)
+    for change in move kept.changes() { out.push(.Shared(.Set(move change))) }
+    s.say(path, .None)
+    if kept.finder.any({ f => f == path }) { out.push(.TakeOff { path: path.clone() }) }
+}
+
+/// A path that is not there now stays on the list, so that the icon can be taken off once its disk
+/// is back.
+priv fn State.taken_off(mut s: State, path: str, gone: bool, there: bool, p: prefs.Table, mut out: Vec<Ask>) {
+    if !there { s.say(path, .Some(Note { text: "Not there now, so Finder keeps the icon", warning: true })); return }
+    if !gone { s.say(path, .Some(Note { text: "Finder still shows the icon", warning: true })); return }
+    out.push(.Shared(.Set(prefs.words(prefs.ICONS_IN_FINDER, [f.clone() for f in p.words(prefs.ICONS_IN_FINDER) if f != path]))))
+}
+
+// --- Moving icons -------------------------------------------------------------------------------
+
+/// The app under the pointer in the bar plays its icon.
+priv fn State.look_under(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.play.clone() is .Some(one) && one.name != PICKED && one.name != w.bar.over && one.since > w.now() { s.play = .None }
+    if w.bar.busy { return }
+    if w.bar.under() is .Some(spot) && !spot.path.is_empty() && spot.kind is .App | .Folder { s.over(spot.id, spot.path, p, w, mut out) }
+}
+
+priv fn State.over(mut s: State, name: str, path: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !p.flag(prefs.ICONS_MOTION) || w.still || w.demo { return }
+    if s.play.clone() is .Some(one) && one.name == name { return }
+    let .Some(file) = s.film(path, p) else { return }
+    s.play = .Some(Play { name: name.clone(), file: file.clone(), since: w.now() + REST })
+    for i in 0..s.reels.len() { if s.reels[i].file == file { s.reels[i].used = w.now(); return } }
+    out.push(.Unpack { file: move file })
+}
+
+priv fn State.unpacked(mut s: State, file: str, move frames: Vec<world.Held>, move times: Vec<f64>, w: world.World, mut out: Vec<Ask>) {
+    if s.reels.any({ r => r.file == file }) { s.forget(frames, mut out); return }
+    if frames.is_empty() {
+        if s.play.clone() is .Some(one) && one.file == file { s.play = .None }
+        return
+    }
+    while s.reels.len() >= REELS {
+        let oldest: u64 = 0
+        for i in 0..s.reels.len() { if s.reels[i].used < s.reels[oldest].used { oldest = i } }
+        let gone = s.reels.remove(oldest) catch { _ => break }
+        s.forget(gone.frames, mut out)
+    }
+    s.reels.push(Reel { file: file.clone(), frames: move frames, times: move times, used: w.now() })
+    if s.play.clone() is .Some(one) && one.file == file && one.since < w.now() { s.play = .Some(Play { since: w.now(), ..one }) }
+}
+
+/// An icon plays once and comes to rest on its first frame.
+priv fn State.turn_reel(mut s: State, w: world.World) {
+    let .Some(one) = s.play.clone() else { return }
+    for i in 0..s.reels.len() {
+        if s.reels[i].file != one.file { continue }
+        s.reels[i].used = w.now()
+        if w.now() >= one.since + length_of(s.reels[i].times) { s.play = .None }
+    }
+}
+
+fn length_of(times: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for t in times { sum = sum + t }
+    sum
+}
+
+/// The frame that shows now, for the icon that goes by this name. None while it rests.
+pub fn State.frame(s: State, name: str, now: f64) -> Option<u64> {
+    let .Some(one) = s.play.clone() else { return .None }
+    if one.name != name || now < one.since { return .None }
+    let .Some(reel) = s.reels.find({ r => r.file == one.file }) else { return .None }
+    let at = now - one.since
+    for i in 0..reel.times.len() {
+        if at < reel.times[i] { return .Some(i) }
+        at = at - reel.times[i]
+    }
+    .None
+}
+
+// --- Where apps really lie, and the pictures of sites -----------------------------------------------
+
+/// Asks where apps lie as soon as one of them has an icon of its own. Each is asked for once.
+priv fn State.resolve(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let keys: Vec<str> = []
+    for (path, _) in p.pairs(prefs.CUSTOM_ICONS) { if path.ends_with(".app") { keys.push(path.clone()) } }
+    if keys.is_empty() { return }
+    for spot in w.bar.spots { if spot.path.ends_with(".app") { keys.push(spot.path.clone()) } }
+    for app in s.apps { keys.push(app.path.clone()) }
+    let new: Vec<str> = []
+    for path in keys {
+        if new.any({ n => n == path }) || s.real.any({ one => let (k, _) = one; k == path }) { continue }
+        new.push(path.clone())
+    }
+    if !new.is_empty() { out.push(.Resolve(move new)) }
+}
+
+priv fn State.need_sites(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    for spot in w.bar.spots { if spot.kind is .Link { s.need_site(spot.path, mut out) } }
+}
+
+/// A site is asked once for its picture, as long as Perch runs.
+priv fn State.need_site(mut s: State, address: str, mut out: Vec<Ask>) {
+    let host = site_of(address)
+    if host.is_empty() || s.sites.any({ one => one.host == host }) { return }
+    s.sites.push(Site { host: host.clone() })
+    out.push(.Site(move host))
+}
+
+// --- The panel ----------------------------------------------------------------------------------
+
+priv fn State.open_panel(mut s: State, icon: Option<place.Rect>, area: place.Rect, tab: Option<Tab>, p: prefs.Table, mut out: Vec<Ask>) {
+    let shown = shown_tabs(p)
+    let now = tab ?? tab_of(p)
+    let first = if shown.any({ t => t == now }) { now } else { shown[0] }
+    if first != tab_of(p) { out.push(.Shared(.Set(prefs.word(prefs.PANEL_TAB, first.id())))) }
+    if s.panel.open { s.panel.page = .None; return }
+    out.push(.Shared(.ClosePopover { name: "" }))
+    s.panel = Panel { open: true, icon, area, closed_at: s.panel.closed_at }
+}
+
+priv fn State.close_panel(mut s: State, w: world.World) {
+    if !s.panel.open { return }
+    s.panel = Panel { closed_at: w.now() }
+}
+
+/// The last part of a path.
+priv fn file_name(path: str) -> str {
+    let parts = std.text.split(path, "/")
+    parts[parts.len() - 1].clone()
+}
+
+/// The first sign of a text, however many characters it is made of.
+pub fn first_sign(text: str) -> str {
+    let t = text.trim()
+    if t.is_empty() { "" } else { t[0..std.text.next_grapheme(t, 0)].clone() }
+}

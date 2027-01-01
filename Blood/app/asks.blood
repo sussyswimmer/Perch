@@ -5,11 +5,16 @@ namespace perch
 /// `round`.
 fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
     for ask in std.mem.replace(mut s.asks, []) {
+        if ask is .Settings(.Focus) {
+            let _ = r.send(mut s, .Settings(.Window), .Woken, { mut _s, move _m, mut c => c.focus(settings.search_id()) })
+            continue
+        }
+        if hands.take(ask, s, r, desk.box, lanes, mut round) { continue }
         match ask {
             .LookAtApps => {
                 let still = mac_menus.reduces_motion()
                 if still != s.world.still { s.world.still = still; round.heard.push(.News(.Still)) }
-                if see_apps(mut s.world) { round.heard.push(.News(.Apps)) }
+                hear_apps(mut s.world, mut round)
             }
             .Menu(entries) => if choose(entries, { items => mac_menus.menu_at_pointer(items) }) is .Some(msg) { round.heard.push(msg) }
             .MenuIn { win, x, y, entries } => {
@@ -18,7 +23,14 @@ fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut des
             }
             .Question(q) => if put(q) is .Some(msg) { round.heard.push(msg) }
             .Quit => r.request_quit()
-            .Notes(one) => hands.take_notes(one, s, r, desk.box, lanes, mut round)
+            .Shared(.OpenApp { path, bundle_id }) => { desk.opened += 1; let _ = mac.open_app(path, bundle_id, desk.opened, desk.box) }
+            .Shared(.Sound(name)) => { let _ = mac_sound.play_named(name) }
+            .Shared(.Say(text)) => mac_menus.say(text, false)
+            .Shared(.Relaunch) => {
+                // The new copy waits until this one is gone.
+                desk.relaunching = mac_menus.reopen_soon()
+                if desk.relaunching { r.request_quit() }
+            }
             .Dock(.SaveLayout) => if desk.save_at == 0.0 { desk.save_at = s.world.now() + SAVE_DELAY }
             .Dock(.Open { path, bundle_id }) => {
                 desk.opened += 1

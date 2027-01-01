@@ -1,0 +1,82 @@
+/// Settings, Icons: the card "Apps and Folders", with every app and the usual folders and the way to
+/// the icon of each. The two switches above it belong to the settings window.
+namespace library
+
+const ROW: f32 = 34.0
+/// As many rows as show at once.
+const ROWS: f32 = 9.0
+/// The width of the card, and the room inside its rows.
+const LIST_W: f32 = 515.0
+
+/// What the list shows: folders first, then the apps, and those with an icon of their own before all
+/// others.
+pub fn State.icon_rows(s: State, l: layout.Layout, p: prefs.Table, w: world.World) -> Vec<str> {
+    let all: Vec<str> = ["${w.home}/Desktop", "${w.home}/Documents", "${w.home}/Downloads"]
+    for t in l.space().tiles {
+        if t.kind == layout.Kind.Folder && t.path is .Some(path) && !all.any({ one => one == path }) { all.push(path.clone()) }
+    }
+    for one in s.apps { all.push(one.path.clone()) }
+    let text = std.text.trim(s.search)
+    let shown = [path.clone() for path in all if text.is_empty() || holds(s.name(path), text)]
+    let kept = Kept.of(p)
+    let first = [path.clone() for path in shown if kept.is_own(path, s.real)]
+    for path in shown { if !kept.is_own(path, s.real) { first.push(path.clone()) } }
+    first
+}
+
+/// Draws the card. Send `.NeedApps` when the pane opens, so that there are apps to show.
+pub fn icon_list<M: std.Storable>(s: State, l: layout.Layout, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("icon list", { move m => wrap(move m) }, { mut v => s.draw_list(l, p, w, pics, mut v) })
+}
+
+priv fn State.draw_list(s: State, l: layout.Layout, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let on = film.RAISED
+    let enabled = p.flag(prefs.ICONS_ENABLED)
+    film.card(mut v, "apps", "Apps and Folders", { mut v =>
+        film.plain_row(mut v, "find", { mut v =>
+            film.field(mut v, "text", "Search", "Search apps and folders", s.search, film.FieldSpec {}, { move text => .SearchApps(move text) })
+        })
+        film.plain_row(mut v, "list", { mut v =>
+            let look = v.style(ui.Style { opacity: if enabled { 1.0 } else { film.DISABLED } })
+            v.stack("box", ui.Box { w: .Fill, h: .Fixed { pt: ROWS * ROW + 4.0 }, style: look }) { mut v =>
+                let shown = s.icon_rows(l, p, w)
+                v.scroll("rows", ui.Box { w: .Fill, h: .Fill }) { mut v => for path in shown { s.icon_row(path, enabled, p, w, pics, mut v) } }
+                if s.apps.is_empty() || shown.is_empty() {
+                    v.row("words", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        film.words(mut v, "text", if s.apps.is_empty() { "Reading Applications" } else { "No results" }, 12.0, on, film.SECONDARY)
+                    }
+                }
+            }
+        })
+        film.action_row(mut v, "other", "Another folder", "", "Choose Folder…", .ChooseFolder, enabled)
+    })
+}
+
+priv fn State.icon_row(s: State, path: str, enabled: bool, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let on = film.RAISED
+    let name = s.name(path)
+    let source = s.source(path, p)
+    v.row("row-${path}", ui.Box { w: .Fill, h: .Fixed { pt: ROW }, gap: 10.0, align: .Center, pad: ui.Insets { right: 12.0 } }) { mut v =>
+        s.draw_icon("row ${path}", path, 24.0, w, pics, mut v)
+        v.decorative()
+        film.words(mut v, "name", film.fitted(mut v, name, 13.0, .Regular, LIST_W - 24.0 - 250.0), 13.0, on)
+        if source is .Some(text) { film.words(mut v, "source", text, 11.5, on, film.SECONDARY) }
+        v.spacer("between", .Fill, .Fixed { pt: 1.0 })
+        if source is .Some(_) { film.icon_button(mut v, "reset", "arrow.uturn.backward", "Reset the icon of ${name}", on, 22.0, .ResetIcon { path: path.clone() }, enabled) }
+        film.button(mut v, "change", "Change…", on, film.ButtonSpec { height: 22.0, enabled }, .PickIcon { path: path.clone() })
+        v.describe_label("Change the icon of ${name}")
+    }
+    if enabled {
+        v.on_input_masked(ui.InputMask.of(.Down), { move ev => if ev.kind is .Down { clicks, .. } && clicks == 2 { .Send(.PickIcon { path: path.clone() }) } else { .Pass } })
+    }
+}
+
+/// The pictures of the list: the person's own ones. macOS draws all others.
+pub fn icon_list_pictures(s: State, l: layout.Layout, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    let all: Vec<film.Want> = []
+    let kept = Kept.of(p)
+    for path in s.icon_rows(l, p, w) {
+        if kept.is_own(path, s.real) { for want in move s.icon_wants("row ${path}", path, 24.0, p, w) { all.push(move want) } }
+    }
+    all
+}

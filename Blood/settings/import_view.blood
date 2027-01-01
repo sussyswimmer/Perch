@@ -1,0 +1,30 @@
+/// The question before shortcuts from a file are taken: what is in it, and with or without scripts.
+namespace settings
+
+priv fn import_sheet(i: Import, k: launcher.Keyboard, mut v: ui.View<Msg>) {
+    let on = film.LIFTED
+    // The window behind rests meanwhile.
+    v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.paint(film.BLACK, 0.5)) }) })
+    v.on_click(.DropImport)
+    v.decorative()
+    v.key(.Escape, ui.Mods {}, .DropImport)
+    v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("sheet", ui.Box { w: .Fixed { pt: 510.0 }, h: .Hug, gap: 12.0, style: v.style(film.pane_style(on, film.RADIUS_L, ui.Insets.all(20.0))) }) { mut v =>
+            film.words(mut v, "title", i.title(), 15.0, on, 1.0, .Semibold)
+            film.words(mut v, "detail", i.detail(), 12.0, on, film.SECONDARY)
+            v.scroll("list", ui.Box { w: .Fill, h: .Fixed { pt: 230.0 }, pad: ui.Insets.all(8.0), style: v.style(film.pane_style(film.WELL, film.RADIUS_S)) }) { mut v =>
+                v.text("text", i.listing(k), v.style(ui.Style { color: .Some(film.paint(film.INK)), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
+            }
+            v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                film.button(mut v, "no", "Cancel", on, film.ButtonSpec {}, .DropImport)
+                if i.scripts > 0 {
+                    film.button(mut v, "all", "Import Everything", on, film.ButtonSpec {}, .TakeImport { scripts: true })
+                    film.button(mut v, "some", "Import Without Scripts", on, film.ButtonSpec { kind: .Primary }, .TakeImport { scripts: false })
+                } else {
+                    film.button(mut v, "all", "Import", on, film.ButtonSpec { kind: .Primary }, .TakeImport { scripts: true })
+                }
+            }
+        }
+        v.decorative()
+    }
+}

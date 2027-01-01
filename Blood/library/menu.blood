@@ -1,0 +1,44 @@
+/// The menu of the icon in the menu bar: a right click, ⌥ and a click, or any click while the panel
+/// is off.
+namespace library
+
+pub fn status_menu(s: State, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = []
+    out.push(film.item("Settings…", Msg.Do(.Settings { pane: "" })))
+    out.push(film.item(s.around.updates, Msg.Do(.Run("updates.menu"))))
+    if s.around.news { out.push(film.item("What's New in Perch", Msg.Do(.Run("whatsnew")))) }
+    out.push(film.item("Widget Library…", Msg.Do(.Library { presets: false })))
+    out.push(film.item("Perch Cleaner…", Msg.Do(.Cleaner { page: "" })))
+    out.push(film.checked("Edit Dock", s.around.editing, Msg.EditDock))
+    out.push(.Line)
+    out.push(switch_of("Perch Dock", prefs.DOCK_ENABLED, p))
+    out.push(switch_of("Hide System Dock", prefs.HIDE_NATIVE_DOCK, p))
+    out.push(switch_of("Auto-hide Perch", prefs.AUTOHIDE, p))
+    out.push(.Line)
+    out.push(switch_of("Notch Panel", prefs.NOTCH_ENABLED, p))
+    out.push(switch_of("Windows on ⌘ Tab", prefs.SWITCHER, p))
+    out.push(switch_of("Wheel on File Drags", prefs.WHEEL_ENABLED, p))
+    out.push(switch_of("Dictation", prefs.DICTATION_ENABLED, p))
+    if p.flag(prefs.SHOTS_ENABLED) {
+        // After the menu has closed, so it is not in the picture.
+        out.push(.Sub { title: "Screenshot", items: [
+            film.item("Area", Msg.DoSoon(.Capture { what: "area" })),
+            film.item("Window", Msg.DoSoon(.Capture { what: "window" })),
+            film.item("Full Screen", Msg.DoSoon(.Capture { what: "screen" })),
+            film.item("Scrolling", Msg.DoSoon(.Capture { what: "scrolling" })),
+            .Line,
+            film.item("Pin Last Screenshot", Msg.Do(.Run("shots.pinLast"))),
+        ] })
+    }
+    if p.flag(prefs.LAUNCHER_ENABLED) { out.push(film.item("Launcher", Msg.Do(.Launcher { page: "", text: "" }))) }
+    if s.around.swoop { out.push(film.item("Stop Swoop", Msg.Do(.Run("swoop.stop")))) }
+    else if p.flag(prefs.SWOOP_ENABLED) { out.push(film.item("Ask Swoop", Msg.Do(.Run("swoop.ask")))) }
+    out.push(film.item("Full-Screen Player", Msg.Do(.Player)))
+    out.push(film.checked("Floating Player", s.around.player, Msg.Do(.Run("player.floating"))))
+    out.push(.Line)
+    out.push(film.item("Quit Perch", Msg.Do(.Quit)))
+    out
+}
+
+/// A line that turns a setting on and off. The features follow the setting.
+priv fn switch_of(title: str, flag: prefs.Flag, p: prefs.Table) -> film.Entry<Msg> { film.checked(title, p.flag(flag), Msg.Do(.Set(p.turned(flag)))) }

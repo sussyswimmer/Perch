@@ -1,0 +1,118 @@
+/// The person's own shortcuts: which keys do what.
+namespace settings
+
+/// The field that takes a combination of keys. Panes of other features show the same one.
+pub fn recorder<M>(mut v: ui.View<M>, key: str, combo: Option<launcher.Combo>, recording: bool, k: launcher.Keyboard, move start: M, move clear: M, w: f32 = 104.0) {
+    let on = film.RAISED
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        let has = combo is .Some(_)
+        let look = ui.Style {
+            radius: film.RADIUS_S, squircle: true, border_w: 1.0, transition: film.ease()
+            bg: .Some(on.white(if recording { film.SELECTED } else { film.CONTROL }))
+            border: .Some(if recording { film.paint(film.INK) } else { on.white(film.HAIRLINE) })
+        }
+        v.row("keys", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+            film.words(mut v, "text", launcher.recorder_title(combo, recording, k), 12.0, on, if recording || has { 1.0 } else { film.SECONDARY }, if has && !recording { .Semibold } else { .Regular })
+        }
+        v.on_click(move start)
+        v.describe_label(launcher.recorder_label(combo, k))
+        if has && !recording { film.icon_button(mut v, "remove", "xmark.circle.fill", launcher.RECORDER_REMOVE, on, 18.0, move clear) }
+    }
+}
+
+priv fn note_line(mut v: ui.View<Msg>, key: str, text: str, warning: bool) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        film.symbol(mut v, "symbol", if warning { "exclamationmark.triangle.fill" } else { "info.circle" }, 10.5, film.RAISED, if warning { 1.0 } else { film.SECONDARY })
+        v.col("room", ui.Box { w: .Fill, h: .Hug }) { mut v => film.words(mut v, "text", text, 11.5, film.RAISED, film.SECONDARY) }
+    }
+}
+
+pub fn State.own_cards(s: State, p: prefs.Table, w: world.World, mut v: ui.View<Msg>) {
+    film.card(mut v, "use", "", { mut v => flag(mut v, prefs.SHORTCUTS_ENABLED, "Use custom shortcuts", p) })
+    film.card(mut v, "keys", "Keys", { mut v =>
+        for b in s.own { film.plain_row(mut v, b.id, { mut v => v.col("all", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v => s.own_row(b, p, w, mut v) } }) }
+        buttons(mut v, "more", [("Add a Shortcut", Msg.AddOwn), ("Import…", Msg.Import), ("Export…", Msg.Export)])
+        if s.own_note != "" { film.plain_row(mut v, "note", { mut v => film.words(mut v, "text", s.own_note, 11.5, film.RAISED, film.SECONDARY) }) }
+    })
+}
+
+priv fn State.own_row(s: State, b: Binding, p: prefs.Table, w: world.World, mut v: ui.View<Msg>) {
+    let title = b.title(s.commands)
+    let id = b.id.clone()
+    v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        film.menu_box(mut v, "kind", "What it does", b.kind.title(), film.RAISED, .Menu([film.checked(k.title(), k == b.kind, Msg.SetKind { id: b.id.clone(), kind: k }) for k in Kind.values()]))
+        room(mut v)
+        recorder(mut v, "recorder", b.combo, s.recording == b.id, s.keys.keyboard(), .Record { id: b.id.clone() }, .ClearKeys { id: b.id.clone() })
+        minus(mut v, "Remove the shortcut ${title}", .RemoveOwn { id: b.id.clone() })
+    }
+    s.value_editor(b, w, mut v)
+    let users: Vec<str> = if s.users.find({ u => u.0 == id }) is .Some(u) { u.1.clone() } else { [] }
+    let all = own_warnings(b, s.own, users, s.commands, s.keys)
+    for i in 0..all.len() { note_line(mut v, "warning-${i}", all[i], true) }
+    if !b.is_available(p) { note_line(mut v, "off", "Feature off", false) }
+}
+
+/// A menu whose lines are values of the shortcut.
+priv fn value_menu(mut v: ui.View<Msg>, name: str, b: Binding, options: [(str, str)]) {
+    let shown = if options.find({ o => o.0 == b.value }) is .Some(o) { o.1.clone() } else { "" }
+    film.menu_box(mut v, "value", name, shown, film.RAISED, .Menu([film.checked(o.1, o.0 == b.value, Msg.SetValue { id: b.id.clone(), value: o.0.clone() }) for o in options]))
+}
+
+priv fn State.value_editor(s: State, b: Binding, w: world.World, mut v: ui.View<Msg>) {
+    let id = b.id.clone()
+    match b.kind {
+        .App | .File => v.row("value", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let app = b.kind == .App
+            let text = if b.value == "" { if app { "No app chosen" } else { "No file chosen" } } else { short_path(b.value, w.home) }
+            v.col("room", ui.Box { w: .Fill, h: .Hug }) { mut v => film.words(mut v, "path", film.fitted(mut v, text, 12.0, .Regular, 410.0), 12.0, film.RAISED, if b.value == "" { film.SECONDARY } else { 1.0 }) }
+            film.button(mut v, "choose", "Choose…", film.RAISED, film.ButtonSpec {}, .Pick(if app { .OwnApp { id: b.id.clone() } } else { .OwnFile { id: b.id.clone() } }))
+        }
+        .Url => film.field(mut v, "value", "Address", "https://example.com", b.value, film.FieldSpec { height: 28.0 }, { move t => .SetValue { id: id.clone(), value: move t } })
+        .Shortcut => film.field(mut v, "value", "Shortcut name", "Name of the shortcut, as the Shortcuts app shows it", b.value, film.FieldSpec { height: 28.0 }, { move t => .SetValue { id: id.clone(), value: move t } })
+        .Command => value_menu(mut v, "Command", b, [(c.id.clone(), c.title.clone()) for c in s.commands])
+        .Feature => value_menu(mut v, "Feature", b, [(f.0.clone(), f.1.clone()) for f in FEATURES])
+        .Snippet => if s.snippets.is_empty() { film.words(mut v, "value", "No snippets", 11.5, film.RAISED, film.SECONDARY) } else {
+            value_menu(mut v, "Snippet", b, [(n.trigger.clone(), if n.trigger == "" { "(no trigger)" } else { n.trigger.clone() }) for n in s.snippets])
+        }
+        .Script => script(mut v, b)
+    }
+}
+
+/// A field for every line of the script. Return with Option begins a new line, Delete in an empty
+/// one takes it away.
+priv fn script(mut v: ui.View<Msg>, b: Binding) {
+    let lines = b.value.split("\n")
+    v.col("script", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        for i in 0..lines.len() {
+            let style = v.style(ui.Style {
+                radius: film.RADIUS_S, squircle: true, pad: ui.Insets.xy(7.0, 0.0), font: ui.Font.sized(11.5, ui.FACE_MONO), caret_ink: .Some(film.paint(film.INK))
+                color: .Some(if lines[i] == "" { film.WELL.white(film.LABEL) } else { film.paint(film.INK) })
+                bg: .Some(film.WELL.fill()), border_w: 1.0, border: .Some(film.WELL.white(film.HAIRLINE))
+            })
+            let id = b.id.clone()
+            let whole = b.value.clone()
+            v.field("line-${i}", if i == 0 { "say hello" } else { "Shell script" }, lines[i], ui.FieldSpec { h: .Fixed { pt: 26.0 }, style }, { move t => .SetValue { id: id.clone(), value: with_line(whole, i, .Some(t)) } })
+            v.on_key(.Enter, ui.Mods { opt: true }, .SetValue { id: b.id.clone(), value: after_line(b.value, i) })
+            if lines[i] == "" && lines.len() > 1 { v.on_key(.Backspace, ui.Mods {}, .SetValue { id: b.id.clone(), value: with_line(b.value, i, .None) }) }
+        }
+    }
+}
+
+/// The text with another line in place of one of its lines, or without it.
+pub fn with_line(text: str, at: u64, line: Option<str>) -> str {
+    let out: Vec<str> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() { if i != at { out.push(lines[i].clone()) } else if line is .Some(l) { out.push(l.clone()) } }
+    std.text.join(out, "\n")
+}
+
+/// The text with an empty line after one of its lines.
+pub fn after_line(text: str, at: u64) -> str {
+    let out: Vec<str> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() { out.push(lines[i].clone()); if i == at { out.push("") } }
+    std.text.join(out, "\n")
+}
+
+/// A path with the person's folder as a tilde.
+pub fn short_path(path: str, home: str) -> str { if home == "" { path.clone() } else { path.replace(home, "~") } }

@@ -1,0 +1,199 @@
+/// The lists inside the panes: apps of the dock, apps of this Mac, icons, and the tiles.
+namespace settings
+
+const LIST_ROW: f32 = 32.0
+
+/// A box with rows that scrolls by itself.
+priv fn list(mut v: ui.View<Msg>, key: str, h: f32, empty: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col("${key}-room", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+        if empty != "" {
+            v.row("empty", ui.Box { w: .Fill, h: .Fixed { pt: h }, align: .Center, justify: .Center }) { mut v => film.words(mut v, "text", empty, 12.0, film.RAISED, film.SECONDARY) }
+        } else {
+            v.scroll("rows", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v => body(mut v) }
+        }
+    }
+}
+
+priv fn line(mut v: ui.View<Msg>, key: str, h: f32, chosen: bool, body: |mut ui.View<Msg>| -> ()) {
+    let on = film.RAISED
+    let look = ui.Style {
+        radius: film.RADIUS_S, squircle: true
+        bg: .Some(if chosen { on.white(film.SELECTED) } else { ui.Color.clear() })
+        hover_bg: .Some(on.white(if chosen { film.SELECTED } else { film.CONTROL }))
+    }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(look) }) { mut v => body(mut v) }
+}
+
+/// The icon of an app or a folder, as the Finder shows it.
+priv fn icon(mut v: ui.View<Msg>, path: str, side: f32) { v.icon("icon", path, ui.Size { w: side, h: side }, ui.IconSpec { kind: .File, tint: .Native {} }); v.decorative() }
+
+priv fn room(mut v: ui.View<Msg>) { v.rect("room", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } }); v.decorative() }
+
+priv fn minus(mut v: ui.View<Msg>, name: str, move msg: Msg) { film.icon_button(mut v, "remove", "minus", name, film.RAISED, 22.0, move msg) }
+
+priv fn buttons(mut v: ui.View<Msg>, key: str, all: [(str, Msg)]) {
+    film.plain_row(mut v, key, { mut v =>
+        for b in all { film.button(mut v, b.0, b.0, film.RAISED, film.ButtonSpec {}, b.1.clone()) }
+    })
+}
+
+// The apps of the dock
+
+priv fn gap_title(g: layout.Gap) -> str { match g { .Small => "Small", .Medium => "Medium", .Large => "Large", .Line => "Line" } }
+
+priv fn gaps() -> Vec<layout.Gap> { [.Small, .Medium, .Large, .Line] }
+
+pub fn State.app_cards(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
+    let .Some(l) = s.layout else { return }
+    let rows = listed_tiles(l)
+    film.card(mut v, "dock", "In the Dock", { mut v =>
+        let n = std.num.clamp(rows.len(), 2u64, 9u64)
+        list(mut v, "list", n.to_f32() * LIST_ROW + 4.0, if rows.is_empty() { "No apps" } else { "" }, { mut v =>
+            for i in 0..rows.len() {
+                let t = rows[i]
+                if s.hung is .Some(h) && h.1 == i && h.0 != t.id { v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(film.paint(film.INK)), radius: 1.0 }) }); v.decorative() }
+                line(mut v, t.id, LIST_ROW, s.chosen == t.id, { mut v => s.dock_line(t, mut v) })
+                v.on_click(.Choose { id: t.id.clone() })
+                v.on_key(.Delete, ui.Mods {}, .RemoveTile { id: t.id.clone() })
+                v.on_key(.Backspace, ui.Mods {}, .RemoveTile { id: t.id.clone() })
+                v.on_right_click(.Menu([
+                    .Sub { title: "Add Spacer After", items: [film.item(gap_title(g), Msg.AddGap { after: t.id.clone(), style: g }) for g in gaps()] }
+                    film.item("Remove from Dock", .RemoveTile { id: t.id.clone() })
+                ]))
+                let count = rows.len()
+                v.on_drag({ ev =>
+                    if ev.dy.abs() < 6.0 && ev.kind != .Cancel { return if ev.kind == .End { .Some(.Hang { id: t.id.clone(), to: .None }) } else { .None } }
+                    let to = (i.to_f64() + (ev.dy / LIST_ROW).to_f64()).round().clamp(0.0, count.to_f64() - 1.0).to_u64()
+                    match ev.kind {
+                        .Start => .None
+                        .Move => .Some(.Hang { id: t.id.clone(), to: .Some(to) })
+                        .End => .Some(.MoveRow { id: t.id.clone(), to })
+                        .Cancel => .Some(.Hang { id: t.id.clone(), to: .None })
+                    }
+                })
+            }
+        })
+        buttons(mut v, "add", [("Add Spacer", Msg.AddGap { after: s.chosen.clone(), style: .Medium }), ("Add Line", Msg.AddGap { after: s.chosen.clone(), style: .Line })])
+    })
+    film.card(mut v, "apps", "Add Apps", { mut v =>
+        let shown = matching_apps(s.apps, s.app_query)
+        film.plain_row(mut v, "find", { mut v => s.find_field(mut v, "Search apps", "Search apps", s.app_query, { move text => .FindApp { text: move text } }); v.on_key(.Enter, ui.Mods {}, .AddFirst) })
+        let empty = if !s.apps_read { "Reading Applications" } else if shown.is_empty() { "No app has that name" } else { "" }
+        list(mut v, "list", 8.0 * LIST_ROW + 4.0, empty, { mut v =>
+            for a in shown {
+                let inside = has_app(l, a.path, s.apps)
+                line(mut v, a.path, LIST_ROW, false, { mut v =>
+                    icon(mut v, a.path, 22.0)
+                    film.words(mut v, "name", film.fitted(mut v, a.name, 13.0, .Regular, 350.0), 13.0, film.RAISED, if inside { film.SECONDARY } else { 1.0 })
+                    room(mut v)
+                    film.button(mut v, "turn", if inside { "Remove" } else { "Add" }, film.RAISED, film.ButtonSpec { height: 22.0 }, .TurnApp { path: a.path.clone() })
+                    v.describe_label(if inside { "Remove ${a.name} from the dock" } else { "Add ${a.name} to the dock" })
+                })
+                v.on_click(.Tap { row: a.path.clone(), then: [Msg.TurnApp { path: a.path.clone() }] })
+            }
+        })
+    })
+    film.card(mut v, "groups", "Groups", { mut v => film.action_row(mut v, "add", "Add an empty group", "", "Add Group", .AddGroup) })
+    if l.has(.Shortcuts) {
+        film.card(mut v, "names", "Shortcuts tile", { mut v =>
+            if s.names.is_empty() {
+                film.plain_row(mut v, "none", { mut v => film.words(mut v, "text", if s.names_read { "No shortcuts" } else { "Loading shortcuts" }, 13.0, film.RAISED, film.SECONDARY) })
+            }
+            let on = p.words(prefs.SHORTCUT_NAMES)
+            for n in s.names { film.toggle_row(mut v, n, n, "", on.any({ o => o == n }), .TurnName { name: n.clone() }) }
+        })
+    }
+    film.card(mut v, "over", "Start over", { mut v => film.action_row(mut v, "copy", "Copy the apps of the system Dock", "", "Copy Apps…", .CopyDock) })
+}
+
+pub fn State.find_field(_s: State, mut v: ui.View<Msg>, name: str, hint: str, text: str, send: |move str| -> Msg) { film.field(mut v, "text", name, hint, text, film.FieldSpec { height: 28.0 }, { move t => send(move t) }) }
+
+pub fn State.dock_line(s: State, t: layout.Tile, mut v: ui.View<Msg>) {
+    let on = film.RAISED
+    if t.kind == .Spacer {
+        let style = t.gap_style()
+        v.row("mark", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+            if style == .Line { v.rect("line", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 11.0 }, style: v.style(ui.Style { bg: .Some(on.white(film.SECONDARY)), radius: 0.75 }) }); v.decorative() } else { film.symbol(mut v, "arrows", "arrow.left.and.right", 12.0, on, film.SECONDARY) }
+        }
+        film.words(mut v, "name", if style == .Line { "Line" } else { "Spacer" }, 13.0, on, film.SECONDARY)
+        room(mut v)
+        let all = gaps()
+        let names = [gap_title(g) for g in all]
+        film.segments(mut v, "size", "Spacer size", names, all.find_index({ g => g == style }) ?? 0, on, { i => .SetGap { id: t.id.clone(), style: gaps()[i] } }, film.Fit { height: 22.0 })
+        minus(mut v, "Remove this spacer", .RemoveTile { id: t.id.clone() })
+        return
+    }
+    let .Some(path) = t.path else {
+        film.words(mut v, "name", "No app chosen", 13.0, on, film.SECONDARY)
+        room(mut v)
+        minus(mut v, "Remove this tile", .RemoveTile { id: t.id.clone() })
+        return
+    }
+    let name = s.app_title(path)
+    icon(mut v, path, 22.0)
+    film.words(mut v, "name", film.fitted(mut v, name, 13.0, .Regular, 380.0), 13.0, on)
+    room(mut v)
+    minus(mut v, "Remove ${name} from the dock", .RemoveTile { id: t.id.clone() })
+}
+
+// The widgets
+
+pub fn State.widget_cards(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
+    film.card(mut v, "tiles", "Tiles", { mut v =>
+        let all: Vec<layout.Tile> = if s.layout is .Some(l) { [t.clone() for t in l.tiles() if !t.kind.is_app_or_gap() && t.kind != .Apps] } else { [] }
+        if all.is_empty() { film.plain_row(mut v, "none", { mut v => film.words(mut v, "text", "No widgets", 13.0, film.RAISED, film.SECONDARY) }) }
+        for t in all {
+            let info = t.kind.info()
+            film.plain_row(mut v, t.id, { mut v =>
+                v.row("symbol", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v => film.symbol(mut v, "symbol", info.category.symbol(), 13.0, film.RAISED, film.SECONDARY) }
+                let title = if t.kind == .AppGroup { s.group_title(t) } else { info.title.clone() }
+                film.words(mut v, "name", title, 13.0, film.RAISED)
+                room(mut v)
+                if info.sizes.len() > 1 {
+                    film.segments(mut v, "size", "Size of ${info.title}", [z.title() for z in info.sizes], info.sizes.find_index({ z => z == t.size }) ?? 0, film.RAISED, { i => .SetSize { id: t.id.clone(), size: t.kind.info().sizes[i] } }, film.Fit { height: 22.0 })
+                }
+                minus(mut v, "Remove ${info.title} from the dock", .RemoveTile { id: t.id.clone() })
+            })
+        }
+        buttons(mut v, "more", [
+            ("Add Widgets…", Msg.Ask(.Library { presets: false })), ("Presets…", Msg.Ask(.Library { presets: true }))
+            (if s.editing { "Done Editing" } else { "Edit Dock" }, Msg.Edit { on: !s.editing })
+        ])
+    })
+    film.card(mut v, "clocks", "Clocks", { mut v =>
+        choice(mut v, prefs.CLOCK_FORMAT, "Time", p, [("system", "System"), ("twelve", "12-hour"), ("twentyFour", "24-hour")])
+        flag(mut v, prefs.ANALOG_SECONDS, "Second hand on Numerals", p)
+    })
+    film.card(mut v, "weather", "Weather", { mut v =>
+        let here = p.flag(prefs.WEATHER_USE_LOCATION)
+        film.toggle_row(mut v, "here", "Use this Mac's location", s.place_problem, here, .Set(prefs.turn(prefs.WEATHER_USE_LOCATION, !here)))
+        film.row(mut v, "city", "City", "", { mut v => film.field(mut v, "text", "City", s.city, p.word(prefs.WEATHER_CITY), film.FieldSpec { w: .Fixed { pt: 180.0 }, height: 28.0 }, { move t => .Set(prefs.word(prefs.WEATHER_CITY, t)) }) })
+        choice(mut v, prefs.WEATHER_UNITS, "Units", p, [("auto", "System"), ("metric", "°C, km/h"), ("imperial", "°F, mph")])
+    })
+}
+
+/// The name of a group: its own, or the apps in it.
+pub fn State.group_title(s: State, t: layout.Tile) -> str {
+    if t.label is .Some(name) { return name.clone() }
+    let inside = t.paths ?? []
+    if inside.is_empty() { return "Empty Group" }
+    let names = [s.app_title(inside[i]) for i in 0..std.num.min(inside.len(), 2)]
+    "${std.text.join(names, ", ")}${if inside.len() > 2 { "…" } else { "" }}"
+}
+
+// The Spaces
+
+pub fn State.space_cards(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
+    film.card(mut v, "space", "", { mut v =>
+        if s.layout is .Some(l) {
+            film.row(mut v, "now", "Space ${l.current + 1} of ${l.spaces.len()}", "", { mut v =>
+                film.button(mut v, "new", "New", film.RAISED, film.ButtonSpec {}, .AddSpace { copy: false })
+                film.button(mut v, "copy", "Duplicate", film.RAISED, film.ButtonSpec {}, .AddSpace { copy: true })
+            })
+        }
+        flag(mut v, prefs.SHOW_SPACES, "Show the numbered switcher above the dock", p)
+    })
+    film.card(mut v, "keys", "Keys", { mut v =>
+        choice(mut v, prefs.SPACE_KEYS, "Switch with", p, [("controlOption", "⌃⌥ ← →"), ("controlCommand", "⌃⌘ ← →"), ("optionCommand", "⌥⌘ ← →"), ("command", "⌘ ← →"), ("off", "Off")])
+    })
+}

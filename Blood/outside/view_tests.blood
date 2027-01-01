@@ -1,0 +1,44 @@
+/// What the views work out before they draw: names of hours, heights, menus, the help of a tile.
+namespace outside
+
+priv fn one(kind: layout.Kind, size: layout.Size) -> layout.Tile { layout.Tile { id: "t", kind, size } }
+
+priv fn titles(menu: Vec<film.Entry<Msg>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in menu { match e { .Item(it) => out.push(it.title.clone()), .Sub { title, .. } => out.push(title.clone()), .Title(t) => out.push(t.clone()), .Line => out.push("-") } }
+    out
+}
+
+test "an hour is named as the clock of the region names it" {
+    assert hour_mark(0, false) == "12 AM" && hour_mark(7, false) == "7 AM" && hour_mark(12, false) == "12 PM" && hour_mark(23, false) == "11 PM"
+    assert hour_mark(0, true) == "00:00" && hour_mark(7, true) == "07:00" && hour_mark(23, true) == "23:00"
+}
+
+test "rows of events share the room, and a month fits whatever its weeks" {
+    assert lane_height(58.0, 0) == 34.0 && lane_height(58.0, 1) == 34.0 && lane_height(58.0, 2) == 29.0 && lane_height(58.0, 9) == 15.0
+    for weeks in 4..7i64 { assert week_height(weeks) * weeks.to_f32() + (weeks - 1).to_f32() <= 72.0 }
+    assert week_height(4) == 13.0
+}
+
+test "the light along an edge stays on the tile" {
+    let line = edge_of(270.0, 112.0, 24.0)
+    assert line.len() > 8
+    for (x, y) in line { assert x >= -0.01 && x <= 270.01 && y >= -0.01 && y <= 112.01 }
+}
+
+test "the menu of a tile has what the Swift app puts there" {
+    let s = State {}
+    let p = prefs.Table.new()
+    assert titles(tile_menu(s, one(.Weather, .Compact), p)) == ["Refresh Now", "Choose City…", "-"]
+    assert titles(tile_menu(s, one(.Weather, .Wide), p)) == ["Refresh Now", "Choose City…", "Standard Style", "Sentence Style", "-"]
+    assert titles(tile_menu(s, one(.Focus, .Medium), p)) == ["Turn On Focus", "Length", "Blocked Apps and Sites…", "-"]
+    let all = titles(tile_menu(s, one(.Toggles, .Wide), p))
+    assert all.len() == SWITCHES.len() + 1 && all[0] == "Hide Focus" && all[5] == "Show Brightness Up"
+    assert tile_menu(s, one(.Events, .Wide), p).is_empty() && tile_menu(s, one(.ScreenTime, .Medium), p).is_empty()
+}
+
+test "the launcher starts a session and flips the switches of the system, no others" {
+    assert run_id("focus") == .Some(.StartFocus)
+    assert run_id("toggle.corners") == .Some(.Flip { id: "corners" }) && run_id("toggle.nightShift") == .Some(.Flip { id: "nightShift" })
+    assert run_id("toggle.mic") is .None && run_id("toggle.") is .None && run_id("keepAwake") is .None
+}

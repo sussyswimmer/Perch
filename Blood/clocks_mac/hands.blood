@@ -1,0 +1,90 @@
+/// What the clocks do through macOS. `Hands` is kept by the loop; `work` runs on a worker. Nothing
+/// here has a window of its own, so nobody hands one over.
+namespace clocks_mac
+
+pub layer Work = { mac_system.Work, Calendars, Order }
+pub layer Loop = { mac_menus.All, mac_sound.Chime }
+
+/// The mark of a click on the item in the menu bar.
+const READOUT: u32 = 1
+/// The height of the menu bar's own symbols.
+const PICTURE_HIGH: f64 = 18.0
+/// What the button in the item's menu answers with.
+const SETTINGS: u32 = 1
+
+pub struct Hands {
+    item: Option<mac_menus.StatusItem> = Option.None
+    /// What the item was made from the last time, and the look it got.
+    key: Option<clocks.BarKey> = Option.None
+    look: Option<mac_menus.StatusLook> = Option.None
+    chime: mac_sound.Sound
+}
+
+pub enum Job {
+    LookAround
+    LoadAtlas
+    ListShortcuts
+    RunShortcut(str)
+    WriteFile { dir: str, json: str }
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<clocks.Msg, Job>) -> Hands { Hands { chime: mac_sound.Sound.none() } }
+
+/// Brings the item in the menu bar in line with Daylight. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: clocks.State, p: prefs.Table, w: world.World, door: mac.Door, mut _out: mac.Out<clocks.Msg, Job>) needs { Loop } {
+    let key = clocks.bar_key(s, p, w)
+    if key == h.key { return }
+    if key is .None { h.take_down(); return }
+    if h.item is .None { h.item = mac_menus.add_status(door.tag(READOUT), false, .Press, door.box) }
+    // macOS gave no item: the next change asks again.
+    let .Some(item) = h.item else { return }
+    let look = look_of(clocks.bar_item(s, p, w))
+    mac_menus.dress_status(item, look, h.look)
+    h.look = .Some(look)
+    h.key = key
+}
+
+pub fn take(mut h: Hands, ask: clocks.Ask, _s: clocks.State, _p: prefs.Table, w: world.World, _door: mac.Door, mut out: mac.Out<clocks.Msg, Job>) needs { Loop } {
+    match ask {
+        // The app answers these: they belong to other features, or to all of them.
+        .Shared(_) | .Menu(_) | .SetLabel { .. } | .CardKeys(_) => {}
+        .LookAround => out.jobs.push(.LookAround)
+        .LoadAtlas => out.jobs.push(.LoadAtlas)
+        .ListShortcuts => out.jobs.push(.ListShortcuts)
+        // A shortcut runs as long as it likes.
+        .RunShortcut(name) => out.long.push(.RunShortcut(name.clone()))
+        .WriteFile(json) => out.jobs.push(.WriteFile { dir: w.dir.clone(), json: json.clone() })
+        .TellEnded { name, id } => mac_menus.tell_everyone(daylight.ENDED_NAME, "", [("name", name.clone()), ("id", id.clone())])
+        .Play { sound, volume } => { let _ = mac_sound.play_sound(mut h.chime, daylight.sound_named(sound).wave(), daylight.volume_within(volume)) }
+        .Tap => mac_menus.tap_finger()
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, s: clocks.State, p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<clocks.Msg, Job>) needs { Loop } {
+    if n.kind != .Picked || n.tag != door.tag(READOUT) { return }
+    let .Some(item) = h.item else { return }
+    let .Some(one) = s.watch else { return }
+    let rows: Vec<mac_menus.Item> = [.Entry(mac_menus.Entry { id: 0, title: text.clone(), enabled: false }) for text in clocks.daylight_rows(one, p, w)]
+    rows.push(.Line)
+    rows.push(mac_menus.entry(SETTINGS, "Daylight Settings…"))
+    if mac_menus.menu_under_status(item, rows) == .Some(SETTINGS) { out.heard.push(.OpenPane) }
+}
+
+/// Takes the item away and ends the chime. What is left to save was asked for before.
+pub fn end(mut h: Hands, _s: clocks.State) needs { Loop } {
+    h.take_down()
+    mac_sound.end_sound(mut h.chime)
+}
+
+priv fn Hands.take_down(mut h: Hands) needs { Loop } {
+    if h.item is .Some(item) { mac_menus.remove_status(item) }
+    h.item = .None
+    h.key = .None
+    h.look = .None
+}
+
+/// Between ranges the item may keep its place without being seen.
+fn look_of(shown: Option<clocks.BarItem>) -> mac_menus.StatusLook {
+    let .Some(x) = shown else { return mac_menus.StatusLook { visible: false } }
+    mac_menus.StatusLook { title: x.text.clone(), picture: x.picture.clone(), width: x.width, height: PICTURE_HIGH, tip: x.tip.clone(), label: x.tip.clone(), dim: x.idle }
+}

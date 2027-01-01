@@ -1,0 +1,227 @@
+/// The calendar tab of the notch: the day, its hours from left to right, and the month.
+namespace outside
+
+/// What the open notch holds: 780 wide less 12 on each side, and the height of its tiles.
+pub const TAB: ui.Size = ui.Size { w: 756.0, h: 112.0 }
+
+priv const ON: film.Ground = film.RAISED
+
+fn days_tab<M: std.Storable>(s: State, p: prefs.Table, w: world.World, wide: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.row("calendar", ui.Box { w: pt(wide), h: pt(TAB.h), gap: 10.0 }) { mut v =>
+        let corner = notch_tile().radius()
+        date_card(s, w, corner, mut v, wrap)
+        let room = wide - 132.0 - 186.0 - 20.0
+        v.col("day", ui.Box { w: pt(room), h: .Fill, style: v.style(film.pane_style(ON, corner)) }) { mut v =>
+            match s.agenda.access {
+                .Granted => day_card(s, p, w, room - 24.0, mut v, wrap)
+                .NotAsked => ask_for(mut v, "Your calendar is not connected", "", "Show My Calendar", wrap(.OpenCalendarFromTab))
+                .Denied => ask_for(mut v, "No calendar access", "Allow Perch under Privacy & Security, Calendars.", "Open Settings", wrap(.OpenCalendarFromTab))
+            }
+        }
+        month_card(s, w, corner, mut v, wrap)
+    }
+}
+
+priv fn ask_for<M: std.Storable>(mut v: ui.View<M>, title: str, detail: str, button: str, move msg: M) {
+    v.col("ask", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+        film.words(mut v, "title", title, 13.0, ON, 1.0, .Semibold)
+        if detail != "" { film.words(mut v, "detail", detail, 11.0, ON, film.SECONDARY) }
+        v.spacer("space", .Hug, pt(0.0))
+        film.button(mut v, "button", button, ON, film.ButtonSpec { kind: .Primary, height: 26.0 }, move msg)
+    }
+}
+
+/// A step to the day or the month before or after.
+priv fn step<M: std.Storable>(mut v: ui.View<M>, symbol: str, name: str, high: f32, move msg: M) {
+    let look = ui.Style { bg: .Some(ON.white(film.CONTROL)), border_w: 1.0, border: .Some(ON.white(film.HAIRLINE)), radius: film.RADIUS_S, squircle: true, ..pressable() }
+    v.row(symbol, ui.Box { w: pt(22.0), h: pt(high), align: .Center, justify: .Center, style: v.style(look) }) { mut v => glyph(mut v, "sign", symbol, 10.0, film.paint(film.INK), 4u8) }
+    v.on_click(move msg)
+    v.describe_label(name)
+}
+
+priv fn date_card<M: std.Storable>(s: State, w: world.World, corner: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let day = s.agenda.tab.day
+    let now = day == today(w)
+    let ink = film.paint(film.INK)
+    let quiet = ON.white(film.SECONDARY)
+    // The number takes more height than the card has left, so the space above and below gives way.
+    v.col("date", ui.Box { w: pt(132.0), h: .Fill, pad: ui.Insets.xy(12.0, 7.0), style: v.style(film.pane_style(ON, corner)) }) { mut v =>
+        let name = day_text(day, "EEEE", w.here).upper()
+        let font = ui.Font.sized(11.0, ui.FACE_MONO)
+        let long = v.measure_text(name, font)
+        v.text("week", name, v.style(ui.Style { color: .Some(if now { ink } else { ON.white(film.LABEL) }), font: ui.Font.sized(11.0 * (108.0 / long.max(108.0)).max(0.7), ui.FACE_MONO) }))
+        v.row("number", ui.Box { w: .Fill, h: pt(44.0), align: .Center }) { mut v =>
+            v.text("text", day_text(day, "d", w.here), v.style(ui.Style { color: .Some(ink), font: even(film.type_of(46.0, .Semibold)) }))
+        }
+        let month = day_text(day, "MMMM y", w.here)
+        v.text("month", month, v.style(ui.Style { color: .Some(quiet), font: fitting(mut v, month, 11.0, .Medium, 108.0, 0.7) }))
+        v.spacer("space", .Hug, .Fill)
+        v.row("steps", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+            step(mut v, "chevron.left", "The day before", 22.0, wrap(.ShowDay { seat: .Tab, day: day - 1 }))
+            let look = ui.Style {
+                bg: .Some(ON.white(film.CONTROL)), border_w: 1.0, border: .Some(ON.white(film.HAIRLINE)), radius: film.RADIUS_S, squircle: true
+                opacity: if now { film.DISABLED } else { 1.0 }, ..pressable()
+            }
+            v.row("today", ui.Box { w: .Hug, h: pt(22.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(look) }) { mut v => words(mut v, "text", "Today", 11.0, ink, .Semibold) }
+            if now { v.describe(ui.DISABLED, "") } else { v.on_click(wrap(.Today)) }
+            v.describe_label("Today")
+            step(mut v, "chevron.right", "The day after", 22.0, wrap(.ShowDay { seat: .Tab, day: day + 1 }))
+        }
+    }
+}
+
+priv fn day_card<M: std.Storable>(s: State, p: prefs.Table, w: world.World, room: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let events = s.agenda.tab.events.clone()
+    v.col("inside", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.xy(12.0, 9.0) }) { mut v =>
+        let quiet = ON.white(film.SECONDARY)
+        v.row("whole", ui.Box { w: .Fill, h: pt(18.0), gap: 5.0, align: .Center }) { mut v =>
+            film.label(mut v, "label", "All day", ON)
+            let whole = [e.clone() for e in events if e.all_day]
+            if whole.is_empty() { words(mut v, "none", if events.is_empty() { "Nothing on this day" } else { "None" }, 11.0, quiet) }
+            let shown = std.num.min<u64>(whole.len(), 4)
+            // The chips share what the label, the button and the count leave.
+            let left = (room - 62.0 - 92.0 - (if whole.len() > 4 { 24.0 } else { 0.0 })) / std.num.max<u64>(shown, 1).to_f32() - 19.0
+            for i in 0..shown {
+                let title = film.fitted(mut v, whole[i].title, 11.0, .Semibold, left)
+                let look = ui.Style { bg: .Some(ON.white(film.SELECTED)), border_w: 1.0, border: .Some(ON.white(film.STRONG)), radius: film.RADIUS_XS, squircle: true }
+                v.row_ix(i, ui.Box { w: .Hug, h: pt(18.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(look) }) { mut v => plain(mut v, "text", title, 11.0, film.paint(film.INK), .Semibold) }
+            }
+            if whole.len() > 4 { words(mut v, "more", "+${whole.len() - 4}", 10.0, quiet, .Semibold) }
+            v.spacer("space", .Fill, .Hug)
+            v.row("open", ui.Box { w: .Hug, style: v.style(pressable()) }) { mut v => words(mut v, "text", "Open Calendar", 11.0, film.paint(film.INK), .Semibold) }
+            v.on_click(wrap(.OpenCalendarFromTab))
+            v.describe_label("Open Calendar")
+        }
+        hours(s, p, w, room, mut v, wrap)
+    }
+}
+
+/// The name of an hour over its line.
+fn hour_mark(hour: i64, full: bool) -> str {
+    if full { return "${almanac.padded(hour, 2)}:00" }
+    "${if hour % 12 == 0 { 12 } else { hour % 12 }}${if hour < 12 { " AM" } else { " PM" }}"
+}
+
+/// The height of a row of events, and how high the blocks in it are.
+fn lane_height(room: f32, rows: u64) -> f32 { (room / std.num.max<u64>(rows, 1).to_f32()).clamp(15.0, 34.0) }
+
+/// The hours of the day, 104 points each, in a window `room` wide that a hand or a wheel moves along.
+priv fn hours<M: std.Storable>(s: State, p: prefs.Table, w: world.World, room: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let page = s.agenda.tab.clone()
+    let start = almanac.instant(w.here.zone, page.day, 0).to_f64()
+    let long = HOUR.to_f32()
+    let high: f32 = 72.0
+    let slide = held_slide(s.slide ?? 0.0, room.to_f64()).to_f32()
+    let full = full_clock(p, w.here)
+    let timed = [e.clone() for e in page.events if !e.all_day]
+    let rows = lanes(timed)
+    let most: u64 = 1
+    for row in rows { most = std.num.max<u64>(most, row + 1) }
+    let tall = lane_height(high - 14.0, most)
+    let g = v.open_stack("hours", ui.Box { w: pt(room), h: pt(high), style: v.style(ui.Style { clip_children: true }) })
+    for hour in 0..24i64 {
+        let x = hour.to_f32() * long - slide
+        if x < 0.0 - long || x > room { continue }
+        place_at(mut v, "hour-${hour}", x, 0.0) { mut v =>
+            v.col("mark", ui.Box { w: pt(long), h: .Fill, gap: 2.0 }) { mut v =>
+                v.row("name", ui.Box { w: .Hug, h: pt(10.0), align: .Center }) { mut v => words(mut v, "text", hour_mark(hour, full), 10.0, ON.white(film.LABEL), .Semibold) }
+                v.rect("line", ui.Box { w: pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ON.white(film.HAIRLINE)) }) })
+            }
+        }
+    }
+    for i in 0..timed.len() {
+        let (from, to) = hours_of(timed[i], start)
+        let x = from.to_f32() * long + 1.0 - slide
+        let wide = ((to - from).to_f32() * long - 2.0).max(40.0)
+        if x > room || x + wide < 0.0 { continue }
+        block(timed[i], i, x, 14.0 + rows[i].to_f32() * tall, wide, tall - 3.0, w, mut v, wrap(.OpenCalendarFromTab))
+    }
+    if page.day == today(w) {
+        let x = ((w.now() - start) * HOUR / 3600.0).to_f32() - slide
+        if x > -3.0 && x < room + 3.0 {
+            let ink = film.paint(film.INK)
+            place_at(mut v, "now", x, 0.0) { mut v => v.rect("line", ui.Box { w: pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ink) }) }) }
+            place_at(mut v, "now-dot", x - 2.0, 8.0) { mut v => v.rect("dot", ui.Box { w: pt(5.0), h: pt(5.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) }) }
+        }
+    }
+    v.end(move g)
+    let wide = room.to_f64()
+    v.on_drag({ ev => match ev.kind {
+        .Start => .Some(wrap(.Slide { by: 0.0, start: true, room: wide }))
+        .Move => .Some(wrap(.Slide { by: ev.dx.to_f64(), start: false, room: wide }))
+        _ => .None
+    } })
+    v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+        .Wheel { dx, dy: _, precise: _ } => if dx == 0.0 { .Pass } else { .Send(wrap(.Wheel { by: dx.to_f64(), room: wide })) }
+        _ => .Pass
+    } })
+    v.describe_label("${day_text(page.day, "EEEE", w.here)}, ${count_of(timed.len(), "event")}")
+}
+
+/// One event on the line of hours. What lies left of the window is cut off with it.
+priv fn block<M: std.Storable>(e: Event, i: u64, x: f32, y: f32, wide: f32, high: f32, w: world.World, mut v: ui.View<M>, move msg: M) {
+    let times = "${w.here.clock(e.start, w.here.zone)} – ${w.here.clock(e.end, w.here.zone)}"
+    let detail = if e.place == "" { times.clone() } else { "${times} · ${e.place}" }
+    let g = v.open_row("event-${i}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: y } })
+    // A low block gets the smaller corner, so it does not turn into a pill.
+    let look = film.pane_style(ON, if high < 20.0 { film.RADIUS_XS } else { film.RADIUS_S })
+    v.row("block", ui.Box { w: pt(wide), h: pt(high), gap: 5.0, pad: ui.Insets { left: 0.0, top: 1.0, right: 5.0, bottom: 1.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(ON.white(film.SELECTED)), ..look }) }) { mut v =>
+        v.rect("bar", ui.Box { w: pt(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(film.paint(film.INK)) }) })
+        v.col("words", ui.Box { w: .Fill }) { mut v =>
+            let room = (wide - 12.0).max(1.0)
+            let title = film.fitted(mut v, e.title, 11.0, .Semibold, room)
+            if high <= 25.0 { plain(mut v, "title", title, 11.0, film.paint(film.INK), .Semibold) } else {
+                // Two lines are a little higher than the block, so they stand closer.
+                v.row("one", ui.Box { w: .Fill, h: pt(12.0), align: .Center }) { mut v => plain(mut v, "title", title, 11.0, film.paint(film.INK), .Semibold) }
+                v.row("two", ui.Box { w: .Fill, h: pt(12.0), align: .Center }) { mut v => plain(mut v, "times", film.fitted(mut v, detail, 11.0, .Regular, room), 11.0, ON.white(film.SECONDARY)) }
+            }
+        }
+    }
+    v.margin_x(x, 0.0)
+    v.on_click(move msg)
+    v.describe_label("${e.title}, ${times}${if e.place == "" { "" } else { ", ${e.place}" }}")
+    v.end(move g)
+}
+
+/// How high a week of the small month may be. Six weeks do not fit at the usual height.
+fn week_height(weeks: i64) -> f32 { ((72.0 - (weeks - 1).to_f32()) / weeks.to_f32()).floor().min(13.0) }
+
+priv fn month_card<M: std.Storable>(s: State, w: world.World, corner: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let month = s.agenda.tab.month
+    let (lead, count) = (s.habits.lead(month), days_in(month))
+    v.col("month", ui.Box { w: pt(186.0), h: .Fill, gap: 2.0, pad: ui.Insets.xy(10.0, 4.0), style: v.style(film.pane_style(ON, corner)) }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: pt(17.0), gap: 8.0, align: .Center }) { mut v =>
+            words(mut v, "name", day_text(month, "MMM y", w.here), 11.0, film.paint(film.INK), .Bold)
+            v.spacer("space", .Fill, .Hug)
+            step(mut v, "chevron.left", "The month before", 17.0, wrap(.ShowMonth { seat: .Tab, by: -1 }))
+            step(mut v, "chevron.right", "The month after", 17.0, wrap(.ShowMonth { seat: .Tab, by: 1 }))
+        }
+        v.row("letters", ui.Box { w: .Fill, h: pt(11.0), align: .Center }) { mut v =>
+            for day in s.habits.week() {
+                v.row("letter-${day}", ui.Box { w: .Fill, justify: .Center }) { mut v => words(mut v, "text", s.habits.letter(day, false), 10.0, ON.white(film.LABEL), .Semibold) }
+            }
+        }
+        let weeks = (lead + count + 6) / 7
+        v.col("weeks", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            for row in 0..weeks {
+                v.row("week-${row}", ui.Box { w: .Fill, h: pt(week_height(weeks)) }) { mut v =>
+                    for column in 0..7i64 {
+                        let number = row * 7 + column - lead + 1
+                        if number < 1 || number > count { v.spacer("empty-${column}", .Fill, .Hug) } else { small_day(s, month + number - 1, number, w, mut v, wrap) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn small_day<M: std.Storable>(s: State, day: i64, number: i64, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let now = day == today(w)
+    let chosen = day == s.agenda.tab.day
+    let fill = if now { film.paint(film.INK) } else if chosen { ON.white(film.SELECTED) } else { ui.Color.clear() }
+    v.row("day-${number}", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { radius: film.RADIUS_XS, squircle: true, bg: .Some(fill) }) }) { mut v =>
+        words(mut v, "text", "${number}", 11.0, film.paint(if now { film.ON_INK } else { film.INK }), if now || chosen { .Bold } else { .Medium })
+    }
+    v.on_click(wrap(.ShowDay { seat: .Tab, day }))
+    v.describe_label(day_text(day, "MMMM d, y", w.here))
+}

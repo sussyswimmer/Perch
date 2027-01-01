@@ -1,0 +1,354 @@
+/// What the Widget Library, the window for an icon, the panel and the menu bar icon do through
+/// macOS. `Hands` is kept by the loop.
+namespace library_mac
+
+pub layer Loop = { mac_menus.All, mac_screen.Work, layout.Ids, std.sys.Env }
+
+/// The marks of this package's notes.
+const STATUS: u32 = 1
+const DROP: u32 = 2
+const ICON_FILE: u32 = 3
+const ICON_FOLDER: u32 = 4
+const WIDGET_FOLDER: u32 = 5
+const WIDGET_LINK: u32 = 6
+
+/// macOS's number for a window that has no full screen.
+const NO_FULL_SCREEN: u64 = 512
+
+/// The Perch mark in the menu bar, in points.
+const MARK_W: f64 = 22.0
+const MARK_H: f64 = 16.0
+
+pub struct Hands {
+    // The open windows, or 0. A window that was closed and opened again is another one.
+    shop: u64 = 0
+    icon: u64 = 0
+    panel: u64 = 0
+    /// Who wants the front and the keys as soon as it shows.
+    shop_waits: bool = false
+    icon_waits: bool = false
+    panel_waits: bool = false
+    /// Where the Library stood when it was closed.
+    shop_at: Option<mac_menus.Area> = Option.None
+    /// How tall the window for an icon was made.
+    icon_tall: f64 = 0.0
+    drops: Option<mac_menus.DropSpot> = Option.None
+    /// Files are held over the icon.
+    aimed: bool = false
+    /// Where the panel was last, and whose tips it has.
+    panel_at: place.Rect = place.Rect {}
+    tips_for: str = ""
+    item: Option<mac_menus.StatusItem> = Option.None
+    /// macOS was asked for an item, so that it is not asked again and again when it has none.
+    item_asked: bool = false
+    /// The path a file is being chosen for, and the widget a folder or an address is for.
+    icon_for: str = ""
+    widget: Option<(layout.Kind, layout.Size)> = Option.None
+    /// One of macOS's own windows is open to choose something.
+    choosing: bool = false
+    serial: u64 = 0
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<library.Msg, Job>) -> Hands { Hands {} }
+
+/// Brings what macOS shows in line with what the windows say. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: library.State, p: prefs.Table, w: world.World, door: mac.Door, host: |library.Win| -> u64, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
+    h.keep_item(p.flag(prefs.MENU_BAR_ICON) && !w.demo, door)
+
+    let shop = if s.shop.open { host(.Library) } else { 0 }
+    if shop != h.shop {
+        h.shop = shop
+        if shop != 0 { h.dress_shop(); out.heard.push(.LibraryDressed) }
+    }
+    if h.shop != 0 && s.shop.dressed && mac_menus.frame_of(h.shop) is .Some(at) { h.shop_at = .Some(at) }
+
+    let icon = if s.picker.open { host(.Icon) } else { 0 }
+    if icon != h.icon {
+        h.strip_icon()
+        h.icon = icon
+        if icon != 0 { h.dress_icon(s.picker, door); out.heard.push(.IconDressed) }
+    }
+    if h.icon != 0 { h.fit_icon(s.picker) }
+
+    let panel = if s.panel.open { host(.Panel) } else { 0 }
+    if panel != h.panel {
+        h.panel = panel
+        h.panel_at = place.Rect {}
+        h.tips_for = ""
+        if panel != 0 { h.dress_panel(); out.heard.push(.PanelDressed) }
+    }
+    if h.panel != 0 { h.follow_panel(s, p, mut out) }
+
+    // A window takes the keys only once it is on the screen.
+    if h.shop_waits { h.shop_waits = !to_front(h.shop, s.shop.open, s.shop.dressed, mut out) }
+    if h.icon_waits { h.icon_waits = !to_front(h.icon, s.picker.open, s.picker.dressed, mut out) }
+    if h.panel_waits { h.panel_waits = !to_front(h.panel, s.panel.open, s.panel.dressed, mut out) }
+    out.again = out.again || (s.shop.open && h.shop == 0) || (s.picker.open && h.icon == 0) || (s.panel.open && h.panel == 0)
+}
+
+/// Does what the windows ask for. The dock's wishes, `.Add`, `.UsePreset`, `.UndoPreset` and
+/// `.Edit`, and the shared ones are the app's to pass on.
+pub fn take(mut h: Hands, ask: library.Ask, s: library.State, p: prefs.Table, w: world.World, door: mac.Door, _host: |library.Win| -> u64, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
+    match ask {
+        .Shared(_) | .Add { .. } | .UsePreset(_) | .UndoPreset | .Edit(_) => {}
+        .Carry(win) => { let _ = mac_menus.carry_window(match win { .Library => h.shop, .Icon => h.icon, .Panel => h.panel }) }
+        .FrontLibrary => { mac_menus.activate_perch(); h.shop_waits = true }
+        .FrontIcon => { mac_menus.activate_perch(); h.icon_waits = true }
+        .AskFolder { kind, size } => if !h.choosing {
+            h.choosing = true
+            h.widget = .Some((kind, size))
+            mac_menus.choose_files_later(0, mac_menus.Opening { files: false, folders: true, prompt: "Add Folder" }, door.tag(WIDGET_FOLDER), door.box)
+        }
+        .AskLink { kind, size } => h.ask_link(kind, size, door, mut out)
+        .ChooseFile { path, name } => if !h.choosing {
+            h.choosing = true
+            h.icon_for = path.clone()
+            let kinds: Vec<str> = [mac_menus.KIND_IMAGE, mac_menus.KIND_ICNS, mac_menus.KIND_MOVIE]
+            mac_menus.choose_files_later(0, mac_menus.Opening { kinds, prompt: "Use as Icon", message: "A picture, a GIF or a short film for ${name}" }, door.tag(ICON_FILE), door.box)
+        }
+        .ChooseFolder => if !h.choosing {
+            h.choosing = true
+            mac_menus.choose_files_later(0, mac_menus.Opening { files: false, folders: true, prompt: "Choose" }, door.tag(ICON_FOLDER), door.box)
+        }
+        .StatusMenu => h.show_menu(s, p, mut out)
+        .About { path } => out.jobs.push(.About { path: path.clone() })
+        .Paste { path } => out.jobs.push(.Paste { dir: w.dir.clone(), path: path.clone(), name: layout.Ids.next() })
+        .LookAtClipboard => out.jobs.push(.LookAtClipboard)
+        .Judge { path, file } => out.jobs.push(.Judge { path: path.clone(), file: file.clone() })
+        // A film takes its time, and a preview must not wait for it.
+        .Read { path, ticket, file } => out.long.push(.Read { dir: w.dir.clone(), path: path.clone(), ticket, file: file.clone(), name: layout.Ids.next() })
+        .Make { path, ticket, folder } => out.jobs.push(.Make { dir: w.dir.clone(), path: path.clone(), ticket, folder: folder.clone(), name: layout.Ids.next() })
+        .Preview(folder) => out.jobs.push(.Preview { folder: folder.clone(), serial: h.next_serial() })
+        .Drop(files) => out.jobs.push(.Drop { dir: w.dir.clone(), files: files.clone() })
+        .TakeOff { path } => out.jobs.push(.TakeOff { path: path.clone() })
+        .ListIcons => out.jobs.push(.ListIcons { dir: w.dir.clone() })
+        .Resolve(paths) => out.jobs.push(.Resolve(paths.clone()))
+        .Unpack { file } => out.jobs.push(.Unpack { dir: w.dir.clone(), file: file.clone(), serial: h.next_serial() })
+        .Forget(held) => out.jobs.push(.Forget(held.clone()))
+        .ListApps => out.jobs.push(.ListApps { home: std.sys.Env.var("HOME") ?? "" })
+        // A site may take eight seconds for each of its two answers.
+        .Site(host) => out.long.push(.Site { dir: w.dir.clone(), host: host.clone() })
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, s: library.State, w: world.World, _door: mac.Door, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
+    match n.mark() {
+        STATUS => if n.kind == .Picked {
+            let click = mac_menus.click_of(n)
+            let (icon, area) = h.under_icon(w)
+            out.heard.push(.Status { other: click.right || click.option, icon, area })
+        }
+        DROP => h.hear_drag(mac_menus.drag_of(n), s, mut out)
+        ICON_FILE => {
+            h.choosing = false
+            for file in mac_menus.chosen(n) { out.heard.push(.TakeFile { path: h.icon_for.clone(), file: file.clone() }) }
+        }
+        ICON_FOLDER => {
+            h.choosing = false
+            for path in mac_menus.chosen(n) { out.heard.push(.PickIcon { path: path.clone() }) }
+        }
+        WIDGET_FOLDER => {
+            h.choosing = false
+            let folders = mac_menus.chosen(n)
+            if h.widget is .Some((kind, size)) { for path in folders { out.heard.push(.Told { kind, size, path: path.clone(), label: "" }) } }
+            h.widget = .None
+        }
+        WIDGET_LINK => { h.choosing = false; h.hear_link(mac_menus.answer_of(n), mut out) }
+        _ => {}
+    }
+}
+
+/// Opens the panel on a tab, for who asks from elsewhere in Perch.
+pub fn show_tab(h: Hands, tab: library.Tab, w: world.World) -> library.Msg needs { Loop } {
+    let (icon, area) = h.under_icon(w)
+    .ShowTab { tab, icon, area }
+}
+
+/// Puts everything back.
+pub fn end(mut h: Hands, _s: library.State) needs { Loop } {
+    h.strip_icon()
+    if h.item is .Some(one) { mac_menus.remove_status(one) }
+    h.item = .None
+}
+
+priv fn Hands.next_serial(mut h: Hands) -> u64 { h.serial += 1; h.serial }
+
+/// True once the window has the keys, or is not wanted any more.
+fn to_front(host: u64, open: bool, dressed: bool, mut out: mac.Out<library.Msg, Job>) -> bool needs { Loop } {
+    if !open { return true }
+    if host == 0 || !dressed || !mac_menus.is_showing(host) { out.again = true; return false }
+    let _ = mac_menus.front_with_keys(host)
+    true
+}
+
+// --- The icon in the menu bar --------------------------------------------------------------------
+
+priv fn Hands.keep_item(mut h: Hands, wanted: bool, door: mac.Door) needs { Loop } {
+    if !wanted {
+        if h.item is .Some(one) { mac_menus.remove_status(one) }
+        h.item = .None
+        h.item_asked = false
+        return
+    }
+    if h.item_asked { return }
+    h.item_asked = true
+    let .Some(one) = mac_menus.add_status(door.tag(STATUS), true, .Release, door.box) else { return }
+    mac_menus.dress_status(one, mac_menus.StatusLook { picture: mark_file(), width: MARK_W, height: MARK_H, template: true, label: "Perch" }, .None)
+    h.item = .Some(one)
+}
+
+/// The Perch mark as a picture file, two pixels to the point. macOS gives it the menu bar's colour.
+fn mark_file() -> Vec<u8> needs { mac_screen.Work } {
+    let (wide, tall) = ((MARK_W * 2.0).to_u64(), (MARK_H * 2.0).to_u64())
+    let rgba = library.SMALL.pixels(wide, tall, layout.Rgb.grey(0.0))
+    mac_screen.encode(mac_screen.Picture { width: wide, height: tall, rgba: move rgba }, mac_screen.Writing {})
+}
+
+/// Where the icon stands, and the part of its screen a panel may cover. Without an icon it is the
+/// screen with the keys.
+priv fn Hands.under_icon(h: Hands, w: world.World) -> (Option<place.Rect>, place.Rect) needs { Loop } {
+    let found: Option<mac_menus.Area> = match h.item { .Some(one) => mac_menus.status_area(one), .None => .None }
+    let .Some(a) = found else { return (.None, w.key_display().visible) }
+    let icon = place.Rect { x: a.x, y: a.y, w: a.width, h: a.height }
+    let screen = place.display_at(w.displays, icon.x + icon.w / 2.0, icon.y + icon.h / 2.0) ?? w.key_display()
+    (.Some(icon), screen.visible)
+}
+
+/// Each entry's number is the place of its message in `sent`, from 1.
+fn menu_items(entries: [film.Entry<library.Msg>], mut sent: Vec<library.Msg>) -> Vec<mac_menus.Item> {
+    let out: Vec<mac_menus.Item> = []
+    for e in entries {
+        match e {
+            .Line => out.push(.Line)
+            .Title(text) => out.push(.Title(text.clone()))
+            .Item(i) => {
+                sent.push(i.msg.clone())
+                out.push(.Entry(mac_menus.Entry { id: sent.len().to_u32(), title: i.title.clone(), symbol: i.symbol.clone(), checked: i.checked, enabled: i.enabled, danger: i.danger }))
+            }
+            .Sub { title, items } => out.push(.Sub(mac_menus.Sub { title: title.clone(), items: menu_items(items, mut sent) }))
+        }
+    }
+    out
+}
+
+priv fn Hands.show_menu(h: Hands, s: library.State, p: prefs.Table, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
+    let .Some(one) = h.item else { return }
+    let sent: Vec<library.Msg> = []
+    let items = menu_items(library.status_menu(s, p), mut sent)
+    if mac_menus.menu_under_status(one, items) is .Some(id) && sent.get_cloned(id.to_u64() - 1) is .Some(msg) { out.heard.push(move msg) }
+}
+
+// --- The Widget Library -----------------------------------------------------------------------------
+
+/// The window has one size, and comes back where it was closed.
+priv fn Hands.dress_shop(h: Hands) needs { Loop } {
+    lock_size(h.shop, library.SHOP_SIZE.w.to_f64(), library.SHOP_SIZE.h.to_f64())
+    if h.shop_at is .Some(a) { let _ = mac_menus.set_frame(h.shop, a) } else { let _ = mac_menus.center_window(h.shop) }
+}
+
+fn lock_size(host: u64, wide: f64, tall: f64) needs { Loop } {
+    let _ = mac_menus.set_spaces(host, NO_FULL_SCREEN)
+    let _ = mac_menus.set_look(host, .Dark)
+    let _ = mac_menus.set_size_limits(host, (wide, tall), (wide, tall))
+}
+
+/// Asks for the address of a link and its name, on the Library's window, which it is for.
+priv fn Hands.ask_link(mut h: Hands, kind: layout.Kind, size: layout.Size, door: mac.Door, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
+    if h.choosing { return }
+    h.widget = .Some((kind, size))
+    let q = mac_menus.Question {
+        title: "New link"
+        detail: "The address opens in your browser, or in the app it belongs to, with one click. The name is optional."
+        buttons: [mac_menus.button("Save"), mac_menus.button("Cancel")]
+        fields: [mac_menus.Field { hint: "example.com/page" }, mac_menus.Field { hint: "Name" }]
+    }
+    if mac_menus.ask_on(h.shop, q, door.tag(WIDGET_LINK), door.box) { h.choosing = true; return }
+    h.hear_link(mac_menus.ask(q), mut out)
+}
+
+priv fn Hands.hear_link(mut h: Hands, a: mac_menus.Answer, mut out: mac.Out<library.Msg, Job>) {
+    if a.yes() && a.texts.len() == 2 && h.widget is .Some((kind, size)) {
+        out.heard.push(.Told { kind, size, path: a.texts[0].trim().clone(), label: a.texts[1].trim().clone() })
+    }
+    h.widget = .None
+}
+
+// --- The window for an icon ------------------------------------------------------------------------
+
+priv fn Hands.dress_icon(mut h: Hands, picker: library.Picker, door: mac.Door) needs { Loop } {
+    let size = picker.size()
+    h.icon_tall = size.h.to_f64()
+    lock_size(h.icon, size.w.to_f64(), h.icon_tall)
+    let _ = mac_menus.center_window(h.icon)
+    h.drops = mac_menus.take_drops(h.icon, mac_menus.Takes { files: true }, door.tag(DROP), door.box)
+    // Until it is known where the files are held.
+    if h.drops is .Some(spot) { spot.allow(false) }
+    h.aimed = false
+}
+
+/// A folder has more to show than an app. The lower left corner stays, as macOS does it.
+priv fn Hands.fit_icon(mut h: Hands, picker: library.Picker) needs { Loop } {
+    let size = picker.size()
+    let tall = size.h.to_f64()
+    if tall == h.icon_tall { return }
+    let .Some(f) = mac_menus.frame_of(h.icon) else { return }
+    h.icon_tall = tall
+    lock_size(h.icon, size.w.to_f64(), tall)
+    let _ = mac_menus.set_frame(h.icon, mac_menus.Area { height: tall, ..f })
+}
+
+priv fn Hands.strip_icon(mut h: Hands) needs { Loop } {
+    if h.drops is .Some(spot) { spot.remove() }
+    h.drops = .None
+    h.aimed = false
+    h.icon = 0
+}
+
+/// Files are taken on the icon only.
+priv fn Hands.hear_drag(mut h: Hands, d: mac_menus.Drag, s: library.State, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
+    let over = d.phase != .Left && library.ICON_AT.holds(d.x, d.y)
+    if h.drops is .Some(spot) { spot.allow(over) }
+    if d.phase == .Dropped {
+        h.aimed = false
+        let file = match d.items.find({ one => !one.file.is_empty() }) { .Some(one) => one.file.clone(), .None => "" }
+        if over && !file.is_empty() { out.heard.push(.TakeFile { path: s.picker.path.clone(), file: move file }) } else { out.heard.push(.Aimed(false)) }
+        return
+    }
+    if over != h.aimed { h.aimed = over; out.heard.push(.Aimed(over)) }
+}
+
+// --- The panel -----------------------------------------------------------------------------------
+
+/// The panel hangs above everything on every Space, and leaves the app in front where it is.
+priv fn Hands.dress_panel(mut h: Hands) needs { Loop } {
+    let _ = mac_menus.set_level(h.panel, mac_menus.LEVEL_POP_UP)
+    let _ = mac_menus.set_spaces(h.panel, mac_menus.ON_ALL_SPACES | mac_menus.WITH_FULL_SCREEN | mac_menus.TRANSIENT)
+    let _ = mac_menus.set_non_activating(h.panel, true)
+    let _ = mac_menus.set_takes_keys(h.panel, true)
+    let _ = mac_menus.set_movable(h.panel, false, false)
+    let _ = mac_menus.set_entrance(h.panel, .Utility)
+    let _ = mac_menus.round_corners(h.panel, film.RADIUS_XL.to_f64(), true)
+    let _ = mac_menus.set_shadow(h.panel, true)
+    h.panel_waits = true
+}
+
+/// Tells where the panel is, and lays the names of its tabs under the pointer.
+priv fn Hands.follow_panel(mut h: Hands, s: library.State, p: prefs.Table, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
+    if mac_menus.frame_of(h.panel) is .Some(f) {
+        let now = place.Rect { x: f.x, y: f.y, w: f.width, h: f.height }
+        if now != h.panel_at {
+            h.panel_at = now
+            let _ = mac_menus.redo_shadow(h.panel)
+            out.heard.push(.PanelAt(now))
+        }
+    }
+    // A page has no tabs above it.
+    let places: Vec<(str, place.Rect)> = if s.panel.page is .Some(_) { [] } else { library.tab_places(p) }
+    let names = "tabs"
+    for (title, _) in places { names = "${names}|${title}" }
+    if names == h.tips_for { return }
+    h.tips_for = names
+    let tips: Vec<mac_menus.Tip> = []
+    for (title, r) in places { tips.push(mac_menus.Tip { x: r.x, y: r.y, width: r.w, height: r.h, text: title.clone() }) }
+    let _ = mac_menus.set_tips(h.panel, tips)
+}

@@ -1,0 +1,77 @@
+/// How the readings are written. The steps and the rounding are those the files and the widgets of
+/// Perch always had, so a number looks the same wherever it stands.
+namespace gauges
+
+const GIB: f64 = 1_073_741_824.0
+const MIB: f64 = 1_048_576.0
+
+/// Rounds a number that is not negative to whole steps of `1 / parts`, as steps. What lies exactly
+/// between two steps goes to the even one. Exactly is meant by the number itself: 0.25 lies between
+/// 0.2 and 0.3, but 0.15 is a little below its middle.
+priv fn steps(value: f64, parts: u64) -> u64 {
+    let whole = value.to_u64()
+    let scaled = (value - whole.to_f64()) * 1_152_921_504_606_846_976.0
+    let part = scaled.to_u64()
+    let product = part * parts
+    let up = product >> 60u64
+    let left = product & 0x0fff_ffff_ffff_ffffu64
+    let middle = 1u64 << 59u64
+    let more = scaled > part.to_f64()
+    if left > middle || (left == middle && (more || (whole * parts + up) % 2 == 1)) { up += 1 }
+    whole * parts + up
+}
+
+/// A number without decimals.
+pub fn whole(value: f64) -> str { if value < 0.0 { "-${steps(-value, 1)}" } else { "${steps(value, 1)}" } }
+
+/// A number with one decimal.
+pub fn tenths(value: f64) -> str {
+    let n = steps(value.abs(), 10)
+    "${if value < 0.0 { "-" } else { "" }}${n / 10}.${n % 10}"
+}
+
+/// The nearest whole number. Halves go away from zero, unlike the texts above.
+pub fn nearest(value: f64) -> i64 { if value < 0.0 { -((0.5 - value).to_i64()) } else { (value + 0.5).to_i64() } }
+
+/// A part of one as "42%".
+pub fn percent(value: f64) -> str { "${nearest(value * 100.0)}%" }
+
+pub fn degrees(value: f64) -> str { "${nearest(value)}°" }
+
+pub fn bytes(value: f64) -> str {
+    let gb = value / GIB
+    if gb >= 100.0 { return "${whole(gb)} GB" }
+    if gb >= 1.0 { return "${tenths(gb)} GB" }
+    "${whole(value / MIB)} MB"
+}
+
+/// Bytes per second.
+pub fn rate(value: f64) -> str {
+    if value >= MIB { return "${tenths(value / MIB)} MB/s" }
+    if value >= 1024.0 { return "${whole(value / 1024.0)} KB/s" }
+    "${whole(value)} B/s"
+}
+
+/// Bytes per second where there is little room.
+pub fn short_rate(value: f64) -> str {
+    if value >= 10.0 * MIB { return "${whole(value / MIB)}M" }
+    if value >= MIB { return "${tenths(value / MIB)}M" }
+    if value >= 1024.0 { return "${whole(value / 1024.0)}K" }
+    "${whole(value)}B"
+}
+
+/// Bits per second as megabits.
+pub fn megabits(value: f64) -> str {
+    let n = value / 1_000_000.0
+    "${if n >= 100.0 { whole(n) } else { tenths(n) }} Mbps"
+}
+
+/// A span of time as "3d 4h", "4h 12m" or "12m".
+pub fn span(seconds: f64) -> str {
+    let minutes = (seconds / 60.0).to_i64()
+    let days = minutes / 1440
+    let hours = (minutes % 1440) / 60
+    if days > 0 { return "${days}d ${hours}h" }
+    if hours > 0 { return "${hours}h ${minutes % 60}m" }
+    "${minutes % 60}m"
+}

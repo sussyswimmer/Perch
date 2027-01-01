@@ -1,0 +1,23 @@
+/// The clocks of the gauges. There is no window here to hang them on, so the app declares them with
+/// the bar's.
+namespace gauges
+
+struct Clock { name: str, every: i64, msg: Msg }
+
+/// How far apart two readings are, in milliseconds.
+const BEAT: i64 = 2000
+
+/// What has to run now: the readings while one of them can be seen or watched, and the end of
+/// keeping the Mac awake. A new end is a new timer, so it counts from the start again.
+fn State.clocks(s: State) -> Vec<Clock> {
+    let list: Vec<Clock> = []
+    if s.running { list.push(Clock { name: "gauges", every: BEAT, msg: .Tick }) }
+    if s.awake.on && s.awake.length is .Some(minutes) {
+        list.push(Clock { name: "gauges awake ${s.awake.until.to_i64()}", every: minutes * 60_000, msg: .AwakeOver })
+    }
+    list
+}
+
+pub fn timers<W: std.Copy + std.Eq, M: std.Storable>(s: State, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    for one in s.clocks() { sh.every(one.name, std.time.millis(one.every), wrap(one.msg.clone())) }
+}

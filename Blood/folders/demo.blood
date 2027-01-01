@@ -1,0 +1,23 @@
+/// Made-up states for pictures and for the page that shows every window.
+namespace folders
+
+/// Apps to show, as they lie on every Mac.
+priv fn some_apps(count: u64) -> Vec<str> {
+    let all = ["Safari", "Mail", "Calendar", "Notes", "Music", "Photos", "Maps", "Messages", "Reminders", "Weather", "Stocks", "Books", "Podcasts", "Home", "News", "Freeform", "Shortcuts", "Contacts", "Preview", "TextEdit", "Chess", "Clock"]
+    [if all[i] == "Safari" { "/Applications/Safari.app" } else { "/System/Applications/${all[i]}.app" } for i in 0..least(count, all.len())]
+}
+
+pub fn State.demo() -> State { State { open_apps: some_apps(5), dressed: true } }
+
+/// The sheet of this tile, open.
+pub fn demo_sheet(w: world.World, one: layout.Tile) -> State {
+    let s = State.demo()
+    let .Some(source) = source_of(one, w) else { return s }
+    if source is .Folder { path, .. } {
+        let names = ["Invoices 2026", "Sketches", "Trip to Lisbon.pdf", "IMG_2041.heic", "Quarterly report with a rather long name.numbers", "Budget.xlsx", "Logo.svg", "notes.txt", "Interview.m4a", "Poster.png", "Contract signed.pdf", "Archive.zip", "Screenshot 2026-11-02 at 09.41.12.png", "Song.mp3", "Recipe.md", "Plan.key", "Letter.docx", "clip.mov", "Old things", "Ticket.pkpass"]
+        s.files = .Ready([File { path: "${path}/${names[i]}", folder: i < 2 || i == 18 } for i in 0..names.len()])
+    }
+    let spot = w.bar.spot(one.id)
+    s.sheet = .Some(Sheet { id: one.id.clone(), source: move source, display: w.first_display().frame, origin: if spot is .Some(p) { p.rect } else { w.bar.rect }, above: true, radius: 14.0, shown: true })
+    s
+}

@@ -1,0 +1,115 @@
+namespace settings
+
+struct Seen { s: State, p: prefs.Table, w: world.World }
+
+priv fn shown(t: Seen, mut v: ui.View<Msg>) {
+    draw(.Window, t.s, t.p, t.w, film.Pictures {}, mut v, { move m => move m }, { id, mut v => v.text("foreign", id, v.style(ui.Style {})) }, { _one, move _t, mut v => v.rect("tile", ui.Box { w: .Fill, h: .Fill }) })
+}
+
+priv fn heard(mut t: Seen, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    provide { Counting } {
+        for a in step(mut t.s, move m, mut t.p, t.w) { if a is .Menu(_) { t.s.query = "menu" } }
+    }
+    c
+}
+
+priv fn open_at(pane: str) -> Seen {
+    provide { Counting } {
+        let t = Seen { s: State.demo(), p: prefs.Table.new(), w: world.World.new(0.0) }
+        t.s.router.go(pane)
+        t
+    }
+}
+
+priv fn click(mut t: Seen, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell, x: f32, y: f32) {
+    w.input_with(mut t, .Down { x, y }, shown, heard)
+    w.input_with(mut t, .Up { x, y }, shown, heard)
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+}
+
+test "a click in the sidebar opens the pane that lies there" {
+    let t = open_at("general")
+    let w = ui.Scene.open<Msg>(4096, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+    // The title bar and the search stand above the list.
+    for pane in ["features", "dock", "icons", "notices", "general"] {
+        let (y, h) = side_place(pane)
+        click(mut t, mut w, mut sh, 100.0, 52.0 + 40.0 + y.to_f32() + h.to_f32() / 2.0)
+        assert t.s.router.pane == pane
+    }
+}
+
+test "the search field and the list are where the app half looks for them" {
+    let t = open_at("general")
+    let w = ui.Scene.open<Msg>(4096, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+    let field = w.rect_of(search_id()) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert field.y > 52.0 && field.y < 92.0 && field.x < 60.0
+    let list = w.rect_of(side_id()) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert list.y == 92.0
+}
+
+test "every pane draws" {
+    for g in SIDEBAR {
+        for id in std.text.split(g.1, " ") {
+            let t = open_at(id)
+            let w = ui.Scene.open<Msg>(8192, SIZE.w, SIZE.h)
+            let sh = ui.FakeShell {}
+            let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+        }
+    }
+}
+
+test "the bar of the preview fits the room it has and never grows" {
+    let tiles = [layout.Tile { id: "a", ..tile_of(.Date) }, layout.Tile { id: "b", ..tile_of(.Trash) }]
+    let (wide, scale) = bar_scale(tiles, 44.0, 511.0)
+    assert scale == 1.0 && wide == tiles[0].width(44.0) + tiles[1].width(44.0) + 22.0
+    let (small, less) = bar_scale(tiles, 44.0, 80.0)
+    assert small.round() == 80.0 && less < 1.0
+}
+
+priv fn tile_of(k: layout.Kind) -> layout.Tile { provide { Counting } { layout.Tile.new(k) } }
+
+test "changed icons come first, with the word for where they are from" {
+    let t = open_at("icons")
+    t.p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [("/System/Applications/Mail.app", "1.png"), ("/Users/a/Documents", "2.png")] })
+    t.p.put(prefs.ICON_SOURCES, .Pairs { pairs: [("/Users/a/Documents", "folder")] })
+    let rows = t.s.icon_rows(t.p, "/Users/a")
+    assert [r.1.clone() for r in rows][0..4].to_vec() == ["Documents", "Mail", "Desktop", "Downloads"]
+    assert (t.s.icon_source("/Users/a/Documents", t.p) ?? "") == "Folder"
+    assert (t.s.icon_source("/System/Applications/Mail.app", t.p) ?? "") == "Custom"
+    assert t.s.icon_source("/System/Applications/Maps.app", t.p) is .None
+    t.s.moving = ["/System/Applications/Mail.app"]
+    assert (t.s.icon_source("/System/Applications/Mail.app", t.p) ?? "") == "Animated"
+    t.s.icon_query = "calc"
+    assert t.s.icon_rows(t.p, "/Users/a").len() == 1
+}
+
+test "what the system Dock does, in words" {
+    let p = prefs.Table.new()
+    assert dock_status(true, p) == "The system Dock is hidden now." && dock_status(false, p) == "Hiding the system Dock…"
+    p.apply(prefs.turn(prefs.HIDE_NATIVE_DOCK, false))
+    assert dock_status(false, p) == "The system Dock is showing."
+    p.apply(prefs.turn(prefs.DOCK_ENABLED, false))
+    assert dock_status(false, p) == "System Dock showing"
+}
+
+test "the lines of a script" {
+    assert with_line("a\nb\nc", 1, .Some("x")) == "a\nx\nc" && with_line("a\n\nc", 1, .None) == "a\nc"
+    assert after_line("a\nb", 0) == "a\n\nb" && after_line("", 0) == "\n"
+}
+
+test "two clicks on a row are one double click, two slow ones are not" {
+    let t = open_at("layout")
+    let c = ui.Cmds.new<Msg>()
+    let tap = Msg.Tap { row: "r", then: [Msg.Go { pane: "icons" }] }
+    c = heard(mut t, tap.clone(), move c)
+    t.w.here.now = 0.9
+    c = heard(mut t, tap.clone(), move c)
+    assert t.s.router.pane == "layout"
+    t.w.here.now = 1.2
+    c = heard(mut t, tap.clone(), move c)
+    assert t.s.router.pane == "icons"
+}

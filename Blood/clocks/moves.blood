@@ -1,0 +1,117 @@
+/// Drags, and the places of the clock card.
+namespace clocks
+
+/// The width of the day on the curve of the card.
+pub const CURVE_WIDTH: f64 = 104.0
+
+/// Keeps how far a converter is from now. One that stands at now needs no memory.
+fn State.keep(mut s: State, id: str, by: daylight.Converter) {
+    s.moved = [m.clone() for m in s.moved if m.id != id]
+    if by != (daylight.Converter {}) { s.moved.push(Moved { id: id.clone(), by: by.clone() }) }
+}
+
+/// Back to now, with a tap when it was somewhere else.
+fn State.settle(mut s: State, id: str, mut out: Vec<Ask>) {
+    let by = s.converter(id)
+    if by.back_to_now() { out.push(.Tap) }
+    s.keep(id, by)
+}
+
+/// `unit` is the scale of the tile, and for the globe the side of its square.
+fn State.drag(mut s: State, held: Held, across: f64, down: f64, unit: f64, w: world.World, mut out: Vec<Ask>) {
+    let grip = if s.grip is .Some(g) && g.held == held { g.clone() } else { Grip { held: held.clone() } }
+    if !grip.moving && globe.is_drag(across, down) {
+        grip.moving = true
+        grip.from = across
+        grip.camera = .Some(s.camera(w))
+        s.card.pointed = .None
+        // The hand stops a globe that is still turning to a city.
+        if held == .Globe { s.card.turned_from = .None }
+    }
+    s.grip = .Some(grip.clone())
+    if !grip.moving { return }
+    match held {
+        .Tile(id) => {
+            let by = s.converter(id)
+            if by.drag(across, unit) { out.push(.Tap) }
+            s.keep(id, by)
+        }
+        // One day is as wide as the curve. The time moves in quarter hours.
+        .Curve => { let _ = s.card.by.drag(across - grip.from, CURVE_WIDTH / 480.0) }
+        .Globe => { if grip.camera is .Some(c) { s.card.camera = .Some(c.dragged(across, down, unit, s.card.zoom)) } }
+    }
+}
+
+/// The press ended: a click when it never went anywhere.
+fn State.drop(mut s: State, held: Held, at: globe.Xy, side: f64, tile: Option<layout.Tile>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let moved = if s.grip is .Some(g) { g.held == held && g.moving } else { false }
+    s.grip = .None
+    match held {
+        .Tile(id) => {
+            if !moved { s.settle(id, mut out); return }
+            let by = s.converter(id)
+            by.end_drag()
+            s.keep(id, by)
+        }
+        .Curve => { if moved { s.card.by.end_drag() } else { let _ = s.card.by.back_to_now() } }
+        .Globe => {
+            if moved { return }
+            let .Some(a) = s.atlas else { return }
+            let .Some(one) = tile else { return }
+            if a.world.pick(at, side, s.card.zoom, s.camera(w)) is .Some(place) { s.choose(one, place, p, w, mut out) }
+        }
+    }
+}
+
+fn State.let_go(mut s: State) {
+    let .Some(grip) = s.grip.clone() else { return }
+    s.grip = .None
+    match grip.held {
+        .Tile(id) => { let by = s.converter(id); by.end_drag(); s.keep(id, by) }
+        .Curve => s.card.by.end_drag()
+        .Globe => {}
+    }
+}
+
+/// How the globe stands: home in the middle until someone turns it.
+pub fn State.camera(s: State, w: world.World) -> globe.Camera {
+    if s.card.camera is .Some(c) { return c }
+    if s.atlas is .Some(a) { globe.Camera.on(a.home(w)) } else { globe.Camera { latitude: 0.0, longitude: 0.0 } }
+}
+
+/// The cities on the card: a converter has its own, the plain clocks share a list.
+pub fn State.places(s: State, tile: layout.Tile, p: prefs.Table, w: world.World) -> Vec<globe.WorldPlace> {
+    let .Some(a) = s.atlas else { return [] }
+    if tile.kind == .TimeConverter { card_places(a, tile.label ?? "", w) } else { card_places(a, p.word(prefs.WORLD_CITIES), w) }
+}
+
+fn State.save_places(s: State, tile: layout.Tile, list: [globe.WorldPlace], mut out: Vec<Ask>) {
+    let label = globe.label(list)
+    out.push(if tile.kind == .TimeConverter { .SetLabel { id: tile.id.clone(), label: .Some(label) } } else { .Shared(.Set(prefs.word(prefs.WORLD_CITIES, label))) })
+}
+
+fn State.choose(mut s: State, tile: layout.Tile, place: globe.WorldPlace, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.save_places(tile, chosen_place(s.places(tile, p, w), s.card.target, place), mut out)
+    s.card.target = .None
+    s.card.query = ""
+    s.typing(false, mut out)
+}
+
+/// Chooses the city the next place takes the place of, and turns the globe to it.
+fn State.aim(mut s: State, tile: layout.Tile, at: u64, p: prefs.Table, w: world.World) {
+    if s.card.target == .Some(at) { s.card.target = .None; return }
+    let list = s.places(tile, p, w)
+    if at >= list.len() { return }
+    let from = s.camera(w)
+    s.card.target = .Some(at)
+    s.card.camera = .Some(from.turned(list[at]))
+    s.card.turned_from = .Some(from)
+    s.card.turns += 1
+}
+
+/// The field of the card gets the keys or gives them up.
+fn State.typing(mut s: State, on: bool, mut out: Vec<Ask>) {
+    if s.card.typing == on { return }
+    s.card.typing = on
+    out.push(.CardKeys(on))
+}

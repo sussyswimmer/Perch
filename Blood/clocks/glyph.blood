@@ -1,0 +1,187 @@
+/// The seven drawings of the readout in the menu bar: once as marks with their places, which the
+/// settings draw with lines and the menu bar gets as a picture.
+namespace clocks
+
+/// The height of every drawing, in points.
+pub const GLYPH_HIGH: f64 = 18.0
+/// How strong the part is that is not filled.
+const FAINT: f64 = 0.3
+
+@derive(Copy, Eq, Show)
+enum Mark {
+    /// A filled box with round corners. Only `part` of it is drawn, from the left.
+    Block { x: f64, y: f64, w: f64, h: f64, r: f64, part: f64, faint: bool }
+    /// A line of one point around a box.
+    Frame { x: f64, y: f64, w: f64, h: f64, r: f64 }
+    /// A line around a center, clockwise from the top.
+    Arc { x: f64, y: f64, radius: f64, line: f64, share: f64, faint: bool }
+}
+
+pub fn style_title(style: daylight.Style) -> str {
+    match style { .Pie => "Pie", .Ring => "Ring", .Dots => "Dots", .Bar => "Bar", .ThinBar => "Thin Bar", .Hours => "Hours", .Battery => "Battery" }
+}
+
+fn glyph_width(style: daylight.Style) -> f64 {
+    match style { .Pie | .Ring => 16.0, .Dots => 35.0, .Bar => 30.0, .ThinBar => 38.0, .Hours => 40.0, .Battery => 29.0 }
+}
+
+/// `fill` is the part drawn solid, `segments` the hours of the range for the drawing with one piece an hour.
+fn glyph_marks(style: daylight.Style, fill: f64, segments: i64) -> Vec<Mark> {
+    let share = fill.clamp(0.0, 1.0)
+    let count = std.num.max(1, std.num.min(12, segments))
+    let middle = GLYPH_HIGH / 2.0
+    let marks: Vec<Mark> = []
+    match style {
+        .Pie => {
+            marks.push(.Arc { x: 8.0, y: middle, radius: 6.5, line: 1.0, share: 1.0, faint: false })
+            // A line as wide as its radius is long fills the wedge.
+            if share > 0.0 { marks.push(.Arc { x: 8.0, y: middle, radius: 2.25, line: 4.5, share: if share >= 0.999 { 1.0 } else { share }, faint: false }) }
+        }
+        .Ring => {
+            marks.push(.Arc { x: 8.0, y: middle, radius: 6.0, line: 2.2, share: 1.0, faint: true })
+            if share > 0.0 { marks.push(.Arc { x: 8.0, y: middle, radius: 6.0, line: 2.2, share, faint: false }) }
+        }
+        .Dots => for i in 0..5 { two_parts(mut marks, 1.0 + i.to_f64() * 7.0, middle - 2.5, 5.0, 5.0, 2.5, share * 5.0 - i.to_f64()) }
+        .Bar => {
+            marks.push(.Frame { x: 1.5, y: middle - 4.5, w: 27.0, h: 9.0, r: 3.0 })
+            marks.push(.Block { x: 3.0, y: middle - 3.0, w: 24.0, h: 6.0, r: 1.5, part: share, faint: false })
+        }
+        .ThinBar => two_parts(mut marks, 1.0, middle - 1.5, 36.0, 3.0, 1.5, share)
+        .Hours => {
+            let gap = 1.5
+            let w = (38.0 - gap * (count - 1).to_f64()) / count.to_f64()
+            for i in 0..count { two_parts(mut marks, 1.0 + i.to_f64() * (w + gap), middle - 4.0, w, 8.0, std.f64.min(1.5, w / 2.0), share * count.to_f64() - i.to_f64()) }
+        }
+        .Battery => {
+            marks.push(.Frame { x: 1.5, y: middle - 5.0, w: 23.0, h: 10.0, r: 3.0 })
+            marks.push(.Block { x: 26.0, y: middle - 2.5, w: 2.0, h: 5.0, r: 1.0, part: 1.0, faint: false })
+            marks.push(.Block { x: 3.0, y: middle - 3.5, w: 20.0, h: 7.0, r: 1.5, part: share, faint: false })
+        }
+    }
+    marks
+}
+
+/// A faint box with a part of it solid.
+priv fn two_parts(mut marks: Vec<Mark>, x: f64, y: f64, w: f64, h: f64, r: f64, part: f64) {
+    marks.push(.Block { x, y, w, h, r, part: 1.0, faint: true })
+    if part > 0.0 { marks.push(.Block { x, y, w, h, r, part: part.clamp(0.0, 1.0), faint: false }) }
+}
+
+/// How far a point is outside a box with round corners; less than nothing inside.
+priv fn outside_box(px: f64, py: f64, x: f64, y: f64, w: f64, h: f64, r: f64) -> f64 {
+    let across = (px - x - w / 2.0).abs() - w / 2.0 + r
+    let down = (py - y - h / 2.0).abs() - h / 2.0 + r
+    let (a, b) = (std.f64.max(across, 0.0), std.f64.max(down, 0.0))
+    (a * a + b * b).sqrt() + std.f64.min(std.f64.max(across, down), 0.0) - r
+}
+
+priv fn Mark.covers(m: Mark, px: f64, py: f64) -> bool {
+    match m {
+        .Block { x, y, w, h, r, part, .. } => px <= x + w * part && outside_box(px, py, x, y, w, h, r) <= 0.0
+        .Frame { x, y, w, h, r } => outside_box(px, py, x, y, w, h, r).abs() <= 0.5
+        .Arc { x, y, radius, line, share, .. } => {
+            let (dx, dy) = (px - x, py - y)
+            if ((dx * dx + dy * dy).sqrt() - radius).abs() > line / 2.0 { return false }
+            if share >= 1.0 { return true }
+            let turn = std.f64.atan2(dx, -dy) / std.f64.TAU
+            (if turn < 0.0 { turn + 1.0 } else { turn }) <= share
+        }
+    }
+}
+
+priv fn Mark.strength(m: Mark) -> f64 {
+    match m { .Block { faint, .. } | .Arc { faint, .. } => if faint { FAINT } else { 1.0 }, .Frame { .. } => 1.0 }
+}
+
+/// The drawing as a PNG with two pixels a point: black, as strong as the drawing covers each pixel.
+pub fn glyph_png(style: daylight.Style, fill: f64, segments: i64) -> Vec<u8> {
+    let wide = (glyph_width(style) * 2.0).to_i64()
+    let high = (GLYPH_HIGH * 2.0).to_i64()
+    let marks = glyph_marks(style, fill, segments)
+    let rows: Vec<u8> = []
+    for y in 0..high {
+        rows.push(0u8)
+        for x in 0..wide {
+            let strength: f64 = 0.0
+            for m in marks {
+                let hit: f64 = 0.0
+                for i in 0..16 { if m.covers((x.to_f64() + ((i % 4).to_f64() + 0.5) / 4.0) / 2.0, (y.to_f64() + ((i / 4).to_f64() + 0.5) / 4.0) / 2.0) { hit += 1.0 } }
+                strength += (1.0 - strength) * m.strength() * hit / 16.0
+            }
+            rows.push(0u8)
+            rows.push((strength * 255.0).round().to_u8())
+        }
+    }
+    png(wide, high, rows)
+}
+
+/// A PNG of gray and strength, a byte each. Every row starts with a byte that says it is stored as it is.
+priv fn png(wide: i64, high: i64, rows: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10]
+    let head: Vec<u8> = []
+    put_number(mut head, wide.to_u32())
+    put_number(mut head, high.to_u32())
+    for b in [8u8, 4, 0, 0, 0] { head.push(b) }
+    put_piece(mut out, "IHDR", head)
+    put_piece(mut out, "IDAT", std.compress.deflate.deflate_zlib(rows))
+    put_piece(mut out, "IEND", [])
+    out
+}
+
+priv fn put_number(mut out: Vec<u8>, n: u32) { for shift in [24u32, 16, 8, 0] { out.push(((n >> shift) & 255).to_u8()) } }
+
+priv fn put_piece(mut out: Vec<u8>, name: str, body: [u8]) {
+    put_number(mut out, body.len().to_u32())
+    let sum: u32 = 0xFFFFFFFF
+    for b in std.bytes.of_str(name) { sum = png_sum(sum, b); out.push(b) }
+    for b in body { sum = png_sum(sum, b); out.push(b) }
+    put_number(mut out, sum ^ 0xFFFFFFFF)
+}
+
+/// One byte more in the check sum that PNG wants.
+priv fn png_sum(sum: u32, b: u8) -> u32 {
+    let s = sum ^ b.to_u32()
+    for _ in 0..8 { s = if s & 1 == 1 { (s >> 1) ^ 0xEDB88320 } else { s >> 1 } }
+    s
+}
+
+/// The same drawing in a window. `strong` and `faint` are its two inks.
+fn draw_glyph<M>(mut v: ui.View<M>, key: str, style: daylight.Style, fill: f64, segments: i64, strong: ui.Color, faint: ui.Color) {
+    let marks = glyph_marks(style, fill, segments)
+    v.canvas_static(key, ui.Size { w: glyph_width(style).to_f32(), h: GLYPH_HIGH.to_f32() }) { mut c => for m in marks { paint_mark(mut c, m, strong, faint) } }
+    v.decorative()
+}
+
+priv fn at(x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new(x.to_f32(), y.to_f32()) }
+
+priv fn paint_mark(mut c: ui.canvas.Ctx, m: Mark, strong: ui.Color, faint: ui.Color) {
+    match m {
+        .Block { x, y, w, h, r, part, faint: soft } => {
+            if part < 1.0 { c.set_clip(ui.Rect { x: x.to_f32(), y: y.to_f32(), w: (w * part).to_f32(), h: h.to_f32() }) }
+            let ink = if soft { faint } else { strong }
+            // Two round lines along the edges, and a flat one between them.
+            let edge = ui.canvas.StrokeStyle { width: (r * 2.0).to_f32(), ink, caps: ui.CAP_ROUND }
+            let span = std.f64.max(w - r, r + 0.01)
+            c.line(at(x + r, y + r), at(x + span, y + r), edge)
+            if h > r * 2.0 {
+                c.line(at(x + r, y + h - r), at(x + span, y + h - r), edge)
+                c.line(at(x, y + h / 2.0), at(x + w, y + h / 2.0), ui.canvas.StrokeStyle { width: (h - r * 2.0).to_f32(), ink })
+            }
+            c.clear_clip()
+        }
+        .Frame { x, y, w, h, r } => {
+            let st = ui.canvas.StrokeStyle { width: 1.0, ink: strong }
+            c.line(at(x + r, y), at(x + w - r, y), st)
+            c.line(at(x + r, y + h), at(x + w - r, y + h), st)
+            c.line(at(x, y + r), at(x, y + h - r), st)
+            c.line(at(x + w, y + r), at(x + w, y + h - r), st)
+            let quarter = std.f32.TAU / 4.0
+            let corners: [(f64, f64, f32); 4] = [(x + w - r, y + h - r, 0.0), (x + r, y + h - r, 1.0), (x + r, y + r, 2.0), (x + w - r, y + r, 3.0)]
+            for (cx, cy, turn) in corners { c.arc(at(cx, cy), r.to_f32(), turn * quarter, (turn + 1.0) * quarter, st) }
+        }
+        .Arc { x, y, radius, line, share, faint: soft } => {
+            let top = -0.25 * std.f32.TAU
+            c.arc(at(x, y), radius.to_f32(), top, top + share.to_f32() * std.f32.TAU, ui.canvas.StrokeStyle { width: line.to_f32(), ink: if soft { faint } else { strong } })
+        }
+    }
+}

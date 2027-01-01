@@ -1,0 +1,18 @@
+/// What goes on outside Perch: the weather, the calendar, the switches of the Mac, the time spent in
+/// front of each app, and the focus session that keeps apps and sites away.
+Package {
+    name: "outside"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "film" }
+        Dep { name: "layout" }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+}

@@ -1,0 +1,154 @@
+/// The listening log is tried on every computer with SQLite. The tests for macOS itself run only there.
+namespace music_mac
+
+/// A folder for one test, empty.
+priv fn fresh(name: str) -> str needs { std.sys.Fs } {
+    let dir = "/tmp/perch-music-${name}"
+    std.sys.Fs.remove_tree(dir) catch { _ => {} }
+    dir
+}
+
+test "the log keeps what was heard and adds it up for each week" {
+    provide { std.os.Libc, std.sys.SystemFs, Sqlite } {
+        let dir = fresh("log")
+        let .Some(d) = open_log(dir) else {
+            assert false
+            return
+        }
+        assert week(d, (0.0, 1000.0)) == music.Week {}
+        for p in [
+            music.Play { title: "Night Drive", artist: "Halden", started: 100.0, seconds: 60.0 }
+            music.Play { title: "It's \"us\"; DROP TABLE plays", artist: "Åse Ø", started: 200.0, seconds: 45.5 }
+            music.Play { title: "Night Drive", artist: "Halden", started: 999.0, seconds: 31.0 }
+            music.Play { title: "Early", artist: "Halden", started: 1000.0, seconds: 300.0 }
+        ] { assert add_play(d, p) }
+        close_log(d)
+        // The file is opened anew for every question, as the worker does it.
+        let .Some(again) = open_log(dir) else {
+            assert false
+            return
+        }
+        let first = week(again, (0.0, 1000.0))
+        assert first.artists == [music.Heard { name: "Halden", seconds: 91.0 }, music.Heard { name: "Åse Ø", seconds: 45.5 }]
+        assert first.tracks == [music.Heard { name: "Night Drive · Halden", seconds: 91.0 }, music.Heard { name: "It's \"us\"; DROP TABLE plays · Åse Ø", seconds: 45.5 }]
+        assert first.total == 136.5
+        assert week(again, (1000.0, 2000.0)).total == 300.0
+        close_log(again)
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+    }
+}
+
+test "a log that cannot be opened is left alone" {
+    provide { std.os.Libc, std.sys.SystemFs, Sqlite } { assert open_log("/dev/null/nowhere") is .None }
+}
+
+test "a title ends at a zero" { assert until_zero("one\0two") == "one" && until_zero("three") == "three" && until_zero("") == "" }
+
+test "what a player says and hears is the same on both sides" {
+    let now = mac_sound.Now {
+        title: "Night Drive", artist: "Halden", playing: true, player: .Spotify, artwork: "https://i.scdn.co/image/1", shuffle: true
+        duration: 485.0, album: "Late", volume: 62.0, liked: .None
+    }
+    let r = reading_of(mac_sound.Reading { now: now.clone(), position: 131.0 })
+    assert r == music.Reading {
+        title: "Night Drive", artist: "Halden", album: "Late", app: tracks.SPOTIFY, playing: true, at: 131.0, length: 485.0
+        artwork: .Some("https://i.scdn.co/image/1"), shuffle: true, volume: 62.0, liked: .None
+    }
+    let other = reading_of(mac_sound.Reading { now: mac_sound.Now { player: .Music, artwork: "", liked: .Some(true), ..now }, position: 0.0 })
+    assert other.app == tracks.MUSIC && other.artwork is .None && other.liked == .Some(true)
+    assert command_of(.Seek(12.5)) == .Seek { to: 12.5 } && command_of(.Like(false)) == .Like { on: false } && command_of(.Volume(30.0)) == .Volume { level: 30.0 }
+    assert command_of(.PlayPause) == .PlayPause && command_of(.Next) == .Next && command_of(.Previous) == .Previous && command_of(.Shuffle) == .Shuffle
+}
+
+test "the colours of a picture are read in their order" {
+    let two = colors_of(mac_screen.Picture { width: 2, height: 1, rgba: [255, 0, 0, 255, 0, 51, 255, 255] })
+    assert two == [layout.Rgb { r: 1.0, g: 0.0, b: 0.0 }, layout.Rgb { r: 0.0, g: 0.2, b: 1.0 }]
+}
+
+test "a job goes to the lane where it may take its time" {
+    let (p, w) = (prefs.Table.new(), world.World.new(1000.0))
+    w.dir = "/somewhere"
+    let door = mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 9 }
+    let out = mac.Out.new<music.Msg, Job>()
+    let h = Hands {}
+    provide { Loop } {
+        for ask in [
+            music.Ask.Read { players: [tracks.SPOTIFY] }, .Cover { key: "a", app: tracks.MUSIC, address: .None }, .Write(music.Play { title: "a", artist: "b", started: 1.0, seconds: 40.0 })
+            .Cover { key: "a", app: tracks.SPOTIFY, address: .Some("https://i.scdn.co/image/1") }, .Lyrics { key: "a", first: music.Request { url: "https://a" }, second: music.Request { url: "https://b" } }
+            .Renew { client: "c" }, .Mark { id: "x", label: .None }
+        ] { take(mut h, ask, music.State {}, p, w, door, mut out) }
+    }
+    assert out.jobs.len() == 3 && out.long.len() == 3 && out.heard.is_empty()
+    assert out.jobs[2] is .Write { dir, .. } && dir == "/somewhere"
+    assert out.long[2] is .Renew { now, .. } && now == 1000.0
+}
+
+test "a cover that nobody shows is given back, but not before its message came" {
+    let (p, w) = (prefs.Table.new(), world.World.new(1000.0))
+    let door = mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 9 }
+    let old = demo_cover() ?? world.Held { number: 0, serial: 0 }
+    let new = demo_cover() ?? world.Held { number: 0, serial: 0 }
+    assert old.number != 0 && new.number != 0 && old.number != new.number
+    let h = Hands { boxes: [Held { number: old.number }, Held { number: new.number }] }
+    let s = music.State {}
+    s.media.cover = .Some(new)
+    provide { Loop } {
+        for turn in 1..4 {
+            let out = mac.Out.new<music.Msg, Job>()
+            keep(mut h, s, p, w, door, mut out)
+            assert h.boxes.len() == (if turn < 3 { 2 } else { 1 }) && out.again == (turn < 3)
+        }
+        assert h.boxes[0].number == new.number
+        end(mut h, s)
+    }
+    for number in [old.number, new.number] { assert !std.hot.try_box_drop<mac_screen.Picture>(number) }
+}
+
+/// Asks no server and no player, and leaves the Keychain as it is. What it writes goes into a folder of its own.
+@target(os: "macos")
+test "a Mac makes a cover's light and look, keeps the log and starts a sound" {
+    provide { std.Unsafe, Work, mac_sound.Looper } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let (p, w) = (prefs.Table.new(), world.World.new(1000.0))
+        w.dir = fresh("mac")
+        let drawn = mac_screen.Picture { width: 200, height: 200, rgba: tracks.demo_cover(200) }
+        let .Some(cover) = cover_of(mac_screen.encode(drawn, mac_screen.Writing {})) else {
+            assert false
+            return
+        }
+        let want = tracks.DEMO_TINT
+        assert (cover.tint.r - want.r).abs() < 0.12 && (cover.tint.g - want.g).abs() < 0.12 && (cover.tint.b - want.b).abs() < 0.12
+        assert cover.look is .Some(look) && look.mono && cover.glow.number != 0
+        assert std.hot.try_with_box<mac_screen.Picture, u64>(cover.glow.number, { one => one.width }) == .Some(160)
+        assert cover_of([1, 2, 3]) is .None
+
+        let out = mac.Out.new<music.Msg, Job>()
+        let h = start(p, w, door, mut out)
+        let s = music.State {}
+        for ask in [
+            music.Ask.Read { players: [] }, .Installed { players: ["com.example.gone", tracks.MUSIC] }, .Outputs
+            .Write(music.Play { title: "Night Drive", artist: "Halden", started: 100.0, seconds: 60.0 }), .Weeks { this: (0.0, 200.0), last: (200.0, 300.0) }, .LookSigned
+            .SoundOn { sound: .Waves, volume: 0.0 }
+        ] { take(mut h, ask, s, p, w, door, mut out) }
+        let told: Vec<music.Msg> = []
+        for job in out.jobs { work(job, door, { move m => told.push(move m) }) }
+        assert told[0] is .Read(none) && none is .None
+        assert told[1] is .Installed(id) && id == tracks.MUSIC
+        assert told[2] is .Outputs(_) && told[3] is .Written
+        assert told[4] is .Weeks { this, last } && this.total == 60.0 && last.total == 0.0
+        assert told[5] is .Signed(_) && told.len() == 6
+
+        assert out.long.is_empty()
+        while box.take() is .Some(n) { note(mut h, n, s, w, door, mut out) }
+        // A Mac without loudspeakers says so, and the sound is not wanted any more.
+        assert out.heard.len() == 1 && out.heard[0] is .Started(why) && (why is .None) == (h.wanted is .Some(_))
+        take(mut h, .SoundOff, s, p, w, door, mut out)
+        assert h.wanted is .None && !mac_sound.is_looping(h.playing)
+        h.boxes.push(Held { number: cover.held.number })
+        h.boxes.push(Held { number: cover.glow.number })
+        end(mut h, s)
+        std.sys.Fs.remove_tree(w.dir) catch { _ => {} }
+    }
+}

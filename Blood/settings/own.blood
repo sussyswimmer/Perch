@@ -1,0 +1,341 @@
+/// The person's own shortcuts: keys that open apps, files and addresses, run commands, shortcuts and
+/// scripts, paste snippets and start parts of Perch.
+namespace settings
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Kind { App, File, Url, Command, Shortcut, Script, Snippet, Feature }
+
+pub fn Kind.title(k: Kind) -> str {
+    match k {
+        .App => "Open App"
+        .File => "Open File or Folder"
+        .Url => "Open URL"
+        .Command => "Quick Command"
+        .Shortcut => "Run Shortcut"
+        .Script => "Shell Script"
+        .Snippet => "Paste Snippet"
+        .Feature => "Perch Feature"
+    }
+}
+
+/// The word of the kind in the file.
+pub fn Kind.raw(k: Kind) -> str { std.text.ascii_lower_str(k.name()) }
+
+pub fn Kind.read(raw: str) -> Option<Kind> { Kind.values().find({ k => k.raw() == raw }) }
+
+@derive(Eq, Show, std.Json)
+priv struct SavedAction { kind: str, value: str }
+
+@derive(Eq, Show, std.Json)
+priv struct SavedBinding {
+    action: SavedAction
+    @std.Json(omit_empty) combo: Option<launcher.Combo>
+    id: str
+}
+
+@derive(Eq, Show)
+pub struct Binding {
+    pub id: str
+    pub combo: Option<launcher.Combo> = Option.None
+    pub kind: Kind
+    pub value: str = ""
+}
+
+priv fn Binding.saved(b: Binding) -> SavedBinding {
+    SavedBinding { action: SavedAction { kind: b.kind.raw(), value: b.value.clone() }, combo: b.combo, id: b.id.clone() }
+}
+
+priv fn SavedBinding.read(s: SavedBinding) -> Option<Binding> {
+    let kind = Kind.read(s.action.kind)?
+    .Some(Binding { id: s.id.clone(), combo: s.combo, kind, value: s.action.value.clone() })
+}
+
+/// The file in Perch's folder that holds them. Only the person may change it, because a script in it
+/// runs when its keys are pressed.
+pub const OWN_FILE: str = "shortcuts.json"
+pub const OWN_EXPORT: str = "Perch shortcuts.json"
+/// What the ids of the hot keys start with.
+pub const OWN_HEAD: str = "user."
+
+priv const V: u32 = 9
+priv const F: u32 = 3
+priv const P: u32 = 35
+
+/// The shortcuts Perch comes with.
+pub fn standard_own() -> Vec<Binding> {
+    let mods = launcher.COMMAND | launcher.SHIFT
+    [
+        Binding { id: "clipboard", combo: .Some(launcher.Combo.new(V, mods)), kind: .Feature, value: "clipboard" }
+        Binding { id: "focus", combo: .Some(launcher.Combo.new(F, mods)), kind: .Feature, value: "focus" }
+        Binding { id: "pin", combo: .Some(launcher.Combo.new(P, mods)), kind: .Feature, value: "shot.pin" }
+    ]
+}
+
+/// What the file holds. Without one, or with one that cannot be read whole, the shortcuts Perch comes with.
+pub fn read_own(text: Option<str>) -> Vec<Binding> {
+    let .Some(text) = text else { return standard_own() }
+    read_bindings(text) ?? standard_own()
+}
+
+priv fn bindings_of(saved: [SavedBinding]) -> Option<Vec<Binding>> {
+    let out: Vec<Binding> = []
+    for s in saved { out.push(s.read()?) }
+    .Some(out)
+}
+
+priv fn read_bindings(text: str) -> Option<Vec<Binding>> {
+    let saved = std.json.decode<Vec<SavedBinding>>(text) catch { _ => return .None }
+    bindings_of(saved)
+}
+
+pub fn own_text(list: [Binding]) -> str {
+    let saved: Vec<SavedBinding> = [b.saved() for b in list]
+    std.json.encode_pretty(saved)
+}
+
+/// The last part of a path.
+pub fn last_part(path: str) -> str {
+    let parts = [p.clone() for p in std.text.split(path, "/") if p != ""]
+    if parts.is_empty() { path.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+/// An app as a person calls it: its file without the ending.
+pub fn app_name(path: str) -> str {
+    let name = last_part(path)
+    let dot = std.text.rfind(name, ".") catch { _ => return name }
+    if dot == 0 { name } else { name[0..dot].clone() }
+}
+
+priv fn host_of(address: str) -> Option<str> {
+    let at = std.text.find(address, "://") catch { _ => return .None }
+    let rest = address[at + 3..address.len()].clone()
+    let end = std.text.find_byte_from(rest, 0, { c => c == 47 || c == 63 || c == 35 }) ?? rest.len()
+    let host = rest[0..end].clone()
+    let from = if std.text.contains(host, "@") { (std.text.rfind(host, "@") catch { _ => 0 }) + 1 } else { 0 }
+    let name = host[from..host.len()].clone()
+    if name == "" { .None } else { .Some(name) }
+}
+
+pub fn feature_title(id: str) -> Option<str> { .Some(FEATURES.find({ f => f.0 == id })?.1.clone()) }
+
+/// What the keys do, in a few words.
+pub fn Binding.title(b: Binding, commands: [launcher.QuickCommand]) -> str {
+    let v = b.value
+    match b.kind {
+        .App => if v == "" { "Open an app" } else { "Open ${app_name(v)}" }
+        .File => if v == "" { "Open a file or folder" } else { "Open ${last_part(v)}" }
+        .Url => if v == "" { "Open a URL" } else { "Open ${host_of(v) ?? v}" }
+        .Command => if launcher.find_command(commands, v) is .Some(c) { c.title.clone() } else { "Quick command" }
+        .Shortcut => if v == "" { "Run a shortcut" } else { "Run “${v}”" }
+        .Script => {
+            for line in std.text.split(v, "\n") { if line != "" { return "Script: ${launcher.first(line, 40)}" } }
+            "Script: empty"
+        }
+        .Snippet => if v == "" { "Paste a snippet" } else { "Paste ${v}" }
+        .Feature => feature_title(v) ?? "Perch feature"
+    }
+}
+
+/// Whether the part of Perch is on. The keys of one that is off stay with the apps.
+pub fn feature_on(id: str, p: prefs.Table) -> bool {
+    if id.starts_with("shot.") { return p.flag(prefs.SHOTS_ENABLED) }
+    match id {
+        "launcher" => p.flag(prefs.LAUNCHER_ENABLED)
+        "clipboard" => p.flag(prefs.CLIPS_ENABLED) && shows_tab(p, "clips")
+        _ => true
+    }
+}
+
+pub fn Binding.is_available(b: Binding, p: prefs.Table) -> bool { b.kind != .Feature || feature_on(b.value, p) }
+
+/// One hot key as the list of all of them wants it.
+@derive(Eq, Show)
+pub struct Wanted { pub id: str, pub combo: launcher.Combo, pub title: str }
+
+/// The keys to take for the person's own shortcuts now.
+pub fn wanted_keys(list: [Binding], commands: [launcher.QuickCommand], p: prefs.Table) -> Vec<Wanted> {
+    if !p.flag(prefs.SHORTCUTS_ENABLED) { return [] }
+    let out: Vec<Wanted> = []
+    for b in list {
+        if b.combo is .Some(combo) && b.is_available(p) { out.push(Wanted { id: "${OWN_HEAD}${b.id}", combo, title: b.title(commands) }) }
+    }
+    out
+}
+
+/// What is known about who uses which keys, for the warnings.
+@derive(Eq, Show)
+pub struct KeyUse {
+    /// What the system keeps for its own shortcuts.
+    pub system: Vec<launcher.Combo> = []
+    /// Every hot key Perch has or wants.
+    pub perch: Vec<Wanted> = []
+    /// The ids of hot keys another app holds.
+    pub refused: Vec<str> = []
+    /// What each key types on this keyboard.
+    pub typed: Vec<str> = us_keys()
+}
+
+priv fn us_keys() -> Vec<str> { launcher.Keyboard.us().typed }
+
+pub fn KeyUse.keyboard(u: KeyUse) -> launcher.Keyboard { launcher.Keyboard { typed: u.typed.clone() } }
+
+/// What a key runs into, in words for Settings. The same for every feature with a hot key.
+pub fn KeyUse.warnings(u: KeyUse, id: str, combo: launcher.Combo) -> Vec<str> {
+    let keys = combo.display(u.keyboard())
+    if u.system.any({ c => c == combo }) {
+        return ["macOS uses ${keys} itself, so Perch leaves it alone. Switch that shortcut off in System Settings, Keyboard, Keyboard Shortcuts and Perch takes it within a few seconds."]
+    }
+    if u.perch.find({ w => w.combo == combo && w.id != id }) is .Some(other) {
+        return ["Perch already uses ${keys} for ${other.title}. Only one of the two will run."]
+    }
+    if u.refused.any({ r => r == id }) { return ["Another app holds ${keys}, so this shortcut cannot be taken."] }
+    []
+}
+
+/// What stands in the way of a shortcut's keys, or what they take away from other apps.
+pub fn own_warnings(b: Binding, list: [Binding], users: [str], commands: [launcher.QuickCommand], u: KeyUse) -> Vec<str> {
+    let .Some(combo) = b.combo else { return [] }
+    let out = u.warnings("${OWN_HEAD}${b.id}", combo)
+    if out.is_empty() && list.find({ o => o.id != b.id && o.combo == .Some(combo) }) is .Some(twin) {
+        out.push("The same keys are on “${twin.title(commands)}”. Only one of the two will run.")
+    }
+    if combo.common_meaning(u.keyboard()) is .Some(meaning) {
+        out.push("In most apps these keys are ${meaning}. A global shortcut takes them away from every app.")
+    }
+    for user in users { out.push("Used by ${user}.") }
+    out
+}
+
+/// Where the keys of the screenshots are saved, which travel in the same file.
+pub const SHOT_KEYS: str = "shots.keys"
+
+@derive(Eq, Show, std.Json)
+priv struct SavedShots { combos: std.BTreeMap<str, launcher.Combo>, cleared: Vec<str> }
+
+/// The screenshot keys: name, and the code of its digit with ⇧⌘.
+priv const SHOTS: [(str, u32); 3] = [("full", 20), ("area", 21), ("picker", 23)]
+
+priv fn saved_shots(p: prefs.Table) -> SavedShots {
+    let none = SavedShots { combos: std.BTreeMap.new(), cleared: [] }
+    let .Some(text) = p.json(SHOT_KEYS) else { return none }
+    std.json.decode<SavedShots>(text) catch { _ => none }
+}
+
+pub fn shot_keys(p: prefs.Table) -> Vec<(str, Option<launcher.Combo>)> {
+    let saved = saved_shots(p)
+    let out: Vec<(str, Option<launcher.Combo>)> = []
+    for (name, code) in SHOTS {
+        let combo: Option<launcher.Combo> = .None
+        if !saved.cleared.any({ c => c == name }) { combo = .Some(saved.combos.get_cloned(name) ?? launcher.Combo.new(code, launcher.COMMAND | launcher.SHIFT)) }
+        out.push((name.clone(), combo))
+    }
+    out
+}
+
+priv fn with_shots(p: prefs.Table, keys: [(str, Option<launcher.Combo>)]) -> prefs.Change {
+    let saved = saved_shots(p)
+    for (name, combo) in keys {
+        if !SHOTS.any({ s => s.0 == name }) { continue }
+        saved.cleared.retain({ c => c != name })
+        let _ = saved.combos.remove(name)
+        if combo is .Some(c) { saved.combos.insert(name.clone(), c) } else { saved.cleared.push(name.clone()) }
+    }
+    prefs.json(SHOT_KEYS, std.json.encode(saved))
+}
+
+@derive(std.Json)
+priv struct OwnFile {
+    @std.Json(omit_empty) screenshots: Option<std.BTreeMap<str, Option<launcher.Combo>>>
+    shortcuts: Vec<SavedBinding>
+    version: i64
+}
+
+pub fn export_text(list: [Binding], p: prefs.Table) -> str {
+    let shots: std.BTreeMap<str, Option<launcher.Combo>> = std.BTreeMap.new()
+    for (name, combo) in shot_keys(p) { shots.insert(name.clone(), combo) }
+    std.json.encode_pretty(OwnFile { screenshots: .Some(move shots), shortcuts: [b.saved() for b in list], version: 1 })
+}
+
+pub fn own_exported(count: u64) -> str { "Saved ${count} shortcuts and the screenshot keys." }
+
+/// A file of shortcuts that waits for the person to look through it.
+@derive(Eq, Show)
+pub struct Import {
+    pub list: Vec<Binding>
+    pub shots: Vec<(str, Option<launcher.Combo>)>
+    pub scripts: u64
+}
+
+/// A larger file is no set of shortcuts.
+pub const LARGEST_IMPORT: u64 = 2_000_000
+priv const MOST_IMPORTED: u64 = 200
+priv const LONGEST_VALUE: u64 = 20_000
+
+/// What a file holds, or what is wrong with it.
+pub enum Read { Import(Import), Wrong(str) }
+
+pub fn read_import(text: str) -> Read {
+    let wrong = "That file is not a set of Perch shortcuts."
+    if text.len() >= LARGEST_IMPORT { return .Wrong(wrong) }
+    let file = std.json.decode<OwnFile>(text) catch { _ => return .Wrong(wrong) }
+    let .Some(all) = bindings_of(file.shortcuts) else { return .Wrong(wrong) }
+    let list: Vec<Binding> = []
+    for b in all {
+        if list.len() == MOST_IMPORTED { break }
+        // Keys no hot key may take, such as a bare letter, are dropped. The action comes in without keys.
+        let combo: Option<launcher.Combo> = .None
+        if b.combo is .Some(c) { if c.usable() { combo = .Some(c) } }
+        list.push(Binding { combo, value: launcher.first(b.value, LONGEST_VALUE), ..b.clone() })
+    }
+    let shots: Vec<(str, Option<launcher.Combo>)> = []
+    if file.screenshots is .Some(saved) {
+        for (name, combo) in saved.entries_cloned() {
+            if combo is .Some(c) { if !c.usable() { continue } }
+            shots.push((name.clone(), combo))
+        }
+    }
+    if list.is_empty() && shots.is_empty() { return .Wrong("That file has no shortcuts in it.") }
+    let scripts = [b.id.clone() for b in list if b.kind == .Script].len()
+    .Import(Import { list, shots, scripts })
+}
+
+pub fn Import.title(i: Import) -> str { "Import ${i.list.len()}${if i.list.len() == 1 { " shortcut?" } else { " shortcuts?" }}" }
+
+pub fn Import.detail(i: Import) -> str {
+    let all = "All of the file is listed below. Each shortcut does what it says every time its keys are pressed."
+    if i.scripts == 0 { return all }
+    "${all} ${i.scripts}${if i.scripts == 1 { " of them is a shell script" } else { " of them are shell scripts" }}, which can do anything you can do on this Mac. Read each one to its end, and import scripts only from a file you wrote or trust."
+}
+
+/// The whole file in words, every script in full, so that nothing comes in unseen.
+pub fn Import.listing(i: Import, k: launcher.Keyboard) -> str {
+    let out: Vec<str> = []
+    for b in i.list {
+        let keys = if b.combo is .Some(c) { c.display(k) } else { "no keys" }
+        if b.kind == .Script {
+            let lines = std.text.count(b.value, "\n") + 1
+            out.push("${keys}   shell script, ${lines}${if lines == 1 { " line, " } else { " lines, " }}${launcher.count(b.value)} characters:\n${b.value}")
+        } else {
+            out.push("${keys}   ${b.kind.title()}: ${if b.value == "" { "(nothing chosen)" } else { b.value }}")
+        }
+    }
+    if !i.shots.is_empty() { out.push("Also sets ${i.shots.len()} screenshot keys.") }
+    std.text.join(out, "\n\n")
+}
+
+/// Takes the file in and says what came of it. An action that is already here keeps its place and
+/// takes the keys of the file.
+pub fn Import.merge(i: Import, mut list: Vec<Binding>, scripts: bool) -> str needs { layout.Ids } {
+    let added: u64 = 0
+    let changed: u64 = 0
+    for b in i.list {
+        if !scripts && b.kind == .Script { continue }
+        if list.find_index({ o => o.kind == b.kind && o.value == b.value }) is .Some(at) {
+            if b.combo is .Some(_) && list[at].combo != b.combo { list[at].combo = b.combo; changed += 1 }
+            continue
+        }
+        list.push(Binding { id: layout.Ids.next(), ..b.clone() })
+        added += 1
+    }
+    "Added ${added}${if changed > 0 { ", changed the keys of ${changed}" } else { "" }}${if i.shots.is_empty() { "." } else { ", and set the screenshot keys." }}"
+}

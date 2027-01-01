@@ -1,0 +1,166 @@
+/// What may wait, done by a worker.
+namespace music_mac
+
+/// The longest side a cover is kept with. The full-screen player shows it largest.
+const COVER_SIDE: u64 = 1000
+/// No cover is larger than this, in bytes.
+const COVER_LIMIT: i64 = 12_000_000
+
+/// The background sound: a piece of this many seconds that is repeated, and how long its end runs into its
+/// start.
+const RATE: u32 = 44_100
+const PIECE: u64 = 32
+const BLEND: u64 = 2
+
+pub fn work(job: Job, door: mac.Door, tell: |move music.Msg|) needs { Work } {
+    match job {
+        .Read { players, scripts } => tell(.Read(read(players, scripts)))
+        .Installed(players) => {
+            let first = ""
+            for id in players { if first == "" && mac_windows.path_of_app(id) != "" { first = id.clone() } }
+            tell(.Installed(first))
+        }
+        .Order { player, order } => if mac_sound.player_of(player) is .Some(p) { let _ = mac_sound.tell(p, command_of(order)) }
+        .Turn { player, volume } => {
+            if mac_sound.player_of(player) is .Some(p) { let _ = mac_sound.tell(p, .Volume { level: volume }) }
+            tell(.Turned)
+        }
+        .Cover { key, address } => {
+            let bytes = if address is .Some(url) { loaded(url) } else { mac_sound.music_artwork() }
+            let cover: Option<music.Cover> = if bytes is .Some(b) { cover_of(b) } else { .None }
+            let (held, glow) = if cover is .Some(c) { (c.held.number, c.glow.number) } else { (0u64, 0u64) }
+            tell(.Cover { key: key.clone(), cover })
+            // After the message, so that the covers are known by the time someone asks who shows them.
+            let _ = door.knock(PICTURES, held.to_i64(), glow.to_i64())
+        }
+        .Lyrics { key, first, second } => {
+            let one = lyrics_from(first)
+            let other = if one is .Found(_) { music.LyricsAnswer.Silence } else { lyrics_from(second) }
+            tell(.Lyrics { key: key.clone(), lyrics: music.both_answers(one, other) })
+        }
+        .Outputs => {
+            let now = mac_sound.default_output()
+            tell(.Outputs([music.Output { id: o.id, name: o.name.clone(), on: o.id == now } for o in mac_sound.outputs()]))
+        }
+        .UseOutput(id) => { let _ = mac_sound.use_output(id) }
+        .Write { dir, play } => if open_log(dir) is .Some(d) {
+            let _ = add_play(d, play)
+            close_log(d)
+            tell(.Written)
+        }
+        .Weeks { dir, this, last } => if open_log(dir) is .Some(d) {
+            let (now, before) = (week(d, this), week(d, last))
+            close_log(d)
+            tell(.Weeks { this: now, last: before })
+        }
+        .Sound(sound) => {
+            let rate = RATE.to_u64()
+            let made = mac_sound.wav_of(mac_sound.seamless(music.samples_of(sound, RATE.to_f64(), rate * (PIECE + BLEND)), rate * BLEND), RATE, 1)
+            if std.hot.try_box_new_shared<Vec<u8>>(move made) is .Ok(number) { let _ = door.knock(SOUND, number.to_i64(), index_of(sound)) }
+        }
+        .LookSigned => tell(.Signed(mac_system.has_secret(music.KEYCHAIN_SERVICE, music.KEYCHAIN_ACCOUNT)))
+        .SignIn { request, now } => tell(.SignedIn(access_from(request, now)))
+        .Renew { client, now } => {
+            let secret = mac_system.read_secret(music.KEYCHAIN_SERVICE, music.KEYCHAIN_ACCOUNT)
+            tell(.Renewed(if secret is .Some(refresh) { access_from(music.next_access(client, refresh), now) } else { .None }))
+        }
+        .SignOut => { let _ = mac_system.forget_secret(music.KEYCHAIN_SERVICE, music.KEYCHAIN_ACCOUNT) }
+        .Queue(request) => {
+            let (status, body) = answer(request)
+            tell(.Queued(if status == 200 { music.queue_of(body) } else { .None }))
+        }
+    }
+}
+
+// --- The players ---
+
+/// Asks the players in their order: the first that plays, else the first with a track.
+priv fn read(players: [str], scripts: u64) -> Option<music.Reading> needs { Work } {
+    // Another worker never has the scripts at the same time, for these jobs run one after the other.
+    let ready = std.hot.try_box_take<mac_sound.Scripts>(scripts)
+    let lent = ready is .Some(_)
+    let own = ready ?? mac_sound.Scripts.none()
+    let all: Vec<music.Reading> = []
+    for id in players {
+        if mac_sound.player_of(id) is .Some(p) && mac_sound.read_player(mut own, p) is .Some(r) {
+            let one = reading_of(r)
+            all.push(one.clone())
+            if one.playing { break }
+        }
+    }
+    if lent { let _ = std.hot.try_box_put<mac_sound.Scripts>(scripts, move own) } else { mac_sound.end_scripts(mut own) }
+    music.best(all)
+}
+
+fn reading_of(r: mac_sound.Reading) -> music.Reading {
+    let n = r.now
+    music.Reading {
+        title: n.title.clone(), artist: n.artist.clone(), album: n.album.clone(), app: n.player.id(), playing: n.playing
+        at: r.position, length: n.duration, artwork: if n.artwork == "" { .None } else { .Some(n.artwork.clone()) }
+        shuffle: n.shuffle, volume: n.volume, liked: n.liked
+    }
+}
+
+fn command_of(o: music.Order) -> mac_sound.Command {
+    match o {
+        .PlayPause => .PlayPause
+        .Next => .Next
+        .Previous => .Previous
+        .Shuffle => .Shuffle
+        .Like(on) => .Like { on }
+        .Volume(level) => .Volume { level }
+        .Seek(to) => .Seek { to }
+    }
+}
+
+// --- Covers ---
+
+priv fn loaded(url: str) -> Option<Vec<u8>> needs { Work } {
+    let got = mac_system.fetch(mac_system.Ask { url: url.clone(), limit: COVER_LIMIT }, { || false })
+    if got.trouble is .Some(_) || got.status != 200 { .None } else { .Some(got.body) }
+}
+
+/// The cover with everything that is made of it: its light, its colour, and the look it gives the dock.
+priv fn cover_of(bytes: [u8]) -> Option<music.Cover> needs { Work } {
+    let .Some(p) = mac_screen.read_bytes(bytes, COVER_SIDE) else { return .None }
+    let tint = mac_screen.average(p) ?? mac_screen.Ink {}
+    let look: Option<layout.Look> = if mac_screen.sized(p, 24, 24, .Medium) is .Some(small) { layout.Look.matching(colors_of(small)) } else { .None }
+    let light = mac_screen.glow(p)
+    let .Some(held) = hold(move p) else { return .None }
+    let glow = if light is .Some(l) { hold(l.clone()) ?? world.Held { number: 0, serial: 0 } } else { world.Held { number: 0, serial: 0 } }
+    .Some(music.Cover { held, glow, tint: layout.Rgb { r: tint.r, g: tint.g, b: tint.b }, look })
+}
+
+fn colors_of(p: mac_screen.Picture) -> Vec<layout.Rgb> {
+    let out: Vec<layout.Rgb> = []
+    let i: u64 = 0
+    while i + 3 < p.rgba.len() {
+        out.push(layout.Rgb { r: p.rgba[i].to_f64() / 255.0, g: p.rgba[i + 1].to_f64() / 255.0, b: p.rgba[i + 2].to_f64() / 255.0 })
+        i += 4
+    }
+    move out
+}
+
+// --- Questions to servers ---
+
+/// The status and the text of an answer. Status 0 when none came.
+priv fn answer(r: music.Request) -> (i64, str) needs { Work } {
+    let ask = mac_system.Ask { url: r.url.clone(), method: r.method.clone(), headers: [(name.clone(), value.clone()) for (name, value) in r.headers], body: std.bytes.of_str(r.body), patience: r.patience }
+    let got = mac_system.fetch(ask, { || false })
+    if got.trouble is .Some(_) { return (0, "") }
+    (got.status, std.text.from_utf8(got.body) catch { _ => "" })
+}
+
+priv fn lyrics_from(r: music.Request) -> music.LyricsAnswer needs { Work } {
+    let (status, body) = answer(r)
+    music.lyrics_answer(status, body)
+}
+
+/// The access an answer of Spotify's gives. What renews it goes into the Keychain.
+priv fn access_from(r: music.Request, now: f64) -> Option<music.Access> needs { Work } {
+    let (status, body) = answer(r)
+    if status != 200 { return .None }
+    let .Some((access, renew)) = music.access_of(body, now) else { return .None }
+    if renew is .Some(secret) { let _ = mac_system.save_secret(music.KEYCHAIN_SERVICE, music.KEYCHAIN_ACCOUNT, secret) }
+    .Some(access)
+}

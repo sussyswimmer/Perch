@@ -1,0 +1,112 @@
+/// How tall the tabs of the menu bar panel are. The panel's window gets its size before anything in it
+/// is laid out, so the parts are added up here; a test holds the sums against the drawn tabs.
+namespace gauges
+
+/// A line of the system font, for each point of its size.
+const OF_LINE: f32 = 1.194
+
+/// What a tab wants to be tall, in whole points.
+pub fn tab_height(name: str, s: State, beside: Beside) -> f64 { Tall { line: OF_LINE }.tab(name, s, beside).ceil().to_f64() }
+
+/// Adds up heights for a font whose lines are `line` times its size.
+@derive(Copy)
+struct Tall { line: f32 }
+
+/// Parts under each other, with `gap` between them.
+priv fn stacked(parts: [f32], gap: f32) -> f32 {
+    let sum: f32 = 0.0
+    for p in parts { sum += p }
+    if parts.len() > 1 { sum + gap * (parts.len() - 1).to_f32() } else { sum }
+}
+
+priv fn boxed(parts: [f32], gap: f32) -> f32 { 20.0 + stacked(parts, gap) }
+
+priv fn Tall.text(t: Tall, size: f32) -> f32 { t.line * size }
+
+priv fn Tall.reading(t: Tall) -> f32 { t.text(12.0) }
+
+/// A switch, whose caption may be missing.
+priv fn Tall.toggle(t: Tall, caption: str) -> f32 { 20.0 + t.names(caption).max(28.0) }
+
+priv fn Tall.row(t: Tall, caption: str = "") -> f32 { (16.0 + t.names(caption).max(28.0)).max(44.0) }
+
+priv fn Tall.names(t: Tall, caption: str) -> f32 { if caption == "" { t.text(13.0) } else { t.text(13.0) + 2.0 + t.text(11.0) } }
+
+priv fn Tall.section(t: Tall, button: bool, cards: [f32]) -> f32 {
+    let header = if button { t.text(11.0).max(18.0) } else { t.text(11.0) }
+    header + 8.0 + stacked(cards, 8.0)
+}
+
+fn Tall.tab(t: Tall, name: str, s: State, beside: Beside) -> f32 {
+    let parts = match name {
+        "awake" => t.awake(s)
+        "system" => t.system(s)
+        "network" => t.network(s)
+        "disks" => t.disks(s, beside)
+        "power" => t.power(s)
+        _ => []
+    }
+    stacked(parts, 12.0)
+}
+
+priv fn Tall.awake(t: Tall, s: State) -> Vec<f32> {
+    let caption = if s.awake.on { "on" } else { "" }
+    let displays = [boxed([t.text(13.0).max(16.0), if d.brightness is .Some(_) { 20.0 } else { t.text(11.0) }], 6.0) for d in s.screens]
+    displays.push(t.row())
+    [
+        t.section(true, [t.toggle(caption), boxed([t.text(11.0), 20.0], 8.0), t.toggle("")])
+        t.section(false, displays)
+        t.section(false, [t.toggle("")])
+    ]
+}
+
+/// A reading with its bar. The line of its past is taller than the words beside it.
+priv fn Tall.used(t: Tall, past: [f64]) -> f32 { (if past.len() > 1 { t.text(12.0).max(16.0) } else { t.text(12.0) }) + 10.0 }
+
+priv fn Tall.system(t: Tall, s: State) -> Vec<f32> {
+    let usage: Vec<f32> = [t.used(s.past.cpu)]
+    if s.now.gpu is .Some(_) { usage.push(t.used(s.past.gpu)) }
+    usage.push(t.used([]))
+    let all = [t.section(true, [
+        boxed([t.text(11.0).max(13.0), t.text(17.0)], 4.0)
+        boxed(usage, 10.0)
+        boxed([t.reading(), t.reading(), t.reading()], 7.0)
+    ])]
+    for list in [s.now.top_work.len(), s.now.top_memory.len()] {
+        if list > 0 { all.push(t.section(false, [boxed([t.text(13.0).max(18.0) for _ in 0..list], 7.0)])) }
+    }
+    all.push(t.row())
+    all
+}
+
+priv fn Tall.network(t: Tall, s: State) -> Vec<f32> {
+    let trial: Vec<f32> = []
+    if s.speed is .Some(_) { trial.push(t.reading()); trial.push(t.reading()) }
+    if s.test_failed { trial.push(t.text(11.0).max(14.0)) }
+    trial.push(30.0)
+    [
+        t.section(true, [boxed([t.text(11.0).max(13.0), t.text(17.0), 26.0], 6.0), boxed([t.reading()], 0.0)])
+        t.section(false, [boxed(trial, 8.0)])
+        t.row()
+    ]
+}
+
+priv fn Tall.disks(t: Tall, s: State, beside: Beside) -> Vec<f32> {
+    let volumes = [boxed([t.text(13.0).max(if v.ejectable { 22.0 } else { 17.0 }), 5.0, t.text(11.0)], 7.0) for v in s.facts.volumes]
+    if volumes.is_empty() { volumes.push(boxed([t.text(11.0).max(14.0)], 0.0)) }
+    [t.section(true, volumes), t.section(false, [t.row(), t.row(if beside.images is .None { "" } else { "counted" })])]
+}
+
+priv fn Tall.power(t: Tall, s: State) -> Vec<f32> {
+    let h = s.facts.health
+    let known: u64 = 0
+    for there in [h.health is .Some(_), h.cycles is .Some(_), h.temperature is .Some(_), h.watts is .Some(x) && x.abs() > 0.05] { if there { known += 1 } }
+    let cards: Vec<f32> = if s.now.battery is .None { [boxed([t.text(11.0).max(14.0)], 0.0)] } else { [
+        boxed([t.text(22.0), 7.0], 8.0)
+        boxed([t.reading() for _ in 0..known], 7.0)
+        t.row()
+    ] }
+    let all = [t.section(true, cards)]
+    if !s.facts.gadgets.is_empty() { all.push(t.section(false, [boxed([t.reading() + 10.0 for _ in s.facts.gadgets], 9.0)])) }
+    all
+}

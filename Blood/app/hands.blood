@@ -1,13 +1,32 @@
 /// Every feature's half on the Mac, kept together. A new feature gets a line in each function here.
 namespace perch
 
-struct Hands { notes: notes_mac.Hands }
+struct Hands {
+    notes: notes_mac.Hands
+    folders: folders_mac.Hands
+    hover: hover_mac.Hands
+    library: library_mac.Hands
+    settings: settings_mac.Hands
+    gauges: gauges_mac.Hands
+    clocks: clocks_mac.Hands
+    outside: outside_mac.Hands
+    music: music_mac.Hands
+}
 
 /// What passes between the features' halves and the app: messages, jobs, and whether someone waits
 /// for a window.
 struct Round {
     heard: Vec<core.Msg> = []
     again: bool = false
+    notes: mac.Out<notes.Msg, notes_mac.Job> = mac.Out.new()
+    folders: mac.Out<folders.Msg, folders_mac.Job> = mac.Out.new()
+    hover: mac.Out<hover.Msg, hover_mac.Job> = mac.Out.new()
+    library: mac.Out<library.Msg, library_mac.Job> = mac.Out.new()
+    settings: mac.Out<settings.Msg, settings_mac.Job> = mac.Out.new()
+    gauges: mac.Out<gauges.Msg, gauges_mac.Job> = mac.Out.new()
+    clocks: mac.Out<clocks.Msg, clocks_mac.Job> = mac.Out.new()
+    outside: mac.Out<outside.Msg, outside_mac.Job> = mac.Out.new()
+    music: mac.Out<music.Msg, music_mac.Job> = mac.Out.new()
 }
 
 fn door(area: u32, box: mac.Inbox) -> mac.Door { mac.Door { box, area } }
@@ -15,40 +34,92 @@ fn door(area: u32, box: mac.Inbox) -> mac.Door { mac.Door { box, area } }
 /// The window's number for macOS, or 0 while it is not open.
 fn handle_of(r: runner.Runner<core.Win, core.Msg>, win: core.Win) -> u64 { if r.is_open(win) { r.window_handle(win) } else { 0 } }
 
-fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> Hands {
-    let out = mac.Out.new<notes.Msg, notes_mac.Job>()
-    let notes_hands = notes_mac.start(s.prefs, s.world, door(core.NOTES, box), mut out)
-    from_notes(move out, lanes, mut round)
-    Hands { notes: move notes_hands }
+fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> Hands needs { Loop } {
+    let hands = Hands {
+        notes: notes_mac.start(s.prefs, s.world, door(core.NOTES, box), mut round.notes)
+        folders: folders_mac.start(s.prefs, s.world, door(core.FOLDERS, box), mut round.folders)
+        hover: hover_mac.start(s.prefs, s.world, door(core.HOVER, box), mut round.hover)
+        library: library_mac.start(s.prefs, s.world, door(core.LIBRARY, box), mut round.library)
+        settings: settings_mac.start(s.prefs, s.world, door(core.SETTINGS, box), mut round.settings)
+        gauges: gauges_mac.start(s.prefs, s.world, door(core.GAUGES, box), mut round.gauges)
+        clocks: clocks_mac.start(s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
+        outside: outside_mac.start(s.prefs, s.world, door(core.OUTSIDE, box), mut round.outside)
+        music: music_mac.start(s.prefs, s.world, door(core.MUSIC, box), mut round.music)
+    }
+    round.pass_on(lanes)
+    hands
 }
 
 /// Brings what macOS shows in line with the state.
 fn Hands.keep(mut h: Hands, s: core.State, r: runner.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
-    let out = mac.Out.new<notes.Msg, notes_mac.Job>()
-    notes_mac.keep(mut h.notes, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut out)
-    from_notes(move out, lanes, mut round)
+    notes_mac.keep(mut h.notes, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut round.notes)
+    folders_mac.keep(mut h.folders, s.folders, s.prefs, s.world, door(core.FOLDERS, box), { w => handle_of(r, .Folders(w)) }, handle_of(r, .Popover), mut round.folders)
+    hover_mac.keep(mut h.hover, s.hover, s.prefs, s.world, door(core.HOVER, box), { w => handle_of(r, .Hover(w)) }, mut round.hover)
+    library_mac.keep(mut h.library, s.library, s.prefs, s.world, door(core.LIBRARY, box), { w => handle_of(r, .Library(w)) }, mut round.library)
+    settings_mac.keep(mut h.settings, s.settings, s.prefs, s.world, door(core.SETTINGS, box), { w => handle_of(r, .Settings(w)) }, mut round.settings)
+    gauges_mac.keep(mut h.gauges, s.gauges, s.prefs, s.world, door(core.GAUGES, box), mut round.gauges)
+    clocks_mac.keep(mut h.clocks, s.clocks, s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
+    outside_mac.keep(mut h.outside, s.outside, s.prefs, s.world, door(core.OUTSIDE, box), mut round.outside)
+    music_mac.keep(mut h.music, s.music, s.prefs, s.world, door(core.MUSIC, box), mut round.music)
+    round.pass_on(lanes)
 }
 
-fn Hands.take_notes(mut h: Hands, ask: notes.Ask, s: core.State, r: runner.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
-    let out = mac.Out.new<notes.Msg, notes_mac.Job>()
-    notes_mac.take(mut h.notes, ask, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut out)
-    from_notes(move out, lanes, mut round)
+/// Does what a feature asks of its own half. False when the question is for someone else.
+fn Hands.take(mut h: Hands, ask: core.Ask, s: core.State, r: runner.Runner<core.Win, core.Msg>, box: mac.Inbox, lanes: Lanes, mut round: Round) -> bool needs { Loop } {
+    match ask {
+        .Notes(one) => notes_mac.take(mut h.notes, one, s.notes, s.prefs, s.world, door(core.NOTES, box), { w => handle_of(r, .Notes(w)) }, mut round.notes)
+        .Folders(one) => folders_mac.take(mut h.folders, one, s.folders, s.prefs, s.world, door(core.FOLDERS, box), handle_of(r, .Popover), mut round.folders)
+        .Hover(one) => hover_mac.take(mut h.hover, one, s.hover, s.prefs, s.world, door(core.HOVER, box), { w => handle_of(r, .Hover(w)) }, mut round.hover)
+        .Library(one) => library_mac.take(mut h.library, one, s.library, s.prefs, s.world, door(core.LIBRARY, box), { w => handle_of(r, .Library(w)) }, mut round.library)
+        .Settings(one) => settings_mac.take(mut h.settings, one, s.settings, s.prefs, s.world, door(core.SETTINGS, box), { w => handle_of(r, .Settings(w)) }, mut round.settings)
+        .Gauges(one) => gauges_mac.take(mut h.gauges, one, s.gauges, s.prefs, s.world, door(core.GAUGES, box), mut round.gauges)
+        .Clocks(one) => clocks_mac.take(mut h.clocks, one, s.clocks, s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
+        .Outside(one) => outside_mac.take(mut h.outside, one, s.outside, s.prefs, s.world, door(core.OUTSIDE, box), mut round.outside)
+        .Music(one) => music_mac.take(mut h.music, one, s.music, s.prefs, s.world, door(core.MUSIC, box), mut round.music)
+        _ => return false
+    }
+    round.pass_on(lanes)
+    true
 }
 
 /// A note with a feature's number on it. False when it belongs to none.
 fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> bool needs { Loop } {
     match area_of(n) {
-        core.NOTES => {
-            let out = mac.Out.new<notes.Msg, notes_mac.Job>()
-            notes_mac.note(mut h.notes, n, s.notes, s.world, door(core.NOTES, box), mut out)
-            from_notes(move out, lanes, mut round)
-        }
+        core.NOTES => notes_mac.note(mut h.notes, n, s.notes, s.world, door(core.NOTES, box), mut round.notes)
+        core.FOLDERS => folders_mac.note(mut h.folders, n, s.folders, s.world, door(core.FOLDERS, box), mut round.folders)
+        core.HOVER => hover_mac.note(mut h.hover, n, s.hover, s.world, door(core.HOVER, box), mut round.hover)
+        core.LIBRARY => library_mac.note(mut h.library, n, s.library, s.world, door(core.LIBRARY, box), mut round.library)
+        core.SETTINGS => settings_mac.note(mut h.settings, n, s.settings, s.world, door(core.SETTINGS, box), mut round.settings)
+        core.GAUGES => gauges_mac.note(mut h.gauges, n, s.gauges, s.world, door(core.GAUGES, box), mut round.gauges)
+        core.CLOCKS => clocks_mac.note(mut h.clocks, n, s.clocks, s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
+        core.OUTSIDE => outside_mac.note(mut h.outside, n, s.outside, s.world, door(core.OUTSIDE, box), mut round.outside)
+        core.MUSIC => music_mac.note(mut h.music, n, s.music, s.world, door(core.MUSIC, box), mut round.music)
         _ => return false
     }
+    round.pass_on(lanes)
     true
 }
 
-fn Hands.end(mut h: Hands, s: core.State) needs { Loop } { notes_mac.end(mut h.notes, s.notes) }
+fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
+    notes_mac.end(mut h.notes, s.notes)
+    folders_mac.end(mut h.folders, s.folders)
+    hover_mac.end(mut h.hover, s.hover)
+    library_mac.end(mut h.library, s.library)
+    settings_mac.end(mut h.settings, s.settings)
+    gauges_mac.end(mut h.gauges, s.gauges)
+    clocks_mac.end(mut h.clocks, s.clocks)
+    outside_mac.end(mut h.outside, s.outside)
+    music_mac.end(mut h.music, s.music)
+}
+
+/// A hot key was pressed. The person's own shortcuts belong to the settings, the rest are ids of
+/// `core.State.run`.
+fn Hands.hot_key(mut h: Hands, n: mac.Note, number: u32, s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) needs { Loop } {
+    let .Some(id) = settings_mac.pressed(h.settings, number) else { return }
+    if !id.starts_with(settings.OWN_HEAD) { round.heard.push(.Run(id)); return }
+    settings_mac.note(mut h.settings, n, s.settings, s.world, door(core.SETTINGS, box), mut round.settings)
+    round.pass_on(lanes)
+}
 
 /// The number of the feature a note is for, or 0. What was typed or clicked carries it inside.
 priv fn area_of(n: mac.Note) -> u32 {
@@ -56,10 +127,23 @@ priv fn area_of(n: mac.Note) -> u32 {
     match n.kind { .Job | .Picked => n.area(), _ => 0 }
 }
 
-priv fn from_notes(move out: mac.Out<notes.Msg, notes_mac.Job>, lanes: Lanes, mut round: Round) {
-    let mac.Out { heard, jobs, long, again } = move out
-    for m in move heard { round.heard.push(.Notes(move m)) }
-    for j in move jobs { lanes.send(core.NOTES, .Notes(move j)) }
-    for j in move long { lanes.send_long(.Notes(move j)) }
-    round.again = round.again || again
+/// Sends what the features' halves want on its way.
+priv fn Round.pass_on(mut round: Round, lanes: Lanes) {
+    passed(mut round.notes, core.NOTES, lanes, mut round.heard, mut round.again, { move m => .Notes(move m) }, { move j => .Notes(move j) })
+    passed(mut round.folders, core.FOLDERS, lanes, mut round.heard, mut round.again, { move m => .Folders(move m) }, { move j => .Folders(move j) })
+    passed(mut round.hover, core.HOVER, lanes, mut round.heard, mut round.again, { move m => .Hover(move m) }, { move j => .Hover(move j) })
+    passed(mut round.library, core.LIBRARY, lanes, mut round.heard, mut round.again, { move m => .Library(move m) }, { move j => .Library(move j) })
+    passed(mut round.settings, core.SETTINGS, lanes, mut round.heard, mut round.again, { move m => .Settings(move m) }, { move j => .Settings(move j) })
+    passed(mut round.gauges, core.GAUGES, lanes, mut round.heard, mut round.again, { move m => .Gauges(move m) }, { move j => .Gauges(move j) })
+    passed(mut round.clocks, core.CLOCKS, lanes, mut round.heard, mut round.again, { move m => .Clocks(move m) }, { move j => .Clocks(move j) })
+    passed(mut round.outside, core.OUTSIDE, lanes, mut round.heard, mut round.again, { move m => .Outside(move m) }, { move j => .Outside(move j) })
+    passed(mut round.music, core.MUSIC, lanes, mut round.heard, mut round.again, { move m => .Music(move m) }, { move j => .Music(move j) })
+}
+
+priv fn passed<M: std.Storable, J: std.Storable>(mut out: mac.Out<M, J>, area: u32, lanes: Lanes, mut heard: Vec<core.Msg>, mut again: bool, msg: |move M| -> core.Msg, job: |move J| -> Job) {
+    let mac.Out { heard: said, jobs, long, again: more } = std.mem.replace(mut out, mac.Out.new())
+    for m in move said { heard.push(msg(move m)) }
+    for j in move jobs { lanes.send(area, job(move j)) }
+    for j in move long { let _ = lanes.send_long(job(move j)) }
+    again = again || more
 }

@@ -1,0 +1,469 @@
+/// The rules of the sheet, the groups, the folders' tiles, the Trash and the shelf.
+namespace folders
+
+priv const SCREEN: place.Rect = place.Rect { w: 1440.0, h: 900.0 }
+priv const SAFARI: str = "/Applications/Safari.app"
+priv const MAIL: str = "/System/Applications/Mail.app"
+priv const NOTES: str = "/System/Applications/Notes.app"
+
+fn spec(id: str, kind: layout.Kind) -> layout.Tile { layout.Tile { id: id.clone(), kind, size: kind.default_size() } }
+fn group(id: str, apps: [str]) -> layout.Tile { layout.Tile { paths: .Some([a.clone() for a in apps]), ..spec(id, .AppGroup) } }
+fn folder(id: str, path: str) -> layout.Tile { layout.Tile { path: .Some(path.clone()), ..spec(id, .Folder) } }
+
+/// A bar in the middle of the bottom edge, with these tiles of 56 points.
+fn world_with(tiles: [layout.Tile]) -> world.World {
+    let w = world.World.new(1000.0)
+    w.home = "/Users/me"
+    w.displays = [place.Display { id: 1, frame: SCREEN, visible: SCREEN }]
+    let x = 400.0
+    for t in tiles {
+        w.bar.spots.push(world.Spot { id: t.id.clone(), kind: t.kind, path: (t.path ?? "").clone(), rect: place.Rect { x, y: 10.0, w: 56.0, h: 56.0 } })
+        x += 62.0
+    }
+    w
+}
+
+fn state_with(tiles: [layout.Tile], open: [str]) -> State { State { open_apps: [o.clone() for o in open], tiles: [t.clone() for t in tiles] } }
+
+fn told(mut s: State, move msg: Msg, p: prefs.Table, w: world.World) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(mut s, move msg, p, w, mut out)
+    out
+}
+
+fn tap(t: layout.Tile) -> Msg { .Tap { tile: t.clone(), side: 56.0, radius: 14.0 } }
+
+fn titles(menu: [film.Entry<Msg>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in menu { out.push(match e { .Line => "-", .Title(t) => "# ${t}", .Item(i) => i.title.clone(), .Sub { title, .. } => "${title} >" }) }
+    out
+}
+
+fn on_bar(x: f64) -> place.Rect { local(place.Rect { x, y: 10.0, w: 56.0, h: 56.0 }, SCREEN) }
+
+fn two_spaces(a: [layout.Tile], b: [layout.Tile]) -> layout.Layout {
+    let look = layout.palette("film")
+    layout.Layout {
+        spaces: [
+            layout.Space { id: "a", tiles: [t.clone() for t in a], pinned: [], look: look.clone() }
+            layout.Space { id: "b", tiles: [t.clone() for t in b], pinned: [], look: look.clone() }
+        ]
+        current: 0, displays: std.BTreeMap.new()
+    }
+}
+
+fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.0001 }
+fn same(a: place.Rect, x: f64, y: f64, w: f64, h: f64) -> bool { near(a.x, x) && near(a.y, y) && near(a.w, w) && near(a.h, h) }
+
+test "a sheet of apps is as large as they need, a sheet of files always the same" {
+    assert grid(false, 0) == Grid { columns: 3, rows: 1, pages: 1 }
+    assert grid(false, 4) == Grid { columns: 4, rows: 1, pages: 1 }
+    assert grid(false, 7) == Grid { columns: 6, rows: 2, pages: 1 }
+    assert grid(false, 18) == Grid { columns: 6, rows: 3, pages: 1 }
+    assert grid(false, 19) == Grid { columns: 6, rows: 3, pages: 2 }
+    assert grid(true, 0) == Grid { columns: 6, rows: 3, pages: 1 }
+    assert grid(true, 180) == Grid { columns: 6, rows: 3, pages: 10 }
+    assert near(grid(false, 2).width(), 356.0) && near(grid(false, 2).height(), 178.0)
+    assert near(grid(true, 40).width(), 668.0) && near(grid(true, 40).height(), 412.0)
+}
+
+test "the sheet stands above its tile and stays on the display" {
+    let g = grid(false, 3)
+    assert same(local(place.Rect { x: 692.0, y: 10.0, w: 56.0, h: 56.0 }, SCREEN), 692.0, 834.0, 56.0, 56.0)
+    assert same(target(g, SCREEN, on_bar(692.0), true), 542.0, 634.0, 356.0, 178.0)
+    assert near(target(g, SCREEN, on_bar(20.0), true).x, 16.0)
+    assert near(target(g, SCREEN, on_bar(1400.0), true).x, 1068.0)
+    // A tile of the notch: the sheet is in the middle.
+    assert same(target(g, SCREEN, on_bar(20.0), false), 542.0, 361.0, 356.0, 178.0)
+    // Never above the display's top.
+    assert near(target(grid(true, 1), place.Rect { w: 800.0, h: 420.0 }, place.Rect { x: 300.0, y: 380.0, w: 30.0, h: 30.0 }, true).y, 40.0)
+    // A display left of the main one and lower.
+    let left = place.Rect { x: -1000.0, y: -200.0, w: 1000.0, h: 800.0 }
+    assert same(local(place.Rect { x: -900.0, y: -190.0, w: 40.0, h: 40.0 }, left), 100.0, 750.0, 40.0, 40.0)
+}
+
+test "the icons fly from where the tile shows them" {
+    let o = place.Rect { x: 100.0, y: 200.0, w: 56.0, h: 56.0 }
+    // One fills the tile, four are two by two, more are three by three.
+    assert cluster(1, 56.0) == Cluster { columns: 1, rows: 1, side: 42.0, gap: 2.0 }
+    assert cluster(3, 56.0) == Cluster { columns: 2, rows: 2, side: 20.0, gap: 2.0 }
+    assert cluster(5, 56.0).columns == 3 && near(cluster(5, 56.0).side, 38.0 / 3.0)
+    assert same(mini_slot(0, 1, o), 107.0, 207.0, 42.0, 42.0)
+    assert same(mini_slot(3, 4, o), 129.0, 229.0, 20.0, 20.0)
+    assert same(mini_slot(2, 3, o), 107.0, 229.0, 20.0, 20.0)
+    // What the tile does not show comes out of its middle.
+    assert near(mini_slot(9, 12, o).x + mini_slot(9, 12, o).w / 2.0, 128.0)
+    let sheet = place.Rect { x: 50.0, y: 60.0, w: 668.0, h: 386.0 }
+    assert same(grid_slot(0, 6, sheet), 92.0, 122.0, 64.0, 64.0)
+    assert same(grid_slot(7, 6, sheet), 196.0, 226.0, 64.0, 64.0)
+    assert same(between(o, sheet, 0.5), 75.0, 130.0, 362.0, 221.0)
+}
+
+test "a click opens the sheet, a second one closes it, and a double click is one click" {
+    let g = group("g", [SAFARI, MAIL])
+    let w = world_with([g.clone()])
+    let s = state_with([g.clone()], [])
+    let p = prefs.Table.new()
+    assert told(mut s, tap(g), p, w) == [Ask.Front]
+    assert s.sheet == .Some(Sheet { id: "g", source: .Group { id: "g" }, display: SCREEN, origin: w.bar.spots[0].rect, radius: 14.0 })
+    assert s.is_open()
+    let _ = told(mut s, .Dressed, p, w)
+    assert s.dressed && s.sheet is .Some(one) && !one.shown
+    let _ = told(mut s, .Fly, p, w)
+    assert s.sheet is .Some(one) && one.shown
+    w.here.now = 1000.3
+    let _ = told(mut s, tap(g), p, w)
+    assert s.is_open()
+    w.here.now = 1001.0
+    let _ = told(mut s, tap(g), p, w)
+    assert !s.is_open() && s.sheet is .Some(one) && !one.shown && near(one.gone_at, 1001.34)
+    let _ = told(mut s, .Tick, p, w)
+    assert s.sheet is .Some(_)
+    w.here.now = 1001.35
+    let _ = told(mut s, .Tick, p, w)
+    assert s.sheet is .None && !s.dressed
+    // The click that closed it counts for the double click too.
+    let _ = told(mut s, tap(g), p, w)
+    assert s.sheet is .None
+    w.here.now = 1002.0
+    let _ = told(mut s, tap(g), p, w)
+    assert s.is_open()
+}
+
+test "closing it some other way lets the next click open it at once" {
+    let g = group("g", [SAFARI])
+    let w = world_with([g.clone()])
+    let s = state_with([g.clone()], [])
+    let p = prefs.Table.new()
+    let _ = told(mut s, tap(g), p, w)
+    let _ = told(mut s, .Close, p, w)
+    assert !s.is_open()
+    // It was still on its way back.
+    let _ = told(mut s, tap(g), p, w)
+    assert s.is_open() && s.sheet is .Some(one) && one.gone_at == 0.0 && !one.shown
+}
+
+test "another tile's sheet takes the place of the open one" {
+    let a = group("a", [SAFARI])
+    let b = spec("b", .ActiveApps)
+    let w = world_with([a.clone(), b.clone()])
+    let s = state_with([a.clone(), b.clone()], [MAIL])
+    let p = prefs.Table.new()
+    let _ = told(mut s, tap(a), p, w)
+    let _ = told(mut s, .Dressed, p, w)
+    let _ = told(mut s, .Type { text: "Web" }, p, w)
+    assert told(mut s, tap(b), p, w) == [Ask.Edit(.Name { id: "a", label: .Some("Web") }), Ask.Front]
+    assert s.sheet is .Some(one) && one.source == Source.OpenApps && one.page == 0 && !one.shown
+    assert s.title(Source.OpenApps, w) == "Active Apps"
+}
+
+test "a tile of the notch opens in the middle, from where the notch says it is" {
+    let g = group("n", [SAFARI])
+    let w = world_with([])
+    w.pointer = place.Point { x: 700.0, y: 850.0 }
+    let s = state_with([g.clone()], [])
+    let p = prefs.Table.new()
+    let _ = told(mut s, tap(g), p, w)
+    assert s.sheet is .Some(one) && !one.above && same(one.origin, 672.0, 822.0, 56.0, 56.0)
+    let there = place.Rect { x: 600.0, y: 800.0, w: 48.0, h: 48.0 }
+    let t = state_with([g.clone()], [])
+    let _ = told(mut t, .Places([world.Spot { id: "n", kind: .AppGroup, rect: there }]), p, w)
+    let _ = told(mut t, tap(g), p, w)
+    assert t.sheet is .Some(one) && one.origin == there
+}
+
+test "the pages end where the sheet does" {
+    let apps = ["/Applications/A${i}.app" for i in 0..40]
+    let t = spec("t", .ActiveApps)
+    let w = world_with([t.clone()])
+    let s = state_with([t.clone()], apps)
+    let p = prefs.Table.new()
+    let _ = told(mut s, .Step { by: 1 }, p, w)
+    let _ = told(mut s, tap(t), p, w)
+    let _ = told(mut s, .Step { by: -1 }, p, w)
+    assert s.sheet is .Some(one) && s.page(one) == 0
+    for _ in 0..5 { let _ = told(mut s, .Step { by: 1 }, p, w) }
+    assert s.sheet is .Some(one) && s.page(one) == 2
+    let _ = told(mut s, .Page { to: 1 }, p, w)
+    assert s.sheet is .Some(one) && s.page(one) == 1
+    // Apps were quit in the meantime.
+    let _ = told(mut s, .Around { open: [SAFARI], tiles: [t.clone()] }, p, w)
+    assert s.sheet is .Some(one) && s.page(one) == 0
+}
+
+test "a group is called by its name, or by its apps" {
+    let w = world_with([])
+    w.apps = [world.App { pid: 7, path: MAIL, name: "Correo" }]
+    let s = state_with([], [])
+    assert s.group_title(group("g", []), w) == "Empty Group"
+    assert s.group_title(group("g", [SAFARI]), w) == "Safari"
+    assert s.group_title(group("g", [SAFARI, MAIL]), w) == "Safari, Correo"
+    assert s.group_title(group("g", [SAFARI, MAIL, NOTES]), w) == "Safari, Correo…"
+    assert s.group_title(layout.Tile { label: .Some("Work"), ..group("g", [SAFARI]) }, w) == "Work"
+    let _ = told(mut s, .Names([(SAFARI.clone(), "Surf")]), prefs.Table.new(), w)
+    assert s.name(SAFARI, w) == "Surf"
+}
+
+test "a typed name is kept when it is another one, and an empty one is taken away" {
+    let g = layout.Tile { label: .Some("Work"), ..group("g", [SAFARI]) }
+    let w = world_with([g.clone()])
+    let s = state_with([g.clone()], [])
+    let p = prefs.Table.new()
+    let _ = told(mut s, tap(g), p, w)
+    let _ = told(mut s, .Type { text: "Play" }, p, w)
+    let _ = told(mut s, .Type { text: "Work" }, p, w)
+    assert s.typed is .None
+    let _ = told(mut s, .Type { text: " Work " }, p, w)
+    assert told(mut s, .Rename, p, w).is_empty()
+    let _ = told(mut s, .Type { text: " Play " }, p, w)
+    assert told(mut s, .Rename, p, w) == [Ask.Edit(.Name { id: "g", label: .Some("Play") })]
+    let _ = told(mut s, .Type { text: "  " }, p, w)
+    assert told(mut s, .Close, p, w) == [Ask.Edit(.Name { id: "g", label: .None })]
+}
+
+test "apps dropped on the sheet join the group, and beside it they leave" {
+    let g = group("g", [SAFARI])
+    let w = world_with([g.clone()])
+    let s = state_with([g.clone()], [])
+    let p = prefs.Table.new()
+    let _ = told(mut s, tap(g), p, w)
+    let .Some(one) = s.sheet.clone() else { assert false; return }
+    let at = s.target(one)
+    let _ = told(mut s, .Hover { x: at.x + 5.0, y: at.y + 5.0 }, p, w)
+    assert s.held
+    let _ = told(mut s, .Hover { x: 2.0, y: 2.0 }, p, w)
+    assert !s.held
+    assert told(mut s, .Dropped { x: at.x + 5.0, y: at.y + 5.0, files: [MAIL] }, p, w) == [Ask.Edit(.Fill { id: "g", files: [MAIL] })]
+    assert told(mut s, .Dropped { x: 2.0, y: 2.0, files: [SAFARI] }, p, w) == [Ask.Edit(.Leave { id: "g", path: SAFARI })]
+    // Nothing else takes files.
+    let t = spec("t", .ActiveApps)
+    let o = state_with([t.clone()], [SAFARI])
+    let _ = told(mut o, tap(t), p, w)
+    assert told(mut o, .Dropped { x: 2.0, y: 2.0, files: [SAFARI] }, p, w).is_empty()
+}
+
+test "the changes reach the bar, another Space and the notch" {
+    provide { layout.Ids = layout.Ids.Live, std.sys.Random = std.sys.Random.Live } {
+        let g = group("g", [SAFARI])
+        let bar = two_spaces([g.clone()], [group("h", [SAFARI, MAIL]), spec("x", .DotClock)])
+        let notch: Vec<layout.Tile> = [group("n", [NOTES])]
+        assert edited(mut bar, mut notch, .Fill { id: "g", files: ["/tmp/a.txt", MAIL, SAFARI, MAIL] })
+        assert bar.tile("g") is .Some(t) && t.paths == .Some([SAFARI, MAIL])
+        assert !edited(mut bar, mut notch, .Fill { id: "g", files: [MAIL] })
+        assert edited(mut bar, mut notch, .Fill { id: "g", files: ["/Applications/A${i}.app" for i in 0..20] })
+        assert bar.tile("g") is .Some(t) && (t.paths ?? Vec.new<str>()).len() == 9
+        assert edited(mut bar, mut notch, .Name { id: "n", label: .Some("Mine") })
+        assert notch[0].label == .Some("Mine")
+        assert edited(mut bar, mut notch, .Leave { id: "n", path: NOTES })
+        assert notch[0].paths == .Some(Vec.new<str>())
+        assert !edited(mut bar, mut notch, .Leave { id: "gone", path: NOTES })
+        // Back to the bar: at its end, unless the Space has the app.
+        assert edited(mut bar, mut notch, .Back { id: "g", path: MAIL })
+        assert [t.path.clone() for t in bar.tiles() if t.kind == .App] == [.Some(MAIL)]
+        assert !edited(mut bar, mut notch, .Keep { path: MAIL })
+        assert !edited(mut bar, mut notch, .Keep { path: SAFARI })
+        assert !edited(mut bar, mut notch, .Keep { path: "/tmp/tool" })
+        // On another Space: there, right after the group.
+        assert edited(mut bar, mut notch, .Back { id: "h", path: SAFARI })
+        assert bar.spaces[1].tiles[1].path == .Some(SAFARI)
+        assert bar.spaces[0].tiles.len() == 2
+    }
+}
+
+test "a folder is read when it opens, and watched from then on" {
+    let d = spec("d", .Downloads)
+    let w = world_with([d.clone()])
+    let s = state_with([d.clone()], [])
+    let p = prefs.Table.new()
+    assert s.watches(w).is_empty()
+    assert told(mut s, tap(d), p, w) == [Ask.Read { path: "/Users/me/Downloads", newest_first: true }, Ask.Front]
+    assert s.files is .Loading
+    // An answer about another folder comes too late.
+    let _ = told(mut s, .Read { path: "/tmp", files: .Some([]) }, p, w)
+    assert s.files is .Loading
+    let list = [File { path: "/Users/me/Downloads/f${i}.png" } for i in 0..20]
+    let asks = told(mut s, .Read { path: "/Users/me/Downloads", files: .Some([f.clone() for f in list]) }, p, w)
+    assert asks.len() == 1 && asks[0] is .Draw { paths } && paths.len() == 18
+    assert s.watches(w) == [Watch { id: "d", path: "/Users/me/Downloads" }]
+    let more = told(mut s, .Step { by: 1 }, p, w)
+    assert more == [Ask.Draw { paths: ["/Users/me/Downloads/f18.png", "/Users/me/Downloads/f19.png"] }]
+    // What changes while it is open is shown, not announced.
+    assert told(mut s, .Changed { id: "d" }, p, w) == [Ask.Read { path: "/Users/me/Downloads", newest_first: true }]
+    assert s.fresh_in("d") == 0
+    let _ = told(mut s, .Close, p, w)
+    w.here.now = 1001.0
+    assert told(mut s, .Tick, p, w) == [Ask.Draw { paths: [] }]
+    let _ = told(mut s, .Changed { id: "d" }, p, w)
+    let _ = told(mut s, .Changed { id: "d" }, p, w)
+    assert s.fresh_in("d") == 2 && s.dip.path == "d"
+    w.here.now = 1001.2
+    let _ = told(mut s, .Tick, p, w)
+    assert s.dip.path == ""
+    let _ = told(mut s, tap(d), p, w)
+    assert s.fresh_in("d") == 0
+    // Off the bar, nothing is watched.
+    w.bar.spots = []
+    let _ = told(mut s, .News(.Bar), p, w)
+    assert s.watches(w).is_empty()
+}
+
+test "a folder Perch may not read says so and is not watched" {
+    let f = folder("f", "/Users/me/Desktop")
+    let w = world_with([f.clone()])
+    let s = state_with([f.clone()], [])
+    let p = prefs.Table.new()
+    assert told(mut s, tap(f), p, w)[0] == Ask.Read { path: "/Users/me/Desktop", newest_first: false }
+    let _ = told(mut s, .Read { path: "/Users/me/Desktop", files: .None }, p, w)
+    assert s.files is .Closed && s.watches(w).is_empty()
+}
+
+test "with its switch on, a click with Option shows the folder in the Finder" {
+    let f = folder("f", "/Users/me/Desktop")
+    let w = world_with([f.clone()])
+    let s = state_with([f.clone()], [])
+    let p = prefs.Table.new()
+    p.set_flag(prefs.WINDOWS_DOCK_FOLDER_REVEAL, true)
+    let asks = told(mut s, tap(f), p, w)
+    assert s.sheet is .None && asks.len() == 1
+    let .IfOption { yes, no } = asks[0] else { assert false; return }
+    assert told(mut s, yes.clone(), p, w) == [Ask.Shared(.Reveal(["/Users/me/Desktop"]))]
+    assert s.sheet is .None
+    let _ = told(mut s, no.clone(), p, w)
+    assert s.is_open()
+}
+
+test "a file in the sheet opens with a click and leaves with a pull" {
+    let f = folder("f", "/tmp")
+    let w = world_with([f.clone()])
+    let s = state_with([f.clone()], [])
+    let p = prefs.Table.new()
+    let _ = told(mut s, tap(f), p, w)
+    let _ = told(mut s, .Press, p, w)
+    assert told(mut s, .Pull { path: "/tmp/a", shelf: false }, p, w) == [Ask.Pull { path: "/tmp/a", shelf: false }]
+    assert told(mut s, .Pull { path: "/tmp/a", shelf: false }, p, w).is_empty()
+    assert told(mut s, .LetGo { path: "/tmp/a", app: false }, p, w).is_empty()
+    assert s.is_open()
+    let _ = told(mut s, .Press, p, w)
+    assert told(mut s, .LetGo { path: "/tmp/a", app: false }, p, w) == [Ask.Shared(.OpenPath("/tmp/a"))]
+    assert !s.is_open()
+}
+
+test "the menus of the cells" {
+    let g = group("g", [SAFARI])
+    let t = spec("t", .ActiveApps)
+    let f = folder("f", "/tmp")
+    let w = world_with([g.clone(), t.clone(), f.clone()])
+    let s = state_with([g.clone(), t.clone(), f.clone()], [MAIL])
+    let p = prefs.Table.new()
+    let _ = told(mut s, tap(g), p, w)
+    assert titles(s.cell_menu(SAFARI, p)) == ["Open", "Move Back to the Dock", "Remove from Group", "-", "Customize Icon…", "Show in Finder"]
+    p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [(SAFARI.clone(), "a.png")] })
+    assert titles(s.cell_menu(SAFARI, p))[5] == "Reset Icon"
+    let _ = told(mut s, tap(t), p, w)
+    p.set_flag(prefs.ICONS_ENABLED, false)
+    assert titles(s.cell_menu(MAIL, p)) == ["Open", "Keep in Dock", "Hide", "Quit", "-", "Show in Finder"]
+    p.set_flag(prefs.ICONS_ENABLED, true)
+    let _ = told(mut s, tap(f), p, w)
+    let _ = told(mut s, .Read { path: "/tmp", files: .Some([File { path: "/tmp/a.txt" }, File { path: "/tmp/b", folder: true }, File { path: "/tmp/c.photoslibrary", folder: true, package: true }]) }, p, w)
+    assert titles(s.cell_menu("/tmp/a.txt", p)) == ["Open", "Show in Finder", "Quick Look", "-", "Copy File", "Copy Name", "Copy Path", "-", "Move to Trash"]
+    assert titles(s.cell_menu("/tmp/b", p))[3] == "Customize Icon…"
+    assert titles(s.cell_menu("/tmp/c.photoslibrary", p))[3] == "-"
+    assert s.cell_menu("/tmp/gone", p).is_empty()
+    assert told(mut s, .CopyText { text: "a.txt" }, p, w) == [Ask.Shared(.Copy("a.txt"))]
+}
+
+test "Quick Look makes room for itself" {
+    let f = folder("f", "/tmp")
+    let w = world_with([f.clone()])
+    let s = state_with([f.clone()], [])
+    let p = prefs.Table.new()
+    let _ = told(mut s, tap(f), p, w)
+    assert told(mut s, .QuickLook { path: "/tmp/a" }, p, w) == [Ask.Shared(.ClosePopover { name: "" }), Ask.CloseNotch, Ask.QuickLook { path: "/tmp/a" }]
+    assert !s.is_open()
+}
+
+test "the Trash is looked at when its tile comes into view and after each change" {
+    let t = spec("t", .Trash)
+    let w = world_with([t.clone()])
+    let s = state_with([t.clone()], [])
+    let p = prefs.Table.new()
+    assert told(mut s, .News(.Started), p, w) == [Ask.LookAtTrash]
+    assert told(mut s, .News(.Bar), p, w).is_empty()
+    assert s.watches(w) == [Watch { id: TRASH, path: "/Users/me/.Trash" }]
+    assert told(mut s, tap(t), p, w) == [Ask.Shared(.OpenPath("/Users/me/.Trash"))]
+    assert told(mut s, .Given { tile: t.clone(), files: ["/tmp/a", "/tmp/b"] }, p, w) == [Ask.Throw { files: ["/tmp/a", "/tmp/b"] }]
+    assert told(mut s, .Thrown, p, w) == [Ask.LookAtTrash]
+    assert told(mut s, .Changed { id: TRASH }, p, w) == [Ask.LookAtTrash]
+    w.bar.spots = []
+    let _ = told(mut s, .News(.Bar), p, w)
+    assert s.watches(w).is_empty() && told(mut s, .Thrown, p, w).is_empty()
+}
+
+test "the Trash is emptied only after the question" {
+    let w = world_with([])
+    let s = state_with([], [])
+    let p = prefs.Table.new()
+    assert titles(menu_head(spec("t", .Trash), p, w)) == ["Open Trash", "Empty Trash…"]
+    let asks = told(mut s, .AskToEmpty, p, w)
+    assert asks.len() == 1 && asks[0] is .Question(q) && q.title == "Empty the Trash?" && q.detail == "Items in the Trash are deleted permanently." && !q.calm
+        && [a.title.clone() for a in q.answers] == ["Empty Trash", "Cancel"] && q.answers[0].msg == .Some(Msg.Empty) && q.answers[1].msg is .None
+    assert told(mut s, .Empty, p, w) == [Ask.EmptyTrash]
+}
+
+test "the shortcuts of the person, and where to choose them" {
+    let p = prefs.Table.new()
+    assert titles(shortcuts_menu(p)) == ["# No shortcuts chosen", "-", "Choose Shortcuts…"]
+    p.put(prefs.SHORTCUT_NAMES, .Words { texts: ["Timer", "Focus"] })
+    assert titles(shortcuts_menu(p)) == ["Timer", "Focus", "-", "Choose Shortcuts…"]
+    let s = state_with([], [])
+    assert told(mut s, .ChooseShortcuts, p, world_with([])) == [Ask.Shared(.Settings { pane: "layout" })]
+}
+
+test "the shelf holds each file once, the newest first" {
+    let w = world_with([])
+    let s = state_with([], [])
+    let p = prefs.Table.new()
+    p.put(SHELF, .Words { texts: ["/a", "/b"] })
+    assert shelved(p, ["/c", "/a", "/d", "/c"]) == ["/d", "/c", "/a", "/b"]
+    let asks = told(mut s, .Shelve { files: ["/c"] }, p, w)
+    assert asks == [Ask.Shared(.Set(prefs.words(SHELF, ["/c", "/a", "/b"])))]
+    assert told(mut s, .Shelve { files: ["/b"] }, p, w).is_empty()
+    assert told(mut s, .Unshelve { path: "/a" }, p, w) == [Ask.Shared(.Set(prefs.words(SHELF, ["/b"])))]
+    let none: Vec<str> = []
+    assert told(mut s, .ClearShelf, p, w) == [Ask.Shared(.Set(prefs.words(SHELF, none)))]
+}
+
+test "the shelf's popover fits its list" {
+    let t = spec("s", .Shelf)
+    let w = world_with([t.clone()])
+    let s = state_with([t.clone()], [])
+    let p = prefs.Table.new()
+    assert told(mut s, tap(t), p, w) == [Ask.Shared(.Popover { name: SHELF_POPOVER, by: .Spot("s"), w: 300.0, h: 65.0 })]
+    assert shelf_size(1) == (300.0, 90.0) && shelf_size(2) == (300.0, 128.0) && shelf_size(50) == (300.0, 374.0)
+}
+
+test "two quick clicks open a file of the shelf" {
+    let w = world_with([])
+    let s = state_with([], [])
+    let p = prefs.Table.new()
+    assert told(mut s, .ShelfClick { path: "/a" }, p, w).is_empty()
+    w.here.now = 1000.2
+    assert told(mut s, .ShelfClick { path: "/b" }, p, w).is_empty()
+    w.here.now = 1000.4
+    assert told(mut s, .ShelfClick { path: "/b" }, p, w) == [Ask.Shared(.OpenPath("/b"))]
+    w.here.now = 1000.5
+    assert told(mut s, .ShelfClick { path: "/b" }, p, w).is_empty()
+}
+
+test "the names of what came new are asked for once" {
+    let g = group("g", [SAFARI])
+    let d = spec("d", .Downloads)
+    let w = world_with([g.clone(), d.clone()])
+    let s = state_with([], [])
+    let p = prefs.Table.new()
+    let around: Msg = .Around { open: [MAIL, SAFARI], tiles: [g.clone(), d.clone()] }
+    assert told(mut s, around.clone(), p, w) == [Ask.Name([MAIL, SAFARI, "/Users/me/Downloads"])]
+    let _ = told(mut s, .Names([(MAIL.clone(), "Mail"), (SAFARI.clone(), "Safari"), ("/Users/me/Downloads", "Telechargements")]), p, w)
+    assert told(mut s, around.clone(), p, w).is_empty()
+    assert s.tip(d, w) == "Telechargements" && s.tip(g, w) == "App Group"
+}

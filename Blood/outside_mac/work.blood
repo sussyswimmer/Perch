@@ -1,0 +1,66 @@
+/// What may wait, done by a worker.
+namespace outside_mac
+
+pub shareable extern service Weeks {
+    @objc_class("NSCalendar") fn cls() -> objc.ObjcClass
+    @objc("currentCalendar") fn current(c: objc.ObjcClass) -> mac.Obj
+    @objc("minimumDaysInFirstWeek") fn first_week(c: mac.Obj) -> u64
+}
+
+pub fn work(job: Job, _door: mac.Door, tell: |move outside.Msg|) needs { Work, std.Unsafe } {
+    match job {
+        .LookAround => tell(.Habits(habits_of(mac_system.habits(), mac.pooled({ || Weeks.first_week(Weeks.current(Weeks.cls())).to_i64() }))))
+        .Weather { question, now } => tell(.Weather(question.answer(now, { address => fetched(address) })))
+        .ReadDays { store, range, from, to } => tell(.Events { range, from, events: [event_of(e) for e in store.events(from, to)] })
+        .Hide { pid } => { let _ = mac_windows.hide_app(pid, true) }
+        // Always answered, for no other question is asked before.
+        .ReadSite { pid, bundle_id } => tell(.Site { pid, address: match script_for(bundle_id) { .Some(source) => mac_system.run_script(source).text, .None => "" } })
+        .NameApps(ids) => tell(.AppsNamed(named(ids)))
+        .ReadSwitches { all } => tell(.Switches(read_switches(all)))
+        .Turn { id, on } => if turn(id, on) is .Some(known) { tell(.Switches([known])) }
+        .FlipSystem { id } => tell(flip_system(id))
+        .Shortcut(name) => { let _ = mac_system.run("/usr/bin/shortcuts", ["run", name.clone()]) }
+        // No file yet, or one that cannot be read, is an empty count.
+        .ReadUsage { dir } => tell(.UsageRead(std.sys.Fs.read_text(usage_file(dir)) catch { _ => "" }))
+        .WriteUsage { dir, text } => {
+            std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+            std.sys.Fs.write_atomic(usage_file(dir), text) catch { _ => {} }
+        }
+    }
+}
+
+fn usage_file(dir: str) -> str { "${dir}/${outside.USAGE_FILE}" }
+
+/// The body of an answer, or None when none came.
+priv fn fetched(address: str) -> Option<Vec<u8>> needs { Work } {
+    let got = mac_system.fetch(mac_system.Ask { url: address.clone(), patience: outside.PATIENCE }, { || false })
+    if got.trouble is .Some(_) || got.status == 0 { .None } else { .Some(got.body) }
+}
+
+fn script_for(bundle_id: str) -> Option<str> {
+    match bundle_id {
+        "com.apple.Safari" => .Some("tell application \"Safari\" to return URL of current tab of front window")
+        "com.google.Chrome" => .Some("tell application \"Google Chrome\" to return URL of active tab of front window")
+        _ => .None
+    }
+}
+
+fn habits_of(h: mac_system.Habits, first_week: i64) -> outside.Region {
+    outside.Region { first_day: h.first_weekday, first_week, letters: h.letters.clone(), lone_letters: h.lone_letters.clone(), imperial: h.imperial }
+}
+
+fn event_of(e: mac_system.Event) -> outside.Event {
+    let out = outside.Event { id: e.id.clone(), title: e.title.clone(), start: e.start, end: e.end, all_day: e.all_day, place: e.place.clone() }
+    if e.color is .Some((r, g, b)) { out.color = layout.Rgb { r, g, b } }
+    out
+}
+
+/// The apps of the list that are on this Mac. The others keep their identifier for a name.
+priv fn named(ids: [str]) -> Vec<outside.Kept> needs { Work } {
+    let out: Vec<outside.Kept> = []
+    for id in ids {
+        let path = mac_windows.path_of_app(id)
+        if path != "" { out.push(outside.Kept { id: id.clone(), name: mac.shown_name(path), path: path.clone() }) }
+    }
+    out
+}

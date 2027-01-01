@@ -6,6 +6,11 @@ fn State.wish(mut s: State, move ask: world.Ask) needs { layout.Ids } {
     match move ask {
         .Set(change) => s.prefs.apply(move change)
         .Run(id) => s.run(id)
+        .Settings { pane } => s.to_settings(.Show { pane: move pane })
+        .Library { presets } => s.to_library(.OpenLibrary { presets })
+        .IconPicker { path } => s.to_library(.PickIcon { path: move path })
+        .Shelve { files } => s.to_folders(.Shelve { files: move files })
+        .Media(act) => s.play(act)
         .Notes { new } => s.to_notes(if new { .ShowNew } else { .Toggle })
         .Popover { name, by, w, h } => s.toggle_popover(name, by, w, h)
         .SizePopover { name, w, h } => if s.world.popover.clone() is .Some(p) && p.name == name { s.put_popover(name, p.by, w, h) }
@@ -22,6 +27,26 @@ fn State.run(mut s: State, id: str) needs { layout.Ids } {
     match id {
         "notes.toggle" => s.wish(.Notes { new: false })
         "notes.new" => s.wish(.Notes { new: true })
-        _ => {}
+        "awake" => {
+            s.to_gauges(.ToggleAwake)
+            let word = launcher.awake_changed(s.gauges.awake.on)
+            s.wish(world.tell("awake", word.symbol, word.title, word.detail))
+        }
+        _ => if clocks.run_id(id) is .Some(m) { s.to_clocks(m.clone()) } else if outside.run_id(id) is .Some(m) { s.to_outside(m.clone()) }
     }
+}
+
+/// What the kind of a tile adds to the top of its menu.
+fn State.own_entries(s: State, id: str) -> Vec<film.Entry<Msg>> {
+    let none: Vec<film.Entry<Msg>> = []
+    let Option.Some(one) = s.dock.layout.tile(id) else { return none }
+    if clocks.KINDS.any({ k => k == one.kind }) { return film.wrapped(clocks.tile_menu(s.clocks, one, s.world, s.prefs), { move m => Msg.Clocks(move m) }) }
+    let all = match one.kind {
+        .Events | .Weather | .Toggles | .ScreenTime | .Focus => return film.wrapped(outside.tile_menu(s.outside, one, s.prefs), { move m => Msg.Outside(move m) })
+        .Music | .Listening | .Sounds => film.wrapped(music.tile_menu(one, false, s.prefs), { move m => Msg.Music(move m) })
+        .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => film.wrapped(folders.menu_head(one, s.prefs, s.world), { move m => Msg.Folders(move m) })
+        _ => none
+    }
+    if !all.is_empty() { all.push(.Line) }
+    move all
 }

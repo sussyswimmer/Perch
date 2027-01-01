@@ -1,0 +1,62 @@
+namespace gauges_mac
+
+test "a reading keeps every number" {
+    let r = reading(mac_system.Snapshot {
+        cpu: 0.27, cores: [0.5, 0.04], memory_used: 11_400_000_000, memory_total: 16_000_000_000, gpu: .Some(0.14)
+        temperature: .Some(58.4), fans: [1840.0], fan_most: 5900.0, thermal: 1, disk_free: 29_700_000_000, disk_total: 494_000_000_000
+        power: .Some(mac_system.Power { level: 0.84, charging: true, plugged: true }), flow: mac_system.Flow { down: 969_000.0, up: 48_000.0 }
+        top_memory: [mac_system.AppLoad { name: "Safari", path: "/Applications/Safari.app", value: 2e9 }]
+        top_work: [mac_system.AppLoad { name: "Blender", path: "/Applications/Blender.app", value: 3.1 }]
+    })
+    assert r == gauges.Reading {
+        cpu: 0.27, cores: [0.5, 0.04], memory_used: 11.4e9, memory_total: 16e9, gpu: .Some(0.14)
+        temperature: .Some(58.4), fans: [1840.0], fan_most: 5900.0, heat: 1, disk_free: 29.7e9, disk_total: 494e9
+        battery: .Some(gauges.Battery { level: 0.84, charging: true, plugged: true }), down: 969_000.0, up: 48_000.0
+        top_memory: [gauges.Load { name: "Safari", path: "/Applications/Safari.app", value: 2e9 }]
+        top_work: [gauges.Load { name: "Blender", path: "/Applications/Blender.app", value: 3.1 }]
+    }
+    assert reading(mac_system.Snapshot {}).battery is .None
+}
+
+test "a display is told in its own dots" {
+    assert detail(place.Display { frame: place.Rect { w: 1470.0, h: 956.0 }, scale: 2.0, frames_per_second: 60 }) == "2940 × 1912, 60 Hz"
+    assert detail(place.Display { frame: place.Rect { w: 2560.0, h: 1440.0 }, scale: 1.0, frames_per_second: 144 }) == "2560 × 1440, 144 Hz"
+}
+
+@target(os: "macos")
+test "a Mac is read, kept awake and let go" {
+    provide { std.Unsafe, mac_system.Work, mac_menus.Bar, mac_menus.Menus, mac_menus.Basic, mac.Windows } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let p = prefs.Table.new()
+        let w = world.World.new(1000.0)
+        w.dir = "/tmp/perch-gauges-test"
+        let out = mac.Out.new<gauges.Msg, Job>()
+        let h = start(p, w, door, mut out)
+        assert h.sampler != 0
+        let s = gauges.State {}
+        take(mut h, .Read { apps: [] }, s, p, w, door, mut out)
+        take(mut h, .Look, s, p, w, door, mut out)
+        assert out.jobs.len() == 2 && out.long.is_empty()
+        let told: Vec<gauges.Msg> = []
+        for job in out.jobs { work(job, door, { move m => told.push(move m) }) }
+        assert told[0] is .Read(r) && r.memory_total > r.memory_used && r.disk_total > r.disk_free && !r.cores.is_empty()
+        assert told[1] is .Looked(f) && f.started > 0.0 && f.pressure >= 1 && !f.volumes.is_empty()
+
+        take(mut h, .KeepAwake { display: false }, s, p, w, door, mut out)
+        assert !(h.awake is .None) && out.heard.is_empty()
+        take(mut h, .LetSleep, s, p, w, door, mut out)
+        assert h.awake is .None
+
+        // The menu bar belongs to the app, so there has to be one.
+        let _ = mac.Windows.app(mac.Windows.app_cls())
+        s.readings = "CPU 27%"
+        keep(mut h, s, p, w, door, mut out)
+        assert !(h.item is .None) && h.look is .Some(l) && l.title == "CPU 27%"
+        s.readings = ""
+        keep(mut h, s, p, w, door, mut out)
+        assert h.item is .None
+        end(mut h, s)
+    }
+}

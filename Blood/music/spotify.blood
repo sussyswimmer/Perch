@@ -1,0 +1,136 @@
+/// The next tracks in Spotify, through its Web API. The sign-in is the kind without a secret in the
+/// app, and the token that renews the access lives in the Keychain.
+namespace music
+
+/// The client the person registered with Spotify. Empty until they paste it.
+pub const SPOTIFY_CLIENT: prefs.Word = prefs.Word { key: "spotify.client", fallback: "" }
+/// Where Spotify sends its answer: a link that opens Perch.
+pub const REDIRECT: str = "perch://spotify"
+/// The entry of the Keychain that renews the access, as the Swift app named it.
+pub const KEYCHAIN_SERVICE: str = "dev.perch.Perch.spotify"
+pub const KEYCHAIN_ACCOUNT: str = "refresh"
+
+@derive(Eq, Show)
+pub struct Track { pub id: str, pub name: str, pub artist: str }
+
+/// The right to ask, and until when it holds.
+@derive(Eq, Show)
+pub struct Access { pub token: str, pub until: f64 }
+
+pub struct Spotify {
+    pub connected: bool = false
+    pub tracks: Vec<Track> = []
+    pub note: Option<str> = Option.None
+    pub access: Option<Access> = Option.None
+    /// What the sign-in under way was started with.
+    verifier: str = ""
+    state: str = ""
+    /// The title the player is being moved on to, and how many steps are left.
+    sought: str = ""
+    steps: u64 = 0
+    /// When the next step is due.
+    step_at: f64 = 0.0
+    /// The player has been asked where it is after the last step.
+    asked: bool = false
+}
+
+/// What is sent instead of the verifier: its SHA-256 in the letters an address may hold.
+fn challenge(verifier: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str(verifier))
+    std.enc.base64_str(digest, .Standard).replace("+", "-").replace("/", "_").replace("=", "")
+}
+
+/// The page where the person allows it. `verifier` and `state` are made anew for each sign-in.
+fn sign_in_page(client: str, verifier: str, state: str) -> str {
+    let fields: Vec<(str, str)> = [
+        ("client_id", client.clone()), ("response_type", "code"), ("redirect_uri", REDIRECT.clone()), ("code_challenge_method", "S256")
+        ("code_challenge", challenge(verifier)), ("state", state.clone()), ("scope", "user-read-playback-state user-read-currently-playing")
+    ]
+    "https://accounts.spotify.com/authorize?${form(fields.view_of())}"
+}
+
+/// The values of a link's query. Any web page can open such a link, so a name may come twice: the first
+/// counts.
+fn link_value(link: str, name: str) -> Option<str> {
+    let Option.Some(start) = link.find_sub_in(0, link.len(), "?") else { return .None }
+    let query = link[start + 1..].clone()
+    let end = query.find_sub_in(0, query.len(), "#") ?? query.len()
+    let fields = query[0..end].clone()
+    for part in fields.split("&") {
+        let at = part.find_sub_in(0, part.len(), "=") ?? continue
+        if unescaped(part[0..at]) == .Some(name.clone()) { return unescaped(part[at + 1..]) }
+    }
+    .None
+}
+
+/// Whether a link is meant for the sign-in.
+pub fn is_spotify_link(link: str) -> bool { link.starts_with(REDIRECT) }
+
+priv fn token_request(client: str, move fields: Vec<(str, str)>) -> Request {
+    let all = move fields
+    all.push(("client_id", client.clone()))
+    Request {
+        url: "https://accounts.spotify.com/api/token", method: "POST", headers: [("Content-Type", "application/x-www-form-urlencoded")]
+        body: form(all.view_of()), patience: 60.0
+    }
+}
+
+/// Trades the code of a finished sign-in for the access.
+pub fn first_access(client: str, code: str, verifier: str) -> Request {
+    token_request(client, [("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", REDIRECT.clone()), ("code_verifier", verifier.clone())])
+}
+
+/// Renews the access with what the Keychain holds.
+pub fn next_access(client: str, refresh: str) -> Request { token_request(client, [("grant_type", "refresh_token"), ("refresh_token", refresh.clone())]) }
+
+/// The access an answer gives, with what renews it when that is new. It ends a minute early, so that no
+/// question is sent with one that just ran out.
+pub fn access_of(text: str, now: f64) -> Option<(Access, Option<str>)> {
+    let root = json_of(text) ?? return .None
+    let token = text_at(root, "access_token") ?? return .None
+    let seconds = if member(root, "expires_in") is .Some(n) { n.as_f64() ?? 3600.0 } else { 3600.0 }
+    .Some((Access { token, until: now + seconds - 60.0 }, text_at(root, "refresh_token")))
+}
+
+pub fn queue_request(access: Access) -> Request { Request { url: "https://api.spotify.com/v1/me/player/queue", headers: [("Authorization", "Bearer ${access.token}")] } }
+
+/// The next five tracks. None when the answer is not a queue.
+pub fn queue_of(text: str) -> Option<Vec<Track>> {
+    let root = json_of(text) ?? return .None
+    let list = member(root, "queue") ?? return .None
+    if !(list is .List { .. }) { return .None }
+    let out: Vec<Track> = []
+    for item in items_of(list) {
+        if out.len() == 5 { break }
+        let artists = if member(item, "artists") is .Some(a) { items_of(a) } else { [] }
+        let artist = if artists.is_empty() { "" } else { text_at(artists[0], "name") ?? "" }
+        // A track can stand twice in the queue, so its place is part of its name.
+        out.push(Track { id: "${out.len()}${text_at(item, "id") ?? ""}", name: text_at(item, "name") ?? "Track", artist })
+    }
+    .Some(out)
+}
+
+/// Starts a sign-in: the address to open, or None with the reason in the note.
+fn Spotify.sign_in(mut s: Spotify, client: str) -> Option<str> needs { layout.Ids } {
+    let id = client.trim().clone()
+    if id == "" { s.note = .Some("Paste the Client ID of your Spotify app first."); return .None }
+    // Two random ids hold more than enough chance for the 64 letters, and only letters that may stand there.
+    s.verifier = "${letters(layout.Ids.next())}${letters(layout.Ids.next())}"
+    s.state = letters(layout.Ids.next())[0..16].clone()
+    .Some(sign_in_page(id, s.verifier, s.state))
+}
+
+priv fn letters(id: str) -> str { id.replace("-", "") }
+
+/// Spotify's answer came as a link: the question for the access, or None with the reason in the note. It
+/// has to carry the state this sign-in started with.
+fn Spotify.answered(mut s: Spotify, client: str, link: str) -> Option<Request> {
+    if !is_spotify_link(link) { return .None }
+    let code = link_value(link, "code")
+    if s.state == "" || code is .None || link_value(link, "state") != .Some(s.state.clone()) {
+        s.note = .Some(if link_value(link, "error") is .Some(why) { "Spotify did not sign in: ${why}" } else { "Spotify did not sign in." })
+        return .None
+    }
+    s.state = ""
+    .Some(first_access(client.trim(), code ?? "", s.verifier))
+}

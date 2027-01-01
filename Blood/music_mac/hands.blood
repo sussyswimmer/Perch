@@ -1,0 +1,150 @@
+/// What the music does through macOS. `Hands` is kept by the loop; `work` runs on a worker. Nothing
+/// here has a window of its own, so nobody hands one over.
+namespace music_mac
+
+pub layer Work = {
+    mac_system.Work, mac_windows.AppReach, mac.Apps, mac_sound.Hal, mac_sound.Script, mac_sound.Process, Sqlite
+    mac_screen.Cg, mac_screen.ImageIo, mac_screen.Video, mac_screen.Exports, mac_screen.Disk, mac_screen.Icons, mac_screen.Filters
+    mac_screen.Eyes, mac_screen.Names, mac_screen.Boards, mac_screen.Symbols, mac_screen.Letters, mac_screen.Press, mac_screen.Camera
+    mac_screen.Sight, mac_screen.Shots, mac_screen.Glance, mac_screen.Tape, mac_screen.Memory
+}
+pub layer Loop = { mac_sound.Hal, mac_sound.Looper, mac.Value }
+
+/// The marks of what a worker hands over.
+const PICTURES: u32 = 1
+const SOUND: u32 = 2
+
+pub struct Hands {
+    /// The place of the scripts that were made ready. The worker that asks the players takes them out and
+    /// puts them back.
+    scripts: u64 = 0
+    /// The pictures this feature holds.
+    boxes: Vec<Held> = []
+    /// The background sound, which one is wanted, and how loud.
+    playing: mac_sound.Loop = mac_sound.Loop.none()
+    wanted: Option<music.Sound> = Option.None
+    volume: f64 = 0.5
+}
+
+/// A held picture, and for how many turns nobody has shown it.
+struct Held { number: u64, idle: u32 = 0 }
+
+/// A picture that nobody shows is given back after this many turns. By then its own message has come.
+const IDLE: u32 = 3
+
+pub enum Job {
+    Read { players: Vec<str>, scripts: u64 }
+    Installed(Vec<str>)
+    Order { player: str, order: music.Order }
+    Turn { player: str, volume: f64 }
+    /// From an address when there is one, or else from Music itself.
+    Cover { key: str, address: Option<str> }
+    Lyrics { key: str, first: music.Request, second: music.Request }
+    Outputs
+    UseOutput(u32)
+    Write { dir: str, play: music.Play }
+    Weeks { dir: str, this: (f64, f64), last: (f64, f64) }
+    Sound(music.Sound)
+    LookSigned
+    SignIn { request: music.Request, now: f64 }
+    Renew { client: str, now: f64 }
+    SignOut
+    Queue(music.Request)
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<music.Msg, Job>) -> Hands {
+    Hands { scripts: match std.hot.try_box_new_shared<mac_sound.Scripts>(mac_sound.Scripts.none()) { .Ok(n) => n, .Err(_) => 0 } }
+}
+
+/// Gives back the covers that nobody shows any more.
+pub fn keep(mut h: Hands, s: music.State, _p: prefs.Table, _w: world.World, _door: mac.Door, mut out: mac.Out<music.Msg, Job>) needs { Loop } {
+    if h.boxes.is_empty() { return }
+    let kept: Vec<Held> = []
+    for b in h.boxes {
+        let shown = s.holds(b.number)
+        let idle = if shown { 0 } else { b.idle + 1 }
+        if idle >= IDLE { let _ = std.hot.try_box_drop<mac_screen.Picture>(b.number) } else { kept.push(Held { number: b.number, idle }) }
+        if !shown && idle < IDLE { out.again = true }
+    }
+    h.boxes = move kept
+}
+
+pub fn take(mut h: Hands, ask: music.Ask, _s: music.State, _p: prefs.Table, w: world.World, _door: mac.Door, mut out: mac.Out<music.Msg, Job>) needs { Loop } {
+    match ask {
+        // The app answers these: they belong to other features, or to all of them.
+        .Shared(_) | .Menu(_) | .Mark { .. } | .Sleep { .. } => {}
+        .Read { players } => out.jobs.push(.Read { players: players.clone(), scripts: h.scripts })
+        .Installed { players } => out.jobs.push(.Installed(players.clone()))
+        .Order { player, order } => out.jobs.push(.Order { player: player.clone(), order })
+        .Turn { player, volume } => out.jobs.push(.Turn { player: player.clone(), volume })
+        // Music is asked where the players are asked. A server may take its time.
+        .Cover { key, app: _, address } => {
+            let job = Job.Cover { key: key.clone(), address: address.clone() }
+            if address is .Some(_) { out.long.push(move job) } else { out.jobs.push(move job) }
+        }
+        .Lyrics { key, first, second } => out.long.push(.Lyrics { key: key.clone(), first: first.clone(), second: second.clone() })
+        .Outputs => out.jobs.push(.Outputs)
+        .UseOutput { id } => out.jobs.push(.UseOutput(id))
+        .Write(play) => out.jobs.push(.Write { dir: w.dir.clone(), play: play.clone() })
+        .Weeks { this, last } => out.jobs.push(.Weeks { dir: w.dir.clone(), this, last })
+        .SoundOn { sound, volume } => {
+            h.wanted = .Some(sound)
+            h.volume = volume
+            out.jobs.push(.Sound(sound))
+        }
+        .SoundOff => {
+            h.wanted = .None
+            mac_sound.end_loop(mut h.playing)
+        }
+        .SoundVolume(volume) => {
+            h.volume = volume
+            mac_sound.set_loop_volume(h.playing, volume)
+        }
+        .LookSigned => out.jobs.push(.LookSigned)
+        .SignIn(request) => out.long.push(.SignIn { request: request.clone(), now: w.now() })
+        .Renew { client } => out.long.push(.Renew { client: client.clone(), now: w.now() })
+        .SignOut => out.jobs.push(.SignOut)
+        .Queue(request) => out.long.push(.Queue(request.clone()))
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: music.State, _w: world.World, door: mac.Door, mut out: mac.Out<music.Msg, Job>) needs { Loop } {
+    if n.kind != .Job || n.area() != door.area { return }
+    match n.mark() {
+        PICTURES => for number in [n.a.to_u64(), n.b.to_u64()] { if number != 0 { h.boxes.push(Held { number }) } }
+        SOUND => {
+            let .Some(made) = std.hot.try_box_into_inner<Vec<u8>>(n.a.to_u64()) else { return }
+            // Something else was chosen, or the sound was switched off, while this one was made.
+            if h.wanted is .None || h.wanted is .Some(one) && index_of(one) != n.b { return }
+            let why = mac_sound.start_loop(mut h.playing, made, h.volume)
+            if why is .Some(_) { h.wanted = .None }
+            out.heard.push(.Started(why))
+        }
+        _ => {}
+    }
+}
+
+/// Ends the sound and gives the covers back. The scripts stay: a worker may be using them, and Perch ends
+/// right after.
+pub fn end(mut h: Hands, _s: music.State) needs { Loop } {
+    h.wanted = .None
+    mac_sound.end_loop(mut h.playing)
+    for b in h.boxes { let _ = std.hot.try_box_drop<mac_screen.Picture>(b.number) }
+    h.boxes = []
+}
+
+/// The place of a sound in the list, by which a worker says which one it made.
+fn index_of(sound: music.Sound) -> i64 { (music.SOUNDS.find_index({ one => one == sound }) ?? 0).to_i64() }
+
+/// The side of the drawn cover of the demo.
+const DEMO_SIDE: u32 = 600
+
+/// Holds the cover of the demo, for pictures of the app without a player.
+pub fn demo_cover() -> Option<world.Held> {
+    hold(mac_screen.Picture { width: DEMO_SIDE.to_u64(), height: DEMO_SIDE.to_u64(), rgba: tracks.demo_cover(DEMO_SIDE) })
+}
+
+/// Puts a picture where every thread can reach it by its number.
+fn hold(move p: mac_screen.Picture) -> Option<world.Held> {
+    match std.hot.try_box_new_shared<mac_screen.Picture>(move p) { .Ok(number) => .Some(world.Held { number, serial: 1 }), .Err(_) => .None }
+}

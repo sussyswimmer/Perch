@@ -1,0 +1,35 @@
+/// What the hands make of macOS's answers, and the file for shortcuts.
+namespace clocks_mac
+
+test "the names of the shortcuts come without empty lines" {
+    assert names_in("").is_empty()
+    assert names_in("  Tidy up\nback home\n\nAlarm \n") == ["Tidy up", "back home", "Alarm"]
+}
+
+test "an item without a readout keeps its place and is not seen" {
+    assert !look_of(.None).visible
+    let look = look_of(.Some(clocks.BarItem { picture: [1, 2], width: 40.0, text: "63%", tip: "Daylight: Workday, 3h 9m left (63%)", idle: false }))
+    assert look.visible && look.template && !look.dim && look.title == "63%"
+    assert look.width == 40.0 && look.height == 18.0 && look.picture == [1, 2] && look.label == look.tip
+}
+
+test "the file for shortcuts is written over, and the folder is made for it" {
+    provide { std.sys.SystemFs } {
+        let dir = "/tmp/perch-clocks-test/new"
+        std.sys.Fs.remove_tree("/tmp/perch-clocks-test") catch { _ => () }
+        assert write_file(dir, "{\"active\":false}") && write_file(dir, "{\"active\":true}")
+        assert (std.sys.Fs.read_text("$dir/daylight.json") catch { _ => "" }) == "{\"active\":true}"
+        std.sys.Fs.remove_tree("/tmp/perch-clocks-test") catch { _ => () }
+    }
+}
+
+@target(os: "macos")
+test "macOS puts the names in order and knows the first day of the week" {
+    provide { Work, std.Unsafe } {
+        assert in_order(["Tidy up", "back home", "\u{C4}pfel", "Alarm"]) == ["Alarm", "\u{C4}pfel", "back home", "Tidy up"]
+        let heard: Vec<clocks.Msg> = []
+        work(.LookAround, mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 1 }, { move m => heard.push(move m) })
+        let .Manners { first_day, least_days, .. } = heard[0] else { assert false; return }
+        assert first_day >= 1 && first_day <= 7 && least_days >= 1 && least_days <= 7
+    }
+}

@@ -318,3 +318,33 @@ test "files go to the tile they are let go over" {
     let _ = told(mut s, .Aimed { x, y, files: true })
     assert s.aim == ""
 }
+
+priv fn saved(asks: [Ask]) -> bool { asks.any({ a => a is .SaveLayout }) }
+
+test "what the Library and the settings change in the dock is saved each time" {
+    let s = with([icon("a", SAFARI)])
+    assert saved(told(mut s, .AddTile { kind: .Folder, size: .Compact, path: "/Applications", label: "" }))
+    let added = s.layout.tiles()[1].clone()
+    assert added.kind == .Folder && added.path == .Some("/Applications") && added.label is .None
+    assert saved(told(mut s, .SetLabel { id: "a", label: .Some("Web") }))
+    assert s.layout.tile("a") is .Some(t) && t.label == .Some("Web")
+    let mine = s.layout.clone()
+    assert saved(told(mut s, .UsePreset(layout.presets()[0].name.clone())))
+    assert s.layout.tiles() != mine.tiles()
+    assert saved(told(mut s, .UndoPreset))
+    assert s.layout.tiles() == mine.tiles()
+    let other = mine.clone()
+    other.spaces[0].tiles = []
+    assert saved(told(mut s, .Take(other.clone())))
+    assert s.layout == other
+}
+
+test "the colours of a song take the place of the Space's own, and go again" {
+    let s = with([icon("a", SAFARI)])
+    let plain = s.look()
+    assert plain == s.layout.space().look
+    s.song = .Some(layout.Look { bar_hex: "#112233", ..plain.clone() })
+    assert s.look().bar_hex == "#112233" && s.layout.space().look == plain
+    s.song = .None
+    assert s.look() == plain
+}

@@ -1,0 +1,159 @@
+/// The sheet of an open folder: a veil over the whole display, and on it the pane that grows out of
+/// the tile.
+namespace folders
+
+/// What the sheet stands on.
+const ON: film.Ground = film.RAISED
+/// The Swift app's smooth spring.
+const SMOOTH: motion.Token = motion.Token { enter: motion.Spring { duration: 0.35, bounce: 0.14 }, exit: motion.Spring { duration: 0.35, bounce: 0.14 } }
+/// In its place when the person wants less motion.
+const FADE: motion.Token = motion.Token { enter: motion.Spring { duration: 0.18, bounce: 0.0 }, exit: motion.Spring { duration: 0.18, bounce: 0.0 } }
+/// What lies under the veil is not known. This is taken for it, so that the veil looks as strong as it
+/// was drawn.
+priv const DESKTOP: film.Ground = film.Ground { color: layout.Rgb { r: 0.5, g: 0.5, b: 0.5 } }
+
+@derive(Copy, Eq, Show)
+pub enum Win { Sheet }
+
+/// How the sheet is drawn in this frame.
+@derive(Copy)
+struct Frame {
+    /// How far the sheet has come: 0 is its tile, 1 is open.
+    open: f64
+    from: place.Rect
+    to: place.Rect
+    still: bool
+}
+
+/// The number as an opacity. A bouncing spring goes past its ends.
+fn faded(t: f64) -> f32 { t.clamp(0.0, 1.0).to_f32() }
+
+/// A box that puts its content `x` from the left and `y` from the top.
+fn at(x: f64, y: f64) -> ui.Box { ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x.to_f32(), top: y.to_f32() } } }
+
+fn sized(w: f64, h: f64) -> ui.Box { ui.Box { w: .Fixed { pt: w.to_f32() }, h: .Fixed { pt: h.to_f32() } } }
+
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    let leaving = false
+    if s.sheet is .Some(one) {
+        let d = one.display
+        leaving = one.gone_at != 0.0
+        let kind = runner.WindowKind.OverlayHud {
+            size: ui.Size { w: d.w.to_f32(), h: d.h.to_f32() }, origin: .Some(runner.Point.new(d.x.to_f32(), d.y.to_f32()))
+            visible: s.dressed || w.demo
+        }
+        sh.window_with(win(.Sheet), "Perch", runner.WindowSpec { kind, theme: .Dark, capacity: 1024 })
+        sh.on_close(wrap(.Close))
+        // The window has been drawn once with the sheet in its tile, so it may fly.
+        if s.dressed && !one.shown && !leaving { sh.every("folders fly", std.time.millis(10), wrap(.Fly)) }
+    }
+    if leaving || s.dip.at != 0.0 { sh.every("folders tick", std.time.millis(20), wrap(.Tick)) }
+}
+
+/// What the sheet's window wants to show besides the plain icons.
+pub fn pictures(_win: Win, s: State, _w: world.World) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    let .Some(one) = s.sheet else { return out }
+    if one.source is .Folder { .. } {
+        if s.files is .Ready(files) && files.is_empty() {
+            let to = s.target(one)
+            out.push(film.lines_wanted("folders lines", film.Lines { size: 0.42, x: 0.56, y: 0.6, lines: 5, on: ON }, to.w, LINES))
+        }
+        for f in s.page_files() {
+            if s.thumbs.find({ t => t.path == f.path }) is .Some(t) {
+                out.push(film.Want { name: "thumb ${f.path}", source: .Held { number: t.number, serial: t.serial }, w: THUMB, h: THUMB, fit: .Inside })
+            } else if s.icons.get_cloned(f.path) is .Some(file) { out.push(own_icon(f.path, file, THUMB)) }
+        }
+        return out
+    }
+    for path in s.apps(one.source) { if s.icons.get_cloned(path) is .Some(file) { out.push(own_icon(path, file, ICON)) } }
+    out
+}
+
+fn own_icon(path: str, file: str, side: f64) -> film.Want { film.Want { name: "icon ${path}", source: .File { path: file.clone() }, w: side, h: side, fit: .Inside } }
+
+pub fn draw<M: std.Storable>(_win: Win, s: State, _p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let .Some(one) = s.sheet.clone() else { return }
+    let token = if w.still { FADE } else { SMOOTH }
+    let open = v.spring("open ${one.id}", if one.shown { 1.0 } else { 0.0 }, token).to_f64()
+    let f = Frame { open, from: local(one.origin, one.display), to: s.target(one), still: w.still }
+    v.key(.Escape, ui.Mods {}, wrap(.Close))
+    v.key(.Left, ui.Mods {}, wrap(.Step { by: -1 }))
+    v.key(.Right, ui.Mods {}, wrap(.Step { by: 1 }))
+    v.stack("sheet", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(DESKTOP.veil(film.GROUND.color, 0.85)), opacity: faded(open) }) })
+        v.on_click(wrap(.Close))
+        v.decorative()
+        pane(f, one.radius, s.held, mut v, { move m => wrap(move m) })
+        v.col("head place", at(f.to.x + INSET, f.to.y + 14.0)) { mut v => s.head(one, f, w, mut v, { move m => wrap(move m) }) }
+        if one.source is .Folder { .. } { s.files_view(f, pics, mut v, { move m => wrap(move m) }) } else { s.apps_view(one, f, w, pics, mut v, { move m => wrap(move m) }) }
+        s.pages_view(one, f, mut v, { move m => wrap(move m) })
+    }
+}
+
+/// What the name of an open group says, and where it is in the window.
+pub fn State.name_tip(s: State) -> Option<Tip> {
+    if s.group_open() is .None { return .None }
+    let to = s.target(s.sheet.clone()?)
+    .Some(Tip { area: place.Rect { x: to.x + INSET, y: to.y + 14.0, w: to.w - INSET * 2.0, h: 30.0 }, text: "Click to rename the group" })
+}
+
+/// The card, which grows out of the tile. Its edge brightens while apps are held over it.
+priv fn pane<M: std.Storable>(f: Frame, tile_radius: f64, held: bool, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let r = if f.still { f.to } else { between(f.from, f.to, f.open) }
+    let radius = if f.still { ROUND } else { tile_radius + (ROUND - tile_radius) * f.open.clamp(0.0, 1.0) }
+    let look = ui.Style {
+        bg: .Some(ON.fill()), radius: radius.to_f32(), squircle: true, border_w: 1.0
+        border: .Some(ON.white(if held { film.STRONG } else { film.HAIRLINE })), opacity: if f.still { faded(f.open) } else { 1.0 }
+    }
+    v.col("pane place", at(r.x, r.y)) { mut v =>
+        v.rect("pane", ui.Box { style: v.style(look), ..sized(r.w, r.h) })
+        v.on_click(wrap(.Stay))
+        v.decorative()
+    }
+}
+
+priv fn State.head<M: std.Storable>(s: State, one: Sheet, f: Frame, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let wide = f.to.w - INSET * 2.0
+    let title = s.title(one.source, w)
+    let group = one.source is .Group { .. }
+    let justify: ui.Justify = if one.source is .Folder { .. } { .Start } else { .Center }
+    v.row("head", ui.Box { gap: 8.0, align: .Center, justify, style: v.style(ui.Style { opacity: faded(f.open) }), ..sized(wide, 30.0) }) { mut v =>
+        if group {
+            let value = (s.typed ?? title).clone()
+            let look = ui.Style {
+                bg: .Some(ui.Color.clear()), caret_ink: .Some(film.paint(film.INK)), font: film.type_centered(20.0, .Semibold), pad: ui.Insets.all(0.0)
+                color: .Some(if value.is_empty() { ON.white(film.LABEL) } else { film.paint(film.INK) })
+            }
+            v.field("name", "Group name", value, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: v.style(look) }, { move text => wrap(.Type { text: move text }) })
+            v.on_key(.Enter, ui.Mods {}, wrap(.Rename))
+            v.on_key(.Escape, ui.Mods {}, wrap(.Close))
+            return
+        }
+        let .Folder { path, .. } = one.source else {
+            film.heading(mut v, "title", title, 20.0)
+            return
+        }
+        let button = v.measure_text("Open in Finder", film.type_of(13.0, .Medium)) + 30.0
+        v.row("names", ui.Box { w: .Fill }) { mut v => film.heading(mut v, "title", film.fitted(mut v, title, 20.0, .Semibold, wide.to_f32() - button - 8.0), 20.0) }
+        film.button(mut v, "finder", "Open in Finder", ON, film.ButtonSpec {}, wrap(.OpenFolder { path: path.clone() }))
+    }
+}
+
+/// One dot for each page.
+priv fn State.pages_view<M: std.Storable>(s: State, one: Sheet, f: Frame, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let pages = s.grid(one.source).pages
+    if pages < 2 { return }
+    let page = s.page(one)
+    v.col("dots place", at(f.to.x, f.to.far() - 31.0)) { mut v =>
+        v.row("dots", ui.Box { gap: 7.0, align: .Center, justify: .Center, style: v.style(ui.Style { opacity: faded(f.open) }), ..sized(f.to.w, 18.0) }) { mut v =>
+            for i in 0..pages {
+                v.col("page ${i}", ui.Box { align: .Center, justify: .Center, ..sized(14.0, 18.0) }) { mut v =>
+                    v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(ON.white(if i == page { 0.95 } else { 0.35 })), radius: 3.5 }), ..sized(7.0, 7.0) })
+                }
+                v.on_click(wrap(.Page { to: i }))
+                v.describe_label("Page ${i + 1}")
+            }
+        }
+    }
+}

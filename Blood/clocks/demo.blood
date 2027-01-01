@@ -1,0 +1,24 @@
+/// What the clocks show in pictures: a Thursday morning in New York, with made-up ranges.
+namespace clocks
+
+/// The world with the zones of the cities in the pictures, as they are in November.
+fn demo_atlas() -> Atlas {
+    let few: [(str, i32); 7] = [
+        ("Europe/London", 0), ("America/New_York", -300), ("Asia/Tokyo", 540), ("America/Los_Angeles", -480)
+        ("Australia/Sydney", 660), ("Asia/Kolkata", 330), ("Europe/Paris", 60)
+    ]
+    small_atlas([(name.clone(), time.TimeZone.fixed(minutes * 60, name)) for (name, minutes) in few])
+}
+
+/// What the clocks hold in a picture: Daylight at 63 percent of a workday, a Pomodoro at work, and cities.
+pub fn demo(w: world.World) -> State {
+    let s = State { atlas: .Some(demo_atlas()), atlas_asked: true }
+    let clock = daylight.Clock { t: instant_of(w.now()), zone: w.here.zone.clone(), twenty_four: true }
+    let none: Vec<daylight.Ask> = []
+    let watch = daylight.Watch.open(daylight.Settings {}, [], "", clock.clone(), mut none)
+    watch.show_demo(clock.clone())
+    s.watch = .Some(watch)
+    let timer = daylight.Pomodoro.open(daylight.PomodoroSettings {}, daylight.PomodoroDay { day: daylight.day_key(clock.zone, clock.t), sessions: 2, focus_seconds: 3000.0 }, clock.zone, clock.t)
+    s.pomodoro = .Some(timer)
+    s
+}

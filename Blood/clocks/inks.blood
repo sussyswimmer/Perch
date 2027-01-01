@@ -1,0 +1,42 @@
+/// The signs that keep a color of their own on a card, and the field a card sets its parts on.
+namespace clocks
+
+priv fn linear(x: f64) -> f64 { if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) } }
+
+priv fn brightness(c: layout.Rgb) -> f64 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+
+/// The contrast of two colors after WCAG: from 1 to 21.
+fn contrast(a: layout.Rgb, b: layout.Rgb) -> f64 {
+    let (x, y) = (brightness(a), brightness(b))
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// The color, moved toward the ink until it stands out from the bar.
+fn clear_of(t: film.Tile, c: layout.Rgb, least: f64) -> ui.Color {
+    for step in 0..10 {
+        let mixed = film.mixed(c, t.ink(), step.to_f64() / 10.0)
+        if contrast(mixed, t.bar.color) >= least { return film.paint(mixed) }
+    }
+    t.fg()
+}
+
+/// A sign needs a contrast of 3 with the bar behind it, a word 4.5.
+fn sun_ink(t: film.Tile, least: f64 = 3.0) -> ui.Color { clear_of(t, layout.Rgb.hex(if t.is_light() { "#B06A00" } else { "#FFD60A" }), least) }
+
+fn moon_ink(t: film.Tile) -> ui.Color { clear_of(t, layout.Rgb.hex(if t.is_light() { "#4A55D0" } else { "#8E9BFF" }), 3.0) }
+
+fn red_ink(t: film.Tile, least: f64) -> ui.Color { clear_of(t, layout.Rgb.hex(if t.is_light() { "#D3203B" } else { "#FF4B68" }), least) }
+
+/// The accent of the look, or yellow where the accent is only the ink.
+fn line_ink(t: film.Tile) -> ui.Color {
+    let c = t.accent()
+    let (most, least) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b))
+    if most > 0.0 && (most - least) / most > 0.1 { film.paint(c) } else { sun_ink(t, 4.5) }
+}
+
+/// On a bright bar a field is lighter than the bar, and on graphite too. On a deep color it is darker,
+/// as the tiles are, so the small print stays clear.
+fn cell_look(t: film.Tile, ring: Option<ui.Color>) -> ui.Style {
+    let fill = if t.is_light() { t.bar.ink(film.WHITE, 0.5) } else if is_deep(t) { t.bar.ink(film.BLACK, 0.26) } else { t.bar.ink(t.ink(), 0.075) }
+    ui.Style { bg: .Some(fill), radius: 10.0, squircle: true, border_w: if ring is .Some(_) { 1.2 } else { 0.0 }, border: ring }
+}

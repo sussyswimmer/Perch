@@ -1,0 +1,339 @@
+/// What the Library, the icons and the panel do.
+namespace library
+
+const APP: str = "/Applications/Safari.app"
+const FOLDER: str = "/Users/mika/Projects"
+
+priv fn told_with(mut s: State, move msg: Msg, mut p: prefs.Table, w: world.World) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(mut s, move msg, p, w, mut out)
+    for one in out { if one.clone() is .Shared(shared) && shared is .Set(change) { p.apply(change.clone()) } }
+    out
+}
+
+priv fn told(mut s: State, move msg: Msg, now: f64 = 1000.0) -> Vec<Ask> { told_with(mut s, move msg, mut prefs.Table.new(), world.World.new(now)) }
+
+priv fn asked(out: [Ask], one: Ask) -> bool { out.any({ a => a == one }) }
+
+priv fn note_of(s: State, path: str) -> str { match s.note(path) { .Some(n) => n.text.clone(), .None => "" } }
+
+test "the Library opens on what it showed, or on the presets" {
+    let s = State {}
+    assert(asked(told(mut s, .OpenLibrary { presets: false }), .FrontLibrary))
+    let _ = told(mut s, .LibraryDressed)
+    let _ = told(mut s, .Search("clock"))
+    let _ = told(mut s, .Choose(.Of(.Weather)))
+    assert(s.shop.query == "")
+    let _ = told(mut s, .CloseLibrary)
+    assert(!s.shop.open && !s.shop.dressed)
+    let _ = told(mut s, .OpenLibrary { presets: false })
+    assert(s.shop.section == .Of(.Weather))
+    let _ = told(mut s, .OpenLibrary { presets: true })
+    assert(s.shop.section == .Presets)
+}
+
+test "a widget goes to the dock, a folder and a link only once it is known which" {
+    let s = State {}
+    assert(told(mut s, .Add { kind: .DigitalClock, size: .Wide }) == [Ask.Add { kind: .DigitalClock, size: .Wide, path: "", label: "" }])
+    assert(told(mut s, .Add { kind: .Folder, size: .Compact }) == [Ask.AskFolder { kind: .Folder, size: .Compact }])
+    assert(told(mut s, .Add { kind: .Link, size: .Compact }) == [Ask.AskLink { kind: .Link, size: .Compact }])
+    assert(told(mut s, .Told { kind: .Link, size: .Compact, path: " ", label: "x" }).is_empty())
+    assert(told(mut s, .Told { kind: .Link, size: .Compact, path: "example.com", label: "" }).len() == 1u64)
+}
+
+test "a preset can be undone" {
+    let s = State {}
+    assert(told(mut s, .Use("Focus")) == [Ask.UsePreset("Focus")])
+    assert(s.shop.applied == "Focus")
+    assert(told(mut s, .UndoUse) == [Ask.UndoPreset])
+    assert(s.shop.applied == "")
+}
+
+test "the window for an icon asks what the path is" {
+    let s = State {}
+    let out = told(mut s, .PickIcon { path: FOLDER })
+    assert(asked(out, .About { path: FOLDER }) && asked(out, .Preview(Folder {})) && asked(out, .LookAtClipboard) && asked(out, .FrontIcon))
+    assert(asked(out, .Shared(.ClosePopover { name: "" })))
+    assert(s.picker.folder)
+    let _ = told(mut s, .About { path: FOLDER, folder: true, name: "Werk" })
+    assert(s.name(FOLDER) == "Werk")
+    // Another path starts over.
+    let _ = told(mut s, .Colour(3u64))
+    let _ = told(mut s, .PickIcon { path: APP })
+    assert(!s.picker.folder && s.picker.made.is_plain() && s.name(APP) == "Safari")
+}
+
+test "a folder carries a symbol or a sign, not both" {
+    let s = State {}
+    let _ = told(mut s, .PickIcon { path: FOLDER })
+    assert(told(mut s, .UseFolder).is_empty())
+    let _ = told(mut s, .Symbol("star.fill"))
+    assert(told(mut s, .Emoji("🎮🎲")) == [Ask.Preview(Folder { emoji: "🎮" })])
+    assert(told(mut s, .Symbol("globe")) == [Ask.Preview(Folder { symbol: "globe" })])
+    let _ = told(mut s, .Emoji(""))
+    assert(s.picker.made.symbol == "globe")
+    let out = told(mut s, .UseFolder)
+    assert(out == [Ask.Make { path: FOLDER, ticket: 1, folder: Folder { symbol: "globe" } }])
+}
+
+test "a file becomes the icon, and the last one chosen wins" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = world.World.new(1000.0)
+    let _ = told_with(mut s, .PickIcon { path: APP }, mut p, w)
+    assert(told_with(mut s, .TakeFile { path: APP, file: "/tmp/a.txt" }, mut p, w) == [Ask.Judge { path: APP, file: "/tmp/a.txt" }])
+    let _ = told_with(mut s, .Readable { path: APP, file: "/tmp/a.txt", yes: false }, mut p, w)
+    assert(s.note(APP) == .Some(Note { text: "That file is not a picture or a film", warning: true }))
+
+    assert(told_with(mut s, .Readable { path: APP, file: "/tmp/one.png", yes: true }, mut p, w) == [Ask.Read { path: APP, ticket: 1, file: "/tmp/one.png" }])
+    assert(s.note(APP) == .Some(Note { text: "Reading one.png", busy: true }))
+    let _ = told_with(mut s, .Readable { path: APP, file: "/tmp/two.gif", yes: true }, mut p, w)
+    // The first one was overtaken: nobody wants its files.
+    let late = told_with(mut s, .Made { path: APP, ticket: 1, source: "file", result: .Made { file: "1.png", moves: false, trimmed: false } }, mut p, w)
+    assert(late == [Ask.Drop(["1.png", "1.film.png"])])
+    let _ = told_with(mut s, .Made { path: APP, ticket: 2, source: "file", result: .Made { file: "2.png", moves: true, trimmed: true } }, mut p, w)
+    assert(p.pairs(prefs.CUSTOM_ICONS) == [(APP, "2.png")] && p.pairs(prefs.ICON_SOURCES) == [(APP, "file")])
+    assert(note_of(s, APP) == "The first 6 seconds play when the pointer comes to it")
+    assert(s.source(APP, p) == .Some("Animated") && s.film(APP, p) == .Some("2.film.png"))
+
+    // The next one takes its place, files and all.
+    let _ = told_with(mut s, .Readable { path: APP, file: "/tmp/three.png", yes: true }, mut p, w)
+    let out = told_with(mut s, .Made { path: APP, ticket: 3, source: "file", result: .Made { file: "3.png", moves: false, trimmed: false } }, mut p, w)
+    assert(asked(out, .Drop(["2.png", "2.film.png"])))
+    assert(note_of(s, APP) == "Changed in Perch" && s.source(APP, p) == .Some("Picture"))
+
+    let gone = told_with(mut s, .ResetIcon { path: APP }, mut p, w)
+    assert(asked(gone, .Drop(["3.png", "3.film.png"])) && !s.is_own(APP, p) && s.note(APP) is .None)
+    assert(p.pairs(prefs.CUSTOM_ICONS).is_empty() && p.pairs(prefs.ICON_SOURCES).is_empty())
+}
+
+test "what is said about an icon that does not play" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = world.World.new(1000.0)
+    let made: Outcome = .Made { file: "2.png", moves: true, trimmed: false }
+    p.set_flag(prefs.ICONS_MOTION, false)
+    let _ = told_with(mut s, .Readable { path: APP, file: "/tmp/a.gif", yes: true }, mut p, w)
+    let _ = told_with(mut s, .Made { path: APP, ticket: 1, source: "file", result: made.clone() }, mut p, w)
+    assert(note_of(s, APP) == "Stays on its first frame: animated icons are off")
+    p.set_flag(prefs.ICONS_MOTION, true)
+    w.still = true
+    let _ = told_with(mut s, .Readable { path: APP, file: "/tmp/a.gif", yes: true }, mut p, w)
+    let _ = told_with(mut s, .Made { path: APP, ticket: 2, source: "file", result: made.clone() }, mut p, w)
+    assert(note_of(s, APP) == "Stays on its first frame: Reduce Motion is on")
+    w.still = false
+    p.put(prefs.ICONS_IN_FINDER, .Words { texts: [APP] })
+    let _ = told_with(mut s, .Readable { path: APP, file: "/tmp/a.gif", yes: true }, mut p, w)
+    let _ = told_with(mut s, .Made { path: APP, ticket: 3, source: "file", result: made.clone() }, mut p, w)
+    assert(s.note(APP) == .Some(Note { text: "Changed in Perch. Finder still shows the icon Perch gave it before.", warning: true }))
+    let _ = told_with(mut s, .Readable { path: APP, file: "/tmp/a.gif", yes: true }, mut p, w)
+    let _ = told_with(mut s, .Made { path: APP, ticket: 4, source: "file", result: .Failed("The film is empty") }, mut p, w)
+    assert(s.note(APP) == .Some(Note { text: "The film is empty", warning: true }))
+}
+
+test "the Finder's icon is taken off as well, or stays on the list" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = world.World.new(1000.0)
+    p.put(prefs.ICONS_IN_FINDER, .Words { texts: [APP, FOLDER] })
+    assert(s.source(APP, p) == .Some("Custom"))
+    assert(asked(told_with(mut s, .ResetIcon { path: APP }, mut p, w), .TakeOff { path: APP }))
+    let _ = told_with(mut s, .TakenOff { path: APP, gone: false, there: false }, mut p, w)
+    assert(note_of(s, APP) == "Not there now, so Finder keeps the icon" && s.is_own(APP, p))
+    let _ = told_with(mut s, .TakenOff { path: APP, gone: false, there: true }, mut p, w)
+    assert(note_of(s, APP) == "Finder still shows the icon")
+    let _ = told_with(mut s, .ResetIcon { path: APP }, mut p, w)
+    let _ = told_with(mut s, .TakenOff { path: APP, gone: true, there: true }, mut p, w)
+    assert(p.words(prefs.ICONS_IN_FINDER) == [FOLDER] && !s.is_own(APP, p) && s.note(APP) is .None)
+}
+
+priv fn moving() -> (State, prefs.Table) {
+    let p = prefs.Table.new()
+    p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [(APP, "a.png"), (FOLDER, "b.png")] })
+    (State { files: ["a.png", "a.film.png", "b.png"] }, move p)
+}
+
+test "a moving icon plays once when the pointer rests on it" {
+    let (s, p) = moving()
+    let w = world.World.new(1000.0)
+    let held: Vec<world.Held> = [world.Held { number: 1, serial: 1 }, world.Held { number: 2, serial: 2 }]
+    assert(told_with(mut s, .Over { name: "dock", path: FOLDER }, mut p, w).is_empty())
+    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w) == [Ask.Unpack { file: "a.film.png" }])
+    w.here.now = 1000.3
+    let _ = told_with(mut s, .Unpacked { file: "a.film.png", frames: held.clone(), times: [0.5, 0.5] }, mut p, w)
+    assert(s.frame("dock", 1000.4) == .Some(0u64) && s.frame("dock", 1000.9) == .Some(1u64) && s.frame("other", 1000.4) is .None)
+    // It plays to its end, also without the pointer.
+    w.here.now = 1000.6
+    let _ = told_with(mut s, .Away { name: "dock" }, mut p, w)
+    assert(s.play is .Some(_))
+    w.here.now = 1001.4
+    let _ = told_with(mut s, .Frame, mut p, w)
+    assert(s.play is .None && s.frame("dock", 1001.4) is .None)
+    // Again, without reading it again; a pointer that only passes does not start it.
+    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty())
+    w.here.now = 1001.45
+    let _ = told_with(mut s, .Away { name: "dock" }, mut p, w)
+    assert(s.play is .None)
+    // Its frames go 30 seconds after they last played.
+    w.here.now = 1031.0
+    assert(told_with(mut s, .Tick, mut p, w).is_empty())
+    w.here.now = 1031.5
+    assert(told_with(mut s, .Tick, mut p, w) == [Ask.Forget(held)])
+}
+
+test "a moving icon rests with less motion, and when moving icons are off" {
+    let (s, p) = moving()
+    let w = world.World.new(1000.0)
+    w.still = true
+    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty())
+    w.still = false
+    p.set_flag(prefs.ICONS_MOTION, false)
+    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty())
+    p.set_flag(prefs.ICONS_MOTION, true)
+    p.set_flag(prefs.ICONS_ENABLED, false)
+    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty())
+    assert(s.source(APP, p) == .Some("Custom"))
+}
+
+test "sites are asked once" {
+    let s = State {}
+    let w = world.World.new(1000.0)
+    w.bar.spots = [world.Spot { id: "l", kind: .Link, path: "www.example.com/a" }, world.Spot { id: "m", kind: .Link, path: "https://www.example.com/b" }, world.Spot { id: "n", kind: .Link, path: "mailto:a@b.c" }]
+    assert(told_with(mut s, .News(.Bar), mut prefs.Table.new(), w) == [Ask.Site("www.example.com")])
+    assert(told_with(mut s, .News(.Bar), mut prefs.Table.new(), w).is_empty())
+    let _ = told(mut s, .SitePicture { host: "www.example.com", width: 180.0 })
+    assert(s.sites[0].width == 180.0)
+}
+
+test "apps are looked up where they lie once one has an icon" {
+    let (s, p) = moving()
+    let w = world.World.new(1000.0)
+    w.bar.spots = [world.Spot { id: "x", kind: .App, path: "/Applications/Mail.app" }]
+    assert(told_with(mut s, .News(.Bar), mut p, w) == [Ask.Resolve([APP, "/Applications/Mail.app"])])
+    let _ = told_with(mut s, .Resolved([(APP, APP), ("/Applications/Mail.app", "/System/Applications/Mail.app")]), mut p, w)
+    assert(told_with(mut s, .News(.Bar), mut p, w).is_empty())
+    assert(told_with(mut State {}, .News(.Bar), mut prefs.Table.new(), w).is_empty())
+}
+
+priv fn click(other: bool = false) -> Msg { .Status { other, icon: .Some(place.Rect { x: 900.0, y: 876.0, w: 30.0, h: 24.0 }), area: place.Rect { w: 1440.0, h: 875.0 } } }
+
+test "a click on the icon opens the panel and closes it, the other button shows the menu" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = world.World.new(1000.0)
+    assert(!needs_pointer(s, w))
+    let _ = told_with(mut s, click(), mut p, w)
+    assert(s.panel.open && needs_pointer(s, w))
+    let _ = told_with(mut s, click(), mut p, w)
+    assert(!s.panel.open)
+    // The press that closed it from outside is still on its way.
+    w.here.now = 1000.2
+    let _ = told_with(mut s, click(), mut p, w)
+    assert(!s.panel.open)
+    w.here.now = 1000.3
+    let _ = told_with(mut s, click(), mut p, w)
+    assert(s.panel.open)
+    assert(told_with(mut s, click(true), mut p, w) == [Ask.StatusMenu])
+    assert(!s.panel.open)
+    p.set_flag(prefs.PANEL_ENABLED, false)
+    w.here.now = 1002.0
+    assert(told_with(mut s, click(), mut p, w) == [Ask.StatusMenu])
+}
+
+test "the panel closes with a click beside it" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = world.World.new(1000.0)
+    let _ = told_with(mut s, click(), mut p, w)
+    let _ = told_with(mut s, .PanelAt(place.Rect { x: 700.0, y: 500.0, w: 360.0, h: 370.0 }), mut p, w)
+    w.pointer = place.Point { x: 100.0, y: 100.0 }
+    w.clicks = 7
+    let _ = told_with(mut s, .News(.Pointer), mut p, w)
+    assert(s.panel.open)
+    w.clicks = 8
+    w.pointer = place.Point { x: 800.0, y: 600.0 }
+    let _ = told_with(mut s, .News(.Pointer), mut p, w)
+    w.clicks = 9
+    w.pointer = place.Point { x: 910.0, y: 890.0 }
+    let _ = told_with(mut s, .News(.Pointer), mut p, w)
+    assert(s.panel.open)
+    w.clicks = 10
+    w.pointer = place.Point { x: 100.0, y: 100.0 }
+    assert(told_with(mut s, .News(.Pointer), mut p, w) == [Ask.Shared(.Redraw)])
+    assert(!s.panel.open)
+}
+
+test "tabs, pages and Escape" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = world.World.new(1000.0)
+    assert(tab_of(p) == .System)
+    let _ = told_with(mut s, click(), mut p, w)
+    let _ = told_with(mut s, .Open(.Ports), mut p, w)
+    assert(s.panel.page == .Some(.Ports) && p.word(prefs.PANEL_TAB) == "tools")
+    let _ = told_with(mut s, .Leave, mut p, w)
+    assert(s.panel.open && s.panel.page is .None)
+    let _ = told_with(mut s, .ChooseTab(.Awake), mut p, w)
+    assert(tab_of(p) == .Awake)
+    let _ = told_with(mut s, .Leave, mut p, w)
+    assert(!s.panel.open)
+    // A hidden tab is not the one it opens with.
+    p.set_word(prefs.PANEL_HIDDEN, "awake,mixer")
+    assert(shown_tabs(p)[0] == .System)
+    w.here.now = 1010.0
+    let _ = told_with(mut s, click(), mut p, w)
+    assert(tab_of(p) == .System)
+    p.set_word(prefs.PANEL_HIDDEN, "awake,mixer,system,network,disks,power,tools,controls")
+    assert(shown_tabs(p) == [Tab.Controls])
+}
+
+test "what a button of the panel starts waits until the panel is gone" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = world.World.new(1000.0)
+    let _ = told_with(mut s, click(), mut p, w)
+    assert(told_with(mut s, .Run(.Settings { pane: "" }), mut p, w).is_empty())
+    assert(!s.panel.open)
+    w.here.now = 1000.1
+    assert(told_with(mut s, .Tick, mut p, w).is_empty())
+    w.here.now = 1000.13
+    assert(told_with(mut s, .Tick, mut p, w) == [Ask.Shared(.Settings { pane: "" })])
+    assert(s.later.is_empty())
+}
+
+priv fn titles(list: [film.Entry<Msg>]) -> Vec<str> {
+    [match e { .Line => "-", .Title(t) => t.clone(), .Item(i) => if i.checked { "+${i.title}" } else { i.title.clone() }, .Sub { title, .. } => ">${title}" } for e in list]
+}
+
+test "the menu of the icon" {
+    let s = State {}
+    let p = prefs.Table.new()
+    assert(titles(status_menu(s, p)) == [
+        "Settings…", "Check for Updates…", "Widget Library…", "Perch Cleaner…", "Edit Dock", "-", "+Perch Dock", "+Hide System Dock", "Auto-hide Perch", "-",
+        "+Notch Panel", "+Windows on ⌘ Tab", "Wheel on File Drags", "Dictation", "Full-Screen Player", "Floating Player", "-", "Quit Perch",
+    ])
+    for flag in [prefs.SHOTS_ENABLED, prefs.LAUNCHER_ENABLED, prefs.SWOOP_ENABLED] { p.set_flag(flag, true) }
+    s.around = Around { editing: true, updates: "Install Perch 2.5.0…", news: true, player: true }
+    assert(titles(status_menu(s, p)) == [
+        "Settings…", "Install Perch 2.5.0…", "What's New in Perch", "Widget Library…", "Perch Cleaner…", "+Edit Dock", "-", "+Perch Dock", "+Hide System Dock",
+        "Auto-hide Perch", "-", "+Notch Panel", "+Windows on ⌘ Tab", "Wheel on File Drags", "Dictation", ">Screenshot", "Launcher", "Ask Swoop", "Full-Screen Player",
+        "+Floating Player", "-", "Quit Perch",
+    ])
+    s.around.swoop = true
+    assert(titles(status_menu(s, p)).any({ t => t == "Stop Swoop" }))
+}
+
+test "a pasted picture counts at once, and what was being read before no longer does" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = world.World.new(1000.0)
+    let _ = told_with(mut s, .PickIcon { path: APP }, mut p, w)
+    assert(told_with(mut s, .Paste, mut p, w) == [Ask.Paste { path: APP }])
+    let _ = told_with(mut s, .Readable { path: APP, file: "/tmp/one.mov", yes: true }, mut p, w)
+    let _ = told_with(mut s, .Made { path: APP, ticket: AT_ONCE, source: "file", result: .Made { file: "p.png", moves: false, trimmed: false } }, mut p, w)
+    assert(Kept.of(p).file(APP, []) == .Some("p.png"))
+    let late = told_with(mut s, .Made { path: APP, ticket: 1, source: "file", result: .Made { file: "1.png", moves: false, trimmed: false } }, mut p, w)
+    assert(late == [Ask.Drop(["1.png", "1.film.png"])])
+    let _ = told_with(mut s, .NothingToPaste { path: APP }, mut p, w)
+    assert(s.note(APP) == .Some(Note { text: "Nothing to paste", warning: true }))
+}

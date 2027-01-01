@@ -1,0 +1,75 @@
+/// The settings pane "Menu Bar": the panel under the icon with its tabs, the readings beside it, and
+/// the alerts.
+namespace gauges
+
+/// The tabs of the panel: the name they are saved by, the title and the symbol.
+const PANEL_TABS: [(str, str, str); 8] = [
+    ("awake", "Keep Awake", "moon.zzz.fill")
+    ("mixer", "Volume Mixer", "slider.horizontal.3")
+    ("system", "System", "cpu")
+    ("network", "Network", "globe")
+    ("disks", "Disks", "internaldrive")
+    ("power", "Power", "bolt.fill")
+    ("tools", "Tools", "wrench.and.screwdriver.fill")
+    ("controls", "Controls", "switch.2")
+]
+
+const READOUTS: [(str, str); 5] = [("cpu", "Processor"), ("memory", "Memory"), ("temp", "Temperature"), ("network", "Network speed"), ("battery", "Battery")]
+
+/// A list of names with `name` taken out, or put at its end, as it is saved.
+fn listed(list: [str], name: str, there: bool) -> str {
+    let out: Vec<str> = [one.clone() for one in list if one != name]
+    if there { out.push(name.clone()) }
+    std.text.join(out, ",")
+}
+
+/// The tab is the only one left, so it cannot be taken away. Without any the panel shows the last.
+fn is_last_tab(name: str, hidden: [str]) -> bool {
+    let shown = [tab.0.clone() for tab in PANEL_TABS if !hidden.any({ h => h == tab.0 })]
+    if shown.is_empty() { name == "controls" } else { shown.len() == 1 && shown[0] == name }
+}
+
+/// The pane "panel" of the settings.
+pub fn pane<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, set: |move prefs.Change| -> M) {
+    v.scroll("pane", ui.Box { w: .Fill, h: .Fill, gap: 26.0, pad: ui.Insets { left: film.FORM_MARGIN, top: 2.0, right: film.FORM_MARGIN, bottom: 36.0 } }) { mut v =>
+        group(mut v, "panel", "") { mut v => switch_row(mut v, "Panel under the menu bar icon", prefs.PANEL_ENABLED, p, set) }
+        group(mut v, "tabs", "Tabs") { mut v =>
+            let hidden = prefs.split_list(p.word(prefs.PANEL_HIDDEN))
+            for (name, title, symbol) in PANEL_TABS {
+                let is_shown = !hidden.any({ h => h == name })
+                let enabled = !is_last_tab(name, hidden)
+                let g = film.open_row(mut v, name)
+                film.symbol(mut v, "symbol", symbol, 13.5, film.RAISED, if enabled { 1.0 } else { 0.4 })
+                film.row_label(mut v, "label", title, "", enabled)
+                film.switch(mut v, "switch", title, is_shown, film.RAISED, set(prefs.word(prefs.PANEL_HIDDEN, listed(hidden, name, is_shown))), enabled)
+                v.end(move g)
+            }
+        }
+        group(mut v, "readings", "Menu Bar Readings") { mut v =>
+            switch_row(mut v, "Readings in the menu bar", prefs.MONITOR_READOUTS, p, set)
+            if p.flag(prefs.MONITOR_READOUTS) {
+                let kinds = prefs.split_list(p.word(prefs.MONITOR_READOUT_KINDS))
+                for (name, title) in READOUTS {
+                    let is_on = kinds.any({ k => k == name })
+                    film.toggle_row(mut v, name, title, "", is_on, set(prefs.word(prefs.MONITOR_READOUT_KINDS, listed(kinds, name, !is_on))))
+                }
+            }
+        }
+        group(mut v, "alerts", "Alerts") { mut v =>
+            switch_row(mut v, "Alerts for heat, load and a full disk", prefs.MONITOR_ALERTS, p, set)
+            if p.flag(prefs.MONITOR_ALERTS) {
+                let busy = p.number(prefs.MONITOR_ALERT_CPU)
+                film.slider_row(mut v, "busy", "Processor busy above", "", busy, "${busy.to_i64()}%", film.Scale { min: 50.0, max: 100.0 }, { x => set(prefs.number(prefs.MONITOR_ALERT_CPU, x)) })
+                let hot = p.number(prefs.MONITOR_ALERT_TEMP)
+                film.slider_row(mut v, "hot", "Hotter than", "", hot, "${hot.to_i64()}°", film.Scale { min: 70.0, max: 105.0 }, { x => set(prefs.number(prefs.MONITOR_ALERT_TEMP, x)) })
+                let room = p.number(prefs.MONITOR_ALERT_DISK)
+                film.slider_row(mut v, "room", "Disk room below", "", room, "${room.to_i64()} GB", film.Scale { min: 2.0, max: 50.0 }, { x => set(prefs.number(prefs.MONITOR_ALERT_DISK, x)) })
+            }
+        }
+    }
+}
+
+priv fn switch_row<M>(mut v: ui.View<M>, title: str, flag: prefs.Flag, p: prefs.Table, set: |move prefs.Change| -> M) {
+    let is_on = p.flag(flag)
+    film.toggle_row(mut v, flag.key, title, "", is_on, set(prefs.turn(flag, !is_on)))
+}

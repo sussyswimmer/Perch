@@ -1,0 +1,66 @@
+/// Own icons: who has one, and what is left behind.
+namespace library
+
+priv fn kept() -> Kept {
+    Kept {
+        own: [("/Applications/Zed.app", "Z.png"), ("/Applications/Safari.app", "S.png"), ("/Users/mika/Projects", "P.png")]
+        sources: [("/Applications/Safari.app", "file"), ("/Users/mika/Projects", "folder")]
+        finder: ["/Users/mika/Music"]
+    }
+}
+
+priv fn real() -> Vec<(str, str)> { [
+    ("/Applications/Safari.app", "/System/Cryptexes/App/System/Applications/Safari.app"),
+    ("/System/Cryptexes/App/System/Applications/Safari.app", "/System/Cryptexes/App/System/Applications/Safari.app"),
+] }
+
+test "an icon is found by the path, and for an app by the place it really has" {
+    let k = kept()
+    assert(k.file("/Users/mika/Projects", real()) == .Some("P.png"))
+    assert(k.file("/System/Cryptexes/App/System/Applications/Safari.app", real()) == .Some("S.png"))
+    assert(k.file("/Applications/Mail.app", real()) == .None)
+    assert(k.file("/Users/mika/Music", real()) == .None)
+}
+
+test "where an icon came from" {
+    let k = kept()
+    assert(k.source("/Applications/Safari.app", real(), false) == .Some("Picture"))
+    assert(k.source("/System/Cryptexes/App/System/Applications/Safari.app", real(), true) == .Some("Animated"))
+    assert(k.source("/Users/mika/Projects", real(), false) == .Some("Folder"))
+    assert(k.source("/Applications/Zed.app", real(), false) == .Some("Custom"))
+    assert(k.source("/Users/mika/Music", real(), false) == .Some("Custom"))
+    assert(k.source("/Applications/Mail.app", real(), true) == .None)
+}
+
+test "a new icon takes the place of the old one, whichever path that had" {
+    let k = kept()
+    let gone = k.adopt("/System/Cryptexes/App/System/Applications/Safari.app", "N.png", "folder", real())
+    assert(gone == ["S.png", "S.film.png"])
+    assert(k.own.len() == 3u64)
+    assert(k.file("/Applications/Safari.app", real()) == .Some("N.png"))
+    assert(k.reset("/Applications/Safari.app", real()) == ["N.png", "N.film.png"])
+    assert(!k.is_own("/Applications/Safari.app", real()))
+    assert(k.is_own("/Users/mika/Music", real()))
+}
+
+test "names of apps and folders" {
+    assert(plain_name("/Applications/Final Cut Pro.app") == "Final Cut Pro")
+    assert(plain_name("/Users/mika/Projects/") == "Projects")
+    assert(plain_name("/") == "/")
+}
+
+test "the file a site's picture is kept in" {
+    assert(site_of("Example.com/page?x=1") == "example.com")
+    assert(site_of("https://me:pass@Docs.Example.com:8443/a") == "docs.example.com")
+    assert(site_of("mailto:mika@example.com") == "")
+    assert(site_of("x-apple.systempreferences://x") == "")
+    assert(site_file("docs.example.com") == "docs.example.com.icon")
+    assert(site_file("a_b$$c-d.de") == "abc-d.de.icon")
+}
+
+test "a folder without anything on it is plain" {
+    assert(Folder {}.is_plain())
+    assert(Folder { emoji: " " }.is_plain())
+    assert(!Folder { colour: 1 }.is_plain())
+    assert(!Folder { symbol: "star.fill" }.is_plain())
+}

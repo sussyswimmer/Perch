@@ -1,0 +1,368 @@
+/// What the three windows of this part know, what can happen to them, and what they ask for: the
+/// Widget Library, the window for a path's icon, and the panel under the icon in the menu bar.
+namespace library
+
+// --- The Widget Library ---------------------------------------------------------------------------
+
+/// A row in the sidebar.
+@derive(Copy, Eq, Show)
+pub enum Section { Presets, All, Of(layout.Category) }
+
+@derive(Eq, Show)
+pub struct Shop {
+    pub open: bool = false
+    /// The window has its look, and may be shown.
+    pub dressed: bool = false
+    pub query: str = ""
+    pub section: Section = .Presets
+    /// The preset that was taken last, while it can be undone.
+    pub applied: str = ""
+}
+
+// --- Icons ----------------------------------------------------------------------------------------
+
+/// The window for the icon of one app or folder.
+@derive(Eq, Show)
+pub struct Picker {
+    pub open: bool = false
+    pub dressed: bool = false
+    pub path: str = ""
+    /// The path is a folder, so one can be made here.
+    pub folder: bool = false
+    pub made: Folder = Folder {}
+    /// The folder as it would look, which the Mac half draws.
+    pub preview: world.Held = world.Held {}
+    /// There is a picture to paste.
+    pub can_paste: bool = false
+    /// Files are held over the icon.
+    pub aimed: bool = false
+}
+
+/// An app that is installed, by the name the Finder shows.
+@derive(Eq, Show)
+pub struct Known { pub path: str, pub name: str }
+
+/// A file that is being read for a path. A later one takes its place.
+@derive(Eq, Show)
+pub struct Reading { pub path: str, pub ticket: u64 }
+
+/// The frames of a moving icon, unpacked. `used` is when it last played.
+@derive(Eq, Show)
+pub struct Reel {
+    pub file: str
+    pub frames: Vec<world.Held> = []
+    /// How long each frame stays, in seconds.
+    pub times: Vec<f64> = []
+    pub used: f64 = 0.0
+}
+
+/// Where an icon plays: the name its pictures go by, and when it started, or 0 while it waits for
+/// its frames.
+@derive(Eq, Show)
+pub struct Play { pub name: str, pub file: str, pub since: f64 = 0.0 }
+
+/// A site whose picture was asked for. `width` is the picture's own, in points, or 0 without one.
+@derive(Eq, Show)
+pub struct Site { pub host: str, pub width: f64 = 0.0 }
+
+// --- The panel under the menu bar icon --------------------------------------------------------------
+
+/// The panel's tabs, in the order they stand.
+@derive(Copy, Eq, Show)
+pub enum Tab { Awake, Mixer, System, Network, Disks, Power, Tools, Controls }
+
+/// What opens inside the tab Tools.
+@derive(Copy, Eq, Show)
+pub enum Page { Media, Processes, Ports, Images, Colors, Layout }
+
+@derive(Eq, Show)
+pub struct Panel {
+    pub open: bool = false
+    pub dressed: bool = false
+    pub page: Option<Page> = Option.None
+    /// The icon in the menu bar while the panel is open, in AppKit's system. None when it cannot be
+    /// found, as when the menu bar hides it.
+    pub icon: Option<place.Rect> = Option.None
+    /// The part of the screen the panel may cover.
+    pub area: place.Rect = place.Rect {}
+    /// When it was closed, so that the click that closed it does not open it again.
+    pub closed_at: f64 = 0.0
+    /// How many clicks there had been when it last looked, or none before it did.
+    pub clicks: Option<u64> = Option.None
+    /// Where it stands, once its size is known.
+    pub rect: place.Rect = place.Rect {}
+}
+
+// --- All of it --------------------------------------------------------------------------------------
+
+/// What the menu of the status item has to know of other features. Whoever puts the features
+/// together keeps it right; the sidebar of the Library looks at `editing` too.
+@derive(Eq, Show)
+pub struct Around {
+    /// The dock is being edited.
+    pub editing: bool = false
+    /// The menu's line for updates: "Check for Updates…" or "Install Perch 2.5.0…".
+    pub updates: str = "Check for Updates…"
+    /// There is something to show under What's New.
+    pub news: bool = false
+    /// The floating player is open.
+    pub player: bool = false
+    /// Swoop works on something.
+    pub swoop: bool = false
+}
+
+/// Something to ask for a moment later, once a window or a menu is gone.
+@derive(Eq, Show)
+pub struct Later { pub at: f64, pub ask: world.Ask }
+
+pub struct State {
+    pub shop: Shop = Shop {}
+    pub picker: Picker = Picker {}
+    pub panel: Panel = Panel {}
+    pub around: Around = Around {}
+    /// The installed apps, by name. `apps_at` is when they were read, or 0.
+    pub apps: Vec<Known> = []
+    pub apps_at: f64 = 0.0
+    /// The names macOS shows for paths, as far as they were asked for.
+    pub names: Vec<Known> = []
+    /// Where apps really lie, see `Kept.key`.
+    pub real: Vec<(str, str)> = []
+    /// What lies in the folder `Icons`.
+    pub files: Vec<str> = []
+    pub notes: Vec<(str, Note)> = []
+    pub reading: Vec<Reading> = []
+    pub tickets: u64 = 0
+    pub reels: Vec<Reel> = []
+    pub play: Option<Play> = Option.None
+    pub sites: Vec<Site> = []
+    /// What is typed above the list of apps in the settings.
+    pub search: str = ""
+    pub later: Vec<Later> = []
+}
+
+/// What became of a file that was read for an icon.
+@derive(Eq, Show)
+pub enum Outcome {
+    /// It lies in `Icons` under `file`. `length` is 0 for a picture that does not move.
+    Made { file: str, moves: bool, trimmed: bool }
+    /// Said in words for the person.
+    Failed(str)
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// Asks the rest of Perch for something, for menus and buttons that do nothing else.
+    Do(world.Ask)
+    /// The same once a menu is gone from the screen.
+    DoSoon(world.Ask)
+    Tick
+    /// The pointer took the window by a part that holds nothing.
+    Carry(Win)
+
+    // The Library
+    OpenLibrary { presets: bool }
+    CloseLibrary
+    LibraryDressed
+    Search(str)
+    Choose(Section)
+    EditDock
+    Add { kind: layout.Kind, size: layout.Size }
+    /// What the person chose for a widget that needs it.
+    Told { kind: layout.Kind, size: layout.Size, path: str, label: str }
+    Use(str)
+    UndoUse
+
+    // Icons
+    PickIcon { path: str }
+    CloseIcon
+    IconDressed
+    /// Whether the path is a folder, and its name in the Finder.
+    About { path: str, folder: bool, name: str }
+    CanPaste(bool)
+    Aimed(bool)
+    /// A file for the icon in the window: chosen, dropped or pasted.
+    TakeFile { path: str, file: str }
+    /// The same, once it is known whether it can be one.
+    Readable { path: str, file: str, yes: bool }
+    ChooseFile
+    Paste
+    /// Nothing that could be pasted.
+    NothingToPaste { path: str }
+    Made { path: str, ticket: u64, source: str, result: Outcome }
+    ResetIcon { path: str }
+    /// The Finder has its own icon back, or not, or the path is not there now.
+    TakenOff { path: str, gone: bool, there: bool }
+    Colour(u64)
+    Symbol(str)
+    Emoji(str)
+    Preview(world.Held)
+    UseFolder
+    /// What lies in `Icons`.
+    Files(Vec<str>)
+    Resolved(Vec<(str, str)>)
+    /// An icon comes under the pointer, or the pointer leaves it.
+    Over { name: str, path: str }
+    Away { name: str }
+    Unpacked { file: str, frames: Vec<world.Held>, times: Vec<f64> }
+    Frame
+
+    // The pane with the icons
+    SearchApps(str)
+    NeedApps
+    Apps(Vec<Known>)
+    ChooseFolder
+
+    // Sites
+    NeedSite(str)
+    SitePicture { host: str, width: f64 }
+
+    // The panel
+    /// The icon in the menu bar was clicked; the Mac half says where it is.
+    Status { other: bool, icon: Option<place.Rect>, area: place.Rect }
+    ShowTab { tab: Tab, icon: Option<place.Rect>, area: place.Rect }
+    ChooseTab(Tab)
+    Open(Page)
+    Back
+    /// Escape: back from a page, else the panel closes.
+    Leave
+    ClosePanel
+    PanelDressed
+    /// Where macOS has put it.
+    PanelAt(place.Rect)
+    /// Closes the panel, and asks for this when it is gone.
+    Run(world.Ask)
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    Carry(Win)
+
+    /// A widget for the dock, at the end of its bar.
+    Add { kind: layout.Kind, size: layout.Size, path: str, label: str }
+    UsePreset(str)
+    UndoPreset
+    /// Starts or ends the editing of the dock.
+    Edit(bool)
+    /// The person has to say which folder or which address. `.Told` comes back.
+    AskFolder { kind: layout.Kind, size: layout.Size }
+    AskLink { kind: layout.Kind, size: layout.Size }
+
+    /// Brings a window to the front, with the keys.
+    FrontLibrary
+    FrontIcon
+
+    About { path: str }
+    ChooseFile { path: str, name: str }
+    ChooseFolder
+    /// Takes what is in the clipboard for an icon. A file comes back as `.TakeFile`, a picture as
+    /// `.Made` with the ticket `AT_ONCE`.
+    Paste { path: str }
+    /// Whether the clipboard has a picture.
+    LookAtClipboard
+    /// Whether a file can be an icon.
+    Judge { path: str, file: str }
+    /// Makes an icon from a file, under a new name.
+    Read { path: str, ticket: u64, file: str }
+    /// Makes an icon from the folder that was put together.
+    Make { path: str, ticket: u64, folder: Folder }
+    Preview(Folder)
+    /// Takes files out of `Icons`.
+    Drop(Vec<str>)
+    /// Gives the Finder its own icon for the path back.
+    TakeOff { path: str }
+    ListIcons
+    Resolve(Vec<str>)
+    Unpack { file: str }
+    /// Lets go of the frames of an icon.
+    Forget(Vec<world.Held>)
+    ListApps
+    /// The picture of a site, from its file or from the site itself.
+    Site(str)
+
+    /// The menu of the icon in the menu bar.
+    StatusMenu
+}
+
+/// The widget stands in the Library in a size that shows something of it.
+pub fn sample_size(kind: layout.Kind) -> layout.Size {
+    if kind is .Cpu | .DaysLeft | .DotClock { return kind.default_size() }
+    if kind.info().sizes.any({ one => one == .Wide }) { .Wide } else { kind.default_size() }
+}
+
+pub fn tabs() -> Vec<Tab> { [Tab.Awake, .Mixer, .System, .Network, .Disks, .Power, .Tools, .Controls] }
+
+/// The name a tab is saved by, which is also the name its content goes by.
+pub fn Tab.id(t: Tab) -> str {
+    match t { .Awake => "awake", .Mixer => "mixer", .System => "system", .Network => "network", .Disks => "disks", .Power => "power", .Tools => "tools", .Controls => "controls" }
+}
+
+pub fn Tab.title(t: Tab) -> str {
+    match t {
+        .Awake => "Keep Awake", .Mixer => "Volume Mixer", .System => "System", .Network => "Network", .Disks => "Disks", .Power => "Power", .Tools => "Tools"
+        .Controls => "Controls"
+    }
+}
+
+pub fn Tab.symbol(t: Tab) -> str {
+    match t {
+        .Awake => "moon.zzz.fill", .Mixer => "slider.horizontal.3", .System => "cpu", .Network => "globe", .Disks => "internaldrive", .Power => "bolt.fill"
+        .Tools => "wrench.and.screwdriver.fill", .Controls => "switch.2"
+    }
+}
+
+/// An unknown name is the tab System, which is the one the panel starts with.
+pub fn tab_named(id: str) -> Tab { tabs().find({ t => t.id() == id }) ?? .System }
+
+pub fn Page.id(p: Page) -> str {
+    match p { .Media => "media", .Processes => "processes", .Ports => "ports", .Images => "images", .Colors => "colors", .Layout => "layout" }
+}
+
+pub fn Page.title(p: Page) -> str {
+    match p {
+        .Media => "Compress Media", .Processes => "Processes", .Ports => "Ports", .Images => "Disk Images", .Colors => "Colors", .Layout => "Window Layout"
+    }
+}
+
+pub fn page_named(id: str) -> Option<Page> {
+    for p in [Page.Media, .Processes, .Ports, .Images, .Colors, .Layout] { if p.id() == id { return .Some(p) } }
+    .None
+}
+
+/// The tabs the person wants to see. One is always there, or the panel would be empty.
+pub fn shown_tabs(p: prefs.Table) -> Vec<Tab> {
+    let hidden = prefs.split_list(p.word(prefs.PANEL_HIDDEN))
+    let out = [t for t in tabs() if !hidden.any({ h => h == t.id() })]
+    if out.is_empty() { [Tab.Controls] } else { out }
+}
+
+/// The tab that stands in the panel.
+pub fn tab_of(p: prefs.Table) -> Tab { tab_named(p.word(prefs.PANEL_TAB)) }
+
+/// The name of an app or a folder, as the Finder shows it when that is known.
+pub fn State.name(s: State, path: str) -> str {
+    if s.names.find({ k => k.path == path }) is .Some(known) { return known.name.clone() }
+    if s.apps.find({ k => k.path == path }) is .Some(known) { return known.name.clone() }
+    plain_name(path)
+}
+
+pub fn State.note(s: State, path: str) -> Option<Note> {
+    for (one, note) in s.notes { if one == path { return .Some(note.clone()) } }
+    .None
+}
+
+/// Whether the icon of a path moves, and is meant to.
+pub fn State.film(s: State, path: str, p: prefs.Table) -> Option<str> {
+    if !p.flag(prefs.ICONS_ENABLED) { return .None }
+    let .Some(file) = Kept.of(p).file(path, s.real) else { return .None }
+    let film = film_name(file)
+    if s.files.any({ f => f == film }) { .Some(film) } else { .None }
+}
+
+pub fn State.is_own(s: State, path: str, p: prefs.Table) -> bool { Kept.of(p).is_own(path, s.real) }
+
+/// Where the icon of a path came from: "Picture", "Folder", "Animated", "Assistant", "Custom".
+pub fn State.source(s: State, path: str, p: prefs.Table) -> Option<str> {
+    Kept.of(p).source(path, s.real, s.film(path, p) is .Some(_))
+}

@@ -1,0 +1,216 @@
+/// What goes from one feature to another.
+namespace core
+
+priv fn piece(id: str, kind: layout.Kind) -> layout.Tile needs { layout.Ids } { layout.Tile { id: id.clone(), ..layout.Tile.new(kind) } }
+
+/// A dock with these tiles on a known screen, after the start.
+fn with_tiles(tiles: [layout.Tile]) -> State needs { layout.Ids } {
+    let s = State.new(prefs.Table.new(), layout.first([]))
+    s.dock.layout.spaces[0].tiles = tiles.to_vec()
+    s.world.here.now = 1_800_000_000.0
+    s.world.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { w: 1440.0, h: 875.0 } }]
+    s.say(.News(.Started))
+    s.asks = []
+    s
+}
+
+priv fn tell(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    provide { Counting } { update(mut s, move m, mut c) }
+    c
+}
+
+priv fn bar(s: State, mut v: ui.View<Msg>) { draw(.Dock, s, mut v) }
+
+/// A place on a piece in the window of the dock, `part` of its width from its left side.
+priv fn State.on(s: State, id: str, part: f32) -> (f32, f32) {
+    for one in s.dock.pieces(s.prefs).0 { if one.id == id { return (one.rect.x + one.rect.w * part, one.rect.y + one.rect.h / 2.0) } }
+    (0.0, 0.0)
+}
+
+priv fn State.click(mut s: State, id: str, part: f32) {
+    let size = s.dock.window_size(s.prefs)
+    let w = ui.Scene.open<Msg>(1024, size.w, size.h)
+    let sh = ui.FakeShell {}
+    let (x, y) = s.on(id, part)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bar)
+    w.input_with(mut s, .Down { x, y }, bar, tell)
+    w.input_with(mut s, .Up { x, y }, bar, tell)
+}
+
+test "a click on the tile with the sounds opens its popover over it" {
+    provide { Counting } {
+        let s = with_tiles([piece("clock", .DigitalClock), piece("sounds", .Sounds)])
+        // Left on the tile is the button that plays; the rest of it opens the choices.
+        s.click("sounds", 0.8)
+        let spot = s.world.bar.spot("sounds") ?? world.Spot {}
+        assert s.world.shows(music.SOUNDS_PANEL) && s.dock.held
+        if s.world.popover is .Some(p) { assert p.rect.y > spot.rect.y + spot.rect.h && (p.rect.x + p.rect.w / 2.0 - spot.rect.x - spot.rect.w / 2.0).abs() < 1.0 }
+    }
+}
+
+test "a click on a folder opens its sheet, and the bar stays for it" {
+    provide { Counting } {
+        let s = with_tiles([layout.Tile { path: .Some("/Applications"), ..piece("apps", .Folder) }])
+        s.click("apps", 0.5)
+        assert s.folders.is_open() && s.dock.held && s.hover.blocks == ["folder"]
+        assert s.asks.any({ a => a is .Folders(.Read { path, .. }) && path == "/Applications" })
+        s.say(.News(.Locked))
+        s.say(.Folders(.Close))
+        assert !s.folders.is_open() && s.hover.blocks.is_empty() && !s.dock.held
+    }
+}
+
+test "a card opens over its tile, holds the bar and closes with the Space" {
+    provide { Counting } {
+        let s = with_tiles([piece("clock", .DigitalClock), piece("cpu", .Cpu)])
+        let spot = s.world.bar.spot("cpu") ?? world.Spot {}
+        s.point(spot.rect.x + 5.0, spot.rect.y + 5.0, 0)
+        s.say(.Dock(.Over { id: "cpu" }))
+        assert s.needs_pointer() && s.world.card is .None
+        s.world.here.now += 0.3
+        s.say(.Hover(.Due))
+        assert s.world.card == .Some("system") && s.dock.held
+        assert s.hover.card is .Some(c) && c.id == "cpu" && c.tile == spot.rect
+        s.say(.Dock(.AddSpace { copy: false }))
+        s.say(.Dock(.Select(0)))
+        assert !s.hover.is_up()
+    }
+}
+
+test "the gauges read as soon as one of their tiles is there" {
+    provide { Counting } {
+        let s = State.new(prefs.Table.new(), layout.first([]))
+        s.dock.layout.spaces[0].tiles = [piece("cpu", .Cpu)]
+        s.say(.News(.Started))
+        let sh = s.timers()
+        assert sh.any({ id => id == "gauges" })
+        let none = with_tiles([piece("clock", .DigitalClock)])
+        assert !none.timers().any({ id => id == "gauges" })
+    }
+}
+
+priv fn State.timers(s: State) -> Vec<str> {
+    let sh = runner.Shell.new<Win, Msg>()
+    shell(s, mut sh)
+    [std.text.from_utf8(sh.name_bytes[one.name_off..one.name_off + one.name_len].to_vec()) ?? "" for one in sh.everies]
+}
+
+test "the settings show the dock as it is, and what is changed there reaches it" {
+    provide { Counting } {
+        let s = with_tiles([piece("clock", .DigitalClock), piece("cpu", .Cpu)])
+        assert s.settings.layout == .Some(s.dock.layout.clone())
+        s.say(.Dock(.Remove { id: "cpu" }))
+        assert s.settings.layout is .Some(l) && l.tiles().len() == 1
+        s.say(.Dock(.Settings { pane: "widgets" }))
+        assert s.settings.open && s.settings.router.pane == "widgets"
+        s.asks = []
+        s.say(.Settings(.Edit { on: true }))
+        assert s.dock.editing && s.settings.editing && s.library.around.editing
+    }
+}
+
+test "a switch in a pane turns the colours of the song on for the bar" {
+    provide { Counting } {
+        let s = with_tiles([piece("clock", .DigitalClock)])
+        let plain = s.dock.look()
+        s.music = music.demo(s.world)
+        s.say(.Music(.Cover { key: "demo", cover: .Some(music.Cover { held: world.Held {}, glow: world.Held {}, tint: layout.Rgb.hex("#803020"), look: .Some(layout.Look { bar_hex: "#803020", ..plain.clone() }) }) }))
+        s.say(.Settings(.Set(prefs.turn(prefs.MUSIC_SONG_THEME, true))))
+        assert s.dock.look() != plain && s.world.bar.look == .Some(s.dock.look())
+        s.say(.Music(.Set(prefs.turn(prefs.MUSIC_SONG_THEME, false))))
+        assert s.dock.look() == plain && s.world.bar.look == .Some(plain.clone())
+    }
+}
+
+test "a command of the launcher reaches its feature by its id" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Run("awake"))
+        assert s.gauges.awake.on
+        assert s.asks.any({ a => a is .Shared(.Tell { title, .. }) && title == "Keeping the Mac awake" })
+        let before = s.clocks.pomodoro_runs()
+        s.say(.Run("pomodoro"))
+        assert s.clocks.pomodoro_runs() != before
+        s.asks = []
+        s.say(.Run("toggle.nightShift"))
+        assert s.asks.any({ a => a is .Outside(.FlipSystem { id }) && id == "nightShift" })
+        s.say(.Run("daylight.settings"))
+        assert s.settings.open && s.settings.router.pane == "daylight"
+    }
+}
+
+test "the Library adds a widget to the bar, and a preset can be taken back" {
+    provide { Counting } {
+        let s = with_tiles([piece("clock", .DigitalClock)])
+        s.say(.Library(.Add { kind: .Weather, size: .Medium }))
+        assert s.dock.layout.tiles().any({ t => t.kind == .Weather && t.size == .Medium })
+        let mine = s.dock.layout.tiles()
+        s.say(.Library(.Use(layout.presets()[0].name.clone())))
+        assert s.dock.layout.tiles() != mine
+        s.say(.Library(.UndoUse))
+        assert s.dock.layout.tiles() == mine
+    }
+}
+
+test "the menu of a tile starts with what its kind adds" {
+    provide { Counting } {
+        let s = with_tiles([piece("sky", .Weather), piece("cpu", .Cpu)])
+        s.say(.Dock(.Menu { id: "sky" }))
+        assert s.asks.len() == 1
+        assert s.asks[0] is .Menu(entries) && entries[0] is .Item(one) && one.title == "Refresh Now"
+        s.asks = []
+        s.say(.Dock(.Menu { id: "cpu" }))
+        assert s.asks[0] is .Menu(entries) && !entries.is_empty() && !entries.any({ e => e is .Item(one) && one.title == "Refresh Now" })
+    }
+}
+
+test "a round face chosen in a menu is kept with the tile" {
+    provide { Counting } {
+        let s = with_tiles([piece("week", .Listening)])
+        s.say(.Music(.Mark { id: "week", label: .Some("last") }))
+        assert s.dock.layout.tile("week") is .Some(t) && t.label == .Some("last")
+        assert s.asks.any({ a => a is .Dock(.SaveLayout) })
+    }
+}
+
+test "files dropped on a shelf are on it" {
+    provide { Counting } {
+        let s = with_tiles([piece("shelf", .Shelf)])
+        s.wish(.Shelve { files: ["/Users/me/a.txt"] })
+        assert folders.shelf(s.prefs).len() == 1
+    }
+}
+
+test "the panel tells the gauges which of its tabs is open, and closes before the displays sleep" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Library(.Status { other: false, icon: .Some(place.Rect { x: 1000.0, y: 880.0, w: 20.0, h: 20.0 }), area: s.world.displays[0].visible }))
+        assert s.library.panel.open && s.needs_pointer() && s.gauges.tab is .Some(_)
+        s.say(.Gauges(.SleepDisplays))
+        assert !s.library.panel.open && s.gauges.tab is .None
+    }
+}
+
+test "an address that was opened goes to the feature it is for" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Link("perch://nothing"))
+        assert s.asks.is_empty()
+    }
+}
+
+priv fn still(s: State, mut v: ui.View<Msg>) { shown_tile(s, s.dock.layout.tiles()[0], film.Tile.new(s.dock.look(), 52.0), s.pictures_of(.Dock), mut v) }
+
+test "the tiles on the bar say what they are, those in a picture of it take no clicks" {
+    provide { Counting } {
+        let s = with_tiles([layout.Tile { path: .Some("/Applications"), ..piece("apps", .Folder) }])
+        let one = s.dock.layout.tiles()[0].clone()
+        assert s.tip(one) != ""
+        let w = ui.Scene.open<Msg>(256, 100.0, 100.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, still)
+        w.input_with(mut s, .Down { x: 26.0, y: 26.0 }, still, tell)
+        w.input_with(mut s, .Up { x: 26.0, y: 26.0 }, still, tell)
+        assert !s.folders.is_open()
+    }
+}

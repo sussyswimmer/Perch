@@ -5,25 +5,42 @@ Package {
     entry: "perch.main"
     deps: [
         Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "clocks", caps: [.Fs] }
+        Dep { name: "clocks_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "core", caps: [.Fs] }
         Dep { name: "dock" }
         Dep { name: "film" }
+        Dep { name: "folders", caps: [.Fs] }
+        Dep { name: "folders_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "gauges", caps: [.Fs] }
+        Dep { name: "gauges_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "hover", caps: [.Fs] }
+        Dep { name: "hover_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "layout" }
+        Dep { name: "library", caps: [.Fs] }
+        Dep { name: "library_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "mac", allow_ffi: true }
         Dep { name: "mac_input", allow_ffi: true }
         Dep { name: "mac_menus", allow_ffi: true }
         Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
         Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
         Dep { name: "mac_views", allow_ffi: true }
         Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "music", caps: [.Fs] }
+        Dep { name: "music_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "notes", caps: [.Fs] }
         Dep { name: "notes_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "outside", caps: [.Fs] }
+        Dep { name: "outside_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "place" }
         Dep { name: "prefs" }
+        Dep { name: "runner", allow_ffi: true }
+        Dep { name: "settings", caps: [.Fs] }
+        Dep { name: "settings_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "time", source: .Blood, caps: [.Fs] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "runner", allow_ffi: true }
         Dep { name: "world", caps: [.Fs] }
     ]
     // For `std.Unsafe`, which a few services need to call what they found by name.

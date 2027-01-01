@@ -1,0 +1,94 @@
+/// Which pane is open, the way back, and what the search finds.
+namespace settings
+
+pub struct Pane {
+    pub id: str
+    pub title: str
+    pub symbol: str
+    /// One line on what the pane is for.
+    pub summary: str
+}
+
+/// The pane with this id. An id nobody knows is General, so a link from an older file still opens.
+pub fn pane_info(id: str) -> Pane {
+    let at = PANES.find_index({ p => p.0 == id }) ?? 0
+    let (name, title, symbol, summary) = PANES[at]
+    Pane { id: name.clone(), title: title.clone(), symbol: symbol.clone(), summary: summary.clone() }
+}
+
+pub fn is_pane(id: str) -> bool { PANES.any({ p => p.0 == id }) }
+
+/// The symbol without its fill, for the title over the pane.
+pub fn Pane.outline(p: Pane) -> str { std.text.strip_suffix(p.symbol, ".fill") catch { _ => p.symbol.clone() } }
+
+/// Every pane from the top of the sidebar to its end, for the arrow keys.
+pub fn sidebar_order() -> Vec<str> {
+    let all: Vec<str> = []
+    for g in SIDEBAR { for id in std.text.split(g.1, " ") { all.push(id.clone()) } }
+    all
+}
+
+/// One line of the search: a pane, or the name of a setting in it.
+@derive(Eq, Show)
+pub struct Hit { pub pane: str, pub text: str }
+
+priv fn push_plain(mut out: str, c: std.text.Char) {
+    match std.text.decompose(c) {
+        .Some(.Pair(a, b)) => { push_plain(mut out, a); push_plain(mut out, b) }
+        .Some(.Single(a)) => push_plain(mut out, a)
+        .None => if std.text.combining_class(c) == 0 { out.push_char(c) }
+    }
+}
+
+/// Whether the text holds the words. Case and accents do not count.
+pub fn found_in(text: str, wanted: str) -> bool {
+    let plain = ""
+    for c in wanted.chars() { push_plain(mut plain, c) }
+    launcher.holds_any_case(text, plain)
+}
+
+/// The panes whose own name holds the words come first, then single settings. Case and accents do
+/// not count.
+pub fn hits(query: str) -> Vec<Hit> {
+    let wanted = launcher.trim(query)
+    if wanted == "" { return [] }
+    let found: Vec<Hit> = [Hit { pane: p.0.clone(), text: p.1.clone() } for p in PANES if found_in(p.1, wanted)]
+    for p in PANES {
+        for word in keywords(p.0) {
+            if found_in(word, wanted) { found.push(Hit { pane: p.0.clone(), text: word.clone() }) }
+        }
+    }
+    found
+}
+
+pub struct Router {
+    pub pane: str = "general"
+    pub back: Vec<str> = []
+    pub forward: Vec<str> = []
+}
+
+/// Opens a pane. The one before it stays on the way back, and the way forward ends here.
+pub fn Router.go(mut r: Router, pane: str) {
+    if pane == r.pane || !is_pane(pane) { return }
+    r.back.push(r.pane.clone())
+    r.forward = []
+    r.pane = pane.clone()
+}
+
+pub fn Router.go_back(mut r: Router) {
+    let to = r.back.pop() catch { _ => return }
+    r.forward.push(std.mem.replace(mut r.pane, move to))
+}
+
+pub fn Router.go_forward(mut r: Router) {
+    let to = r.forward.pop() catch { _ => return }
+    r.back.push(std.mem.replace(mut r.pane, move to))
+}
+
+/// The pane `by` places further in the sidebar, which has a first and a last one.
+pub fn Router.step(mut r: Router, by: i64) {
+    let order = sidebar_order()
+    let .Some(at) = order.find_index({ id => id == r.pane }) else { return }
+    let to = std.num.clamp(at.to_i64() + by, 0i64, order.len().to_i64() - 1)
+    r.go(order[to.to_u64()])
+}

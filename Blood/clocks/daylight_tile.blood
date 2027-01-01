@@ -1,0 +1,100 @@
+/// Daylight on the bar: how much of a range of hours is left, and the readout beside the notch.
+namespace clocks
+
+/// What the tile shows: one range by its id in the label, or the one in progress.
+fn State.daylight_of(s: State, one: layout.Tile, p: prefs.Table, w: world.World) -> Option<(daylight.State, daylight.Settings)> {
+    let .Some(watch) = s.watch else { return .None }
+    .Some((watch.state(one.label.clone(), clock_now(p, w)), watch.settings.clone()))
+}
+
+fn State.daylight_tile<M>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let .Some((state, settings)) = s.daylight_of(one, p, w) else { return }
+    if one.size == .Compact { daylight_ring(t, state, settings, p, w, mut v) } else { daylight_dots(one, t, state, settings.remaining, p, w, mut v) }
+}
+
+/// A ring with the share or the time in the middle, and the name under it.
+priv fn daylight_ring<M>(t: film.Tile, state: daylight.State, settings: daylight.Settings, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let u = t.u()
+    let share = if state.now is .Some(n) { n.share(settings.remaining) } else { 0.0 }
+    let going = state.now is .Some(_)
+    v.col("ring", ui.Box { w: .Hug, gap: 3.0 * u, align: .Center }) { mut v =>
+        v.stack("gauge", ui.Box { w: points(33.0 * u), h: points(33.0 * u) }) { mut v =>
+            t.ring(mut v, "share", 33.0 * u, share, t.fg(), 3.5 * u)
+            v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                figures(t, mut v, "words", ring_words(state, settings, p, w), if going { 9.0 } else { 7.5 }, if going { t.fg() } else { t.dim() }, .Bold, 21.0 * u, 0.6)
+            }
+        }
+        name_line(t, mut v, daylight_title(state), 8.5, t.dim(), 48.0 * u)
+    }
+}
+
+/// A name in the face of the tile, smaller when it is long and cut when it is longer than that.
+priv fn name_line<M>(t: film.Tile, mut v: ui.View<M>, text: str, size: f32, color: ui.Color, room: f32) {
+    let wide = v.measure_text(text, t.type_of(size, .Semibold))
+    let fit = if wide > room { size * std.num.clamp(room / wide, 0.7, 1.0) } else { size }
+    let shown = film.fitted(mut v, text, fit * t.u(), .Semibold, room)
+    t.text(mut v, "name", shown, fit, color, .Semibold)
+}
+
+/// The name and the time left, one dot for every quarter hour (every five minutes when wide) lit up
+/// to now, and the start and the end.
+priv fn daylight_dots<M>(one: layout.Tile, t: film.Tile, state: daylight.State, remaining: bool, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let wide = one.size == .Wide
+    let u = t.u()
+    let count = stretch_dots(state, wide)
+    let current: Option<u64> = if state.now is .Some(n) { .Some(std.num.min(count - 1, (n.fraction * count.to_f64()).floor().max(0.0).to_u64())) } else { .None }
+    let (columns, rows) = if wide { dot_grid(count, 34, 16) } else { dot_grid(count, 18, 8) }
+    // The medium tile has room for the time alone beside the name, the wide one adds the share.
+    let headline = if state.now is .Some(n) {
+        let time = daylight.hours_text(n.whole_minutes(remaining))
+        if wide { "$time ${left(remaining)} · ${daylight.percent_text(n.share(remaining))}" } else { time }
+    } else { idle_line(state, p, w) }
+    let (from, to): (str, str) = if state.now is .Some(n) { (clock_at(n.start, p, w), clock_at(n.end, p, w)) } else { (" ", " ") }
+    let across = width_of(one, t) - 18.0 * u
+    let high = t.h.to_f32() - 42.0 * u
+    v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 3.0 * u, pad: ui.Insets.xy(9.0 * u, 6.0 * u), align: .Start }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: points(13.5 * u), align: .Center, justify: .SpaceBetween }) { mut v =>
+            let side = v.measure_text(headline, mono(t, 9.5, .Semibold))
+            let title = film.fitted(mut v, daylight_title(state), 11.0 * u, .Semibold, across - side - 10.0 * u)
+            t.text(mut v, "title", title, 11.0, t.fg(), .Semibold)
+            figures(t, mut v, "left", headline, 9.5, if state.now is .Some(_) { t.fg() } else { t.dim() }, .Semibold)
+        }
+        let field = globe.DotField { columns, rows, filled: current ?? 0, total: count, marked: current, by_column: false }
+        dots(mut v, "dots", across, high, field.layout(across.to_f64(), high.to_f64()), t.shade(LIT), t.faint(), t.fg())
+        v.row("foot", ui.Box { w: .Fill, h: points(10.5 * u), align: .Center, justify: .SpaceBetween }) { mut v =>
+            figures(t, mut v, "from", from, 8.5, t.dim(), .Semibold)
+            if wide && state.now is .Some(_) && next_line(state, p, w) is .Some(line) { figures(t, mut v, "next", line, 8.5, t.dim(), .Semibold) }
+            figures(t, mut v, "to", to, 8.5, t.dim(), .Semibold)
+        }
+    }
+}
+
+/// "Next: Gym 18:30", for the wide tile while a range is going.
+fn next_line(state: daylight.State, p: prefs.Table, w: world.World) -> Option<str> {
+    let .Some(name) = state.next_name else { return .None }
+    let .Some(next) = state.next else { return .None }
+    if !is_today(next, w) { return .None }
+    .Some("Next: ${named(name)} ${clock_at(next, p, w)}")
+}
+
+/// A small ring and the time left, to the right of the notch at rest.
+fn State.daylight_chip<M>(s: State, side: f32, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let .Some(chip) = s.chip(p, w) else { return }
+    let on = film.Ground { color: film.BLACK }
+    let ink = on.white(0.85)
+    v.row("daylight", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        arc_ring(mut v, "ring", side, chip.share, 2.5, on.white(0.13), ink)
+        v.text("text", chip.text, v.style(ui.Style { color: .Some(ink), font: ui.Font { tabular_digits: true, ..film.type_of(11.0, .Bold) } }))
+    }
+    v.describe_label("${named(chip.name)}, ${chip.text} ${left(chip.remaining)}")
+}
+
+/// A ring clockwise from the top, for what stands outside a tile.
+fn arc_ring<M>(mut v: ui.View<M>, key: str, side: f32, share: f64, width: f32, under: ui.Color, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: side, h: side }) { mut c =>
+        let (middle, radius) = (ui.canvas.Pt.new(side * 0.5, side * 0.5), (side - width) * 0.5)
+        c.arc(middle, radius, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width, ink: under })
+        c.arc(middle, radius, -0.25 * std.f32.TAU, (share.clamp(0.004, 1.0).to_f32() - 0.25) * std.f32.TAU, ui.canvas.StrokeStyle { width, ink })
+    }
+    v.decorative()
+}

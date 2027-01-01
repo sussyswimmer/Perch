@@ -1,0 +1,513 @@
+namespace hover
+
+/// The feature with a world around it, a clock, and a timer and looks at the pointer as the app has them.
+struct Bench {
+    s: State = State {}
+    w: world.World
+    p: prefs.Table
+    /// When the pointer is looked at next.
+    look_at: f64 = 0.0
+    asks: Vec<Ask> = []
+}
+
+priv const START: f64 = 1000.0
+
+/// A bar of 900 points with a clock at 420, a folder, the weather, the music and two open apps, and
+/// one app that is not open.
+priv fn bench() -> Bench {
+    let w = world.World.new(START)
+    let spots: [(str, layout.Kind, str)] = [
+        ("clock", .DotClock, ""), ("folder", .Folder, "/F"), ("weather", .Weather, ""), ("music", .Music, "")
+        ("a", .App, "/A.app"), ("b", .App, "/B.app"), ("shut", .App, "/C.app"), ("cpu", .Cpu, "")
+    ]
+    w.bar = world.Bar { rect: place.Rect { x: 270.0, y: 6.0, w: 900.0, h: 72.0 }, radius: 24.0, side: 56.0 }
+    let x = 420.0
+    for (id, kind, path) in spots {
+        w.bar.spots.push(world.Spot { id: id.clone(), kind, path: path.clone(), rect: place.Rect { x, y: 14.0, w: 56.0, h: 56.0 } })
+        x += 64.0
+    }
+    w.apps = [world.App { pid: 7, name: "A", path: "/A.app" }, world.App { pid: 8, name: "B", path: "/B.app" }]
+    let b = Bench { w: move w, p: prefs.Table.new() }
+    b
+}
+
+priv fn Bench.tell(mut b: Bench, move msg: Msg) {
+    let out: Vec<Ask> = []
+    update(mut b.s, move msg, b.p, b.w, mut out)
+    for ask in out {
+        if ask is .Shared(.Publish(fact)) { let _ = b.w.learn(fact) }
+        // The window comes up, and the app says what it may.
+        b.asks.push(ask.clone())
+    }
+}
+
+/// Lets time pass in steps of five milliseconds.
+priv fn Bench.pass(mut b: Bench, seconds: f64) {
+    let end = b.w.here.now + seconds
+    while b.w.here.now < end - 0.0001 {
+        b.w.here.now += 0.005
+        if b.s.card is .Some(_) && !b.s.dressed { b.tell(.Dressed(.Card)) }
+        if b.s.alarm.at != 0.0 && b.w.here.now >= b.s.alarm.at { b.tell(.Due) }
+        if b.w.here.now >= b.look_at {
+            b.look_at = b.w.here.now + 0.12
+            if b.s.needs_pointer(b.w) { b.tell(.News(.Pointer)) }
+        }
+    }
+}
+
+priv fn Bench.at(mut b: Bench, x: f64, y: f64) { b.w.pointer = place.Point { x, y } }
+
+/// The pointer comes to a piece of the bar, or with an empty id leaves the bar sideways.
+priv fn Bench.over(mut b: Bench, id: str) {
+    if b.w.bar.spot(id) is .Some(spot) { b.at(spot.rect.x + 28.0, 40.0) } else { b.at(30.0, 40.0) }
+    b.w.bar.over = id.clone()
+    b.tell(.News(.Hover))
+}
+
+priv fn Bench.card(b: Bench) -> str { if b.s.card is .Some(c) { c.id.clone() } else { "" } }
+priv fn Bench.preview(b: Bench) -> str { if b.s.preview is .Some(c) { c.id.clone() } else { "" } }
+priv fn Bench.thumbs(b: Bench) -> Vec<Thumb> { if b.s.preview is .Some(c) { c.thumbs.clone() } else { [] } }
+priv fn Bench.inside(b: Bench) -> Inside { if b.s.preview is .Some(c) { c.inside() } else { .Empty } }
+
+priv fn Bench.opened(id: str) -> Bench {
+    let b = bench()
+    b.over(id)
+    b.pass(0.5)
+    b
+}
+
+priv fn stand(tile_x: f64, wide: f64 = 900.0) -> Stand {
+    Stand {
+        bar: place.Rect { x: 720.0 - wide / 2.0, y: 6.0, w: wide, h: 72.0 }, radius: 24.0
+        tile: place.Rect { x: tile_x, y: 14.0, w: 56.0, h: 56.0 }, screen: place.Rect { w: 1440.0, h: 900.0 }
+    }
+}
+
+test "a tile has the card of its kind, and most have none" {
+    assert Topic.of(.NumeralClock) == .Some(.Clock) && Topic.of(.TimeConverter) == .Some(.Clock)
+    assert Topic.of(.MonthGrid) == .Some(.Calendar) && Topic.of(.Events) == .Some(.Calendar)
+    assert Topic.of(.Battery) == .Some(.System) && Topic.of(.TopCpu) == .Some(.System)
+    assert Topic.of(.App) == .None && Topic.of(.Folder) == .None && Topic.of(.DaysLeft) == .None && Topic.of(.Daylight) == .None
+    assert [t.name() for t in [Topic.Clock, .Calendar, .Weather, .Music, .System]] == ["clock", "calendar", "weather", "music", "system"]
+    assert Topic.Clock.size() == (604.0, 292.0) && Topic.System.size() == (428.0, 318.0)
+}
+
+test "a card stands over the middle of its tile while both shoulders find room" {
+    // The bar goes from 270 to 1170. A card of 328 needs 44 points at each side.
+    assert stand(692.0).fit(328.0) == Fit { x: 556.0 }
+    assert stand(450.0).fit(328.0) == Fit { x: 314.0 }
+    assert stand(449.9).fit(328.0) == Fit { x: 270.0, flush_left: true }
+    assert stand(934.0).fit(328.0) == Fit { x: 798.0 }
+    assert stand(934.1).fit(328.0) == Fit { x: 842.0, flush_right: true }
+}
+
+test "a card that the bar cannot carry floats, and stays on the screen" {
+    assert !stand(692.0, 372.0).fit(328.0).floating
+    assert stand(692.0, 371.9).fit(328.0) == Fit { x: 556.0, floating: true }
+    assert stand(10.0, 200.0).fit(328.0) == Fit { x: 8.0, floating: true }
+    assert stand(1400.0, 200.0).fit(328.0) == Fit { x: 1104.0, floating: true }
+    // On a screen that is too small the left side counts.
+    let small = Stand { screen: place.Rect { w: 600.0, h: 400.0 }, ..stand(300.0, 200.0) }
+    assert small.fit(604.0) == Fit { x: 8.0, floating: true }
+}
+
+test "the card's window goes from the middle of the bar to 340 points over it" {
+    let g = stand(692.0)
+    assert g.window() == place.Rect { x: 0.0, y: 42.0, w: 1440.0, h: 376.0 }
+    assert g.reach(.Weather) == place.Rect { x: 556.0, y: 70.0, w: 328.0, h: 288.0 }
+    assert g.solid(.Weather) == ui.Rect { x: 556.0, y: 60.0, w: 328.0, h: 288.0 }
+    assert stand(692.0, 300.0).reach(.Weather).h == 296.0
+    let second = Stand { screen: place.Rect { x: 1440.0, w: 1440.0, h: 900.0 }, bar: place.Rect { x: 1710.0, y: 6.0, w: 900.0, h: 72.0 }, tile: place.Rect { x: 2132.0, y: 14.0, w: 56.0, h: 56.0 }, radius: 24.0 }
+    assert second.fit(328.0).x == 556.0 && second.reach(.Weather).x == 1996.0
+}
+
+test "a preview is as large as what it shows, and stays on the screen" {
+    assert Inside.Windows(1).size() == (224.0, 197.0)
+    assert Inside.Windows(3).size() == (644.0, 197.0)
+    assert Inside.Empty.size().0 == 224.0 && Inside.Waiting.size() == (224.0, 92.0) && Inside.Barred.size().0 == 254.0
+    let icon = place.Rect { x: 700.0, y: 14.0, w: 56.0, h: 56.0 }
+    let screen = place.Rect { w: 1440.0, h: 900.0 }
+    assert preview_place((224.0, 197.0), icon, 17.0, screen) == place.Rect { x: 616.0, y: 97.0, w: 224.0, h: 197.0 }
+    assert preview_place((224.0, 197.0), place.Rect { x: 20.0, ..icon }, 0.0, screen).x == 8.0
+    assert preview_place((224.0, 197.0), place.Rect { x: 1400.0, ..icon }, 0.0, screen).x == 1208.0
+    assert preview_place((1694.0, 197.0), icon, 0.0, screen).x == 8.0
+}
+
+test "a card opens after the pointer rested for 0.24 seconds" {
+    let b = bench()
+    b.over("weather")
+    b.pass(0.23)
+    assert b.card() == "" && b.s.needs_pointer(b.w)
+    b.pass(0.015)
+    assert b.card() == "weather" && !b.s.open && b.w.card == .Some("weather")
+    b.pass(0.04)
+    assert b.s.open && b.s.holds(b.p, b.w)
+}
+
+test "a pointer that only passes opens nothing" {
+    let b = bench()
+    b.over("weather")
+    b.pass(0.2)
+    b.over("folder")
+    b.pass(1.0)
+    assert b.card() == "" && !b.s.needs_pointer(b.w) && b.s.alarm.at == 0.0
+}
+
+test "from an open card the next one comes after 0.17 seconds, in the same window" {
+    let b = Bench.opened("weather")
+    let shown = b.s.shown
+    b.over("clock")
+    b.pass(0.16)
+    assert b.card() == "weather"
+    b.pass(0.02)
+    assert b.card() == "clock" && b.s.open && b.s.shown == shown && b.w.card == .Some("clock")
+    b.over("weather")
+    b.over("clock")
+    b.pass(0.5)
+    assert b.card() == "clock" && b.s.open
+}
+
+test "a card goes 0.28 seconds after the pointer left the tile, and its window 0.24 seconds later" {
+    let b = Bench.opened("weather")
+    b.over("")
+    b.pass(0.26)
+    assert b.s.open
+    // The next look at the pointer may take 0.12 seconds.
+    b.pass(0.15)
+    assert !b.s.open && b.card() == "weather" && !b.s.is_up() && !b.s.holds(b.p, b.w)
+    b.pass(0.25)
+    assert b.card() == "" && b.w.card == .None && !b.s.needs_pointer(b.w) && b.s.alarm.at == 0.0
+}
+
+test "without a look at the pointer a card goes all the same" {
+    let b = Bench.opened("weather")
+    b.look_at = START * 2.0
+    b.over("")
+    b.pass(0.42)
+    assert b.s.open
+    b.pass(0.02)
+    assert !b.s.open
+}
+
+test "on the card the pointer keeps it, and off it the card goes" {
+    let b = Bench.opened("weather")
+    let g = b.s.stand(b.w) ?? Stand {}
+    let r = g.reach(.Weather)
+    b.w.bar.over = ""
+    b.at(r.x + 20.0, r.y + 4.0)
+    b.tell(.News(.Hover))
+    b.pass(3.0)
+    assert b.s.open
+    b.at(r.x + 20.0, r.far() + 1.0)
+    b.pass(0.27)
+    assert b.s.open
+    b.pass(0.27)
+    assert !b.s.open
+}
+
+test "when no leaving is told, a card goes after the pointer was away for 0.6 seconds" {
+    let b = Bench.opened("weather")
+    // Within 14 points of the card the pointer is still near.
+    let r = (b.s.stand(b.w) ?? Stand {}).around(.Weather)
+    b.at(r.x + 1.0, r.far() - 1.0)
+    b.pass(2.0)
+    assert b.s.open
+    b.at(r.x - 1.0, r.far() - 1.0)
+    // The last look that found it near may be 0.12 seconds old.
+    b.pass(0.47)
+    assert b.s.open
+    b.pass(0.27)
+    assert !b.s.open
+}
+
+test "what is open over the bar makes a card wait" {
+    let b = bench()
+    b.w.popover = .Some(world.Popover { name: "timer", by: .Spot("x"), rect: place.Rect {} })
+    b.over("weather")
+    b.pass(1.0)
+    assert b.card() == "" && b.s.waiting
+    b.w.popover = .None
+    b.pass(0.12)
+    assert b.card() == "" && !b.s.waiting
+    b.pass(0.25)
+    assert b.card() == "weather"
+}
+
+test "a pressed button makes a card wait, and keeps an open one" {
+    let b = bench()
+    b.over("weather")
+    b.w.pressed = true
+    b.pass(1.0)
+    assert b.card() == "" && b.s.waiting
+    b.w.pressed = false
+    b.pass(0.5)
+    assert b.card() == "weather"
+    b.w.pressed = true
+    b.over("")
+    b.pass(2.0)
+    assert b.s.open
+    b.w.pressed = false
+    b.pass(0.8)
+    assert !b.s.open
+}
+
+test "a popover of something else closes the card, its own one keeps it" {
+    let b = Bench.opened("music")
+    assert b.card() == ""
+    b.w.media = world.Media { loaded: true }
+    b.over("")
+    b.over("music")
+    b.pass(0.5)
+    assert b.card() == "music"
+    b.w.popover = .Some(world.Popover { name: "card.volume", by: .Spot("x"), rect: place.Rect {} })
+    b.tell(.News(.Popover))
+    b.over("")
+    b.pass(2.0)
+    assert b.s.open
+    b.asks = []
+    b.tell(.CloseCard)
+    assert !b.s.open && b.asks.any({ a => a == .Shared(.ClosePopover { name: "card.volume" }) })
+    let b = Bench.opened("weather")
+    b.w.popover = .Some(world.Popover { name: "timer", by: .Spot("x"), rect: place.Rect {} })
+    b.tell(.News(.Popover))
+    assert !b.s.open
+}
+
+test "music opens only with something loaded, and lets an open card go" {
+    let b = Bench.opened("weather")
+    b.over("music")
+    b.pass(0.45)
+    assert !b.s.open
+    b.w.media = world.Media { loaded: true }
+    b.over("")
+    b.over("music")
+    b.pass(0.3)
+    assert b.card() == "music"
+}
+
+test "typing keeps the card until the keyboard is gone" {
+    let b = Bench.opened("clock")
+    b.tell(.Typing(true))
+    b.over("")
+    b.pass(3.0)
+    assert b.s.open
+    b.tell(.KeysGone)
+    b.pass(0.45)
+    assert !b.s.open && !b.s.typing
+}
+
+test "a card of another tile ends the typing" {
+    let b = Bench.opened("clock")
+    b.tell(.Typing(true))
+    b.over("weather")
+    b.pass(1.0)
+    assert b.card() == "clock" && b.s.waiting
+    b.tell(.Typing(false))
+    b.pass(0.4)
+    assert b.card() == "weather"
+}
+
+test "the setting, a busy bar, a hidden bar and a tile that is gone close the card" {
+    let b = Bench.opened("weather")
+    b.p.set_flag(prefs.HOVER_CARDS, false)
+    b.tell(.News(.Settings))
+    assert !b.s.open
+    b.over("")
+    b.over("weather")
+    b.pass(1.0)
+    assert b.card() == ""
+    let b = Bench.opened("weather")
+    b.w.bar.busy = true
+    b.tell(.News(.Bar))
+    assert !b.s.open
+    b.over("clock")
+    b.pass(1.0)
+    assert b.card() == ""
+    let b = Bench.opened("weather")
+    b.w.bar.away = true
+    b.tell(.News(.Bar))
+    assert !b.s.open
+    let b = Bench.opened("weather")
+    b.w.bar.spots = []
+    b.w.bar.over = ""
+    b.tell(.News(.Bar))
+    assert !b.s.open
+}
+
+test "a card follows its tile" {
+    let b = Bench.opened("weather")
+    b.w.bar.spots[2].rect.x = 600.0
+    b.tell(.News(.Bar))
+    assert b.s.open && (b.s.stand(b.w) ?? Stand {}).fit(328.0).x == 464.0
+}
+
+test "what works over the bar closes both and lets nothing open" {
+    let b = Bench.opened("weather")
+    b.tell(.Block { by: "swoop", on: true })
+    assert !b.s.open
+    b.over("clock")
+    b.pass(1.0)
+    assert b.card() == "" && b.s.waiting
+    b.tell(.Block { by: "swoop", on: false })
+    b.pass(0.5)
+    assert b.card() == "clock"
+}
+
+test "a card that comes back while it goes grows on without waiting for a new window" {
+    let b = Bench.opened("weather")
+    b.tell(.CloseCard)
+    b.over("")
+    b.pass(0.005)
+    b.over("clock")
+    b.pass(0.2)
+    assert b.card() == "weather" && !b.s.open
+    b.pass(0.08)
+    assert b.card() == "clock"
+    b.pass(0.03)
+    assert b.s.open && b.w.card == .Some("clock")
+}
+
+test "the windows of an open app show after 0.38 seconds, those of the next after 0.08" {
+    let b = bench()
+    b.over("a")
+    b.pass(0.37)
+    assert b.preview() == ""
+    b.pass(0.015)
+    assert b.preview() == "a" && b.asks.any({ a => a == .Look { turn: 1, pid: 7 } })
+    b.over("b")
+    b.pass(0.07)
+    assert b.preview() == "a"
+    b.pass(0.015)
+    assert b.preview() == "b" && b.asks.any({ a => a == .Look { turn: 2, pid: 8 } })
+}
+
+test "an app that is not open, and the setting, show none and close the one there is" {
+    let b = Bench.opened("a")
+    b.over("shut")
+    assert b.preview() == ""
+    b.pass(1.0)
+    assert b.preview() == "" && !b.s.needs_pointer(b.w)
+    let b = Bench.opened("a")
+    b.p.set_flag(prefs.PREVIEWS, false)
+    b.tell(.News(.Settings))
+    assert b.preview() == ""
+    b.over("b")
+    b.pass(1.0)
+    assert b.preview() == ""
+}
+
+test "a preview goes 0.32 seconds after the pointer left the icon, and stays while it is on the preview" {
+    let b = Bench.opened("a")
+    b.over("")
+    b.pass(0.31)
+    assert b.preview() == "a"
+    b.pass(0.14)
+    assert b.preview() == ""
+    let b = Bench.opened("a")
+    let r = b.s.preview_rect(b.p, b.w) ?? place.Rect {}
+    b.w.bar.over = ""
+    b.at(r.x + 30.0, r.y + 30.0)
+    b.tell(.News(.Hover))
+    b.pass(3.0)
+    assert b.preview() == "a" && b.s.holds(b.p, b.w)
+    b.at(r.x + 30.0, r.far() + 15.0)
+    assert b.s.holds(b.p, b.w)
+    b.pass(0.3)
+    assert b.preview() == "a"
+    b.pass(0.3)
+    assert b.preview() == ""
+}
+
+test "when no leaving is told, a preview goes after the pointer was away for 0.6 seconds" {
+    let b = Bench.opened("a")
+    b.at(700.0, 5.0)
+    b.pass(2.0)
+    assert b.preview() == "a"
+    b.at(30.0, 600.0)
+    b.pass(0.47)
+    assert b.preview() == "a"
+    b.pass(0.27)
+    assert b.preview() == ""
+}
+
+test "the pictures come one by one, and late ones of another app are dropped" {
+    let b = Bench.opened("a")
+    b.tell(.Allowed { turn: 1, see: true, control: true })
+    assert b.inside() == .Waiting
+    b.tell(.Found { turn: 1, thumbs: [Thumb { id: 4, title: "One" }, Thumb { id: 5 }] })
+    assert b.inside() == .Windows(2)
+    b.tell(.Taken { turn: 1, id: 5, picture: .Some(world.Held { number: 1, serial: 2 }) })
+    b.tell(.Taken { turn: 1, id: 4, picture: .None })
+    b.tell(.Taken { turn: 0, id: 4, picture: .Some(world.Held { number: 1, serial: 2 }) })
+    assert [(t.picture is .Some(_), t.failed) for t in b.thumbs()] == [(false, true), (true, false)]
+    b.over("b")
+    b.pass(0.2)
+    b.tell(.Found { turn: 1, thumbs: [Thumb { id: 4 }] })
+    assert b.thumbs().is_empty()
+}
+
+test "without the right to look at the screen it says so, and after asking it says what is left to do" {
+    let b = Bench.opened("a")
+    b.tell(.Allowed { turn: 1, see: false, control: false })
+    assert b.inside() == .Barred && !b.s.asked
+    b.tell(.Allow)
+    assert b.s.asked && b.asks.any({ a => a == .AskToSee })
+    b.tell(.Restart)
+    assert b.asks.any({ a => a == .Shared(.Relaunch) })
+}
+
+test "a click brings the window to the front and closes the preview" {
+    let b = Bench.opened("a")
+    b.tell(.Allowed { turn: 1, see: true, control: false })
+    b.tell(.Found { turn: 1, thumbs: [Thumb { id: 4, title: "One" }] })
+    b.tell(.Close { id: 4 })
+    assert !b.asks.any({ a => a is .Shut { .. } })
+    b.tell(.Focus { id: 4 })
+    assert b.preview() == ""
+    assert b.asks.any({ a => a == .Front { app: world.App { pid: 7, name: "A", path: "/A.app" }, thumb: Thumb { id: 4, title: "One" } } })
+}
+
+test "a closed window leaves at once, and after 0.4 seconds the windows are read again" {
+    let b = Bench.opened("a")
+    b.tell(.Allowed { turn: 1, see: true, control: true })
+    b.tell(.Found { turn: 1, thumbs: [Thumb { id: 4 }, Thumb { id: 5 }] })
+    b.tell(.Close { id: 4 })
+    assert b.asks.any({ a => a == .Shut { turn: 1, pid: 7, thumb: Thumb { id: 4 } } })
+    b.tell(.Shut { turn: 1, id: 4 })
+    assert [t.id for t in b.thumbs()] == [5u32]
+    b.pass(0.39)
+    assert b.s.turn == 1
+    b.pass(0.015)
+    assert b.s.turn == 2 && b.asks.any({ a => a == .Look { turn: 2, pid: 7 } })
+}
+
+test "a card takes the place of a preview" {
+    let b = Bench.opened("a")
+    b.over("weather")
+    b.pass(0.24)
+    assert b.preview() == "a"
+    b.pass(0.02)
+    assert b.preview() == "" && b.card() == "weather" && b.asks.any({ a => a == .Forget })
+}
+
+test "a look at the pointer draws only when something came of it" {
+    let b = Bench.opened("weather")
+    b.asks = []
+    b.pass(1.0)
+    assert b.asks.is_empty()
+    b.w.bar.over = ""
+    b.at(30.0, 600.0)
+    b.pass(0.8)
+    assert b.asks.any({ a => a == .Shared(.Redraw) })
+}
+
+test "nothing stays open behind a locked or dark screen" {
+    for news in [world.News.Locked, .Sleep, .ScreensOff] {
+        let b = Bench.opened("weather")
+        b.tell(.News(news))
+        assert !b.s.open
+        let b = Bench.opened("a")
+        b.tell(.News(news))
+        assert b.preview() == ""
+    }
+}

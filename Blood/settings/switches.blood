@@ -1,0 +1,175 @@
+/// The switch of every part of Perch. Each one reads and writes the same place as the toggle in its
+/// pane, so the two never differ.
+namespace settings
+
+/// Where the state of a switch lives.
+pub enum Store {
+    Flag(prefs.Flag)
+    /// The keys that switch Spaces, where "off" is one of the choices.
+    SpaceKeys
+    /// A tab of the notch, kept in the list of hidden ones.
+    Tab { name: str }
+    /// On while the id is not in the launcher's list of switched off commands.
+    Command { id: str }
+    /// The same list the other way round: on while the id is in it.
+    NotCommand { id: str }
+    /// One of the switches inside the settings of Daylight.
+    Daylight(DaylightSwitch)
+}
+
+@derive(Copy, Eq, Show)
+pub enum DaylightSwitch { Enabled, MenuBar, Notice }
+
+/// What macOS has to allow for a part to work, and why, in words for the person.
+@derive(Eq, Show)
+pub enum Need {
+    No
+    Access { why: str }
+    Screen { why: str }
+    SystemAudio { why: str }
+}
+
+pub struct Switch {
+    pub id: str
+    pub title: str
+    pub store: Store
+    /// The switch this one only works with.
+    pub needs: str = ""
+    pub ask: Need = .No
+    /// A switch that does the opposite, and goes off when this one goes on.
+    pub clears: Option<prefs.Flag> = .None
+}
+
+pub struct Group { pub id: str, pub title: str, pub switches: Vec<Switch> }
+
+/// Whether assistants may change icons. Kept here until the shared list of keys has it.
+pub const ICONS_ASSISTANTS: prefs.Flag = prefs.Flag { key: "icons.assistants", fallback: false }
+/// Whether apps are checked for updates once a week.
+pub const WEEKLY_UPDATES: prefs.Flag = prefs.Flag { key: "cleaner.weeklyUpdates", fallback: false }
+/// The launcher's commands that are switched off.
+pub const DISABLED: str = "launcher.disabled"
+pub const DAYLIGHT: str = "daylight.settings"
+/// The tabs of the notch in their order, which is also how the hidden ones are written down.
+pub const TABS: [str; 6] = ["home", "live", "calendar", "shelf", "clips", "timer"]
+
+priv const NO_SPACE_KEYS: str = "off"
+
+priv fn DaylightSwitch.field(d: DaylightSwitch) -> (str, bool) {
+    match d {
+        .Enabled => ("enabled", true)
+        .MenuBar => ("menuBar", false)
+        .Notice => ("noticeAtEnd", false)
+    }
+}
+
+priv fn daylight_fields(p: prefs.Table) -> Vec<(str, std.json.Value)> {
+    let .Some(text) = p.json(DAYLIGHT) else { return [] }
+    let value = std.json.Value.parse(text) catch { _ => return [] }
+    let .Object { keys, values } = value else { return [] }
+    [(keys[i].clone(), values[i].clone()) for i in 0..keys.len()]
+}
+
+pub fn hidden_tabs(p: prefs.Table) -> Vec<str> { prefs.split_list(p.word(prefs.NOTCH_HIDDEN_TABS)) }
+
+pub fn shows_tab(p: prefs.Table, tab: str) -> bool { !hidden_tabs(p).any({ t => t == tab }) }
+
+pub fn Switch.is_on(s: Switch, p: prefs.Table) -> bool {
+    match s.store {
+        .Flag(flag) => p.flag(flag)
+        .SpaceKeys => p.word(prefs.SPACE_KEYS) != NO_SPACE_KEYS
+        .Tab { name } => shows_tab(p, name)
+        .Command { id } => !p.words(DISABLED).any({ d => d == id })
+        .NotCommand { id } => p.words(DISABLED).any({ d => d == id })
+        .Daylight(part) => {
+            let (key, usual) = part.field()
+            for (name, value) in daylight_fields(p) { if name == key { return value.as_bool() ?? usual } }
+            usual
+        }
+    }
+}
+
+/// What changes in the settings when the person turns the switch. Empty for a tab that is the last
+/// one shown, which cannot go.
+pub fn Switch.turn(s: Switch, on: bool, p: prefs.Table) -> Vec<prefs.Change> {
+    if on == s.is_on(p) || (!on && s.is_last_tab(p)) { return [] }
+    let out: Vec<prefs.Change> = []
+    match s.store {
+        .Flag(flag) => out.push(prefs.turn(flag, on))
+        .SpaceKeys => if on {
+            let before = if p.has(prefs.SPACE_KEYS_LAST.key) { p.word(prefs.SPACE_KEYS_LAST) } else { "" }
+            out.push(prefs.word(prefs.SPACE_KEYS, if before == "" || before == NO_SPACE_KEYS { prefs.SPACE_KEYS.fallback } else { before }))
+        } else {
+            // The keys that were chosen come back with the switch.
+            out.push(prefs.word(prefs.SPACE_KEYS_LAST, p.word(prefs.SPACE_KEYS)))
+            out.push(prefs.word(prefs.SPACE_KEYS, NO_SPACE_KEYS))
+        }
+        .Tab { name } => {
+            let hidden = hidden_tabs(p)
+            if on { hidden.retain({ t => t != name }) } else { hidden.push(name.clone()) }
+            out.push(prefs.word(prefs.NOTCH_HIDDEN_TABS, std.text.join([t.clone() for t in TABS if hidden.any({ h => h == t })], ",")))
+        }
+        .Command { id } => out.push(prefs.words(DISABLED, listed(p.words(DISABLED), id, !on)))
+        .NotCommand { id } => out.push(prefs.words(DISABLED, listed(p.words(DISABLED), id, on)))
+        .Daylight(part) => {
+            let (key, _) = part.field()
+            let fields = daylight_fields(p)
+            fields.retain({ f => f.0 != key })
+            fields.push((key.clone(), std.json.Value.Bool { value: on }))
+            let lines: Vec<str> = ["${std.json.encode(f.0)}:${f.1.encode()}" for f in fields]
+            out.push(prefs.json(DAYLIGHT, "{${std.text.join(lines, ",")}}"))
+        }
+    }
+    if on && s.clears is .Some(other) { if p.flag(other) { out.push(prefs.turn(other, false)) } }
+    out
+}
+
+/// The list with the id in it or not. The order is the one the launcher writes.
+priv fn listed(list: [str], id: str, inside: bool) -> Vec<str> {
+    let out: Vec<str> = [d.clone() for d in list if d != id]
+    if inside { out.push(id.clone()) }
+    out.sort()
+    out
+}
+
+priv fn Switch.is_last_tab(s: Switch, p: prefs.Table) -> bool {
+    let .Tab { name } = s.store else { return false }
+    !TABS.any({ t => t != name && shows_tab(p, t) }) && shows_tab(p, name)
+}
+
+/// Every switch by its id, so that the chain of what needs what is quick to follow.
+pub struct Catalog { pub groups: Vec<Group>, priv at: std.Map<str, (u64, u64)> }
+
+pub fn Catalog.new() -> Catalog {
+    let groups = groups()
+    let at: std.Map<str, (u64, u64)> = std.Map.new()
+    for g in 0..groups.len() { for i in 0..groups[g].switches.len() { at.insert(groups[g].switches[i].id.clone(), (g, i)) } }
+    Catalog { groups, at }
+}
+
+pub fn Catalog.find(c: Catalog, id: str) -> Option<Switch> {
+    let (g, i) = c.at.get_cloned(id)?
+    .Some(c.groups[g].switches[i].clone())
+}
+
+/// Whether everything the switch needs is on.
+pub fn Catalog.reachable(c: Catalog, s: Switch, p: prefs.Table) -> bool {
+    if s.needs == "" { return true }
+    let .Some(parent) = c.find(s.needs) else { return true }
+    parent.is_on(p) && c.reachable(parent, p)
+}
+
+/// Whether the person can turn the switch now.
+pub fn Catalog.enabled(c: Catalog, s: Switch, p: prefs.Table) -> bool { c.reachable(s, p) && !s.is_last_tab(p) }
+
+/// How many parts run, and how many there are.
+pub fn Catalog.count(c: Catalog, p: prefs.Table) -> (u64, u64) {
+    let on: u64 = 0
+    let all: u64 = 0
+    for g in c.groups {
+        for s in g.switches {
+            all += 1
+            if s.is_on(p) && c.reachable(s, p) { on += 1 }
+        }
+    }
+    (on, all)
+}

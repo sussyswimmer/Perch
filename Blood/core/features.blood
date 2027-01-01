@@ -1,0 +1,159 @@
+/// The features with their messages, and what each of them asks: of another one, which is done here, or
+/// of macOS, which goes on to the app. A wish of `Ask.Shared` is anyone's, see `shared.blood`.
+namespace core
+
+/// A menu of a feature, at the pointer.
+fn State.menu<M: std.Storable>(mut s: State, move entries: Vec<film.Entry<M>>, wrap: |move M| -> Msg) {
+    s.asks.push(.Menu(film.wrapped(move entries, { move m => wrap(move m) })))
+}
+
+fn State.question<M: std.Storable>(mut s: State, move q: film.Question<M>, wrap: |move M| -> Msg) {
+    s.asks.push(.Question(film.asked(move q, { move m => wrap(move m) })))
+}
+
+fn State.to_notes(mut s: State, move m: notes.Msg) needs { layout.Ids } {
+    let out: Vec<notes.Ask> = []
+    notes.update(mut s.notes, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        s.asks.push(match move ask {
+            .Menu(entries) => .MenuIn { win: .Notes(.Pad), x: notes.MENU_AT.0, y: notes.MENU_AT.1, entries: film.wrapped(move entries, { move m => Msg.Notes(move m) }) }
+            other => .Notes(move other)
+        })
+    }
+}
+
+fn State.to_folders(mut s: State, move m: folders.Msg) needs { layout.Ids } {
+    let out: Vec<folders.Ask> = []
+    folders.update(mut s.folders, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Folders(move m) })
+            .Question(q) => s.question(move q, { move m => .Folders(move m) })
+            .Edit(change) => {
+                let l = s.dock.layout.clone()
+                // The notch has no tiles yet.
+                let notch: Vec<layout.Tile> = []
+                if folders.edited(mut l, mut notch, change) { s.to_dock(.Take(move l)) }
+            }
+            .ResetIcon { path } => s.to_library(.ResetIcon { path: move path })
+            other => s.asks.push(.Folders(move other))
+        }
+    }
+}
+
+fn State.to_hover(mut s: State, move m: hover.Msg) needs { layout.Ids } {
+    let out: Vec<hover.Ask> = []
+    hover.update(mut s.hover, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            other => s.asks.push(.Hover(move other))
+        }
+    }
+}
+
+fn State.to_library(mut s: State, move m: library.Msg) needs { layout.Ids } {
+    let out: Vec<library.Ask> = []
+    library.update(mut s.library, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Add { kind, size, path, label } => s.to_dock(.AddTile { kind, size, path: move path, label: move label })
+            .UsePreset(name) => s.to_dock(.UsePreset(move name))
+            .UndoPreset => s.to_dock(.UndoPreset)
+            .Edit(on) => s.to_dock(.Edit(on))
+            other => s.asks.push(.Library(move other))
+        }
+    }
+}
+
+fn State.to_settings(mut s: State, move m: settings.Msg) needs { layout.Ids } {
+    let out: Vec<settings.Ask> = []
+    settings.update(mut s.settings, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Settings(move m) })
+            .Question(q) => s.question(move q, { move m => .Settings(move m) })
+            .Layout(l) => s.to_dock(.Take(move l))
+            .Edit { on } => s.to_dock(.Edit(on))
+            .ResetIcon { path } => s.to_library(.ResetIcon { path: move path })
+            other => s.asks.push(.Settings(move other))
+        }
+    }
+}
+
+fn State.to_gauges(mut s: State, move m: gauges.Msg) needs { layout.Ids } {
+    if m.closes_panel() { s.to_library(.ClosePanel) }
+    let out: Vec<gauges.Ask> = []
+    gauges.update(mut s.gauges, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Panel { at } => s.to_library(.Status { other: false, icon: .Some(at), area: s.area_of(at) })
+            other => s.asks.push(.Gauges(move other))
+        }
+    }
+}
+
+/// The free part of the display this is on.
+priv fn State.area_of(s: State, at: place.Rect) -> place.Rect {
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    for one in s.world.displays { if one.frame.holds(x, y) { return one.visible } }
+    s.world.first_display().visible
+}
+
+fn State.to_clocks(mut s: State, move m: clocks.Msg) needs { layout.Ids } {
+    let out: Vec<clocks.Ask> = []
+    clocks.update(mut s.clocks, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Clocks(move m) })
+            .SetLabel { id, label } => s.to_dock(.SetLabel { id: move id, label: move label })
+            .CardKeys(on) => s.to_hover(.Typing(on))
+            other => s.asks.push(.Clocks(move other))
+        }
+    }
+}
+
+fn State.to_outside(mut s: State, move m: outside.Msg) needs { layout.Ids } {
+    let out: Vec<outside.Ask> = []
+    outside.update(mut s.outside, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Outside(move m) })
+            .Label { id, label } => s.to_dock(.SetLabel { id: move id, label: move label })
+            .Chime => s.to_clocks(.Chime)
+            .KeepAwake { minutes } => s.to_gauges(.KeepAwake { minutes })
+            .LetSleep => s.to_gauges(.LetSleep)
+            other => s.asks.push(.Outside(move other))
+        }
+    }
+}
+
+fn State.to_music(mut s: State, move m: music.Msg) needs { layout.Ids } {
+    let out: Vec<music.Ask> = []
+    music.update(mut s.music, move m, s.prefs, s.world, mut out)
+    s.answer_music(move out)
+}
+
+/// What anyone does to the track that plays.
+fn State.play(mut s: State, act: world.MediaAct) needs { layout.Ids } {
+    let out: Vec<music.Ask> = []
+    s.music.obey(act, s.prefs, s.world, mut out)
+    s.answer_music(move out)
+}
+
+priv fn State.answer_music(mut s: State, move out: Vec<music.Ask>) needs { layout.Ids } {
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Music(move m) })
+            .Mark { id, label } => s.to_dock(.SetLabel { id: move id, label: move label })
+            other => s.asks.push(.Music(move other))
+        }
+    }
+}

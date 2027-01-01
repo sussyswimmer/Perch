@@ -1,0 +1,57 @@
+namespace runner
+
+@derive(Copy, Eq)
+priv enum Win { Only }
+
+priv fn shown(draw: |mut ui.View<u8>| -> ()) -> Vec<TipPart> needs { ui.WindowHost } {
+    let r = runner.Runner.open_headless<Win, u8>()
+    defer r.close()
+    let state: i32 = 0
+    for _ in 0..3 {
+        let _ = r.next(mut state, |_, mut shell| shell.window_with(.Only, "Tips", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: 200.0, h: 100.0 }, origin: .Some(runner.Point.new(0.0, 0.0)) } }), |_, _, mut v| draw(mut v), |mut _, move _, mut _| {})
+    }
+    r.tips(.Only)
+}
+
+test "a part with a tip is found where it stands" {
+    provide { ui.WindowHost } {
+        let parts = shown(|mut v| {
+            v.row("bar", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("plain", .Fixed { pt: 30.0 }, .Fixed { pt: 20.0 })
+                v.spacer("close", .Fixed { pt: 20.0 }, .Fixed { pt: 20.0 })
+                v.describe_click_label("Close")
+            }
+        })
+        assert parts.len() == 1
+        assert parts[0].text == "Close"
+        assert parts[0].place == ui.Rect { x: 30.0, y: 0.0, w: 20.0, h: 20.0 }
+    }
+}
+
+test "a tip is cut to what is seen of its part, and a part out of sight has none" {
+    provide { ui.WindowHost } {
+        let parts = shown(|mut v| {
+            v.scroll("list", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fill }) { mut v =>
+                for i in 0..4 {
+                    v.spacer("row ${i}", .Fixed { pt: 100.0 }, .Fixed { pt: 40.0 })
+                    v.describe_click_label("Row ${i}")
+                }
+            }
+        })
+        // The window is 100 high, and its outermost part fills it.
+        assert parts.len() == 3
+        assert parts[0].text == "Row 0" && parts[0].place.h == 40.0
+        assert parts[2].text == "Row 2" && parts[2].place.h == 20.0
+    }
+}
+
+test "a part without a tip, or with an empty one, is left out" {
+    provide { ui.WindowHost } {
+        let parts = shown(|mut v| {
+            v.spacer("plain", .Fixed { pt: 30.0 }, .Fixed { pt: 20.0 })
+            v.describe_click_label("")
+            v.describe_label("Plain")
+        })
+        assert parts.is_empty()
+    }
+}

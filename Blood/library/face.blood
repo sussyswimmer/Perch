@@ -1,0 +1,197 @@
+/// Icons and link tiles as they are drawn, with the person's own pictures: for the windows here, and
+/// for every other feature that shows an app, a folder or a link.
+namespace library
+
+/// The picture a path is shown with instead of its own icon, as a file. None while own icons are off.
+pub fn State.icon_file(s: State, path: str, p: prefs.Table, w: world.World) -> Option<str> {
+    if !p.flag(prefs.ICONS_ENABLED) { return .None }
+    let .Some(file) = Kept.of(p).file(path, s.real) else { return .None }
+    .Some("${w.dir}/${ICONS}/${file}")
+}
+
+/// The pictures an icon needs, `side` points wide. `name` is one name for each place an icon stands,
+/// such as the id of its tile: a moving icon plays under that name.
+pub fn State.icon_wants(s: State, name: str, path: str, side: f64, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    let .Some(file) = s.icon_file(path, p, w) else { return out }
+    out.push(film.Want { name: "${name} still", source: .File { path: file }, w: side, h: side })
+    if s.play.clone() is .Some(one) && one.name == name && s.reels.find({ r => r.file == one.file }) is .Some(reel) {
+        // All of them at once, so that none is missing when its turn comes.
+        for i in 0..reel.frames.len() {
+            let held = reel.frames[i]
+            out.push(film.Want { name: "${name} frame ${i}", source: .Held { number: held.number, serial: held.serial }, w: side, h: side })
+        }
+    }
+    out
+}
+
+/// Draws the icon of an app, a folder or a file: the frame that plays, the person's own picture, or
+/// what the Finder shows. The node is called "icon".
+pub fn State.draw_icon<M: std.Storable>(s: State, name: str, path: str, side: f64, w: world.World, pics: film.Pictures, mut v: ui.View<M>, style: ui.Style = ui.Style {}) {
+    if s.frame(name, w.now()) is .Some(i) && film.picture(mut v, "icon", pics, "${name} frame ${i}", style) { return }
+    if film.picture(mut v, "icon", pics, "${name} still", style) { return }
+    let look = v.style(style)
+    v.icon_styled("icon", path, ui.Size { w: side.to_f32(), h: side.to_f32() }, ui.IconSpec { kind: .File, tint: .Native {} }, look)
+}
+
+/// A picture of its own this wide covers the whole tile. A smaller one stands on white.
+const COVERS: f64 = 96.0
+
+/// The pictures a link's tile needs, in a tile `h` points tall.
+pub fn State.link_wants(s: State, name: str, address: str, h: f64, w: world.World) -> Vec<film.Want> {
+    let host = site_of(address)
+    let .Some(site) = s.sites.find({ one => one.host == host && one.width > 0.0 }) else { return [] }
+    let path = "${w.dir}/${LINKS}/${site_file(host)}"
+    let side = h * 0.84
+    if site.width >= COVERS { [film.Want { name: "${name} site", source: .File { path }, w: side, h: side }] }
+    else { [film.Want { name: "${name} site", source: .File { path }, w: side - h * 0.4, h: side - h * 0.4, fit: .Inside }] }
+}
+
+/// A box that puts its content `x` from the left and `y` from the top of what is around it.
+fn placed(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y } } }
+
+/// A link's tile without its clicks: the picture of the site or the first letter of its name, and a
+/// small arrow, so that it is not taken for an app. `title` is the name the person gave it, or its site.
+pub fn State.draw_link<M: std.Storable>(s: State, name: str, address: str, title: str, t: film.Tile, pics: film.Pictures, mut v: ui.View<M>) {
+    let h = t.h.to_f32()
+    let side = h * 0.84
+    let host = site_of(address)
+    let wide = s.sites.any({ one => one.host == host && one.width >= COVERS })
+    let pictured = pics.has("${name} site")
+    v.stack("link", ui.Box { w: .Fixed { pt: h }, h: .Fixed { pt: h } }) { mut v =>
+        let fill = if pictured { t.bar.ink(film.WHITE, 0.92) } else { t.fill() }
+        let plate = v.style(ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(t.edge()), radius: film.corner(side), squircle: true, clip_children: true })
+        v.col("middle", placed(h * 0.08, h * 0.08)) { mut v =>
+            v.row("plate", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: plate }) { mut v =>
+                if film.picture(mut v, "site", pics, "${name} site", if wide { ui.Style { radius: film.corner(side), squircle: true } } else { ui.Style {} }) { return }
+                if address.trim().is_empty() {
+                    let ink = v.style(ui.Style { color: .Some(t.dim()) })
+                    v.icon_styled("plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)
+                } else {
+                    t.text(mut v, "letter", initial(title), h * 0.44 / t.u(), t.fg(), .Bold)
+                }
+            }
+        }
+        let far = h * (0.08 + 0.84 + 0.05 - 0.26)
+        let disc = v.style(ui.Style { bg: .Some(film.LIFTED.fill()), border_w: 1.0, border: .Some(film.LIFTED.white(film.HAIRLINE)), radius: h * 0.13 })
+        v.col("corner", placed(far, far)) { mut v =>
+            v.row("disc", ui.Box { w: .Fixed { pt: h * 0.26 }, h: .Fixed { pt: h * 0.26 }, align: .Center, justify: .Center, style: disc }) { mut v =>
+                film.symbol(mut v, "arrow", "arrow.up.right", h * 0.13, film.LIFTED, 1.0, 3u8)
+            }
+        }
+    }
+}
+
+/// The first letter or digit, as a capital.
+fn initial(name: str) -> str {
+    for c in name.chars() {
+        if std.text.is_alphanumeric(c) {
+            let sign = ""
+            std.text.push_char(mut sign, c)
+            return sign.upper()
+        }
+    }
+    "#"
+}
+
+/// What a link is called: its own name, or its site.
+pub fn link_title(one: layout.Tile) -> str {
+    if one.label is .Some(own) && !own.is_empty() { return own.clone() }
+    let address = one.path ?? ""
+    let site = site_of(address)
+    if site.is_empty() { return if address.is_empty() { "Link" } else { address.clone() } }
+    (site.strip_prefix("www.") ?? site).clone()
+}
+
+// --- A bar as a picture ---------------------------------------------------------------------------
+
+/// The bar's color: one grey in the quiet looks, one or two colors in the vivid ones.
+fn bar_style(look: layout.Look, radius: f64) -> ui.Style {
+    let full = layout.Rgb.hex(look.bar_hex)
+    let top = if look.is_vivid() { full } else { full.greyed() }
+    let under = film.Ground { color: top }
+    let ink = if top.luminance() > 0.5 { film.BLACK } else { film.WHITE }
+    let s = ui.Style { bg: .Some(under.fill()), radius: radius.to_f32(), squircle: true, border_w: 1.0, border: .Some(under.ink(ink, look.border.clamp(0.0, 0.4))) }
+    if look.is_vivid() && look.bar_hex2 is .Some(low) {
+        s.gradient = .Some(ui.Gradient { from: under.fill(), to: film.paint(layout.Rgb.hex(low)), vertical: true })
+    }
+    s
+}
+
+/// A bar for a picture of it: its tiles in their places, without the apps the dock holds.
+pub struct Sample {
+    pub tiles: Vec<layout.Tile>
+    pub look: layout.Look
+    /// The height of its tiles at full size, and the most it may take in width.
+    pub h: f64 = 40.0
+    pub room: f64 = 600.0
+}
+
+const GAP: f64 = 6.0
+
+/// How much smaller than full size it is drawn, so that it fits.
+pub fn Sample.scale(b: Sample) -> f64 {
+    let wide: f64 = 0.0
+    for one in b.tiles { wide = wide + one.width(b.h) }
+    let all = wide + b.tiles.len().to_f64().max(1.0) * GAP - GAP + 16.0
+    (b.room / all.max(1.0)).min(1.0)
+}
+
+/// Draws the bar. Nothing in it can be pressed, and a screen reader passes over it. `name` goes in
+/// front of the names of its pictures, see `State.sample_wants`.
+pub fn State.draw_sample<M: std.Storable>(s: State, name: str, b: Sample, w: world.World, pics: film.Pictures, mut v: ui.View<M>, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let scale = b.scale()
+    let h = b.h * scale
+    let pad = ui.Insets.xy((8.0 * scale).to_f32(), (7.0 * scale).to_f32())
+    let look = ui.Style { pad, ..bar_style(b.look, b.look.radius * h / 56.0) }
+    v.row("sample", ui.Box { w: .Hug, h: .Hug, gap: (GAP * scale).to_f32(), align: .Center, style: v.style(look) }) { mut v =>
+        for i in 0..b.tiles.len() {
+            let one = b.tiles[i].clone()
+            let wide = (one.width(b.h) * scale).to_f32()
+            v.col_at("tile", i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: h.to_f32() } }) { mut v => s.draw_piece("${name} ${i}", one.clone(), film.Tile.new(b.look, h, true), w, pics, mut v, { move one, move t, mut v => tile(move one, move t, mut v) }) }
+        }
+    }
+    v.decorative()
+}
+
+/// One tile of a picture of a bar. What needs no other feature is drawn here, and `name` is the one of
+/// its pictures. `tile` draws the rest.
+pub fn State.draw_piece<M: std.Storable>(s: State, name: str, move one: layout.Tile, move t: film.Tile, w: world.World, pics: film.Pictures, mut v: ui.View<M>, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    match one.kind {
+        .Link => s.draw_link(name, one.path ?? "", link_title(one), t, pics, mut v)
+        .App => if one.path is .Some(path) { s.draw_icon(name, path, t.h, w, pics, mut v) } else { s.no_app(t, mut v) }
+        .Spacer => if one.gap_style() is .Line {
+            v.row("gap", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: (t.h * 0.7).to_f32() }, style: v.style(ui.Style { bg: .Some(t.bar.ink(t.ink(), 0.2)) }) })
+            }
+        }
+        _ => tile(one.clone(), t.clone(), mut v)
+    }
+}
+
+/// An app's tile that was given no app yet.
+priv fn State.no_app<M: std.Storable>(s: State, t: film.Tile, mut v: ui.View<M>) {
+    let _ = s
+    t.shell(mut v, "tile", 1.0, { mut v =>
+        let u = t.u()
+        v.icon_styled("plus", "plus", ui.Size { w: 15.0 * u, h: 15.0 * u }, ui.IconSpec { weight: 2u8, pt_size: 12.0 * u }, v.style(ui.Style { color: .Some(t.dim()) }))
+        t.text(mut v, "words", "Choose app", 7.5, t.dim(), .Medium)
+    })
+}
+
+/// The pictures the tiles of a sample need that are drawn here.
+pub fn State.sample_wants(s: State, name: str, b: Sample, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    let h = b.h * b.scale()
+    for i in 0..b.tiles.len() { for want in s.piece_wants("${name} ${i}", b.tiles[i], h, p, w) { out.push(want.clone()) } }
+    out
+}
+
+/// The pictures of one tile that `draw_piece` uses, in a bar with tiles `h` points tall.
+pub fn State.piece_wants(s: State, name: str, one: layout.Tile, h: f64, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    match one.kind {
+        .Link => s.link_wants(name, one.path ?? "", h, w)
+        .App => if one.path is .Some(path) { s.icon_wants(name, path, h, p, w) } else { [] }
+        _ => []
+    }
+}

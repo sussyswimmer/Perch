@@ -1,0 +1,144 @@
+/// The panel under the icon in the menu bar: a header, a strip with the tabs, what the tab holds,
+/// and a footer. What the tabs and the pages hold belongs to other features.
+namespace library
+
+pub const PANEL_W: f64 = 360.0
+/// What the content of a tab or a page is wide.
+pub const PANEL_INSIDE: f64 = 336.0
+const PANEL_PAD: f32 = 12.0
+const STACK: f32 = 10.0
+const TOP: f32 = 28.0
+const STRIP: f32 = 40.0
+const FOOT: f32 = 34.0
+
+/// The most the content of a tab may be tall, before it scrolls.
+pub fn Panel.limit(s: Panel) -> f64 { (s.area.h - 230.0).max(260.0) }
+
+/// Where the panel goes: under the icon, and always on the screen. `inside` is how tall its content
+/// wants to be.
+pub fn Panel.place(s: Panel, inside: f64) -> place.Rect {
+    let a = s.area
+    let around = (2.0 * PANEL_PAD + TOP + FOOT + 2.0 * STACK).to_f64()
+    let h = if s.page is .Some(_) { around + inside } else { around + (STRIP + STACK).to_f64() + inside.min(s.limit()).max(40.0) }
+    let (middle, top) = match s.icon {
+        .Some(r) => (r.x + r.w / 2.0, (r.y - 6.0).min(a.far() - 2.0))
+        .None => (a.right() - PANEL_W / 2.0 - 8.0, a.far() - 6.0)
+    }
+    let x = (middle - PANEL_W / 2.0).max(a.x + 8.0).min(a.right() - PANEL_W - 8.0)
+    let tall = h.min(top - a.y - 8.0).round()
+    place.Rect { x, y: top - tall, w: PANEL_W, h: tall }
+}
+
+/// The tab that is drawn. One that the person took out of the panel is not.
+fn tab_now(p: prefs.Table) -> Tab {
+    let all = shown_tabs(p)
+    let now = tab_of(p)
+    if all.any({ t => t == now }) { now } else { all[0] }
+}
+
+/// The name of what the panel shows now: of a page, else of a tab. None while it is closed, so that
+/// its owner reads nothing then.
+pub fn State.panel_shows(s: State, p: prefs.Table) -> Option<str> {
+    if !s.panel.open { return .None }
+    .Some(match s.panel.page { .Some(page) => page.id(), .None => tab_now(p).id() })
+}
+
+fn State.draw_panel<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, tab: |str, mut ui.View<M>| -> ()) {
+    let on = film.GROUND
+    v.key(.Escape, ui.Mods {}, wrap(.Leave))
+    let look = v.style(ui.Style { bg: .Some(on.fill()), border_w: 1.0, border: .Some(on.white(film.HAIRLINE)), radius: film.RADIUS_XL, squircle: true, clip_children: true })
+    v.col("panel", ui.Box { w: .Fill, h: .Fill, gap: STACK, pad: ui.Insets.all(PANEL_PAD), style: look }) { mut v =>
+        let now = tab_now(p)
+        v.scope("top", { move m => wrap(move m) }, { mut v =>
+            s.panel_top(now, mut v)
+            if s.panel.page is .None { strip(now, p, mut v) }
+        })
+        match s.panel.page {
+            .Some(page) => v.col("page-${page.id()}", ui.Box { w: .Fill, h: .Fill }) { mut v => tab(page.id(), mut v) }
+            // Each tab has a name of its own, so that it opens at its top.
+            .None => v.scroll("tab-${now.id()}", ui.Box { w: .Fill, h: .Fill }) { mut v => tab(now.id(), mut v) }
+        }
+        v.scope("foot", { move m => wrap(move m) }, { mut v => panel_foot(mut v) })
+    }
+}
+
+priv fn State.panel_top(s: State, now: Tab, mut v: ui.View<Msg>) {
+    let on = film.GROUND
+    v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: TOP } }) { mut v =>
+        v.row("middle", ui.Box { w: .Fill, h: .Fill, gap: 7.0, align: .Center, justify: .Center }) { mut v =>
+            mark(mut v, "mark", SMALL, 19.0, 15.0, on)
+            // The name of the open tab: the strip below shows its tabs as symbols only.
+            film.heading(mut v, "name", now.title(), 15.0)
+            v.describe_heading()
+        }
+        if s.panel.page is .Some(page) {
+            v.row("page", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                let look = pressed(true, false, film.RADIUS_S)
+                v.row("back", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 3.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(look) }) { mut v =>
+                    film.symbol(mut v, "arrow", "chevron.left", 11.0, on, 1.0, 2u8)
+                    film.words(mut v, "text", "Tools", 12.0, on, 1.0, .Medium)
+                }
+                v.on_click(.Back)
+                v.describe_label("Back to Tools")
+                v.spacer("between", .Fill, .Fixed { pt: 1.0 })
+                film.words(mut v, "title", page.title(), 12.0, on, film.SECONDARY, .Medium)
+            }
+        }
+    }
+}
+
+/// The box of a button of the panel. A compact one has no ground of its own.
+priv fn pressed(compact: bool, chosen: bool, radius: f32) -> ui.Style {
+    let (on, over) = (if compact { film.GROUND } else { film.RAISED }, film.GROUND)
+    let quiet = if compact { ui.Color.clear() } else { on.fill() }
+    let edge = if chosen { over.white(film.STRONG) } else if compact { ui.Color.clear() } else { over.white(film.HAIRLINE) }
+    ui.Style {
+        radius, squircle: true, transition: film.ease(), border_w: 1.0, border: .Some(edge)
+        bg: .Some(if chosen { over.white(film.SELECTED) } else { quiet })
+        hover_bg: .Some(over.white(if chosen { film.SELECTED } else { film.HOVER }))
+        pressed_bg: .Some(over.white(film.SELECTED))
+        hover_border: .Some(if compact { edge } else { over.white(film.STRONG) })
+    }
+}
+
+priv fn strip(now: Tab, p: prefs.Table, mut v: ui.View<Msg>) {
+    v.row("strip", ui.Box { w: .Fill, h: .Fixed { pt: STRIP }, gap: 2.0, pad: ui.Insets.all(4.0), style: v.style(film.pane_style(film.RAISED)) }) { mut v =>
+        for t in shown_tabs(p) {
+            v.row(t.id(), ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(pressed(true, t == now, film.RADIUS_S)) }) { mut v =>
+                film.symbol(mut v, "symbol", t.symbol(), 14.0, film.RAISED, 1.0, 1u8)
+            }
+            v.on_click(.ChooseTab(t))
+            v.describe_radio(t == now)
+            v.describe_label(t.title())
+        }
+    }
+}
+
+priv fn panel_foot(mut v: ui.View<Msg>) {
+    v.row("footer", ui.Box { w: .Fill, h: .Fixed { pt: FOOT }, gap: 8.0 }) { mut v =>
+        foot_button(mut v, "settings", "Settings", "gearshape.fill", .Run(.Settings { pane: "" }))
+        foot_button(mut v, "quit", "Quit Perch", "power", .Run(.Quit))
+    }
+}
+
+priv fn foot_button(mut v: ui.View<Msg>, key: str, title: str, symbol: str, move msg: Msg) {
+    v.row(key, ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: v.style(pressed(false, false, film.RADIUS_M)) }) { mut v =>
+        film.symbol(mut v, "symbol", symbol, 12.0, film.RAISED, 1.0, 1u8)
+        film.words(mut v, "title", title, 12.0, film.RAISED, 1.0, .Medium)
+    }
+    v.on_click(move msg)
+    v.describe_label(title)
+}
+
+/// The tabs by name, for what shows when the pointer rests on their symbols, with the place of each
+/// in the panel from its upper left corner.
+pub fn tab_places(p: prefs.Table) -> Vec<(str, place.Rect)> {
+    let all = shown_tabs(p)
+    let n = all.len().to_f64()
+    let wide = (PANEL_INSIDE - 8.0 - 2.0 * (n - 1.0)) / n
+    let out: Vec<(str, place.Rect)> = []
+    for i in 0..all.len() {
+        out.push((all[i].title(), place.Rect { x: 16.0 + i.to_f64() * (wide + 2.0), y: (PANEL_PAD + TOP + STACK).to_f64() + 4.0, w: wide, h: (STRIP - 8.0).to_f64() }))
+    }
+    out
+}

@@ -1,0 +1,173 @@
+/// The apps and the files in the sheet.
+namespace folders
+
+/// The side of a file's small picture.
+pub const THUMB: f64 = 60.0
+/// The height of the lines over the words in an empty folder: the three rows less the words, the space
+/// between and the space below.
+pub const LINES: f64 = 250.0
+
+/// The button on a file: a click opens it, a pull takes it out of the window.
+fn touch<M: std.Storable>(mut v: ui.View<M>, path: str, app: bool, wrap: |move Msg| -> M) {
+    v.on_click(wrap(.Open { path: path.clone(), app }))
+    v.on_drag({ ev =>
+        let far = (ev.dx * ev.dx + ev.dy * ev.dy).sqrt().to_f64()
+        match ev.kind {
+            .Start => .Some(wrap(.Press))
+            .Move => if far >= PULL { .Some(wrap(.Pull { path: path.clone(), shelf: false })) } else { .None }
+            .End => if far <= SLIP { .Some(wrap(.LetGo { path: path.clone(), app })) } else { .None }
+            .Cancel => .None
+        }
+    })
+    v.on_right_click(wrap(.CellMenu { path: path.clone() }))
+}
+
+/// An icon as the Finder shows it, or the picture the person chose for it.
+fn icon<M: std.Storable>(s: State, mut v: ui.View<M>, key: str, path: str, side: f64, pics: film.Pictures, scale: f64 = 1.0) {
+    if s.icons.contains(path) && film.picture(mut v, key, pics, "icon ${path}", ui.Style { scale: scale.to_f32() }) { return }
+    let size = side.to_f32()
+    v.icon_styled(key, path, ui.Size { w: size, h: size }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style { scale: scale.to_f32() }))
+}
+
+/// `text` cut to fit into `room`, with the cut in its middle, so that a file keeps its ending.
+fn cut_middle<M>(mut v: ui.View<M>, text: str, font: ui.Font, room: f32) -> str {
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() && cuts.len() < 400 { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    let all = cuts.len() - 1
+    let low: u64 = 0
+    let high = all
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if v.measure_text(halves(text, cuts, middle), font) <= room { low = middle } else { high = middle }
+    }
+    halves(text, cuts, low)
+}
+
+/// The first and the last letters of a text, `keep` in all.
+priv fn halves(text: str, cuts: [u64], keep: u64) -> str {
+    let front = (keep + 1) / 2
+    "${text[0..cuts[front]].trim_end()}\u{2026}${text[cuts[cuts.len() - 1 - (keep - front)]..text.len()].trim_start()}"
+}
+
+/// A name on two lines: broken after a word where there is one, else at a letter, and cut in the middle
+/// of the second line when there is still too much of it.
+fn two_lines<M>(mut v: ui.View<M>, text: str, font: ui.Font, room: f32) -> Vec<str> {
+    if v.measure_text(text, font) <= room { return [text.clone()] }
+    let end: u64 = 0
+    let word: u64 = 0
+    while end < text.len() {
+        let next = std.text.next_grapheme(text, end)
+        // Spaces at the end of a line take no room.
+        if v.measure_text(text[0..next].trim_end(), font) > room { break }
+        if text[end..next] == " " || text[end..next] == "-" { word = next }
+        end = next
+    }
+    let cut = if word > 0 { word } else if end > 0 { end } else { std.text.next_grapheme(text, 0) }
+    [text[0..cut].trim_end().clone(), cut_middle(mut v, text[cut..text.len()].trim_start(), font, room)]
+}
+
+/// Every app has a place on the tile and one in the sheet, and flies between the two. What is not on
+/// the shown page is on the tile, and can be seen there only while the sheet is not open.
+fn State.apps_view<M: std.Storable>(s: State, one: Sheet, f: Frame, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let apps = s.apps(one.source)
+    if apps.is_empty() {
+        let words = if one.source is .OpenApps { "Every open app is in the dock" } else { "Drag apps here" }
+        v.col("none place", at(f.to.x + INSET, f.to.y + HEADER)) { mut v =>
+            v.col("none", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { opacity: faded(f.open) }), ..sized(f.to.w - INSET * 2.0, CELL) }) { mut v => film.words(mut v, "words", words, 13.0, ON, film.SECONDARY) }
+        }
+        return
+    }
+    let g = s.grid(one.source)
+    let page = s.page(one)
+    let token = if f.still { FADE } else { SMOOTH }
+    for i in 0..apps.len() {
+        let flies = one.shown && i / PER_PAGE == page
+        let seen = flies || (!f.still && !one.shown && i < CLUSTER)
+        let fly = v.spring("fly ${one.id} ${i}", if flies { 1.0 } else { 0.0 }, token).to_f64()
+        let shade = v.spring("seen ${one.id} ${i}", if seen { 1.0 } else { 0.0 }, token).to_f64()
+        if !seen && shade < 0.004 { continue }
+        let there = grid_slot(i % PER_PAGE, g.columns, f.to)
+        let r = if f.still { there } else { between(mini_slot(i, apps.len(), f.from), there, fly) }
+        s.app_cell(apps[i], i, r, faded(shade), faded(fly), flies, w, pics, mut v, { move m => wrap(move m) })
+    }
+}
+
+/// An app, with its icon in `r`. Only one that is in its place in the sheet can be used.
+priv fn State.app_cell<M: std.Storable>(s: State, path: str, i: u64, r: place.Rect, shade: f32, named: f32, usable: bool, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let name = s.name(path, w)
+    let clear = ui.Color.clear()
+    let look = ui.Style { opacity: shade, radius: film.RADIUS_M, squircle: true, bg: .Some(clear), hover_bg: if usable { .Some(ON.white(film.HOVER)) } else { .None }, transition: film.ease() }
+    v.col("app place ${i}", at(middle_x(r) - 54.0, middle_y(r) - 38.0)) { mut v =>
+        v.col("app", ui.Box { align: .Center, style: v.style(look), ..sized(108.0, 96.0) }) { mut v =>
+            v.col("top", sized(1.0, 6.0), { _ => })
+            icon(s, mut v, "icon", path, ICON, pics, r.w / ICON)
+            v.col("between", sized(1.0, 6.0), { _ => })
+            let ink = ui.Style {
+                color: .Some(ON.white(film.SECONDARY)), hover_color: .Some(film.paint(film.INK)), inherit_hover: usable, transition: film.ease()
+                font: film.type_centered(11.5, .Medium), opacity: named
+            }
+            v.text("name", film.fitted(mut v, name, 11.5, .Medium, 96.0), v.style(ink))
+            v.decorative()
+        }
+        if usable {
+            touch(mut v, path, true, { move m => wrap(move m) })
+            v.describe_label(name)
+        } else { v.decorative() }
+    }
+}
+
+fn State.files_view<M: std.Storable>(s: State, f: Frame, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let high = CELL * 3.0
+    match s.files {
+        .Loading | .Closed => {
+            let closed = s.files is .Closed
+            v.col("middle place", at(f.to.x + INSET, f.to.y + HEADER)) { mut v =>
+                v.col("middle", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { opacity: faded(f.open) }), ..sized(f.to.w - INSET * 2.0, high) }) { mut v =>
+                    if closed { film.words(mut v, "words", "No access to this folder", 13.0, ON, film.SECONDARY) } else { ui.kit.spinner(mut v, "wait", 16.0, ON.white(film.SECONDARY)) }
+                }
+            }
+        }
+        .Ready(all) => if all.is_empty() {
+            v.col("lines place", at(f.to.x, f.to.y + HEADER)) { mut v =>
+                let _ = film.picture(mut v, "lines", pics, "folders lines", ui.Style { opacity: faded(f.open) })
+            }
+            v.col("words place", at(f.to.x, f.to.y + HEADER)) { mut v =>
+                v.col("empty", ui.Box { align: .Center, justify: .End, pad: ui.Insets { bottom: 28.0 }, style: v.style(ui.Style { opacity: faded(f.open) }), ..sized(f.to.w, high) }) { mut v =>
+                    film.words(mut v, "words", "This folder is empty.", 13.0, ON, film.SECONDARY)
+                }
+            }
+        } else {
+            let files = s.page_files()
+            v.col("files place", at(f.to.x + INSET, f.to.y + HEADER)) { mut v =>
+                v.col("files", ui.Box { style: v.style(ui.Style { opacity: faded(f.open) }), ..sized(CELL * 6.0, high) }) { mut v =>
+                    for row in 0..(files.len() + 5) / 6 {
+                        v.row("row ${row}", sized(CELL * 6.0, CELL)) { mut v =>
+                            for i in row * 6..least(files.len(), row * 6 + 6) {
+                                v.col("cell ${i}", ui.Box { align: .Center, justify: .Center, ..sized(CELL, CELL) }) { mut v => s.file_cell(files[i], pics, mut v, { move m => wrap(move m) }) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A file: what is in it or its icon, and its name.
+priv fn State.file_cell<M: std.Storable>(s: State, f: File, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let look = ui.Style { radius: film.RADIUS_M, squircle: true, bg: .Some(ui.Color.clear()), hover_bg: .Some(ON.white(film.HOVER)), transition: film.ease() }
+    let font = film.type_centered(10.5)
+    v.col("file", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets.xy(0.0, 4.0), style: v.style(look), ..sized(92.0, 99.0) }) { mut v =>
+        v.col("picture", ui.Box { align: .Center, justify: .Center, ..sized(THUMB, THUMB) }) { mut v =>
+            if !film.picture(mut v, "thumb", pics, "thumb ${f.path}") { icon(s, mut v, "icon", f.path, THUMB, pics) }
+        }
+        let ink = v.style(ui.Style { color: .Some(ON.white(film.SECONDARY)), hover_color: .Some(film.paint(film.INK)), inherit_hover: true, transition: film.ease(), font })
+        v.col("names", ui.Box { align: .Center, ..sized(92.0, 27.0) }) { mut v =>
+            for line in two_lines(mut v, f.name(), font, 92.0) { v.text(line, line, ink) }
+        }
+        v.decorative()
+    }
+    touch(mut v, f.path, false, { move m => wrap(move m) })
+    v.describe_label(f.name())
+}

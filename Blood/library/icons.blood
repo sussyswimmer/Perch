@@ -1,0 +1,188 @@
+/// Own icons for apps and folders: who has one, where it came from, and where its files are. Both
+/// versions of Perch keep them alike: `customIcons` names a picture for each path, and a moving
+/// icon has its frames beside it.
+namespace library
+
+/// Perch's own folder for icons and the one for the pictures of sites, inside its own.
+pub const ICONS: str = "Icons"
+pub const LINKS: str = "Links"
+
+/// What is saved about own icons. `finder` are the paths where the Finder shows Perch's icon too,
+/// which only older versions did.
+@derive(Eq, Show)
+pub struct Kept {
+    pub own: Vec<(str, str)> = []
+    pub sources: Vec<(str, str)> = []
+    pub finder: Vec<str> = []
+}
+
+pub fn Kept.of(p: prefs.Table) -> Kept {
+    Kept { own: p.pairs(prefs.CUSTOM_ICONS), sources: p.pairs(prefs.ICON_SOURCES), finder: p.words(prefs.ICONS_IN_FINDER) }
+}
+
+priv fn look_up(pairs: [(str, str)], key: str) -> Option<str> {
+    for (k, v) in pairs { if k == key { return .Some(v.clone()) } }
+    .None
+}
+
+priv fn put(mut pairs: Vec<(str, str)>, key: str, value: str) {
+    for i in 0..pairs.len() {
+        let (k, _) = pairs[i].clone()
+        if k == key { pairs[i] = (k.clone(), value.clone()); return }
+    }
+    pairs.push((key.clone(), value.clone()))
+}
+
+priv fn take_away(mut pairs: Vec<(str, str)>, key: str) { pairs.retain({ one => let (k, _) = one; k != key }) }
+
+/// Where a path really lies. macOS keeps some apps elsewhere and shows them in Applications.
+priv fn really(real: [(str, str)], path: str) -> str { look_up(real, path) ?? path.clone() }
+
+/// The path an icon is saved under. The same app may be known by two paths, so for an app the place
+/// it really has counts as well.
+pub fn Kept.key(k: Kept, path: str, real: [(str, str)]) -> Option<str> {
+    if look_up(k.own, path) is .Some(_) { return .Some(path.clone()) }
+    if !path.ends_with(".app") { return .None }
+    let home = really(real, path)
+    let keys: Vec<str> = []
+    for (own, _) in k.own { if own.ends_with(".app") { keys.push(own.clone()) } }
+    keys.sort_by({ a, b => a.cmp(b) })
+    for one in keys { if really(real, one) == home { return .Some(one.clone()) } }
+    .None
+}
+
+/// The name of the picture a path is shown with, in the folder `Icons`.
+pub fn Kept.file(k: Kept, path: str, real: [(str, str)]) -> Option<str> {
+    let .Some(key) = k.key(path, real) else { return .None }
+    look_up(k.own, key)
+}
+
+/// Whether there is something to take back: an icon in Perch, or the one it gave the Finder.
+pub fn Kept.is_own(k: Kept, path: str, real: [(str, str)]) -> bool {
+    k.key(path, real) is .Some(_) || k.finder.any({ f => f == path })
+}
+
+/// The frames of a moving icon lie beside its picture.
+pub fn film_name(file: str) -> str { "${(file.strip_suffix(".png") ?? file)}.film.png" }
+
+/// Where the icon came from, in a word. None for a path that has none of its own.
+pub fn Kept.source(k: Kept, path: str, real: [(str, str)], moves: bool) -> Option<str> {
+    if !k.is_own(path, real) { return .None }
+    if moves { return .Some("Animated") }
+    let from = look_up(k.sources, k.key(path, real) ?? path) ?? ""
+    .Some(match from { "folder" => "Folder", "file" => "Picture", "assistant" => "Assistant", _ => "Custom" })
+}
+
+/// Forgets every icon of a path, also those saved under its other names. Gives back the files that
+/// nobody needs any more.
+pub fn Kept.clear(mut k: Kept, path: str, real: [(str, str)]) -> Vec<str> {
+    let gone: Vec<str> = []
+    for _ in 0..k.own.len() {
+        let .Some(key) = k.key(path, real) else { break }
+        if look_up(k.own, key) is .Some(file) { gone.push(file.clone()); gone.push(film_name(file)) }
+        take_away(mut k.own, key)
+    }
+    gone
+}
+
+/// Gives a path the icon that lies under `file`. Gives back the files of the one before.
+pub fn Kept.adopt(mut k: Kept, path: str, file: str, source: str, real: [(str, str)]) -> Vec<str> {
+    let gone = k.clear(path, real)
+    put(mut k.own, path, file)
+    put(mut k.sources, path, source)
+    gone
+}
+
+/// Takes an icon back. What the Finder shows is another matter.
+pub fn Kept.reset(mut k: Kept, path: str, real: [(str, str)]) -> Vec<str> {
+    if k.key(path, real) is .Some(key) { take_away(mut k.sources, key) }
+    take_away(mut k.sources, path)
+    k.clear(path, real)
+}
+
+/// What to save after a change.
+pub fn Kept.changes(k: Kept) -> Vec<prefs.Change> { [
+    prefs.Change.Put { key: prefs.CUSTOM_ICONS.clone(), value: .Pairs { pairs: k.own.clone() } },
+    prefs.Change.Put { key: prefs.ICON_SOURCES.clone(), value: .Pairs { pairs: k.sources.clone() } },
+] }
+
+/// The name a path goes by while macOS has not told a better one.
+pub fn plain_name(path: str) -> str {
+    let parts = [part.clone() for part in std.text.split(path, "/") if !part.is_empty()]
+    if parts.is_empty() { return path.clone() }
+    let last = parts[parts.len() - 1].clone()
+    (last.strip_suffix(".app") ?? last).clone()
+}
+
+pub fn is_app(path: str) -> bool { path.ends_with(".app") || path.ends_with(".app/") }
+
+/// Something to say about a path's icon, until the next change.
+@derive(Eq, Show)
+pub struct Note { pub text: str, pub warning: bool = false, pub busy: bool = false }
+
+/// The colours a folder can have, with the tint each one puts over the blue of macOS. The first
+/// leaves the folder as it is, and its swatch is grey.
+pub const FOLDER_COLOURS: [(str, f64, f64, f64); 10] = [
+    ("Standard", 0.62, 0.62, 0.62), ("Blue", 0.52, 0.78, 1.0), ("Graphite", 0.78, 0.79, 0.82), ("Red", 1.0, 0.42, 0.40), ("Orange", 1.0, 0.66, 0.30),
+    ("Yellow", 1.0, 0.86, 0.32), ("Green", 0.52, 0.88, 0.44), ("Mint", 0.46, 0.90, 0.84), ("Purple", 0.76, 0.58, 1.0), ("Pink", 1.0, 0.56, 0.78),
+]
+
+/// The symbols a folder can carry.
+pub const FOLDER_SYMBOLS: [str; 32] = [
+    "star.fill", "heart.fill", "music.note", "photo.fill", "film.fill", "doc.text.fill", "book.fill", "graduationcap.fill",
+    "briefcase.fill", "gamecontroller.fill", "paintbrush.pointed.fill", "camera.fill", "hammer.fill", "terminal.fill", "chevron.left.forwardslash.chevron.right", "globe",
+    "lock.fill", "person.fill", "house.fill", "cart.fill", "airplane", "leaf.fill", "flame.fill", "bolt.fill",
+    "sparkles", "cloud.fill", "archivebox.fill", "tray.full.fill", "arrow.down", "trash.fill", "checkmark", "dollarsign",
+]
+
+/// A folder as it is being made: a colour, and a symbol or a sign.
+@derive(Eq, Show)
+pub struct Folder {
+    /// A place in `FOLDER_COLOURS`.
+    pub colour: u64 = 0
+    pub symbol: str = ""
+    pub emoji: str = ""
+}
+
+/// The folder of macOS as it is, which there is no use in saving.
+pub fn Folder.is_plain(f: Folder) -> bool { f.colour == 0 && f.symbol.is_empty() && f.emoji.trim().is_empty() }
+
+/// The site of a web address in small letters, without what signs in and without a port. Empty for
+/// anything else.
+pub fn site_of(address: str) -> str {
+    let typed = address.trim()
+    if typed.is_empty() { return "" }
+    let low = typed.lower()
+    if low.starts_with("mailto:") || low.starts_with("tel:") { return "" }
+    let rest = if low.contains("://") {
+        if !low.starts_with("http://") && !low.starts_with("https://") { return "" }
+        std.text.split(low, "://")[1].clone()
+    } else { low.clone() }
+    for stop in ["/", "?", "#"] { rest = std.text.split(rest, stop)[0].clone() }
+    let named = std.text.split(rest, "@")
+    let site = std.text.split(named[named.len() - 1], ":")[0].clone()
+    if site.contains(" ") { "" } else { site }
+}
+
+/// The file a site's picture is kept in: its name, without the signs a file name does not take.
+pub fn site_file(site: str) -> str {
+    let name = ""
+    let at: u64 = 0
+    while at < site.len() {
+        let (sign, next) = step(site, at)
+        if is_kept(sign) { name = "${name}${sign}" }
+        at = next
+    }
+    "${name}.icon"
+}
+
+priv fn step(text: str, at: u64) -> (str, u64) {
+    let next = std.text.next_grapheme(text, at)
+    (text[at..next].clone(), next)
+}
+
+/// Letters of any writing stay, as an address may be written in any of them.
+priv fn is_kept(sign: str) -> bool {
+    let b = std.bytes.of_str(sign)[0]
+    b >= 128u8 || b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 || b == 46u8 || b == 45u8 || b >= 65u8 && b <= 90u8
+}

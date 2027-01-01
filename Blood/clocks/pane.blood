@@ -1,0 +1,200 @@
+/// The page "Daylight" of the settings: a switch, a picture of it at work, the hours, the readout in
+/// the menu bar, and the addresses and names other apps can use.
+namespace clocks
+
+/// The addresses and names of the last card, each with what it is for.
+fn automation(one: daylight.Settings) -> Vec<(str, str)> {
+    let name = query_text(if one.ranges.len() > 0 { one.ranges[0].name } else { "Workday" })
+    [
+        ("perch://daylight/on?range=$name", "Turns a range on")
+        ("perch://daylight/off?range=$name", "Turns a range off")
+        ("perch://daylight/set?range=$name&days=mon,tue,wed&start=09:00&end=17:30", "Sets its hours on those days, or days=all")
+        ("perch://daylight/add?name=Study&start=19:00&end=21:00", "Adds a range for today only")
+        (daylight.ENDED_NAME, "Distributed notification when a range ends, with its name and id")
+        ("~/Library/Application Support/Perch/daylight.json", "Progress now, for Get File in Shortcuts")
+    ]
+}
+
+/// The text as it stands in the query of an address.
+fn query_text(text: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for c in text.chars() {
+        let same = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        for k in "-._~!$&'()*+,;=:@/?".chars() { if k == c { same = true } }
+        if same { out.push_char(c); continue }
+        let one = ""
+        one.push_char(c)
+        for b in std.bytes.of_str(one) {
+            let (high, low) = ((b / 16).to_u64(), (b % 16).to_u64())
+            out.push("%${digits[high..high + 1]}${digits[low..low + 1]}")
+        }
+    }
+    out
+}
+
+/// The page with its margins.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if id != "daylight" { return }
+    let .Some(one) = s.watch else { return }
+    let now = one.settings
+    film.form(mut v, "form") { mut v =>
+        film.card(mut v, "main", "", { mut v =>
+            film.toggle_row(mut v, "on", "Daylight", "", now.enabled, wrap(.Daylight(daylight.Settings { enabled: !now.enabled, ..now.clone() })))
+        })
+        film.card(mut v, "preview", "Preview", { mut v => s.preview(one, p, w, mut v, { move m => wrap(move m) }) })
+        film.card(mut v, "show", "", { mut v =>
+            let options = ["Remaining", "Elapsed"]
+            film.segment_row(mut v, "which", "Show", "", options, if now.remaining { 0 } else { 1 }, { i => wrap(.Daylight(daylight.Settings { remaining: i == 0, ..now.clone() })) })
+        })
+        film.card(mut v, "ranges", "Ranges", { mut v =>
+            for i in 0..now.ranges.len() { s.range_row(now.ranges, i, p, w, mut v, { move m => wrap(move m) }) }
+            film.plain_row(mut v, "add", { mut v => film.button(mut v, "button", "Add Range", film.RAISED, film.ButtonSpec {}, wrap(.AddRange)) })
+        })
+        if now.ranges.find({ r => r.id == s.pane.range }) is .Some(range) { s.editor(now.ranges, range, p, w, mut v, { move m => wrap(move m) }) }
+        menu_bar_card(now, mut v, { move m => wrap(move m) })
+        film.card(mut v, "end", "When a range ends", { mut v =>
+            film.toggle_row(mut v, "notice", "Notice when a range ends", "", now.notice_at_end, wrap(.Daylight(daylight.Settings { notice_at_end: !now.notice_at_end, ..now.clone() })))
+        })
+        let rows = automation(now)
+        film.card(mut v, "links", "Automation", { mut v =>
+            for i in 0..rows.len() { link_row(mut v, "link$i", rows[i].0, rows[i].1, { move m => wrap(move m) }) }
+        })
+    }
+}
+
+/// The tile as the dock has it, and the readout as the menu bar would show it.
+priv fn State.preview<M: std.Storable>(s: State, one: daylight.Watch, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let t = film.Tile.new(w.bar.look ?? layout.palette("Dark"), 56.0)
+    let one_tile = layout.Tile { id: "preview", kind: .Daylight, size: .Medium }
+    film.plain_row(mut v, "preview", { mut v =>
+        v.row("tile", ui.Box { w: points(one_tile.width(56.0).to_f32()), h: points(56.0) }) { mut v => tile(s, one_tile, t, p, w, mut v, { move m => wrap(move m) }) }
+        v.rect("space", ui.Box { w: .Fill, h: points(1.0) })
+        let look = film.pane_style(film.WELL, film.RADIUS_S, ui.Insets.xy(8.0, 0.0))
+        v.row("readout", ui.Box { w: .Hug, h: points(24.0), gap: 4.0, align: .Center, style: v.style(look) }) { mut v =>
+            let strength = if one.now is .None { 0.45 } else { 1.0 }
+            let strong = film.WELL.ink(film.INK, strength)
+            let (share, hours) = glyph_share(one)
+            if one.settings.menu_graphic { draw_glyph(mut v, "glyph", one.settings.menu_style, share, hours, strong, film.WELL.ink(film.INK, strength * FAINT)) }
+            let text = readout_text(one)
+            if text != "" { v.text("text", text, v.style(ui.Style { color: .Some(strong), font: ui.Font { tabular_digits: true, ..film.type_of(11.0, .Medium) } })) }
+        }
+        v.describe_label("Menu bar readout: ${daylight_summary(one, p, w)}")
+    })
+}
+
+priv fn State.range_row<M: std.Storable>(s: State, ranges: [daylight.Range], i: u64, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let range = ranges[i]
+    let id = range.id.clone()
+    let name = named(range.name)
+    let open = s.pane.range == id
+    film.plain_row(mut v, "range-$id", { mut v =>
+        film.switch(mut v, "on", name, range.enabled, film.RAISED, wrap(.EditRange(daylight.Range { enabled: !range.enabled, ..range.clone() })))
+        v.row("edit", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                film.words(mut v, "name", name, 13.5, film.RAISED)
+                film.words(mut v, "hours", range_line(range, s.first_day == 1, p, w), 11.5, film.RAISED, film.SECONDARY)
+            }
+            film.symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, 10.0, film.RAISED, film.SECONDARY, 2u8)
+        }
+        v.on_click(wrap(.OpenRange(id.clone())))
+        v.describe_label(if open { "Close the editor of $name" } else { "Edit $name" })
+        film.icon_button(mut v, "up", "arrow.up", "Move $name up", film.RAISED, 22.0, wrap(.MoveRange { id: id.clone(), by: -1 }), i > 0)
+        film.icon_button(mut v, "down", "arrow.down", "Move $name down", film.RAISED, 22.0, wrap(.MoveRange { id: id.clone(), by: 1 }), i + 1 < ranges.len())
+    })
+}
+
+/// The hours of one range.
+priv fn State.editor<M: std.Storable>(s: State, ranges: [daylight.Range], range: daylight.Range, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let id = range.id.clone()
+    film.card(mut v, "editor", named(range.name), { mut v =>
+        film.plain_row(mut v, "name", { mut v =>
+            film.field(mut v, "field", "Name of the range", "Workday", range.name, film.FieldSpec {}, { move text => wrap(.EditRange(daylight.Range { name: move text, ..range.clone() })) })
+        })
+        film.toggle_row(mut v, "same", "Same time every day", "", range.same_every_day, wrap(.SameHours { id: id.clone(), same: !range.same_every_day }))
+        if range.same_every_day { s.span_row(range, 0, "Hours", p, w, mut v, { move m => wrap(move m) }) } else {
+            for day in daylight.week(s.first_day == 1) { s.span_row(range, day.number(), day.title(w.here.dates.days), p, w, mut v, { move m => wrap(move m) }) }
+        }
+        film.choice_row(mut v, "shortcut", "When it ends, run shortcut", "", if range.shortcut_at_end == "" { "None" } else { range.shortcut_at_end }, wrap(.PickShortcut(id.clone())))
+        film.plain_row(mut v, "remove", { mut v =>
+            v.rect("space", ui.Box { w: .Fill, h: points(1.0) })
+            film.button(mut v, "button", "Remove Range", film.RAISED, film.ButtonSpec {}, wrap(.RemoveRange(id.clone())))
+        })
+    }, overlaps(ranges, id, s.first_day, w))
+}
+
+/// The start and the end on one day, 0 being every day. A day of its own can be off.
+priv fn State.span_row<M: std.Storable>(s: State, range: daylight.Range, day: i64, title: str, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let span = hours_of(range, day)
+    let note = next_day(span, p, w)
+    film.plain_row(mut v, "hours$day", { mut v =>
+        v.col("title", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            if day == 0 { film.words(mut v, "text", title, 13.5, film.RAISED) } else {
+                film.check(mut v, "on", title, span.on, film.RAISED, wrap(.EditRange(with_hours(range, day, daylight.Span { on: !span.on, ..span }))), true, 13.5)
+            }
+            if note != "" { film.words(mut v, "note", note, 11.5, film.RAISED, film.SECONDARY) }
+        }
+        v.row("times", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { opacity: if span.on { 1.0 } else { film.DISABLED } }) }) { mut v =>
+            s.time_field(mut v, "start", "$title, start", Slot { range: range.id.clone(), day, end: false }, span.start, span.on, p, w, { move m => wrap(move m) })
+            film.words(mut v, "to", "to", 13.5, film.RAISED, film.SECONDARY)
+            s.time_field(mut v, "end", "$title, end", Slot { range: range.id.clone(), day, end: true }, span.end, span.on, p, w, { move m => wrap(move m) })
+        }
+    })
+}
+
+/// A time as text. What is typed counts as soon as it is a time, and leaving the field shows it in full.
+priv fn State.time_field<M: std.Storable>(s: State, mut v: ui.View<M>, key: str, name: str, slot: Slot, time: daylight.ClockTime, on: bool, p: prefs.Table, w: world.World, wrap: |move Msg| -> M) {
+    let text = if s.pane.draft is .Some(d) && d.slot == slot { d.text } else { time_text(time, p, w) }
+    if !on {
+        v.row(key, ui.Box { w: points(78.0), h: points(24.0), align: .Center, style: v.style(film.pane_style(film.WELL, film.RADIUS_S, ui.Insets.xy(7.0, 0.0))) }) { mut v => film.number(mut v, "text", text, 13.0, film.WELL) }
+        v.describe_label(name)
+        v.describe(ui.DISABLED, text)
+        return
+    }
+    film.field(mut v, key, name, "", text, film.FieldSpec { w: points(78.0) }, { move typed => wrap(.TypeTime { slot: slot.clone(), text: move typed }) })
+    v.on_key(.Enter, ui.Mods {}, wrap(.EndTime))
+    v.on_input_masked(ui.InputMask.focus_change(), { move ev => if ev.kind == .Blur { .Send(wrap(.EndTime)) } else { .Pass } })
+}
+
+priv fn menu_bar_card<M: std.Storable>(now: daylight.Settings, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.card(mut v, "bar", "Menu bar", { mut v =>
+        film.toggle_row(mut v, "on", "Readout in the menu bar", "", now.menu_bar, wrap(.Daylight(daylight.Settings { menu_bar: !now.menu_bar, ..now.clone() })))
+        film.row(mut v, "style", "Style", "", { mut v =>
+            v.row("styles", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                for style in [daylight.Style.Pie, .Ring, .Dots, .Bar, .ThinBar, .Hours, .Battery] { style_button(now, style, mut v, { move m => wrap(move m) }) }
+            }
+        })
+        film.toggle_row(mut v, "graphic", "Graphic", "", now.menu_graphic, wrap(.Daylight(daylight.Settings { menu_graphic: !now.menu_graphic, ..now.clone() })))
+        let kinds = [daylight.Words.None, .Percent, .Time, .Minutes]
+        let options = ["None", "Percentage", "Time", "Minutes"]
+        film.segment_row(mut v, "text", "Text", "", options, kinds.find_index({ k => k == now.menu_text }) ?? 0, { i => wrap(.Daylight(daylight.Settings { menu_text: kinds[i], ..now.clone() })) })
+        film.toggle_row(mut v, "idle", "Show while idle", "", now.show_while_idle, wrap(.Daylight(daylight.Settings { show_while_idle: !now.show_while_idle, ..now.clone() })))
+    })
+}
+
+priv fn style_button<M: std.Storable>(now: daylight.Settings, style: daylight.Style, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let chosen = now.menu_style == style
+    let on = film.RAISED
+    let look = ui.Style {
+        radius: film.RADIUS_S, squircle: true, border_w: 1.0, transition: film.ease(), pressed_opacity: .Some(0.7)
+        bg: .Some(if chosen { on.white(film.SELECTED) } else { ui.Color.clear() }), border: .Some(if chosen { on.white(film.STRONG) } else { ui.Color.clear() })
+    }
+    v.row(style_title(style), ui.Box { w: points(44.0), h: points(26.0), align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        let under = if chosen { on.under(film.WHITE, film.SELECTED) } else { on }
+        let strength = if chosen { 1.0 } else { film.SECONDARY }
+        draw_glyph(mut v, "glyph", style, 0.63, 8, under.ink(film.INK, strength), under.ink(film.INK, strength * FAINT))
+    }
+    v.on_click(wrap(.Daylight(daylight.Settings { menu_style: style, ..now.clone() })))
+    v.describe_label(style_title(style))
+    if chosen { v.describe(ui.SELECTED, "") }
+}
+
+priv fn link_row<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, caption: str, wrap: |move Msg| -> M) {
+    film.plain_row(mut v, key, { mut v =>
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("link", text, v.style(ui.Style { color: .Some(film.paint(film.INK)), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            film.words(mut v, "caption", caption, 11.5, film.RAISED, film.SECONDARY)
+        }
+        film.icon_button(mut v, "copy", "doc.on.doc", "Copy ${caption.lower()}", film.RAISED, 22.0, wrap(.Copy(text.clone())))
+    })
+}

@@ -1,0 +1,54 @@
+/// A made-up Mac for pictures: a laptop that charges, with a quiet minute behind it.
+namespace gauges
+
+/// A curve that looks like a minute of readings.
+priv fn wave(base: f64, swing: f64, speed: f64) -> Vec<f64> {
+    let line: Vec<f64> = []
+    for i in 0..film.HISTORY {
+        let x = i.to_f64()
+        line.push(std.num.max(0.0, base + swing * std.f64.sin(x * speed) + swing * 0.5 * std.f64.sin(x * speed * 2.7 + 1.0)))
+    }
+    line
+}
+
+pub fn State.demo(now: f64) -> State {
+    let safari = "/Applications/Safari.app"
+    let music = "/System/Applications/Music.app"
+    let notes = "/System/Applications/Notes.app"
+    State {
+        now: Reading {
+            cpu: 0.27, cores: [0.62, 0.48, 0.31, 0.22, 0.4, 0.18, 0.09, 0.05]
+            memory_used: 11.4 * GIB, memory_total: 16.0 * GIB
+            gpu: .Some(0.14), temperature: .Some(58.0), fans: [1840.0], fan_most: 5800.0
+            disk_free: 31_920_000_000.0, disk_total: 494_380_000_000.0
+            battery: .Some(Battery { level: 0.84, charging: true, plugged: true })
+            down: 992_000.0, up: 49_600.0
+            top_memory: [
+                Load { name: "Safari", path: safari.clone(), value: 2.32 * GIB }
+                Load { name: "Music", path: music.clone(), value: 1.15 * GIB }
+                Load { name: "Notes", path: notes.clone(), value: 322.0 * MIB }
+            ]
+            top_work: [
+                Load { name: "Safari", path: safari, value: 0.42 }
+                Load { name: "Music", path: music, value: 0.08 }
+                Load { name: "Notes", path: notes, value: 0.02 }
+            ]
+        }
+        past: Past {
+            cpu: wave(0.27, 0.12, 0.5), gpu: wave(0.14, 0.08, 0.35), memory: wave(0.71, 0.03, 0.3)
+            temperature: wave(58.0, 3.0, 0.2), down: wave(700_000.0, 300_000.0, 0.45), up: wave(60_000.0, 40_000.0, 0.6)
+        }
+        facts: Facts {
+            started: now - 274_320.0
+            volumes: [
+                Volume { path: "/", name: "Macintosh HD", total: 994_000_000_000, free: 412_000_000_000, inside: true }
+                Volume { path: "/Volumes/Archive", name: "Archive", total: 2_000_000_000_000, free: 640_000_000_000, ejectable: true }
+            ]
+            health: Health { cycles: .Some(212), health: .Some(0.93), temperature: .Some(31.4), minutes_left: .Some(48), watts: .Some(38.5) }
+            gadgets: [Gadget { name: "Magic Keyboard", percent: 82 }, Gadget { name: "MX Master 3", percent: 46 }]
+            address: .Some("192.168.1.24")
+        }
+        speed: .Some((486_000_000.0, 41_000_000.0))
+        screens: [Screen { id: 1, name: "Built-in Retina Display", detail: "3024 × 1964, 120 Hz", inside: true, brightness: .Some(0.7) }]
+    }
+}

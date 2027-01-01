@@ -1,0 +1,99 @@
+namespace music
+
+priv struct Seen { s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, heard: Vec<Msg> = [] }
+
+priv fn seen(size: layout.Size, s: State, h: f64 = 56.0) -> Seen {
+    Seen { s: s.clone(), one: layout.Tile { id: "m", kind: .Music, size, label: .None }, t: film.Tile.new(layout.palette("Dark"), h), p: prefs.Table.new(), w: world.World.new(1000.0) }
+}
+
+priv fn draws(s: Seen, mut v: ui.View<Msg>) { tile(s.s, s.one, s.t, s.p, s.w, film.Pictures {}, mut v, { move m => m }) }
+
+priv fn hears(mut s: Seen, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if m is .Lift(l) { s.s.lift = .Some(l.clone()) }
+    s.heard.push(move m)
+    c
+}
+
+/// Presses the tile at a place, goes to another, and lets go.
+priv fn hand(mut s: Seen, from: (f32, f32), to: (f32, f32)) {
+    let w = ui.Scene.open<Msg>(256, 260.0, 120.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    w.input_with(mut s, .Down { x: from.0, y: from.1 }, draws, hears)
+    if from != to { w.input_with(mut s, .Move { x: to.0, y: to.1 }, draws, hears) }
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    w.input_with(mut s, .Up { x: to.0, y: to.1 }, draws, hears)
+}
+
+test "a click on the tile does one thing, once" {
+    let playing = demo(world.World.new(1000.0))
+    let cover = seen(.Compact, playing)
+    hand(mut cover, (20.0, 20.0), (20.0, 20.0))
+    assert cover.heard == [Msg.Act { at: "m", act: .Player(.Toggle) }]
+    // The four buttons of the wide tile stand at its end.
+    let wide = seen(.Wide, playing)
+    hand(mut wide, (218.0, 17.0), (218.0, 17.0))
+    assert wide.heard.len() == 1
+    assert wide.heard[0] is .Act { at: _, act: _ }
+}
+
+test "a tile that is pulled up far enough floats, and no button of it is pressed" {
+    let playing = demo(world.World.new(1000.0))
+    let s = seen(.Compact, playing)
+    hand(mut s, (20.0, 50.0), (22.0, 2.0))
+    assert s.heard.len() == 2
+    assert s.heard[0] is .Lift(_)
+    assert s.heard[1] is .Drop
+}
+
+test "only a pull away from the bar counts, and a small one is a click" {
+    let s = State {}
+    let one = layout.Tile { id: "m", kind: .Music, size: .Medium, label: .None }
+    let click = Option<Msg>.Some(Msg.Float)
+    assert s.pulled(one, false, click, .Move, 2.0, -8.0) is .None
+    assert s.pulled(one, false, click, .Move, 2.0, -20.0) is .Some(.Lift(_))
+    assert s.pulled(one, false, click, .Move, 2.0, 20.0) is .None
+    assert s.pulled(one, false, click, .Move, 30.0, -20.0) is .None
+    // The card of the notch goes down.
+    assert s.pulled(one, true, click, .Move, 2.0, 20.0) is .Some(.Lift(_))
+}
+
+test "the menus of the tiles" {
+    let p = prefs.Table.new()
+    let music = layout.Tile { id: "m", kind: .Music, size: .Medium, label: .None }
+    assert titles(tile_menu(music, false, p)) == ["Full-Screen Player", "Float on the Desktop"]
+    assert titles(tile_menu(music, true, p)) == ["Style", "Full Art", "Art Beside", "Light Card", "Record", "Record and Sleeve", "Glow", "-", "Float on the Desktop", "Full-Screen Player"]
+    let weeks = layout.Tile { id: "l", kind: .Listening, size: .Medium, label: .None }
+    assert tile_menu(weeks, false, p) == [film.item("Show Last Week", Msg.Mark { id: "l", label: .Some("last") })]
+    weeks.label = .Some("last")
+    assert tile_menu(weeks, false, p) == [film.item("Show This Week", Msg.Mark { id: "l", label: .None })]
+}
+
+priv fn titles(menu: Vec<film.Entry<Msg>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in menu {
+        match e {
+            .Title(t) => out.push(t.clone())
+            .Item(i) => out.push(i.title.clone())
+            .Line => out.push("-")
+            .Sub { title, items: _ } => out.push(title.clone())
+        }
+    }
+    move out
+}
+
+test "the lists of the settings mark what is saved" {
+    let p = prefs.Table.new()
+    for l in [List.Tile, List.Card, List.Floating, List.Player] { assert l.menu(p).len() == l.options().len() }
+    assert List.Tile.chosen(p) == 0
+    p.apply(prefs.word(prefs.MUSIC_STYLE, "dark"))
+    assert List.Tile.chosen(p) == 2
+    p.apply(prefs.word(prefs.MUSIC_STYLE, "no such style"))
+    assert List.Tile.chosen(p) == 0
+}
+
+test "the popovers grow with the queue" {
+    let s = State {}
+    assert s.queue_size() == (280.0, 58.0)
+    assert demo(world.World.new(1000.0)).queue_size() == (280.0, 140.0)
+}

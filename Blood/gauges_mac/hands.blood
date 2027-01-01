@@ -1,0 +1,124 @@
+/// What the gauges do through macOS. `Hands` is kept by the loop; `work` runs on a worker. The gauges
+/// have no window of their own, so nobody hands them one.
+namespace gauges_mac
+
+pub layer Work = { mac_system.Work }
+/// `std.Unsafe` stands beside it, for the brightness and for Bluetooth: macOS has both only as private
+/// calls.
+pub layer Loop = { mac_menus.StatusWork, mac_system.Private, mac_system.Batteries, std.sys.Fs }
+
+/// The mark of the readings in the menu bar.
+const READOUT: u32 = 1
+
+/// Lies in Perch's folder while Bluetooth is off for the sleep of the Mac, so that it comes back even
+/// when Perch ended in between.
+const CUT: str = "bluetooth-off-for-sleep"
+
+pub struct Hands {
+    /// A shared box with the sampler: each reading counts from the one before, and the sensors are
+    /// looked for once. Jobs of the gauges run one after the other, so one of them has it at a time.
+    sampler: u64 = 0
+    item: Option<mac_menus.StatusItem> = Option.None
+    look: Option<mac_menus.StatusLook> = Option.None
+    /// What keeps the Mac awake.
+    awake: Option<u32> = Option.None
+    /// Perch's folder, or "" for pictures of the app, which change nothing.
+    dir: str = ""
+}
+
+pub enum Job {
+    Read { sampler: u64, apps: Vec<(str, str)> }
+    Look
+    SleepDisplays
+    /// These take as long as the network, a disk or the person needs.
+    MeasureSpeed
+    Eject { path: str, name: str }
+    LowPower
+}
+
+pub fn start(_p: prefs.Table, w: world.World, _door: mac.Door, mut _out: mac.Out<gauges.Msg, Job>) -> Hands needs { Loop, std.Unsafe } {
+    let dir = if w.demo { "" } else { w.dir.clone() }
+    if is_cut(dir) { let _ = bluetooth_back(dir) }
+    let none: Option<mac_system.Sampler> = .None
+    Hands { sampler: match std.hot.try_box_new_shared<Option<mac_system.Sampler>>(move none) { .Ok(n) => n, .Err(_) => 0 }, dir }
+}
+
+/// Brings the menu bar in line with the readings. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: gauges.State, _p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out<gauges.Msg, Job>) needs { Loop } {
+    if s.readings == "" { h.take_down(); return }
+    if h.look is .Some(l) && l.title == s.readings { return }
+    if h.item is .None { h.item = mac_menus.add_status(door.tag(READOUT), false, .Release, door.box) }
+    let .Some(item) = h.item else { return }
+    let look = mac_menus.StatusLook { title: s.readings.clone(), label: "Perch readings: ${s.readings}" }
+    mac_menus.dress_status(item, look, h.look)
+    h.look = .Some(move look)
+}
+
+pub fn take(mut h: Hands, ask: gauges.Ask, _s: gauges.State, _p: prefs.Table, w: world.World, _door: mac.Door, mut out: mac.Out<gauges.Msg, Job>) needs { Loop, std.Unsafe } {
+    match ask {
+        // The app answers both.
+        .Shared(_) => {}
+        .Panel { .. } => {}
+        .Read { apps } => out.jobs.push(.Read { sampler: h.sampler, apps: apps.clone() })
+        .Look => out.jobs.push(.Look)
+        .SleepDisplays => out.jobs.push(.SleepDisplays)
+        .MeasureSpeed => out.long.push(.MeasureSpeed)
+        .Eject { path, name } => out.long.push(.Eject { path: path.clone(), name: name.clone() })
+        .LowPower => out.long.push(.LowPower)
+        .LookAtScreens => out.heard.push(.Screens(screens(w.displays)))
+        .Brightness { screen, level } => { let _ = mac_system.set_brightness(screen, level) }
+        .KeepAwake { display } => {
+            h.let_go()
+            h.awake = mac_system.keep_awake(if display { .Display } else { .System })
+            if h.awake is .None { out.heard.push(.AwakeRefused) }
+        }
+        .LetSleep => h.let_go()
+        .CutBluetooth(true) => out.heard.push(.BluetoothCut(cut_bluetooth(w.dir)))
+        // Where it does not come back the mark stays, and the next start tries again.
+        .CutBluetooth(false) => {
+            let _ = bluetooth_back(w.dir)
+            out.heard.push(.BluetoothCut(false))
+        }
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: gauges.State, _w: world.World, door: mac.Door, mut out: mac.Out<gauges.Msg, Job>) needs { Loop } {
+    if n.kind != .Picked || n.tag != door.tag(READOUT) || mac_menus.click_of(n).right { return }
+    if h.item is .Some(item) && mac_menus.status_area(item) is .Some(a) {
+        out.heard.push(.Clicked { at: place.Rect { x: a.x, y: a.y, w: a.width, h: a.height } })
+    }
+}
+
+/// Puts everything back.
+pub fn end(mut h: Hands, _s: gauges.State) needs { Loop, std.Unsafe } {
+    h.take_down()
+    h.let_go()
+    if is_cut(h.dir) { let _ = bluetooth_back(h.dir) }
+}
+
+pub fn work(job: Job, _door: mac.Door, tell: |move gauges.Msg|) needs { Work } {
+    match job {
+        .Read { sampler, apps } => tell(.Read(read(sampler, apps)))
+        .Look => tell(.Looked(facts()))
+        .SleepDisplays => { let _ = mac_system.sleep_displays() }
+        .MeasureSpeed => tell(.Measured(mac_system.measure_speed()))
+        .Eject { path, name } => {
+            if mac_system.eject(path) is .Some(_) { tell(.InUse { name: name.clone() }) }
+            tell(.Looked(facts()))
+        }
+        .LowPower => tell(.LowPowerSet(
+            if mac_system.low_power_mode() { .Already } else if mac_system.set_low_power_mode(true) { .On } else { .Refused }
+        ))
+    }
+}
+
+priv fn Hands.take_down(mut h: Hands) needs { Loop } {
+    if h.item is .Some(item) { mac_menus.remove_status(item) }
+    h.item = .None
+    h.look = .None
+}
+
+priv fn Hands.let_go(mut h: Hands) needs { Loop } {
+    if h.awake is .Some(id) { mac_system.sleep_again(id) }
+    h.awake = .None
+}
