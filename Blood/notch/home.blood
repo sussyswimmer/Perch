@@ -104,6 +104,7 @@ priv fn knob<M: std.Storable>(mut v: ui.View<M>, key: str, symbol: str, text: st
         }
     }
     v.on_click(move msg)
+    v.describe_label(name)
     film.tip(mut v, name)
     if key == "swap" { v.margin_x(-1.0, 0.0) }
 }
