@@ -1,0 +1,608 @@
+/// The box, the voice and the settings, without a Mac and without a worker.
+namespace hand
+
+priv struct Trial { s: State, p: prefs.Table, w: world.World, out: Vec<Ask> }
+
+/// Swoop on, a key there, everything allowed.
+priv fn begin() -> Trial {
+    let w = world.World.new(1000.0)
+    let p = prefs.Table.new()
+    p.set_flag(prefs.SWOOP_ENABLED, true)
+    let s = State.new()
+    s.around.hears = true
+    let t = Trial { s, p, w, out: [] }
+    t.tell(.News(.Started))
+    t.tell(.Stand(Stand { trusted: true, sees: true, microphone: .Allowed, has_key: true }))
+    assert t.take() == [Ask.Look { service: .Claude }]
+    t
+}
+
+priv fn Trial.tell(mut t: Trial, move msg: Msg) { update(mut t.s, move msg, t.p, t.w, mut t.out) }
+priv fn Trial.take(mut t: Trial) -> Vec<Ask> { std.mem.replace(mut t.out, []) }
+priv fn Trial.key(mut t: Trial, key: TalkKey) { t.tell(.Talk { key, microphone: t.s.stand.microphone }) }
+priv fn Trial.ready(mut t: Trial) { t.tell(.Ready { has_key: true, trusted: true, sees: true, watched: true }) }
+
+/// Lets the time go on, with the messages that come by themselves.
+priv fn Trial.pass(mut t: Trial, seconds: f64) {
+    let end = t.w.now() + seconds
+    while t.s.due() != 0.0 && t.s.due() <= end {
+        t.w.here.now = std.f64.max(t.s.due(), t.w.now())
+        t.tell(.Tick)
+    }
+    t.w.here.now = end
+}
+
+/// A request that has begun.
+priv fn Trial.work(mut t: Trial, words: str) -> u64 {
+    t.tell(.AskFor(words.clone()))
+    t.ready()
+    assert t.s.working && t.s.face() == Face.Working(words.clone())
+    let _ = t.take()
+    t.s.run
+}
+
+priv fn Trial.asks(mut t: Trial, number: u64, kind: swoop.Kind = swoop.Kind.Confirm) {
+    t.tell(.Asks { run: t.s.run, number, words: "Press Send in Mail?", kind })
+    assert t.take().contains(Ask.Shared(.Sound("Tink")))
+}
+
+/// A take of two seconds, up to its words.
+priv fn Trial.say(mut t: Trial, words: str) { t.speak(); t.write_down(words) }
+
+priv fn Trial.speak(mut t: Trial) {
+    t.key(.Pressed)
+    t.pass(2.0)
+    t.key(.Released)
+    t.tell(.Recorded { take: t.s.take, samples: 32_000, file: "/tmp/a.f32", trouble: "" })
+}
+
+priv fn Trial.write_down(mut t: Trial, words: str) { t.tell(.Heard { name: "swoop-${t.s.take}", ok: true, text: words.clone(), error: "" }) }
+
+priv fn Trial.notices(t: Trial) -> Vec<(str, str, f64)> {
+    let out: Vec<(str, str, f64)> = []
+    for one in t.out { if one is .Shared(.Tell { symbol, title, detail, seconds, .. }) { assert title == "Swoop"; out.push((symbol.clone(), detail.clone(), seconds)) } }
+    out
+}
+
+priv fn Trial.goes_on(t: Trial) -> bool { t.out.any({ a => if a is .Begin(b) { b.goes_on } else { false } }) }
+
+priv fn Trial.answers(t: Trial) -> Vec<(u64, Reply)> {
+    let out: Vec<(u64, Reply)> = []
+    for one in t.out { if one is .Answer { number, reply } { out.push((number, reply.clone())) } }
+    out
+}
+
+test "the key opens the line and closes it" {
+    let t = begin()
+    t.tell(.Open)
+    assert t.s.face() == .Typing && t.s.writes() && t.s.pauses() && t.take() == [Ask.Waits(true)]
+    t.tell(.Draft("no"))
+    t.tell(.Open)
+    assert t.s.face() == .Hidden && t.s.draft == "" && t.take() == [Ask.Waits(false)]
+    t.p.set_flag(prefs.SWOOP_ENABLED, false)
+    t.tell(.Open)
+    assert t.s.face() == .Hidden
+}
+
+test "what is written begins a request once the Mac says that it can" {
+    let t = begin()
+    t.tell(.Open)
+    t.tell(.Draft("  close every tab \n"))
+    t.tell(.Submit)
+    assert t.s.draft == "" && !t.s.typing && !t.s.working && t.s.watches()
+    assert t.take() == [Ask.Waits(true), .Ready { service: .Claude }, .Waits(false)]
+    t.ready()
+    assert t.s.face() == .Working("close every tab")
+    assert t.take() == [Ask.CloseOpen, .Begin(Start { run: 1, words: "close every tab", model: .Opus, asks: true, goes_on: false, wait: 0.3 })]
+    // Nothing is asked for empty words.
+    let u = begin()
+    u.tell(.Open)
+    u.tell(.Draft("   "))
+    u.tell(.Submit)
+    u.tell(.AskFor(" \n "))
+    assert u.s.typing && !u.s.watches() && u.take() == [Ask.Waits(true)]
+}
+
+test "nothing begins without a key, a right, or the watch over Esc" {
+    let cases: Vec<(Msg, str)> = [
+        (Msg.Ready { has_key: false, trusted: true, sees: true, watched: false }, "Swoop needs a key for Claude. Add it in Settings, Swoop.")
+        (Msg.Ready { has_key: true, trusted: false, sees: true, watched: false }, "Swoop may not see the screen or click yet. Settings, Swoop shows what is missing.")
+        (Msg.Ready { has_key: true, trusted: true, sees: false, watched: false }, "Swoop may not see the screen or click yet. Settings, Swoop shows what is missing.")
+        (Msg.Ready { has_key: true, trusted: true, sees: true, watched: false }, "Perch cannot see the Esc key that stops Swoop, so it does not start. Switch Accessibility for Perch off and on in System Settings.")
+    ]
+    for (answer, note) in cases {
+        let t = begin()
+        t.tell(.AskFor("go"))
+        let _ = t.take()
+        t.tell(answer.clone())
+        assert !t.s.working && !t.s.watches() && t.take() == []
+        assert t.s.face() == .Over { end: .Failed, note: note.clone() } && t.s.last == .Some(Last { words: "go", end: .Failed, note: note.clone() })
+    }
+    // Switched off in between.
+    let t = begin()
+    t.tell(.AskFor("go"))
+    t.p.set_flag(prefs.SWOOP_ENABLED, false)
+    let _ = t.take()
+    t.ready()
+    assert !t.s.working && t.take() == []
+}
+
+test "a folder that is open gets a little longer to go" {
+    let t = begin()
+    t.s.around.folder = true
+    t.tell(.AskFor("go"))
+    t.ready()
+    assert t.out.any({ a => if a is .Begin(b) { b.wait == 0.4 } else { false } })
+}
+
+test "what is said while it works goes to the model, and begins nothing new" {
+    let t = begin()
+    let run = t.work("open the shop")
+    t.tell(.Step { run, text: "Clicking\n\nBuy" })
+    assert t.s.face() == .Working("Clicking Buy")
+    t.tell(.Open)
+    t.tell(.Draft("the blue one"))
+    assert t.s.face() == .Typing
+    t.tell(.Submit)
+    assert t.take() == [Ask.Waits(true), .Say { text: "the blue one" }, .Waits(false)]
+    assert t.s.face() == .Working("Heard: the blue one") && t.s.run == run
+}
+
+test "word of another request changes nothing" {
+    let t = begin()
+    let run = t.work("go")
+    t.tell(.Step { run: run + 1, text: "other" })
+    t.tell(.Display { run: run + 1, id: 9 })
+    t.tell(.Point { run: run + 1, x: 1.0, y: 1.0 })
+    t.tell(.Finished { run: run + 1, end: .Done, text: "x" })
+    assert t.s.face() == .Working("go") && t.s.display is .None && t.s.ring is .None && t.take() == []
+    t.tell(.Asks { run: run + 1, number: 3, words: "x", kind: .Confirm })
+    assert t.s.question is .None && t.take() == [Ask.Answer { number: 3, reply: .Stopped }]
+}
+
+test "how it ended stays long enough to read it" {
+    let t = begin()
+    let run = t.work("go")
+    t.tell(.Finished { run, end: .Done, text: "" })
+    assert t.s.face() == .Over { end: .Done, note: "Done." } && t.take() == []
+    t.pass(4.3)
+    assert t.s.face() != .Hidden
+    t.pass(0.1)
+    assert t.s.face() == .Hidden && t.s.last == .Some(Last { words: "go", end: .Done, note: "Done." })
+    // A click takes it away, and the next one has its own time.
+    let next = t.work("again")
+    t.tell(.Finished { run: next, end: .Failed, text: std.text.repeat("a", 600) })
+    t.pass(29.9)
+    assert t.s.face() != .Hidden
+    t.tell(.Dismiss)
+    assert t.s.face() == .Hidden
+}
+
+test "the next request goes on with the talk while it asks the same way" {
+    let t = begin()
+    t.tell(.AskFor("one"))
+    t.ready()
+    assert !t.goes_on()
+    t.tell(.Finished { run: 1, end: .Done, text: "x" })
+    t.tell(.AskFor("two"))
+    t.ready()
+    assert t.goes_on()
+    t.tell(.Finished { run: 2, end: .Done, text: "x" })
+    t.p.set_flag(prefs.SWOOP_ASKS, false)
+    let _ = t.take()
+    t.tell(.AskFor("three"))
+    t.ready()
+    assert !t.goes_on()
+}
+
+test "a talk is gone on with only while it is fresh, short, and with the same model" {
+    let talk = swoop.Talk.new(.Opus, true, .Pixels, 1000.0)
+    assert goes_on(talk, .Opus, 1179.0) && !goes_on(talk, .Opus, 1180.0) && !goes_on(talk, .Sonnet, 1001.0)
+    talk.pictures = 39
+    assert goes_on(talk, .Opus, 1001.0)
+    talk.pictures = 40
+    assert !goes_on(talk, .Opus, 1001.0)
+}
+
+// Stopping.
+
+test "Esc stops it, and so does anything else the person does" {
+    for (escape, note) in [(true, "Stopped"), (false, "You took over")] {
+        let t = begin()
+        let run = t.work("go")
+        t.tell(.Hand { escape })
+        assert t.take()[0] == Ask.Halt && t.s.face() == .Working("Stopping") && t.s.working
+        // It is under way to its end: a late step or question changes nothing.
+        t.tell(.Step { run, text: "Clicking Buy" })
+        t.tell(.Asks { run, number: 1, words: "Buy?", kind: .Confirm })
+        assert t.s.face() == .Working("Stopping") && t.take() == [Ask.Answer { number: 1, reply: .Stopped }]
+        t.tell(.Stop)
+        assert t.take() == []
+        t.tell(.Finished { run, end: .Stopped, text: "" })
+        assert t.s.face() == .Over { end: .Stopped, note: note.clone() } && !t.s.watches()
+        t.pass(2.5)
+        assert t.s.face() == .Hidden
+    }
+}
+
+test "the Stop button stops it" {
+    let t = begin()
+    let run = t.work("go")
+    t.tell(.Stop)
+    assert t.take()[0] == Ask.Halt
+    t.tell(.Finished { run, end: .Stopped, text: "" })
+    assert t.s.last == .Some(Last { words: "go", end: .Stopped, note: "Stopped" })
+}
+
+test "a screen that is locked stops it and throws away what is being said" {
+    let t = begin()
+    let run = t.work("go")
+    t.key(.Pressed)
+    t.pass(1.0)
+    assert t.s.voice == .Listening
+    let _ = t.take()
+    t.tell(.News(.Locked))
+    assert t.take() == [Ask.Drop, .Halt, .Waits(false)] && t.s.voice == .Off
+    t.tell(.Finished { run, end: .Stopped, text: "" })
+    assert t.s.face() == .Over { end: .Stopped, note: "The screen was locked" }
+}
+
+test "Esc first ends what is nearest" {
+    let t = begin()
+    let _run = t.work("go")
+    // The voice.
+    t.key(.Pressed)
+    t.pass(1.0)
+    assert t.s.pauses()
+    let _ = t.take()
+    t.tell(.Hand { escape: true })
+    assert t.s.voice == .Off && t.take() == [Ask.Drop, .Waits(false)] && t.s.working
+    // A question.
+    t.asks(1)
+    assert t.s.pauses()
+    t.tell(.Hand { escape: true })
+    assert t.answers() == [(1, .No)] && !t.out.contains(Ask.Halt)
+    // The line.
+    t.tell(.Open)
+    let _ = t.take()
+    t.tell(.Hand { escape: true })
+    assert !t.s.typing && t.take() == [Ask.Waits(false)]
+    // And then the request.
+    assert !t.s.pauses()
+    t.tell(.Hand { escape: true })
+    assert t.take()[0] == Ask.Halt
+}
+
+test "stopping answers an open question with no" {
+    let t = begin()
+    let _run = t.work("go")
+    t.asks(4)
+    t.tell(.Stop)
+    assert t.take() == [Ask.Halt, .Answer { number: 4, reply: .No }] && t.s.question is .None
+}
+
+test "switched off, it stops, forgets the talk and closes everything" {
+    let t = begin()
+    let run = t.work("go")
+    t.tell(.Open)
+    let _ = t.take()
+    t.p.set_flag(prefs.SWOOP_ENABLED, false)
+    t.tell(.News(.Settings))
+    assert t.take() == [Ask.Halt, .Forget, .Waits(false)] && !t.s.typing && t.s.working
+    t.tell(.Finished { run, end: .Stopped, text: "" })
+    assert t.out.contains(Ask.Forget) && !t.s.working
+    // The last words of Perch.
+    let u = begin()
+    let _run = u.work("go")
+    u.tell(.News(.Quitting))
+    assert u.take()[0] == Ask.Halt
+}
+
+// Questions.
+
+test "a question shows, is answered once, and only by what was meant for it" {
+    let t = begin()
+    let _run = t.work("go")
+    t.asks(1)
+    assert t.s.face() == .Asking { words: "Press Send in Mail?", kind: .Confirm } && !t.s.writes()
+    t.tell(.Allow)
+    assert t.take() == [Ask.Answer { number: 1, reply: .Yes }] && t.s.face() == .Working("go")
+    t.tell(.Allow)
+    t.tell(.Refuse)
+    assert t.take() == []
+    t.asks(2)
+    t.tell(.Refuse)
+    assert t.take() == [Ask.Answer { number: 2, reply: .No }]
+    t.asks(3, .Answer)
+    assert t.s.writes()
+    t.tell(.Draft(" the red one "))
+    t.tell(.Submit)
+    assert t.take() == [Ask.Answer { number: 3, reply: .Words { text: "the red one" } }] && t.s.draft == ""
+    t.asks(4)
+    t.tell(.Escape)
+    assert t.answers() == [(4, .No)]
+}
+
+test "a question nobody answers goes away" {
+    let t = begin()
+    let run = t.work("go")
+    t.asks(1)
+    t.tell(.Unanswered { run, number: 9 })
+    assert t.s.question is .Some(_)
+    t.tell(.Unanswered { run, number: 1 })
+    assert t.s.question is .None && t.take() == []
+    t.tell(.Allow)
+    assert t.take() == []
+}
+
+test "a question closes the line, and the key opens none while it waits" {
+    let t = begin()
+    let _run = t.work("go")
+    t.tell(.Open)
+    t.tell(.Draft("half a"))
+    t.asks(1)
+    assert !t.s.typing && t.s.draft == ""
+    t.tell(.Open)
+    assert !t.s.typing && t.s.question is .Some(_)
+}
+
+test "yes can be said, and anything else said is not a yes" {
+    let t = begin()
+    let _run = t.work("go")
+    t.asks(1)
+    t.say("Yes.")
+    assert t.answers() == [(1, .Yes)]
+    let _ = t.take()
+    t.asks(2)
+    t.say("no, the other one")
+    assert t.answers() == [(2, .Words { text: "no, the other one" })]
+    // The same from the launcher.
+    let _ = t.take()
+    t.asks(3)
+    t.tell(.AskFor("ok"))
+    assert t.answers() == [(3, .Yes)]
+}
+
+test "a yes that was begun before the question is no answer to it" {
+    let t = begin()
+    let _run = t.work("go")
+    t.key(.Pressed)
+    t.pass(1.0)
+    t.asks(1)
+    t.key(.Released)
+    t.tell(.Recorded { take: t.s.take, samples: 32_000, file: "/tmp/a.f32", trouble: "" })
+    let _ = t.take()
+    t.write_down("go ahead")
+    assert t.s.question is .Some(_) && t.answers() == [] && t.out.contains(Ask.Say { text: "go ahead" })
+    // Nor is one that was said to the question before it.
+    let u = begin()
+    let run = u.work("go")
+    u.asks(1)
+    u.key(.Pressed)
+    u.pass(1.0)
+    u.tell(.Unanswered { run, number: 1 })
+    u.asks(2)
+    u.key(.Released)
+    u.tell(.Recorded { take: u.s.take, samples: 32_000, file: "/tmp/a.f32", trouble: "" })
+    u.write_down("yes")
+    assert u.s.question is .Some(_) && u.answers() == []
+}
+
+// Speaking.
+
+test "a key that is held listens, and what is said is asked" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(0.14)
+    assert t.s.face() == .Hidden && t.take() == []
+    t.pass(0.02)
+    assert t.s.face() == .Listening && t.take() == [Ask.Record { take: 1 }, .WarmUp, .Waits(true)]
+    t.tell(.Beat)
+    assert t.take() == [Ask.Listen]
+    t.tell(.Loud(0.04))
+    assert (t.s.level - 0.176).abs() < 0.0001
+    t.pass(1.0)
+    t.key(.Released)
+    assert t.s.face() == .Listening && t.take() == [Ask.Finish { take: 1 }]
+    t.tell(.Recorded { take: 1, samples: 20_000, file: "/tmp/a.f32", trouble: "" })
+    assert t.s.face() == .Hearing && t.take() == [Ask.Transcribe { name: "swoop-1", file: "/tmp/a.f32" }]
+    t.tell(.Heard { name: "swoop-1", ok: true, text: " open mail ", error: "" })
+    assert t.take() == [Ask.RemoveFile { file: "/tmp/a.f32" }, .Ready { service: .Claude }, .Waits(false)] && t.s.voice == .Off
+}
+
+test "a tap and a shortcut switch no microphone on" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(0.1)
+    t.key(.Released)
+    t.pass(1.0)
+    t.key(.Pressed)
+    t.pass(0.1)
+    t.key(.Other)
+    t.pass(1.0)
+    t.key(.Released)
+    assert t.take() == [] && t.s.voice == .Off
+}
+
+test "a shortcut drops what is being said, but not what was said before it" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(1.0)
+    let _ = t.take()
+    t.key(.Other)
+    assert t.take() == [Ask.Drop, .Waits(false)] && t.s.voice == .Off
+    t.speak()
+    t.key(.Other)
+    assert t.s.voice == .Writing
+    t.write_down("go")
+    assert t.out.contains(Ask.Ready { service: .Claude })
+}
+
+test "a take with no words in it says nothing, and one that cannot be read says so" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(0.3)
+    t.key(.Released)
+    t.tell(.Recorded { take: t.s.take, samples: 4_799, file: "", trouble: "" })
+    assert t.s.voice == .Off && t.notices() == []
+    t.say("  ")
+    assert t.notices() == [("waveform", "No words were heard", 3.0)]
+    let _ = t.take()
+    t.speak()
+    t.tell(.Heard { name: "swoop-${t.s.take}", ok: false, text: "", error: "It broke." })
+    assert t.notices() == [("waveform", "It broke.", 3.0)]
+    let _ = t.take()
+    t.speak()
+    t.tell(.Heard { name: "swoop-${t.s.take}", ok: false, text: "", error: "" })
+    assert t.notices() == [("waveform", "The words could not be written.", 3.0)] && !t.s.watches()
+}
+
+test "words of a take that was dropped are not asked, and its file goes" {
+    let t = begin()
+    let _run = t.work("go")
+    t.speak()
+    let name = "swoop-${t.s.take}"
+    t.tell(.Stop)
+    let _ = t.take()
+    t.tell(.Heard { name, ok: true, text: "buy it", error: "" })
+    assert t.take() == [Ask.RemoveFile { file: "/tmp/a.f32" }]
+    // The recorder was still at it.
+    t.tell(.Recorded { take: 1, samples: 32_000, file: "/tmp/b.f32", trouble: "" })
+    assert t.take() == [Ask.RemoveFile { file: "/tmp/b.f32" }]
+}
+
+test "a hold that heard nothing says why" {
+    let t = begin()
+    t.s.around.hears = false
+    t.key(.Pressed)
+    t.pass(0.5)
+    t.key(.Released)
+    assert t.notices() == [("mic.slash", "Speaking needs the speech model. Download it in Settings, Dictation", 4.0)]
+    let _ = t.take()
+    t.s.around.hears = true
+    t.s.stand.microphone = .Refused
+    t.key(.Pressed)
+    t.pass(0.5)
+    t.key(.Released)
+    assert t.notices() == [("mic.slash", "Allow the microphone in System Settings, Privacy & Security", 4.0)]
+    let _ = t.take()
+    t.s.stand.microphone = .NotAsked
+    t.key(.Pressed)
+    t.pass(0.5)
+    t.key(.Released)
+    assert t.take() == [Ask.AskMicrophone]
+    // Too short to have been meant.
+    t.key(.Pressed)
+    t.pass(0.3)
+    t.key(.Released)
+    assert t.take() == []
+}
+
+test "the key does nothing while dictation listens, or while speaking is off" {
+    let t = begin()
+    t.s.around.dictating = true
+    t.key(.Pressed)
+    t.pass(1.0)
+    t.key(.Released)
+    t.s.around.dictating = false
+    t.p.set_flag(prefs.SWOOP_TALK, false)
+    t.key(.Pressed)
+    t.pass(1.0)
+    t.key(.Released)
+    assert t.take() == [] && t.s.voice == .Off
+}
+
+test "a microphone that fails or changes ends the take" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(1.0)
+    let _ = t.take()
+    t.tell(.NotStarted { take: 1, why: "No input." })
+    assert t.s.voice == .Off && t.notices() == [("mic.slash", "No input.", 4.0)]
+    t.key(.Pressed)
+    t.pass(1.0)
+    let _ = t.take()
+    t.tell(.MicrophoneChanged { take: t.s.take })
+    assert t.s.voice == .Off && t.take() == [Ask.Drop, .Waits(false)]
+}
+
+// The ring, and the settings.
+
+test "the ring goes after a moment, and each click gives it its time again" {
+    let t = begin()
+    let run = t.work("go")
+    t.tell(.Point { run, x: 10.0, y: 20.0 })
+    t.pass(0.8)
+    t.tell(.Point { run, x: 30.0, y: 20.0 })
+    t.pass(0.8)
+    assert t.s.ring is .Some(r) && r.x == 30.0
+    t.pass(0.2)
+    assert t.s.ring is .None
+}
+
+test "switched on, it says why it wants the screen and the clicks, one after the other" {
+    let t = begin()
+    t.p.set_flag(prefs.SWOOP_ENABLED, false)
+    t.tell(.News(.Settings))
+    let _ = t.take()
+    t.p.set_flag(prefs.SWOOP_ENABLED, true)
+    t.tell(.News(.Settings))
+    assert t.take() == [Ask.LookSwitchedOn { service: .Claude }]
+    t.tell(.SwitchedOn(Stand {}))
+    let first = t.take()
+    assert first.len() == 1 && first[0] is .Question(q) && q.title == "Perch needs Screen Recording for this" && q.detail == "Swoop looks at the screen to find its way, and macOS allows that only with Screen Recording. Perch sees the grant after it restarts."
+    t.tell(.Screen { yes: true })
+    let next = t.take()
+    assert next[0] == Ask.AskScreen && next[1] is .Question(r) && r.title == "Perch needs Accessibility for this"
+    t.tell(.Clicks { yes: false })
+    assert t.take() == [Ask.AskMicrophone]
+    // What is there is not asked for.
+    t.tell(.SwitchedOn(Stand { trusted: true, sees: true, microphone: .Refused }))
+    assert t.take() == []
+}
+
+test "the keys that open the line are saved as the recorder gives them" {
+    let t = begin()
+    assert combo(t.p) == Option.Some(USUAL) && hot_key(t.p) == Option.Some(USUAL)
+    t.tell(.SetKeys(.None))
+    for one in t.take() { if one is .Shared(.Set(change)) { t.p.apply(change.clone()) } }
+    assert combo(t.p) is .None
+    let other = launcher.Combo.new(2, launcher.COMMAND | launcher.SHIFT)
+    t.tell(.SetKeys(.Some(other)))
+    for one in t.take() { if one is .Shared(.Set(change)) { t.p.apply(change.clone()) } }
+    assert combo(t.p) == Option.Some(other)
+    t.p.set_flag(prefs.SWOOP_ENABLED, false)
+    assert hot_key(t.p) is .None
+}
+
+test "another service takes its first model, and its key is looked for" {
+    let t = begin()
+    t.tell(.SetService(.Deepseek))
+    assert t.take() == [Ask.Shared(.Set(prefs.word(prefs.SWOOP_MODEL, swoop.Service.Deepseek.models()[0].id()))), .Look { service: .Deepseek }] && !t.s.stand.has_key
+    t.tell(.SetService(.Claude))
+    assert t.take() == []
+    t.tell(.KeySaved(false))
+    assert t.s.key_note == "The Keychain did not take the key."
+    t.tell(.RemoveKey)
+    assert t.s.key_note == "" && t.take().contains(Ask.DropKey { service: .Claude })
+    t.p.set_word(prefs.SWOOP_MODEL, "nobody knows it")
+    assert model_of(t.p) == .Opus
+}
+
+test "the field gets the keys when it is new, and once more when its window can take them" {
+    let t = begin()
+    assert t.s.focus == 0
+    t.tell(.Open)
+    assert t.s.writes() && t.s.focus == 1
+    t.tell(.Dressed(.Box))
+    assert t.s.focus == 2
+    t.tell(.Draft("Open the mail"))
+    assert t.s.focus == 2
+    t.tell(.CloseLine)
+    assert t.s.focus == 2 && !t.s.writes()
+    let _ = t.work("Answer the mail")
+    t.tell(.Dressed(.Box))
+    assert t.s.focus == 2
+    t.asks(1, .Answer)
+    assert t.s.writes() && t.s.focus == 3
+}

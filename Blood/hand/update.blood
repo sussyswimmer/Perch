@@ -1,0 +1,448 @@
+/// The rules of the box, the voice and the settings.
+namespace hand
+
+/// A key that is down for less may be part of a shortcut. The microphone stays off until it is clear
+/// that somebody means to speak.
+const HOLDS: f64 = 0.15
+/// Down for this long and nothing was heard: the person is told why.
+const EXPLAINS: f64 = 0.4
+/// Less than this holds no words: a third of a second at 16 kHz.
+pub const FEWEST_SAMPLES: u64 = 4_800
+const RING_STAYS: f64 = 0.9
+const STOPPED_STAYS: f64 = 2.5
+const LONGEST_NOTE: f64 = 30.0
+/// A talk with more pictures, or one nobody added to for this long, is not gone on with.
+const MOST_PICTURES: i64 = 40
+const TALK_LASTS: f64 = 180.0
+
+const NO_KEYS: str = "Perch cannot see the Esc key that stops Swoop, so it does not start. Switch Accessibility for Perch off and on in System Settings."
+const NOT_ALLOWED: str = "Swoop may not see the screen or click yet. Settings, Swoop shows what is missing."
+const NO_MODEL: str = "Speaking needs the speech model. Download it in Settings, Dictation"
+const NO_MICROPHONE: str = "Allow the microphone in System Settings, Privacy & Security"
+const WHY_SCREEN: str = "Swoop looks at the screen to find its way, and macOS allows that only with Screen Recording. Perch sees the grant after it restarts."
+const WHY_CLICKS: str = "Swoop clicks and types for you in other apps, and macOS allows that only with Accessibility."
+pub const MICROPHONE_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+
+/// What a request without a key ends with.
+pub fn no_key(s: swoop.Service) -> str { "Swoop needs a key for ${s.title()}. Add it in Settings, Swoop." }
+
+/// Whether the talk of the last request can be gone on with. Whether it asks still has to be the same.
+pub fn goes_on(talk: swoop.Talk, model: swoop.Model, now: f64) -> bool {
+    talk.model == model && talk.goes_on() && talk.pictures < MOST_PICTURES && now - talk.touched < TALK_LASTS
+}
+
+priv fn trim(text: str) -> str { text.trim().clone() }
+
+/// The name a recording goes by while dictation reads it.
+fn take_name(take: u64) -> str { "swoop-${take}" }
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let wrote = s.writes()
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+
+        .Open => if is_on(p) && s.voice == .Off && s.question is .None {
+            // While it works, the same key brings a word in: "the blue one".
+            s.typing = !s.typing
+            s.draft = ""
+            s.over = .None
+        }
+        .CloseLine => s.close_line()
+        .Draft(text) => s.draft = text
+        .Submit => { let words = s.draft.clone(); s.submit(words, p, w, mut out) }
+        .AskFor(text) => s.ask(text, p, w, mut out)
+        .Allow => s.answer(.Yes, mut out)
+        .Refuse => s.answer(.No, mut out)
+        .Dismiss => s.over = .None
+        .Stop => s.stop("", mut out)
+        .Escape => if s.question is .Some(_) { s.answer(.No, mut out) } else { s.close_line() }
+
+        .Hand { escape } => s.noticed(escape, mut out)
+        .Talk { key, microphone } => {
+            s.stand.microphone = microphone
+            match key {
+                .Pressed => s.press(p, w)
+                .Released | .Enter => s.release(p, w, mut out)
+                // Another shortcut with the same keys. Words that were said before it are still written down.
+                .Other => if s.voice == .Writing || s.voice == .Stopping { s.pressed_at = 0.0; s.listen_at = 0.0 } else { s.drop_voice(mut out) }
+            }
+        }
+
+        .Ready { has_key, trusted, sees, watched } => if s.asked.clone() is .Some(words) {
+            s.asked = .None
+            s.stand.trusted = trusted
+            s.stand.sees = sees
+            let model = model_of(p)
+            if !is_on(p) {}
+            else if s.working || s.question is .Some(_) { s.ask(words, p, w, mut out) }
+            else if !has_key { s.end(words, .Failed, no_key(model.service()), w) }
+            else if !trusted || !sees { s.end(words, .Failed, NOT_ALLOWED, w) }
+            else if !watched { s.end(words, .Failed, NO_KEYS, w) }
+            else { s.begin(words, model, p, mut out) }
+        }
+        .Step { run, text } => if s.runs(run) && !s.stopping { s.step = one_line(text) }
+        .Asks { run, number, words, kind } => {
+            // One that was stopped is not to do what it asks for, and nobody is asked any more.
+            if !s.runs(run) || s.stopping { out.push(.Answer { number, reply: .Stopped }) } else {
+                s.typing = false
+                s.draft = ""
+                s.question = .Some(Question { number, words, kind })
+                out.push(.Shared(.Sound("Tink")))
+            }
+        }
+        .Unanswered { run, number } => if s.runs(run) && s.question is .Some(q) && q.number == number { s.question = .None; s.draft = "" }
+        .Display { run, id } => if s.runs(run) { s.display = .Some(id) }
+        .Point { run, x, y } => if s.runs(run) { s.ring = .Some(Ring { x, y, until: w.now() + RING_STAYS }) }
+        .Aside { run, on } => s.aside = on && s.runs(run)
+        .CloseFolder => out.push(.CloseFolder)
+        .HideLauncher => out.push(.HideLauncher)
+        .OpenApp { number, name } => out.push(.OpenApp { number, name })
+        .Opened { number, ok, text } => out.push(.GiveOpened { number, ok, text })
+        .Finished { run, end, text } => if s.runs(run) { s.finished(end, text, p, w, mut out) }
+
+        .NotStarted { take, why } => if take == s.take && s.voice == .Listening {
+            s.pressed_at = 0.0
+            s.quiet()
+            out.push(notice("mic.slash", why, 4.0))
+        }
+        .Loud(loudness) => if s.voice == .Listening { s.level = s.level * 0.6 + std.num.min(1.0, loudness.max(0.0).sqrt() * 2.2) * 0.4 }
+        .MicrophoneChanged { take } => if take == s.take { s.drop_voice(mut out) }
+        .Recorded { take, samples, file, trouble } => s.recorded(take, samples, file, trouble, mut out)
+        .Heard { name, ok, text, error } => s.heard(name, ok, text, error, p, w, mut out)
+
+        .Tick => s.tick(p, w, mut out)
+        .Beat => if s.voice == .Listening { out.push(.Listen) }
+        .Dressed(win) => if win == .Ring { s.ring_dressed = true } else { s.dressed = true; if s.writes() { s.focus += 1 } }
+        .Deaf(deaf) => s.deaf = deaf
+        .LookDeaf => out.push(.LookDeaf)
+
+        .Sight(there) => { s.sight = there; if there { s.look(p, mut out) } else { s.key_note = "" } }
+        .Look => s.look(p, mut out)
+        .Stand(stand) => s.stand = stand
+        .SwitchedOn(stand) => { s.stand = stand; s.explain_screen(p, mut out) }
+        .Screen { yes } => { if yes { out.push(.AskScreen) }; s.explain_clicks(p, mut out) }
+        .Clicks { yes } => { if yes { out.push(.AskTrust) }; s.ask_microphone(p, mut out) }
+        .Set(change) => out.push(.Shared(.Set(change)))
+        .ServiceMenu => {
+            let now = model_of(p).service()
+            out.push(.Menu([film.checked(one.title(), one == now, .SetService(one)) for one in swoop.Service.values()]))
+        }
+        .SetService(service) => if service != model_of(p).service() {
+            s.key_note = ""
+            s.stand.has_key = false
+            s.stand.service = service
+            out.push(.Shared(.Set(prefs.word(prefs.SWOOP_MODEL, service.models()[0].id()))))
+            out.push(.Look { service })
+        }
+        .ModelMenu => {
+            let now = model_of(p)
+            out.push(.Menu([film.checked(one.title(), one == now, .Set(prefs.word(prefs.SWOOP_MODEL, one.id()))) for one in now.service().models()]))
+        }
+        .KeyMenu => {
+            let now = talk_key(p)
+            out.push(.Menu([film.checked(title, name == now, .Set(prefs.word(prefs.SWOOP_TALK_KEY, name))) for (name, title) in KEYS]))
+        }
+        .SetKeys(keys) => {
+            out.push(.Shared(.Set(prefs.turn(KEY_OFF, keys is .None))))
+            if keys is .Some(c) { out.push(.Shared(.Set(prefs.json(SAVED_KEY, std.json.encode(c))))) }
+        }
+        .AddKey => { s.key_note = ""; out.push(.TakeKey { service: model_of(p).service() }) }
+        .KeySaved(well) => { s.key_note = if well { "" } else { "The Keychain did not take the key." }; s.look(p, mut out) }
+        .RemoveKey => { s.key_note = ""; out.push(.DropKey { service: model_of(p).service() }); s.look(p, mut out) }
+        .OpenKeyPage => out.push(.Shared(.OpenAddress(model_of(p).service().key_page())))
+        .AskScreen => out.push(.AskScreen)
+        .AskTrust => out.push(.AskTrust)
+        .AskMicrophone => out.push(.AskMicrophone)
+        .OpenMicrophone => out.push(.Shared(.OpenAddress(MICROPHONE_SETTINGS)))
+        .OpenDictation => out.push(.Shared(.Settings { pane: "dictation" }))
+        .Relaunch => out.push(.Shared(.Relaunch))
+    }
+    // Last, so that words said in the same turn are with the worker before it may go on.
+    if s.waits() != s.told_waits { s.told_waits = s.waits(); out.push(.Waits(s.told_waits)) }
+    if s.writes() && !wrote { s.focus += 1 }
+    if s.face() == .Hidden { s.dressed = false; s.home = .None }
+    else if s.home is .None { s.home = .Some(w.display_at_pointer().id) }
+    if !s.has_ring() { s.ring_dressed = false }
+}
+
+priv fn notice(symbol: str, detail: str, seconds: f64) -> Ask {
+    .Shared(.Tell { source: "swoop", symbol: symbol.clone(), title: "Swoop", detail: detail.clone(), seconds })
+}
+
+/// What the model says of a step may have several lines. The box has one.
+priv fn one_line(text: str) -> str { std.text.join([part.clone() for part in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if part != ""], " ") }
+
+/// This is the request that is under way.
+priv fn State.runs(s: State, run: u64) -> bool { s.working && run == s.run }
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started => { s.was_on = is_on(p); s.look(p, mut out) }
+        .Settings => {
+            let on = is_on(p)
+            if on == s.was_on { return }
+            s.was_on = on
+            if on { out.push(.LookSwitchedOn { service: model_of(p).service() }) } else { s.shut_down(mut out) }
+        }
+        .Locked => { s.drop_voice(mut out); s.stop("The screen was locked", mut out) }
+        .Quitting => s.shut_down(mut out)
+        _ => {}
+    }
+}
+
+priv fn State.look(s: State, p: prefs.Table, mut out: Vec<Ask>) { out.push(.Look { service: model_of(p).service() }) }
+
+priv fn State.shut_down(mut s: State, mut out: Vec<Ask>) {
+    s.drop_voice(mut out)
+    s.stop("", mut out)
+    s.asked = .None
+    s.kept = .None
+    out.push(.Forget)
+    s.typing = false
+    s.draft = ""
+    s.over = .None
+    s.ring = .None
+}
+
+// Asking.
+
+priv fn State.close_line(mut s: State) { s.typing = false; if s.question is .None { s.draft = "" } }
+
+priv fn State.submit(mut s: State, text: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let words = trim(text)
+    if words == "" { return }
+    s.draft = ""
+    if s.question is .Some(_) { s.answer(.Words { text: words }, mut out); return }
+    s.close_line()
+    s.ask(words, p, w, mut out)
+}
+
+priv fn State.ask(mut s: State, text: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let words = trim(text)
+    if !is_on(p) || words == "" { return }
+    if s.question is .Some(_) {
+        // Said instead of clicked.
+        s.answer(if swoop.is_yes(words) { .Yes } else { .Words { text: words } }, mut out)
+        return
+    }
+    if s.working {
+        out.push(.Say { text: words.clone() })
+        if !s.stopping { s.step = "Heard: ${words}" }
+        return
+    }
+    s.asked = .Some(words)
+    out.push(.Ready { service: model_of(p).service() })
+}
+
+priv fn State.begin(mut s: State, words: str, model: swoop.Model, p: prefs.Table, mut out: Vec<Ask>) {
+    let asks = p.flag(prefs.SWOOP_ASKS)
+    // What Perch itself has open would be in the pictures, and in the way of the clicks.
+    let wait = if s.around.folder { 0.4 } else { 0.3 }
+    out.push(.CloseOpen)
+    s.run += 1
+    s.reason = ""
+    s.stopping = false
+    s.over = .None
+    s.ring = .None
+    s.aside = false
+    s.deaf = false
+    s.display = .None
+    s.step = words.clone()
+    s.request = words.clone()
+    s.working = true
+    out.push(.Begin(Start { run: s.run, words: words.clone(), model, asks, goes_on: s.kept == .Some(asks), wait }))
+}
+
+priv fn State.finished(mut s: State, end: End, text: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let words = s.request.clone()
+    s.kept = if is_on(p) { .Some(p.flag(prefs.SWOOP_ASKS)) } else { .None }
+    if s.kept is .None { out.push(.Forget) }
+    s.working = false
+    s.typing = false
+    s.draft = ""
+    s.question = .None
+    s.aside = false
+    s.deaf = false
+    let note = match end {
+        .Done => if text == "" { "Done." } else { text.clone() }
+        .Failed => text.clone()
+        .Stopped => if s.reason == "" { "Stopped" } else { s.reason.clone() }
+    }
+    s.stopping = false
+    s.end(words, end, note, w)
+}
+
+priv fn State.end(mut s: State, words: str, end: End, note: str, w: world.World) {
+    s.last = .Some(Last { words: words.clone(), end, note: note.clone() })
+    // Long enough to read it.
+    let stays = if end == .Stopped { STOPPED_STAYS } else { std.num.min(4.0 + std.text.grapheme_count(note).to_f64() / 14.0, LONGEST_NOTE) }
+    s.over = .Some(Over { end, note: note.clone(), until: w.now() + stays })
+}
+
+// Stopping.
+
+priv fn State.stop(mut s: State, why: str, mut out: Vec<Ask>) {
+    if !s.working || s.stopping { return }
+    // First of all the hands hold still.
+    out.push(.Halt)
+    // What was being said was meant for what now stops. It must not begin something new.
+    s.drop_voice(mut out)
+    s.reason = why.clone()
+    s.step = "Stopping"
+    s.stopping = true
+    if s.question is .Some(_) { s.answer(.No, mut out) }
+}
+
+priv fn State.noticed(mut s: State, escape: bool, mut out: Vec<Ask>) {
+    if escape && s.voice == .Listening { s.drop_voice(mut out) }
+    else if escape && s.question is .Some(_) { s.answer(.No, mut out) }
+    else if escape && s.typing { s.close_line() }
+    else if escape { s.stop("", mut out) }
+    else { s.stop("You took over", mut out) }
+}
+
+// Questions.
+
+priv fn State.answer(mut s: State, move reply: Reply, mut out: Vec<Ask>) {
+    let .Some(q) = s.question.clone() else { return }
+    s.question = .None
+    s.draft = ""
+    out.push(.Answer { number: q.number, reply })
+}
+
+// Speaking.
+
+priv fn State.press(mut s: State, p: prefs.Table, w: world.World) {
+    if !speaks(p) || s.voice != .Off || s.around.dictating { return }
+    s.pressed_at = w.now()
+    s.listen_at = w.now() + HOLDS
+    s.spoken_to = if s.question is .Some(q) { .Some(q.number) } else { .None }
+    s.take += 1
+}
+
+/// The key has been down long enough.
+priv fn State.listen(mut s: State, mut out: Vec<Ask>) {
+    if s.pressed_at == 0.0 || !s.around.hears || s.stand.microphone != .Allowed || s.voice != .Off { return }
+    s.voice = .Listening
+    s.level = 0.0
+    out.push(.Record { take: s.take })
+    out.push(.WarmUp)
+}
+
+priv fn State.release(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.pressed_at == 0.0 { return }
+    let held = w.now() - s.pressed_at
+    s.pressed_at = 0.0
+    s.listen_at = 0.0
+    if s.voice != .Listening {
+        s.take += 1
+        if held >= EXPLAINS { s.explain(mut out) }
+        return
+    }
+    s.voice = .Stopping
+    s.level = 0.0
+    out.push(.Finish { take: s.take })
+}
+
+priv fn State.recorded(mut s: State, take: u64, samples: u64, file: str, trouble: str, mut out: Vec<Ask>) {
+    if take != s.take || s.voice != .Stopping {
+        if file != "" { out.push(.RemoveFile { file: file.clone() }) }
+        return
+    }
+    if trouble != "" {
+        s.quiet()
+        out.push(notice("waveform", trouble, 3.0))
+        return
+    }
+    if samples < FEWEST_SAMPLES || file == "" {
+        s.quiet()
+        if file != "" { out.push(.RemoveFile { file: file.clone() }) }
+        return
+    }
+    s.voice = .Writing
+    s.files.push((take, file.clone()))
+    out.push(.Transcribe { name: take_name(take), file: file.clone() })
+}
+
+priv fn State.heard(mut s: State, name: str, ok: bool, text: str, error: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let left: Vec<(u64, str)> = []
+    let of: Option<u64> = .None
+    for (take, file) in s.files {
+        if take_name(take) == name { of = .Some(take); out.push(.RemoveFile { file: file.clone() }) } else { left.push((take, file.clone())) }
+    }
+    s.files = left
+    if s.voice != .Writing || of != Option.Some(s.take) { return }
+    s.voice = .Off
+    if !is_on(p) { return }
+    let words = trim(text)
+    if !ok || words == "" {
+        out.push(notice("waveform", if ok { "No words were heard" } else if error != "" { error } else { "The words could not be written." }, 3.0))
+        return
+    }
+    if s.typing { s.close_line() }
+    if s.question is .Some(q) && s.spoken_to != Option.Some(q.number) {
+        // The question came up while they spoke, so this is no answer to it: "go ahead" was said of
+        // something else. The model hears the words, and the question stays.
+        out.push(.Say { text: words })
+    } else { s.ask(words, p, w, mut out) }
+}
+
+/// The key was part of a shortcut, Esc was pressed, or the microphone went away.
+priv fn State.drop_voice(mut s: State, mut out: Vec<Ask>) {
+    s.pressed_at = 0.0
+    s.listen_at = 0.0
+    s.take += 1
+    if s.voice == .Off { return }
+    if s.voice == .Listening { out.push(.Drop) }
+    s.quiet()
+}
+
+priv fn State.quiet(mut s: State) { s.voice = .Off; s.level = 0.0 }
+
+/// A hold that heard nothing, and why.
+priv fn State.explain(s: State, mut out: Vec<Ask>) {
+    if !s.around.hears { out.push(notice("mic.slash", NO_MODEL, 4.0)); return }
+    if s.stand.microphone == .NotAsked { out.push(.AskMicrophone); return }
+    out.push(notice("mic.slash", NO_MICROPHONE, 4.0))
+}
+
+// What is due.
+
+/// When to look at it again, or 0.
+fn State.due(s: State) -> f64 {
+    let next: f64 = 0.0
+    let all: Vec<f64> = [s.listen_at, if s.over is .Some(o) { o.until } else { 0.0 }, if s.ring is .Some(r) { r.until } else { 0.0 }]
+    for at in all { if at != 0.0 && (next == 0.0 || at < next) { next = at } }
+    next
+}
+
+priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now()
+    if s.listen_at != 0.0 && now >= s.listen_at { s.listen_at = 0.0; if speaks(p) { s.listen(mut out) } }
+    if s.over is .Some(o) && now >= o.until { s.over = .None }
+    if s.ring is .Some(r) && now >= r.until { s.ring = .None }
+}
+
+// The first time.
+
+/// macOS asks for each thing by itself; the person is told first why Swoop wants it.
+priv fn State.explain_screen(s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    if s.stand.sees { s.explain_clicks(p, mut out); return }
+    out.push(.Question(why("Screen Recording", WHY_SCREEN, { yes => .Screen { yes } })))
+}
+
+priv fn State.explain_clicks(s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    if s.stand.trusted { s.ask_microphone(p, mut out); return }
+    out.push(.Question(why("Accessibility", WHY_CLICKS, { yes => .Clicks { yes } })))
+}
+
+priv fn State.ask_microphone(s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    if p.flag(prefs.SWOOP_TALK) && s.stand.microphone == .NotAsked { out.push(.AskMicrophone) }
+}
+
+priv fn why(permission: str, words: str, answer: |bool| -> Msg) -> film.Question<Msg> {
+    film.Question {
+        title: "Perch needs ${permission} for this", detail: words.clone()
+        answers: [film.Answer { title: "Continue", msg: .Some(answer(true)) }, film.Answer { title: "Not Now", msg: .Some(answer(false)) }]
+    }
+}

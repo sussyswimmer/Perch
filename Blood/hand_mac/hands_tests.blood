@@ -1,0 +1,166 @@
+/// The parts of the Mac half that decide something by themselves.
+namespace hand_mac
+
+priv fn area(x: f64, y: f64, width: f64, height: f64) -> mac_menus.Area { mac_menus.Area { x, y, width, height } }
+
+test "a click on Perch is told apart from one beside it" {
+    // macOS counts from the bottom: this one is 100 to 200 from the top of a display of 900.
+    let dock = Pane { number: 3, frame: area(0.0, 700.0, 300.0, 100.0) }
+    assert is_mine([dock.clone()], 900.0, [], 10.0, 150.0)
+    assert !is_mine([dock.clone()], 900.0, [], 10.0, 90.0) && !is_mine([dock.clone()], 900.0, [], 10.0, 210.0) && !is_mine([dock.clone()], 900.0, [], 310.0, 150.0)
+    // The box and the ring of Swoop itself are not in its way.
+    assert !is_mine([dock.clone()], 900.0, [3], 10.0, 150.0)
+    for away in [Pane { seen: false, ..dock.clone() }, Pane { alpha: 0.0, ..dock.clone() }, Pane { turned_away: true, ..dock.clone() }] {
+        assert !is_mine([away.clone()], 900.0, [], 10.0, 150.0)
+    }
+    // A large clear window counts only where it has something, also while the pointer is elsewhere.
+    let clear = Pane { number: 4, frame: area(0.0, 0.0, 1000.0, 900.0), turned_away: true, solid: [area(400.0, 800.0, 200.0, 50.0)] }
+    assert is_mine([clear.clone()], 900.0, [], 500.0, 60.0) && !is_mine([clear], 900.0, [], 500.0, 300.0)
+}
+
+priv fn swoop_on() -> prefs.Table { let p = prefs.Table.new(); p.set_flag(prefs.SWOOP_ENABLED, true); p }
+
+test "the stop key is listened for while Swoop works, and only then" {
+    let (p, w) = (swoop_on(), world.World.new(1000.0))
+    assert hand_rules(hand.State.new(), p, w) == mac_input.HandRules {}
+    let s = hand.State.new()
+    s.working = true
+    let rules = hand_rules(s, p, w)
+    assert rules.on && !rules.paused
+    let .Some(key) = rules.key else { assert false; return }
+    let .Some(wanted) = hand.hot_key(p) else { assert false; return }
+    assert key.code == wanted.code && key.mods == wanted.mods
+    // While the person writes, their clicks end nothing. Esc is still heard.
+    s.typing = true
+    assert hand_rules(s, p, w).on && hand_rules(s, p, w).paused
+    // Nobody listens to the keys for a picture.
+    w.demo = true
+    assert hand_rules(s, p, w) == mac_input.HandRules {} && talk_rules(p, w) == mac_input.TalkRules {}
+}
+
+test "the key to speak is heard only when Swoop is on" {
+    let w = world.World.new(1000.0)
+    assert !talk_rules(prefs.Table.new(), w).on && talk_rules(swoop_on(), w) == mac_input.swoop_rules(swoop_on())
+    assert key_said(.Talk { who: .Swoop, what: .Pressed }) == .Some(.Pressed) && key_said(.Talk { who: .Swoop, what: .Released }) == .Some(.Released)
+    assert key_said(.Talk { who: .Swoop, what: .Enter }) == .Some(.Enter)
+    assert key_said(.Talk { who: .Swoop, what: .Interrupted }) == .Some(.Other) && key_said(.Talk { who: .Swoop, what: .Cancel }) == .Some(.Other)
+    assert key_said(.Talk { who: .Dictation, what: .Pressed }) is .None && key_said(.HandSeen { escape: true }) is .None
+}
+
+test "what the worker may know of the loop" {
+    let w = world.World.new(1000.0)
+    w.displays = [place.Display { id: 5, scale: 1.0 }]
+    let s = hand.State.new()
+    s.around.folder = true
+    let now = seen_now(s, w, [.Some(12), .None, .Some(0), .Some(-1)])
+    assert now.folder && !now.launcher && !now.waits && now.own == [12] && now.scales == [(5, 1.0)]
+    s.typing = true
+    assert seen_now(s, w, []).waits
+}
+
+test "the clear part of the box lets clicks through" {
+    assert shape(place.Rect { x: 1.0, y: 2.0, w: 3.0, h: 4.0 }).solid == [area(1.0, 2.0, 3.0, 4.0)]
+    assert shape(place.Rect {}).solid.is_empty()
+}
+
+test "each take has its own mark" {
+    assert take_mark(1) != take_mark(2) && take_mark(0) > TOLD && take_mark(0xFFFF_FFFF) < 16_000_000
+}
+
+test "keys by what they type, and what is held with them" {
+    let signs = ["a", "", "Z", "+"]
+    assert key_of(signs, "A") == .Some(0) && key_of(signs, "z") == .Some(2) && key_of(signs, "+") == .Some(3)
+    assert key_of(signs, "q") is .None && key_of(signs, "") is .None
+    assert flags_for(swoop.Mods {}) == 0
+    let all = flags_for(swoop.Mods { command: true, option: true, control: true, shift: true, function: true })
+    assert all == (mac_input.COMMAND | mac_input.OPTION | mac_input.CONTROL | mac_input.SHIFT | mac_input.GLOBE)
+    assert flags_with(0, swoop.Mods { command: true }) == mac_input.COMMAND
+    // An arrow carries what a real keyboard sends with it.
+    assert flags_with(mac_input.KEY_LEFT, swoop.Mods {}) == (mac_input.GLOBE | mac_input.KEYPAD)
+}
+
+test "a key that belongs to Perch is known by its name" {
+    let combo = launcher.Combo { code: 49, mods: 1 }
+    let keys = [hand.Held { combo, title: "Open launcher" }]
+    assert owner_of(keys, combo) == .Some("Open launcher") && owner_of(keys, launcher.Combo { code: 50, mods: 1 }) is .None
+    assert scale_of([(5, 1.0)], 5) == 1.0 && scale_of([(5, 1.0)], 6) == 2.0
+}
+
+priv fn green(shot: mac_screen.Picture, x: f64, y: f64) -> u8 { shot.rgba[(y.to_u64() * shot.width + x.to_u64()) * 4 + 1] }
+
+test "the square to learn a model's aim by is where the rules say" {
+    let shot = red_square()
+    assert shot.width == swoop.TARGET_WIDTH.to_u64() && shot.height == swoop.TARGET_HEIGHT.to_u64()
+    let q = swoop.SQUARE
+    assert green(shot, q.x, q.y) == 26 && green(shot, q.x + q.width - 1.0, q.y + q.height - 1.0) == 26
+    assert green(shot, q.x - 1.0, q.y) == 255 && green(shot, q.x, q.y + q.height) == 255
+}
+
+test "the key goes into one header and into nothing that is shown" {
+    let r = swoop.Request { url: "https://example.invalid/v1", headers: [("content-type", "application/json")], body: "{}", door: ("x-api-key", "") }
+    let key = std.Redacted.new<str>("test-key")
+    let out = ask_of(r, key)
+    assert out.headers == [("content-type", "application/json"), ("x-api-key", "test-key")]
+    assert out.method == "POST" && out.patience == 300.0 && out.private && out.body == std.bytes.of_str("{}")
+    assert !"$key".contains("test-key")
+}
+
+priv fn halted(got: mac_system.Fetched, stopped: bool) -> Option<swoop.Halt> {
+    match try { answer_of(got, stopped)? } { .Ok(_) => .None, .Err(why) => .Some(why) }
+}
+
+test "an answer that comes after the stop is not read" {
+    let fine = mac_system.Fetched { status: 200, body: std.bytes.of_str("{}") }
+    assert halted(fine, false) is .None && halted(fine, true) is .Some(.Stopped)
+    assert halted(mac_system.Fetched { trouble: .Some(mac_system.Trouble { code: mac_system.CANCELLED, text: "cancelled" }) }, false) is .Some(.Stopped)
+    let .Some(.Network { text }) = halted(mac_system.Fetched { trouble: .Some(mac_system.Trouble { code: -1009, text: "The Internet connection appears to be offline." }) }, false) else { assert false; return }
+    assert text == "The Internet connection appears to be offline."
+}
+
+/// Which way, and how often the clipboard was read for it.
+priv fn way(text: str, full: bool) -> (str, i64) {
+    let reads = 0i64
+    let way = way_for(text, { || { reads += 1; if full { .None } else { let none: Vec<mac_screen.BoardItem> = []; .Some(move none) } } })
+    (match way { .Nothing => "nothing", .Type => "type", .Paste { .. } => "paste" }, reads)
+}
+
+test "short words are typed and the clipboard is left alone" {
+    let long = std.text.repeat("word ", 40)
+    assert way("", false) == ("nothing", 0) && way("Hello there.", false) == ("type", 0)
+    assert way(long, false) == ("paste", 1) && way("One.\nTwo.", false) == ("paste", 1)
+    // What could not be put back is not replaced.
+    assert way(long, true) == ("type", 1)
+}
+
+test "what the person copies while the clipboard is read is what comes back" {
+    let (looks, reads) = (0i64, 0i64)
+    let kept = steady({ || { looks += 1; if looks == 1 { 7 } else { 8 } } }, { || { reads += 1; let read: Vec<i64> = [reads]; .Some(move read) } })
+    assert kept == .Some([2])
+}
+
+test "a take lies in a private file for a moment, and is taken away" {
+    provide { mac_input.Threads, std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-hand")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let deck = box_of<Deck>(Deck {})
+        let sound = Vec.filled(hand.FEWEST_SAMPLES, 1.5f32)
+        let file = "${place.path()}/a.f32"
+        assert keep_take(deck, 3, sound, file) == hand.Msg.Recorded { take: 3, samples: hand.FEWEST_SAMPLES, file: file.clone(), trouble: "" }
+        assert std.sys.Fs.read(file)?[0..4].to_vec() == [0u8, 0, 192, 63]
+        // A file that was not written here stays.
+        let other = "${place.path()}/b.f32"
+        std.sys.Fs.write(other, [1u8])?
+        forget_file(deck, other)
+        forget_file(deck, file)
+        assert std.sys.Fs.exists(other)? && !std.sys.Fs.exists(file)?
+        // One that is too short is no file at all.
+        let .Recorded { file: none, samples, .. } = keep_take(deck, 4, [0.5f32, 0.5], file) else { assert false; return }
+        assert none == "" && samples == 2 && !std.sys.Fs.exists(file)?
+        // Perch ends: what waits is taken away, and nothing new is written.
+        let _ = keep_take(deck, 5, sound, file)
+        clear_files(deck)
+        assert !std.sys.Fs.exists(file)?
+        let _ = keep_take(deck, 6, sound, file)
+        assert !std.sys.Fs.exists(file)?
+    }
+}

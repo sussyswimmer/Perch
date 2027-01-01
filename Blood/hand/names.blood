@@ -1,0 +1,46 @@
+/// What is saved for Swoop, and the keys it is called with.
+namespace hand
+
+pub const HOTKEY: str = "swoop"
+pub const HOTKEY_TITLE: str = "Ask Swoop"
+/// Control, Option and S.
+pub const USUAL: launcher.Combo = launcher.Combo { code: 1, mods: 6144 }
+const SAVED_KEY: str = "swoop.key"
+const KEY_OFF: prefs.Flag = prefs.Flag { key: "swoop.keyOff", fallback: false }
+
+/// Where the keys for the services are in the login Keychain.
+pub const KEYCHAIN: str = "dev.perch.Perch.ai"
+
+/// The name of the key of one service there, and what the Keychain shows it as.
+pub fn account(s: swoop.Service) -> str { match s { .Claude => "claude", .Openai => "openai", .Deepseek => "deepseek" } }
+pub fn key_label(s: swoop.Service) -> str { "Perch AI key (${s.title()})" }
+
+/// What opens the line to write in, or nothing when the key was taken off.
+pub fn combo(p: prefs.Table) -> Option<launcher.Combo> {
+    let file: Option<Vec<u8>> = if p.json(SAVED_KEY) is .Some(text) { .Some(std.bytes.of_str(text)) } else { .None }
+    launcher.Combo.saved(file, p.flag(KEY_OFF), USUAL)
+}
+
+/// The one Swoop wants at the moment: none while it is off.
+pub fn hot_key(p: prefs.Table) -> Option<launcher.Combo> { if is_on(p) { combo(p) } else { .None } }
+
+/// The keys that can be held to speak, by the names they are saved under.
+pub const KEYS: [(str, str); 6] = [
+    ("rightOption", "Right Option ⌥")
+    ("rightCommand", "Right Command ⌘")
+    ("rightControl", "Right Control ⌃")
+    ("function", "Globe 🌐")
+    ("controlOption", "Control and Option ⌃⌥")
+    ("hyper", "Hyper ⌃⌥⇧⌘")
+]
+
+/// The key that is held to speak. A name nobody knows is the usual key.
+pub fn talk_key(p: prefs.Table) -> str {
+    let name = p.word(prefs.SWOOP_TALK_KEY)
+    if KEYS.any({ k => k.0 == name }) { name } else { "controlOption" }
+}
+
+fn title_of(key: str) -> str {
+    for (name, title) in KEYS { if name == key { return title.clone() } }
+    ""
+}

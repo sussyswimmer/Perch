@@ -1,0 +1,336 @@
+/// What Swoop does through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+///
+/// The watch for the person's own hand, the windows and the recorder belong to the loop. The request runs
+/// on a worker of its own, and the two talk through the box in bridge.blood.
+namespace hand_mac
+
+/// `std.Unsafe` goes beside it: for the level of the microphone, and for the names of the keys.
+pub layer Loop = {
+    mac_menus.All, mac_input.All, mac_windows.ForWorkers, mac_windows.Screens, mac_sound.Consent, RecorderEnd
+    mac_screen.Work, mac_system.Keychain, mac_system.Basic
+    Mine, Secrets, mac.Apps, mac.Text, std.sys.Clock, std.sys.Fs
+}
+
+/// The marks of the notes, beside `TOLD`.
+priv const ASKED: u32 = 2
+/// From here on a mark is a take whose microphone changed.
+const TAKES: u32 = 0x10_0000
+priv const TAKES_MOST: u32 = 0xF_FFFF
+
+/// How long the keys are left alone before macOS is asked again whether they may be watched.
+priv const LOOK_AGAIN: f64 = 3.0
+
+pub struct Hands {
+    taps: mac_input.Taps
+    deck: u64
+    bridge: u64
+    /// Ends the request that runs.
+    stop: Option<mac.Halt> = Option.None
+    /// The rules as the tap has them, and whether a take goes on.
+    hand: mac_input.HandRules = mac_input.HandRules {}
+    talk: mac_input.TalkRules = mac_input.TalkRules {}
+    records: bool = false
+    look_at: f64 = 0.0
+    trusted: bool = false
+    /// The last take that was begun.
+    take: u64 = 0
+    /// The windows that have their level, or 0.
+    box: u64 = 0
+    ring: u64 = 0
+    /// The part of the box that takes clicks, as macOS has it.
+    solid: Option<place.Rect> = Option.None
+    /// The focus the box last got the keys for, or 0 while it has no use for them.
+    keys: u64 = 0
+    /// What the worker knows of Perch.
+    seen: Seen = Seen {}
+}
+
+/// What the worker may have to know of Perch in the middle of a step.
+@derive(Eq, Show)
+struct Seen { folder: bool = false, launcher: bool = false, waits: bool = false, keys: Vec<hand.Held> = [], own: Vec<u32> = [], scales: Vec<(u32, f64)> = [] }
+
+pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out<hand.Msg, Job>) -> Hands needs { Loop } { Hands.new(door) }
+
+fn Hands.new(door: mac.Door) -> Hands { Hands { taps: mac_input.Taps.open(door.box), deck: box_of<Deck>(Deck {}), bridge: box_of<Bridge>(Bridge {}) } }
+
+/// Brings what macOS does in line with what Swoop says. It does nothing when nothing changed.
+/// `passage` is the one that follows the pointer for every window of the app.
+pub fn keep(mut h: Hands, s: hand.State, p: prefs.Table, w: world.World, _door: mac.Door, host: |hand.Win| -> u64, passage: Option<mac_menus.Passage>, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+    h.keep_watch(s, hand_rules(s, p, w), talk_rules(p, w), w, mut out)
+    h.keep_box(s, w, host(.Box), passage, mut out)
+    h.keep_ring(s, host(.Ring), mut out)
+    h.keep_seen(s, w)
+    // A knock can be lost while the loop is behind. Whatever wakes it brings the words along.
+    if s.working { h.hear(mut out) }
+}
+
+// --- The person's own hand, and the key to speak ----------------------------------------------------
+
+/// What ends a request: the person's own hand and Esc. It is watched from before the first step on.
+fn hand_rules(s: hand.State, p: prefs.Table, w: world.World) -> mac_input.HandRules {
+    if w.demo || !s.watches() { return mac_input.HandRules {} }
+    let box: Option<mac_input.Box> = match hand.box_place(s, p, w) { .Some(r) => .Some(mac_input.Box { x: r.x, y: r.y, width: r.w, height: r.h }), .None => .None }
+    let key: Option<mac_input.Combo> = match hand.hot_key(p) { .Some(c) => .Some(mac_input.Combo { code: c.code, mods: c.mods }), .None => .None }
+    mac_input.HandRules { on: true, paused: s.pauses(), box, key }
+}
+
+/// The made-up content of the pictures has no key.
+fn talk_rules(p: prefs.Table, w: world.World) -> mac_input.TalkRules { if w.demo { mac_input.TalkRules {} } else { mac_input.swoop_rules(p) } }
+
+/// The tap runs only while something is to be heard and macOS lets it. macOS says nothing when the permission
+/// changes, so this asks now and then.
+priv fn Hands.keep_watch(mut h: Hands, s: hand.State, hand: mac_input.HandRules, talk: mac_input.TalkRules, w: world.World, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+    let records = s.voice == .Listening
+    if h.records != records {
+        h.records = records
+        let _ = h.taps.desk({ mut d => d.set_recording(.Swoop, records) })
+    }
+    let changed = hand.on != h.hand.on || talk != h.talk
+    if hand != h.hand {
+        h.hand = hand
+        let _ = h.taps.desk({ mut d => d.set_hand(hand) })
+    }
+    if talk != h.talk {
+        h.talk = talk
+        let _ = h.taps.desk({ mut d => d.set_talk(.Swoop, talk) })
+    }
+    if !changed && (!(hand.on || talk.on) || w.now() < h.look_at) { return }
+    h.look_at = w.now() + LOOK_AGAIN
+    let _ = h.taps.follow()
+    let trusted = mac_windows.is_trusted()
+    if (hand.on || talk.on) && trusted != h.trusted { out.heard.push(.Look) }
+    h.trusted = trusted
+}
+
+/// Whether the watch runs, so that Esc is heard. No request begins without it.
+priv fn Hands.can_watch(mut h: Hands, s: hand.State, p: prefs.Table, w: world.World) -> bool needs { Loop } {
+    let rules = hand_rules(s, p, w)
+    if !rules.on { return false }
+    h.hand = rules
+    let _ = h.taps.desk({ mut d => d.set_hand(rules) })
+    h.taps.follow() && h.taps.running()
+}
+
+// --- The windows -----------------------------------------------------------------------------------
+
+/// The windows lie above all others and go along to every space, also over a full screen app. They leave the
+/// app in front where it is, and are shown once all that holds.
+priv fn dress(host: u64) needs { Loop } {
+    let _ = mac_menus.set_level(host, mac_menus.LEVEL_STATUS)
+    let _ = mac_menus.set_spaces(host, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+    let _ = mac_menus.set_non_activating(host, true)
+    let _ = mac_menus.set_hides_when_inactive(host, false)
+}
+
+priv fn Hands.keep_box(mut h: Hands, s: hand.State, w: world.World, now: u64, passage: Option<mac_menus.Passage>, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+    if now != h.box {
+        if h.box != 0 && passage is .Some(net) { net.drop(h.box) }
+        h.box = now
+        h.solid = .None
+        h.keys = 0
+        if now != 0 { dress(now); let _ = mac_menus.set_takes_keys(now, false) }
+    }
+    if s.face() == .Hidden {
+        if s.aside { h.step_aside() }
+        return
+    }
+    if now == 0 { out.again = true; return }
+    if !s.dressed && !w.demo { out.heard.push(.Dressed(.Box)) }
+
+    let solid = if s.aside { place.Rect {} } else { hand.solid(s) }
+    if h.solid != .Some(solid) {
+        let set = match passage { .Some(net) => net.set(now, shape(solid)), .None => mac_menus.set_click_through(now, s.aside) }
+        if set { h.solid = .Some(solid) } else { out.again = true }
+    }
+    if s.aside && h.solid == .Some(solid) { h.step_aside() }
+    h.keep_keys(s, now, mut out)
+}
+
+/// The next click goes through the box.
+priv fn Hands.step_aside(h: Hands) needs { mac_input.Threads } { let _ = held<Bridge, ()>(h.bridge, { mut b => b.aside = true }) }
+
+fn shape(solid: place.Rect) -> mac_menus.Shape {
+    if solid.w <= 0.0 || solid.h <= 0.0 { mac_menus.Shape {} } else { mac_menus.Shape { solid: [mac_menus.Area { x: solid.x, y: solid.y, width: solid.w, height: solid.h }] } }
+}
+
+/// The box takes the keys for its line to write in, and only then. macOS gives them back to the app in front
+/// once the window is off the screen, and a window that is brought back at once does not take them again.
+priv fn Hands.keep_keys(mut h: Hands, s: hand.State, host: u64, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+    if !s.writes() {
+        if h.keys == 0 { return }
+        h.keys = 0
+        let _ = mac_menus.set_takes_keys(host, false)
+        if mac_menus.has_keys(host) { let _ = mac_menus.take_out(host); let _ = mac_menus.bring_front(host) }
+        return
+    }
+    if !s.dressed || h.keys == s.focus { return }
+    if !mac_menus.is_showing(host) { out.again = true; return }
+    h.keys = s.focus
+    let _ = mac_menus.set_takes_keys(host, true)
+    let _ = mac_menus.front_with_keys(host)
+}
+
+priv fn Hands.keep_ring(mut h: Hands, s: hand.State, now: u64, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+    if now != h.ring {
+        h.ring = now
+        if now != 0 { dress(now); let _ = mac_menus.set_click_through(now, true) }
+    }
+    if !s.has_ring() { return }
+    if now == 0 { out.again = true } else if !s.ring_dressed { out.heard.push(.Dressed(.Ring)) }
+}
+
+// --- The worker -----------------------------------------------------------------------------------
+
+/// What the worker may ask for in the middle of a step, as it is now.
+fn seen_now(s: hand.State, w: world.World, numbers: [Option<i64>]) -> Seen {
+    let own: Vec<u32> = []
+    for n in numbers { if n is .Some(it) && it > 0 { own.push(it.to_u32()) } }
+    let scales: Vec<(u32, f64)> = []
+    for d in w.displays { scales.push((d.id, d.scale)) }
+    Seen { folder: s.around.folder, launcher: s.around.launcher, waits: s.waits(), keys: s.around.keys.clone(), own, scales }
+}
+
+priv fn Hands.keep_seen(mut h: Hands, s: hand.State, w: world.World) needs { Loop } {
+    if !s.working { return }
+    let now = seen_now(s, w, [number_of(h.box), number_of(h.ring)])
+    if now == h.seen { return }
+    tell_seen(h.bridge, now)
+    h.seen = now
+}
+
+priv fn number_of(host: u64) -> Option<i64> needs { mac.Windows, mac_menus.Own } { if host == 0 { .None } else { mac_menus.window_number(host) } }
+
+fn tell_seen(bridge: u64, now: Seen) needs { mac_input.Threads } {
+    let _ = held<Bridge, ()>(bridge) { mut b =>
+        b.folder = now.folder
+        b.launcher = now.launcher
+        b.waits = now.waits
+        b.keys = now.keys.clone()
+        b.own = now.own.clone()
+        b.scales = now.scales.clone()
+    }
+}
+
+priv fn Hands.hear(h: Hands, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+    let own = h.seen.own.clone()
+    for m in hear_worker(h.bridge, { x, y => is_here(own, x, y) }) { out.heard.push(m.clone()) }
+}
+
+priv fn is_here(own: [u32], x: f64, y: f64) -> bool needs { Loop } {
+    mac.pooled() {
+        let (panes, high) = panes_now()
+        is_mine(panes, high, own, x, y)
+    }
+}
+
+/// Readies the box for a request. What an earlier one said or was told is gone.
+fn begin_on(bridge: u64, start: hand.Start, now: Seen, signs: [str], paste: u16) needs { mac_input.Threads } {
+    let _ = held<Bridge, ()>(bridge) { mut b =>
+        b.run = start.run
+        b.told = []
+        b.place = .None
+        b.words = []
+        b.reply = .None
+        b.opened = .None
+        b.perch = .None
+        b.aside = false
+        b.keeps = true
+        b.signs = signs.to_vec()
+        b.paste = paste
+    }
+    tell_seen(bridge, now)
+}
+
+// --- What is asked --------------------------------------------------------------------------------
+
+priv fn microphone() -> hand.Permission needs { Loop } {
+    match mac_sound.microphone_permission() { .NotAsked => .NotAsked, .Refused => .Refused, .Allowed => .Allowed }
+}
+
+/// Does one thing that was asked.
+pub fn take(mut h: Hands, ask: hand.Ask, s: hand.State, p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<hand.Msg, Job>) needs { Loop, std.Unsafe } {
+    // The made-up content of the pictures stays as it is, and asks nobody.
+    if w.demo { return }
+    match ask {
+        .Ready { service } => {
+            let (has_key, trusted, sees) = (mac_system.has_secret(hand.KEYCHAIN, hand.account(service)), mac_windows.is_trusted(), mac_screen.may_see())
+            let watched = has_key && trusted && sees && h.can_watch(s, p, w)
+            out.heard.push(.Ready { has_key, trusted, sees, watched })
+        }
+        .Begin(begin) => {
+            if h.stop is .Some(old) { old.raise() }
+            let stop = mac.Halt.new()
+            h.stop = .Some(stop)
+            h.seen = seen_now(s, w, [number_of(h.box), number_of(h.ring)])
+            begin_on(h.bridge, begin, h.seen, mac_input.typed_keys(), mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V)
+            out.long.push(.Run { start: begin.clone(), bridge: h.bridge, stop })
+        }
+        .Halt => { if h.stop is .Some(stop) { stop.raise() }; h.stop = .None }
+        .Say { text } => { let _ = held<Bridge, ()>(h.bridge, { mut b => b.words.push(text.clone()) }) }
+        .Waits(on) => { h.seen.waits = on; let _ = held<Bridge, ()>(h.bridge, { mut b => b.waits = on }) }
+        .Answer { number, reply } => { let _ = held<Bridge, ()>(h.bridge, { mut b => b.reply = .Some((number, reply.clone())) }) }
+        .GiveOpened { number, ok, text } => { let _ = held<Bridge, ()>(h.bridge, { mut b => b.opened = .Some((number, hand.Opened { ok, text: text.clone() })) }) }
+        .Forget => { let _ = held<Bridge, ()>(h.bridge, { mut b => b.talk = .None; b.keeps = false }) }
+
+        .Record { take } => {
+            h.take = take
+            out.jobs.push(.Record { take, deck: h.deck, tag: door.tag(take_mark(take)) })
+        }
+        .Listen => if level_of(h.deck) is .Some(level) { out.heard.push(.Loud(level)) }
+        .Drop => out.jobs.push(.Drop { deck: h.deck })
+        .Finish { take } => out.jobs.push(.Finish { take, deck: h.deck })
+        .RemoveFile { file } => out.jobs.push(.RemoveFile { deck: h.deck, file: file.clone() })
+
+        .Look { service } => out.jobs.push(.Look { switched: false, service, microphone: microphone() })
+        .LookSwitchedOn { service } => out.jobs.push(.Look { switched: true, service, microphone: microphone() })
+        .LookDeaf => out.heard.push(.Deaf(mac_input.secure_input()))
+        .TakeKey { service } => if take_key(service) is .Some(well) { out.heard.push(.KeySaved(well)) }
+        .DropKey { service } => out.jobs.push(.DropKey { service })
+        .AskScreen => { let _ = mac_screen.ask_to_see() }
+        .AskTrust => { let _ = mac_windows.ask_for_trust(); out.heard.push(.Look) }
+        .AskMicrophone => mac_sound.ask_for_microphone(door.box, door.tag(ASKED))
+        // The app does these.
+        .Shared(_) | .Menu(_) | .Question(_) | .CloseOpen | .CloseFolder | .HideLauncher | .OpenApp { .. } | .WarmUp | .Transcribe { .. } => {}
+    }
+}
+
+/// The mark of a take. They start over after a million, and only the last one counts.
+fn take_mark(take: u64) -> u32 { TAKES + (take & TAKES_MOST.to_u64()).to_u32() }
+
+/// What the tap says of the key to speak.
+fn key_said(said: mac_input.Said) -> Option<hand.TalkKey> {
+    let .Talk { who: .Swoop, what } = said else { return .None }
+    .Some(match what { .Pressed => .Pressed, .Released => .Released, .Enter => .Enter, .Interrupted | .Cancel => .Other })
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: hand.State, _w: world.World, door: mac.Door, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+    if mac_input.heard(n) is .Some(said) {
+        if said is .HandSeen { escape } { out.heard.push(.Hand { escape }) }
+        if key_said(said) is .Some(key) { out.heard.push(.Talk { key, microphone: microphone() }) }
+        // macOS ended the tap, or the permission was taken back.
+        if said is .Missed { h.look_at = 0.0; out.again = true }
+        return
+    }
+    if n.kind != .Job || n.area() != door.area { return }
+    match n.mark() {
+        TOLD => h.hear(mut out)
+        ASKED => out.heard.push(.Look)
+        mark => if h.take != 0 && mark == take_mark(h.take) { out.heard.push(.MicrophoneChanged { take: h.take }) }
+    }
+}
+
+/// Ends everything: the request, the tap and the microphone. A step that is being done is waited for, so that
+/// no button stays down and the clipboard is the person's again.
+pub fn end(mut h: Hands, _s: hand.State) needs { Loop, std.Unsafe } {
+    if h.stop is .Some(stop) { stop.raise() }
+    h.stop = .None
+    close_bridge(h.bridge)
+    h.taps.close()
+    close_deck(h.deck)
+}
+
+/// No request begins any more, and the one that runs lets go of the mouse and the keys.
+fn close_bridge(bridge: u64) needs { mac_input.Threads } {
+    let _ = held<Bridge, ()>(bridge, { mut b => b.closed = true; b.talk = .None })
+    wait_while({ || held<Bridge, bool>(bridge, { mut b => b.busy }) ?? false })
+}

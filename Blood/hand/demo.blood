@@ -1,0 +1,55 @@
+/// Made-up content for pictures.
+namespace hand
+
+priv fn base(step: str = "") -> State {
+    State { working: step != "", step: step.clone(), dressed: true, ring_dressed: true, stand: Stand { trusted: true, sees: true, microphone: .Allowed, has_key: true }, around: Around { hears: true } }
+}
+
+/// Swoop in the middle of a request, with everything allowed and a request behind it.
+pub fn demo(w: world.World) -> State {
+    let s = base("Clicks Reply")
+    s.last = .Some(Last { words: "Answer the mail from the landlord and say Thursday works", end: .Done, note: "The answer is sent." })
+    s.home = .Some(w.first_display().id)
+    s
+}
+
+/// The box in each of its faces, for pictures.
+pub fn faces() -> Vec<State> {
+    let out: Vec<State> = []
+    let empty = base()
+    empty.typing = true
+    out.push(move empty)
+    let more = base("Scrolls down in Safari")
+    more.typing = true
+    more.draft = "Only the ones from this week"
+    out.push(move more)
+    let hears = base()
+    hears.voice = .Listening
+    hears.level = 0.7
+    out.push(move hears)
+    let writes = base()
+    writes.voice = .Writing
+    out.push(move writes)
+    out.push(base("Clicks Reply"))
+    let deaf = base("Waits for the page that opens after signing in to the shop")
+    deaf.deaf = true
+    out.push(move deaf)
+    for (words, kind) in [
+        ("Press Send in Mail?\nThe answer to the landlord, to one person: “Thursday at ten works for me.”", swoop.Kind.Confirm)
+        ("Which of the two calendars should the appointment go into, Home or Work?", swoop.Kind.Answer)
+    ] {
+        let asks = base("Waits")
+        asks.question = .Some(Question { number: 1, words: words.clone(), kind })
+        out.push(move asks)
+    }
+    for (end, note) in [
+        (End.Done, "The answer is sent, and the appointment is in your calendar on Thursday at ten.")
+        (End.Stopped, "Stopped.")
+        (End.Failed, "Swoop needs to see your screen. Allow Perch under Screen Recording in System Settings, and then start Perch again. Nothing was clicked or typed so far, and the request can be given again afterwards.")
+    ] {
+        let over = base()
+        over.over = .Some(Over { end, note: note.clone(), until: 0.0 })
+        out.push(move over)
+    }
+    out
+}

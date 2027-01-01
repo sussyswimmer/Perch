@@ -1,0 +1,197 @@
+/// The Mac under the hands of a request. Nothing here decides what may be done: that is settled in `swoop`
+/// and `hand` before anything of this is called.
+namespace hand_mac
+
+/// `run` is the number of the request, `bridge` the box it shares with the loop.
+layer Body(run: u64, bridge: u64, stop: mac.Halt, door: mac.Door): hand.Machine needs { Calls, Sights } {
+    // The person.
+
+    fn stopped() -> bool { stop.is_raised() }
+    fn waits() -> bool { held<Bridge, bool>(bridge, { mut b => b.waits }) ?? false }
+    fn unread() -> bool { held<Bridge, bool>(bridge, { mut b => !b.words.is_empty() }) ?? false }
+    fn heard() -> Vec<str> { held<Bridge, Vec<str>>(bridge, { mut b => std.mem.replace(mut b.words, []) }) ?? [] }
+    fn show(step: str) { let _ = tell_loop(bridge, run, door, .Step { run, text: step.clone() }) }
+
+    fn put(question: str, kind: swoop.Kind) -> hand.Reply { put_question(bridge, run, stop, door, question, kind) }
+
+    // Time.
+
+    fn now() -> f64 { clock() }
+    fn sleep(seconds: f64) { nap(stop, seconds) }
+    fn date() -> str { mac_system.date_text(std.sys.Clock.wall().ns.to_f64() / 1e9, .Parts { template: DAY_AND_TIME }) }
+
+    // What macOS allows.
+
+    fn trusted() -> bool { Sights.trusted() }
+    fn sees() -> bool { mac_screen.may_see() }
+    fn locked() -> bool { pooled_lock() }
+    fn secure() -> bool { mac_input.secure_input() }
+
+    // What is on the screen.
+
+    fn front() -> Option<hand.Front> {
+        match mac_windows.app_in_front() {
+            .Some(a) => .Some(hand.Front { pid: a.pid, app: a.bundle_id.clone(), name: a.name.clone() })
+            .None => .None
+        }
+    }
+    fn own_pid() -> i32 { Sights.me() }
+    fn title(pid: i32) -> str { pooled_title(pid) }
+    fn under(at: swoop.Spot) -> hand.Under { pooled_under(at) }
+    fn fields(app: hand.Front) -> hand.Fields { pooled_fields(app.pid) }
+
+    fn is_perch(at: swoop.Spot) -> bool { ask_for_perch(bridge, stop, door, at) }
+    fn middle(pid: i32) -> Option<swoop.Spot> { middle_of(pid) }
+    fn glass(at: swoop.Spot) -> Option<hand.Glass> {
+        match Sights.display_at(at.x, at.y) { .Some(id) => .Some(glass_with(id)), .None => .None }
+    }
+    fn glass_of(id: u32) -> hand.Glass { glass_with(id) }
+    fn wake(pid: i32) -> bool { Sights.wake(pid) }
+    fn let_sleep(pids: [i32]) { for pid in pids { Sights.rest(pid) } }
+
+    fn picture(display: u32, part: Option<swoop.Area>, size: hand.Size) -> hand.Taken {
+        if part is .None { let _ = tell_loop(bridge, run, door, .Display { run, id: display }) }
+        let (own, scales) = held<Bridge, (Vec<u32>, Vec<(u32, f64)>)>(bridge, { mut b => (b.own.clone(), b.scales.clone()) }) ?? ([], [])
+        let piece: Option<place.Rect> = match part { .Some(a) => .Some(place.Rect { x: a.x, y: a.y, w: a.width, h: a.height }), .None => .None }
+        let hiding = own
+        for id in closed_windows() { if !hiding.contains(id) { hiding.push(id) } }
+        let .Some(shot) = shots_mac.picture(shots_mac.Wish { display, part: piece, scale: scale_of(scales, display), hiding, pointer: true }) else { return .NotTaken }
+        let (width, height) = match size {
+            .Exact { width, height } => (width, height)
+            .Within(sight) => swoop.fit(shot.width.to_f64(), shot.height.to_f64(), sight)
+        }
+        match packed(shot, width, height) { .Some(p) => .Made(move p), .None => .NotMade }
+    }
+
+    fn square() -> Option<swoop.Picture> { packed(red_square(), swoop.TARGET_WIDTH, swoop.TARGET_HEIGHT) }
+
+    // Perch itself.
+
+    fn close_folder() -> bool { take_away(bridge, run, stop, door, .Folder) }
+    fn hide_launcher() -> bool { take_away(bridge, run, stop, door, .Launcher) }
+    fn owner(code: u16, mods: swoop.Mods) -> Option<str> {
+        let combo = launcher.Combo.new(code.to_u32(), mac_input.mods_of(flags_for(mods)))
+        held<Bridge, Option<str>>(bridge, { mut b => owner_of(b.keys, combo) }) ?? .None
+    }
+
+    // The hands.
+
+    fn pointer() -> swoop.Spot {
+        let (x, y) = mac_input.pointer_place()
+        swoop.Spot { x, y }
+    }
+    fn point(at: swoop.Spot) { let _ = tell_loop(bridge, run, door, .Point { run, x: at.x, y: at.y }) }
+
+    fn aside(on: bool) { step_aside(bridge, run, stop, door, on) }
+    fn mouse(beat: hand.Mouse) {
+        let flags = flags_for(beat.mods)
+        let button = match beat.button { .Left => mac_input.Button.Left, .Right => mac_input.Button.Right, .Middle => mac_input.Button.Middle }
+        match beat.beat {
+            .Moved => mac_input.move_to(beat.at.x, beat.at.y, false, flags)
+            .Dragged => mac_input.move_to(beat.at.x, beat.at.y, true, flags)
+            .Down => mac_input.button(button, true, beat.at.x, beat.at.y, beat.clicks, flags)
+            .Up => mac_input.button(button, false, beat.at.x, beat.at.y, beat.clicks, flags)
+        }
+    }
+
+    fn scroll(at: swoop.Spot, down: i32, across: i32, mods: swoop.Mods) { mac_input.scroll_at(at.x, at.y, down, across, flags_for(mods)) }
+    fn code(sign: str) -> Option<u16> { held<Bridge, Option<u16>>(bridge, { mut b => key_of(b.signs, sign) }) ?? .None }
+    fn press(code: u16, mods: swoop.Mods) { mac_input.press(code, flags_with(code, mods)) }
+    fn key(code: u16, down: bool, mods: swoop.Mods) { mac_input.key(code, down, flags_with(code, mods)) }
+    fn insert(text: str) { put_in(text, held<Bridge, u16>(bridge, { mut b => b.paste }) ?? mac_input.KEY_V) }
+    fn open_page(address: str) -> bool { pooled_open(address) }
+
+    fn open_app(name: str) -> hand.Opened { open_by_name(bridge, run, stop, door, name) }
+
+    fn carry(request: swoop.Request, key: std.Redacted<str>) -> swoop.Answer fails { swoop.Halt } {
+        let got = mac_system.fetch(ask_of(request, key), { || stop.is_raised() }, "Retry-After")
+        answer_of(got, stop.is_raised())?
+    }
+}
+
+/// The day with its name and the time without seconds, in the order of the region.
+const DAY_AND_TIME: str = "yMMMMEEEEdjmm"
+
+// Each of these leaves many small things of macOS behind, and a worker has nobody who clears them away.
+priv fn pooled_title(pid: i32) -> str needs { Sights, mac.Pool } { mac.pooled() { title_of(pid) } }
+priv fn pooled_under(at: swoop.Spot) -> hand.Under needs { Sights, mac.Pool } { mac.pooled() { look_under(at) } }
+priv fn pooled_fields(pid: i32) -> hand.Fields needs { Sights, mac.Pool } { mac.pooled() { look_at_keys(pid) } }
+priv fn pooled_lock() -> bool needs { mac_menus.Session, mac.Value, mac.Text, mac.Pool } { mac.pooled() { mac_menus.screen_is_locked() } }
+priv fn pooled_open(address: str) -> bool needs { mac_windows.AppReach } { mac.pooled() { mac_windows.open_url(address) } }
+
+priv fn glass_with(id: u32) -> hand.Glass needs { Sights } {
+    let r = Sights.bounds(id)
+    hand.Glass { id, area: swoop.Area { x: r.x, y: r.y, width: r.w, height: r.h } }
+}
+
+/// A display nobody told of is taken for one of two pixels to a point.
+fn scale_of(scales: [(u32, f64)], display: u32) -> f64 {
+    for (id, scale) in scales { if id == display { return scale } }
+    2.0
+}
+
+fn owner_of(keys: [hand.Held], combo: launcher.Combo) -> Option<str> {
+    for k in keys { if k.combo == combo { return .Some(k.title.clone()) } }
+    .None
+}
+
+/// The key that types this sign by itself, whether the sign is written large or small.
+fn key_of(signs: [str], sign: str) -> Option<u16> {
+    let low = sign.lower()
+    for i in 0..signs.len() { if signs[i] != "" && signs[i].lower() == low { return .Some(i.to_u16()) } }
+    .None
+}
+
+fn flags_for(m: swoop.Mods) -> u64 {
+    let out = 0u64
+    if m.command { out |= mac_input.COMMAND }
+    if m.option { out |= mac_input.OPTION }
+    if m.control { out |= mac_input.CONTROL }
+    if m.shift { out |= mac_input.SHIFT }
+    if m.function { out |= mac_input.GLOBE }
+    out
+}
+
+fn flags_with(code: u16, mods: swoop.Mods) -> u64 { mac_input.full_flags(code, flags_for(mods)) }
+
+/// How good the pictures are that are sent, from 0 to 1.
+const QUALITY: f64 = 0.72
+
+/// The picture in the size it is sent in.
+priv fn packed(shot: mac_screen.Picture, width: i64, height: i64) -> Option<swoop.Picture> needs { mac_screen.Work } {
+    if width <= 0 || height <= 0 { return .None }
+    let .Some(small) = mac_screen.sized(shot, width.to_u64(), height.to_u64(), .High) else { return .None }
+    let jpeg = mac_screen.encode(small, mac_screen.Writing { format: .Jpeg, quality: QUALITY, scale: 1.0 })
+    if jpeg.is_empty() { .None } else { .Some(swoop.Picture { jpeg, width, height }) }
+}
+
+/// A red square on white, to learn a model's aim by.
+fn red_square() -> mac_screen.Picture {
+    let out = mac_screen.plain(swoop.TARGET_WIDTH.to_u64(), swoop.TARGET_HEIGHT.to_u64(), mac_screen.Ink { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })
+    let red: [u8; 3] = [217, 26, 26]
+    let (left, top) = (swoop.SQUARE.x.to_u64(), swoop.SQUARE.y.to_u64())
+    for y in top..top + swoop.SQUARE.height.to_u64() {
+        for x in left..left + swoop.SQUARE.width.to_u64() {
+            for i in 0u64..3 { out.rgba[(y * out.width + x) * 4 + i] = red[i] }
+        }
+    }
+    out
+}
+
+/// The request as it goes out. The key is in the headers, so this is kept nowhere.
+fn ask_of(r: swoop.Request, key: std.Redacted<str>) -> mac_system.Ask {
+    mac_system.Ask {
+        url: r.url.clone(), method: swoop.METHOD, headers: r.signed(key), body: std.bytes.of_str(r.body)
+        patience: swoop.PATIENCE.to_f64(), private: true
+    }
+}
+
+/// What came back. The words for what went wrong are those of macOS and name no header.
+fn answer_of(got: mac_system.Fetched, stopped: bool) -> swoop.Answer fails { swoop.Halt } {
+    if stopped { fail swoop.Halt.Stopped }
+    if got.trouble is .Some(t) {
+        if t.code == mac_system.CANCELLED { fail swoop.Halt.Stopped }
+        fail swoop.Halt.Network { text: t.text.clone() }
+    }
+    swoop.Answer { status: got.status, retry_after: if got.header == "" { .None } else { .Some(got.header.clone()) }, body: got.body.clone() }
+}

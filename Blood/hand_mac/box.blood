@@ -1,0 +1,40 @@
+/// What the loop and the workers share lies in boxes. Whoever needs one takes it out for an instant.
+namespace hand_mac
+
+/// How often a box is asked for while the other side has it, and the microseconds between.
+priv const ROUNDS: u32 = 2000
+priv const ROUND: u32 = 1000
+
+/// A new box, or 0. Nothing is ever in box 0.
+fn box_of<T: std.Portable + std.Storable>(move value: T) -> u64 {
+    match std.hot.try_box_new_shared<T>(move value) { .Ok(n) => n, .Err(_) => 0 }
+}
+
+/// Does something with what is in the box. Nothing comes back when the box is gone.
+fn held<T: std.Portable + std.Storable, R>(box: u64, change: |mut T| -> R) -> Option<R> needs { mac_input.Threads } {
+    for _ in 0..ROUNDS {
+        match std.hot.try_box_claim<T>(box) {
+            .Claimed { value } => {
+                let here = value
+                let out = change(mut here)
+                let _ = std.hot.try_box_put<T>(box, move here)
+                return .Some(out)
+            }
+            .Invalid => return .None
+            .Busy => { let _ = mac_input.Threads.rest(ROUND) }
+        }
+    }
+    .None
+}
+
+/// How often, 20 ms apart, the end of Perch looks whether a worker is done. Pasting takes half a second.
+priv const LAST_LOOKS: u32 = 100
+priv const LAST_LOOK: u32 = 20_000
+
+/// Waits while `goes_on` says so, but not for ever.
+fn wait_while(goes_on: || -> bool) needs { mac_input.Threads } {
+    for _ in 0..LAST_LOOKS {
+        if !goes_on() { return }
+        let _ = mac_input.Threads.rest(LAST_LOOK)
+    }
+}

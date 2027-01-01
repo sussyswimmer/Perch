@@ -1,0 +1,228 @@
+/// The worker and the loop, each at its end of the bridge.
+namespace hand_mac
+
+/// What both sides of a test hold.
+@derive(Copy)
+struct Ground { bridge: u64, stop: mac.Halt, door: mac.Door }
+
+fn Ground.new(run: u64) -> Ground needs { mac.Pipe, mac_input.Threads } {
+    let bridge = box_of<Bridge>(Bridge {})
+    begin_on(bridge, a_start(run), Seen {}, [], 9)
+    Ground { bridge, stop: mac.Halt.new(), door: mac.Door { box: mac.Inbox.open() catch { _ => mac.Inbox { reader: -1, writer: -1 } }, area: 7 } }
+}
+
+fn a_start(run: u64) -> hand.Start { hand.Start { run, words: "Go", model: .Opus, asks: true, goes_on: false, wait: 0.0 } }
+
+/// Waits for the worker to tell something, as the loop does when it is woken.
+priv fn next(g: Ground) -> Option<hand.Msg> needs { mac_input.Threads } {
+    for _ in 0..500 {
+        let all = hear_worker(g.bridge, { _x, _y => false })
+        if !all.is_empty() { return .Some(all[0].clone()) }
+        let _ = mac_input.Threads.rest(2000)
+    }
+    .None
+}
+
+priv fn put_reply(g: Ground, number: u64, reply: hand.Reply) needs { mac_input.Threads } { let _ = held<Bridge, ()>(g.bridge, { mut b => b.reply = .Some((number, reply.clone())) }) }
+
+test "a question waits for its own answer" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        let got: hand.Reply = .Stopped
+        scope {
+            let worker = fork { put_question(g.bridge, 4, g.stop, g.door, "Send it?", .Confirm) }
+            let .Some(.Asks { run, number, words, kind }) = next(g) else { assert false; return }
+            assert run == 4 && words == "Send it?" && kind == .Confirm
+            // An answer to another question is none to this one.
+            put_reply(g, number + 1, .Yes)
+            let _ = mac_input.Threads.rest(60_000)
+            assert reply_to(g.bridge, number) is .None
+            put_reply(g, number, .Words { text: "Later" })
+            got = std.tasks.Task.join_ok(move worker)
+        }
+        assert got == .Words { text: "Later" }
+        // The knock lies in the pipe of the loop, with the mark of the feature.
+        let .Some(note) = g.door.box.take() else { assert false; return }
+        assert note.kind == .Job && note.area() == 7 && note.mark() == TOLD
+    }
+}
+
+test "a stop ends the wait for an answer" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        scope {
+            let worker = fork { put_question(g.bridge, 4, g.stop, g.door, "Send it?", .Confirm) }
+            assert next(g) is .Some(.Asks { .. })
+            g.stop.raise()
+            assert std.tasks.Task.join_ok(move worker) == .Stopped
+        }
+    }
+}
+
+test "a yes that comes together with the stop counts for nothing" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        g.stop.raise()
+        put_reply(g, 1, .Yes)
+        assert put_question(g.bridge, 4, g.stop, g.door, "Send it?", .Confirm) == .Stopped
+    }
+}
+
+test "without an answer in ten minutes it is a no, and the question goes" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Test } {
+        std.sys.Clock.Test.set_step(std.time.seconds(20))
+        let g = Ground.new(4)
+        assert put_question(g.bridge, 4, g.stop, g.door, "Send it?", .Confirm) == .No
+        let told = hear_worker(g.bridge, { _x, _y => false })
+        assert told.len() == 2 && told[0] is .Asks { number: 1, .. } && told[1] == .Unanswered { run: 4, number: 1 }
+        assert clock() >= 600.0
+    }
+}
+
+test "a request that is over asks nobody" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(5)
+        assert put_question(g.bridge, 4, g.stop, g.door, "Send it?", .Confirm) == .Stopped
+        assert !tell_loop(g.bridge, 4, g.door, .Step { run: 4, text: "x" })
+        assert hear_worker(g.bridge, { _x, _y => false }).is_empty()
+        assert tell_loop(g.bridge, 5, g.door, .Step { run: 5, text: "x" })
+        assert hear_worker(g.bridge, { _x, _y => false }) == [hand.Msg.Step { run: 5, text: "x" }]
+    }
+}
+
+/// The loop's answer to one question for a place.
+priv fn answer_place(g: Ground, perch: bool) needs { mac_input.Threads } {
+    for _ in 0..500 {
+        let asked = held<Bridge, bool>(g.bridge, { mut b => b.place is .Some(_) }) ?? false
+        let _ = hear_worker(g.bridge, { x, y => assert x == 30.0 && y == 40.0; perch })
+        if asked { return }
+        let _ = mac_input.Threads.rest(2000)
+    }
+}
+
+test "the loop says whether a place is Perch's" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        for perch in [true, false] {
+            let g = Ground.new(4)
+            scope {
+                let worker = fork { ask_for_perch(g.bridge, g.stop, g.door, swoop.Spot { x: 30.0, y: 40.0 }) }
+                answer_place(g, perch)
+                assert std.tasks.Task.join_ok(move worker) == perch
+            }
+        }
+    }
+}
+
+test "a place nobody answers for counts as Perch's, so nothing is clicked there" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Test } {
+        std.sys.Clock.Test.set_step(std.time.seconds(1))
+        let g = Ground.new(4)
+        assert ask_for_perch(g.bridge, g.stop, g.door, swoop.Spot { x: 30.0, y: 40.0 })
+        g.stop.raise()
+        assert ask_for_perch(g.bridge, g.stop, g.door, swoop.Spot { x: 30.0, y: 40.0 })
+    }
+}
+
+test "the click waits until the box has made way" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        // That it made way for the click before says nothing about this one.
+        let _ = held<Bridge, ()>(g.bridge, { mut b => b.aside = true })
+        scope {
+            let worker = fork { step_aside(g.bridge, 4, g.stop, g.door, true); is_aside(g.bridge) }
+            assert next(g) == .Some(.Aside { run: 4, on: true })
+            let _ = mac_input.Threads.rest(60_000)
+            assert !is_aside(g.bridge)
+            let _ = held<Bridge, ()>(g.bridge, { mut b => b.aside = true })
+            assert std.tasks.Task.join_ok(move worker)
+        }
+        step_aside(g.bridge, 4, g.stop, g.door, false)
+        assert next(g) == .Some(.Aside { run: 4, on: false })
+    }
+}
+
+test "a folder and the launcher are taken away, and only when they are there" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        assert !take_away(g.bridge, 4, g.stop, g.door, .Folder) && !take_away(g.bridge, 4, g.stop, g.door, .Launcher)
+        assert hear_worker(g.bridge, { _x, _y => false }).is_empty()
+        tell_seen(g.bridge, Seen { folder: true, launcher: true })
+        scope {
+            let worker = fork { take_away(g.bridge, 4, g.stop, g.door, .Folder) }
+            assert next(g) == .Some(.CloseFolder)
+            tell_seen(g.bridge, Seen { launcher: true })
+            assert std.tasks.Task.join_ok(move worker)
+        }
+        scope {
+            let worker = fork { take_away(g.bridge, 4, g.stop, g.door, .Launcher) }
+            assert next(g) == .Some(.HideLauncher)
+            tell_seen(g.bridge, Seen {})
+            assert std.tasks.Task.join_ok(move worker)
+        }
+    }
+}
+
+test "an app is opened by the launcher, which says what came of it" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        scope {
+            let worker = fork { open_by_name(g.bridge, 4, g.stop, g.door, "Mail") }
+            let .Some(.OpenApp { number, name }) = next(g) else { assert false; return }
+            assert name == "Mail"
+            let _ = held<Bridge, ()>(g.bridge, { mut b => b.opened = .Some((number, hand.Opened { ok: true, text: "Opened Mail." })) })
+            assert std.tasks.Task.join_ok(move worker) == hand.Opened { ok: true, text: "Opened Mail." }
+        }
+    }
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Test } {
+        std.sys.Clock.Test.set_step(std.time.seconds(1))
+        let g = Ground.new(4)
+        assert open_by_name(g.bridge, 4, g.stop, g.door, "Mail") == hand.Opened { ok: false, text: NO_LIST }
+    }
+}
+
+test "one request has the hands at a time" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        assert take_hands(g.bridge, 4)
+        // The next one waits until the one before has let go.
+        begin_on(g.bridge, a_start(5), Seen {}, [], 9)
+        assert !take_hands(g.bridge, 5)
+        let next_stop = mac.Halt.new()
+        scope {
+            let worker = fork { wait_for_hands(g.bridge, 5, next_stop) }
+            let _ = mac_input.Threads.rest(60_000)
+            assert held<Bridge, bool>(g.bridge, { mut b => b.busy }) == .Some(true)
+            give_hands(g.bridge)
+            assert std.tasks.Task.join_ok(move worker)
+        }
+        // One that was stopped before its turn does not get them.
+        give_hands(g.bridge)
+        next_stop.raise()
+        assert !wait_for_hands(g.bridge, 5, next_stop)
+    }
+}
+
+test "the end of Perch waits for the hands, and no request begins after" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        assert take_hands(g.bridge, 4)
+        scope {
+            let worker = fork { let _ = mac_input.Threads.rest(150_000); give_hands(g.bridge) }
+            close_bridge(g.bridge)
+            assert held<Bridge, bool>(g.bridge, { mut b => b.busy }) == .Some(false)
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert !take_hands(g.bridge, 4)
+        assert !tell_loop(g.bridge, 4, g.door, .Step { run: 4, text: "x" })
+    }
+}
+
+test "a new request begins with nothing of the one before" {
+    provide { mac_input.Threads, mac.Pipe } {
+        let g = Ground.new(4)
+        let _ = held<Bridge, ()>(g.bridge, { mut b => b.words.push("old"); b.reply = .Some((1, .Yes)); b.aside = true; b.perch = .Some((1, false)); b.keeps = false })
+        begin_on(g.bridge, a_start(5), Seen { waits: true, own: [3], scales: [(7, 2.0)] }, ["a", "s"], 4)
+        let .Some(now) = held<Bridge, (u64, bool, bool, u16)>(g.bridge, { mut b => (b.run, b.words.is_empty() && b.reply is .None && b.perch is .None && !b.aside, b.keeps && b.waits && b.own == [3] && b.signs.len() == 2, b.paste) }) else { assert false; return }
+        assert now == (5, true, true, 4)
+    }
+}

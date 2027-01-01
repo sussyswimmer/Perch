@@ -1,0 +1,105 @@
+/// What the worker of a request needs the loop for, and how long it waits. A stop ends each wait at once.
+namespace hand_mac
+
+/// A question waits so many seconds for the person.
+const PATIENT: f64 = 600.0
+/// So many seconds the loop may take for something it does at once. A loop that is stuck longer than that
+/// draws nothing and hears nobody either.
+const LOOP_TIME: f64 = 10.0
+/// So long the worker waits for a folder or the launcher to be gone.
+const GONE_TIME: f64 = 1.0
+/// So long the list of apps may take to answer.
+const OPEN_TIME: f64 = 5.0
+
+/// A sleep is cut into pieces of this many seconds, so that a stop is heard in the middle of one.
+const PIECE_OF_SLEEP: f64 = 0.02
+
+/// Said when the launcher never answers. Begins as its own words for a list that is not read yet, so it is
+/// asked again a few times.
+const NO_LIST: str = "The list of apps could not be read."
+
+/// Sleeps, but no longer than until the request is stopped.
+fn nap(stop: mac.Halt, seconds: f64) needs { mac_input.Threads } {
+    let left = seconds
+    while left > 0.0 && !stop.is_raised() {
+        let piece = std.num.min(left, PIECE_OF_SLEEP)
+        let _ = mac_input.Threads.rest((piece * 1e6).to_u32())
+        left -= piece
+    }
+}
+
+/// Puts a question to the person and waits for the answer. Without one in time it is a no.
+fn put_question(bridge: u64, run: u64, stop: mac.Halt, door: mac.Door, question: str, kind: swoop.Kind) -> hand.Reply needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
+    let number = next_number(bridge)
+    if !tell_loop(bridge, run, door, .Asks { run, number, words: question.clone(), kind }) { return .Stopped }
+    let reply = wait_for<hand.Reply>(stop, PATIENT, { || reply_to(bridge, number) })
+    // An answer that came together with the stop counts for nothing.
+    if stop.is_raised() { return .Stopped }
+    match move reply {
+        .Some(r) => r
+        .None => { let _ = tell_loop(bridge, run, door, .Unanswered { run, number }); .No }
+    }
+}
+
+/// Only the loop may ask a window of Perch where it lets clicks through. Without an answer the place counts as
+/// one of Perch's, and then nothing is clicked.
+fn ask_for_perch(bridge: u64, stop: mac.Halt, door: mac.Door, at: swoop.Spot) -> bool needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
+    let number = next_number(bridge)
+    let _ = held<Bridge, ()>(bridge, { mut b => b.place = .Some((number, at.x, at.y)) })
+    knock(door)
+    wait_for<bool>(stop, LOOP_TIME, { || perch_for(bridge, number) }) ?? true
+}
+
+/// Has the box let clicks through, and waits until it does. Back again needs no wait.
+fn step_aside(bridge: u64, run: u64, stop: mac.Halt, door: mac.Door, on: bool) needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
+    let _ = held<Bridge, ()>(bridge, { mut b => b.aside = false })
+    if !tell_loop(bridge, run, door, .Aside { run, on }) || !on { return }
+    let _ = wait_for<()>(stop, LOOP_TIME, { || if is_aside(bridge) { .Some(()) } else { .None } })
+}
+
+/// Has the loop take away what covers the display. True when it was there.
+fn take_away(bridge: u64, run: u64, stop: mac.Halt, door: mac.Door, what: Cover) -> bool needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
+    if !is_open(bridge, what) { return false }
+    let _ = tell_loop(bridge, run, door, match what { .Folder => .CloseFolder, .Launcher => .HideLauncher })
+    wait_until_gone(bridge, stop, what)
+    true
+}
+
+/// Opens an app as the launcher does, by its name.
+fn open_by_name(bridge: u64, run: u64, stop: mac.Halt, door: mac.Door, name: str) -> hand.Opened needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
+    let number = next_number(bridge)
+    let _ = tell_loop(bridge, run, door, .OpenApp { number, name: name.clone() })
+    wait_for<hand.Opened>(stop, OPEN_TIME, { || opened_for(bridge, number) }) ?? hand.Opened { ok: false, text: NO_LIST }
+}
+
+/// The answer to the question with this number, once it is there.
+priv fn reply_to(bridge: u64, number: u64) -> Option<hand.Reply> needs { mac_input.Threads } {
+    held<Bridge, Option<hand.Reply>>(bridge) { mut b =>
+        match b.reply.clone() { .Some((n, r)) => if n == number { .Some(r) } else { .None }, .None => .None }
+    } ?? .None
+}
+
+priv fn perch_for(bridge: u64, number: u64) -> Option<bool> needs { mac_input.Threads } {
+    held<Bridge, Option<bool>>(bridge) { mut b =>
+        match b.perch { .Some((n, yes)) => if n == number { .Some(yes) } else { .None }, .None => .None }
+    } ?? .None
+}
+
+priv fn opened_for(bridge: u64, number: u64) -> Option<hand.Opened> needs { mac_input.Threads } {
+    held<Bridge, Option<hand.Opened>>(bridge) { mut b =>
+        match b.opened.clone() { .Some((n, it)) => if n == number { .Some(it) } else { .None }, .None => .None }
+    } ?? .None
+}
+
+priv fn is_aside(bridge: u64) -> bool needs { mac_input.Threads } { held<Bridge, bool>(bridge, { mut b => b.aside }) ?? false }
+
+/// What of Perch takes the clicks or the keys of the whole display.
+enum Cover { Folder, Launcher }
+
+priv fn is_open(bridge: u64, what: Cover) -> bool needs { mac_input.Threads } {
+    held<Bridge, bool>(bridge, { mut b => match what { .Folder => b.folder, .Launcher => b.launcher } }) ?? false
+}
+
+priv fn wait_until_gone(bridge: u64, stop: mac.Halt, what: Cover) needs { mac_input.Threads, std.sys.Clock } {
+    let _ = wait_for<()>(stop, GONE_TIME, { || if is_open(bridge, what) { .None } else { .Some(()) } })
+}

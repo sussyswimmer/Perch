@@ -1,0 +1,151 @@
+/// The Mac as the hands of Swoop need it, one small thing at a time. What may be done, and what has to be
+/// asked first, is decided in guard.blood; whoever provides this only does what it is told.
+namespace hand
+
+/// The answer to a question put to the person.
+@derive(Eq, Show)
+pub enum Reply { Yes, No, Words { text: str }, Stopped }
+
+/// An app, by what macOS says of it. `app` is its bundle identifier.
+@derive(Eq, Show)
+pub struct Front { pub pid: i32, pub app: str = "", pub name: str = "" }
+
+/// What lies under a place on the screen.
+@derive(Eq, Show)
+pub struct Under {
+    pub thing: Option<swoop.Thing> = .None
+    /// The place belongs to an app Swoop stays out of.
+    pub closed: bool = false
+}
+
+/// What the keys go to.
+@derive(Eq, Show)
+pub struct Fields {
+    pub focus: Option<swoop.Thing> = .None
+    /// The button Return presses in the window in front.
+    pub standard: Option<swoop.Thing> = .None
+    /// The app is too busy to say what has the keyboard.
+    pub silent: bool = false
+}
+
+/// What an event of the mouse is.
+@derive(Copy, Eq, Show)
+pub enum Beat { Moved, Dragged, Down, Up }
+
+@derive(Copy, Eq, Show)
+pub struct Mouse {
+    pub beat: Beat
+    pub at: swoop.Spot
+    pub button: swoop.Button = swoop.Button.Left
+    /// Which click of a double click it is.
+    pub clicks: i64 = 1
+    pub mods: swoop.Mods = swoop.Mods {}
+}
+
+/// A display with its place on the desktop, in points counted from the top left.
+@derive(Copy, Eq, Show)
+pub struct Glass { pub id: u32, pub area: swoop.Area }
+
+/// How large a picture is sent.
+@derive(Copy, Eq, Show)
+pub enum Size {
+    Exact { width: i64, height: i64 }
+    /// As the picture comes, and no larger than this.
+    Within(swoop.Sight)
+}
+
+/// What became of a picture.
+@derive(Eq)
+pub enum Taken { Made(swoop.Picture), NotTaken, NotMade }
+
+/// What opening an app came to.
+@derive(Eq, Show)
+pub struct Opened { pub ok: bool, pub text: str }
+
+pub service Machine {
+    // The person.
+
+    /// True once the person has stopped it, or the app ends.
+    fn stopped() -> bool
+    /// The person writes or says something more. The keyboard is theirs then.
+    fn waits() -> bool
+    /// They said something the model has not read yet.
+    fn unread() -> bool
+    /// What they said since this was last asked. It is handed over once.
+    fn heard() -> Vec<str>
+    /// Tells them what it is at.
+    fn show(step: str)
+    /// Puts a question to them and waits, ten minutes at most.
+    fn put(question: str, kind: swoop.Kind) -> Reply
+
+    // Time, in seconds.
+
+    fn now() -> f64
+    fn sleep(seconds: f64)
+    /// The day and the time in words.
+    fn date() -> str
+
+    // What macOS allows.
+
+    /// Accessibility.
+    fn trusted() -> bool
+    /// Screen Recording.
+    fn sees() -> bool
+    fn locked() -> bool
+    /// An app keeps the keys to itself, as a password field does.
+    fn secure() -> bool
+
+    // What is on the screen. Places count from the top left of the desktop.
+
+    fn front() -> Option<Front>
+    fn own_pid() -> i32
+    /// The title of the window of this app that has the keyboard.
+    fn title(pid: i32) -> str
+    fn under(at: swoop.Spot) -> Under
+    fn fields(app: Front) -> Fields
+    /// A click here would land in a window of Perch: the dock, the panel, the settings.
+    fn is_perch(at: swoop.Spot) -> bool
+    /// The middle of the largest window of an app.
+    fn middle(pid: i32) -> Option<swoop.Spot>
+    fn glass(at: swoop.Spot) -> Option<Glass>
+    fn glass_of(id: u32) -> Glass
+    /// Has an app name what is in its windows. True when this turned it on, so it can be turned off again.
+    fn wake(pid: i32) -> bool
+    fn let_sleep(pids: [i32])
+    /// Without Swoop's own windows and those of the apps it stays out of. `part` counts from the corner of the display.
+    fn picture(display: u32, part: Option<swoop.Area>, size: Size) -> Taken
+    /// The white picture with the red square.
+    fn square() -> Option<swoop.Picture>
+
+    // Perch itself.
+
+    /// Closes the folder of the dock that covers the display. True when one was open.
+    fn close_folder() -> bool
+    /// Hides the launcher, which would take the keys. True when it was there.
+    fn hide_launcher() -> bool
+    /// What in Perch has this key for itself.
+    fn owner(code: u16, mods: swoop.Mods) -> Option<str>
+
+    // The hands.
+
+    fn pointer() -> swoop.Spot
+    /// Shows the person where the next click goes.
+    fn point(at: swoop.Spot)
+    /// Swoop's own box lets clicks through while this is on.
+    fn aside(on: bool)
+    fn mouse(beat: Mouse)
+    /// Pixels: `down` is positive for up, `across` for left.
+    fn scroll(at: swoop.Spot, down: i32, across: i32, mods: swoop.Mods)
+    /// The key that types this sign on this keyboard.
+    fn code(sign: str) -> Option<u16>
+    /// A key down and up again.
+    fn press(code: u16, mods: swoop.Mods)
+    fn key(code: u16, down: bool, mods: swoop.Mods)
+    /// Types a text, or pastes it, and waits until the app in front has it.
+    fn insert(text: str)
+    fn open_page(address: str) -> bool
+    fn open_app(name: str) -> Opened
+
+    /// Sends a request to the service and waits for the answer.
+    fn carry(request: swoop.Request, key: std.Redacted<str>) -> swoop.Answer fails { swoop.Halt }
+}

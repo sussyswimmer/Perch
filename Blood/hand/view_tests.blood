@@ -1,0 +1,194 @@
+/// The box and the page under a pointer and with keys, and where the windows lie.
+namespace hand
+
+priv struct Seat { s: State, p: prefs.Table, w: world.World, pane: bool = false, got: Vec<Msg> = [] }
+
+priv fn heard(mut h: Seat, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { h.got.push(move m); c }
+
+priv fn drawn(h: Seat, mut v: ui.View<Msg>) {
+    if h.pane {
+        pane("swoop", h.s, h.p, h.w, mut v, { move m => m }, { _id, on => Msg.Sight(on) }
+            { id, c, mut v => v.rect("recorder $id ${c is .Some(_)}", ui.Box { w: .Fixed { pt: 90.0 }, h: .Fixed { pt: 24.0 } }) }, { _id, _c => ["Taken."] })
+    } else { draw(Win.Box, h.s, h.w, mut v, { move m => m }, { mut v, key, _level, _writing => v.rect(key, ui.Box { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 16.0 } }) }) }
+}
+
+priv fn seat(move s: State) -> Seat {
+    let w = world.World.new(1000.0)
+    w.displays = [
+        place.Display { id: 1, frame: place.Rect { w: 1441.0, h: 900.0 }, visible: place.Rect { w: 1441.0, h: 875.0 } }
+        place.Display { id: 2, frame: place.Rect { x: 1441.0, y: -100.0, w: 1920.0, h: 1080.0 }, visible: place.Rect { x: 1441.0, y: -60.0, w: 1920.0, h: 1000.0 } }
+    ]
+    Seat { s, p: prefs.Table.new(), w }
+}
+
+priv fn Seat.scene(h: Seat) -> ui.Scene<Msg> {
+    let (wide, high): (f64, f64) = if h.pane { (543.0, 1600.0) } else { (PANEL_W, PANEL_H) }
+    let g = ui.Scene.open<Msg>(1024, wide.to_f32(), high.to_f32())
+    let _ = g.step_with(h, mut ui.FakeShell {}, ui.OutlineText {}, drawn)
+    g
+}
+
+priv fn Seat.give(mut h: Seat, events: [ui.Input]) -> Vec<Msg> {
+    let g = h.scene()
+    h.got = []
+    for e in events { g.input_with(mut h, e, drawn, heard) }
+    std.mem.replace(mut h.got, [])
+}
+
+priv fn Seat.click(mut h: Seat, id: ui.Id) -> Vec<Msg> needs { std.test.Asserts } {
+    let .Some(r) = h.scene().rect_of(id) else { std.test.fail_msg("nothing there to click"); return [] }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    h.give([.Down { x, y }, .Up { x, y }])
+}
+
+priv fn box(name: str) -> ui.Id { ui.key("stage").child(name) }
+priv fn row(card: str, name: str) -> ui.Id { ui.key("form").child(card).child("rows").child(name) }
+
+test "the box says yes only for a click on Allow" {
+    let h = seat(faces()[6].clone())
+    let answers = box("card").child("answers")
+    assert h.click(answers.child("yes")) == [Msg.Allow]
+    assert h.click(answers.child("no")) == [Msg.Refuse]
+    // Neither the words of the question, nor the box around them, nor what is clear of it.
+    assert h.click(box("card").child("words")) == []
+    assert h.click(box("card")) == []
+    assert h.give([.Down { x: 240.0, y: 20.0 }, .Up { x: 240.0, y: 20.0 }]) == []
+    // Return and Esc have no field to go to here.
+    assert h.give([.Key { key: .Enter }]) == []
+}
+
+test "a question that wants words has a field, and Return sends them" {
+    let h = seat(faces()[7].clone())
+    assert field_id(h.s) == box("card").child("answer").child("well").child("field")
+    assert h.give([.Focus { id: field_id(h.s) }, .Commit { text: "Work" }]) == [Msg.Draft("Work")]
+    assert h.give([.Focus { id: field_id(h.s) }, .Key { key: .Enter }]) == [Msg.Submit]
+    assert h.give([.Focus { id: field_id(h.s) }, .Key { key: .Escape }]) == [Msg.Escape]
+    assert h.click(box("card").child("answer").child("send")) == [Msg.Submit]
+}
+
+test "the line to write in, the button that stops, and the end that is clicked away" {
+    let h = seat(faces()[0].clone())
+    assert field_id(h.s) == box("pill").child("field")
+    assert h.give([.Focus { id: field_id(h.s) }, .Commit { text: "a" }]) == [Msg.Draft("a")]
+    assert h.give([.Focus { id: field_id(h.s) }, .Key { key: .Enter }]) == [Msg.Submit]
+    assert h.give([.Focus { id: field_id(h.s) }, .Key { key: .Escape }]) == [Msg.Escape]
+    h.s = faces()[4].clone()
+    assert h.click(box("pill").child("stop")) == [Msg.Stop]
+    assert h.click(box("pill").child("lines")) == []
+    h.s = faces()[10].clone()
+    assert h.click(box("card")) == [Msg.Dismiss]
+}
+
+test "the part that takes clicks covers the box in every face" {
+    for s in faces() {
+        let h = seat(s.clone())
+        let drawn = h.scene().rect_of(if s.question is .Some(_) || s.over is .Some(_) { box("card") } else { box("pill") })
+        let part = solid(s)
+        let .Some(r) = drawn else { std.test.fail_msg("no box"); return }
+        assert r.x.to_f64() >= part.x - 1.0 && (r.x + r.w).to_f64() <= part.x + part.w + 1.0
+        assert part.y >= 0.0 && (r.y + r.h).to_f64() == PANEL_H
+        // The widths of letters are only about right here, so a line may be missing, never more.
+        assert r.y.to_f64() >= part.y - 18.0
+    }
+    assert solid(State.new()) == place.Rect {}
+}
+
+test "the box stands above the dock on the first display, and low on the others" {
+    let h = seat(faces()[4].clone())
+    h.p.set_flag(prefs.DOCK_ENABLED, true)
+    h.p.set_flag(prefs.AUTOHIDE, false)
+    h.w.bar.rect = place.Rect { x: 300.0, y: 8.0, w: 800.0, h: 72.0 }
+    h.s.display = .Some(1)
+    assert window_place(h.s, h.p, h.w) == place.Rect { x: 480.0, y: 98.0, w: PANEL_W, h: PANEL_H }
+    h.s.display = .Some(2)
+    assert window_place(h.s, h.p, h.w) == place.Rect { x: 2160.0, y: -42.0, w: PANEL_W, h: PANEL_H }
+    // A display that was taken away.
+    h.s.display = .Some(7)
+    h.s.home = .Some(1)
+    assert window_place(h.s, h.p, h.w).y == 98.0
+    h.w.bar.away = true
+    assert window_place(h.s, h.p, h.w).y == 18.0
+}
+
+test "the stop key is told where the box is, and not while it is out of the way" {
+    let h = seat(faces()[4].clone())
+    h.p.set_flag(prefs.DOCK_ENABLED, false)
+    h.s.display = .Some(1)
+    let part = solid(h.s)
+    // Counted from the top left: 18 points above the bottom of a display of 900.
+    assert box_place(h.s, h.p, h.w) == .Some(place.Rect { x: 480.0 + part.x, y: 900.0 - 18.0 - PILL_H, w: part.w, h: PILL_H })
+    h.s.aside = true
+    assert box_place(h.s, h.p, h.w) is .None
+    h.s.aside = false
+    h.s.dressed = false
+    assert box_place(h.s, h.p, h.w) is .None
+    assert box_place(State.new(), h.p, h.w) is .None
+}
+
+test "the ring stands around the place that was clicked" {
+    let h = seat(faces()[4].clone())
+    h.s.ring = .Some(Ring { x: 400.0, y: 300.0, until: 1001.0 })
+    assert ring_place(h.s, h.w) == place.Rect { x: 373.0, y: 573.0, w: RING, h: RING }
+}
+
+test "every control of the page does what it says" {
+    let h = seat(demo(seat(State.new()).w))
+    h.pane = true
+    h.p.set_flag(prefs.SWOOP_ENABLED, true)
+    assert h.click(row("switch", "swoop").child("switch")) == [Msg.Sight(false)]
+    assert h.scene().rect_of(row("asking", "line").child("controls").child("recorder swoop true")) is .Some(_)
+    assert h.scene().rect_of(row("asking", "warning 0")) is .Some(_)
+    assert h.click(row("asking", "talk").child("switch")) == [Msg.Set(prefs.turn(prefs.SWOOP_TALK, false))]
+    assert h.click(row("asking", "key").child("menu")) == [Msg.KeyMenu]
+    assert h.click(row("model", "service").child("menu")) == [Msg.ServiceMenu]
+    assert h.click(row("model", "model").child("menu")) == [Msg.ModelMenu]
+    assert h.click(row("model", "key").child("remove")) == [Msg.RemoveKey]
+    assert h.click(row("safety", "asks").child("switch")) == [Msg.Set(prefs.turn(prefs.SWOOP_ASKS, false))]
+    for name in ["dictation", "ring", "hears"] { assert h.scene().rect_of(row("asking", name)) is .None }
+    assert h.scene().rect_of(row("last", "words")) is .Some(_)
+    h.s.stand = Stand {}
+    h.s.around.hears = false
+    h.p.set_flag(prefs.DICTATION_ENABLED, true)
+    h.p.set_word(prefs.DICTATION_KEY, "controlOption")
+    h.p.set_flag(prefs.RING_ENABLED, true)
+    h.p.set_word(prefs.RING_TRIGGER, "controlOption")
+    for name in ["dictation", "ring"] { assert h.scene().rect_of(row("asking", name)) is .Some(_) }
+    assert h.click(row("asking", "hears").child("button")) == [Msg.OpenDictation]
+    assert h.click(row("model", "key").child("controls").child("get")) == [Msg.OpenKeyPage]
+    assert h.click(row("model", "key").child("controls").child("add")) == [Msg.AddKey]
+    assert h.click(row("permissions", "Screen Recording").child("actions").child("allow")) == [Msg.AskScreen]
+    assert h.click(row("permissions", "Screen Recording").child("actions").child("restart")) == [Msg.Relaunch]
+    assert h.click(row("permissions", "Accessibility").child("actions").child("allow")) == [Msg.AskTrust]
+    assert h.click(row("permissions", "Microphone").child("actions").child("allow")) == [Msg.AskMicrophone]
+    h.s.stand.microphone = .Refused
+    assert h.click(row("permissions", "Microphone").child("actions").child("allow")) == [Msg.OpenMicrophone]
+    // Off, it only says what would leave the Mac.
+    h.p.set_flag(prefs.SWOOP_ENABLED, false)
+    for name in ["asking", "model", "safety", "permissions"] { assert h.scene().rect_of(ui.key("form").child(name)) is .None }
+    assert h.scene().rect_of(ui.key("form").child("leaves")) is .Some(_)
+}
+
+/// The timers that run, by their names, and how many windows are open.
+priv fn Seat.runs(h: Seat) -> (Vec<str>, u64) {
+    let sh = runner.Shell.new<Win, Msg>()
+    windows(h.s, h.p, h.w, mut sh, { q => q }, { move m => m })
+    ([std.text.from_utf8(sh.name_bytes[one.name_off..one.name_off + one.name_len].to_vec()) ?? "" for one in sh.everies], sh.items.len())
+}
+
+test "nothing runs while nobody looks at it" {
+    let h = seat(State.new())
+    assert h.runs() == (Vec<str>.new(), 0)
+    h.s.sight = true
+    assert h.runs() == (["swoop look"], 0)
+    h.w.asleep = true
+    assert h.runs() == (Vec<str>.new(), 0)
+    h.w.asleep = false
+    h.s = faces()[0].clone()
+    assert h.runs() == (Vec<str>.new(), 1)
+    h.s = faces()[2].clone()
+    assert h.runs().0.contains("swoop beat")
+    h.s = faces()[4].clone()
+    assert h.runs() == (["swoop beat", "swoop deaf"], 2)
+    h.s = faces()[6].clone()
+    assert !h.runs().0.contains("swoop beat") && !h.runs().0.contains("swoop deaf")
+}

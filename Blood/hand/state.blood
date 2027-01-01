@@ -1,0 +1,338 @@
+/// What Swoop knows of its box, its request and its settings, what can happen to it, and what it asks
+/// for. The request itself runs on a worker; here is only what it has told.
+namespace hand
+
+@derive(Copy, Eq, Show)
+pub enum End { Done, Stopped, Failed }
+
+@derive(Copy, Eq, Show)
+pub enum Voice {
+    Off
+    Listening
+    /// The key is up and the microphone is being switched off. The box still says that it listens.
+    Stopping
+    /// The words are being written down.
+    Writing
+}
+
+/// What the Mac says about the microphone.
+@derive(Copy, Eq, Show)
+pub enum Permission { NotAsked, Refused, Allowed }
+
+/// What the key that is held to speak did.
+@derive(Copy, Eq, Show)
+pub enum TalkKey {
+    Pressed
+    Released
+    Enter
+    /// Another key or a click while it was down, Esc, or the key was lost.
+    Other
+}
+
+@derive(Eq, Show)
+pub struct Question {
+    /// The worker counts its questions, so that nothing is taken as the answer to another.
+    pub number: u64
+    pub words: str
+    pub kind: swoop.Kind
+}
+
+@derive(Eq, Show)
+pub struct Over { pub end: End, pub note: str, pub until: f64 = 0.0 }
+
+/// The last request, for the settings.
+@derive(Eq, Show)
+pub struct Last { pub words: str, pub end: End, pub note: str }
+
+/// What the Mac says when it is asked. Whether a key is there is all that is ever known of a key.
+@derive(Copy, Eq, Show)
+pub struct Stand {
+    pub trusted: bool = false
+    pub sees: bool = false
+    pub microphone: Permission = Permission.NotAsked
+    pub service: swoop.Service = swoop.Service.Claude
+    pub has_key: bool = false
+}
+
+/// A hot key of Perch, for the strokes that are not Swoop's to press.
+@derive(Eq, Show)
+pub struct Held { pub combo: launcher.Combo, pub title: str }
+
+/// What Swoop has to know of other features. Whoever puts the features together keeps it right.
+@derive(Eq, Show)
+pub struct Around {
+    /// The model that writes words down is there.
+    pub hears: bool = false
+    /// Dictation has the microphone.
+    pub dictating: bool = false
+    /// A folder of the dock is open over the whole display.
+    pub folder: bool = false
+    /// The launcher is open.
+    pub launcher: bool = false
+    pub keys: Vec<Held> = []
+}
+
+/// What a request starts with.
+@derive(Eq, Show)
+pub struct Start {
+    pub run: u64
+    pub words: str
+    pub model: swoop.Model
+    pub asks: bool
+    /// The talk of the last request may go on, if it is fresh and short enough.
+    pub goes_on: bool
+    /// Seconds for the app that was in use to be in front again, and for what was open to be gone.
+    pub wait: f64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Ring { pub x: f64, pub y: f64, pub until: f64 }
+
+/// What the box shows.
+@derive(Eq, Show)
+pub enum Face {
+    Hidden
+    Typing
+    Listening
+    Hearing
+    Working(str)
+    Asking { words: str, kind: swoop.Kind }
+    Over { end: End, note: str }
+}
+
+pub struct State {
+    pub working: bool = false
+    /// The line to write in, in the box.
+    pub typing: bool = false
+    pub draft: str = ""
+    pub voice: Voice = Voice.Off
+    /// How loud it is, from 0 to 1.
+    pub level: f64 = 0.0
+    pub question: Option<Question> = Option.None
+    pub over: Option<Over> = Option.None
+    pub last: Option<Last> = Option.None
+    pub step: str = ""
+    pub stand: Stand = Stand {}
+    pub around: Around = Around {}
+    /// A password field has the keyboard, so Esc does not come through.
+    pub deaf: bool = false
+    /// The box lets clicks through for a moment, as Swoop's own click goes where it stands.
+    pub aside: bool = false
+    /// Where the last click went, for a moment.
+    pub ring: Option<Ring> = Option.None
+    /// The display that is being used, as far as it is known.
+    pub display: Option<u32> = Option.None
+    /// The windows have their look and may be shown.
+    pub dressed: bool = false
+    pub ring_dressed: bool = false
+    /// The display the box came up on, until it goes.
+    home: Option<u32> = Option.None
+    /// Grows each time the field in the box is new, and once more when its window can take keys.
+    pub focus: u64 = 0
+    /// The settings of Swoop can be seen.
+    pub sight: bool = false
+    /// What the settings say about the key that was typed.
+    pub key_note: str = ""
+
+    run: u64 = 0
+    /// What was asked for.
+    request: str = ""
+    /// The request was stopped and has not ended yet.
+    stopping: bool = false
+    reason: str = ""
+    /// The words that wait for the Mac to say whether it can begin.
+    asked: Option<str> = Option.None
+    /// What "Ask before it sends" was when the talk was kept. Nothing while there is none to go on with.
+    kept: Option<bool> = Option.None
+    /// The question that was up when the person began to speak.
+    spoken_to: Option<u64> = Option.None
+    /// When the key that is held to speak went down, or 0.
+    pressed_at: f64 = 0.0
+    /// When the microphone goes on for it, or 0.
+    listen_at: f64 = 0.0
+    take: u64 = 0
+    /// Recordings that are being read, by the number of their take. They go when the answer is there.
+    files: Vec<(u64, str)> = []
+    /// What was last told to the worker.
+    told_waits: bool = false
+    was_on: bool = false
+}
+
+pub fn State.new() -> State { State {} }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+
+    // The person.
+    /// The hot key, or the launcher: opens the line to write in, or closes it.
+    Open
+    CloseLine
+    Draft(str)
+    /// What is in the field of the box.
+    Submit
+    /// Words that come from the launcher.
+    AskFor(str)
+    Allow
+    Refuse
+    Dismiss
+    Stop
+    /// Esc while something of Swoop's has the keyboard.
+    Escape
+
+    // The keys that are watched.
+    /// Esc, or any other key or click of the person while it works.
+    Hand { escape: bool }
+    Talk { key: TalkKey, microphone: Permission }
+
+    // The request.
+    /// The answer to `Ask.Ready`.
+    Ready { has_key: bool, trusted: bool, sees: bool, watched: bool }
+    Step { run: u64, text: str }
+    Asks { run: u64, number: u64, words: str, kind: swoop.Kind }
+    /// Nobody answered for ten minutes, and the worker took that for a no.
+    Unanswered { run: u64, number: u64 }
+    Display { run: u64, id: u32 }
+    Point { run: u64, x: f64, y: f64 }
+    Aside { run: u64, on: bool }
+    CloseFolder
+    HideLauncher
+    OpenApp { number: u64, name: str }
+    /// How that went, from whoever opened it.
+    Opened { number: u64, ok: bool, text: str }
+    Finished { run: u64, end: End, text: str }
+
+    // The voice.
+    NotStarted { take: u64, why: str }
+    Loud(f64)
+    MicrophoneChanged { take: u64 }
+    Recorded { take: u64, samples: u64, file: str, trouble: str }
+    /// The answer to `Ask.Transcribe`.
+    Heard { name: str, ok: bool, text: str, error: str }
+
+    /// Something is due.
+    Tick
+    /// Some thirty times a second while the lines move.
+    Beat
+    Dressed(Win)
+    Deaf(bool)
+    LookDeaf
+
+    // The settings.
+    Sight(bool)
+    Look
+    Stand(Stand)
+    /// The same, right after the switch went on.
+    SwitchedOn(Stand)
+    /// What was answered to why Swoop wants to see the screen, and to why it wants to click.
+    Screen { yes: bool }
+    Clicks { yes: bool }
+    Set(prefs.Change)
+    ServiceMenu
+    SetService(swoop.Service)
+    ModelMenu
+    KeyMenu
+    /// The keys of the recorder; nothing takes them off.
+    SetKeys(Option<launcher.Combo>)
+    AddKey
+    KeySaved(bool)
+    RemoveKey
+    OpenKeyPage
+    AskScreen
+    AskTrust
+    AskMicrophone
+    OpenMicrophone
+    OpenDictation
+    Relaunch
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+
+    // For the worker and what it works with.
+    /// Whether it can begin: answered with `Ready`. The keys are watched from here on when it can.
+    Ready { service: swoop.Service }
+    Begin(Start)
+    /// The request stops where it is.
+    Halt
+    /// What the person adds while it works.
+    Say { text: str }
+    /// The worker holds still while this is true: words may be on their way.
+    Waits(bool)
+    Answer { number: u64, reply: Reply }
+    /// The talk of the last request is not gone on with.
+    Forget
+    GiveOpened { number: u64, ok: bool, text: str }
+
+    // For the microphone.
+    Record { take: u64 }
+    Listen
+    Drop
+    /// Ends the recording and keeps it in a file when it is long enough: answered with `Recorded`.
+    Finish { take: u64 }
+    RemoveFile { file: str }
+
+    // For the Mac.
+    Look { service: swoop.Service }
+    LookSwitchedOn { service: swoop.Service }
+    LookDeaf
+    TakeKey { service: swoop.Service }
+    DropKey { service: swoop.Service }
+    AskScreen
+    AskTrust
+    AskMicrophone
+
+    // For other features.
+    /// The folder of the dock, the hover card and the previews close.
+    CloseOpen
+    CloseFolder
+    HideLauncher
+    /// Opens an app by its name as the launcher does: answered with `Opened`.
+    OpenApp { number: u64, name: str }
+    /// Dictation loads its model, as words are coming.
+    WarmUp
+    /// Dictation writes down what is in the file: answered with `Heard`.
+    Transcribe { name: str, file: str }
+}
+
+pub fn is_on(p: prefs.Table) -> bool { p.flag(prefs.SWOOP_ENABLED) }
+
+/// It may be spoken to.
+pub fn speaks(p: prefs.Table) -> bool { is_on(p) && p.flag(prefs.SWOOP_TALK) }
+
+/// A name nobody knows is the first model.
+pub fn model_of(p: prefs.Table) -> swoop.Model { swoop.Model.of(p.word(prefs.SWOOP_MODEL)) ?? .Opus }
+
+pub fn State.face(s: State) -> Face {
+    match s.voice {
+        .Listening | .Stopping => return .Listening
+        .Writing => return .Hearing
+        .Off => {}
+    }
+    if s.question is .Some(q) { return .Asking { words: q.words.clone(), kind: q.kind } }
+    if s.typing { return .Typing }
+    if s.working { return .Working(s.step.clone()) }
+    if s.over is .Some(o) { return .Over { end: o.end, note: o.note.clone() } }
+    .Hidden
+}
+
+/// The keys and clicks of the person are watched.
+pub fn State.watches(s: State) -> bool { s.working || s.asked is .Some(_) }
+
+/// While the person writes, speaks or reads a question, their keys and clicks end nothing.
+pub fn State.pauses(s: State) -> bool { s.question is .Some(_) || s.typing || s.voice == .Listening }
+
+/// The window of the ring is open while it works, so that the ring is there with the click.
+pub fn State.has_ring(s: State) -> bool { s.working || s.ring is .Some(_) }
+
+/// Words may be on their way, also while they are being written down: they may well say to leave the
+/// next step be.
+pub fn State.waits(s: State) -> bool { s.typing || s.voice != .Off }
+
+/// The box wants the keys of the keyboard: it has a field to write in.
+pub fn State.writes(s: State) -> bool {
+    match s.face() { .Typing => true, .Asking { words: _, kind } => kind == .Answer, _ => false }
+}

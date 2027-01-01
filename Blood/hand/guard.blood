@@ -1,0 +1,540 @@
+/// The hands of Swoop: each step with the guards before it, in the order they come. A step that is held
+/// back fails with the reason, which the model reads. What is pressed is always let go again, also when
+/// the person stops it in the middle.
+namespace hand
+
+priv const PERCH: str = "That is a part of Perch, which cannot be clicked. Use open_app to open an app or bring it to the front."
+priv const CLOSED: str = "A password manager or a question from macOS is there. It is kept out of the pictures and cannot be clicked. The user has to do that part."
+priv const SECRET: str = "A password field has the keyboard, or an app keeps the keys to itself as one does (secure input). This was not done. Ask the user to do this part."
+priv const SPOKEN: str = "The user said something in the meantime. Their words come with this. Read them before you go on."
+
+/// How often somebody who waits looks whether they were stopped.
+priv const LOOK: f64 = 0.05
+/// So many steps a yes to the model's own question holds for.
+const PASS_STEPS: i64 = 6
+
+/// A yes to the model's own question. It covers one step of that sort, soon after.
+@derive(Eq, Show)
+struct Pass { question: str, left: i64 }
+
+/// What the hands remember during a request.
+pub struct Desk {
+    asks: bool
+    sight: swoop.Sight
+    frame: Option<swoop.Frame> = .None
+    display: u32 = 0
+    /// The left button is down.
+    held: bool = false
+    /// What was typed since the last Return, to show before a line runs in a terminal.
+    typed: str = ""
+    /// When a click or a key last could have given the keyboard to another field.
+    moved: f64 = -1000.0
+    /// Sorts of steps that one yes covers for the whole request.
+    granted: Vec<swoop.Stake> = []
+    pass: Option<Pass> = .None
+    /// Apps that name what is in their windows because of this request, and those that were asked.
+    woken: Vec<i32> = []
+    met: Vec<i32> = []
+}
+
+/// `asks`: the person wants to be asked before it sends, deletes or quits.
+pub fn Desk.new(asks: bool, sight: swoop.Sight) -> Desk { Desk { asks, sight } }
+
+/// The hands of the loop in `swoop`, with the guards before each step.
+pub layer Guarded(desk: std.sync.Shared<std.sync.Mutex<Desk>>): swoop.Hands needs { Machine } {
+    fn look(box: Option<Vec<f64>>) -> swoop.Picture fails { swoop.Halt } {
+        let d = taken(desk)
+        let picture = d.look(box) catch { why => { put_back(desk, move d); fail why } }
+        put_back(desk, move d)
+        picture
+    }
+    fn scene() -> str { scene() }
+    fn act(act: swoop.Act) -> str fails { swoop.Halt } {
+        let d = taken(desk)
+        let text = d.act(act) catch { why => { put_back(desk, move d); fail why } }
+        put_back(desk, move d)
+        text
+    }
+    fn show(step: str) { Machine.show(step) }
+    fn agrees(words: str) -> bool fails { swoop.Halt } { put(words, .Confirm)? == .Yes }
+    fn target() -> swoop.Picture fails { swoop.Halt } {
+        let .Some(made) = Machine.square() else { fail no("No test picture could be made.") }
+        made
+    }
+    fn carry(request: swoop.Request, key: std.Redacted<str>) -> swoop.Answer fails { swoop.Halt } { Machine.carry(request, key)? }
+    fn rest(nanoseconds: u64) fails { swoop.Halt } { nap(nanoseconds.to_f64() / 1_000_000_000.0)? }
+    fn stopped() -> bool { Machine.stopped() }
+    fn take() -> Vec<str> {
+        let said = Machine.heard()
+        // A yes from before it may have been to another step.
+        if !said.is_empty() { desk.with_mutex { mut d => d.pass = .None } }
+        said
+    }
+    fn now() -> f64 { Machine.now() }
+}
+
+// A step works on a copy, and what it changed is kept, also when it failed. Nothing else uses the desk
+// meanwhile: the loop in `swoop` does one thing at a time.
+priv fn taken(desk: std.sync.Shared<std.sync.Mutex<Desk>>) -> Desk { desk.with_mutex { mut kept => kept.clone() } }
+priv fn put_back(desk: std.sync.Shared<std.sync.Mutex<Desk>>, move d: Desk) { desk.with_mutex { mut kept => kept = d } }
+
+priv fn no(text: str) -> swoop.Halt { .No { text: text.clone() } }
+
+/// Goes on only while nobody stopped it.
+priv fn check() needs { Machine } fails { swoop.Halt } { if Machine.stopped() { fail swoop.Halt.Stopped } }
+
+/// Waits a moment. It never fails, so what was pressed is always let go again; being stopped cuts it short.
+priv fn pause(seconds: f64) needs { Machine } {
+    let end = Machine.now() + seconds
+    loop {
+        let left = end - Machine.now()
+        if left <= 0.0005 || Machine.stopped() { break }
+        Machine.sleep(left.min(LOOK))
+    }
+}
+
+/// Waits, and fails when it was stopped.
+priv fn nap(seconds: f64) needs { Machine } fails { swoop.Halt } {
+    pause(seconds)
+    check()?
+}
+
+/// Puts a question to the person. The box needs a moment to go before the next click or picture.
+priv fn put(words: str, kind: swoop.Kind) -> Reply needs { Machine } fails { swoop.Halt } {
+    check()?
+    let reply = Machine.put(words, kind)
+    if reply == .Stopped { fail swoop.Halt.Stopped }
+    pause(0.15)
+    check()?
+    reply
+}
+
+priv fn ready() needs { Machine } fails { swoop.Halt } {
+    if !Machine.trusted() { fail no("Perch is not allowed to click and type. Turn it on in System Settings, Privacy & Security, Accessibility.") }
+    if !Machine.sees() { fail no("Perch is not allowed to see the screen. Turn it on in System Settings, Privacy & Security, Screen Recording.") }
+    if Machine.locked() { fail no("The screen is locked.") }
+}
+
+/// A folder of the dock covers the whole display and takes every click. The person can open one while a
+/// question waits.
+priv fn make_room() needs { Machine } { if Machine.close_folder() { pause(0.4) } }
+
+priv fn scene() -> str needs { Machine } {
+    let line = "The time is ${Machine.date()}."
+    if Machine.front() is .Some(app) && app.name != "" {
+        line = "$line In front is ${app.name}"
+        if !swoop.is_closed(app.app, app.name) {
+            let title = Machine.title(app.pid)
+            if title != "" { line = "$line, with the window “${first_of(title, 120)}”" }
+        }
+        line = "$line."
+    }
+    "($line The picture shows the display in use.)"
+}
+
+/// The first so many characters.
+pub fn first_of(text: str, most: u64) -> str {
+    let end: u64 = 0
+    for _ in 0..most { if end < text.len() { end = std.text.next_grapheme(text, end) } }
+    text[0..end].clone()
+}
+
+// Looking.
+
+priv fn Desk.look(mut d: Desk, box: Option<Vec<f64>>) -> swoop.Picture needs { Machine } fails { swoop.Halt } {
+    ready()?
+    let part: Option<swoop.Area> = .None
+    if box is .Some(edges) {
+        let found: Option<swoop.Area> = if d.frame is .Some(frame) { frame.part(edges) } else { .None }
+        if found is .None { fail no("That region is not in the picture.") }
+        part = found
+    } else {
+        make_room()
+        d.find()
+    }
+    let now = swoop.Frame.of(Machine.glass_of(d.display).area, d.sight)
+    let size: Size = if part is .None { .Exact { width: now.width, height: now.height } } else { .Within(swoop.Sight { longest: 1568.0, tiles: d.sight.tiles }) }
+    match Machine.picture(d.display, part, size) {
+        .Made(picture) => {
+            if part is .None { d.frame = .Some(now) }
+            picture
+        }
+        .NotTaken => { check()?; fail no("No picture of the screen could be taken.") }
+        .NotMade => {
+            if part is .None { d.frame = .Some(now) }
+            fail no("No picture of the screen could be made.")
+        }
+    }
+}
+
+/// The display to look at: where the app in front has its window, or else the pointer.
+priv fn Desk.find(mut d: Desk) needs { Machine } {
+    let at = Machine.pointer()
+    if Machine.front() is .Some(app) && app.pid != Machine.own_pid() {
+        // Asked for once for each app, before anything in it is clicked.
+        if !d.met.contains(app.pid) {
+            d.met.push(app.pid)
+            if Machine.wake(app.pid) { d.woken.push(app.pid) }
+        }
+        if Machine.middle(app.pid) is .Some(middle) { at = middle }
+    }
+    if Machine.glass(at) is .Some(glass) { d.display = glass.id }
+}
+
+// Acting.
+
+priv fn Desk.act(mut d: Desk, act: swoop.Act) -> str needs { Machine } fails { swoop.Halt } {
+    while Machine.waits() { nap(0.1)? }
+    // "No, not that one" has to come before the click it is about, so the model reads it first.
+    if Machine.unread() { d.pass = .None; fail no(SPOKEN) }
+    make_room()
+    ready()?
+    if d.pass is .Some(pass) { d.pass = if pass.left > 0 { .Some(Pass { question: pass.question.clone(), left: pass.left - 1 }) } else { .None } }
+    match act {
+        .Look | .Zoom { box: _ } => {}
+        .Pointer => {
+            let .Some(frame) = d.frame else { fail no("There is no picture yet.") }
+            let (x, y) = frame.pixel(Machine.pointer())
+            return "X=$x, Y=$y"
+        }
+        .Click { button, times, at, holding } => {
+            let point = d.place(at)?
+            // The right button only opens a menu.
+            d.clear(point, button != .Right, false)?
+            d.typed = ""
+            d.click(button, point, times, holding)
+        }
+        .Drag { from, to, through, holding } => {
+            let start = d.place(.Some(from))?
+            let end = d.place(.Some(to))?
+            let path: Vec<swoop.Spot> = []
+            for one in through { path.push(d.place(.Some(one))?) }
+            path.push(end)
+            d.clear(start, false, false)?
+            d.clear(end, true, true)?
+            d.drag(start, path, holding)
+        }
+        .Move { to } => { let end = d.place(.Some(to))?; d.glide(end, swoop.Mods {}) }
+        .Press { down } => {
+            let point = Machine.pointer()
+            if down {
+                d.clear(point, true, false)?
+                check()?
+                aside() {
+                    Machine.mouse(Mouse { beat: .Down, at: point })
+                    d.held = true
+                    pause(0.05)
+                }
+            } else {
+                Machine.mouse(Mouse { beat: .Up, at: point })
+                d.held = false
+                d.moved = Machine.now()
+            }
+        }
+        .Scroll { way, notches, at, holding } => {
+            let point = d.place(at)?
+            if Machine.is_perch(point) { fail no(PERCH) }
+            if at is .Some(_) { d.glide(point, swoop.Mods {}) }
+            scroll(way, notches, point, holding)
+        }
+        .Type { text } => d.write(text)?
+        .Keys { strokes, times } => for stroke in strokes { d.press(stroke, times, false)? }
+        .Hold { strokes, seconds } => d.hold(strokes, seconds)?
+        .Wait { seconds } => nap(seconds)?
+        .OpenApp { name } => return d.open(name)?
+        .OpenPage { page } => {
+            d.typed = ""
+            if !Machine.open_page(page.address) { fail no("The page could not be opened.") }
+            nap(1.2)?
+            return "Opened. The page may still be loading."
+        }
+        .Ask { question, kind } => return d.ask(question, kind)?
+    }
+    "OK"
+}
+
+priv fn Desk.place(d: Desk, at: Option<swoop.Spot>) -> swoop.Spot needs { Machine } fails { swoop.Halt } {
+    let .Some(spot) = at else { return Machine.pointer() }
+    let .Some(frame) = d.frame else { fail no("There is no picture yet. Take a screenshot first.") }
+    let .Some(point) = frame.point(spot.x, spot.y) else { fail no("That place is outside the picture, which is ${frame.width} by ${frame.height}.") }
+    point
+}
+
+/// Makes sure a click may land here, and asks the person first when it has to.
+priv fn Desk.clear(mut d: Desk, point: swoop.Spot, asking: bool, dropping: bool) needs { Machine } fails { swoop.Halt } {
+    if Machine.is_perch(point) { fail no(PERCH) }
+    let under = Machine.under(point)
+    if under.closed { fail no(CLOSED) }
+    let .Some(thing) = under.thing else { return }
+    // Text dropped on a password field, and Paste chosen from a menu, would fill it in.
+    if dropping && thing.secure { fail no(SECRET) }
+    if swoop.pastes(thing) { let _ = d.writing()? }
+    if !asking { return }
+    let .Some(stake) = swoop.click(thing) else { return }
+    if !d.consent(stake, swoop.question(stake, .Some(thing.clone()), swoop.Step {}))? { return }
+    // Time went by while the person read it.
+    let now = Machine.under(point)
+    if now.thing != .Some(thing.clone()) || Machine.is_perch(point) { fail no("The user agreed, but the screen has changed since. Look again before you click.") }
+}
+
+/// True when a question was asked and answered with yes, false when none was needed.
+priv fn Desk.consent(mut d: Desk, stake: swoop.Stake, words: str) -> bool needs { Machine } fails { swoop.Halt } {
+    if !(d.asks || stake.always()) || d.granted.contains(stake) { return false }
+    if Machine.unread() { d.pass = .None }
+    if d.pass is .Some(pass) && swoop.covers(pass.question, stake, words) { d.pass = .None; return false }
+    match put(words, .Confirm)? {
+        .Yes => {
+            if stake.once() { d.granted.push(stake) }
+            // "Make it two", said just before the yes. The words may have changed the step, so it is asked
+            // about again once the model has read them.
+            if Machine.unread() { fail no("The user agreed, and also said something. Their words come with this. Read them before you go on.") }
+            true
+        }
+        .Words { text } => fail no("The user did not agree to this. They said: $text")
+        .No => fail no("The user said no to this.")
+        .Stopped => fail swoop.Halt.Stopped
+    }
+}
+
+priv fn Desk.ask(mut d: Desk, words: str, kind: swoop.Kind) -> str needs { Machine } fails { swoop.Halt } {
+    match put(words, kind)? {
+        .Yes => {
+            // Words said just before the yes may have changed the step.
+            if kind == .Confirm { d.pass = if Machine.unread() { .None } else { .Some(Pass { question: words.clone(), left: PASS_STEPS }) } }
+            "The user said yes."
+        }
+        .No => if kind == .Confirm { "The user said no." } else { "The user gave no answer." }
+        .Words { text } => "The user said: $text"
+        .Stopped => fail swoop.Halt.Stopped
+    }
+}
+
+priv fn Desk.open(mut d: Desk, name: str) -> str needs { Machine } fails { swoop.Halt } {
+    d.typed = ""
+    // The first time, the list of apps is still being read.
+    for _ in 0..12 {
+        let came = Machine.open_app(name)
+        if came.ok { nap(0.8)?; return came.text.clone() }
+        if !came.text.starts_with("The list of apps") { check()?; fail no(came.text) }
+        nap(0.4)?
+    }
+    fail no("The list of apps could not be read.")
+}
+
+// The pointer.
+
+/// Swoop's box lets clicks through meanwhile, and takes them again afterwards however it went.
+priv fn aside(body: || -> ()) needs { Machine } {
+    Machine.aside(true)
+    Machine.sleep(0.02)
+    body()
+    Machine.sleep(0.05)
+    Machine.aside(false)
+}
+
+priv fn between(a: swoop.Spot, b: swoop.Spot, share: f64) -> swoop.Spot { swoop.Spot { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share } }
+
+/// Moves the pointer there in a few steps, so an app sees it come and the person sees where.
+priv fn Desk.glide(d: Desk, end: swoop.Spot, mods: swoop.Mods) needs { Machine } {
+    let start = Machine.pointer()
+    Machine.point(end)
+    let far = ((end.x - start.x) * (end.x - start.x) + (end.y - start.y) * (end.y - start.y)).sqrt()
+    let steps = (far / 60.0).clamp(2.0, 14.0).to_i64()
+    for i in 1..steps + 1 {
+        let t = i.to_f64() / steps.to_f64()
+        Machine.mouse(Mouse { beat: if d.held { .Dragged } else { .Moved }, at: between(start, end, t * t * (3.0 - 2.0 * t)), mods })
+        pause(0.011)
+    }
+    pause(0.06)
+}
+
+priv fn Desk.click(mut d: Desk, button: swoop.Button, at: swoop.Spot, times: i64, mods: swoop.Mods) needs { Machine } {
+    aside() {
+        d.glide(at, mods)
+        if !Machine.stopped() {
+            for count in 1..times + 1 {
+                Machine.mouse(Mouse { beat: .Down, at, button, clicks: count, mods })
+                pause(0.03)
+                Machine.mouse(Mouse { beat: .Up, at, button, clicks: count, mods })
+                d.moved = Machine.now()
+                pause(0.04)
+            }
+        }
+    }
+}
+
+priv fn Desk.drag(mut d: Desk, start: swoop.Spot, path: [swoop.Spot], mods: swoop.Mods) needs { Machine } {
+    aside() {
+        d.glide(start, mods)
+        if !Machine.stopped() {
+            Machine.mouse(Mouse { beat: .Down, at: start, mods })
+            d.held = true
+            pause(0.12)
+            let last = start
+            // Slow enough for an app to follow, and no slower for a path of many places.
+            let steps = std.num.max(24 / std.num.max(path.len().to_i64(), 1), 4)
+            for next in path {
+                for i in 1..steps + 1 {
+                    if Machine.stopped() { break }
+                    Machine.mouse(Mouse { beat: .Dragged, at: between(last, next, i.to_f64() / steps.to_f64()), mods })
+                    pause(0.014)
+                }
+                last = next
+            }
+            pause(0.15)
+            // Stopped on the way, it is let go where it is and not dropped where it was going.
+            Machine.mouse(Mouse { beat: .Up, at: if Machine.stopped() { Machine.pointer() } else { last }, mods })
+            d.held = false
+            d.moved = Machine.now()
+        }
+    }
+}
+
+/// The pixels of one notch.
+priv const NOTCH: i32 = 80
+
+priv fn scroll(way: swoop.Way, notches: i64, at: swoop.Spot, mods: swoop.Mods) needs { Machine } {
+    let (down, across): (i32, i32) = match way { .Up => (NOTCH, 0), .Down => (-NOTCH, 0), .Left => (0, NOTCH), .Right => (0, -NOTCH) }
+    aside() {
+        for _ in 0..notches {
+            if Machine.stopped() { break }
+            Machine.scroll(at, down, across, mods)
+            pause(0.016)
+        }
+    }
+}
+
+// The keys.
+
+/// The app in front and what has the keyboard in it.
+priv struct Place { app: Option<Front> = .None, fields: Fields = Fields {} }
+
+priv fn Place.bundle(at: Place) -> str { if at.app is .Some(app) { app.app.clone() } else { "" } }
+priv fn Place.name(at: Place) -> str { if at.app is .Some(app) { app.name.clone() } else { "" } }
+
+/// Where the keys go now. Fails when that is a place Swoop does not type in.
+priv fn keys_go() -> Place needs { Machine } fails { swoop.Halt } {
+    // A launcher left open would take the keys.
+    if Machine.hide_launcher() { pause(0.15) }
+    let .Some(app) = Machine.front() else { return Place {} }
+    if swoop.is_closed(app.app, app.name) { fail no("A password manager is in front. Nothing is typed there. The user has to do that part.") }
+    if app.pid == Machine.own_pid() { fail no("A window of Perch is in front. Use open_app to bring the app to the front that you want to type in.") }
+    let fields = Machine.fields(app)
+    Place { app: .Some(app.clone()), fields }
+}
+
+/// The same for something that would be written there. Fails when that is a password field.
+priv fn Desk.writing(d: Desk) -> Place needs { Machine } fails { swoop.Halt } {
+    // An app needs a moment to say that a click or a Tab went to another field.
+    pause(0.25 - (Machine.now() - d.moved))
+    let now = keys_go()?
+    if now.fields.silent {
+        pause(0.5)
+        now = keys_go()?
+    }
+    // The person may have taken over during the wait.
+    check()?
+    let secret = now.fields.focus is .Some(field) && field.secure
+    if secret || Machine.secure() { fail no(SECRET) }
+    if now.fields.silent { fail no("The app in front is busy and does not say which field has the keyboard, so this was not done. Wait a little and look again.") }
+    now
+}
+
+/// Time went by while the person read a question, and they may have clicked elsewhere.
+priv fn Desk.still(d: Desk, was: Place, writes: bool) needs { Machine } fails { swoop.Halt } {
+    make_room()
+    let now = if writes { d.writing()? } else { keys_go()? }
+    let a: Option<i32> = if now.app is .Some(app) { .Some(app.pid) } else { .None }
+    let b: Option<i32> = if was.app is .Some(app) { .Some(app.pid) } else { .None }
+    if a != b { fail no("The user agreed, but another app is in front now. Look again before you go on.") }
+}
+
+priv fn Desk.write(mut d: Desk, text: str) needs { Machine } fails { swoop.Halt } {
+    let at = d.writing()?
+    let bundle = at.bundle()
+    let place = swoop.Thing { app: bundle.clone(), app_name: at.name() }
+    if swoop.has_card(text) && d.consent(.Card, swoop.question(.Card, .Some(place.clone()), swoop.Step {}))? { d.still(at, true)? }
+    // A line break at the end is a press of Return, and is treated like one.
+    let body = text.replace("\r\n", "\n").replace("\r", "\n")
+    let returns: i64 = 0
+    while body.ends_with("\n") {
+        body = body.strip_suffix("\n") ?? ""
+        returns += 1
+    }
+    let lines = swoop.runs(bundle, at.fields.focus) && body.contains("\n")
+    if lines && d.consent(.Run, swoop.question(.Run, .Some(place.clone()), swoop.Step { typed: "${d.typed}$body" }))? { d.still(at, true)? }
+    if body != "" {
+        check()?
+        insert(body)
+        d.typed = "${d.typed}$body"
+    }
+    if returns == 0 { return }
+    pause(0.1)
+    d.press(swoop.Stroke { key: .Code { code: swoop.RETURN }, name: "Return" }, std.num.min(returns, 5), lines) catch {
+        swoop.Halt.No { text } => if body == "" { fail no(text) } else { fail no("The text was typed, but Return was not pressed. Do not type it again. $text") }
+        other => fail other
+    }
+}
+
+/// Typed or pasted, as the snippets do it.
+priv fn insert(text: str) needs { Machine } {
+    Machine.insert(text)
+    pause(0.05)
+}
+
+priv fn code_of(stroke: swoop.Stroke) -> Option<u16> needs { Machine } { match stroke.key { .Code { code } => .Some(code), .Sign { sign } => Machine.code(sign) } }
+
+/// `agreed`: the person was asked about running these lines a moment ago.
+priv fn Desk.press(mut d: Desk, stroke: swoop.Stroke, times: i64, agreed: bool) needs { Machine } fails { swoop.Halt } {
+    // Return and Space would press the button of a password question, and letters would fill it in.
+    let writes = stroke.is_return() || stroke.writes()
+    let at = if writes { d.writing()? } else { keys_go()? }
+    let code = code_of(stroke)
+    if code is .Some(n) && Machine.owner(n, stroke.mods) is .Some(owner) {
+        fail no("${stroke.display()} belongs to Perch here ($owner). Do it another way. Apps open with open_app.")
+    }
+    let stake = swoop.key(stroke, swoop.Keyboard { front: at.bundle(), focus: at.fields.focus.clone(), standard: at.fields.standard.clone() })
+    if stake is .Some(risk) && !(agreed && risk == .Run) {
+        let place = at.fields.focus.clone() ?? swoop.Thing { app: at.bundle() }
+        place.app_name = at.name()
+        if d.consent(risk, swoop.question(risk, .Some(place), swoop.Step { press: .Some(stroke.display()), typed: d.typed.clone() }))? { d.still(at, writes)? }
+    }
+    check()?
+    let .Some(n) = code else {
+        // No key of this layout types it by itself.
+        let plain = swoop.Mods { shift: stroke.mods.shift }
+        let .Sign { sign } = stroke.key else { return }
+        if stroke.mods != plain { fail no("This keyboard has no key for ${stroke.display()}.") }
+        for _ in 0..times { if Machine.stopped() { break }; insert(sign) }
+        return
+    }
+    for _ in 0..times {
+        if Machine.stopped() { break }
+        Machine.press(n, stroke.mods)
+        pause(0.025)
+    }
+    if stroke.is_return() || stake == .Some(.Run) { d.typed = "" }
+    if !stroke.writes() { d.moved = Machine.now() }
+}
+
+priv fn Desk.hold(d: Desk, strokes: [swoop.Stroke], seconds: f64) needs { Machine } fails { swoop.Halt } {
+    let at = d.writing()?
+    let board = swoop.Keyboard { front: at.bundle(), focus: at.fields.focus.clone(), standard: at.fields.standard.clone() }
+    if strokes.any({ s => s.is_return() || s.mods.command || swoop.key(s, board) is .Some(_) }) {
+        fail no("Return, shortcuts with Command and keys that need a question first are pressed with the key action, not held.")
+    }
+    let codes: Vec<(u16, swoop.Mods)> = []
+    for stroke in strokes { if code_of(stroke) is .Some(code) { codes.push((code, stroke.mods)) } }
+    for (code, mods) in codes { Machine.key(code, true, mods) }
+    pause(seconds)
+    for (code, mods) in codes { Machine.key(code, false, mods) }
+}
+
+/// Lets go of everything. Called when a request is over, however it ended.
+pub fn Desk.finish(mut d: Desk) needs { Machine } {
+    if d.held { Machine.mouse(Mouse { beat: .Up, at: Machine.pointer() }) }
+    d.held = false
+    if !d.woken.is_empty() { Machine.let_sleep(d.woken) }
+    d.woken = []
+    d.met = []
+}

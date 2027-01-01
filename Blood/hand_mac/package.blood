@@ -1,0 +1,29 @@
+/// Swoop on a Mac: what it sees, its mouse and keys, the watch over the person's own hand, the box it says
+/// things in, the microphone, and the line to the service. What may be done, and what is asked first, is
+/// decided in `swoop` and `hand`.
+Package {
+    name: "hand_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "hand", caps: [.Fs] }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "shots_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "swoop" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["NSSecureTextField", "windows", "trackingAreas", "options", "rect"]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}

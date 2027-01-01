@@ -1,0 +1,120 @@
+/// What the loop and the worker of a request tell each other. The worker asks and goes on once it is
+/// answered; the loop answers when it comes by. Every question has a number, so that nothing that is late
+/// is taken for the answer to another one.
+namespace hand_mac
+
+struct Bridge {
+    /// The request that runs. What another one says is not heard.
+    run: u64 = 0
+    /// A worker is at a request, or still lets go of one.
+    busy: bool = false
+    /// Perch ends. No request begins any more.
+    closed: bool = false
+    /// The last number that was given out.
+    count: u64 = 0
+
+    // From the worker.
+    told: Vec<hand.Msg> = []
+    /// Whether a window of Perch is at this place.
+    place: Option<(u64, f64, f64)> = .None
+
+    // From the loop.
+    /// What the person said since the worker last asked.
+    words: Vec<str> = []
+    waits: bool = false
+    reply: Option<(u64, hand.Reply)> = .None
+    opened: Option<(u64, hand.Opened)> = .None
+    perch: Option<(u64, bool)> = .None
+    /// The box lets clicks through by now.
+    aside: bool = false
+    folder: bool = false
+    launcher: bool = false
+    /// The shortcuts of Perch, and what each does.
+    keys: Vec<hand.Held> = []
+    /// What each key types on this keyboard, by its number.
+    signs: Vec<str> = []
+    /// The key that pastes while ⌘ is down.
+    paste: u16 = 9
+    /// The box and the ring, which no picture may show.
+    own: Vec<u32> = []
+    /// How many pixels each display has to a point.
+    scales: Vec<(u32, f64)> = []
+
+    // From one request to the next.
+    talk: Option<swoop.Talk> = .None
+    /// The talk of this request may be gone on with.
+    keeps: bool = false
+    /// How each model names places, once it is known.
+    aims: Vec<(str, swoop.Aim)> = []
+}
+
+/// The mark of the knock that says the worker has told or asked something.
+const TOLD: u32 = 1
+
+/// How often the worker looks for an answer, in microseconds.
+const LOOK: u32 = 20_000
+
+/// How often it knocks again when the loop is too far behind to hear it, and how long it waits between.
+priv const KNOCKS: u32 = 20
+priv const KNOCK_AGAIN: u32 = 5_000
+
+fn knock(door: mac.Door) needs { mac_input.Threads, mac.Pipe } {
+    for _ in 0..KNOCKS {
+        if door.knock(TOLD) { return }
+        let _ = mac_input.Threads.rest(KNOCK_AGAIN)
+    }
+}
+
+/// Tells the loop something. False when the request is not the one that runs: then nobody hears it.
+fn tell_loop(bridge: u64, run: u64, door: mac.Door, word: hand.Msg) -> bool needs { mac_input.Threads, mac.Pipe } {
+    let took = held<Bridge, bool>(bridge) { mut b =>
+        let ours = b.run == run && !b.closed
+        if ours { b.told.push(word.clone()) }
+        ours
+    } ?? false
+    if took { knock(door) }
+    took
+}
+
+/// A number for the next question.
+fn next_number(bridge: u64) -> u64 needs { mac_input.Threads } { held<Bridge, u64>(bridge, { mut b => b.count += 1; b.count }) ?? 0 }
+
+/// Looks until `there` has something. None when the request is stopped, or the seconds are over.
+fn wait_for<T>(stop: mac.Halt, seconds: f64, there: || -> Option<T>) -> Option<T> needs { mac_input.Threads, std.sys.Clock } {
+    let ends = clock() + seconds
+    loop {
+        if stop.is_raised() { return .None }
+        if there() is .Some(it) { return .Some(move it) }
+        if clock() >= ends { return .None }
+        let _ = mac_input.Threads.rest(LOOK)
+    }
+}
+
+/// Seconds that only go on.
+fn clock() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1e9 }
+
+/// A worker may begin: no other one is at a request, and Perch does not end.
+fn take_hands(bridge: u64, run: u64) -> bool needs { mac_input.Threads } {
+    held<Bridge, bool>(bridge) { mut b =>
+        let free = !b.busy && !b.closed && b.run == run
+        if free { b.busy = true }
+        free
+    } ?? false
+}
+
+/// The mouse and the keys are free, and so is the clipboard.
+fn give_hands(bridge: u64) needs { mac_input.Threads } { let _ = held<Bridge, ()>(bridge, { mut b => b.busy = false }) }
+
+/// What the worker told since this was last asked. `is_perch` answers whether a window of Perch is at a place.
+fn hear_worker(bridge: u64, is_perch: |f64, f64| -> bool) -> Vec<hand.Msg> needs { mac_input.Threads } {
+    let (told, place) = held<Bridge, (Vec<hand.Msg>, Option<(u64, f64, f64)>)>(bridge) { mut b =>
+        let place = b.place
+        b.place = .None
+        (std.mem.replace(mut b.told, []), place)
+    } ?? ([], .None)
+    if place is .Some((number, x, y)) {
+        let yes = is_perch(x, y)
+        let _ = held<Bridge, ()>(bridge, { mut b => b.perch = .Some((number, yes)) })
+    }
+    told
+}

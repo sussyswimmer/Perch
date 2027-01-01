@@ -1,0 +1,127 @@
+/// The page of Swoop in the settings: the switch, how it is asked, the model and its key, what keeps it
+/// safe, what macOS allows, and what leaves the Mac.
+namespace hand
+
+const LEAVING: str = "One for each step while it works, with your request, the time and the name of the app and window in front, under your own key. The windows of password managers are left out. Everything else on that display is in them."
+const IN_CHINA: str = " DeepSeek keeps what it is sent in China."
+const ASKS_FIRST: str = "It goes by the name of the button it is about to press, so a button without a name can get by. One yes to quitting an app holds for the rest of the request. Before it pays, it always asks."
+const ESC_STOPS: str = "So does any click or key of your own. While a password field has the keyboard, macOS keeps keys from Perch, and only a click or Stop ends it. While it asks you something, Esc means no and nothing else stops it."
+const STAYS_OUT: str = "Password fields, password managers, and the questions macOS asks about permissions."
+
+/// The page "swoop" of the settings, the whole page with its margins. `turn` switches a feature by its id
+/// in the list of all switches. `recorder` draws the field that records a key under the id it gets, and
+/// `warnings` is what there is to say about that key.
+pub fn pane<M: std.Storable>(
+    id: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M,
+    recorder: |str, Option<launcher.Combo>, mut ui.View<M>| -> (), warnings: |str, launcher.Combo| -> Vec<str>
+) {
+    if id != "swoop" { return }
+    film.form(mut v, "form") { mut v =>
+        film.card(mut v, "switch", "", { mut v => film.toggle_row(mut v, "swoop", "Swoop", "", is_on(p), turn("swoop", !is_on(p))) })
+        if is_on(p) || w.demo {
+            film.card(mut v, "asking", "Asking", { mut v =>
+                film.row(mut v, "line", "Write a request", "", { mut v => recorder(HOTKEY, combo(p), mut v) })
+                if combo(p) is .Some(keys) {
+                    let said = warnings(HOTKEY, keys)
+                    for i in 0..said.len() { told(mut v, "warning ${i}", "exclamationmark.triangle", said[i]) }
+                }
+                talking(s, p, mut v, { move m => wrap(move m) })
+            })
+            film.card(mut v, "model", "Model", { mut v => model_rows(s, p, mut v, { move m => wrap(move m) }) })
+            film.card(mut v, "safety", "Safety", { mut v =>
+                let asks = p.flag(prefs.SWOOP_ASKS)
+                film.toggle_row(mut v, "asks", "Ask before it sends, deletes or quits", ASKS_FIRST, asks, wrap(.Set(prefs.turn(prefs.SWOOP_ASKS, !asks))))
+                saying(mut v, "esc", "Esc stops it", ESC_STOPS)
+                saying(mut v, "out", "What it stays out of", STAYS_OUT)
+            })
+            film.card(mut v, "permissions", "Permissions", { mut v =>
+                permit(mut v, Permit { title: "Screen Recording", given: s.stand.sees, action: "Allow…" }, wrap(.AskScreen), .Some(wrap(.Relaunch)))
+                permit(mut v, Permit { title: "Accessibility", given: s.stand.trusted, action: "Allow…" }, wrap(.AskTrust), .None)
+                if p.flag(prefs.SWOOP_TALK) {
+                    let fresh = s.stand.microphone == .NotAsked
+                    let one = Permit {
+                        title: "Microphone", given: s.stand.microphone == .Allowed, status: if fresh { "Not asked yet" } else { "" }
+                        action: if fresh { "Allow…" } else { "Open Settings…" }
+                    }
+                    permit(mut v, one, wrap(if fresh { .AskMicrophone } else { .OpenMicrophone }), .None)
+                }
+            })
+        }
+        let service = model_of(p).service()
+        film.card(mut v, "leaves", "What Leaves This Mac", { mut v =>
+            saying(mut v, "pictures", "Pictures of your screen go to ${service.company()}", if service == .Deepseek { "${LEAVING}${IN_CHINA}" } else { LEAVING })
+            saying(mut v, "voice", "Your voice stays here", "Speech is written down on this Mac.")
+        })
+        if s.last is .Some(last) { film.card(mut v, "last", "Last Request", { mut v => saying(mut v, "words", last.words, last.note) }) }
+    }
+}
+
+/// Speaking: the switch, the key that is held, and what stands in the way.
+priv fn talking<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let talks = p.flag(prefs.SWOOP_TALK)
+    film.toggle_row(mut v, "talk", "Hold a key and speak", "", talks, wrap(.Set(prefs.turn(prefs.SWOOP_TALK, !talks))))
+    if !talks { return }
+    let key = talk_key(p)
+    film.choice_row(mut v, "key", "Key", "", title_of(key), wrap(.KeyMenu))
+    if p.flag(prefs.DICTATION_ENABLED) && p.word(prefs.DICTATION_KEY) == key { told(mut v, "dictation", "exclamationmark.triangle", "Dictation uses this key too.") }
+    if p.flag(prefs.RING_ENABLED) && p.word(prefs.RING_TRIGGER) == key { told(mut v, "ring", "exclamationmark.triangle", "The window ring uses this key too.") }
+    if !s.around.hears { film.action_row(mut v, "hears", "Speaking needs the speech model", "", "Open Dictation…", wrap(.OpenDictation)) }
+}
+
+priv fn model_rows<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let model = model_of(p)
+    let service = model.service()
+    film.choice_row(mut v, "service", "Ask", "", service.title(), wrap(.ServiceMenu))
+    film.choice_row(mut v, "model", "Model", "", model.title(), wrap(.ModelMenu))
+    if s.stand.has_key {
+        film.plain_row(mut v, "key", { mut v =>
+            v.row("line", ui.Box { w: .Fill, h: .Hug }) { mut v => film.status_line(mut v, "text", "key.fill", "A key for ${service.title()} is in the Keychain") }
+            film.button(mut v, "remove", "Remove", film.RAISED, film.ButtonSpec {}, wrap(.RemoveKey))
+        })
+    } else {
+        film.row(mut v, "key", "${service.title()} API key", "", { mut v =>
+            film.button(mut v, "get", "Get a key from ${service.company()}…", film.RAISED, film.ButtonSpec { kind: .Quiet, height: 22.0 }, wrap(.OpenKeyPage))
+            film.button(mut v, "add", "Add Key…", film.RAISED, film.ButtonSpec {}, wrap(.AddKey))
+        })
+        if service == .Openai { saying(mut v, "plan", "A ChatGPT plan does not include this", "The key needs credit of its own at OpenAI.") }
+    }
+    if s.key_note != "" { told(mut v, "note", "exclamationmark.triangle", s.key_note) }
+}
+
+priv fn saying<M>(mut v: ui.View<M>, key: str, title: str, caption: str) {
+    let g = film.open_row(mut v, key)
+    film.row_label(mut v, "label", title, caption)
+    v.end(move g)
+}
+
+priv fn told<M>(mut v: ui.View<M>, key: str, symbol: str, text: str) {
+    let g = film.open_row(mut v, key)
+    film.status_line(mut v, "line", symbol, text)
+    v.end(move g)
+}
+
+priv struct Permit { title: str, given: bool, status: str = "", action: str }
+
+/// What macOS allows or not, with the button that changes it. macOS gives the screen only to a Perch that
+/// starts anew, so that row can have a second button.
+priv fn permit<M: std.Storable>(mut v: ui.View<M>, one: Permit, move msg: M, move again: Option<M>) {
+    let on = film.RAISED
+    let g = film.open_row(mut v, one.title)
+    v.row("words", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.row("mark", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
+            film.symbol(mut v, "symbol", if one.given { "checkmark.circle.fill" } else { "exclamationmark.circle" }, 14.0, on, if one.given { 1.0 } else { film.SECONDARY })
+        }
+        v.row("text", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            film.words(mut v, "title", one.title, 13.0, on)
+            film.words(mut v, "status", if one.status != "" { one.status } else if one.given { "Allowed" } else { "Not allowed" }, 11.0, on, film.SECONDARY)
+        }
+    }
+    if !one.given {
+        v.col("actions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .End }) { mut v =>
+            film.button(mut v, "allow", one.action, on, film.ButtonSpec { height: 22.0 }, move msg)
+            v.describe_label("${one.action} ${one.title}")
+            if again is .Some(restart) { film.button(mut v, "restart", "Restart Perch", on, film.ButtonSpec { height: 22.0 }, restart) }
+        }
+    }
+    v.end(move g)
+}

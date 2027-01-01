@@ -1,0 +1,185 @@
+/// A Mac that is only played, for the tests: what stands on it, what the person answers, and a line for
+/// everything the hands do to it. Its clock goes on only while somebody waits.
+namespace hand
+
+struct Mac {
+    /// What the model answers, one body for each request.
+    answers: Vec<str> = []
+    sent: u64 = 0
+    /// What the person answers to each question. Past the end they say no.
+    replies: Vec<Reply> = []
+    log: Vec<str> = []
+    now: f64 = 100.0
+    pointer: swoop.Spot = swoop.Spot { x: 500.0, y: 400.0 }
+
+    trusted: bool = true
+    sees: bool = true
+    locked: bool = false
+    secure: bool = false
+    front: Option<Front> = .None
+    under: Under = Under {}
+    fields: Fields = Fields {}
+    /// So often an app is too busy to answer.
+    busy: u64 = 0
+    perch: bool = false
+    folder: bool = false
+    launcher: bool = false
+    owner: Option<str> = .None
+    opens: Vec<Opened> = []
+    pages: bool = true
+    blind: bool = false
+    wakes: bool = false
+
+    /// True while the person writes; it ends at this time.
+    waits_until: f64 = 0.0
+    words: Vec<str> = []
+    /// Said while a question stands.
+    words_at_question: str = ""
+    /// What is there once a question was answered.
+    front_later: Option<Front> = .None
+    under_later: Option<Under> = .None
+
+    /// The person stops it when a line beginning with this is written, or at this time.
+    stop_on: str = ""
+    stop_at: f64 = 0.0
+    stopped: bool = false
+}
+
+fn Mac.note(mut m: Mac, line: str) {
+    m.log.push(line.clone())
+    if m.stop_on != "" && line.starts_with(m.stop_on) { m.stopped = true }
+}
+
+fn Mac.is_stopped(m: Mac) -> bool { m.stopped || (m.stop_at > 0.0 && m.now >= m.stop_at) }
+
+fn at_words(at: swoop.Spot) -> str { "${at.x.round().to_i64()},${at.y.round().to_i64()}" }
+
+fn mod_words(m: swoop.Mods) -> str { "${if m.control { "⌃" } else { "" }}${if m.option { "⌥" } else { "" }}${if m.shift { "⇧" } else { "" }}${if m.command { "⌘" } else { "" }}" }
+
+fn beat_words(b: Mouse) -> str {
+    let button = match b.button { .Left => "left", .Right => "right", .Middle => "middle" }
+    let what = match b.beat { .Moved => "move", .Dragged => "drag", .Down => "down $button ${b.clicks}", .Up => "up $button ${b.clicks}" }
+    "$what ${at_words(b.at)}${mod_words(b.mods)}"
+}
+
+layer Machine.Played(mac: std.sync.Shared<std.sync.Mutex<Mac>>): Machine {
+    fn stopped() -> bool { mac.with_mutex { mut m => m.is_stopped() } }
+    fn waits() -> bool { mac.with_mutex { mut m => m.now < m.waits_until } }
+    fn unread() -> bool { mac.with_mutex { mut m => !m.words.is_empty() } }
+    fn heard() -> Vec<str> { mac.with_mutex { mut m => { let all = m.words.clone(); m.words = []; all } } }
+    fn show(step: str) { mac.with_mutex { mut m => m.note("show $step") } }
+    fn put(question: str, kind: swoop.Kind) -> Reply {
+        mac.with_mutex { mut m => {
+            m.note("${if kind == .Confirm { "confirm" } else { "answer" }} $question")
+            if m.words_at_question != "" { m.words.push(m.words_at_question.clone()); m.words_at_question = "" }
+            if m.front_later is .Some(app) { m.front = .Some(app.clone()) }
+            if m.under_later is .Some(under) { m.under = under.clone() }
+            if m.is_stopped() { .Stopped } else if m.replies.is_empty() { .No } else { m.replies.remove(0) ?? .No }
+        } }
+    }
+    fn now() -> f64 { mac.with_mutex { mut m => m.now } }
+    fn sleep(seconds: f64) { mac.with_mutex { mut m => m.now += seconds } }
+    fn date() -> str { "Friday, January 1, 2027 at 9:41 AM" }
+    fn trusted() -> bool { mac.with_mutex { mut m => m.trusted } }
+    fn sees() -> bool { mac.with_mutex { mut m => m.sees } }
+    fn locked() -> bool { mac.with_mutex { mut m => m.locked } }
+    fn secure() -> bool { mac.with_mutex { mut m => m.secure } }
+    fn front() -> Option<Front> { mac.with_mutex { mut m => m.front.clone() } }
+    fn own_pid() -> i32 { 1 }
+    fn title(pid: i32) -> str { "Window $pid" }
+    fn under(at: swoop.Spot) -> Under { mac.with_mutex { mut m => { m.note("under ${at_words(at)}"); m.under.clone() } } }
+    fn fields(app: Front) -> Fields {
+        mac.with_mutex { mut m => if m.busy > 0 { m.busy -= 1; Fields { silent: true } } else { m.fields.clone() } }
+    }
+    fn is_perch(at: swoop.Spot) -> bool { mac.with_mutex { mut m => m.perch } }
+    fn middle(pid: i32) -> Option<swoop.Spot> { .Some(swoop.Spot { x: 300.0, y: 300.0 }) }
+    fn glass(at: swoop.Spot) -> Option<Glass> { .Some(screen_of(if at.x < 1440.0 { 7 } else { 8 })) }
+    fn glass_of(id: u32) -> Glass { screen_of(id) }
+    fn wake(pid: i32) -> bool { mac.with_mutex { mut m => { m.note("wake $pid"); m.wakes } } }
+    fn let_sleep(pids: [i32]) { mac.with_mutex { mut m => m.note("let sleep ${pids.len()}") } }
+    fn picture(display: u32, part: Option<swoop.Area>, size: Size) -> Taken {
+        let blind = mac.with_mutex { mut m => { m.note(if part is .Some(_) { "look closer" } else { "look $display" }); m.blind } }
+        if blind { return .NotTaken }
+        let (width, height): (i64, i64) = match size { .Exact { width, height } => (width, height), .Within(_) => (400, 300) }
+        .Made(swoop.Picture { jpeg: [1u8, 2u8, 3u8], width, height })
+    }
+    fn square() -> Option<swoop.Picture> { .Some(swoop.Picture { jpeg: [4u8], width: swoop.TARGET_WIDTH, height: swoop.TARGET_HEIGHT }) }
+    fn close_folder() -> bool { mac.with_mutex { mut m => { let was = m.folder; if was { m.note("close folder") }; m.folder = false; was } } }
+    fn hide_launcher() -> bool { mac.with_mutex { mut m => { let was = m.launcher; if was { m.note("hide launcher") }; m.launcher = false; was } } }
+    fn owner(code: u16, mods: swoop.Mods) -> Option<str> { mac.with_mutex { mut m => m.owner.clone() } }
+    fn pointer() -> swoop.Spot { mac.with_mutex { mut m => m.pointer } }
+    fn point(at: swoop.Spot) { mac.with_mutex { mut m => m.note("ring ${at_words(at)}") } }
+    fn aside(on: bool) { mac.with_mutex { mut m => m.note(if on { "aside" } else { "back" }) } }
+    fn mouse(beat: Mouse) { mac.with_mutex { mut m => { m.pointer = beat.at; m.note(beat_words(beat)) } } }
+    fn scroll(at: swoop.Spot, down: i32, across: i32, mods: swoop.Mods) { mac.with_mutex { mut m => m.note("scroll $down $across ${at_words(at)}") } }
+    fn code(sign: str) -> Option<u16> { if sign == "v" { .Some(9) } else if sign == "q" { .Some(12) } else if sign == "a" { .Some(0) } else { .None } }
+    fn press(code: u16, mods: swoop.Mods) { mac.with_mutex { mut m => m.note("press ${mod_words(mods)}$code") } }
+    fn key(code: u16, down: bool, mods: swoop.Mods) { mac.with_mutex { mut m => m.note("key $code ${if down { "down" } else { "up" }}") } }
+    fn insert(text: str) { mac.with_mutex { mut m => m.note("insert ${text.replace("\n", "|")}") } }
+    fn open_page(address: str) -> bool { mac.with_mutex { mut m => { m.note("page $address"); m.pages } } }
+    fn open_app(name: str) -> Opened {
+        mac.with_mutex { mut m => { m.note("open $name"); if m.opens.is_empty() { Opened { ok: true, text: "Opened $name." } } else { m.opens.remove(0) ?? Opened { ok: true, text: "" } } } }
+    }
+    fn carry(request: swoop.Request, key: std.Redacted<str>) -> swoop.Answer fails { swoop.Halt } {
+        let body: Option<str> = mac.with_mutex { mut m => { m.note("send"); m.sent += 1; if m.answers.is_empty() { .None } else { .Some(m.answers.remove(0) ?? "") } } }
+        let .Some(text) = body else { fail swoop.Halt.Odd { text: "Nothing is left." } }
+        swoop.Answer { status: 200, body: std.bytes.of_str(text) }
+    }
+}
+
+fn screen_of(id: u32) -> Glass {
+    Glass { id, area: swoop.Area { x: if id == 8 { 1440.0 } else { 0.0 }, y: 0.0, width: 1440.0, height: 900.0 } }
+}
+
+/// What came of it: how it ended, all that was done, and the last thing the model was told.
+struct Came { end: swoop.Ending, log: Vec<str>, messages: Vec<str>, mac: Mac }
+
+/// Where the first line that begins like this stands, or the number of lines.
+fn place_of(log: [str], start: str) -> u64 {
+    for i in 0..log.len() { if log[i].starts_with(start) { return i } }
+    log.len()
+}
+
+/// Lines that are a deed: they change something on the Mac.
+fn is_deed(line: str) -> bool { ["down", "up", "drag", "scroll", "press", "key", "insert", "page", "open"].any({ word => line.starts_with("$word ") }) }
+
+fn Came.deeds(c: Came) -> str { std.text.join([line.clone() for line in c.log if is_deed(line)], ", ") }
+fn Came.questions(c: Came) -> Vec<str> { [line.clone() for line in c.log if line.starts_with("confirm ") || line.starts_with("answer ")] }
+/// Whether the model was told this.
+fn Came.told(c: Came, text: str) -> bool { c.messages.any({ m => m.contains(text) }) }
+
+/// One request with the answers of the model, driven by the loop in `swoop` over the guarded hands.
+fn go_asking(asks: bool, move mac: Mac) -> Came {
+    let run = swoop.Run { talk: swoop.Talk.new(.Opus, asks, .Pixels, 0.0) }
+    let table: std.sync.Shared<std.sync.Mutex<Mac>> = std.sync.Shared.new_mutex(move mac)
+    let desk: std.sync.Shared<std.sync.Mutex<Desk>> = std.sync.Shared.new_mutex(Desk.new(asks, swoop.Service.Claude.sight()))
+    let end: swoop.Ending = .Stopped
+    provide { Machine.Played(table), Guarded(desk) } { end = run.go("Go", std.Redacted.new<str>("test-key")) }
+    provide { Machine.Played(table) } {
+        let last = desk.with_mutex { mut d => d.clone() }
+        last.finish()
+    }
+    let left = table.with_mutex { mut m => m.clone() }
+    std.sync.Shared.release_mutex(move desk)
+    std.sync.Shared.release_mutex(move table)
+    Came { end, log: left.log.clone(), messages: run.talk.messages.clone(), mac: left }
+}
+
+fn go(move mac: Mac) -> Came { go_asking(true, move mac) }
+
+/// An answer with these calls: a name, and what goes in as JSON.
+fn using(calls: [(str, str)]) -> str {
+    let blocks: Vec<str> = []
+    for i in 0..calls.len() { blocks.push("{\"type\":\"tool_use\",\"id\":\"t${i + 1}\",\"name\":\"${calls[i].0}\",\"input\":${calls[i].1}}") }
+    "{\"id\":\"m1\",\"stop_reason\":\"tool_use\",\"content\":[${std.text.join(blocks, ",")}]}"
+}
+
+fn says(text: str) -> str { "{\"id\":\"m2\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}" }
+
+fn button(label: str) -> Under { Under { thing: .Some(swoop.Thing { role: "AXButton", label: label.clone(), app: "com.apple.mail", app_name: "Mail" }) } }
+fn app(pid: i32, bundle: str, name: str) -> Option<Front> { .Some(Front { pid, app: bundle.clone(), name: name.clone() }) }
+fn mail() -> Option<Front> { app(50, "com.apple.mail", "Mail") }
+fn terminal() -> Option<Front> { app(60, "com.apple.Terminal", "Terminal") }
+fn field(role: str, label: str) -> Fields { Fields { focus: .Some(swoop.Thing { role: role.clone(), label: label.clone() }) } }
+
+const CLICK: (str, str) = ("left_click", r#"{"coordinate":[10,20]}"#)
