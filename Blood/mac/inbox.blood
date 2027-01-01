@@ -1,0 +1,79 @@
+/// Events from macOS on their way to the app's loop.
+///
+/// Callbacks run on any thread and may not touch the app's state. Each writes one small record
+/// into a pipe, and the loop, which watches the pipe's other end, turns it into a message.
+namespace mac
+
+/// What happened. `a` and `b` in `Note` carry the details named here.
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum Kind {
+    None
+    AppLaunched
+    AppQuit
+    AppActivated
+    AppHidden
+    AppShown
+    SpaceChanged
+    WillSleep
+    DidWake
+    /// A background job ended: `a` is the job's number, `b` the handle of its result.
+    Job
+}
+
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Note {
+    pub kind: Kind = .None
+    pub tag: u32 = 0
+    pub a: i64 = 0
+    pub b: i64 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct Ends { pub reader: i32 = 0, pub writer: i32 = 0 }
+
+pub shareable extern service Pipe {
+    fn open(mut ends: Ends) -> i32 fails { std.os.Errno } = "pipe"
+    fn control(fd: i32, cmd: i32, arg: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn put(fd: i32, note: Note, n: std.ffi.CSize) -> i64 = "write"
+    fn take(fd: i32, mut note: Note, n: std.ffi.CSize) -> i64 = "read"
+    fn close(fd: i32) -> i32 = "close"
+}
+
+priv const NOTE_BYTES: u64 = 24
+
+/// The two ends of the pipe. Copies name the same pipe.
+@derive(Copy, Eq)
+pub struct Inbox { pub reader: i32, pub writer: i32 }
+
+priv const F_SETFD: i32 = 2
+priv const F_SETFL: i32 = 4
+priv const FD_CLOEXEC: i32 = 1
+
+priv fn nonblock(os: std.os.Os) -> i32 { if os == .Linux { 2048 } else { 4 } }
+
+/// Opens the pipe. Neither end blocks: a full pipe drops the note, an empty one reads as no note.
+pub fn Inbox.open() -> Inbox needs { Pipe } fails { std.os.Errno } {
+    let ends = Ends {}
+    let _ = Pipe.open(mut ends)?
+    for fd in [ends.reader, ends.writer] {
+        let _ = Pipe.control(fd, F_SETFD, FD_CLOEXEC)?
+        let _ = Pipe.control(fd, F_SETFL, nonblock(std.os.target()))?
+    }
+    Inbox { reader: ends.reader, writer: ends.writer }
+}
+
+/// Safe from any thread: a write this small is never split. False when the pipe is full.
+pub fn Inbox.put(box: Inbox, note: Note) -> bool needs { Pipe } {
+    Pipe.put(box.writer, note, std.ffi.CSize.from_u64(NOTE_BYTES)) == NOTE_BYTES.to_i64()
+}
+
+/// The oldest note still waiting.
+pub fn Inbox.take(box: Inbox) -> Option<Note> needs { Pipe } {
+    let note = Note {}
+    if Pipe.take(box.reader, mut note, std.ffi.CSize.from_u64(NOTE_BYTES)) == NOTE_BYTES.to_i64() { .Some(note) } else { .None }
+}
+
+pub fn Inbox.close(box: Inbox) needs { Pipe } {
+    let _ = Pipe.close(box.reader)
+    let _ = Pipe.close(box.writer)
+}

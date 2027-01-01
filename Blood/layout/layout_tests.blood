@@ -1,0 +1,225 @@
+/// The cases of the Swift app's `--layout-check`, and the rules of Spaces.
+namespace layout
+
+/// Ids in order: new-1, new-2.
+layer Ids.Counting: Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "new-${count.fetch_add(1, .Relaxed) + 1}" }
+}
+
+const LOOK: str = r##"{"palette": "Dark", "barHex": "#1C1C1C", "barOpacity": 1, "blur": false, "tileHex": "#FFFFFF", "tileOpacity": 0.06,
+ "accentHex": "#FFFFFF", "mono": true, "radius": 24, "border": 0.12}"##
+
+/// The first Space: kept tiles, every retired kind, a kind no Perch had, and entries that are not
+/// tiles.
+const FIRST: str = r##"[
+  {"id": "keep-dot", "kind": "dotClock", "size": "medium"},
+  {"id": "wc-tokyo", "kind": "worldClock", "size": "medium", "label": "Asia/Tokyo"},
+  {"id": "wc-paris", "kind": "worldClock", "size": "medium", "label": "Europe/Paris"},
+  {"id": "analog", "kind": "analogClock", "size": "compact"},
+  {"id": "gpu", "kind": "gpu", "size": "compact"},
+  {"id": "thermal", "kind": "thermal", "size": "medium"},
+  {"id": "pet", "kind": "pet", "size": "compact"},
+  {"id": "gif", "kind": "gif", "size": "compact", "path": "sticker:cat"},
+  {"id": "photo", "kind": "photo", "size": "wide", "path": "/Users/someone/Pictures/beach.jpg", "label": "scallop"},
+  {"id": "quote", "kind": "quote", "size": "wide", "label": "Ship it"},
+  {"id": "wallpaper", "kind": "wallpaper", "size": "medium"},
+  {"id": "habits", "kind": "habits", "size": "medium"},
+  {"id": "made-up", "kind": "teleporter", "size": "medium"},
+  {"id": "no-kind", "size": "compact"},
+  {"id": "bad-kind", "kind": 7, "size": "compact"},
+  42, null, "loose words",
+  {"id": "keep-app", "kind": "app", "size": "compact", "path": "/System/Applications/Notes.app"},
+  {"id": "odd-size", "kind": "cpu", "size": "enormous"},
+  {"id": "keep-trash", "kind": "trash", "size": "compact"}
+]"##
+
+/// The second Space: retired tiles beside the kinds they become, placed by the user, some before
+/// them.
+const SECOND: str = r##"[
+  {"id": "gpu-2", "kind": "gpu", "size": "medium"},
+  {"id": "keep-monitor", "kind": "monitor", "size": "wide"},
+  {"id": "wc-chicago", "kind": "worldClock", "size": "medium", "label": "America/Chicago"},
+  {"id": "keep-converter", "kind": "timeConverter", "size": "wide"},
+  {"id": "analog-2", "kind": "analogClock", "size": "compact"},
+  {"id": "keep-numerals", "kind": "numeralClock", "size": "compact"},
+  {"id": "wc-nowhere", "kind": "worldClock", "size": "medium", "label": "Not/A_Zone"},
+  {"id": "keep-music", "kind": "music", "size": "wide"}
+]"##
+
+fn is_zone(name: str) -> bool {
+    name is "Asia/Tokyo" | "Europe/Paris" | "America/Chicago" | "Europe/London"
+}
+
+fn fixture() -> str {
+    "{\"version\": 1, \"current\": 1, \"displays\": {\"Studio Display\": \"space-1\"}, \"spaces\": [{\"id\": \"space-1\", \"pinned\": [], \"look\": ${LOOK}, \"tiles\": ${FIRST}}, {\"id\": \"space-2\", \"pinned\": [], \"look\": ${LOOK}, \"tiles\": ${SECOND}}]}"
+}
+
+fn ids(tiles: [Tile]) -> str { std.text.join([t.id.clone() for t in tiles], " ") }
+
+fn tile(l: Layout, id: str) -> Tile { l.tile(id) ?? Tile { id: "none", kind: .Spacer, size: .Compact } }
+
+test "a saved layout keeps its tiles, and retired ones become the kinds nearest to them" {
+    provide { Ids.Counting } {
+        let .Some(o) = read(fixture(), Moved {}, { z => is_zone(z) }) else { assert false; return }
+        let l = o.layout
+        assert l.spaces.len() == 2 && l.current == 1
+        assert l.displays.get_cloned("Studio Display") == .Some("space-1")
+        assert ids(l.spaces[0].tiles) == "keep-dot wc-tokyo analog gpu keep-app odd-size keep-trash"
+        assert tile(l, "keep-app").path == .Some("/System/Applications/Notes.app")
+        assert tile(l, "odd-size").size == Kind.Cpu.default_size()
+        assert tile(l, "wc-tokyo").label == .Some("Asia/Tokyo,Europe/Paris")
+        assert tile(l, "wc-tokyo").kind == Kind.TimeConverter && tile(l, "wc-tokyo").size == Size.Medium
+        assert tile(l, "analog").label == .Some("round") && tile(l, "analog").size == Size.Compact
+        assert tile(l, "gpu").kind == Kind.Monitor && tile(l, "gpu").size == Size.Wide
+        assert o.copies == [RETIRED_COPY.clone()]
+        assert !o.changed
+    }
+}
+
+test "retired tiles join the ones the user placed and leave them as they were" {
+    provide { Ids.Counting } {
+        let .Some(o) = read(fixture(), Moved {}, { z => is_zone(z) }) else { assert false; return }
+        assert ids(o.layout.spaces[1].tiles) == "keep-monitor keep-converter keep-numerals keep-music"
+        assert tile(o.layout, "keep-converter").label is .None
+        assert tile(o.layout, "keep-numerals").label is .None
+    }
+}
+
+test "a world clock adds its city to a converter the user gave cities" {
+    let saved = parse_tiles(r#"[{"id": "mine", "kind": "timeConverter", "size": "wide", "label": "Europe/London"}, {"id": "wc", "kind": "worldClock", "size": "medium", "label": "America/Chicago"}]"#)?
+    let tiles = read_tiles(saved, { z => is_zone(z) })
+    assert ids(tiles) == "mine"
+    assert tiles[0].label == .Some("Europe/London,America/Chicago")
+}
+
+test "no retired name is still a kind, and none becomes another retired kind" {
+    for (name, becomes) in RETIRED {
+        assert Kind.from_name(name) is .None
+        if becomes is .Some(kind) { assert fate(kind.name()) == .Kept { kind } }
+    }
+}
+
+test "every tile comes in a size its kind has, and a saved layout reads back the same" {
+    provide { Ids.Counting } {
+        let .Some(o) = read(fixture(), Moved {}, { z => is_zone(z) }) else { assert false; return }
+        for s in o.layout.spaces { for t in s.tiles { assert t.kind.info().sizes.contains(t.size) } }
+        let .Some(again) = read(o.layout.to_json(), Moved {}, { z => is_zone(z) }) else { assert false; return }
+        assert again.layout == o.layout
+        assert again.copies.len() == 0
+    }
+}
+
+test "a file that is not a layout, or has no Spaces, is not read" {
+    provide { Ids.Counting } {
+        assert read("not json", Moved {}, { _ => false }) is .None
+        assert read(r#"{"version": 1, "current": 0, "spaces": []}"#, Moved {}, { _ => false }) is .None
+    }
+}
+
+test "the old row of pinned apps becomes tiles in its place" {
+    provide { Ids.Counting } {
+        let text = "{\"current\": 9, \"spaces\": [{\"look\": ${LOOK}, \"pinned\": [\"/A.app\", \"spacer:line:1\", \"spacer:odd:2\", \"spacer:large:3\", \"/B.app\"], \"tiles\": [{\"id\": \"c\", \"kind\": \"dotClock\"}, {\"id\": \"row\", \"kind\": \"apps\"}, {\"id\": \"t\", \"kind\": \"trash\"}]}]}"
+        let .Some(o) = read(text, Moved {}, { _ => false }) else { assert false; return }
+        let tiles = o.layout.tiles()
+        assert o.layout.current == 0 && o.changed && o.copies == [ROWS_COPY.clone()]
+        assert [t.kind for t in tiles] == [Kind.DotClock, Kind.App, Kind.Spacer, Kind.Spacer, Kind.Spacer, Kind.App, Kind.Trash]
+        assert [t.gap_style() for t in tiles[2..5]] == [Gap.Line, Gap.Medium, Gap.Large]
+        assert tiles[5].path == .Some("/B.app")
+        assert o.layout.spaces[0].pinned.len() == 0
+    }
+}
+
+test "looks from before the film become Dark or Light, and keep what the user moved" {
+    let neon = Look { palette: "Neon", border: 0.3, ..palette("Dark") }
+    assert neon.to_film() == palette("Dark")
+    assert Look { palette: "Vellum", ..palette("Dark") }.to_film() == palette("Light")
+    assert neon.to_soft().border == 0.3
+    let film = Look { palette: "Dark", bar_hex: "#000000", border: 0.14, tile_opacity: 0.04, radius: 8.0, ..palette("Dark") }
+    assert film.to_soft() == palette("Dark")
+    let paper = Look { palette: "Wallpaper", bar_hex: "#000000", accent_hex: "#DDDDDD", border: 0.14, tile_opacity: 0.05, radius: 8.0, ..palette("Dark") }
+    assert paper.to_soft() == Look { palette: "Wallpaper", accent_hex: "#DDDDDD", ..palette("Dark") }
+}
+
+test "ink is black on bright tiles and white on deep ones" {
+    assert !palette("Dark").is_light() && palette("Light").is_light()
+    assert palette("Sky").is_light() && !palette("Ocean").is_light()
+    assert palette("Dark").accent() == Rgb.grey(1.0)
+}
+
+test "colors read from text and write back" {
+    assert Rgb.hex("#1C1C1C").to_hex() == "#1C1C1C"
+    assert Rgb.hex(" ff8000 ").to_hex() == "#FF8000"
+    assert Rgb.hex("nonsense") == Rgb { r: 0.1, g: 0.11, b: 0.14 }
+    let (h, s, b) = Rgb.hex("#3366CC").hsb()
+    assert Rgb.from_hsb(h, s, b).to_hex() == "#3366CC"
+}
+
+test "a blue picture gives a blue bar, and a grey one a grey bar" {
+    let .Some(blue) = Look.tinted([Rgb.hex("#2050C0"), Rgb.hex("#2860D0"), Rgb.hex("#C08040")], false) else { assert false; return }
+    let bar = Rgb.hex(blue.bar_hex)
+    assert bar.b > bar.r && bar.b > bar.g && !blue.is_light()
+    let .Some(grey) = Look.tinted([Rgb.grey(0.5)], false) else { assert false; return }
+    assert Rgb.hex(grey.bar_hex).is_grey()
+    assert Look.tinted([], true) is .None
+}
+
+test "new tiles go where their kind belongs, and a single kind only once" {
+    provide { Ids.Counting } {
+        let l = first(["/A.app", "/B.app"])
+        assert l.add(Tile.app("/C.app"))
+        assert l.add(Tile.new(.Weather))
+        assert !l.add(Tile.new(.Trash))
+        assert [t.kind for t in l.tiles()] == [Kind.Weather, Kind.App, Kind.App, Kind.App, Kind.Downloads, Kind.Trash]
+        let bare = first([])
+        bare.add(Tile.new(.Spacer))
+        assert [t.kind for t in bare.tiles()] == [Kind.Spacer, Kind.Downloads, Kind.Trash]
+    }
+}
+
+test "a dragged tile trades places past most of its neighbor" {
+    provide { Ids.Counting } {
+        let l = first(["/A.app", "/B.app"])
+        let a = l.tiles()[0].id.clone()
+        assert l.drag(a, 30.0, 8.0, 56.0) == 0.0
+        assert l.drag(a, 40.0, 8.0, 56.0) == 64.0
+        assert l.tiles()[1].id == a
+        assert l.drag(a, -40.0, 8.0, 56.0) == -64.0
+        assert l.drag(a, -40.0, 8.0, 56.0) == 0.0
+    }
+}
+
+test "a preset keeps the user's own tiles, and can be undone once" {
+    provide { Ids.Counting } {
+        let l = first(["/A.app"])
+        let before = l.space()
+        l.apply_preset(presets()[8])
+        assert [t.kind for t in l.tiles()] == [Kind.TimeConverter, Kind.Weather, Kind.Date, Kind.App, Kind.ActiveApps, Kind.Downloads, Kind.Trash]
+        assert l.space().look.palette == "Sky"
+        l.undo_preset()
+        assert l.space() == before
+        assert l.before_preset is .None
+    }
+}
+
+test "a Space is on one display at a time" {
+    provide { Ids.Counting } {
+        let l = first(["/A.app"])
+        assert l.ensure_display("Side")
+        assert !l.ensure_display("Side")
+        let main = l.space().id.clone()
+        let .Some(side) = l.on_display("Side") else { assert false; return }
+        l.show_on(main, "Side")
+        assert l.space().id == side.id
+        assert l.displays.get_cloned("Side") == .Some(main.clone())
+        l.select(0)
+        assert l.space().id == main && l.displays.get_cloned("Side") == .Some(side.id.clone())
+        l.add_space(false)
+        assert l.current == 1 && [t.kind for t in l.tiles()] == [Kind.DotClock, Kind.App, Kind.ActiveApps, Kind.Trash]
+        l.remove_space(1)
+        assert l.spaces.len() == 2 && l.space().id == main
+        l.remove_space(0)
+        l.remove_space(0)
+        assert l.spaces.len() == 1 && l.displays.len() == 0
+    }
+}

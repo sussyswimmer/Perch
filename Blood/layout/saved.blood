@@ -1,0 +1,149 @@
+/// Saved tiles outlive the kinds they were saved as. A tile of a kind Perch no longer has becomes the
+/// kept tile nearest to it or is left out, and a kind no Perch ever had is left out. One tile never
+/// costs the rest of a layout.
+namespace layout
+
+/// One tile of a bar.
+@derive(Eq, Show)
+pub struct Tile {
+    pub id: str
+    pub kind: Kind
+    pub size: Size
+    /// The folder of a folder tile, the app of an app tile, the address of a link.
+    pub path: Option<str> = .None
+    /// The apps of an app group.
+    pub paths: Option<Vec<str>> = .None
+    /// A name or a setting of the tile: the cities of a time converter, the name of a group.
+    pub label: Option<str> = .None
+}
+
+/// A tile as it is in the file, every field optional, so a tile from any version reads.
+@derive(Eq, Show, std.Json)
+pub struct SavedTile {
+    @std.Json(omit_empty) pub id: Option<str>
+    @std.Json(omit_empty) pub kind: Option<str>
+    @std.Json(omit_empty) pub size: Option<str>
+    @std.Json(omit_empty) pub path: Option<str>
+    @std.Json(omit_empty) pub paths: Option<Vec<str>>
+    @std.Json(omit_empty) pub label: Option<str>
+}
+
+/// What becomes of a retired kind.
+@derive(Eq, Show)
+pub enum Fate {
+    Kept { kind: Kind }
+    Becomes { kind: Kind }
+    Gone
+}
+
+/// Every retired kind by the name it was saved under, and what it becomes.
+pub const RETIRED: [(str, Option<Kind>); 10] = [
+    // A world clock becomes a Time Converter that shows the clock's city.
+    ("worldClock", .Some(.TimeConverter))
+    // The analog face becomes the round Numerals face.
+    ("analogClock", .Some(.NumeralClock))
+    // The System Monitor shows graphics load, temperature and fan on one panel.
+    ("gpu", .Some(.Monitor))
+    ("thermal", .Some(.Monitor))
+    ("pet", .None)
+    ("gif", .None)
+    ("photo", .None)
+    ("quote", .None)
+    ("wallpaper", .None)
+    ("habits", .None)
+]
+
+pub fn fate(name: str) -> Fate {
+    if Kind.from_name(name) is .Some(kind) { return .Kept { kind } }
+    for (old, becomes) in RETIRED {
+        if old == name { return match becomes { .Some(kind) => .Becomes { kind }, .None => .Gone } }
+    }
+    .Gone
+}
+
+/// The setting a retired tile hands to the kind it becomes.
+priv fn label_after(name: str, label: Option<str>, is_zone: |str| -> bool) -> Option<str> {
+    if name == "analogClock" { return .Some("round") }
+    if name != "worldClock" { return .None }
+    match label { .Some(city) => if is_zone(city) { .Some(city.clone()) } else { .None }, .None => .None }
+}
+
+/// One saved tile as Perch reads it now, and whether its kind changed. `None` leaves it out. `id`
+/// stands in for a tile saved without one.
+pub fn read_tile(saved: SavedTile, id: str, is_zone: |str| -> bool) -> Option<(Tile, bool)> {
+    let .Some(name) = saved.kind else { return .None }
+    let size: Option<Size> = match saved.size { .Some(s) => Size.from_name(s), .None => .None }
+    let own = match saved.id { .Some(i) => i.clone(), .None => id.clone() }
+    match fate(name) {
+        .Gone => .None
+        .Kept { kind } => .Some((Tile {
+            id: own, kind, size: size ?? kind.default_size()
+            path: saved.path.clone(), paths: saved.paths.clone(), label: saved.label.clone()
+        }, false))
+        .Becomes { kind } => {
+            // The new kind may not come in the old size: a GPU tile could be compact, the monitor is wide.
+            let fits = size is .Some(s) && kind.info().sizes.contains(s)
+            .Some((Tile { id: own, kind, size: if fits { size ?? kind.default_size() } else { kind.default_size() }, label: label_after(name, saved.label, is_zone) }, true))
+        }
+    }
+}
+
+/// A saved list as Perch reads it now. A tile that changed kind never adds a second tile of a kind
+/// the list already has: it joins the first one, one the user placed before one that changed. A
+/// world clock adds its city to that converter, up to three, when the converter was made here or
+/// already has cities; one the user placed and never set keeps what it shows.
+pub fn read_tiles(saved: [SavedTile], is_zone: |str| -> bool) -> Vec<Tile> {
+    let read: Vec<(Tile, bool)> = []
+    for i in 0..saved.len() {
+        if read_tile(saved[i], "tile-${i}", is_zone) is .Some(t) { read.push(t) }
+    }
+    let labels: Vec<Option<str>> = [t.0.label.clone() for t in read]
+    let joined: Vec<bool> = [false for _ in read]
+    for i in 0..read.len() {
+        let (tile, changed) = read[i]
+        if !changed { continue }
+        let host = first_of(read, tile.kind, true) ?? first_of(read, tile.kind, false) ?? i
+        if host == i { continue }
+        joined[i] = true
+        if tile.kind != Kind.TimeConverter { continue }
+        let .Some(city) = tile.label else { continue }
+        let shown = labels[host].clone() ?? ""
+        let cities = [c.clone() for c in std.text.split(shown, ",") if c != ""]
+        if (read[host].1 || cities.len() > 0) && cities.len() < 3 && !cities.contains(city) {
+            cities.push(city.clone())
+            labels[host] = .Some(std.text.join(cities, ","))
+        }
+    }
+    [Tile { label: labels[i].clone(), ..read[i].0.clone() } for i in 0..read.len() if !joined[i]]
+}
+
+/// The first tile of a kind, either one the user placed or any.
+priv fn first_of(read: [(Tile, bool)], kind: Kind, placed: bool) -> Option<u64> {
+    for i in 0..read.len() { if read[i].0.kind == kind && !(placed && read[i].1) { return .Some(i) } }
+    .None
+}
+
+pub fn Tile.to_saved(t: Tile) -> SavedTile {
+    SavedTile {
+        id: .Some(t.id.clone()), kind: .Some(t.kind.name()), size: .Some(t.size.name())
+        path: t.path.clone(), paths: t.paths.clone(), label: t.label.clone()
+    }
+}
+
+/// The tiles of a JSON array. Each entry reads on its own: one that is not a tile is stepped over.
+/// `null` is an empty list.
+pub fn parse_tiles(text: str) -> Vec<SavedTile> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(text)
+    let out: Vec<SavedTile> = []
+    if c.kind()? == .Null { return out }
+    while c.next_elem()? is .Some(e) {
+        let t = e.decode<SavedTile>() catch { _ => continue }
+        out.push(t)
+    }
+    out
+}
+
+/// True when a saved tile becomes another kind or is left out as it is read.
+pub fn SavedTile.changes(t: SavedTile) -> bool {
+    match t.kind { .Some(name) => !(fate(name) is .Kept { .. }), .None => true }
+}

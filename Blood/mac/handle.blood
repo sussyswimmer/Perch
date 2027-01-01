@@ -1,0 +1,28 @@
+/// Handles and text shared by every binding in this package.
+namespace mac
+
+/// An Objective-C object that something else keeps alive: the current autorelease pool, a parent
+/// object, or the system. Copying it does not retain it.
+@repr(transparent) @derive(Copy, Eq)
+pub struct Obj { priv raw: u64 }
+
+pub extern service Text {
+    @objc_class("NSString") fn cls() -> objc.ObjcClass
+    @objc("stringWithUTF8String:") fn make(c: objc.ObjcClass, s: std.ffi.CStr) -> Option<Obj>
+    @objc("UTF8String") fn utf8(s: Obj) -> Option<std.ffi.CStr>
+}
+
+/// An autoreleased `NSString`. Text with a NUL inside has no C form, so it gives `None`.
+pub fn ns(text: str) -> Option<Obj> needs { Text } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(text) catch { _ => return .None }
+        Text.make(Text.cls(), c)
+    }
+}
+
+/// The text of an `NSString`, or nothing for `nil`.
+pub fn str_of(s: Option<Obj>) -> str needs { Text } {
+    let .Some(o) = s else { return "" }
+    let .Some(c) = Text.utf8(o) else { return "" }
+    (c.to_str() ?? "").clone()
+}

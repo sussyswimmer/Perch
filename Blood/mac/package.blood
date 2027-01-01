@@ -1,0 +1,19 @@
+/// Everything Perch asks of macOS. No other member declares a foreign function.
+Package {
+    name: "mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "pipe", "fcntl", "read", "write", "close", "_Block_copy",
+            "NSString", "stringWithUTF8String:", "UTF8String",
+            "NSWorkspace", "sharedWorkspace", "notificationCenter", "runningApplications", "frontmostApplication",
+            "addObserverForName:object:queue:usingBlock:",
+            "count", "objectAtIndex:", "processIdentifier", "localizedName", "bundleIdentifier", "bundleURL", "path",
+            "activationPolicy", "isActive", "isHidden", "activateWithOptions:", "terminate", "forceTerminate", "hide", "unhide",
+        ]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}

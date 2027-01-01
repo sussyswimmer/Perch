@@ -1,0 +1,25 @@
+namespace mac
+
+test "notes come out in the order they went in, then nothing" {
+    provide { Pipe } {
+        let box = Inbox.open()?
+        defer box.close()
+        assert box.take() is .None
+        assert box.put(Note { kind: .DidWake, a: 7 })
+        assert box.put(Note { kind: .Job, a: -1, b: 9 })
+        assert box.take() == .Some(Note { kind: .DidWake, a: 7 })
+        assert box.take() == .Some(Note { kind: .Job, a: -1, b: 9 })
+        assert box.take() is .None
+    }
+}
+
+test "a full pipe refuses a note and does not block" {
+    provide { Pipe } {
+        let box = Inbox.open()?
+        defer box.close()
+        let sent: u64 = 0
+        while sent < 100000 && box.put(Note { a: sent.to_i64() }) { sent += 1 }
+        assert sent > 100 && sent < 100000
+        assert box.take() == .Some(Note { a: 0 })
+    }
+}
