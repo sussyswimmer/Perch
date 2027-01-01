@@ -385,15 +385,15 @@ test "snippets: the trigger is kept at its last character, the longest first" {
     assert !s.wanted()
     assert s.load([";;", "a", "with space", "x;;", "né;"]) == 1
     assert type_all(mut s, "ab;;", mut acts) == "nnny"
-    assert said(acts) == [.SnippetHit { index: 0, erase: 1, edition: 1 }]
+    assert said(acts) == [.SnippetHit { index: 0, erase: 1, edition: 1, hit: 1 }]
     acts.clear()
     assert type_all(mut s, "x;", mut acts) == "nn"
     // ";;" and "x;;" both end here. The longer one wins.
     assert type_all(mut s, ";", mut acts) == "y"
-    assert said(acts) == [.SnippetHit { index: 3, erase: 2, edition: 1 }]
+    assert said(acts) == [.SnippetHit { index: 3, erase: 2, edition: 1, hit: 2 }]
     acts.clear()
     assert type_all(mut s, "né;", mut acts) == "nny"
-    assert said(acts) == [.SnippetHit { index: 4, erase: 2, edition: 1 }]
+    assert said(acts) == [.SnippetHit { index: 4, erase: 2, edition: 1, hit: 3 }]
 }
 
 test "snippets: a click, an arrow, a shortcut and Delete" {
@@ -430,4 +430,165 @@ test "media keys: once for a press, and its release is kept" {
     assert answers([down, held, up, louder], { e => media_see(true, e, mut acts) }) == "yyyn"
     assert said(acts) == [.Media { key: 16 }]
     assert !media_see(false, down, mut acts)
+}
+
+test "media keys: word of each one that goes on" {
+    let acts: Vec<Act> = []
+    let down = Event { kind: mac.SYSTEM_KEY, special: 19 << 16 | 0xA00 }
+    let louder = Event { kind: mac.SYSTEM_KEY, special: 0xA00 }
+    for e in [down, louder, press_at(KEY_Q, 0, 1.0)] { media_heard(true, e, mut acts) }
+    media_heard(false, down, mut acts)
+    assert said(acts) == [.MediaSeen { key: 19 }]
+}
+
+test "buttons: a press whose release never came takes no later one" {
+    let acts: Vec<Act> = []
+    let b = Buttons { rules: ButtonRules { sides: true, filter: true, gap: 0.04 } }
+    let bounce = [mouse_at(mac.LEFT_DOWN, 0, 1.0), mouse_at(mac.LEFT_UP, 0, 1.05), mouse_at(mac.LEFT_DOWN, 0, 1.06)]
+    assert answers(bounce, { e => b.click(e, mut acts) }) == "nny"
+    // The release of the dropped press went by unseen.
+    assert answers([mouse_at(mac.LEFT_DOWN, 0, 2.0), mouse_at(mac.LEFT_UP, 0, 2.1)], { e => b.click(e, mut acts) }) == "nn"
+    assert b.click(mouse_at(mac.OTHER_DOWN, 3, 3.0), mut acts)
+    b.rules.sides = false
+    assert answers([mouse_at(mac.OTHER_DOWN, 3, 4.0), mouse_at(mac.OTHER_UP, 3, 4.1)], { e => b.click(e, mut acts) }) == "nn"
+}
+
+test "buttons: nothing is remembered of clicks that went by unseen" {
+    let acts: Vec<Act> = []
+    let b = Buttons { rules: ButtonRules { sides: true, filter: true, gap: 0.04 } }
+    let run = [mouse_at(mac.OTHER_DOWN, 3, 1.0), mouse_at(mac.LEFT_DOWN, 0, 1.0), mouse_at(mac.LEFT_UP, 0, 1.05), mouse_at(mac.LEFT_DOWN, 0, 1.06)]
+    assert answers(run, { e => b.click(e, mut acts) }) == "ynny"
+    b.forget()
+    assert answers([mouse_at(mac.OTHER_UP, 3, 2.0), mouse_at(mac.LEFT_UP, 0, 2.0)], { e => b.click(e, mut acts) }) == "nn"
+}
+
+test "buttons: back and forward are where the keyboard has the brackets" {
+    let acts: Vec<Act> = []
+    let b = Buttons { rules: ButtonRules { sides: true }, letters: Letters { back: 27, forward: 24 } }
+    let _ = b.click(mouse_at(mac.OTHER_DOWN, 3, 1.0), mut acts)
+    let _ = b.click(mouse_at(mac.OTHER_DOWN, 4, 1.0), mut acts)
+    assert acts == [.Press { code: 27, flags: COMMAND }, .Press { code: 24, flags: COMMAND }]
+}
+
+test "keys: a dropped press whose release never came takes no later one" {
+    let acts: Vec<Act> = []
+    let k = Keys { rules: KeyRules { debounce: true, debounce_gap: 0.03 } }
+    assert answers([press_at(1, 0, 1.0), lift_at(1, 0, 1.1), press_at(1, 0, 1.11)], { e => let c = e; k.press(mut c, mut acts) }) == "nny"
+    assert answers([press_at(1, 0, 2.0), lift_at(1, 0, 2.1)], { e => let c = e; k.press(mut c, mut acts) }) == "nn"
+}
+
+/// A key press with what the keyboard says about the super key.
+priv fn with_super(e: Event, down: bool) -> Event {
+    let out = e
+    out.super_key = .Some(down)
+    out
+}
+
+test "keys: a super key that was let go in a password field is let go" {
+    let acts: Vec<Act> = []
+    let k = Keys { rules: KeyRules { super_on: true, super_flags: HELD } }
+    let caps = with_super(press_at(KEY_F18, 0, 1.0), true)
+    assert k.press(mut caps, mut acts)
+    let held = with_super(press_at(0, 0, 1.1), true)
+    let _ = k.press(mut held, mut acts)
+    assert held.flags == HELD
+    // Its release went to the password field alone.
+    let free = with_super(press_at(0, 0, 9.0), false)
+    let _ = k.press(mut free, mut acts)
+    assert free.flags == 0
+    let next = with_super(press_at(KEY_F18, 0, 10.0), true)
+    assert k.press(mut next, mut acts)
+    let again_held = with_super(press_at(0, 0, 10.1), true)
+    let _ = k.press(mut again_held, mut acts)
+    assert again_held.flags == HELD
+}
+
+test "keys: a keyboard that never says the super key is down is not believed" {
+    let acts: Vec<Act> = []
+    let k = Keys { rules: KeyRules { super_on: true, super_flags: HELD } }
+    let caps = with_super(press_at(KEY_F18, 0, 1.0), false)
+    assert k.press(mut caps, mut acts)
+    let a = with_super(press_at(0, 0, 1.1), false)
+    let _ = k.press(mut a, mut acts)
+    assert a.flags == HELD
+}
+
+test "keys: ⌘Q is where the keyboard has Q" {
+    let acts: Vec<Act> = []
+    // AZERTY has A where a US keyboard has Q.
+    let k = Keys { rules: KeyRules { quit_hold: true, close_hold: true }, letters: Letters { q: 0, w: 6 } }
+    let all = press_at(KEY_Q, COMMAND, 1.0)
+    assert !k.press(mut all, mut acts)
+    let quit = press_at(0, COMMAND, 1.1)
+    assert k.press(mut quit, mut acts)
+    assert said(acts) == [.HoldBegan { code: KEY_Q, serial: 1 }]
+    assert !k.hold_over(KEY_W, 1)
+    assert k.hold_over(KEY_Q, 1)
+    let up = lift_at(0, COMMAND, 1.5)
+    assert k.press(mut up, mut acts)
+    acts.clear()
+    let close = press_at(6, COMMAND, 2.0)
+    assert k.press(mut close, mut acts)
+    assert said(acts) == [.HoldBegan { code: KEY_W, serial: 3 }]
+}
+
+test "keys: a kept ⌘Q whose release never came leaves the next q alone" {
+    let acts: Vec<Act> = []
+    for rules in [KeyRules { shift_guard: true }, KeyRules { double_tap: true }] {
+        let k = Keys { rules }
+        let quit = press_at(KEY_Q, COMMAND, 1.0)
+        assert k.press(mut quit, mut acts)
+        assert answers([press_at(KEY_Q, 0, 5.0), lift_at(KEY_Q, 0, 5.1)], { e => let c = e; k.press(mut c, mut acts) }) == "nn"
+    }
+    // The same while it asks to be held, when ⌘ was let go unseen too.
+    let k = Keys { rules: KeyRules { quit_hold: true } }
+    let quit = press_at(KEY_Q, COMMAND, 1.0)
+    assert k.press(mut quit, mut acts)
+    assert answers([press_at(KEY_Q, 0, 5.0), lift_at(KEY_Q, 0, 5.1)], { e => let c = e; k.press(mut c, mut acts) }) == "nn"
+    assert !k.hold_over(KEY_Q, 1)
+}
+
+test "ring: a click and a key whose release never came take no later one" {
+    let acts: Vec<Act> = []
+    let r = ring_ready()
+    let _ = r.see(mods(KEY_RIGHT_OPTION, RING_DOWN), mut acts)
+    r.shown = true
+    assert answers([mouse_at(mac.LEFT_DOWN, 0, 1.0), press_at(KEY_LEFT, RING_DOWN, 1.1)], { e => r.see(e, mut acts) }) == "yy"
+    let _ = r.see(mods(KEY_RIGHT_OPTION, 0), mut acts)
+    let run = [mouse_at(mac.LEFT_DOWN, 0, 2.0), mouse_at(mac.LEFT_UP, 0, 2.1), press_at(KEY_LEFT, 0, 2.2), lift_at(KEY_LEFT, 0, 2.3)]
+    assert answers(run, { e => r.see(e, mut acts) }) == "nnnn"
+}
+
+test "switcher: Q and W are where the keyboard has them" {
+    let acts: Vec<Act> = []
+    let s = Switch { letters: Letters { q: 0, w: 6 } }
+    s.set(true)
+    let a = typed("a", KEY_Q)
+    a.flags = COMMAND
+    let run = [press_at(KEY_TAB, COMMAND, 1.0), a, press_at(0, COMMAND, 1.1), again(press_at(0, COMMAND, 1.2)), press_at(6, COMMAND, 1.3)]
+    assert answers(run, { e => s.see(e, mut acts) }) == "yyyyy"
+    assert said(acts) == [.SwitchBegan { session: 1, backwards: false }, .SwitchTyped { typed: Typed.of("a") }, .SwitchQuitApp, .SwitchCloseWindow]
+}
+
+test "snippets: a hit stands until something is typed or clicked after it" {
+    let acts: Vec<Act> = []
+    let s = Snippets { on: true }
+    let _ = s.load([";;"])
+    assert !s.still(0)
+    let _ = type_all(mut s, ";;", mut acts)
+    // The release of the last key, and the modifiers, leave the text as it is.
+    let _ = s.see(mods(56, SHIFT), mut acts)
+    assert s.still(1)
+    for after in [typed("x", 7), press_at(KEY_DELETE, 0, 1.0), press_at(KEY_LEFT, 0, 1.0), press_at(KEY_C, COMMAND, 1.0), Event { kind: mac.LEFT_DOWN }] {
+        s.forget()
+        let _ = type_all(mut s, ";;", mut acts)
+        let n = said(acts).len().to_i64()
+        assert s.still(n) && !s.still(n - 1)
+        let _ = s.see(after, mut acts)
+        assert !s.still(n)
+    }
+    s.forget()
+    let _ = type_all(mut s, ";;", mut acts)
+    let _ = s.load([";;"])
+    assert !s.still(said(acts).len().to_i64())
 }

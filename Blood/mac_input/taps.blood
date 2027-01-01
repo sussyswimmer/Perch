@@ -4,15 +4,20 @@ namespace mac_input
 pub shareable extern service Reads {
     fn text(e: mac.Obj, most: u64, mut count: u64, @ptr mut units: [u16]) = "CGEventKeyboardGetUnicodeString"
     fn button_down(state: i32, button: u32) -> bool = "CGEventSourceButtonState"
+    fn key_down(state: i32, code: u16) -> bool = "CGEventSourceKeyState"
     fn flags(state: i32) -> u64 = "CGEventSourceFlagsState"
     fn idle(state: i32, kind: u32) -> f64 = "CGEventSourceSecondsSinceLastEventType"
     fn secure() -> u8 = "IsSecureEventInputEnabled"
+    fn trusted() -> bool = "AXIsProcessTrusted"
     @objc_class("NSEvent") fn cls() -> objc.ObjcClass
     @objc("eventWithCGEvent:") fn special(c: objc.ObjcClass, e: mac.Obj) -> Option<mac.Obj>
     @objc("subtype") fn subtype(e: mac.Obj) -> i16
     @objc("data1") fn data(e: mac.Obj) -> i64
     @c_symbol("perch_input_event") fn body() -> std.ffi.CFn<fn(u64, u32, mac.Obj, u64) -> Option<mac.Obj>>
 }
+
+/// What the keyboard itself says, before any tap has changed it.
+priv const AT_KEYBOARD: i32 = 1
 
 /// Special keys have this subtype among the system's own events.
 const SPECIAL_KEYS: i16 = 8
@@ -103,11 +108,13 @@ priv fn meet(kind: u32, event: mac.Obj, line: u64) -> bool needs { mac.Tap, mac.
     if kind == mac.TAP_TIMED_OUT || kind == mac.TAP_SWITCHED_OFF {
         line_on_again(line)
         let flags = modifiers()
-        if within<Desk, (Vec<Act>, i32)>(desk, { mut d => (d.missed(flags), d.writer) }) is .Some((acts, writer)) { act(acts, writer, line) }
+        if surely<Desk, (Vec<Act>, i32)>(desk, { mut d => (d.missed(flags), d.writer) }) is .Some((acts, writer)) { act(acts, writer, line) }
         return false
     }
-    let text = kind == mac.KEY_DOWN && (within<Desk, bool>(desk, { mut d => d.reads_text() }) ?? false)
-    let e = read_event(kind, event, text)
+    let (text, key) = if kind is mac.KEY_DOWN | mac.FLAGS_CHANGED { within<Desk, (bool, Option<u16>)>(desk, { mut d => (d.reads_text(), d.keys.asks()) }) ?? (false, .None) }
+        else { (false, Option<u16>.None) }
+    let e = read_event(kind, event, text && kind == mac.KEY_DOWN)
+    if key is .Some(code) { e.super_key = .Some(Reads.key_down(AT_KEYBOARD, code)) }
     // When the desk cannot be had in time, the event goes on: a key that does too much is better than a
     // keyboard that stands still.
     let .Some((answer, writer)) = within<Desk, (Answer, i32)>(desk, { mut d => (d.decide(e), d.writer) }) else { return false }
@@ -152,20 +159,42 @@ pub fn Taps.open(inbox: mac.Inbox) -> Taps {
 }
 
 /// Changes the desk, or asks it something: `taps.desk({ mut d => d.set_inputs(rules) })`. The keyboard may
-/// wait for it, so `change` does little and calls no macOS. Nothing comes back after `close`.
-pub fn Taps.desk<R>(t: Taps, change: |mut Desk| -> R) -> Option<R> needs { Threads } { within<Desk, R>(t.desk, change) }
+/// wait for it, so `change` does little, calls no macOS and does not come to the desk again. Nothing comes back
+/// after `close`, and only then.
+pub fn Taps.desk<R>(t: Taps, change: |mut Desk| -> R) -> Option<R> needs { Threads } { surely<Desk, R>(t.desk, change) }
 
-/// Brings the tap in line with the rules. True when it runs or is not needed; false when macOS refuses it,
-/// which it does without the Accessibility permission. Does not wait; safe to call again and again.
-pub fn Taps.follow(mut t: Taps) -> bool needs { mac.Tap, mac.Pool, Threads, Ticks, Reads } {
+/// What has to be done for a tap to fit the stages.
+@derive(Copy, Eq, Show)
+enum Step { Keep, Start, Stop }
+
+/// `wanted` are the events the stages ask for and `has` the ones of the tap, which `runs` or does not. Without
+/// the permission a tap that runs is dead: it keeps the keys from everyone and hears none.
+fn next_step(wanted: u64, has: u64, runs: bool, allowed: bool) -> Step {
+    if wanted == 0 || !allowed { .Stop } else if runs && has == wanted { .Keep } else { .Start }
+}
+
+/// Brings the tap in line with the rules. True when it runs or is not needed; false without the Accessibility
+/// permission, also when it was taken back while the tap ran. Then give Caps Lock its own key back, because
+/// nobody turns F18 into anything. Call it after every change of the rules, on `Said.Missed`, and every few
+/// seconds, because macOS says nothing when the permission changes.
+pub fn Taps.follow(mut t: Taps) -> bool needs { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Reads } {
     let events = t.desk({ mut d => d.events() }) ?? 0
-    if events != 0 && events == t.events && t.running() { return true }
+    let step = next_step(events, t.events, t.running(), events != 0 && Reads.trusted())
+    if step == .Keep { return true }
+    let had = t.line is .Some(_)
     t.stop()
-    if events == 0 { return true }
-    t.line = Line.start(events, "dev.perch.input", Reads.body(), t.desk)
-    if t.line is .None { return false }
-    t.events = events
-    true
+    if step == .Start { t.line = Line.start(events, "dev.perch.input", Reads.body(), t.desk) }
+    let runs = t.line is .Some(_)
+    if runs { t.events = events }
+    if had && events != 0 { t.catch_up(runs) }
+    runs || events == 0
+}
+
+/// The old tap is gone, and keys and clicks go by unseen until the new one runs, or from now on.
+priv fn Taps.catch_up(t: Taps, runs: bool) needs { mac.Pipe, Threads, Reads } {
+    let flags = if runs { modifiers() } else { 0 }
+    let .Some((acts, writer)) = t.desk({ mut d => (if runs { d.remade(flags) } else { d.missed(flags) }, d.writer) }) else { return }
+    for a in acts { if a is .Tell { said } { let _ = mac.Inbox { reader: -1, writer }.put(said.note()) } }
 }
 
 pub fn Taps.running(t: Taps) -> bool needs { Threads } { t.line is .Some(l) && l.running() }
@@ -191,7 +220,24 @@ pub fn Taps.close(mut t: Taps) needs { mac.Tap, mac.Pool, Threads, Ticks } {
 /// The time of the hold that `Said.HoldBegan` told of is up. When its key is still down, the press goes to the
 /// app now; then the answer is true and the sign goes away.
 pub fn Taps.hold_over(t: Taps, code: u16, serial: i64) -> bool needs { mac.Tap, mac.Pool, Threads, Posts } {
-    if !(t.desk({ mut d => d.keys.hold_over(code, serial) }) ?? false) { return false }
-    press(code, COMMAND)
+    let .Some((over, key)) = t.desk({ mut d => (d.keys.hold_over(code, serial), d.keys.letters.key(code)) }) else { return false }
+    if over { press(key, COMMAND) }
+    over
+}
+
+/// What a worker holds to take back the trigger of a snippet.
+@derive(Copy, Eq)
+pub struct Hits { priv desk: u64 }
+
+pub fn Taps.hits(t: Taps) -> Hits { Hits { desk: t.desk } }
+
+/// Erases what the app in front has of a trigger: `hit` and `erase` are those of `Said.SnippetHit`. The word of
+/// the hit went over the loop, which may have been busy, and the person goes on typing meanwhile. Then the
+/// characters before the cursor are others, nothing is erased and the answer is false: put no text in.
+/// Waits for the modifiers to be let go, so it belongs on a worker.
+pub fn Hits.take_back(h: Hits, hit: i64, erase_count: i64) -> bool needs { Posts, Reads, mac.Tap, mac.Pool, Threads } {
+    wait_for_free_keys()
+    if !(surely<Desk, bool>(h.desk, { mut d => d.snippets.still(hit) }) ?? false) { return false }
+    erase(erase_count)
     true
 }

@@ -60,7 +60,7 @@ priv fn saved_pomodoro(c: std.json.Cursor) -> Option<PomodoroSettings> {
 /// What was done on one day.
 @derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase")
 pub struct PomodoroDay {
-    /// The date as "2026-06-01".
+    /// The date as "2026-06-01", its year counted as `day_key_like` says.
     pub day: str = ""
     pub sessions: i64 = 0
     pub focus_seconds: f64 = 0.0
@@ -229,6 +229,6 @@ pub fn Pomodoro.reset(mut p: Pomodoro) {
 
 /// Starts today's count from zero after midnight.
 priv fn Pomodoro.roll_day(mut p: Pomodoro, zone: time.TimeZone, t: std.time.Timestamp) {
-    let key = day_key(zone, t)
+    let key = day_key_like(p.today.day, zone, t)
     if p.today.day != key { p.today = PomodoroDay { day: key } }
 }

@@ -48,6 +48,20 @@ pub const KEY_RIGHT: u16 = 124
 pub const KEY_DOWN_ARROW: u16 = 125
 pub const KEY_UP_ARROW: u16 = 126
 
+/// The keys of the shortcuts that stages know by their letter. Which key has the letter depends on the
+/// layout, so these are right for a US keyboard until `letters_of` has read the one in use.
+@derive(Copy, Eq, Show)
+pub struct Letters {
+    pub q: u16 = KEY_Q
+    pub w: u16 = KEY_W
+    /// ⌘[ and ⌘], which go back and forward.
+    pub back: u16 = KEY_LEFT_BRACKET
+    pub forward: u16 = KEY_RIGHT_BRACKET
+}
+
+/// The key that has Q or W, which are named `KEY_Q` and `KEY_W` whatever the keyboard.
+pub fn Letters.key(l: Letters, name: u16) -> u16 { match name { KEY_Q => l.q, KEY_W => l.w, _ => name } }
+
 /// Written into every event Perch makes itself, so that its own stages let it pass untouched.
 pub const OURS: i64 = 0x50455243
 
@@ -107,6 +121,9 @@ pub struct Event {
     pub sender: i64 = 0
     /// True while the left or the right mouse button is down. Filled in when modifiers change.
     pub pressed: bool = false
+    /// Whether the keyboard itself says that the super key is down. Filled in for a press or a change of the
+    /// modifiers while there is a super key.
+    pub super_key: Option<bool> = .None
     /// Seconds since the Mac started, without the time it slept.
     pub now: f64 = 0.0
 }

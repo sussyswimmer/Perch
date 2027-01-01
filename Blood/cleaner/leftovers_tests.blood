@@ -81,6 +81,64 @@ test "another app of the maker keeps what both may use" {
     }
 }
 
+/// What two apps keep when the identifier of one goes on where the other's ends, and what lies in the
+/// system's folders and the plug-ins.
+fn two_browsers(second: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let L = "$HOME/Library"
+    app_at("/Applications/Chrome.app", "com.google.Chrome", "Chrome")?
+    app_at(second, "com.google.Chrome.canary", "Canary")?
+    for id in ["com.google.Chrome", "com.google.Chrome.canary"] {
+        make("$L/Preferences/ByHost/$id.1234.plist")?
+        for name in ["$id.shared", "group.$id", "x.$id"] { std.sys.Fs.make_dir_all("$L/Group Containers/$name")? }
+        agent("$L/LaunchAgents/$id.update.plist", "$id.update", "/opt/x")?
+        put_plist("$L/QuickLook/$id.qlgenerator/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id.look</string>")?
+        make("/Library/PrivilegedHelperTools/$id.helper")?
+    }
+    std.sys.Fs.make_dir_all("$L/Group Containers/com.google.Chrome.canary")?
+    agent("$L/LaunchAgents/by-label.plist", "com.google.Chrome.canary.agent", "/opt/x")?
+    agent("$L/LaunchAgents/com.google.Chrome.canary.own.plist", "com.google.Chrome.canary.own", "/Applications/Chrome.app/Contents/MacOS/Chrome")?
+}
+
+test "what carries the longer identifier of an app that stays is not offered" {
+    for second in ["/Applications/Canary.app", "$HOME/Downloads/Canary.app"] {
+        provide { std.sys.MemFs, Mac.Test(Answers { apps: [("com.google.Chrome.canary", second.clone())] }), Stop.Never } {
+            two_browsers(second)?
+            let c = at_home([])
+            let apps = build_index(c)
+            assert sorted(parts_in_short(leftovers_of(find_app("com.google.Chrome", c, apps).get()?, c, apps))) == sorted([
+                "+ Chrome.app: /Applications/Chrome.app"
+                "+ Settings for this Mac: ~/Library/Preferences/ByHost/com.google.Chrome.1234.plist"
+                "+ Shared data: ~/Library/Group Containers/com.google.Chrome.shared"
+                "+ Shared data: ~/Library/Group Containers/group.com.google.Chrome"
+                "+ Shared data: ~/Library/Group Containers/x.com.google.Chrome"
+                "+ Starts at login: ~/Library/LaunchAgents/com.google.Chrome.update.plist"
+                // It starts the program of the app that goes, whatever it is called.
+                "+ Starts at login: ~/Library/LaunchAgents/com.google.Chrome.canary.own.plist"
+                "- Plug-in: ~/Library/QuickLook/com.google.Chrome.qlgenerator (Its identifier starts like the app's)"
+                "- Helper: /Library/PrivilegedHelperTools/com.google.Chrome.helper (Needs an administrator)"
+            ])
+            // The other way round everything of the longer one goes, and nothing of the shorter.
+            let ticked = [r.path.clone() for r in leftovers_of(find_app("com.google.Chrome.canary", c, apps).get()?, c, apps) if r.chosen]
+            assert ticked.len() == 9 && ticked.all({ path => lowered(path).contains("canary") || path.ends_with("/by-label.plist") })
+        }
+    }
+    // Without the other app, all of it is this one's.
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        two_browsers("$HOME/gone")?
+        let c = at_home([])
+        let apps = build_index(c)
+        let rows = leftovers_of(find_app("com.google.Chrome", c, apps).get()?, c, apps)
+        assert rows.any({ r => r.path == "$HOME/Library/Preferences/ByHost/com.google.Chrome.canary.1234.plist" && r.chosen })
+    }
+}
+
+test "identifiers longer than the app's are looked for from the side that is its own" {
+    assert longer_ids("com.a.tool.beta.1", "com.a.tool") == ["com.a.tool.beta.1", "com.a.tool.beta"]
+    assert longer_ids("group.com.a.tool.beta", "com.a.tool") == ["com.a.tool.beta"]
+    assert longer_ids("x.y.com.a.tool", "com.a.tool") == ["x.y.com.a.tool", "y.com.a.tool"]
+    assert longer_ids("com.a.tool", "com.a.tool").is_empty()
+}
+
 test "a copy the Mac knows of elsewhere leaves only the app ticked, unless it is in the Trash or gone" {
     let a = tool_mac()
     a.apps = [("com.maker.Tool", TOOL), ("com.maker.tool", "$HOME/.Trash/Tool.app"), ("com.maker.Tool", "/gone/Tool.app"), ("com.maker.Tool", "/Applications/Link.app")]

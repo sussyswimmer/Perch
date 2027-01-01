@@ -41,22 +41,39 @@ priv const SCRIPT: str = "tweaks-restore.sh"
 pub fn Keeper.holds(k: Keeper, id: str) -> bool { k.held.any({ h => h.id == id }) }
 
 /// Sets a setting for the tweak `id` and remembers what it was. Calling it again changes nothing.
-/// Waits, so it belongs on a worker.
+/// A value that Perch could not put back stays as it is, and `holds` is false then. Waits, so it
+/// belongs on a worker.
 pub fn Keeper.hold(mut k: Keeper, id: str, domain: str, key: str, value: Setting, this_mac: bool = false, restart: Option<str> = .None) needs { Keeping } {
-    let now = read_setting(domain, key, this_mac)
-    if !note_held(mut k, Held { id: id.clone(), domain: domain.clone(), key: key.clone(), this_mac, original: now, value: value.clone(), restart: restart.clone() }) { return }
+    let was_held = k.holds(id)
+    let wish = Held { id: id.clone(), domain: domain.clone(), key: key.clone(), this_mac, original: .None, value: value.clone(), restart: restart.clone() }
+    if !take_wish(mut k, wish, stored_setting(domain, key, this_mac)) {
+        // The list and the script must not bring back a value from before the one that stays.
+        if was_held && !k.holds(id) { k.save() }
+        return
+    }
     // What it was is safe before it changes.
     k.save()
     let _ = write_setting(domain, key, .Some(value.clone()), this_mac)
     if restart is .Some(name) { restart_program(name) }
 }
 
-/// Takes a wish into the list; `h.original` is what is set now. Tells whether to write it.
+/// Takes a wish into the list, with what is set now. Tells whether to write it.
+priv fn take_wish(mut k: Keeper, h: Held, now: Stored) -> bool {
+    match now {
+        .Nothing => note_held(mut k, h)
+        .Known { value } => note_held(mut k, Held { original: .Some(value.clone()), ..h.clone() })
+        .Other => { let _ = take_held(mut k, h.id); false }
+    }
+}
+
+/// The same for a value Perch can put back; `h.original` is what is set now.
 priv fn note_held(mut k: Keeper, h: Held) -> bool {
     for i: u64 in 0..k.held.len() {
         if k.held[i].id != h.id { continue }
         // After a crash the helper put the old value back while the entry stayed: it is written again.
         if k.held[i].value == h.value && h.original == .Some(h.value.clone()) { return false }
+        // Neither Perch's value nor the old one: the person chose it since, so it is what comes back.
+        if h.original is .Some(now) && !alike(now, k.held[i].value) { k.held[i].original = .Some(now.clone()) }
         k.held[i].value = h.value.clone()
         return true
     }
@@ -69,7 +86,7 @@ priv fn note_held(mut k: Keeper, h: Held) -> bool {
 pub fn Keeper.release(mut k: Keeper, id: str) needs { Keeping } {
     let .Some(h) = take_held(mut k, id) else { return }
     k.save()
-    if !still_ours(h, read_setting(h.domain, h.key, h.this_mac)) { return }
+    if !still_ours(h, stored_setting(h.domain, h.key, h.this_mac)) { return }
     let _ = write_setting(h.domain, h.key, h.original, h.this_mac)
     if h.restart is .Some(name) { restart_program(name) }
 }
@@ -79,7 +96,16 @@ priv fn take_held(mut k: Keeper, id: str) -> Option<Held> {
     .None
 }
 
-priv fn still_ours(h: Held, now: Option<Setting>) -> bool { now is .None || now == .Some(h.value.clone()) }
+priv fn still_ours(h: Held, now: Stored) -> bool { match now { .Nothing => true, .Known { value } => alike(value, h.value), .Other => false } }
+
+/// True when two values say the same to the program that reads them: some save a switch as 0 or 1.
+priv fn alike(a: Setting, b: Setting) -> bool {
+    if amount(a) is .Some(x) && amount(b) is .Some(y) { x == y } else { a == b }
+}
+
+priv fn amount(v: Setting) -> Option<f64> {
+    match v { .Flag(on) => .Some(if on { 1.0 } else { 0.0 }), .Whole(value) => .Some(value.to_f64()), .Number(value) => .Some(value), _ => .None }
+}
 
 /// Everything back as it was, for when Perch quits. Perch then also forgets its `tweaks.undo`.
 pub fn Keeper.release_all(mut k: Keeper) needs { Keeping } {

@@ -70,6 +70,9 @@ test "the keyboard and the pointer tell how they are" {
         let _ = modifiers()
         let _ = secure_input()
         let _ = button_held()
+        let _ = Reads.trusted()
+        // Nobody holds F18 here: no keyboard of a Mac without Perch has it under Caps Lock.
+        assert !Reads.key_down(AT_KEYBOARD, KEY_F18)
         assert pointer_idle() >= 0.0
         let (x, y) = pointer_place()
         assert x.is_finite() && y.is_finite()
@@ -79,7 +82,7 @@ test "the keyboard and the pointer tell how they are" {
 
 @target(os: "macos")
 test "a tap starts and stops, or is refused" {
-    provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Reads } {
+    provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads } {
         let inbox = mac.Inbox.open() catch { _ => { assert false; return } }
         let taps = Taps.open(inbox)
         // No stage is on, so no tap is needed.
@@ -95,6 +98,8 @@ test "a tap starts and stops, or is refused" {
             if taps.follow() { let _ = Threads.rest(50000) }
             taps.stop()
         }
+        // Nothing was typed, so there is nothing to take back.
+        assert !taps.hits().take_back(1, 3)
         taps.close()
         taps.close()
         assert taps.desk({ mut d => d.writer }) is .None
@@ -121,7 +126,7 @@ test "a hot key is taken and given back" {
 
 @target(os: "macos")
 test "the layout names its keys" {
-    provide { Seat, Layouts, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
+    provide { Seat, Layouts, mac.Value, mac.Text, mac.Pool, Threads, std.Unsafe } {
         // macOS stops a program that asks for the layout on another thread.
         if Seat.is_main() == 0 { return }
         let keys = typed_keys()
@@ -129,8 +134,14 @@ test "the layout names its keys" {
             assert keys.len() == 128
             assert keys[KEY_V.to_u64()] != ""
             assert keys[KEY_ESCAPE.to_u64()] == ""
+            let with_command = command_keys()
+            assert with_command.len() == 128
+            assert key_for(with_command, "q") is .Some(_) && key_for(with_command, "v") is .Some(_)
         }
         for s in system_shortcuts() { assert s.code >= 0 }
+        let taps = Taps.open(mac.Inbox { reader: -1, writer: -1 })
+        taps.read_keys()
+        assert taps.desk({ mut d => d.keys.letters }) == .Some(letters_of(command_keys()))
     }
 }
 

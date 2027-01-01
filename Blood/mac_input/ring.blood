@@ -42,6 +42,13 @@ pub fn Ring.reset(mut r: Ring, flags: u64, mut out: Vec<Act>) {
     tell(.RingCancelled, mut out)
 }
 
+/// The tap was replaced, and the trigger can have been let go between the old one and the new one. While it is
+/// still down the hold goes on.
+pub fn Ring.remade(mut r: Ring, flags: u64, mut out: Vec<Act>) {
+    if r.holding && !r.rules.trigger.may_be_down(flags) { r.reset(flags, mut out) }
+    r.was_down = r.rules.trigger.down(flags) || (r.was_down && r.rules.trigger.may_be_down(flags))
+}
+
 /// True keeps the event from the app.
 pub fn Ring.see(mut r: Ring, e: Event, mut out: Vec<Act>) -> bool {
     if !r.rules.on { return false }
@@ -95,6 +102,8 @@ priv fn Ring.shifted(r: Ring, e: Event) -> bool { r.rules.trigger != .Hyper && e
 priv fn Ring.key(mut r: Ring, e: Event, mut out: Vec<Act>) -> bool {
     // A repeat belongs to whoever took the first press.
     if e.again { return r.kept.contains(e.code) }
+    // The release of an earlier press may never have come.
+    r.kept.remove(e.code)
     if !r.live() { return false }
     let escape = e.code == KEY_ESCAPE
     // Before the ring shows, a key with the trigger is typing: Option and an arrow jumps a word, Option
@@ -115,6 +124,7 @@ priv fn Ring.key_up(mut r: Ring, e: Event, mut out: Vec<Act>) -> bool {
 }
 
 priv fn Ring.click(mut r: Ring, e: Event, mut out: Vec<Act>) -> bool {
+    r.kept_click = false
     if !r.live() { return false }
     if !r.shown {
         // An Option-click or the start of an Option-drag.

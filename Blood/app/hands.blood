@@ -76,6 +76,12 @@ fn Hands.take(mut h: Hands, ask: core.Ask, s: core.State, r: runner.Runner<core.
         .Clocks(one) => clocks_mac.take(mut h.clocks, one, s.clocks, s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
         .Outside(one) => outside_mac.take(mut h.outside, one, s.outside, s.prefs, s.world, door(core.OUTSIDE, box), mut round.outside)
         .Music(one) => music_mac.take(mut h.music, one, s.music, s.prefs, s.world, door(core.MUSIC, box), mut round.music)
+        // The loop does the rest. This comes first, so that the helper does not put the Dock back
+        // between the old copy and the new one.
+        .Shared(.Relaunch) => {
+            mac_windows.SystemDock.leave_hidden()
+            return false
+        }
         _ => return false
     }
     round.pass_on(lanes)
@@ -110,6 +116,7 @@ fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
     clocks_mac.end(mut h.clocks, s.clocks)
     outside_mac.end(mut h.outside, s.outside)
     music_mac.end(mut h.music, s.music)
+    mac_windows.SystemDock.quitting(s.hides_system_dock())
 }
 
 /// A hot key was pressed. The person's own shortcuts belong to the settings, the rest are ids of

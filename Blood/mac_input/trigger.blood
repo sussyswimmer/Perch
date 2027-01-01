@@ -57,6 +57,17 @@ pub fn Trigger.down(t: Trigger, flags: u64) -> bool {
     }
 }
 
+/// False when the trigger is up for sure. For modifiers that macOS was asked for, which need not tell the two
+/// keys of a pair apart as an event does.
+pub fn Trigger.may_be_down(t: Trigger, flags: u64) -> bool {
+    match t {
+        .RightOption => flags & OPTION != 0
+        .RightCommand => flags & COMMAND != 0
+        .RightControl => flags & CONTROL != 0
+        _ => t.down(flags)
+    }
+}
+
 /// True when no other modifier is down with the trigger. Shift may be.
 pub fn Trigger.clean(t: Trigger, flags: u64) -> bool {
     let others = match t {

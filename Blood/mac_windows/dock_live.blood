@@ -21,11 +21,18 @@ pub fn mouse_now() -> MouseNow needs { Mouse } {
 
 pub layer SystemDock.Live: SystemDock needs { DockDesk, Lists, Shared, Shown, Mouse, mac.Value, mac.Text, mac.Pool, std.sys.Clock, std.sys.Fs } {
     let memory: std.sync.Mutex<DockMemory> = std.sync.Mutex.new(DockMemory {})
+    /// Apart from the memory, which a worker can hold for a second or two.
+    let hiding: std.sync.Mutex<bool> = std.sync.Mutex.new(true)
 
     fn hide() -> bool { memory.with { mut m => hide_dock(mut m) } }
     fn keep_hidden() { memory.with { mut m => keep_dock_hidden(mut m) } }
     fn restore(user_asked: bool) { memory.with { mut m => restore_dock(mut m, user_asked) } }
-    fn leave_hidden() { memory.with { mut _m => DockDesk.take_ticket() } }
+    fn leave_hidden() { memory.with { mut m => leave_dock_hidden(mut m) } }
+    fn quitting(wanted: bool) { hiding.with { mut h => h = wanted } }
+    fn end() {
+        let wanted = hiding.with { mut h => h }
+        memory.with { mut m => end_dock(mut m, wanted) }
+    }
     fn is_hidden() -> bool { DockDesk.read().is_hidden() }
     fn note_if_showing(dragging: bool) { memory.with { mut m => note_showing(mut m, dragging) } }
 }
@@ -66,7 +73,7 @@ pub fn add_to_log(line: str) needs { Shared, mac.Text, mac.Pool, std.sys.Fs } {
     std.sys.Fs.close(move fd) catch { _ => () }
 }
 
-pub layer DockDesk.Live: DockDesk needs { Shared, mac.Defaults, mac.Value, mac.Text, mac.Pool, std.sys.Fs, std.sys.Process } {
+pub layer DockDesk.Live: DockDesk needs { Shared, AppReach, mac.Defaults, std.sys.Fs, std.sys.Process } {
     fn read() -> DockState { mac.pooled() { read_dock() } }
     fn act(step: DockStep) -> bool { run_tool(step) }
     fn kept() -> DockKept { mac.pooled() { read_kept() } }
@@ -77,15 +84,30 @@ pub layer DockDesk.Live: DockDesk needs { Shared, mac.Defaults, mac.Value, mac.T
             for key in KEPT_KEYS { mac.save(d, key, .None) }
         }
     }
-    fn leave_ticket(k: DockKept) -> bool { write_ticket(ticket_text(k, std.sys.Process.pid())) }
+    fn leave_ticket(k: DockKept, again: bool) -> bool { write_ticket(ticket_text(k, std.sys.Process.pid(), again)) }
     fn take_ticket() { std.sys.Fs.remove(ticket_path()) catch { _ => () } }
-    fn start_helper() -> bool { start_watchdog(std.sys.Process.pid(), ticket_path()) }
+    fn ticket() -> Option<DockTicket> {
+        let text = std.sys.Fs.read_text(ticket_path()) catch { _ => return .None }
+        let .Some((kept, pid)) = ticket_in(text) else { return .None }
+        .Some(DockTicket { kept, owner: if pid == std.sys.Process.pid() { .Me } else if is_own_copy(pid) { .Other } else { .Gone } })
+    }
+    fn start_helper(k: DockKept) -> bool { start_watchdog(std.sys.Process.pid(), ticket_path(), k) }
+}
+
+/// True when the process with this number is a copy of Perch. After a restart of the Mac it can be any
+/// other app.
+priv fn is_own_copy(pid: u32) -> bool needs { AppReach } {
+    let own = mac.own_bundle_id()
+    if own == "" || pid > 0x7fff_ffff { return false }
+    match app_with(pid.to_i32()) { .Some(app) => app.bundle_id == own, .None => false }
 }
 
 priv fn read_dock() -> DockState needs { Shared, mac.Value, mac.Text } {
+    let autohide = setting_of(DOCK_DOMAIN, AUTOHIDE)
+    let delay = setting_of(DOCK_DOMAIN, DELAY)
     DockState {
-        autohide: match if_kind(setting_of(DOCK_DOMAIN, AUTOHIDE), mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.bool_of(o)), .None => .None }
-        delay: match if_kind(setting_of(DOCK_DOMAIN, DELAY), mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.f64_of(o)), .None => .None }
+        autohide: match if_kind(autohide, mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.bool_of(o)), .None => text_as_flag(text_if(autohide) ?? "") }
+        delay: match if_kind(delay, mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.f64_of(o)), .None => text_as_number(text_if(delay) ?? "") }
         orientation: text_if(setting_of(DOCK_DOMAIN, ORIENTATION))
     }
 }
@@ -149,10 +171,11 @@ priv fn write_ticket(text: str) -> bool needs { Shared, mac.Text, mac.Pool, std.
 }
 
 /// Starts the helper in a session of its own, so that it lives on when Perch does not. It hears
-/// nothing and says nothing, and nobody waits for it. `pid` is the copy of Perch it watches.
-pub fn start_watchdog(pid: u32, ticket: str) -> bool needs { std.sys.Process } {
+/// nothing and says nothing, and nobody waits for it. `pid` is the copy of Perch it watches, and `kept`
+/// what it puts back when there is no ticket.
+pub fn start_watchdog(pid: u32, ticket: str, kept: DockKept) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command("/bin/sh")
-    for w in ["-c", WATCHDOG, "perch-watchdog", "${pid}", ticket.clone()] { std.sys.arg(mut cmd, w) }
+    for w in watchdog_words(pid, ticket, kept) { std.sys.arg(mut cmd, w) }
     cmd.env = .Some(["PATH=/usr/bin:/bin"])
     let alone = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true }
     let child = std.sys.spawn_io(cmd, alone) catch { _ => return false }

@@ -59,3 +59,101 @@ test "desk: keys went by unseen, and the loop is told last" {
     assert !acts.is_empty()
     assert acts[acts.len() - 1] == Act.Tell { said: .Missed }
 }
+
+test "desk: clicks that went by unseen take no release" {
+    let d = Desk {}
+    d.set_inputs(InputRules { buttons: ButtonRules { sides: true } })
+    assert d.decide(Event { kind: mac.OTHER_DOWN, button: 3, now: 1.0 }).decision == .Drop
+    let _ = d.missed(0)
+    assert d.decide(Event { kind: mac.OTHER_UP, button: 3, now: 2.0 }).decision == .Pass
+}
+
+test "desk: the switcher does not stay open when ⌘ was let go unseen" {
+    let d = Desk {}
+    d.switcher.set(true)
+    let _ = d.decide(pressed_key(KEY_TAB, COMMAND))
+    assert d.missed(COMMAND) == [.Tell { said: .Missed }]
+    assert d.switcher.active()
+    assert d.missed(0) == [.Tell { said: .SwitchCommitted }, .Tell { said: .Missed }]
+    assert !d.switcher.active()
+}
+
+test "desk: a tap that was replaced ends what may have been let go meanwhile" {
+    let d = Desk {}
+    d.set_inputs(InputRules { keys: KeyRules { quit_hold: true, super_on: true, super_flags: HELD } })
+    d.switcher.set(true)
+    assert d.decide(pressed_key(KEY_Q, COMMAND)).decision == .Drop
+    // The time of the hold runs on, and its ⌘Q would quit an app nobody asked to quit.
+    assert d.remade(0) == [.Tell { said: .HoldEnded }]
+    assert !d.keys.hold_over(KEY_Q, 1)
+    // A super key of a keyboard that says nothing about it.
+    assert d.decide(pressed_key(KEY_F18, 0)).decision == .Drop
+    let _ = d.remade(0)
+    assert d.decide(pressed_key(0, 0)).decision == .Pass
+    let _ = d.decide(pressed_key(KEY_TAB, COMMAND))
+    assert d.remade(0) == [.Tell { said: .SwitchCommitted }]
+}
+
+test "desk: a tap that was replaced keeps what is still held" {
+    let d = Desk {}
+    d.set_talk(.Swoop, TalkRules { on: true, trigger: .RightCommand })
+    d.set_inputs(InputRules { keys: KeyRules { super_on: true, super_flags: HELD } })
+    d.switcher.set(true)
+    let down = Event { kind: mac.FLAGS_CHANGED, code: KEY_RIGHT_COMMAND, flags: COMMAND | RIGHT_COMMAND_BIT }
+    assert d.decide(down).acts == [.Tell { said: .Talk { who: .Swoop, what: .Pressed } }]
+    let caps = pressed_key(KEY_F18, 0)
+    caps.super_key = .Some(true)
+    let _ = d.decide(caps)
+    // macOS may tell only that some ⌘ is down.
+    assert d.remade(COMMAND).is_empty()
+    let a = pressed_key(0, 0)
+    a.super_key = .Some(true)
+    assert d.decide(a).event.flags == HELD
+    let up = Event { kind: mac.FLAGS_CHANGED, code: KEY_RIGHT_COMMAND, flags: 0 }
+    let _ = d.decide(up)
+    // Held again, and let go while no tap was there.
+    let _ = d.decide(down)
+    assert d.remade(0) == [.Tell { said: .Talk { who: .Swoop, what: .Interrupted } }]
+}
+
+test "desk: a held ring ends with its trigger when the tap is replaced" {
+    let d = Desk {}
+    d.set_ring(RingRules { on: true })
+    let down = Event { kind: mac.FLAGS_CHANGED, code: KEY_RIGHT_OPTION, flags: OPTION | RIGHT_OPTION_BIT }
+    assert d.decide(down).acts == [.Tell { said: .RingPressed { hold: 1 } }]
+    assert d.remade(OPTION | RIGHT_OPTION_BIT).is_empty()
+    assert d.remade(0) == [.Tell { said: .RingCancelled }]
+    // And a new press is a new hold.
+    assert d.decide(down).acts == [.Tell { said: .RingPressed { hold: 2 } }]
+}
+
+test "desk: play keys are told of and go on" {
+    let d = Desk { music: true }
+    assert d.events() == mac.mask([mac.SYSTEM_KEY])
+    let play = Event { kind: mac.SYSTEM_KEY, special: 16 << 16 | 0xA00 }
+    let answer = d.decide(play)
+    assert answer.decision == .Pass
+    assert answer.acts == [.Tell { said: .MediaSeen { key: 16 } }]
+    // The chosen player gets the key, so Music will not open by it.
+    d.media = true
+    let kept = d.decide(play)
+    assert kept.decision == .Drop
+    assert kept.acts == [.Tell { said: .Media { key: 16 } }]
+}
+
+test "desk: the letters of the keyboard reach every stage, and new rules leave them" {
+    let keys: Vec<str> = ["" for _ in 0..128]
+    for (code, text) in [(0u64, "q"), (6, "W"), (12, "a"), (13, "z"), (27, "["), (24, "]")] { keys[code] = text.clone() }
+    let letters = letters_of(keys)
+    assert letters == Letters { q: 0, w: 6, back: 27, forward: 24 }
+    assert key_for(keys, "a") == .Some(12) && key_for(keys, "v") is .None
+    // No layout, or a sign that takes ⌥: the place on a US keyboard.
+    assert letters_of([]) == Letters {}
+    let d = Desk {}
+    d.set_letters(letters)
+    d.set_inputs(InputRules { buttons: ButtonRules { sides: true }, keys: KeyRules { quit_hold: true } })
+    d.switcher.set(true)
+    assert d.buttons.letters == letters && d.keys.letters == letters && d.switcher.letters == letters
+    assert d.decide(pressed_key(KEY_Q, COMMAND)).decision == .Pass
+    assert d.decide(pressed_key(0, COMMAND)).decision == .Drop
+}

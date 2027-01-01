@@ -18,7 +18,7 @@ test "the Dock counts as hidden only with all three of Perch's settings" {
 
 test "each act is one program with the words the Dock's settings need" {
     let words = [std.text.join(w, " ") for (_, w) in [s.command() for s in hiding_steps()]]
-    assert words == ["write com.apple.dock autohide -bool true", "write com.apple.dock autohide-delay -float 1000.0", "write com.apple.dock orientation -string right", "Dock"]
+    assert words == ["write com.apple.dock autohide-delay -float 1000.0", "write com.apple.dock autohide -bool true", "write com.apple.dock orientation -string right", "Dock"]
     let (tool, _) = DockStep.Restart.command()
     assert tool == "/usr/bin/killall"
     let (other, gone) = DockStep.Unset { key: "autohide" }.command()
@@ -28,51 +28,78 @@ test "each act is one program with the words the Dock's settings need" {
 
 test "the user's values are kept before the first hide" {
     let none = DockKept {}
-    assert kept_before_hiding(DockState {}, none) == DockKept { saved: true, orientation: .Some("") }
-    assert kept_before_hiding(dock(.Some(false), .Some(0.5), "left"), none) == DockKept { saved: true, autohide: "0", delay: "0.5", orientation: .Some("left") }
-    assert kept_before_hiding(dock(.Some(true), .Some(0.0), "bottom"), none) == DockKept { saved: true, autohide: "1", delay: "0.0", orientation: .Some("bottom") }
+    assert kept_before_hiding(DockState {}, none, false) == DockKept { saved: true, orientation: .Some("") }
+    assert kept_before_hiding(dock(.Some(false), .Some(0.5), "left"), none, false) == DockKept { saved: true, autohide: "0", delay: "0.5", orientation: .Some("left") }
+    assert kept_before_hiding(dock(.Some(true), .Some(0.0), "bottom"), none, false) == DockKept { saved: true, autohide: "1", delay: "0.0", orientation: .Some("bottom") }
     // A long delay without auto-hide is no user's value either.
-    assert kept_before_hiding(dock(.Some(false), .Some(1000.0), ""), none) == DockKept { saved: true, autohide: "0", orientation: .Some("") }
+    assert kept_before_hiding(dock(.Some(false), .Some(1000.0), ""), none, false) == DockKept { saved: true, autohide: "0", orientation: .Some("") }
 }
 
 test "a Dock another app had hidden is marked as that" {
-    let kept = kept_before_hiding(dock(.Some(true), .Some(1000.0), "left"), DockKept {})
+    let kept = kept_before_hiding(dock(.Some(true), .Some(1000.0), "left"), DockKept {}, false)
     assert kept == DockKept { saved: true, foreign: true, orientation: .Some("left") }
     // The other app has put the Dock back: now the values are the user's own.
-    let again = kept_before_hiding(dock(.Some(false), .Some(0.2), "bottom"), kept)
-    assert again == DockKept { saved: true, autohide: "0", delay: "0.2", orientation: .Some("left") }
+    let again = kept_before_hiding(dock(.Some(false), .Some(0.2), "bottom"), kept, false)
+    assert again == DockKept { saved: true, autohide: "0", delay: "0.2", orientation: .Some("bottom") }
     // While it is still hidden, nothing changes.
-    assert kept_before_hiding(dock(.Some(true), .Some(1000.0), "right"), kept) == kept
+    assert kept_before_hiding(dock(.Some(true), .Some(1000.0), "right"), kept, false) == kept
 }
 
 test "values kept earlier stand when the Dock came back by itself" {
     let kept = DockKept { saved: true, autohide: "0", delay: "0.5", orientation: .Some("left") }
-    assert kept_before_hiding(dock(.Some(false), .Some(1000.0), "right"), kept) == kept
-    assert kept_before_hiding(DockState {}, kept) == kept
+    assert kept_before_hiding(dock(.Some(false), .Some(1000.0), "right"), kept, false) == kept
+    assert kept_before_hiding(DockState {}, kept, false) == kept
     // Values from a version that did not know about edges get the edge of now.
-    assert kept_before_hiding(dock(.Some(true), .Some(1000.0), "bottom"), DockKept { saved: true, autohide: "1" }).orientation == .Some("bottom")
+    assert kept_before_hiding(dock(.Some(true), .Some(1000.0), "bottom"), DockKept { saved: true, autohide: "1" }, false).orientation == .Some("bottom")
+}
+
+test "what was changed by hand while Perch ran is what goes back" {
+    let kept = DockKept { saved: true, autohide: "1", delay: "0.5", orientation: .Some("bottom") }
+    assert kept_before_hiding(dock(.Some(true), .Some(1000.0), "left"), kept, false) == DockKept { orientation: .Some("left"), ..kept.clone() }
+    assert kept_before_hiding(dock(.Some(false), .Some(1000.0), "right"), kept, false) == DockKept { autohide: "0", ..kept.clone() }
+    assert kept_before_hiding(dock(.Some(true), .Some(0.2), "right"), kept, false) == DockKept { delay: "0.2", ..kept.clone() }
+    // Auto-hide that is on can be Perch's own.
+    let off = DockKept { autohide: "0", ..kept.clone() }
+    assert kept_before_hiding(dock(.Some(true), .Some(1000.0), "right"), off, false) == off
+}
+
+test "a Dock that was given back since the last run is read anew" {
+    assert given_back(DockState {}, false) && given_back(dock(.Some(true), .Some(0.2), "left"), true)
+    // Without a ticket nobody has anything left to do, so the edge is the user's.
+    assert given_back(dock(.None, .None, "right"), false) && !given_back(dock(.None, .None, "right"), true)
+    assert !given_back(dock(.Some(false), .Some(1000.0), "left"), false)
+    let old = DockKept { saved: true, autohide: "0", delay: "0.5", orientation: .Some("bottom") }
+    assert kept_before_hiding(dock(.Some(true), .Some(0.2), "left"), old, true) == DockKept { saved: true, autohide: "1", delay: "0.2", orientation: .Some("left") }
+    assert kept_before_hiding(DockState {}, old, true) == DockKept { saved: true, orientation: .Some("") }
+}
+
+test "values written as text count" {
+    assert [text_as_flag(t) for t in ["YES", "true", "1", "No", "false", " 0 "]] == [.Some(true), .Some(true), .Some(true), .Some(false), .Some(false), .Some(false)]
+    assert text_as_flag("") is .None && text_as_flag("maybe") is .None
+    assert text_as_number("0.5") == .Some(0.5) && text_as_number(" 2 ") == .Some(2.0)
+    assert text_as_number("") is .None && text_as_number("soon") is .None
 }
 
 test "only what still holds Perch's value goes back" {
     let kept = DockKept { saved: true, autohide: "0", delay: "0.5", orientation: .Some("left") }
     let hidden = dock(.Some(true), .Some(1000.0), "right")
-    assert restoring_steps(hidden, kept, false) == [.Edge { name: "left" }, .Delay { seconds: "0.5" }, .Autohide { on: false }, .Restart]
+    assert restoring_steps(hidden, kept, false) == [.Autohide { on: false }, .Delay { seconds: "0.5" }, .Edge { name: "left" }, .Restart]
     // The user moved it by hand: the edge stands.
-    assert restoring_steps(dock(.Some(true), .Some(1000.0), "bottom"), kept, false) == [.Delay { seconds: "0.5" }, .Autohide { on: false }, .Restart]
+    assert restoring_steps(dock(.Some(true), .Some(1000.0), "bottom"), kept, false) == [.Autohide { on: false }, .Delay { seconds: "0.5" }, .Restart]
     // The user switched auto-hide off with the Dock's shortcut: that stands.
-    assert restoring_steps(dock(.Some(false), .Some(1000.0), "right"), kept, false) == [.Edge { name: "left" }, .Delay { seconds: "0.5" }, .Restart]
+    assert restoring_steps(dock(.Some(false), .Some(1000.0), "right"), kept, false) == [.Delay { seconds: "0.5" }, .Edge { name: "left" }, .Restart]
     assert restoring_steps(dock(.Some(true), .Some(0.1), "bottom"), kept, true) == []
     let bare = DockKept { saved: true, orientation: .Some("") }
-    assert restoring_steps(hidden, bare, false) == [.Unset { key: "orientation" }, .Unset { key: "autohide-delay" }, .Unset { key: "autohide" }, .Restart]
+    assert restoring_steps(hidden, bare, false) == [.Unset { key: "autohide" }, .Unset { key: "autohide-delay" }, .Unset { key: "orientation" }, .Restart]
     // A Dock that stood at the right before stays there.
-    assert restoring_steps(hidden, DockKept { saved: true, autohide: "1", orientation: .Some("right") }, false) == [.Unset { key: "autohide-delay" }, .Autohide { on: true }, .Restart]
+    assert restoring_steps(hidden, DockKept { saved: true, autohide: "1", orientation: .Some("right") }, false) == [.Autohide { on: true }, .Unset { key: "autohide-delay" }, .Restart]
 }
 
 test "auto-hide of another dock app stays at a quit and goes when the user asks for the Dock" {
     let kept = DockKept { saved: true, foreign: true, orientation: .Some("bottom") }
     let hidden = dock(.Some(true), .Some(1000.0), "right")
     assert restoring_steps(hidden, kept, false) == [.Edge { name: "bottom" }, .Restart]
-    assert restoring_steps(hidden, kept, true) == [.Edge { name: "bottom" }, .Unset { key: "autohide-delay" }, .Unset { key: "autohide" }, .Restart]
+    assert restoring_steps(hidden, kept, true) == [.Unset { key: "autohide" }, .Unset { key: "autohide-delay" }, .Edge { name: "bottom" }, .Restart]
 }
 
 test "a Dock that came back is hidden again after a rest, three times at most" {
@@ -84,9 +111,20 @@ test "a Dock that came back is hidden again after a rest, three times at most" {
     assert !should_hide_again(dock(.Some(true), .Some(1000.0), "right"), 0, .None)
 }
 
-test "the ticket has five lines" {
-    assert ticket_text(DockKept { saved: true, autohide: "1", delay: "0.5", orientation: .Some("left") }, 77) == "left\n1\n0.5\n0\n77\n"
-    assert ticket_text(DockKept { saved: true, foreign: true }, 5) == "\n\n\n1\n5\n"
+test "the ticket has five lines, and one more when Perch comes again" {
+    let kept = DockKept { saved: true, autohide: "1", delay: "0.5", orientation: .Some("left") }
+    assert ticket_text(kept, 77, false) == "left\n1\n0.5\n0\n77\n"
+    assert ticket_text(kept, 77, true) == "left\n1\n0.5\n0\n77\nagain\n"
+    assert ticket_text(DockKept { saved: true, foreign: true }, 5, false) == "\n\n\n1\n5\n"
+}
+
+test "a ticket is read back, and a broken one is none" {
+    for kept in [DockKept { saved: true, autohide: "1", delay: "0.5", orientation: .Some("left") }, DockKept { saved: true, foreign: true, orientation: .Some("") }] {
+        for again in [false, true] { assert ticket_in(ticket_text(kept, 77, again)) == .Some((kept.clone(), 77)) }
+    }
+    // One of a version that did not write its number.
+    assert ticket_in("left\n1\n\n0\n") == .Some((DockKept { saved: true, autohide: "1", orientation: .Some("left") }, 0))
+    for text in ["", "left\n", "left\nyes\n\n0\n7\n", "left\n1\nsoon\n0\n7\n", "left\n1\n\n\n7\n"] { assert ticket_in(text) is .None }
 }
 
 test "the Dock is on screen when its window covers the main display" {
@@ -104,20 +142,42 @@ test "the line in the log" {
     assert showing_line("x", 0.0 / 0.0, 1e300, 0, false, 0.0) == "x system Dock on screen: pointer 0,0 buttons 0 dragging no sinceHide 0s\n"
 }
 
-/// A Mac made up for these tests.
-struct FakeMac { dock: DockState, kept: DockKept, ticket: bool, helpers: u64, log: Vec<str>, stuck: bool }
+/// A Mac made up for these tests. `shown` is what the running Dock has read: it reads its settings only
+/// when it starts.
+struct FakeMac {
+    dock: DockState
+    shown: DockState
+    kept: DockKept = DockKept {}
+    ticket: Option<(DockKept, u32)> = Option.None
+    helpers: u64 = 0
+    log: Vec<str> = []
+    /// Nothing that is written stays.
+    stuck: bool = false
+    /// The acts with this word in them fail, so many times.
+    broken: str = ""
+    times: u64 = 0
+    /// The disk takes no ticket.
+    full: bool = false
+    /// The copy of Perch that is asked now, and those that run.
+    me: u32 = 1
+    alive: Vec<u32> = [1]
+}
 
 priv fn fake_mac(start: DockState, stuck: bool) -> std.sync.Mutex<FakeMac> {
-    std.sync.Mutex.new(FakeMac { dock: start.clone(), kept: DockKept {}, ticket: false, helpers: 0, log: [], stuck })
+    std.sync.Mutex.new(FakeMac { dock: start.clone(), shown: start.clone(), stuck })
 }
 
 /// What the tests see and change of it.
 shareable service Peek {
     fn log() -> Vec<str>
     fn dock() -> DockState
+    fn shown() -> DockState
     fn set(d: DockState)
     fn has_ticket() -> bool
     fn helpers() -> u64
+    fn breaks(word: str, times: u64)
+    fn fills(full: bool)
+    fn be(pid: u32, alive: [u32])
 }
 
 layer DockDesk.Fake(start: DockState, stuck: bool): DockDesk, Peek {
@@ -127,23 +187,47 @@ layer DockDesk.Fake(start: DockState, stuck: bool): DockDesk, Peek {
     fn act(step: DockStep) -> bool {
         mac.with { mut m =>
             let (_, words) = step.command()
-            m.log.push(std.text.join(words, " "))
+            let line = std.text.join(words, " ")
+            m.log.push(line.clone())
+            if m.times > 0 && line.contains(m.broken) {
+                m.times -= 1
+                return false
+            }
             if !m.stuck { m.dock = after(m.dock, step) }
+            if step == .Restart { m.shown = m.dock.clone() }
             !m.stuck
         }
     }
     fn kept() -> DockKept { mac.with { mut m => m.kept.clone() } }
     fn keep(k: DockKept) { mac.with { mut m => m.kept = k.clone(); m.log.push("keep") } }
     fn forget() { mac.with { mut m => m.kept = DockKept {}; m.log.push("forget") } }
-    fn leave_ticket(k: DockKept) -> bool { mac.with { mut m => m.ticket = true; m.log.push("ticket"); true } }
-    fn take_ticket() { mac.with { mut m => m.ticket = false; m.log.push("no ticket") } }
-    fn start_helper() -> bool { mac.with { mut m => m.helpers += 1; m.log.push("helper"); true } }
+    fn leave_ticket(k: DockKept, again: bool) -> bool {
+        mac.with { mut m =>
+            m.log.push(if again { "ticket, again" } else { "ticket" })
+            if !m.full { m.ticket = .Some((k.clone(), m.me)) }
+            !m.full
+        }
+    }
+    fn take_ticket() { mac.with { mut m => m.ticket = .None; m.log.push("no ticket") } }
+    fn ticket() -> Option<DockTicket> {
+        mac.with { mut m =>
+            match m.ticket.clone() {
+                .Some((kept, pid)) => .Some(DockTicket { kept, owner: if pid == m.me { .Me } else if m.alive.contains(pid) { .Other } else { .Gone } })
+                .None => .None
+            }
+        }
+    }
+    fn start_helper(k: DockKept) -> bool { mac.with { mut m => m.helpers += 1; m.log.push("helper"); true } }
 
     fn log() -> Vec<str> { mac.with { mut m => std.mem.replace(mut m.log, []) } }
     fn dock() -> DockState { mac.with { mut m => m.dock.clone() } }
+    fn shown() -> DockState { mac.with { mut m => m.shown.clone() } }
     fn set(d: DockState) { mac.with { mut m => m.dock = d.clone() } }
-    fn has_ticket() -> bool { mac.with { mut m => m.ticket } }
+    fn has_ticket() -> bool { mac.with { mut m => m.ticket is .Some(_) } }
     fn helpers() -> u64 { mac.with { mut m => m.helpers } }
+    fn breaks(word: str, times: u64) { mac.with { mut m => m.broken = word.clone(); m.times = times } }
+    fn fills(full: bool) { mac.with { mut m => m.full = full } }
+    fn be(pid: u32, alive: [u32]) { mac.with { mut m => m.me = pid; m.alive = [a for a in alive] } }
 }
 
 priv fn after(d: DockState, step: DockStep) -> DockState {
@@ -166,9 +250,9 @@ test "the values, the ticket and the helper come before the first change" {
     provide { DockDesk.Fake(DockState {}, false), std.sys.Clock.Fixed } {
         let m = DockMemory {}
         assert hide_dock(mut m)
-        assert Peek.log() == ["keep", "ticket", "helper", "write com.apple.dock autohide -bool true", "write com.apple.dock autohide-delay -float 1000.0", "write com.apple.dock orientation -string right", "Dock"]
+        assert Peek.log() == ["keep", "ticket", "helper", "write com.apple.dock autohide-delay -float 1000.0", "write com.apple.dock autohide -bool true", "write com.apple.dock orientation -string right", "Dock"]
         assert Peek.dock().is_hidden()
-        assert m == DockMemory { hidden_at: .Some(0.0), helper: true }
+        assert m == DockMemory { hidden_at: .Some(0.0), helper: true, guarded: true, kept: .Some(DockKept { saved: true, orientation: .Some("") }) }
     }
 }
 
@@ -197,7 +281,7 @@ test "a restore removes the ticket and the values last" {
         let _ = hide_dock(mut m)
         let _ = Peek.log()
         restore_dock(mut m, false)
-        assert Peek.log() == ["delete com.apple.dock orientation", "delete com.apple.dock autohide-delay", "delete com.apple.dock autohide", "Dock", "no ticket", "forget"]
+        assert Peek.log() == ["delete com.apple.dock autohide", "delete com.apple.dock autohide-delay", "delete com.apple.dock orientation", "Dock", "no ticket", "forget"]
     }
 }
 
@@ -258,5 +342,233 @@ test "the Dock's own shortcut is undone after the rest" {
         assert Peek.dock().is_hidden() && m.failures == 0
         restore_dock(mut m, false)
         assert Peek.dock() == DockState {}
+    }
+}
+
+/// The Dock of a person who set all three.
+priv fn own_dock() -> DockState { dock(.Some(false), .Some(0.5), "left") }
+
+test "one failure at the quit is made good at once" {
+    for word in ["autohide-delay", "autohide -bool", "orientation", "Dock"] {
+        provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Fixed } {
+            let m = DockMemory {}
+            let _ = hide_dock(mut m)
+            Peek.breaks(word, 1)
+            restore_dock(mut m, false)
+            assert Peek.dock() == own_dock() && Peek.shown() == own_dock()
+            assert !Peek.has_ticket() && DockDesk.kept() == DockKept {}
+        }
+    }
+}
+
+test "values that did not go back are not forgotten" {
+    for word in ["com.apple.dock", "autohide-delay", "autohide -bool", "orientation", "Dock"] {
+        provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Fixed } {
+            let m = DockMemory {}
+            let _ = hide_dock(mut m)
+            Peek.breaks(word, 99)
+            restore_dock(mut m, false)
+            // The helper goes on from here, and so does the next start.
+            assert Peek.has_ticket() && DockDesk.kept().saved
+            assert word != "autohide -bool" || Peek.dock().delay == .Some(HIDDEN_DELAY)
+            Peek.breaks("", 0)
+            Peek.be(2, [2])
+            let next = DockMemory {}
+            let _ = hide_dock(mut next)
+            restore_dock(mut next, false)
+            assert Peek.dock() == own_dock() && Peek.shown() == own_dock()
+            assert !Peek.has_ticket() && !DockDesk.kept().saved
+        }
+    }
+}
+
+test "a restart of the Dock that failed is made up for, also when the settings are right" {
+    provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Fixed } {
+        let m = DockMemory {}
+        let _ = hide_dock(mut m)
+        Peek.breaks("Dock", 2)
+        restore_dock(mut m, true)
+        assert Peek.dock() == own_dock() && Peek.shown().is_hidden() && m.restart_due
+        end_dock(mut m, false)
+        assert Peek.shown() == own_dock() && !m.restart_due && !Peek.has_ticket()
+    }
+}
+
+test "the Dock comes back when Perch's settings were deleted meanwhile" {
+    for asked in [false, true] {
+        provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Fixed } {
+            let m = DockMemory {}
+            let _ = hide_dock(mut m)
+            DockDesk.forget()
+            DockDesk.take_ticket()
+            restore_dock(mut m, asked)
+            assert Peek.dock() == own_dock()
+        }
+    }
+}
+
+test "a ticket left by a power cut stands in for lost settings" {
+    for hides in [true, false] {
+        provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Fixed } {
+            let first = DockMemory {}
+            let _ = hide_dock(mut first)
+            DockDesk.forget()
+            Peek.be(2, [2])
+            let next = DockMemory {}
+            if hides {
+                let _ = hide_dock(mut next)
+                assert !DockDesk.kept().foreign && Peek.dock().is_hidden()
+            }
+            restore_dock(mut next, false)
+            assert Peek.dock() == own_dock() && !Peek.has_ticket()
+        }
+    }
+}
+
+test "a ticket that could not be written is written when there is room" {
+    provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Fixed } {
+        let m = DockMemory {}
+        Peek.fills(true)
+        assert !hide_dock(mut m)
+        keep_dock_hidden(mut m)
+        assert !Peek.has_ticket() && !m.guarded
+        Peek.fills(false)
+        keep_dock_hidden(mut m)
+        assert Peek.has_ticket() && m.guarded && Peek.helpers() == 1
+        let _ = Peek.log()
+        keep_dock_hidden(mut m)
+        assert Peek.log() == []
+    }
+}
+
+test "changes from after a crash are kept, and not those from before it" {
+    let wish = dock(.Some(true), .Some(0.2), "left")
+    provide { DockDesk.Fake(DockState {}, false), std.sys.Clock.Fixed } {
+        let first = DockMemory {}
+        let _ = hide_dock(mut first)
+        // The helper has given the Dock back and taken the ticket. Perch's settings still say `saved`.
+        DockDesk.take_ticket()
+        Peek.set(wish)
+        let next = DockMemory {}
+        let _ = hide_dock(mut next)
+        restore_dock(mut next, false)
+        assert Peek.dock() == wish
+    }
+}
+
+test "what the user sets in System Settings while Perch runs is there after the quit" {
+    let start = dock(.Some(true), .None, "bottom")
+    for (change, wish) in [
+        (dock(.Some(true), .Some(1000.0), "left"), dock(.Some(true), .None, "left"))
+        (dock(.Some(false), .Some(1000.0), "right"), dock(.Some(false), .None, "bottom"))
+    ] {
+        provide { DockDesk.Fake(start, false), std.sys.Clock.Test } {
+            let m = DockMemory {}
+            let _ = hide_dock(mut m)
+            Peek.set(change)
+            std.sys.Clock.sleep(std.time.seconds(21))
+            keep_dock_hidden(mut m)
+            assert Peek.dock().is_hidden()
+            restore_dock(mut m, false)
+            assert Peek.dock() == wish
+        }
+    }
+}
+
+test "auto-hide goes back on a Mac that did not take the long delay" {
+    for start in [DockState {}, dock(.Some(false), .Some(0.5), "left")] {
+        provide { DockDesk.Fake(start, false), std.sys.Clock.Fixed } {
+            let m = DockMemory {}
+            Peek.breaks("-float 1000", 99)
+            let _ = hide_dock(mut m)
+            assert Peek.dock().autohide == .Some(true) && m.failures == 1
+            restore_dock(mut m, false)
+            assert Peek.dock() == start && !Peek.has_ticket() && !DockDesk.kept().saved
+        }
+    }
+}
+
+test "of two copies of Perch the one that stays keeps the Dock and the values" {
+    provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Test } {
+        Peek.be(1, [1, 2])
+        let a = DockMemory {}
+        let _ = hide_dock(mut a)
+        Peek.be(2, [1, 2])
+        let b = DockMemory {}
+        let _ = hide_dock(mut b)
+        // The first one quits: the Dock is the second one's now.
+        Peek.be(1, [1, 2])
+        end_dock(mut a, true)
+        assert Peek.dock().is_hidden() && Peek.has_ticket() && DockDesk.kept().saved
+        Peek.be(2, [2])
+        end_dock(mut b, true)
+        assert Peek.dock() == own_dock() && !Peek.has_ticket()
+    }
+}
+
+test "the older copy of two hides the Dock again and still knows the values" {
+    provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Test } {
+        Peek.be(1, [1, 2])
+        let a = DockMemory {}
+        let _ = hide_dock(mut a)
+        Peek.be(2, [1, 2])
+        let b = DockMemory {}
+        let _ = hide_dock(mut b)
+        end_dock(mut b, true)
+        assert Peek.dock() == own_dock() && !Peek.has_ticket()
+        Peek.be(1, [1])
+        std.sys.Clock.sleep(std.time.seconds(21))
+        keep_dock_hidden(mut a)
+        assert Peek.dock().is_hidden() && Peek.has_ticket()
+        end_dock(mut a, true)
+        assert Peek.dock() == own_dock()
+    }
+}
+
+test "after a quit nothing hides the Dock, and a switch-off that was not done is done" {
+    provide { DockDesk.Fake(dock(.Some(true), .Some(1000.0), "bottom"), false), std.sys.Clock.Test } {
+        let m = DockMemory {}
+        // Another dock app had hidden it first, and the user switched the option off.
+        let _ = hide_dock(mut m)
+        end_dock(mut m, false)
+        assert Peek.dock() == dock(.None, .None, "bottom")
+        std.sys.Clock.sleep(std.time.seconds(60))
+        let _ = hide_dock(mut m)
+        keep_dock_hidden(mut m)
+        restore_dock(mut m, false)
+        assert Peek.dock() == dock(.None, .None, "bottom") && !Peek.has_ticket()
+    }
+}
+
+test "the user's wish for the Dock is written down before it is carried out" {
+    provide { DockDesk.Fake(dock(.Some(true), .Some(1000.0), "bottom"), false), std.sys.Clock.Fixed } {
+        let m = DockMemory {}
+        let _ = hide_dock(mut m)
+        Peek.breaks("com.apple.dock", 99)
+        restore_dock(mut m, true)
+        assert DockDesk.kept() == DockKept { saved: true, orientation: .Some("bottom") }
+        assert DockDesk.ticket() == .Some(DockTicket { kept: DockDesk.kept(), owner: .Me })
+    }
+}
+
+test "a restart of Perch leaves the Dock hidden and says so on the ticket" {
+    provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Fixed } {
+        let m = DockMemory {}
+        let _ = hide_dock(mut m)
+        let _ = Peek.log()
+        leave_dock_hidden(mut m)
+        end_dock(mut m, true)
+        assert Peek.log() == ["ticket, again"] && Peek.dock().is_hidden() && m.ended
+    }
+}
+
+test "a quit long after a restart that failed gives the Dock back" {
+    provide { DockDesk.Fake(own_dock(), false), std.sys.Clock.Test } {
+        let m = DockMemory {}
+        let _ = hide_dock(mut m)
+        leave_dock_hidden(mut m)
+        std.sys.Clock.sleep(std.time.seconds(31))
+        end_dock(mut m, true)
+        assert Peek.dock() == own_dock() && !Peek.has_ticket()
     }
 }

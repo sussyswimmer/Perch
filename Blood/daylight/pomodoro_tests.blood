@@ -113,6 +113,19 @@ test "the count of the day starts again after midnight" {
     assert b.timer.today == PomodoroDay { day: "2026-06-02", focus_seconds: 3.0 }
 }
 
+test "the count of the day goes on when it was saved in another calendar" {
+    let t = utc("2026-06-01 23:59:58")
+    // The same day as the Swift app saves it on a Mac set to the Buddhist, and to the Japanese calendar.
+    for (day, next) in [("2569-06-01", "2569-06-02"), ("0008-06-01", "0008-06-02")] {
+        let saved = PomodoroDay { day: day.clone(), sessions: 3, focus_seconds: 4_500.0 }
+        let b = Bench { timer: Pomodoro.open(PomodoroSettings {}, saved, time.TimeZone.utc(), t), t }
+        assert b.timer.today == saved
+        b.toggle()
+        b.pass(4)
+        assert b.timer.today == PomodoroDay { day: next.clone(), focus_seconds: 3.0 }
+    }
+}
+
 test "new minutes count for a phase that has not started yet" {
     let b = bench(PomodoroSettings {})
     b.timer.change(PomodoroSettings { focus: 50 }, mut b.out)

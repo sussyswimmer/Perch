@@ -10,6 +10,10 @@ pub struct Snippets {
     /// Counts the lists, so that a hit is never looked up in a list that came later.
     priv edition: i64 = 0
     priv recent: str = ""
+    /// Counts the hits.
+    priv hits: i64 = 0
+    /// The last hit, until something is typed or clicked after it. 0 for none.
+    priv fresh: i64 = 0
     priv taken: std.Set<u16> = std.Set.new()
 }
 
@@ -31,7 +35,7 @@ pub fn Snippets.load(mut s: Snippets, triggers: [str]) -> i64 {
     usable.sort_by_key({ one => -std.text.grapheme_count(one.0).to_i64() })
     s.longest = if usable.is_empty() { 0 } else { std.text.grapheme_count(usable[0].0) }
     s.triggers = usable
-    s.recent = ""
+    s.forget()
     s.edition += 1
     s.edition
 }
@@ -40,10 +44,17 @@ pub fn Snippets.load(mut s: Snippets, triggers: [str]) -> i64 {
 pub fn Snippets.wanted(s: Snippets) -> bool { s.on && !s.triggers.is_empty() }
 
 /// Another app in front means another text field: what was typed before does not count.
-pub fn Snippets.forget(mut s: Snippets) { s.recent = "" }
+pub fn Snippets.forget(mut s: Snippets) {
+    s.recent = ""
+    s.fresh = 0
+}
+
+/// True while the cursor is still right behind what was typed of the trigger. The text takes a moment to
+/// come, and by then the same number of Deletes could take something else.
+pub fn Snippets.still(s: Snippets, hit: i64) -> bool { hit != 0 && s.fresh == hit }
 
 pub fn Snippets.reset(mut s: Snippets) {
-    s.recent = ""
+    s.forget()
     s.taken.clear()
 }
 
@@ -60,6 +71,7 @@ pub fn Snippets.see(mut s: Snippets, e: Event, mut out: Vec<Act>) -> bool {
         mac.LEFT_DOWN | mac.RIGHT_DOWN => { s.forget(); false }
         mac.KEY_UP => s.taken.remove(e.code)
         mac.KEY_DOWN => {
+            s.fresh = 0
             if e.has(COMMAND) || e.has(CONTROL) || leaves(e.code) { s.forget(); return false }
             if e.code == KEY_DELETE {
                 s.recent = without_last(s.recent)
@@ -96,8 +108,10 @@ priv fn Snippets.typed(mut s: Snippets, e: Event, mut out: Vec<Act>) -> bool {
         s.recent = ""
         s.taken.insert(e.code)
         // The last character of the trigger never reaches the app, so one less is erased.
+        s.hits += 1
+        s.fresh = s.hits
         let erase = std.text.grapheme_count(trigger).to_i64() - std.text.grapheme_count(typed).to_i64()
-        tell(.SnippetHit { index, erase: std.num.max(erase, 0), edition: s.edition }, mut out)
+        tell(.SnippetHit { index, erase: std.num.max(erase, 0), edition: s.edition, hit: s.hits }, mut out)
         return true
     }
     false

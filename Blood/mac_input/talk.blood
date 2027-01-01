@@ -31,6 +31,13 @@ pub fn Talk.reset(mut t: Talk, flags: u64, mut out: Vec<Act>) {
     t.say(.Interrupted, mut out)
 }
 
+/// The tap was replaced, and the key can have been let go between the old one and the new one. While it is
+/// still down the take goes on: it is often Swoop's own work that has the tap replaced.
+pub fn Talk.remade(mut t: Talk, flags: u64, mut out: Vec<Act>) {
+    if t.holding && !t.rules.trigger.may_be_down(flags) { t.reset(flags, mut out) }
+    t.was_down = t.rules.trigger.down(flags) || (t.was_down && t.rules.trigger.may_be_down(flags))
+}
+
 /// True keeps the event from the app: only Return and Esc during a take.
 pub fn Talk.see(mut t: Talk, e: Event, mut out: Vec<Act>) -> bool {
     if !t.rules.on { return false }

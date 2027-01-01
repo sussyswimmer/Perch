@@ -2,7 +2,8 @@
 ///
 /// The order is what makes it safe. The user's values are kept first, then the ticket is written and
 /// the helper started, and only then is the Dock changed. Whatever ends Perch after that, its quit,
-/// the helper or its next start finds the values and puts them back.
+/// the helper or its next start finds the values and puts them back. They are let go only when the
+/// Dock has them again.
 namespace mac_windows
 
 /// What the Dock needs of the Mac. Each call waits, so they belong on a worker.
@@ -15,37 +16,90 @@ pub shareable service DockDesk {
     fn kept() -> DockKept
     fn keep(k: DockKept)
     fn forget()
-    /// Writes the ticket in one piece. False when it cannot be written.
-    fn leave_ticket(k: DockKept) -> bool
+    /// Writes the ticket in one piece. `again` when a new copy of Perch follows this one at once.
+    /// False when it cannot be written.
+    fn leave_ticket(k: DockKept, again: bool) -> bool
     fn take_ticket()
-    /// Starts the helper that watches this copy of Perch. False when it did not start.
-    fn start_helper() -> bool
+    /// The ticket on the disk, also one of an earlier run.
+    fn ticket() -> Option<DockTicket>
+    /// Starts the helper that watches this copy of Perch, and gives it the values by word as well.
+    /// False when it did not start.
+    fn start_helper(k: DockKept) -> bool
+}
+
+/// The values on the disk, and whose they are.
+@derive(Eq, Show)
+pub struct DockTicket { pub kept: DockKept, pub owner: DockOwner }
+
+@derive(Copy, Eq, Show)
+pub enum DockOwner {
+    /// This copy of Perch.
+    Me
+    /// Another copy, and it is running.
+    Other
+    /// A copy that has ended. After a power cut its helper is gone too, and the ticket is all there is.
+    Gone
 }
 
 /// What Perch remembers about the Dock while it runs.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct DockMemory {
     /// When Perch last hid it, in seconds of a clock that only runs forwards.
     pub hidden_at: Option<f64> = Option.None
     /// Writes in a row that did not leave the Dock hidden, for example on a managed Mac.
     pub failures: u32 = 0
-    /// One helper is enough for the whole run: it reads the ticket only when Perch is gone.
+    /// One helper is enough for the whole run: it reads the ticket again and again.
     pub helper: bool = false
+    /// The ticket is written and the helper runs.
+    pub guarded: bool = false
+    /// The user's values while the Dock is hidden, for when Perch's settings are deleted meanwhile.
+    pub kept: Option<DockKept> = Option.None
+    /// The Dock has its settings back but was not started again, so it still shows the old ones.
+    pub restart_due: bool = false
+    /// When Perch said that a new copy follows this one, by the same clock.
+    pub reopening_at: Option<f64> = Option.None
+    /// The quit has put the Dock back. Nothing hides it after that.
+    pub ended: bool = false
     /// Checks in a row that found the Dock on screen.
     pub showing: u32 = 0
 }
 
+/// A quit later than this after the word of a new copy is not the one that makes room for it: the new
+/// copy could not be opened, and Perch went on.
+priv const REOPENING_SECONDS: f64 = 30.0
+
 priv fn clock() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1e9 }
 
-/// Hides the Dock and keeps what it needs to put it back. True when the helper guards it: otherwise
-/// a crash leaves the Dock hidden until Perch starts again. Waits.
+/// The user's values from wherever they still are: Perch's settings, its memory, the ticket.
+priv fn known(m: DockMemory, ticket: Option<DockTicket>) -> DockKept needs { DockDesk } {
+    let stored = DockDesk.kept()
+    if stored.saved { return stored }
+    if m.kept.clone() is .Some(kept) { return kept }
+    if ticket is .Some(t) { return t.kept.clone() }
+    // An edge alone is from a version that kept it apart.
+    stored
+}
+
+priv fn is_of_other(ticket: Option<DockTicket>) -> bool { if ticket is .Some(t) { t.owner == .Other } else { false } }
+
+/// Leaves the values with those who put the Dock back when Perch cannot.
+priv fn guard_dock(mut m: DockMemory, kept: DockKept) needs { DockDesk } {
+    let ticket = DockDesk.leave_ticket(kept, false)
+    if !m.helper { m.helper = DockDesk.start_helper(kept) }
+    m.guarded = ticket && m.helper
+}
+
+/// Hides the Dock and keeps what it needs to put it back. True when ticket and helper guard it. Waits.
 pub fn hide_dock(mut m: DockMemory) -> bool needs { DockDesk, std.sys.Clock } {
+    if m.ended { return true }
     let state = DockDesk.read()
-    let before = DockDesk.kept()
-    let kept = kept_before_hiding(state, before)
-    if kept != before { DockDesk.keep(kept) }
-    let ticket = DockDesk.leave_ticket(kept)
-    if !m.helper { m.helper = DockDesk.start_helper() }
+    let ticket = DockDesk.ticket()
+    let back = m.hidden_at is .None && given_back(state, ticket is .Some(_))
+    let kept = kept_before_hiding(state, known(m, ticket), back)
+    if kept != DockDesk.kept() { DockDesk.keep(kept) }
+    m.kept = .Some(kept.clone())
+    m.reopening_at = .None
+    guard_dock(mut m, kept)
     m.hidden_at = .Some(clock())
     if state.is_hidden() {
         m.failures = 0
@@ -53,27 +107,95 @@ pub fn hide_dock(mut m: DockMemory) -> bool needs { DockDesk, std.sys.Clock } {
         for step in hiding_steps() { let _ = DockDesk.act(step) }
         m.failures = if DockDesk.read().is_hidden() { 0 } else { m.failures + 1 }
     }
-    ticket && m.helper
+    m.guarded
 }
 
 /// Hides the Dock again when something turned it back on: its own shortcut, another app. Waits.
 pub fn keep_dock_hidden(mut m: DockMemory) needs { DockDesk, std.sys.Clock } {
+    if m.ended { return }
     let since: Option<f64> = match m.hidden_at { .Some(at) => .Some(clock() - at), .None => .None }
-    if should_hide_again(DockDesk.read(), m.failures, since) { let _ = hide_dock(mut m) }
+    if should_hide_again(DockDesk.read(), m.failures, since) {
+        let _ = hide_dock(mut m)
+    } else if !m.guarded && m.kept.clone() is .Some(kept) {
+        // A disk that was full can have room again.
+        guard_dock(mut m, kept)
+    }
 }
 
-/// Puts the Dock back as it was. Does nothing when Perch keeps no values, so it can always be
+/// Puts the Dock back as it was. Does nothing when nobody knows the user's values, so it can always be
 /// called. `user_asked` is true when the user switched the option off. Waits.
 ///
-/// The ticket and the values go last. If Perch dies half way, the helper does the rest: it looks at
-/// each setting before it touches it.
+/// The ticket and the values go last, and only when every act was done. Otherwise the helper goes on
+/// once Perch has ended, and the next start still knows the values.
 pub fn restore_dock(mut m: DockMemory, user_asked: bool) needs { DockDesk } {
-    let kept = DockDesk.kept()
-    if kept.saved { for step in restoring_steps(DockDesk.read(), kept, user_asked) { let _ = DockDesk.act(step) } }
-    DockDesk.take_ticket()
-    if !kept.saved { return }
-    DockDesk.forget()
+    if m.ended { return }
+    let ticket = DockDesk.ticket()
+    // Another copy of Perch hides the Dock now and has the same values. It puts them back.
+    if is_of_other(ticket) && !user_asked { return }
+    let kept = known(m, ticket)
+    if !kept.saved {
+        DockDesk.take_ticket()
+        return
+    }
+    if user_asked && kept.foreign {
+        // The user wants the Dock, whoever hid it. That is written down first, for whoever has to
+        // finish this.
+        kept.foreign = false
+        DockDesk.keep(kept)
+        let _ = DockDesk.leave_ticket(kept, false)
+    }
+    let state = DockDesk.read()
+    // A Mac that did not take the long delay, a managed one for example, can have taken the auto-hide.
+    let untaken = m.failures > 0 && !state.is_delayed()
+    let steps = restoring_steps(if untaken { DockState { delay: .Some(HIDDEN_DELAY), ..state.clone() } } else { state.clone() }, kept, user_asked)
+    if untaken && state.delay is .None { steps.retain({ step => !step.ends_delay() }) }
+    if steps.is_empty() && m.restart_due { steps.push(.Restart) }
+    m.hidden_at = .None
+    if !put_back(mut m, steps) { return }
     m.failures = 0
+    m.kept = .None
+    m.guarded = false
+    // Another copy can have hidden the Dock again meanwhile. Ticket and values are its own then.
+    if is_of_other(DockDesk.ticket()) { return }
+    DockDesk.take_ticket()
+    DockDesk.forget()
+}
+
+/// Runs the acts. True when each was done. One of them may be tried twice: more would hold up a quit.
+priv fn put_back(mut m: DockMemory, steps: [DockStep]) -> bool needs { DockDesk } {
+    let spare = true
+    let all = true
+    for step in steps {
+        // Whoever finishes this knows by the long delay that the auto-hide is Perch's.
+        if !all && step.ends_delay() { continue }
+        let done = DockDesk.act(step)
+        if !done && spare {
+            spare = false
+            done = DockDesk.act(step)
+        }
+        if step == .Restart { m.restart_due = !done }
+        all = all && done
+    }
+    all
+}
+
+/// Leaves the Dock hidden for a new copy of Perch that follows at once. When none comes, the helper
+/// puts the Dock back.
+pub fn leave_dock_hidden(mut m: DockMemory) needs { DockDesk, std.sys.Clock } {
+    let .Some(kept) = m.kept.clone() else { return }
+    m.reopening_at = .Some(clock())
+    let _ = DockDesk.leave_ticket(kept, true)
+}
+
+/// The quit: puts the Dock back, and nothing hides it again, not even a worker that had that still to
+/// do. `hiding` is false when the user had switched it off; what that left undone is done now. Waits.
+pub fn end_dock(mut m: DockMemory, hiding: bool) needs { DockDesk, std.sys.Clock } {
+    if hiding && m.reopening_at is .Some(at) && clock() - at < REOPENING_SECONDS {
+        m.ended = true
+        return
+    }
+    restore_dock(mut m, !hiding)
+    m.ended = true
 }
 
 /// The system Dock, for the whole app. One act at a time: a quit that comes while a worker still
@@ -86,8 +208,12 @@ pub shareable service SystemDock {
     fn keep_hidden()
     /// Puts it back as the user had it. `user_asked` when the user switched the option off.
     fn restore(user_asked: bool)
-    /// Tells the helper to leave the Dock alone, for a restart of Perch that hides it again at once.
+    /// To be called before Perch restarts: the Dock stays hidden for the new copy, and `end` leaves it.
     fn leave_hidden()
+    /// Tells it what the settings say at the quit. Does not wait.
+    fn quitting(hiding: bool)
+    /// The last call of a quit: puts the Dock back, and nothing hides it after that.
+    fn end()
     /// True while the Dock carries every setting Perch hides it with.
     fn is_hidden() -> bool
     /// Writes a line to ~/Library/Logs/Perch.log when the Dock stays on screen although it should be

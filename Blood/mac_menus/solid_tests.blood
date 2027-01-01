@@ -22,6 +22,13 @@ test "what shows only under the pointer is reached from the bar, and not from ou
     assert !passes(50.0, 30.0, false, false) && passes(50.0, 30.0, false, true)
 }
 
+test "a window that cannot be seen has no nets, and gets them back" {
+    let shape = Shape { solid: PARTS.to_vec(), drops: ["public.url"] }
+    assert nets_for(shape, 1.0) == 2 && nets_for(shape, 0.4) == 2
+    assert nets_for(shape, 0.0) == 0
+    assert nets_for(Shape { solid: PARTS.to_vec() }, 1.0) == 0
+}
+
 @target(os: "macos")
 test "following the pointer begins and ends" {
     provide { All } {
@@ -94,6 +101,14 @@ test "a net lies under each solid part, and is taken in again" {
         p.give(5, w, Shape { drops: kinds.clone() })
         assert mac.items_of(Kin.children(w)).is_empty()
         p.give(5, w, Shape { solid: [Area { width: 20.0, height: 20.0 }, Area { x: 40.0, width: 20.0, height: 20.0 }], drops: kinds.clone() })
+        assert mac.items_of(Kin.children(w)).len() == 2
+        // Faded out, as the dock that hides itself: nothing of it takes a click or a drag any more.
+        let parts: Vec<Area> = [Area { width: 20.0, height: 20.0 }, Area { x: 40.0, width: 20.0, height: 20.0 }]
+        Own.set_alpha(w, 0.0)
+        p.give(5, w, Shape { solid: parts.clone(), drops: kinds.clone() })
+        assert mac.items_of(Kin.children(w)).is_empty() && Passing.turned_away(w)
+        Own.set_alpha(w, 1.0)
+        p.give(5, w, Shape { solid: parts.clone(), drops: kinds.clone() })
         assert mac.items_of(Kin.children(w)).len() == 2
         p.drop(5)
         assert mac.items_of(Kin.children(w)).is_empty()

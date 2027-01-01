@@ -156,3 +156,20 @@ pub fn wall_clock(zone: time.TimeZone, t: std.time.Timestamp) -> (i64, i64, i64)
 pub fn day_key(zone: time.TimeZone, t: std.time.Timestamp) -> str {
     std.time.format_date(std.time.civil_from_days(floor_div(local(zone, unix(t)), DAY)))
 }
+
+/// The calendars of a Mac that share the months and days of the common one and count other years: the
+/// Buddhist, the one of Taiwan, and the Japanese one in its present era. How many years each is ahead.
+priv const YEARS_AHEAD: [i64; 3] = [543, -1911, -2018]
+
+/// The date at `t`, with its year counted the way `saved` counts, a date of this year or the last one.
+/// The Swift app writes dates in the calendar chosen in Language & Region, "2569-06-01" in a Buddhist
+/// one. Such a day must be known again, and written so that the Swift app knows it too.
+pub fn day_key_like(saved: str, zone: time.TimeZone, t: std.time.Timestamp) -> str {
+    let date = std.time.civil_from_days(floor_div(local(zone, unix(t)), DAY))
+    let year = std.num.parse_i64(std.text.split(saved, "-")[0]) ?? 0
+    for ahead in YEARS_AHEAD {
+        let now = date.year.to_i64() + ahead
+        if year > 0 && (year == now || year == now - 1) { return std.time.format_date(std.time.Date { year: now.to_i32(), month: date.month, day: date.day }) }
+    }
+    std.time.format_date(date)
+}

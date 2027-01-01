@@ -81,6 +81,27 @@ test "the city of a zone" {
     assert w.city_in_zone("GMT+0900", NEW_YEAR, 0, offset_at).coded() == "GMT+0900|GMT+0900|35.69|139.75"
 }
 
+/// Those of `known`, and no others. The app knows a zone only when it was asked for it in `World.open`.
+fn offset_among(known: [str], id: str, at: i64) -> Option<i64> { if known.any({ one => one == id }) { offset_at(id, at) } else { .None } }
+
+test "opening the world asks for every name a zone can have" {
+    let known: Vec<str> = []
+    let w = World.open({ id, at =>
+        if !known.contains(id) { known.push(id.clone()) }
+        offset_at(id, at)
+    })
+    // The empty zone of the grid is counted, too.
+    assert known.len() == 418 + 181
+    for id in ["Asia/Saigon", "Asia/Katmandu", "Asia/Rangoon", "Europe/Kyiv", "America/Buenos_Aires", "EST", "Singapore", "Etc/GMT+5", "GMT0"] {
+        assert known.contains(id)
+    }
+    // A Mac set to an older name of its zone, and places saved with one.
+    assert w.city_in_zone("Asia/Calcutta", NEW_YEAR, 0, { id, at => offset_among(known, id, at) }).coded() == "Asia/Calcutta|Mumbai|19.02|72.86"
+    assert w.city_in_zone("US/Eastern", NEW_YEAR, 0, { id, at => offset_among(known, id, at) }).coded() == "US/Eastern|Eastern|40.75|-73.98"
+    let label = "Asia/Calcutta|My town|10.00|20.00,Asia/Tokyo|Tokyo|35.69|139.75"
+    assert globe.label(w.read_label(label, NEW_YEAR, 0, { id, at => offset_among(known, id, at) })) == label
+}
+
 test "a search finds cities by the start of a word, then by country" {
     let w = open()
     assert names(w.search("york", 6)) == "New York/America/New_York"

@@ -138,10 +138,10 @@ pub fn leftovers_of(app: AppRecord, context: Context, apps: AppIndex) -> Vec<Ite
         if is_there(path) { add(mut f, context, path, what, .Certain, More {}) }
     }
     for path in children(context.library("Preferences/ByHost")) {
-        if ending(path) == "plist" && begins(last_part(path), "$id.") { add(mut f, context, path, "Settings for this Mac", .Certain, More {}) }
+        if ending(path) == "plist" && begins(last_part(path), "$id.") && !is_anothers(lowered(stem(path)), low, context, apps) { add(mut f, context, path, "Settings for this Mac", .Certain, More {}) }
     }
     add_shared(mut f, context, apps, low)
-    add_agents(mut f, context, low)
+    add_agents(mut f, context, apps, low)
     if app.executable is .Some(program) {
         let folder = context.library("Logs/DiagnosticReports")
         let reports = [p.clone() for p in children(folder) if is_crash_report(p, program)]
@@ -167,14 +167,46 @@ pub fn leftovers_of(app: AppRecord, context: Context, apps: AppIndex) -> Vec<Ite
     out
 }
 
+/// True when an identifier is a name, or stands at its beginning or its end.
+priv fn carries(name: str, id: str) -> bool { same(name, id) || begins(name, "$id.") || ends(name, ".$id") || begins(name, "group.$id.") }
+
+/// True when a name that carries this app's identifier carries a longer one of another app: what
+/// com.google.Chrome.canary keeps is not Chrome's. Both are in small letters.
+priv fn is_anothers(name: str, low: str, context: Context, apps: AppIndex) -> bool needs { std.sys.Fs, Mac } {
+    for app in apps.apps {
+        let id = lowered(app.bundle_id)
+        if letter_count(id) > letter_count(low) && carries(name, id) { return true }
+    }
+    if !context.real() { return false }
+    // The Mac also knows apps outside the app folders. A helper inside an app is no app of its own.
+    for id in longer_ids(name, low) {
+        let path = Mac.app_for(id) ?? continue
+        if !path.contains(".app/") && !path.contains("/.Trash") && is_there(path) { return true }
+    }
+    false
+}
+
+/// What a name gives for identifiers that are longer than this one: a part less from its end each
+/// time when it begins with it, and from its beginning when it ends with it.
+priv fn longer_ids(name: str, low: str) -> Vec<str> {
+    let parts = pieces(if begins(name, "group.") { without_first(name, 6) } else { name.clone() }, ".")
+    let at_start = begins(std.text.join(parts, "."), "$low.")
+    let out: Vec<str> = []
+    while parts.len() > pieces(low, ".").len() {
+        out.push(std.text.join(parts, "."))
+        let _ = parts.remove(if at_start { parts.len() - 1 } else { 0 }) catch { _ => break }
+    }
+    out
+}
+
 /// Shared data. A container named after the app is certain. One named after its team is certain only
 /// when no other installed app comes from that team.
 priv fn add_shared(mut f: Finding, context: Context, apps: AppIndex, low: str) needs { std.sys.Fs, Mac } {
     for path in children(context.library("Group Containers")) {
         let name = last_part(path)
         let lower = lowered(name)
-        if same(lower, low) || begins(lower, "$low.") || ends(lower, ".$low") || same(lower, "group.$low") || begins(lower, "group.$low.") {
-            add(mut f, context, path, "Shared data", .Certain, More {})
+        if carries(lower, low) {
+            if !is_anothers(lower, low, context, apps) { add(mut f, context, path, "Shared data", .Certain, More {}) }
             continue
         }
         let team = f.app.team.clone() ?? continue
@@ -189,17 +221,20 @@ priv fn add_shared(mut f: Finding, context: Context, apps: AppIndex, low: str) n
 }
 
 /// Launch agents named after the app, or that start a program inside it.
-priv fn add_agents(mut f: Finding, context: Context, low: str) needs { std.sys.Fs, Mac } {
+priv fn add_agents(mut f: Finding, context: Context, apps: AppIndex, low: str) needs { std.sys.Fs, Mac } {
     for path in children(context.library("LaunchAgents")) {
         if ending(path) != "plist" { continue }
         let agent = settings(path) ?? .Other
         let named = false
+        let anothers = false
         for name in [lowered(stem(path)), lowered(agent.text("Label") ?? "")] {
-            if same(name, low) || begins(name, "$low.") || ends(name, ".$low") { named = true }
+            if !(same(name, low) || begins(name, "$low.") || ends(name, ".$low")) { continue }
+            named = true
+            if is_anothers(name, low, context, apps) { anothers = true }
         }
         // One of the two can say /var and the other /private/var, or go through a link.
         let within = if program_of(agent) is .Some(program) { is_in(followed(rooted(program)), followed(f.app.path)) } else { false }
-        if named || within { add(mut f, context, path, "Starts at login", .Certain, More { own: within }) }
+        if named && !anothers || within { add(mut f, context, path, "Starts at login", .Certain, More { own: within }) }
     }
 }
 
@@ -214,7 +249,7 @@ priv fn add_makers(mut f: Finding, context: Context, apps: AppIndex, low: str) n
     ] {
         for path in children(context.system("Library/$folder")) {
             let name = lowered(last_part(path))
-            if same(name, low) || begins(name, "$low.") || alone && begins(name, "$maker.") {
+            if (same(name, low) || begins(name, "$low.") || alone && begins(name, "$maker.")) && !is_anothers(name, low, context, apps) {
                 add(mut f, context, path, what, .Admin, More { locked: .Some(NEEDS_ADMINISTRATOR) })
             }
         }
@@ -222,7 +257,7 @@ priv fn add_makers(mut f: Finding, context: Context, apps: AppIndex, low: str) n
     for folder in ["Internet Plug-Ins", "QuickLook", "Spotlight", "PreferencePanes"] {
         for path in children(context.library(folder)) {
             let id = lowered(bundle_id_of(path) ?? continue)
-            if begins(id, "$low.") || alone && begins(id, "$maker.") {
+            if (begins(id, "$low.") || alone && begins(id, "$maker.")) && !is_anothers(id, low, context, apps) {
                 add(mut f, context, path, "Plug-in", .Likely, More { reason: .Some("Its identifier starts like the app's") })
             }
         }

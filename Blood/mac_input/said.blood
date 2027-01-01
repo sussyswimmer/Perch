@@ -13,6 +13,7 @@ pub enum TalkSaid { Pressed, Interrupted, Released, Enter, Cancel }
 
 @derive(Copy, Eq, Show)
 pub enum Said {
+    // In the next ones `code` is `KEY_Q` or `KEY_W`, wherever the keyboard has that letter.
     /// ⌘Q (or ⌘W) is held. Show the sign for the time it takes, then ask `Taps.hold_over`.
     HoldBegan { code: u16, serial: i64 }
     /// The hold ended early, or one press was enough: hide the sign.
@@ -44,15 +45,19 @@ pub enum Said {
     /// A letter that narrows the list.
     SwitchTyped { typed: Typed }
     /// A snippet's trigger is complete: erase `erase` characters, then put in the text of the snippet
-    /// at `index` of the list that was given as `edition`.
-    SnippetHit { index: i64, erase: i64, edition: i64 }
+    /// at `index` of the list that was given as `edition`. `Hits.take_back` erases, and knows by the number
+    /// `hit` whether it still may.
+    SnippetHit { index: i64, erase: i64, edition: i64, hit: i64 }
     /// A play key for the chosen player: 16 play or pause, 17 and 19 next, 18 and 20 previous.
     Media { key: i64 }
+    /// A play key went down, repeated or came up, and went on to the system. For keeping Music shut.
+    MediaSeen { key: i64 }
     /// A key was pressed without ⌘ or ⌃.
     KeyTyped
     /// A tap of several fingers on the trackpad that stands for the middle button.
     FingersTapped
-    /// macOS switched the tap off for a moment; it is on again, and nothing held is remembered.
+    /// macOS switched the tap off, and nothing held is remembered. It is on again, or cannot be: ask
+    /// `Taps.follow` now.
     Missed
     /// One of Perch's own hot keys.
     HotKey { number: u32 }
@@ -116,13 +121,14 @@ priv fn parts(s: Said) -> (u32, i64, i64) {
         .SwitchQuitApp => (19, 0, 0)
         .SwitchErase => (20, 0, 0)
         .SwitchTyped { typed } => (21, packed(typed), 0)
-        .SnippetHit { index, erase, edition } => (22, index, erase << 32 | edition & 0xFFFFFFFF)
+        .SnippetHit { index, erase, edition, hit } => (22, hit << 32 | index & 0xFFFFFFFF, erase << 32 | edition & 0xFFFFFFFF)
         .Media { key } => (23, key, 0)
         .KeyTyped => (24, 0, 0)
         .FingersTapped => (25, 0, 0)
         .Missed => (26, 0, 0)
         .HotKey { number } => (27, number.to_i64(), 0)
         .Watched { mark, what } => (28, what.head() | mark.to_i64() << 56, what.tail())
+        .MediaSeen { key } => (29, key, 0)
     }
 }
 
@@ -161,13 +167,14 @@ pub fn heard(note: mac.Note) -> Option<Said> {
         19 => .SwitchQuitApp
         20 => .SwitchErase
         21 => .SwitchTyped { typed: unpacked(a) }
-        22 => .SnippetHit { index: a, erase: b >> 32, edition: b & 0xFFFFFFFF }
+        22 => .SnippetHit { index: a & 0xFFFFFFFF, erase: b >> 32, edition: b & 0xFFFFFFFF, hit: a >> 32 }
         23 => .Media { key: a }
         24 => .KeyTyped
         25 => .FingersTapped
         26 => .Missed
         27 => .HotKey { number: (a & 0xFFFFFFFF).to_u32() }
         28 => .Watched { mark: (a >> 56 & 0xFF).to_u8(), what: Watch.read(a, b) }
+        29 => .MediaSeen { key: a }
         _ => return .None
     }
     .Some(said)

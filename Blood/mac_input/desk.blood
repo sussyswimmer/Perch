@@ -8,7 +8,10 @@ namespace mac_input
 pub struct Desk {
     /// The stages, the first to see an event first.
     pub hand: Hand = Hand {}
+    /// The play keys are for the chosen player.
     pub media: bool = false
+    /// Someone wants to hear of the play keys that go on to the system.
+    pub music: bool = false
     pub typing: bool = false
     pub wheel: Wheel = Wheel {}
     pub buttons: Buttons = Buttons {}
@@ -53,6 +56,7 @@ pub fn Desk.decide(mut d: Desk, e: Event) -> Answer {
 
 priv fn Desk.tools(mut d: Desk, mut e: Event, mut out: Vec<Act>) -> bool {
     if d.hand.see(e, mut out) || media_see(d.media, e, mut out) { return true }
+    media_heard(d.music, e, mut out)
     typing_see(d.typing, e, mut out)
     if d.wheel.turn(mut e, mut out) || d.buttons.click(e, mut out) || d.keys.press(mut e, mut out) { return true }
     d.swoop.see(e, mut out) || d.dictation.see(e, mut out) || d.snippets.see(e, mut out) || d.ring.see(e, mut out)
@@ -62,7 +66,7 @@ priv fn Desk.tools(mut d: Desk, mut e: Event, mut out: Vec<Act>) -> bool {
 pub fn Desk.events(d: Desk) -> u64 {
     let out = 0u64
     if d.hand.rules.on { out |= mac.mask([mac.KEY_DOWN, mac.KEY_UP, mac.LEFT_DOWN, mac.RIGHT_DOWN, mac.OTHER_DOWN]) }
-    if d.media { out |= mac.mask([mac.SYSTEM_KEY]) }
+    if d.media || d.music { out |= mac.mask([mac.SYSTEM_KEY]) }
     if d.typing { out |= mac.mask([mac.KEY_DOWN]) }
     if d.wheel.rules.wanted() { out |= mac.mask([mac.SCROLL]) }
     if d.buttons.rules.wanted() { out |= mac.mask([mac.OTHER_DOWN, mac.OTHER_UP]) }
@@ -79,16 +83,32 @@ pub fn Desk.events(d: Desk) -> u64 {
 /// True when some stage needs to know what a key press types. Asked for nothing else.
 pub fn Desk.reads_text(d: Desk) -> bool { d.snippets.wanted() || d.switcher.active() }
 
-/// macOS switched the tap off for a moment, and keys went by unseen. `flags` are the modifiers that are
-/// down now.
+/// macOS switched the tap off, and keys went by unseen. `flags` are the modifiers that are down now, and 0 when
+/// the tap does not come back, because nobody will see them let go.
 pub fn Desk.missed(mut d: Desk, flags: u64) -> Vec<Act> {
     let out: Vec<Act> = []
+    d.buttons.forget()
     if d.keys.rules.wanted() { d.keys.forget(mut out) }
     if d.swoop.rules.on { d.swoop.reset(flags, mut out) }
     if d.dictation.rules.on { d.dictation.reset(flags, mut out) }
     if d.snippets.on { d.snippets.reset() }
     if d.ring.rules.on { d.ring.reset(flags, mut out) }
+    d.switcher.remade(flags, mut out)
     tell(.Missed, mut out)
+    out
+}
+
+/// The rules of one stage changed, and the tap of all was replaced for it. That takes a moment, in which a key
+/// can be let go unseen. What is known to be still down goes on, so that a stage does not notice what another
+/// one needed. `flags` are the modifiers that are down now.
+pub fn Desk.remade(mut d: Desk, flags: u64) -> Vec<Act> {
+    let out: Vec<Act> = []
+    d.keys.remade(mut out)
+    d.swoop.remade(flags, mut out)
+    d.dictation.remade(flags, mut out)
+    d.snippets.forget()
+    d.ring.remade(flags, mut out)
+    d.switcher.remade(flags | d.keys.adds(), mut out)
     out
 }
 
@@ -104,6 +124,13 @@ pub fn Desk.set_inputs(mut d: Desk, rules: InputRules) {
     d.keys.rules = rules.keys.clone()
     if !rules.wheel.smooth { d.wheel.glide.end() }
     if !rules.keys.wanted() { d.keys.forget(mut unsaid) }
+}
+
+/// Where the letters of ⌘Q, ⌘W, ⌘[ and ⌘] are on this keyboard. `Taps.read_keys` asks macOS for them.
+pub fn Desk.set_letters(mut d: Desk, letters: Letters) {
+    d.buttons.letters = letters
+    d.keys.letters = letters
+    d.switcher.letters = letters
 }
 
 /// The key for speaking, to dictation or to Swoop.

@@ -3,6 +3,8 @@ namespace mac_input
 
 pub struct Switch {
     pub on: bool = false
+    /// Where Q and W are.
+    pub letters: Letters = Letters {}
     priv session: bool = false
     /// Counts the sessions, so that the loop can end the one it means and no other.
     priv number: i64 = 0
@@ -15,6 +17,10 @@ pub fn Switch.active(s: Switch) -> bool { s.session }
 
 /// Ends the session with that number, unless a newer one has begun since.
 pub fn Switch.finish(mut s: Switch, session: i64) { if s.number == session { s.session = false } }
+
+/// The tap was replaced, and ⌘ can have been let go between the old one and the new one. `flags` are the
+/// modifiers that are down now.
+pub fn Switch.remade(mut s: Switch, flags: u64, mut out: Vec<Act>) { if flags & COMMAND == 0 { s.end(.SwitchCommitted, mut out) } }
 
 /// Turns the switcher on or off. What was going on is over either way.
 pub fn Switch.set(mut s: Switch, on: bool) {
@@ -69,7 +75,13 @@ priv fn Switch.key(mut s: Switch, e: Event, mut out: Vec<Act>) -> bool {
     s.taken.insert(e.code)
     // The selection may run along with a key that is held, but one press of Q or W ends one app or
     // window, not every one that slides into its place.
-    if e.again && (e.code is KEY_Q | KEY_W) { return true }
+    let quit = e.code == s.letters.q
+    let close = e.code == s.letters.w
+    if e.again && (quit || close) { return true }
+    if quit || close {
+        tell(if quit { .SwitchQuitApp } else { .SwitchCloseWindow }, mut out)
+        return true
+    }
     match e.code {
         KEY_TAB => tell(.SwitchStep { by: if e.has(SHIFT) { -1 } else { 1 } }, mut out)
         KEY_GRAVE | KEY_LEFT => tell(.SwitchStep { by: -1 }, mut out)
@@ -78,8 +90,6 @@ priv fn Switch.key(mut s: Switch, e: Event, mut out: Vec<Act>) -> bool {
         KEY_UP_ARROW => tell(.SwitchRow { by: -1 }, mut out)
         KEY_RETURN | KEY_ENTER => s.end(.SwitchCommitted, mut out)
         KEY_ESCAPE => s.end(.SwitchCancelled, mut out)
-        KEY_W => tell(.SwitchCloseWindow, mut out)
-        KEY_Q => tell(.SwitchQuitApp, mut out)
         KEY_DELETE => tell(.SwitchErase, mut out)
         // Any other letter or digit narrows the list. W and Q stay Close and Quit.
         _ => if letter(e.typed) is .Some(typed) { tell(.SwitchTyped { typed }, mut out) }

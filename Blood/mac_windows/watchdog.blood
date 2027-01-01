@@ -1,49 +1,83 @@
 /// The helper that gives the Dock back when Perch dies without quitting: a crash, a force quit.
 ///
 /// While the Dock is hidden, the user's values stand in a small file, the ticket. The helper waits
-/// for Perch to end, reads the ticket and puts the Dock back. A normal quit removes the ticket
-/// first, and the helper then does nothing.
+/// for Perch to end, reads the ticket and puts the Dock back. A normal quit has put the Dock back
+/// itself and taken the ticket away, and the helper then does nothing.
 namespace mac_windows
 
+/// The words after `/bin/sh`: the script, the pid of Perch, the path of the ticket, and the values that
+/// hold until a ticket says something else.
+pub fn watchdog_words(pid: u32, ticket: str, kept: DockKept) -> Vec<str> {
+    ["-c", WATCHDOG.clone(), "perch-watchdog", "${pid}", ticket.clone(), (kept.orientation ?? "").clone(), kept.autohide.clone(), kept.delay.clone(), if kept.foreign { "1" } else { "0" }]
+}
+
 /// Waits for Perch to end, then restores the Dock the way `restore_dock` does: each setting goes
-/// back only if it still holds the value Perch gave it. Its words are the pid of Perch and the path
-/// of the ticket.
+/// back only if it still holds the value Perch gave it.
 ///
-/// It is the script of the Swift app, letter for letter: after an update the helper of one copy may
-/// read the ticket of the other.
+/// It is the script of the Swift app, made safe for what can go wrong around it. It reads and leaves
+/// the same ticket, because after an update the helper of one copy may meet the ticket of the other.
+///
+/// - It remembers the values of the last ticket. When the ticket could not be written, or is gone with
+///   Perch's whole folder, a Dock that still holds all three of Perch's values is given back with them.
+/// - With a ticket it always starts the Dock again: Perch can have died after the last setting and
+///   before the restart, and then only the restart is missing.
+/// - The ticket goes last, and stays when `defaults` does not work. The next start of Perch reads it.
 pub const WATCHDOG: str = r#"pid="$1"
 ticket="$2"
-while kill -0 "$pid" 2>/dev/null; do sleep 2; done
-[ -f "$ticket" ] || exit 0
-{ IFS= read -r orientation; IFS= read -r autohide; IFS= read -r delay; IFS= read -r foreign; IFS= read -r owner; } < "$ticket"
-[ -z "$owner" ] || [ "$owner" = "$pid" ] || exit 0
-rm -f "$ticket"
-changed=0
-if [ "$(defaults read com.apple.dock orientation 2>/dev/null)" = "right" ] && [ "$orientation" != "right" ]; then
-  if [ -z "$orientation" ]; then
-    defaults delete com.apple.dock orientation
-  else
-    defaults write com.apple.dock orientation -string "$orientation"
-  fi
+orientation="$3"
+autohide="$4"
+delay="$5"
+foreign="$6"
+look() {
+  owner=none
+  note=
+  [ -f "$ticket" ] || return
+  { IFS= read -r l1; IFS= read -r l2; IFS= read -r l3; IFS= read -r l4; IFS= read -r l5; IFS= read -r note; } < "$ticket"
+  case "$l4" in 0 | 1) ;; *) return ;; esac
+  owner="${l5:-$pid}"
+  if [ "$owner" = "$pid" ]; then orientation="$l1" autohide="$l2" delay="$l3" foreign="$l4"; fi
+}
+value() { defaults read com.apple.dock "$1" 2>/dev/null; }
+delayed() {
+  now=$(value autohide-delay)
+  [ "${now%%.*}" -ge 1000 ] 2>/dev/null
+}
+put() {
+  if [ -z "$3" ]; then defaults delete com.apple.dock "$1"; else defaults write com.apple.dock "$1" "$2" "$3"; fi || bad=1
   changed=1
-fi
-now=$(defaults read com.apple.dock autohide-delay 2>/dev/null)
-if [ "$foreign" != "1" ] && [ "${now%%.*}" -ge 1000 ] 2>/dev/null; then
-  if [ -z "$delay" ]; then
-    defaults delete com.apple.dock autohide-delay
-  else
-    defaults write com.apple.dock autohide-delay -float "$delay"
-  fi
-  if [ "$(defaults read com.apple.dock autohide 2>/dev/null)" = "1" ]; then
-    if [ -z "$autohide" ]; then
-      defaults delete com.apple.dock autohide
-    elif [ "$autohide" = "1" ]; then
-      defaults write com.apple.dock autohide -bool true
-    else
-      defaults write com.apple.dock autohide -bool false
+}
+back() {
+  bad=0
+  defaults read com.apple.dock >/dev/null 2>&1 || bad=1
+  if [ "$foreign" != "1" ] && delayed; then
+    if [ "$(value autohide)" = "1" ]; then
+      case "$autohide" in "") was= ;; 1) was=true ;; *) was=false ;; esac
+      put autohide -bool "$was"
     fi
+    if [ "$bad" = "0" ]; then put autohide-delay -float "$delay"; fi
   fi
+  if [ "$(value orientation)" = "right" ] && [ "$orientation" != "right" ]; then put orientation -string "$orientation"; fi
+  [ "$bad" = "0" ]
+}
+while kill -0 "$pid" 2>/dev/null; do look; sleep 2; done
+look
+tries=0
+while [ "$owner" = "$pid" ] && [ "$note" = "again" ] && [ "$tries" -lt 10 ]; do sleep 1; tries=$((tries + 1)); look; done
+changed=0
+if [ "$owner" = "$pid" ]; then
   changed=1
+elif [ "$owner" != "none" ] || ! delayed || [ "$(value autohide)" != "1" ] || [ "$(value orientation)" != "right" ]; then
+  exit 0
 fi
-if [ "$changed" = "1" ]; then killall Dock; fi
+tries=0
+until back; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 5 ] || break
+  sleep 2
+  look
+  [ "$owner" = "$pid" ] || [ "$owner" = "none" ] || exit 0
+done
+if [ "$changed" = "1" ]; then killall Dock || { sleep 2; killall Dock; }; fi
+look
+if [ "$bad" = "0" ] && [ "$owner" = "$pid" ]; then rm -f "$ticket"; fi
 exit 0"#

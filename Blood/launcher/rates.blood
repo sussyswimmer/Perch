@@ -9,11 +9,11 @@ pub const RATES_WAIT: u64 = 10
 priv const NEVER: f64 = -62135769600.0
 
 pub struct Rates {
-    /// Units of each currency for one dollar.
+    /// Units of each currency for one dollar. Saved as `rates.values`, a table of numbers and not of texts.
     pub values: std.Map<str, f64>
-    /// The service's own stamp, which can be a day old, so it cannot say when to ask again.
+    /// The service's own stamp, which can be a day old, so it cannot say when to ask again. Saved as `rates.time`.
     pub time: f64 = 0.0
-    /// When Perch last got rates.
+    /// When Perch last got rates. Saved as `rates.fetched`.
     pub fetched: f64 = 0.0
     pub loading: bool = false
     asked: f64 = NEVER

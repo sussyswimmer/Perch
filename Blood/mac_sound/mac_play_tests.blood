@@ -144,7 +144,7 @@ test "a media key is read from the event a tap gets" {
 
 @target(os: "macos")
 test "the watch for Music begins and ends" {
-    provide { KeyWatch, KeyEvent, Process, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime = objc.DarwinBlockRuntime } {
+    provide { KeyWatch, Process, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime = objc.DarwinBlockRuntime } {
         let w = watch_music(mac.Inbox { reader: -1, writer: -1 }, 4)
         unwatch_music(mut w)
         unwatch_music(mut w)

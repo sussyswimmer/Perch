@@ -75,6 +75,19 @@ priv fn write_words(key: str, kind: str, value: str) -> (str, Vec<str>) {
     (DEFAULTS.clone(), ["write", DOCK_DOMAIN.clone(), key.clone(), kind.clone(), value.clone()])
 }
 
+/// A yes or no that someone wrote as text, as `defaults write com.apple.dock autohide YES` does. The
+/// Dock takes it for one, so it counts as the user's.
+pub fn text_as_flag(text: str) -> Option<bool> {
+    match text.trim().lower() {
+        "yes" | "true" | "1" => .Some(true)
+        "no" | "false" | "0" => .Some(false)
+        _ => .None
+    }
+}
+
+/// A number that someone wrote as text.
+pub fn text_as_number(text: str) -> Option<f64> { .Some(std.num.parse_f64(text.trim()) catch { _ => return .None }) }
+
 /// What Perch keeps of the Dock as it stands. The long delay is never kept as the user's value: it
 /// only ever comes from a dock app.
 priv fn snapshot(state: DockState, foreign: bool, orientation: Option<str>) -> DockKept {
@@ -83,46 +96,67 @@ priv fn snapshot(state: DockState, foreign: bool, orientation: Option<str>) -> D
     DockKept { saved: true, foreign, autohide: autohide.clone(), delay, orientation: orientation.clone() }
 }
 
-/// What has to be kept before the Dock is hidden, given what was kept before.
-pub fn kept_before_hiding(state: DockState, before: DockKept) -> DockKept {
+/// True when the Dock that a run of Perch finds at its start has been given back since the last one,
+/// by the helper for example. What was kept then is old: the user may have changed the Dock since.
+/// While there is a ticket nobody has finished the work, so a Dock at Perch's edge is still Perch's.
+pub fn given_back(state: DockState, has_ticket: bool) -> bool {
+    (state.delay ?? 0.0) < HIDDEN_DELAY && !(has_ticket && state.orientation == .Some(PARKED_EDGE))
+}
+
+/// What has to be kept before the Dock is hidden, given what was kept before. `back` is the answer of
+/// `given_back` at the first hide of a run, and false after that.
+pub fn kept_before_hiding(state: DockState, before: DockKept, back: bool) -> DockKept {
     let next = before.clone()
+    // Perch writes only one edge, so any other was chosen since.
+    if state.orientation is .Some(edge) && edge != PARKED_EDGE { next.orientation = .Some(edge.clone()) }
     if !before.saved {
         // A Dock that already has the long delay was hidden by another dock app, so its auto-hide
         // values say nothing about what the user had before.
-        next = snapshot(state, state.is_delayed(), before.orientation)
-    } else if !state.is_delayed() && before.foreign {
-        // The other app has put the Dock back, so these are the user's own values.
-        next = snapshot(state, false, before.orientation)
+        next = snapshot(state, state.is_delayed(), next.orientation)
+    } else if back {
+        next = snapshot(state, false, .None)
+    } else if before.foreign {
+        // When the other app has put the Dock back, these are the user's own values.
+        if !state.is_delayed() { next = snapshot(state, false, next.orientation) }
+    } else {
+        // The Dock was shown again after Perch hid it, by its own shortcut or in System Settings. What
+        // Perch never writes was changed by hand and stands. A setting that is gone and auto-hide
+        // that is on say nothing, because that can be Perch's own doing.
+        if state.delay is .Some(s) && s < HIDDEN_DELAY { next.delay = "${s}" }
+        if state.autohide == .Some(false) && next.autohide == "1" { next.autohide = "0" }
     }
-    // Otherwise the earlier values stand: the Dock was shown again after Perch hid it (its own
-    // shortcut, a crash), and what it holds now is partly Perch's own.
 
-    // The edge is kept once, while it is still the user's.
+    // A Dock without an edge of its own stands at the bottom, and goes back to having none.
     if next.orientation is .None { next.orientation = .Some((state.orientation ?? "").clone()) }
     next
 }
 
-/// Hides the Dock. The auto-hide comes before the delay, and the restart comes last.
+/// Hides the Dock. The long delay is the sign that the auto-hide is Perch's, so it is the first to
+/// come and, of the two, the last to go: a Perch that ends between two acts leaves no auto-hide that
+/// looks like the user's. The Dock itself sees nothing of it before the restart.
 pub fn hiding_steps() -> Vec<DockStep> {
-    [.Autohide { on: true }, .Delay { seconds: "${HIDDEN_DELAY}" }, .Edge { name: PARKED_EDGE.clone() }, .Restart]
+    [.Delay { seconds: "${HIDDEN_DELAY}" }, .Autohide { on: true }, .Edge { name: PARKED_EDGE.clone() }, .Restart]
 }
+
+/// True for the act that takes the long delay away.
+pub fn DockStep.ends_delay(step: DockStep) -> bool { match step { .Delay { .. } => true, .Unset { key } => key == DELAY, _ => false } }
 
 /// Puts the user's values back. Each one goes back only if the Dock still holds Perch's value:
 /// anything changed by hand in the meantime stands. Auto-hide that another dock app had set is left
 /// as found when Perch quits; when the user asks for the Dock, it is shown either way.
 pub fn restoring_steps(state: DockState, kept: DockKept, user_asked: bool) -> Vec<DockStep> {
     let steps: Vec<DockStep> = []
-    let edge = kept.orientation ?? ""
-    if state.orientation == .Some(PARKED_EDGE) && edge != PARKED_EDGE {
-        steps.push(if edge == "" { .Unset { key: ORIENTATION.clone() } } else { .Edge { name: edge.clone() } })
-    }
     if (state.delay ?? 0.0) >= HIDDEN_DELAY && (user_asked || !kept.foreign) {
-        steps.push(if kept.delay == "" { .Unset { key: DELAY.clone() } } else { .Delay { seconds: kept.delay.clone() } })
         // Auto-hide goes back only if it is still on. When the user switched it off since (the
         // Dock's shortcut), that choice stands.
         if state.autohide == .Some(true) {
             steps.push(if kept.autohide == "" { .Unset { key: AUTOHIDE.clone() } } else { .Autohide { on: kept.autohide == "1" } })
         }
+        steps.push(if kept.delay == "" { .Unset { key: DELAY.clone() } } else { .Delay { seconds: kept.delay.clone() } })
+    }
+    let edge = kept.orientation ?? ""
+    if state.orientation == .Some(PARKED_EDGE) && edge != PARKED_EDGE {
+        steps.push(if edge == "" { .Unset { key: ORIENTATION.clone() } } else { .Edge { name: edge.clone() } })
     }
     if !steps.is_empty() { steps.push(.Restart) }
     steps
@@ -139,9 +173,20 @@ pub fn should_hide_again(state: DockState, failures: u32, seconds_since: Option<
 
 /// The five lines the helper reads when Perch dies. The last one names the copy that wrote them:
 /// after an update the new copy writes its own, and the helper of the copy it replaced then leaves
-/// the Dock alone.
-pub fn ticket_text(kept: DockKept, pid: u32) -> str {
-    "${kept.orientation ?? ""}\n${kept.autohide}\n${kept.delay}\n${if kept.foreign { "1" } else { "0" }}\n${pid}\n"
+/// the Dock alone. A sixth line, `again`, says that a new copy follows at once, so the helper gives it
+/// a moment to write its own. The helper of the Swift app reads five lines and never sees it.
+pub fn ticket_text(kept: DockKept, pid: u32, again: bool) -> str {
+    "${kept.orientation ?? ""}\n${kept.autohide}\n${kept.delay}\n${if kept.foreign { "1" } else { "0" }}\n${pid}\n${if again { "again\n" } else { "" }}"
+}
+
+/// What a ticket says, and the number of the copy that wrote it, or 0. `None` for a file that is none:
+/// a power cut can leave one empty.
+pub fn ticket_in(text: str) -> Option<(DockKept, u32)> {
+    let lines = [l.clone() for l in text.split("\n")]
+    if lines.len() < 5 || !(lines[1] == "" || lines[1] == "0" || lines[1] == "1") || !(lines[3] == "0" || lines[3] == "1") { return .None }
+    if lines[2] != "" && text_as_number(lines[2]) is .None { return .None }
+    let owner = std.num.parse_u32(lines[4]) ?? 0
+    .Some((DockKept { saved: true, foreign: lines[3] == "1", autohide: lines[1].clone(), delay: lines[2].clone(), orientation: .Some(lines[0].clone()) }, owner))
 }
 
 /// True when this row of the window list is the Dock covering the main screen. The Dock keeps no

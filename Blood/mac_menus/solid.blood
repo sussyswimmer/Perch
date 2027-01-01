@@ -41,11 +41,11 @@ priv const COMING: u64 = 0x01 | 0x80 | 0x400
 pub struct Shape { pub solid: Vec<Area> = [], pub kept: Vec<Area> = [], pub drops: Vec<str> = [] }
 
 /// `spots` are the places macOS watches and `nets` the windows for drags, one for each solid part;
-/// `watched` is those parts and `frame` the window, both as they were then. `held` while a button
-/// that was pressed on this window is down.
+/// `watched` is those parts, `frame` the window and `cast` the number of nets it was to have, all as
+/// they were then. `held` while a button that was pressed on this window is down.
 priv struct Clear {
     host: u64, window: mac.Obj, shape: Shape, held: bool = false
-    spots: Vec<mac.Obj> = [], nets: Vec<mac.Obj> = [], watched: Vec<Area> = [], frame: Area = Area {}
+    spots: Vec<mac.Obj> = [], nets: Vec<mac.Obj> = [], watched: Vec<Area> = [], frame: Area = Area {}, cast: u64 = 0
 }
 
 /// Keeps track of every window with clear parts. One is enough for the whole app.
@@ -62,6 +62,11 @@ fn is_solid(parts: [Area], x: f64, y: f64) -> bool {
 fn lets_through(shape: Shape, x: f64, y: f64, pressed: bool, now: bool) -> bool {
     if now { !is_solid(shape.solid, x, y) } else { !pressed && !is_solid(shape.solid, x, y) && !is_solid(shape.kept, x, y) }
 }
+
+/// How many nets a window needs: one under each solid part, and none while it takes no drops or cannot
+/// be seen. A net is a window of its own, so it would go on taking clicks under a dock that faded out
+/// below the edge of the screen, where another display may be.
+fn nets_for(shape: Shape, alpha: f64) -> u64 { if alpha <= 0.0 || shape.drops.is_empty() { 0 } else { shape.solid.len() } }
 
 /// Starts to follow the pointer. Nothing when macOS refuses. For the loop only.
 pub fn follow_pointer() -> Option<Passage> needs { mac.Windows, Passing, Own, Basic, mac.Class, mac.Value, objc.Runtime, objc.BlockSys, objc.BlockRuntime } {
@@ -87,7 +92,7 @@ pub fn follow_pointer() -> Option<Passage> needs { mac.Windows, Passing, Own, Ba
 }
 
 /// Tells which parts of a window take clicks; the rest lets them through from now on. Call it again
-/// when they change. False while there is no such window. For the loop only.
+/// when they change, and when the window fades out or comes back. False while there is no such window. For the loop only.
 pub fn Passage.set(p: Passage, host: u64, shape: Shape) -> bool needs { NetWork } {
     let .Some(window) = mac.Windows.of_host(host) else { return false }
     p.give(host, window, shape)
@@ -115,11 +120,15 @@ fn Passage.give(p: Passage, host: u64, window: mac.Obj, shape: Shape) needs { Ne
 priv fn Passage.watch(p: Passage, window: mac.Obj) needs { NetWork } {
     let .Some(root) = Basic.content(window) else { return }
     let f = area(mac.Windows.frame(window))
+    let alpha = Own.alpha(window)
     let old = std.hot.try_with_box_mut<Vec<Clear>, Option<Clear>>(p.list) { mut all =>
         match all.find_index({ c => c.window == window }) {
-            .Some(i) => if all[i].watched == all[i].shape.solid && all[i].frame == f { .None } else {
+            .Some(i) => {
+                let cast = nets_for(all[i].shape, alpha)
+                if all[i].watched == all[i].shape.solid && all[i].frame == f && all[i].cast == cast { return .None }
                 all[i].watched = all[i].shape.solid.clone()
                 all[i].frame = f
+                all[i].cast = cast
                 .Some(all[i].clone())
             }
             .None => .None
@@ -129,8 +138,7 @@ priv fn Passage.watch(p: Passage, window: mac.Obj) needs { NetWork } {
     for s in c.spots { Passing.unwatch(root, s); mac.Value.release(s) }
     let spots: Vec<mac.Obj> = []
     let nets = c.nets.clone()
-    let wanted = if c.shape.drops.is_empty() { 0 } else { c.watched.len() }
-    while nets.len() > wanted {
+    while nets.len() > c.cast {
         let net = nets.pop() catch { _ => break }
         take_in(window, net)
     }
@@ -141,7 +149,7 @@ priv fn Passage.watch(p: Passage, window: mac.Obj) needs { NetWork } {
         let s = Passing.spot(Basic.alloc(Passing.spot_cls()), rect(Area { y, ..a }), COMING, p.hearer, .None)
         Passing.watch(root, s)
         spots.push(s)
-        if i >= wanted { continue }
+        if i >= c.cast { continue }
         if i == nets.len() {
             let .Some(net) = cast_net(window, p.list) else { continue }
             nets.push(net)
@@ -200,7 +208,8 @@ fn look(list: u64) needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Run
             let w = all[i].window
             let f = area(mac.Windows.frame(w))
             let now = Passing.turned_away(w)
-            let next = lets_through(all[i].shape, at.x - f.x, f.y + f.height - at.y, all[i].held, now)
+            // A window that faded out has nothing to click, wherever it lies.
+            let next = Own.alpha(w) <= 0.0 || lets_through(all[i].shape, at.x - f.x, f.y + f.height - at.y, all[i].held, now)
             if next == now { continue }
             Own.set_ignores_mouse(w, next)
             if next { tell_left(w) }

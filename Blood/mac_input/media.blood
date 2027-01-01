@@ -21,6 +21,13 @@ pub fn media_see(on: bool, e: Event, mut out: Vec<Act>) -> bool {
     true
 }
 
+/// Word of every play key, which goes on to the system: Music that opens within two seconds of one was opened
+/// by it. Its repeats and its release count too, so a key that is held long is not forgotten.
+pub fn media_heard(on: bool, e: Event, mut out: Vec<Act>) {
+    if !on || e.kind != mac.SYSTEM_KEY { return }
+    if media_press(e.special) is .Some(press) { tell(.MediaSeen { key: press.key }, mut out) }
+}
+
 /// Typing is keys without ⌘ or ⌃; shortcuts do not count. It always goes on to the app.
 pub fn typing_see(on: bool, e: Event, mut out: Vec<Act>) {
     if on && e.kind == mac.KEY_DOWN && !e.has(COMMAND) && !e.has(CONTROL) { tell(.KeyTyped, mut out) }

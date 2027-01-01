@@ -8,7 +8,7 @@ test "what the stages say comes back from the note unchanged" {
         .RingKey { code: KEY_LEFT, shift: true }, .RingKeyUp { code: KEY_LEFT }, .RingClick { backwards: true }, .RingReleased { commit: true }, .RingCancelled,
         .Talk { who: .Dictation, what: .Enter }, .Talk { who: .Swoop, what: .Cancel }, .HandSeen { escape: true }, .SwitchBegan { session: 3, backwards: true },
         .SwitchStep { by: -1 }, .SwitchRow { by: -1 }, .SwitchCommitted, .SwitchCancelled, .SwitchCloseWindow, .SwitchQuitApp, .SwitchErase,
-        .SwitchTyped { typed: Typed.of("é") }, .SnippetHit { index: 2, erase: 5, edition: 9 }, .Media { key: 16 }, .KeyTyped, .FingersTapped, .Missed,
+        .SwitchTyped { typed: Typed.of("é") }, .SnippetHit { index: 2, erase: 5, edition: 9, hit: 7 }, .Media { key: 16 }, .MediaSeen { key: 19 }, .KeyTyped, .FingersTapped, .Missed,
         .HotKey { number: 117 },
     ]
     for s in all { assert same_back(s) }

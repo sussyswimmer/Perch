@@ -31,7 +31,12 @@ pub fn KeyRules.needs_caps(r: KeyRules) -> bool { r.super_on && r.super_code == 
 
 pub struct Keys {
     pub rules: KeyRules = KeyRules {}
+    /// Where Q and W are.
+    pub letters: Letters = Letters {}
     priv super_down: bool = false
+    /// The keyboard itself has said during this hold that the super key is down, so its word that the key is
+    /// up counts too. There may be keyboards that say nothing about the key.
+    priv super_sure: bool = false
     /// Presses that were dropped because the key bounced.
     priv dropped: std.Set<u16> = std.Set.new()
     priv last_up: std.Map<u16, f64> = std.Map.new()
@@ -50,12 +55,28 @@ pub const SECOND_TAP: f64 = 0.6
 /// The tap missed events for a moment, so nothing that is remembered about held keys is sure.
 pub fn Keys.forget(mut k: Keys, mut out: Vec<Act>) {
     k.super_down = false
+    k.super_sure = false
+    k.dropped.clear()
     k.kept.clear()
     k.tapped.clear()
     k.holding = .None
     k.serial += 1
     out.push(.Tell { said: .HoldEnded })
 }
+
+/// The tap was replaced, and a key can have been let go between the old one and the new one. Presses that were
+/// kept stay on their lists, because their key may still be down; a new press takes it off.
+pub fn Keys.remade(mut k: Keys, mut out: Vec<Act>) {
+    // The next key press asks the keyboard, if this keyboard answers.
+    k.super_down = k.super_down && k.super_sure
+    k.end_hold(mut out)
+}
+
+/// The modifiers that the super key stands for right now. macOS does not know of them.
+pub fn Keys.adds(k: Keys) -> u64 { if k.super_down { k.rules.super_flags } else { 0 } }
+
+/// The key whose state at the keyboard is to be told in `Event.super_key`.
+pub fn Keys.asks(k: Keys) -> Option<u16> { if k.rules.super_on { .Some(k.rules.super_code) } else { .None } }
 
 /// One key press, release or change of the modifiers. True keeps it from the app.
 pub fn Keys.press(mut k: Keys, mut e: Event, mut out: Vec<Act>) -> bool {
@@ -71,27 +92,53 @@ pub fn Keys.press(mut k: Keys, mut e: Event, mut out: Vec<Act>) -> bool {
 priv fn Keys.key(mut k: Keys, down: bool, mut e: Event, mut out: Vec<Act>) -> bool {
     let r = k.rules
     if r.needs_caps() && e.code == KEY_F18 {
-        k.super_down = down
+        k.super_goes(down, e)
         return true
+    }
+    if down { k.ask_super(e) }
+    if down && !e.again {
+        // A press that is new means the last one is over, also when its release never came: a field for a
+        // password keeps it from Perch.
+        k.kept.remove(e.code)
+        if k.is_held(e.code) { k.end_hold(mut out) }
     }
     if r.debounce && k.bounced(down, e) { return true }
     if r.super_on && k.super_down {
         e.flags = e.flags & ~HELD | r.super_flags
         return false
     }
-    let quit = e.code == KEY_Q
-    let close = e.code == KEY_W
+    let quit = e.code == k.letters.q
+    let close = e.code == k.letters.w
     if (r.double_tap || r.shift_guard) && (quit || close) { return k.guarded(down, mut e, mut out) }
     let asks = (quit && r.quit_hold) || (close && r.close_hold)
     if asks && (e.held() == COMMAND || k.is_held(e.code)) { return k.hold(down, e, mut out) }
     false
 }
 
+priv fn Keys.super_goes(mut k: Keys, down: bool, e: Event) {
+    k.super_down = down
+    k.super_sure = down && e.super_key == .Some(true)
+}
+
+/// Lets go of a super key that was let go unseen, or every key would be a shortcut from then on.
+priv fn Keys.ask_super(mut k: Keys, e: Event) {
+    if !k.super_down { return }
+    match e.super_key {
+        .Some(true) => k.super_sure = true
+        .Some(false) => if k.super_sure { k.super_down = false }
+        .None => {}
+    }
+}
+
+/// `KEY_Q` or `KEY_W`, as the loop is told of them.
+priv fn Keys.name(k: Keys, code: u16) -> u16 { if code == k.letters.q { KEY_Q } else { KEY_W } }
+
 priv fn Keys.is_held(k: Keys, code: u16) -> bool { k.holding is .Some(c) && c == code }
 
 /// True for a press that came too soon after its key was let go, and for the release of one.
 priv fn Keys.bounced(mut k: Keys, down: bool, e: Event) -> bool {
     if down {
+        if !e.again { k.dropped.remove(e.code) }
         let .Some(last) = k.last_up.get_cloned(e.code) else { return false }
         if e.again || e.now - last >= k.rules.debounce_gap { return false }
         k.dropped.insert(e.code)
@@ -108,7 +155,7 @@ priv fn Keys.modifiers(mut k: Keys, e: Event, mut out: Vec<Act>) -> bool {
     if !k.rules.super_on || e.code != k.rules.super_code { return false }
     // The bit of the key itself, as the keyboard driver sets it.
     let bit = match e.code { KEY_RIGHT_COMMAND => RIGHT_COMMAND_BIT, KEY_RIGHT_OPTION => RIGHT_OPTION_BIT, _ => RIGHT_CONTROL_BIT }
-    k.super_down = e.has(bit)
+    k.super_goes(e.has(bit), e)
     true
 }
 
@@ -124,7 +171,7 @@ priv fn Keys.guarded(mut k: Keys, down: bool, mut e: Event, mut out: Vec<Act>) -
     k.kept.insert(e.code)
     if e.again { return true }
     if k.rules.shift_guard {
-        out.push(.Tell { said: .WantsShift { code: e.code } })
+        out.push(.Tell { said: .WantsShift { code: k.name(e.code) } })
         return true
     }
     if k.tapped.get_cloned(e.code) is .Some(last) && e.now - last < SECOND_TAP {
@@ -134,7 +181,7 @@ priv fn Keys.guarded(mut k: Keys, down: bool, mut e: Event, mut out: Vec<Act>) -
         return false
     }
     k.tapped.insert(e.code, e.now)
-    out.push(.Tell { said: .WantsSecond { code: e.code } })
+    out.push(.Tell { said: .WantsSecond { code: k.name(e.code) } })
     true
 }
 
@@ -150,7 +197,7 @@ priv fn Keys.hold(mut k: Keys, down: bool, e: Event, mut out: Vec<Act>) -> bool 
     k.holding = .Some(e.code)
     k.fired = false
     k.serial += 1
-    out.push(.Tell { said: .HoldBegan { code: e.code, serial: k.serial } })
+    out.push(.Tell { said: .HoldBegan { code: k.name(e.code), serial: k.serial } })
     true
 }
 
@@ -161,10 +208,10 @@ priv fn Keys.end_hold(mut k: Keys, mut out: Vec<Act>) {
     out.push(.Tell { said: .HoldEnded })
 }
 
-/// The time of hold `serial` is up. True when its key is still down and has not been let through: then
-/// the press goes to the app now, once.
+/// The time of hold `serial` of `KEY_Q` or `KEY_W` is up. True when its key is still down and has not been let
+/// through: then the press goes to the app now, once.
 pub fn Keys.hold_over(mut k: Keys, code: u16, serial: i64) -> bool {
-    if k.serial != serial || !k.is_held(code) || k.fired { return false }
+    if k.serial != serial || !k.is_held(k.letters.key(code)) || k.fired { return false }
     k.fired = true
     true
 }

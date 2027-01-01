@@ -56,8 +56,11 @@ pub struct World {
 }
 
 /// Reads the world. `offset_at` gives the seconds east of Greenwich of a zone by name at a moment in
-/// seconds since 1970, and `None` for a name that is no zone. It is asked twice for each zone.
+/// seconds since 1970, and `None` for a name that is no zone. It is asked for every name a zone can
+/// have, also those no city uses: a caller that reads a zone when it is first asked for it has them
+/// all from then on, the one this Mac is set to and those of saved places among them.
 pub fn World.open(offset_at: |str, i64| -> Option<i64>) -> World {
+    for id in more_zones() { let _ = offset_at(id, MIDWINTER) }
     let land = read_land()
     let city_zones = zones(CITY_ZONES, offset_at)
     World {

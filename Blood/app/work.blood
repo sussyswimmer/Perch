@@ -54,13 +54,18 @@ fn Lanes.send(l: Lanes, area: u32, move job: Job) {
 fn Lanes.send_long(l: Lanes, move job: Job) -> bool { l.long.send(move job) is .Ok(_) }
 
 /// No job comes after this. The workers end when they have done what is waiting.
-fn Lanes.close(move l: Lanes) {
+///
+/// The system Dock comes back here and not after the workers: one of them can wait minutes for an app
+/// that does not answer, and the person has no Dock for as long. The layout is on its way and the
+/// settings are saved by now. What a worker still has to do for the Dock does nothing after this.
+fn Lanes.close(move l: Lanes) needs { mac_windows.SystemDock } {
     let Lanes { one, two, three, four, long } = move l
     std.sync.Sink.release(move one)
     std.sync.Sink.release(move two)
     std.sync.Sink.release(move three)
     std.sync.Sink.release(move four)
     std.sync.Sink.release(move long)
+    mac_windows.SystemDock.end()
 }
 
 /// Takes jobs until there are no more. Each answer goes back to the loop, and a note wakes it.

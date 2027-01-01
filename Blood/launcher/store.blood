@@ -13,9 +13,9 @@ pub struct Memory {
     pub disabled: Vec<str>
     /// The last one used first. Saved as `launcher.emoji`.
     pub recent_emoji: Vec<str>
-    /// How often each id was used. Saved as `launcher.uses`.
+    /// How often each id was used. Saved as `launcher.uses`, a table of whole numbers and not of texts.
     pub counts: std.BTreeMap<str, i64>
-    /// When each id was last used, in seconds since 1970. Saved as `launcher.last`.
+    /// When each id was last used, in seconds since 1970. Saved as `launcher.last`, a table of numbers.
     pub last: std.BTreeMap<str, f64>
 }
 

@@ -1,0 +1,61 @@
+namespace mac_input
+
+extern service Giver { @c_symbol("perch_input_test_hold") fn body() -> std.ffi.CFn<fn(u64) -> u64> }
+
+/// A thread that takes a box for itself, for much longer than a decision about a key waits.
+@c_fn("perch_input_test_hold")
+pub fn hold_and_give_back(number: u64) -> u64 {
+    if std.hot.try_box_claim<Held>(number) is .Claimed { value } {
+        provide { Threads } { let _ = Threads.rest(300000) }
+        let _ = std.hot.try_box_put<Held>(number, value)
+    }
+    0
+}
+
+test "a line whose box is busy for long still answers" {
+    let .Ok(number) = std.hot.try_box_new_shared<Held>(Held { inner: 7, name: "busy" }) else { assert false; return }
+    provide { Threads, Giver } {
+        let plan = ThreadPlan {}
+        let other = 0u64
+        assert Threads.plan(mut plan) == 0
+        assert Threads.begin(mut other, plan, Giver.body(), number) == 0
+        let _ = Threads.plan_over(mut plan)
+        // Until the other thread has the box. A key does not wait for it for ever.
+        let tries = 0u32
+        while tries < 2000 && within<Held, u64>(number, { mut h => h.inner }) is .Some(_) {
+            tries += 1
+            let _ = Threads.rest(1000)
+        }
+        assert tries < 2000
+        // Whether the line runs is asked until there is an answer: a wrong one would make a second tap.
+        assert Line { number }.running()
+        assert line_inner(number) == .Some(7)
+        // A box that is gone is an answer too.
+        assert std.hot.try_box_drop<Held>(number)
+        assert !Line { number }.running()
+    }
+}
+
+test "a tap that macOS switches off goes back on, but not for ever" {
+    let h = Held { inner: 0, name: "test" }
+    // Now and then is nothing: each stretch of ten seconds counts for itself.
+    for i in 0..40 { assert h.goes_on(true, 100.0 + i.to_f64() * 2.0) }
+    for _ in 0..8 { assert h.goes_on(true, 1000.0) }
+    assert !h.goes_on(true, 1000.1)
+    assert h.goes_on(true, 1011.0)
+    // Without the permission it is not even tried.
+    assert !h.goes_on(false, 2000.0)
+    h.over = true
+    assert !h.goes_on(true, 3000.0)
+}
+
+test "the tap fits the stages and the permission" {
+    assert next_step(0, 0, false, false) == .Stop
+    assert next_step(5, 0, false, true) == .Start
+    assert next_step(5, 5, true, true) == .Keep
+    assert next_step(7, 5, true, true) == .Start
+    // It ended by itself.
+    assert next_step(5, 5, false, true) == .Start
+    // The permission was taken back while the tap ran.
+    assert next_step(5, 5, true, false) == .Stop
+}

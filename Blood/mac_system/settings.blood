@@ -23,13 +23,27 @@ pub enum Setting {
 /// The name that `defaults` has for the settings that count for every app.
 pub const EVERYWHERE: str = "NSGlobalDomain"
 
+/// What is saved under a name.
+@derive(Eq, Show)
+pub enum Stored {
+    Nothing
+    Known { value: Setting }
+    /// Something Perch cannot write again, such as a dictionary.
+    Other
+}
+
 /// What is saved now under `domain`, as it is on disk. `this_mac` asks for the settings that do
 /// not travel to the person's other Macs. None when it is not set, or is of another shape.
 pub fn read_setting(domain: str, key: str, this_mac: bool = false) -> Option<Setting> needs { Reading } {
+    match stored_setting(domain, key, this_mac) { .Known { value } => .Some(value.clone()), _ => .None }
+}
+
+/// The same for who has to put it back later, and must know a shape Perch cannot write from nothing.
+pub fn stored_setting(domain: str, key: str, this_mac: bool = false) -> Stored needs { Reading } {
     mac.pooled({ || {
-        let held = copy_setting(domain, key, this_mac)
-        let out = match held { .Some(o) => setting_of(o), .None => .None }
-        if held is .Some(o) { mac.Value.release(o) }
+        let .Some(o) = copy_setting(domain, key, this_mac) else { return Stored.Nothing }
+        let out: Stored = match setting_of(o) { .Some(value) => .Known { value: value.clone() }, .None => .Other }
+        mac.Value.release(o)
         out
     } })
 }

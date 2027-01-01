@@ -25,11 +25,19 @@ pub const TILT_RIGHT_SLOT: i64 = 101
 
 pub struct Buttons {
     pub rules: ButtonRules = ButtonRules {}
+    /// Where the keys for back and forward are.
+    pub letters: Letters = Letters {}
     /// Buttons whose press was taken, so that their release is taken too.
     priv taken: std.Set<i64> = std.Set.new()
     /// Presses the filter dropped.
     priv dropped: std.Set<i64> = std.Set.new()
     priv last_up: std.Map<i64, f64> = std.Map.new()
+}
+
+/// Clicks went by unseen, so a release that comes may belong to a press that reached the app.
+pub fn Buttons.forget(mut b: Buttons) {
+    b.taken.clear()
+    b.dropped.clear()
 }
 
 /// One press or release. True keeps it from the app.
@@ -47,19 +55,21 @@ pub fn Buttons.click(mut b: Buttons, e: Event, mut out: Vec<Act>) -> bool {
 
 /// What a button presses: its own keys, or back and forward as browsers, Finder and most apps with a
 /// history have them.
-priv fn ButtonRules.press(r: ButtonRules, button: i64) -> Option<Act> {
+priv fn ButtonRules.press(r: ButtonRules, button: i64, letters: Letters) -> Option<Act> {
     if r.keys.get_cloned(button) is .Some(combo) { return combo.press() }
     if !r.sides { return .None }
     match button {
-        3 => .Some(.Press { code: KEY_LEFT_BRACKET, flags: COMMAND })
-        4 => .Some(.Press { code: KEY_RIGHT_BRACKET, flags: COMMAND })
+        3 => .Some(.Press { code: letters.back, flags: COMMAND })
+        4 => .Some(.Press { code: letters.forward, flags: COMMAND })
         _ => .None
     }
 }
 
 priv fn Buttons.extra(mut b: Buttons, button: i64, down: bool, now: f64, mut out: Vec<Act>) -> bool {
-    if !down && b.taken.remove(button) { return true }
-    if down && b.rules.press(button) is .Some(press) {
+    // A release may never have come. A new press is no part of the old one either way.
+    let taken = b.taken.remove(button)
+    if !down && taken { return true }
+    if down && b.rules.press(button, b.letters) is .Some(press) {
         b.taken.insert(button)
         out.push(press)
         return true
@@ -72,6 +82,7 @@ priv fn Buttons.extra(mut b: Buttons, button: i64, down: bool, now: f64, mut out
 priv fn Buttons.settle(mut b: Buttons, button: i64, down: bool, now: f64) -> bool {
     if !b.rules.filter { return false }
     if down {
+        b.dropped.remove(button)
         let .Some(last) = b.last_up.get_cloned(button) else { return false }
         if now - last >= b.rules.gap { return false }
         b.dropped.insert(button)

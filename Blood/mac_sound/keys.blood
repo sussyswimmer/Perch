@@ -45,40 +45,25 @@ pub fn system_key(event: mac.Obj) -> Option<SystemKey> needs { KeyEvent } {
 }
 
 pub extern service KeyWatch {
-    @objc_class("NSEvent") fn cls() -> objc.ObjcClass
-    @objc("addGlobalMonitorForEventsMatchingMask:handler:") fn monitor(c: objc.ObjcClass, mask: u64, body: objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>) -> Option<mac.Obj>
-    @objc("removeMonitor:") fn end_monitor(c: objc.ObjcClass, monitor: mac.Obj)
-    @objc_block("repeatable") fn on_key(f: (Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>
     @objc("userInfo") fn facts(note: mac.Obj) -> Option<mac.Obj>
     @objc("removeObserver:") fn end_observer(center: mac.Obj, observer: mac.Obj)
 }
 
-/// Both things that have to be seen to keep Music shut. `unwatch_music` ends them.
+/// What has to be seen to keep Music shut. `unwatch_music` ends it.
 @derive(Copy, Eq, Show)
-pub struct MusicWatch { priv monitor: i64 = 0, priv observer: i64 = 0 }
+pub struct MusicWatch { priv observer: i64 = 0 }
 
 /// Before the watch begins.
 pub fn MusicWatch.none() -> MusicWatch { MusicWatch {} }
 
-/// What `a` is in the note about Music opening; in the note about a key it is the key.
+/// What `a` is in the note about Music opening.
 pub const MUSIC_OPENED: i64 = -1
 
-/// Tells when a media key was pressed and when Music opened. Both come as notes of kind `Job` with
-/// `tag`: `a` is the key, or `MUSIC_OPENED` and then `b` is the process. Keys are seen only with
-/// the Accessibility permission. For the loop only.
-pub fn watch_music(box: mac.Inbox, tag: u32) -> MusicWatch needs { KeyWatch, KeyEvent, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
-    MusicWatch { monitor: watch_keys(box, tag), observer: watch_launches(box, tag) }
-}
-
-priv fn watch_keys(box: mac.Inbox, tag: u32) -> i64 needs { KeyWatch, KeyEvent, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
-    let body = KeyWatch.on_key() { event =>
-        if event is .Some(e) && key_in(e) is .Some(key) && is_media_key(key.code) {
-            let _ = box.put(mac.Note { kind: .Job, tag, a: key.code })
-        }
-    }
-    let made = KeyWatch.monitor(KeyWatch.cls(), mac.mask([mac.SYSTEM_KEY]), body)
-    objc.block_release(move body)
-    match made { .Some(m) => mac.Value.retain(m).number(), .None => 0 }
+/// Tells when Music opened, as a note of kind `Job` with `tag`: `a` is `MUSIC_OPENED` and `b` is the process.
+/// The play key before it comes from the tap of `mac_input` (`Desk.music`, `Said.MediaSeen`): a global monitor
+/// of NSEvent would tell of it too, but on macOS 15 Perch's own panels got no clicks with one. For the loop only.
+pub fn watch_music(box: mac.Inbox, tag: u32) -> MusicWatch needs { KeyWatch, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    MusicWatch { observer: watch_launches(box, tag) }
 }
 
 priv fn watch_launches(box: mac.Inbox, tag: u32) -> i64 needs { KeyWatch, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
@@ -98,12 +83,8 @@ priv fn music_in(note: mac.Obj) -> Option<i32> needs { KeyWatch, mac.Workspace, 
     if mac.str_of(mac.Workspace.bundle_id(app)) == Player.Music.id() { .Some(mac.Workspace.pid(app)) } else { .None }
 }
 
-/// Ends both. A second call does nothing. For the loop only.
+/// Ends the watch. A second call does nothing. For the loop only.
 pub fn unwatch_music(mut w: MusicWatch) needs { KeyWatch, mac.Workspace, mac.Value } {
-    if mac.Obj.of(w.monitor) is .Some(m) {
-        KeyWatch.end_monitor(KeyWatch.cls(), m)
-        mac.Value.release(m)
-    }
     if mac.Obj.of(w.observer) is .Some(o) {
         KeyWatch.end_observer(mac.Workspace.center(mac.Workspace.shared(mac.Workspace.cls())), o)
         mac.Value.release(o)
