@@ -1,7 +1,7 @@
 /// Perch's settings in the user's defaults, under the names the Swift app used.
 namespace mac
 
-pub extern service Defaults {
+pub shareable extern service Defaults {
     @objc_class("NSUserDefaults") fn cls() -> objc.ObjcClass
     @objc("standardUserDefaults") fn standard(c: objc.ObjcClass) -> Obj
     @objc("alloc") fn alloc(c: objc.ObjcClass) -> Obj

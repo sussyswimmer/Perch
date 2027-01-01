@@ -4,7 +4,7 @@
 /// has to remember hangs on it as named numbers, so a callback finds its data without touching memory.
 namespace mac
 
-pub extern service Class {
+pub shareable extern service Class {
     fn pair(parent: objc.ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<objc.ObjcClass> = "objc_allocateClassPair"
     fn register(c: objc.ObjcClass) = "objc_registerClassPair"
     fn add_act(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"

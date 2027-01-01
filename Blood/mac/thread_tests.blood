@@ -1,0 +1,67 @@
+/// Callbacks and threads, asked of a real Mac.
+namespace mac
+
+@c_fn("perch_test_tap")
+pub fn test_tap(_proxy: u64, _kind: u32, event: Obj, _context: u64) -> Option<Obj> { .Some(event) }
+
+extern service TestTap {
+    @c_symbol("perch_test_tap") fn body() -> std.ffi.CFn<fn(u64, u32, Obj, u64) -> Option<Obj>>
+    fn key(source: Option<Obj>, code: u16, down: bool) -> Option<Obj> = "CGEventCreateKeyboardEvent"
+}
+
+@target(os: "macos")
+test "an event tap is made with the permission and refused without it" {
+    provide { Tap, TestTap, Probe } {
+        let made = tap(mask([KEY_DOWN, FLAGS_CHANGED]), TestTap.body(), 7)
+        assert made is .Some(_) || !Probe.trusted()
+        if made is .Some(port) { Tap.invalidate(port) }
+    }
+}
+
+@target(os: "macos")
+test "an event gives its key and takes other modifiers" {
+    provide { Tap, TestTap } {
+        let .Some(e) = TestTap.key(.None, 12, true) else { assert false; return }
+        assert Tap.kind(e) == KEY_DOWN
+        assert Tap.number(e, 9) == 12
+        Tap.set_flags(e, 0x100000)
+        assert Tap.flags(e) & 0x100000 != 0
+    }
+}
+
+shareable extern service Session {
+    @objc_class("NSURLSession") fn cls() -> objc.ObjcClass
+    @objc("sharedSession") fn shared(c: objc.ObjcClass) -> Obj
+    @objc("dataTaskWithURL:completionHandler:") fn task(s: Obj, url: Obj, done: objc.ObjcBlock<fn(Option<Obj>, Option<Obj>, Option<Obj>) -> ()>) -> Obj
+    @objc_block("repeatable") fn on_done(f: (Option<Obj>, Option<Obj>, Option<Obj>) -> ()) -> objc.ObjcBlock<fn(Option<Obj>, Option<Obj>, Option<Obj>) -> ()>
+    @objc("resume") fn go(t: Obj)
+}
+
+@target(os: "macos")
+test "a download hands its bytes to the loop" {
+    provide { Session, Value, Text, Pipe, Pool, Queue, objc.BlockSys, objc.BlockRuntime = objc.DarwinBlockRuntime, std.Unsafe } {
+        let box = Inbox.open()?
+        defer box.close()
+        let .Some(url) = file_url("/etc/hosts") else { assert false; return }
+        let done = Session.on_done() { data, _, failed =>
+            let size = match data { .Some(d) => Value.byte_count(d).to_i64(), .None => -1 }
+            let _ = box.put(Note { kind: .Job, a: size, b: if failed is .None { 0 } else { 1 } })
+        }
+        Session.go(Session.task(Session.shared(Session.cls()), url, done))
+        let got = box.take()
+        for _ in 0..200 { if got is .None { let_run(0.02); got = box.take() } }
+        assert got is .Some(n) && n.a > 0 && n.b == 0
+        objc.block_release(move done)
+    }
+}
+
+@target(os: "macos")
+test "a worker asks macOS in a pool of its own" {
+    provide { Probe, Value, Text, Pool, std.tasks.PoolTasks } {
+        let size = scope {
+            let t = fork { pooled() { Value.byte_count(data_of([1u8, 2u8, 3u8])) } }
+            std.tasks.Task.join_ok(move t)
+        }
+        assert size == 3
+    }
+}

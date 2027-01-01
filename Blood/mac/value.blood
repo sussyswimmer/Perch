@@ -2,7 +2,7 @@
 /// an Objective-C twin (strings, numbers, arrays, dictionaries, data, URLs) use the same calls.
 namespace mac
 
-pub extern service Value {
+pub shareable extern service Value {
     @objc("retain") fn retain(o: Obj) -> Obj
     @objc("release") fn release(o: Obj)
     @objc("isKindOfClass:") fn is_kind(o: Obj, c: objc.ObjcClass) -> bool

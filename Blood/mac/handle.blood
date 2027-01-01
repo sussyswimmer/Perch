@@ -6,7 +6,7 @@ namespace mac
 @repr(transparent) @derive(Copy, Eq)
 pub struct Obj { priv raw: u64 }
 
-pub extern service Text {
+pub shareable extern service Text {
     @objc_class("NSString") fn cls() -> objc.ObjcClass
     @objc("stringWithUTF8String:") fn make(c: objc.ObjcClass, s: std.ffi.CStr) -> Option<Obj>
     @objc("UTF8String") fn utf8(s: Obj) -> Option<std.ffi.CStr>

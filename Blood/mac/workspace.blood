@@ -1,7 +1,7 @@
 /// Running apps, and the system telling Perch when they change.
 namespace mac
 
-pub extern service Workspace {
+pub shareable extern service Workspace {
     @objc_class("NSWorkspace") fn cls() -> objc.ObjcClass
     @objc("sharedWorkspace") fn shared(c: objc.ObjcClass) -> Obj
     @objc("notificationCenter") fn center(w: Obj) -> Obj

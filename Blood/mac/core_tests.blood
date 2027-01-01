@@ -39,11 +39,15 @@ extern service Menu {
     @objc("setAction:") fn act(item: Obj, s: objc.ObjcSel)
     @objc("setTag:") fn mark(item: Obj, tag: i64)
     @objc("performActionForItemAtIndex:") fn pick(m: Obj, ix: i64)
+    @objc_class("NSApplication") fn app_cls() -> objc.ObjcClass
+    @objc("sharedApplication") fn app(c: objc.ObjcClass) -> Obj
 }
 
 @target(os: "macos")
 test "picking a menu item leaves one note with its tag" {
     provide { Class, Target, Value, Pipe, Menu, objc.Runtime } {
+        // A menu sends its action through the app object, so there has to be one.
+        let _ = Menu.app(Menu.app_cls())
         let box = Inbox.open()?
         defer box.close()
         let .Some(t) = target(box, 9) else { assert false; return }

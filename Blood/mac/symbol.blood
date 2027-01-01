@@ -1,7 +1,7 @@
 /// Functions found by name while Perch runs, for the parts of macOS that may not be there.
 namespace mac
 
-pub extern service Loader {
+pub shareable extern service Loader {
     fn load(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
     fn find(image: u64, name: std.ffi.CStr) -> u64 = "dlsym"
 }

@@ -1,0 +1,67 @@
+/// Keys, clicks and scrolling on their way to the app in front.
+///
+/// A tap runs on a thread of its own: while it decides, the whole Mac waits. Its callback lives
+/// in the package that decides, and gets one number of its own with every event.
+namespace mac
+
+pub shareable extern service Tap {
+    fn make(location: u32, place: u32, options: u32, events: u64, body: std.ffi.CFn<fn(u64, u32, Obj, u64) -> Option<Obj>>, context: u64) -> Option<Obj> = "CGEventTapCreate"
+    fn enable(port: Obj, on: bool) = "CGEventTapEnable"
+    fn invalidate(port: Obj) = "CFMachPortInvalidate"
+    fn source(alloc: Option<Obj>, port: Obj, order: i64) -> Option<Obj> = "CFMachPortCreateRunLoopSource"
+    fn add_source(run_loop: Obj, source: Obj, mode: Obj) = "CFRunLoopAddSource"
+    fn this_loop() -> Obj = "CFRunLoopGetCurrent"
+    fn run_loop() = "CFRunLoopRun"
+    fn stop_loop(run_loop: Obj) = "CFRunLoopStop"
+    @c_symbol("kCFRunLoopCommonModes") fn common_modes() -> std.ffi.Ptr<Obj>
+    fn flags(e: Obj) -> u64 = "CGEventGetFlags"
+    fn set_flags(e: Obj, flags: u64) = "CGEventSetFlags"
+    fn number(e: Obj, field: u32) -> i64 = "CGEventGetIntegerValueField"
+    fn set_number(e: Obj, field: u32, value: i64) = "CGEventSetIntegerValueField"
+    fn real(e: Obj, field: u32) -> f64 = "CGEventGetDoubleValueField"
+    fn set_real(e: Obj, field: u32, value: f64) = "CGEventSetDoubleValueField"
+    fn place(e: Obj) -> objc.CgPoint = "CGEventGetLocation"
+    fn kind(e: Obj) -> u32 = "CGEventGetType"
+    fn time(e: Obj) -> u64 = "CGEventGetTimestamp"
+}
+
+/// The kinds of event a tap can ask for, and what macOS says when it switched a tap off.
+pub const LEFT_DOWN: u32 = 1
+pub const LEFT_UP: u32 = 2
+pub const RIGHT_DOWN: u32 = 3
+pub const RIGHT_UP: u32 = 4
+pub const MOVED: u32 = 5
+pub const LEFT_DRAGGED: u32 = 6
+pub const RIGHT_DRAGGED: u32 = 7
+pub const KEY_DOWN: u32 = 10
+pub const KEY_UP: u32 = 11
+pub const FLAGS_CHANGED: u32 = 12
+pub const SYSTEM_KEY: u32 = 14
+pub const SCROLL: u32 = 22
+pub const OTHER_DOWN: u32 = 25
+pub const OTHER_UP: u32 = 26
+pub const OTHER_DRAGGED: u32 = 27
+pub const TAP_TIMED_OUT: u32 = 0xFFFFFFFE
+pub const TAP_SWITCHED_OFF: u32 = 0xFFFFFFFF
+
+pub fn mask(kinds: [u32]) -> u64 {
+    let out = 0u64
+    for k in kinds { out = out | (1u64 << k.to_u64()) }
+    out
+}
+
+/// A tap at the head of the session, switched off until `serve` runs it. `None` without the
+/// Accessibility permission.
+pub fn tap(events: u64, body: std.ffi.CFn<fn(u64, u32, Obj, u64) -> Option<Obj>>, context: u64) -> Option<Obj> needs { Tap } {
+    let .Some(port) = Tap.make(1, 0, 0, events, body, context) else { return .None }
+    Tap.enable(port, false)
+    .Some(port)
+}
+
+/// Serves `port` on this thread until `Tap.stop_loop`.
+pub fn serve(port: Obj) needs { Tap, std.Unsafe } {
+    let .Some(source) = Tap.source(.None, port, 0) else { return }
+    Tap.add_source(Tap.this_loop(), source, Tap.common_modes().read())
+    Tap.enable(port, true)
+    Tap.run_loop()
+}

@@ -1,7 +1,7 @@
 /// Work on macOS's own background queues, and the main loop's turn while a test waits.
 namespace mac
 
-pub extern service Queue {
+pub shareable extern service Queue {
     fn global(quality: i64, flags: u64) -> Obj = "dispatch_get_global_queue"
     fn run(queue: Obj, context: u64, body: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_async_f"
     @c_symbol("kCFRunLoopDefaultMode") fn default_mode() -> std.ffi.Ptr<Obj>

@@ -1,0 +1,18 @@
+/// Autorelease pools, for work off the main loop. The main loop drains its own.
+namespace mac
+
+pub shareable extern service Pool {
+    fn push() -> u64 = "objc_autoreleasePoolPush"
+    fn pop(mark: u64) = "objc_autoreleasePoolPop"
+    @objc("retain") fn keep(o: Obj) -> Obj
+    @objc("release") fn let_go(o: Obj)
+}
+
+/// Runs `work` and then frees the objects it left behind. An `Obj` made inside is gone afterwards
+/// unless `Pool.keep` held it, and then whoever takes it calls `Pool.let_go`.
+pub fn pooled<T>(work: || -> T) -> T needs { Pool } {
+    let mark = Pool.push()
+    let out = work()
+    Pool.pop(mark)
+    out
+}
