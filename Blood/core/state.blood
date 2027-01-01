@@ -52,6 +52,8 @@ pub struct State {
     closed_at: f64 = 0.0
     /// The clicks counted when the open popover was opened, once they are known.
     clicks: Option<u64> = Option.None
+    /// When a menu opened out of the popover or the panel under the pointer, until its clicks are past; else 0.
+    menu_at: f64 = 0.0
     /// Counts the messages that changed something to see, so the app sees whether anything can have changed.
     pub turns: u64 = 0
     /// The state of the settings the features have been told of.

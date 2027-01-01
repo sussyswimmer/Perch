@@ -1,5 +1,5 @@
-/// Addresses a link tile holds.
-namespace dock
+/// The addresses link tiles hold: one rule for the tile, its menu and its picture.
+namespace film
 
 /// Schemes a link never opens: they run or mount things, or reach into another machine.
 priv const REFUSED: [str; 11] = ["file", "ssh", "sftp", "telnet", "vnc", "smb", "afp", "nfs", "ftp", "javascript", "data"]
@@ -36,6 +36,6 @@ pub fn host(address: str) -> str {
 pub fn link_name(t: layout.Tile) -> str {
     if t.label is .Some(own) && !own.is_empty() { return own.clone() }
     let site = host(address(t.path ?? "") ?? "")
-    if site.is_empty() { return (t.path ?? "Link").clone() }
-    (site.strip_prefix("www.") ?? site).clone()
+    let name = if site.is_empty() { (t.path ?? "Link").clone() } else { site.clone() }
+    (name.strip_prefix("www.") ?? name).clone()
 }

@@ -29,7 +29,10 @@ priv fn icon(mut v: ui.View<Msg>, path: str, side: f32) { v.icon("icon", path, u
 
 priv fn room(mut v: ui.View<Msg>) { v.rect("room", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } }); v.decorative() }
 
-priv fn minus(mut v: ui.View<Msg>, name: str, move msg: Msg) { film.icon_button(mut v, "remove", "minus", name, film.RAISED, 22.0, move msg) }
+priv fn minus(mut v: ui.View<Msg>, name: str, move msg: Msg) {
+    film.icon_button(mut v, "remove", "minus", name, film.RAISED, 22.0, move msg)
+    film.tip(mut v, name)
+}
 
 priv fn buttons(mut v: ui.View<Msg>, key: str, all: [(str, Msg)]) {
     film.plain_row(mut v, key, { mut v =>
@@ -77,11 +80,12 @@ pub fn State.app_cards(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
     })
     film.card(mut v, "apps", "Add Apps", { mut v =>
         let shown = matching_apps(s.apps, s.app_query)
+        let known = s.known()
         film.plain_row(mut v, "find", { mut v => s.find_field(mut v, "Search apps", "Search apps", s.app_query, { move text => .FindApp { text: move text } }); v.on_key(.Enter, ui.Mods {}, .AddFirst) })
         let empty = if !s.apps_read { "Reading Applications" } else if shown.is_empty() { "No app has that name" } else { "" }
         list(mut v, "list", 8.0 * LIST_ROW + 4.0, empty, { mut v =>
             for a in shown {
-                let inside = has_app(l, a.path, s.apps)
+                let inside = has_app(l, a.path, known)
                 line(mut v, a.path, LIST_ROW, false, { mut v =>
                     icon(mut v, a.path, 22.0)
                     film.words(mut v, "name", film.fitted(mut v, a.name, 13.0, .Regular, 350.0), 13.0, film.RAISED, if inside { film.SECONDARY } else { 1.0 })
@@ -106,7 +110,9 @@ pub fn State.app_cards(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
     film.card(mut v, "over", "Start over", { mut v => film.action_row(mut v, "copy", "Copy the apps of the system Dock", "", "Copy Apps…", .CopyDock) })
 }
 
-pub fn State.find_field(_s: State, mut v: ui.View<Msg>, name: str, hint: str, text: str, send: |move str| -> Msg) { film.field(mut v, "text", name, hint, text, film.FieldSpec { height: 28.0 }, { move t => send(move t) }) }
+pub fn State.find_field(_s: State, mut v: ui.View<Msg>, name: str, hint: str, text: str, send: |move str| -> Msg, enabled: bool = true) {
+    film.field(mut v, "text", name, hint, text, film.FieldSpec { height: 28.0, enabled }, { move t => send(move t) })
+}
 
 pub fn State.dock_line(s: State, t: layout.Tile, mut v: ui.View<Msg>) {
     let on = film.RAISED

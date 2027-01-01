@@ -14,7 +14,7 @@ pub fn demo_card(w: world.World, id: str) -> State {
 pub fn demo_preview(w: world.World, id: str, thumbs: Vec<Thumb>) -> State {
     let s = State { over: id.clone(), on_icon: id.clone(), preview_dressed: true, trusted: true, turn: 1 }
     if w.bar.spot(id) is .Some(spot) && running(spot, w) is .Some(app) {
-        s.preview = .Some(Preview { id: id.clone(), icon: spot.rect, app, loading: thumbs.is_empty(), thumbs: thumbs.clone() })
+        s.preview = .Some(Preview { loading: thumbs.is_empty(), thumbs: thumbs.clone(), ..Preview.over(spot, app) })
     }
     s
 }

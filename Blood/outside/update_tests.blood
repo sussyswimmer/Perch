@@ -5,7 +5,7 @@ priv const T0: f64 = 1767961800.0
 
 struct Desk { s: State, p: prefs.Table, w: world.World }
 
-priv fn desk() -> Desk { Desk { s: State {}, p: prefs.Table.new(), w: world.World.new(T0) } }
+priv fn desk() -> Desk { Desk { s: State { settled: true }, p: prefs.Table.new(), w: world.World.new(T0) } }
 
 priv fn Desk.hear(mut d: Desk, move msg: Msg) -> Vec<Ask> {
     let out: Vec<Ask> = []
@@ -70,6 +70,35 @@ test "a setting changed on the way is asked for at once" {
     assert question(d.hear(.News(.Settings))) is .None
     let out = d.hear(.Weather(Answer { key: "Oslo|i", said: .Found(report("Oslo")) }))
     assert (question(out) ?? Question { key: "", query: "", spot: .None, imperial: true }).query == "Rome"
+}
+
+test "the weather waits for the units of the place, unless the person chose them" {
+    let d = desk()
+    d.s.settled = false
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    assert question(d.show([.Weather])) is .None
+    let out = d.hear(.Habits(Region { imperial: false }))
+    assert question(out) == .Some(Question { key: "Oslo|m", query: "Oslo", spot: .None, imperial: false })
+    let chosen = desk()
+    chosen.s.settled = false
+    chosen.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    chosen.p.set_word(prefs.WEATHER_UNITS, "imperial")
+    assert question(chosen.show([.Weather])) is .Some(_)
+}
+
+test "the switch for the place of the Mac asks at once, also while the bar is away" {
+    let d = desk()
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    let _ = d.hear(.News(.Started))
+    d.w.bar.away = true
+    assert question(d.show([.Weather])) is .None
+    d.p.set_flag(prefs.WEATHER_USE_LOCATION, true)
+    let out = d.hear(.News(.Settings))
+    assert out.contains(.Locate) && question(out) is .Some(_)
+    // Without the tile nobody would see the answer.
+    let bare = desk()
+    bare.p.set_flag(prefs.WEATHER_USE_LOCATION, true)
+    assert bare.hear(.News(.Settings)) == []
 }
 
 test "an old report of the same place stays when the connection is gone" {
@@ -190,6 +219,20 @@ test "the line of hours follows the hand and stays on the day" {
     assert d.s.slide == .Some(104.0 * 24.0 - 400.0)
 }
 
+test "late in the day the hand takes hold of the hours where they stand" {
+    let d = desk()
+    // Opened at 23 o'clock: the line stands at its end, further right than that hour would be.
+    d.s.slide = .Some(23.0 * 104.0)
+    let end = 104.0 * 24.0 - 400.0
+    let _ = d.hear(.Slide { by: 0.0, start: true, room: 400.0 })
+    assert d.s.slide == .Some(end)
+    let _ = d.hear(.Slide { by: 30.0, start: false, room: 400.0 })
+    assert d.s.slide == .Some(end - 30.0)
+    d.s.slide = .Some(23.0 * 104.0)
+    let _ = d.hear(.Wheel { by: -30.0, room: 400.0 })
+    assert d.s.slide == .Some(end - 30.0)
+}
+
 priv fn mail() -> world.App { world.App { pid: 7, name: "Mail", bundle_id: "com.apple.mail", path: "/System/Applications/Mail.app" } }
 priv fn safari() -> world.App { world.App { pid: 8, name: "Safari", bundle_id: "com.apple.Safari", path: "/Applications/Safari.app" } }
 
@@ -211,6 +254,21 @@ test "a session keeps the apps of the list away" {
     assert d.hear(.News(.Front)) == []
     d.w.front = 7
     assert d.hear(.News(.Front)).len() == 2
+}
+
+test "the time in the notice runs down while it shows" {
+    let d = desk()
+    d.w.apps = [mail()]
+    d.w.front = 7
+    d.p.put(APPS_KEY, .Words { texts: ["com.apple.mail"] })
+    let _ = d.hear(.StartFocus)
+    for left in ["24:59", "24:58", "24:57", "24:56"] {
+        d.wait(1.0)
+        assert d.hear(.FocusTick) == [.Shared(.Retell { source: "focus", detail: "${left} of focus left" })]
+    }
+    // It is gone by now.
+    d.wait(1.0)
+    assert d.hear(.FocusTick) == []
 }
 
 test "the page in front is looked at every third second" {
@@ -281,6 +339,14 @@ test "the switches are read when the tile comes into sight" {
     assert d.hear(.News(.Bar)) == []
     let _ = d.hear(.Switches([Known { id: "wifi", on: .Some(true) }, Known { id: "trueTone", on: .None }]))
     assert d.s.is_on("wifi", d.p, d.w) && !d.s.is_on("trueTone", d.p, d.w)
+}
+
+test "a button that comes into the tile is read" {
+    let d = desk()
+    let _ = d.show([.Toggles])
+    assert d.hear(.Buttons { id: "t", label: "dnd,corners" }) == [.Label { id: "t", label: .Some("dnd,corners") }, .ReadSwitches { all: true }]
+    // Another look of the weather reads no switch.
+    assert d.hear(.Label { id: "w", label: .Some(SENTENCE) }) == [.Label { id: "w", label: .Some(SENTENCE) }]
 }
 
 test "what the buttons do" {

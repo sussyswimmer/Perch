@@ -30,10 +30,10 @@ fn State.draw_preview<M: std.Storable>(s: State, pics: film.Pictures, mut v: ui.
     v.col("pane", ui.Box { w: .Fill, h: .Fill, gap, style: pane }) { mut v =>
         v.row("app", ui.Box { h: .Fixed { pt: HEADER.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
             if !film.picture(mut v, "icon", pics, OWN_ICON) {
-                v.icon("icon", one.app.path, ui.Size { w: ICON.to_f32(), h: ICON.to_f32() }, ui.IconSpec { kind: .File, tint: .Native {} })
+                v.icon("icon", one.path, ui.Size { w: ICON.to_f32(), h: ICON.to_f32() }, ui.IconSpec { kind: .File, tint: .Native {} })
             }
             v.decorative()
-            let name = film.fitted(mut v, one.app.name, 13.0, .Semibold, one.inside().size().0.to_f32() - 2.0 * pad - 24.0)
+            let name = film.fitted(mut v, one.name, 13.0, .Semibold, one.inside().size().0.to_f32() - 2.0 * pad - 24.0)
             film.words(mut v, "name", name, 13.0, on, 1.0, .Semibold)
         }
         match one.inside() {
@@ -90,6 +90,7 @@ priv fn State.thumb<M: std.Storable>(s: State, t: Thumb, pics: film.Pictures, on
                     }
                     v.on_click(wrap(.Close { id: t.id }))
                     v.describe_label("Close Window")
+                    film.tip(mut v, "Close Window")
                 }
             }
         }

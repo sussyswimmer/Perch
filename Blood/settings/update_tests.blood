@@ -98,7 +98,6 @@ test "what a shortcut does" {
         ran(mut s, .Url, " example.com ", mut p, w, .Shared(.OpenAddress("https://example.com")))
         ran(mut s, .Url, "mailto:a@b.c", mut p, w, .Shared(.OpenAddress("mailto:a@b.c")))
         ran(mut s, .App, "", mut p, w, .Shared(world.tell("settings", "questionmark.folder", "Nothing to open", "The shortcut has no file yet")))
-        ran(mut s, .Snippet, ";x", mut p, w, .Shared(world.tell("settings", "text.badge.xmark", "No snippet ;x", "It was removed or renamed")))
         ran(mut s, .Script, "ls", mut p, w, .Script { source: "ls" })
         ran(mut s, .Script, "ls", mut p, w, .Shared(note("terminal", "The script is still running", "Its last run has not ended", 3.0)))
         assert step(mut s, .ScriptEnded { source: "ls", status: 2 }, mut p, w) == [.Shared(note("terminal", "The script failed", "It ended with status 2", 4.0))]
@@ -110,6 +109,93 @@ test "what a shortcut does" {
         s.own = [Binding { id: "b", kind: .Feature, value: "daylight.menuBar" }]
         let _ = step(mut s, .RunOwn { id: "user.b" }, mut p, w)
         assert Switch { id: "", title: "", store: .Daylight(.MenuBar) }.is_on(p)
+    }
+}
+
+test "a snippet is pasted as it is now, not as it was when the list was read last" {
+    provide { Counting } {
+        let (s, p, w) = (State { own_read: true }, prefs.Table.new(), world.World.new(0.0))
+        s.snippets = [launcher.Snippet { id: "1", trigger: ";sig", text: "old" }]
+        ran(mut s, .Snippet, ";sig", mut p, w, .Read { pane: "shortcuts" })
+        assert step(mut s, .Snippets([launcher.Snippet { id: "1", trigger: ";sig", text: "new" }]), mut p, w) == [.Snippet { text: "new" }]
+        // The list alone pastes nothing.
+        assert step(mut s, .Snippets([]), mut p, w).is_empty()
+        ran(mut s, .Snippet, ";sig", mut p, w, .Read { pane: "shortcuts" })
+        assert step(mut s, .Snippets([]), mut p, w) == [.Shared(world.tell("settings", "text.badge.xmark", "No snippet ;sig", "It was removed or renamed"))]
+    }
+}
+
+test "the shortcuts are listed each time the pane with their tile opens, and once while it is open" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        let _ = step(mut s, .Show { pane: "layout" }, mut p, w)
+        assert step(mut s, .Layout { layout: dock_of([layout.Tile.new(.Cpu)]), editing: false }, mut p, w).is_empty()
+        let with = dock_of([layout.Tile.new(.Cpu), layout.Tile.new(.Shortcuts)])
+        assert step(mut s, .Layout { layout: with.clone(), editing: false }, mut p, w) == [.ReadNames]
+        assert step(mut s, .Layout { layout: with.clone(), editing: false }, mut p, w).is_empty()
+        let _ = step(mut s, .Names(["Lights"]), mut p, w)
+        assert s.names_read
+        let _ = step(mut s, .Go { pane: "icons" }, mut p, w)
+        assert step(mut s, .Go { pane: "layout" }, mut p, w) == [.Read { pane: "layout" }, .ReadNames]
+        assert !s.names_read && s.names.is_empty()
+        let _ = step(mut s, .Close, mut p, w)
+        assert step(mut s, .Show { pane: "" }, mut p, w).any({ a => a == .ReadNames })
+    }
+}
+
+test "a picture given while the icons are in sight is looked at, as it may move" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [("/A.app", "1.png")] })
+        let _ = step(mut s, .Show { pane: "icons" }, mut p, w)
+        assert step(mut s, .News(.Settings), mut p, w).all({ a => !(a is .Read { .. }) })
+        p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [("/A.app", "1.png"), ("/B.app", "2.gif")] })
+        assert step(mut s, .News(.Settings), mut p, w).any({ a => a == .Read { pane: "icons" } })
+        assert step(mut s, .News(.Settings), mut p, w).all({ a => !(a is .Read { .. }) })
+    }
+}
+
+test "where macOS has the keys of a part, switching it on tells how to hand them over" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        s.keys.system = [launcher.SPOTLIGHT, launcher.Combo.new(21, launcher.COMMAND | launcher.SHIFT)]
+        let _ = step(mut s, .Turn { id: "launcher", on: false }, mut p, w)
+        let first = [a.clone() for a in step(mut s, .Turn { id: "launcher", on: true }, mut p, w) if a is .Question(_)]
+        assert first.len() == 1
+        let .Question(q) = first[0].clone() else { assert false; return }
+        assert q.title == launcher.spotlight_guide().question && q.answers[1].title == "Later"
+        assert q.answers[0].title == "Open Keyboard Settings" && q.answers[0].msg == .Some(.Ask(.OpenAddress(launcher.KEYBOARD_SETTINGS[0])))
+        // Once is enough for the launcher.
+        let _ = step(mut s, .Turn { id: "launcher", on: false }, mut p, w)
+        assert !step(mut s, .Turn { id: "launcher", on: true }, mut p, w).any({ a => a is .Question(_) })
+        // The permission of the screenshots is asked for first.
+        let _ = step(mut s, .Turn { id: "shots", on: false }, mut p, w)
+        let asked = step(mut s, .Turn { id: "shots", on: true }, mut p, w)
+        assert asked.any({ a => a is .Check { .. } }) && !asked.any({ a => a is .Question(_) })
+        let both = step(mut s, .Explain { permission: .Screen, why: "Because." }, mut p, w)
+        assert both.len() == 2 && both[1] == .Question(keys_guide(shots_guide()))
+        // With the permission there only the keys are left to say, and with no key held nothing is.
+        let _ = step(mut s, .Turn { id: "shots", on: false }, mut p, w)
+        let _ = step(mut s, .Turn { id: "shots", on: true }, mut p, w)
+        assert step(mut s, .Given { permission: .Screen }, mut p, w) == [.Question(keys_guide(shots_guide()))]
+        assert step(mut s, .Given { permission: .Screen }, mut p, w).is_empty()
+        s.keys.system = []
+        let _ = step(mut s, .Turn { id: "shots", on: false }, mut p, w)
+        let _ = step(mut s, .Turn { id: "shots", on: true }, mut p, w)
+        assert step(mut s, .Given { permission: .Screen }, mut p, w).is_empty()
+    }
+}
+
+test "an app the dock holds from elsewhere counts as the same app" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        s.apps = [Installed { name: "Mail", path: "/Applications/Mail.app", bundle_id: "m" }]
+        s.docked = [Installed { name: "Post", path: "/Users/a/Old/Mail.app", bundle_id: "m" }]
+        let _ = step(mut s, .Layout { layout: dock_of([layout.Tile.app("/Users/a/Old/Mail.app"), layout.Tile.new(.Cpu)]), editing: false }, mut p, w)
+        assert s.app_title("/Users/a/Old/Mail.app") == "Post"
+        assert has_app(s.layout ?? dock_of([]), "/Applications/Mail.app", s.known())
+        let _ = step(mut s, .TurnApp { path: "/Applications/Mail.app" }, mut p, w)
+        assert titles(s) == ["cpu"]
     }
 }
 

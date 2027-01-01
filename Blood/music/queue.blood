@@ -2,7 +2,8 @@
 /// sounds.
 namespace music
 
-pub const QUEUE_W: f64 = 280.0
+/// The list is 280 wide, and the space around it comes to that.
+pub const QUEUE_W: f64 = 304.0
 pub const SOUNDS_W: f64 = 280.0
 pub const SOUNDS_H: f64 = 106.0
 
@@ -18,7 +19,7 @@ pub fn State.queue_size(s: State) -> (f64, f64) { (QUEUE_W, s.queue_height()) }
 /// The inside of a popover of this feature.
 pub fn popover<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     if name == VOLUME || name == CARD_VOLUME { tracks.volume(mut v, s.now(w), film.GROUND, { move a => wrap(.Act { at: CARD, act: move a }) }) }
-    if name == QUEUE { v.col("queue", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v => queue_list(s, mut v, 256.0, { move m => wrap(move m) }) } }
+    if name == QUEUE { v.col("queue", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v => queue_list(s, mut v, 280.0, { move m => wrap(move m) }) } }
     if name == SOUNDS_PANEL { sounds_panel(p, mut v, { move m => wrap(move m) }) }
 }
 
@@ -37,6 +38,7 @@ pub fn queue_list<M: std.Storable>(s: State, mut v: ui.View<M>, room: f32, wrap:
             v.end(move g)
             v.on_click(wrap(.Skip { id: track.id.clone() }))
             v.describe_label("${track.name}, ${track.artist}")
+            film.tip(mut v, "Skip to this track")
         }
     }
 }

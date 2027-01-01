@@ -94,6 +94,54 @@ test "the lists of the settings mark what is saved" {
 
 test "the popovers grow with the queue" {
     let s = State {}
-    assert s.queue_size() == (280.0, 58.0)
-    assert demo(world.World.new(1000.0)).queue_size() == (280.0, 140.0)
+    assert s.queue_size() == (304.0, 58.0)
+    assert demo(world.World.new(1000.0)).queue_size() == (304.0, 140.0)
+}
+
+/// The tips of what is drawn, in the order of its parts.
+priv fn tips(s: Seen, draw: |Seen, mut ui.View<Msg>| -> ()) -> Vec<str> {
+    let w = ui.Scene.open<Msg>(1024, 400.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, mut v) })
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
+test "the buttons of the players have their tips" {
+    let playing = demo(world.World.new(1000.0))
+    let song = "${playing.media.title} by ${playing.media.artist}"
+    let shuffle = if playing.shuffle { "Turn Shuffle Off" } else { "Turn Shuffle On" }
+    let play = if playing.media.playing { "Pause" } else { "Play" }
+    assert tips(seen(.Wide, playing), draws) == ["Open the full-screen player", song.clone(), shuffle.clone(), play.clone(), "Previous Track", "Next Track"]
+    assert tips(seen(.Medium, playing), draws) == [song.clone()]
+    let one = layout.Tile { id: "m", kind: .Music, size: .Compact, label: .None }
+    assert tip(playing, one) == song && tip(playing, layout.Tile { size: .Wide, ..one }) == ""
+    let card = tips(seen(.Wide, playing), { s, mut v => card("music", s.s, s.t, s.w, film.Pictures {}, mut v, { move m => m }) })
+    assert card == ["Volume", shuffle.clone(), "Previous Track", play, "Next Track", "Full-Screen Player", "Show Lyrics"]
+    let queue = tips(seen(.Wide, playing), { s, mut v => queue_list(s.s, mut v, 280.0, { move m => m }) })
+    assert queue.len() == playing.spotify.tracks.len() && queue.all({ t => t == "Skip to this track" })
+    // The cards of the notch.
+    assert tips(seen(.Compact, playing, 150.0), draws) == [song.clone()]
+    assert tips(seen(.Wide, playing, 150.0), draws).contains(shuffle)
+}
+
+test "a card in the notch knows when the pointer is on it" {
+    let s = seen(.Compact, demo(world.World.new(1000.0)), 150.0)
+    let w = ui.Scene.open<Msg>(256, 260.0, 260.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    w.input_with(mut s, .Move { x: 70.0, y: 70.0 }, draws, hears)
+    assert s.heard == [Msg.Over { id: "m" }]
+    s.s.over = "m"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    w.input_with(mut s, .Move { x: 72.0, y: 72.0 }, draws, hears)
+    assert s.heard.len() == 1
+    w.input_with(mut s, .Move { x: 240.0, y: 240.0 }, draws, hears)
+    assert s.heard.len() == 2 && s.heard[1] == Msg.Over { id: "" }
 }

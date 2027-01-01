@@ -23,6 +23,7 @@ pub fn State.palettes<M: std.Storable>(s: State, p: prefs.Table, pics: film.Pict
                         if can { v.on_click(wrap(.Wear(look.clone()))) } else { v.describe(ui.DISABLED, "") }
                         v.describe_radio(chosen)
                         v.describe_label("${name} palette")
+                        if k >= all.len() { film.tip(mut v, wall_tip(k - all.len(), can)) }
                     }
                 }
                 i += 3
@@ -48,8 +49,8 @@ priv fn State.swatch<M: std.Storable>(s: State, name: str, look: layout.Look, ch
     }
 }
 
-/// What the wallpaper pictures cannot say in a word: why a choice is grey, for the tips.
-pub fn wall_tip(i: u64, can: bool) -> str { if !can { "Can’t read this wallpaper" } else if i == 0 { "Greys taken from the wallpaper" } else { "The wallpaper’s own color" } }
+/// What the choices made of the wallpaper cannot say in a word, or why one is grey.
+priv fn wall_tip(i: u64, can: bool) -> str { if !can { "Can’t read this wallpaper" } else if i == 0 { "Greys taken from the wallpaper" } else { "The wallpaper’s own color" } }
 
 pub fn State.shades(s: State, mut v: ui.View<Msg>) {
     let look = s.look()

@@ -174,7 +174,7 @@ priv fn State.grows(s: State, p: prefs.Table) -> bool { p.flag(prefs.MAGNIFY) &&
 priv fn State.piece_name(s: State, one: Place, p: prefs.Table) -> Option<str> {
     match one.what {
         .App(path) => if path == "" || (p.flag(prefs.PREVIEWS) && s.app(path) is .Some(_)) { .None } else { .Some(s.name(path)) }
-        .Tile(t) => if t.kind == .Link { .Some(link_name(t)) } else { .None }
+        .Tile(t) => if t.kind == .Link { .Some(film.link_name(t)) } else { .None }
         _ => .None
     }
 }
@@ -277,12 +277,7 @@ priv fn State.minus<M: std.Storable>(s: State, one: Place, x: f32, y: f32, move_
 
 /// The line before the open apps that have no place in the dock.
 priv fn divider<M>(t: film.Tile, mut v: ui.View<M>) {
-    v.row("divider", ui.Box { w: .Fixed { pt: DIVIDER.to_f32() }, h: .Fixed { pt: t.h.to_f32() }, align: .Center, justify: .Center }) { mut v => line(t, 0.25, mut v) }
-}
-
-priv fn line<M>(t: film.Tile, alpha: f64, mut v: ui.View<M>) {
-    let look = v.style(ui.Style { bg: .Some(t.bar.ink(t.ink(), alpha)) })
-    v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: (t.h * 0.72).to_f32() }, style: look })
+    v.row("divider", ui.Box { w: .Fixed { pt: DIVIDER.to_f32() }, h: .Fixed { pt: t.h.to_f32() }, align: .Center, justify: .Center }) { mut v => t.line(mut v, 0.25) }
 }
 
 /// A gap: nothing, or a line. While the dock is edited a dashed outline shows where it is.
@@ -292,30 +287,7 @@ priv fn State.gap<M: std.Storable>(s: State, t: film.Tile, id: str, g: layout.Ga
     held(mut v, id, { move m => wrap(move m) })
     v.on_right_click(wrap(.Menu { id: id.clone() }))
     v.describe_label("Spacer")
-    if g is .Line {
-        v.row("middle", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center }) { mut v => line(t, 0.28, mut v) }
-    }
-    if s.editing {
-        let ink = t.bar.ink(t.ink(), 0.4)
-        let r = t.radius().min(6.0)
-        v.canvas_static("edge", ui.Size { w, h }) { mut c => dashed(mut c, w, h, r, ink) }
-    }
-}
-
-/// A rounded outline of short dashes: 3 points of line, 3 of nothing.
-priv fn dashed(mut c: ui.canvas.Ctx, w: f32, h: f32, r: f32, ink: ui.Color) {
-    let pen = ui.canvas.StrokeStyle { width: 1.0, ink, dash_period: 6.0, dash_duty: 0.5 }
-    let (x0, y0, x1, y1): (f32, f32, f32, f32) = (0.5, 0.5, w - 0.5, h - 0.5)
-    let r = r.min((w - 1.0) / 2.0)
-    let quarter: f32 = 1.5707964
-    c.line(ui.canvas.Pt.new(x0 + r, y0), ui.canvas.Pt.new(x1 - r, y0), pen)
-    c.line(ui.canvas.Pt.new(x1, y0 + r), ui.canvas.Pt.new(x1, y1 - r), pen)
-    c.line(ui.canvas.Pt.new(x1 - r, y1), ui.canvas.Pt.new(x0 + r, y1), pen)
-    c.line(ui.canvas.Pt.new(x0, y1 - r), ui.canvas.Pt.new(x0, y0 + r), pen)
-    c.arc(ui.canvas.Pt.new(x1 - r, y0 + r), r, 0.0 - quarter, 0.0, pen)
-    c.arc(ui.canvas.Pt.new(x1 - r, y1 - r), r, 0.0, quarter, pen)
-    c.arc(ui.canvas.Pt.new(x0 + r, y1 - r), r, quarter, 2.0 * quarter, pen)
-    c.arc(ui.canvas.Pt.new(x0 + r, y0 + r), r, 2.0 * quarter, 3.0 * quarter, pen)
+    t.gap(mut v, w, g is .Line, s.editing)
 }
 
 priv fn plain_icon<M>(path: str, side: f64, style: ui.Style, mut v: ui.View<M>) {
@@ -369,7 +341,8 @@ priv fn State.link<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, kept
     v.on_click(wrap(.Follow { id: kept.id.clone() }))
     held(mut v, kept.id, { move m => wrap(move m) })
     v.on_right_click(wrap(.Menu { id: kept.id.clone() }))
-    v.describe_label("Link: ${link_name(kept)}")
+    v.describe_label("Link: ${film.link_name(kept)}")
+    film.tip(mut v, film.address(kept.path ?? "") ?? "Click to set the address")
     over
 }
 
@@ -380,8 +353,8 @@ priv fn plain_link<M: std.Storable>(kept: layout.Tile, t: film.Tile, mut v: ui.V
     let plate = v.style(ui.Style { bg: .Some(t.fill()), border_w: 1.0, border: .Some(t.edge()), radius: film.corner(side), squircle: true })
     v.col("middle", at(h * 0.08, h * 0.08)) { mut v =>
         v.row("plate", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: plate }) { mut v =>
-            if address(kept.path ?? "") is .Some(_) {
-                t.text(mut v, "letter", first_sign(link_name(kept)), h * 0.44 / t.u(), t.fg(), .Bold)
+            if film.address(kept.path ?? "") is .Some(_) {
+                t.text(mut v, "letter", first_sign(film.link_name(kept)), h * 0.44 / t.u(), t.fg(), .Bold)
             } else {
                 let ink = v.style(ui.Style { color: .Some(t.dim()) })
                 v.icon_styled("plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)

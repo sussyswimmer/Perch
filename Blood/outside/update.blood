@@ -23,7 +23,7 @@ pub const CHIP: f64 = 70.0
 pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
     match move msg {
         .News(news) => s.hear(news, p, w, mut out)
-        .Habits(habits) => s.habits = habits.clone()
+        .Habits(habits) => { s.habits = habits.clone(); s.settled = true }
         .WeatherTick => s.refresh(false, p, w, mut out)
         .RefreshWeather => s.refresh(true, p, w, mut out)
         .Weather(answer) => s.learn_weather(answer, p, w, mut out)
@@ -35,6 +35,10 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         }
         .OpenWeather => out.push(.Shared(if s.sky.report is .None { .Settings { pane: "widgets" } } else { .OpenApp { path: "", bundle_id: "com.apple.weather" } }))
         .Label { id, label } => out.push(.Label { id: id.clone(), label: label.clone() })
+        .Buttons { id, label } => {
+            out.push(.Label { id: id.clone(), label: .Some(label.clone()) })
+            if !w.demo { out.push(.ReadSwitches { all: true }) }
+        }
         .CalendarTick => s.look_at_calendar(w, mut out)
         .CalendarNews => s.read_in_sight(w, mut out)
         .CalendarIs(access) => if !w.demo {
@@ -61,10 +65,11 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         }
         .Today => s.show_day(.Tab, today(w), w, mut out)
         .Slide { by, start, room } => {
-            if start { s.slide_from = s.slide ?? 0.0 }
+            // Late in the day the line opens at its end, and the hand takes hold of what it sees.
+            if start { s.slide_from = held_slide(s.slide ?? 0.0, room) }
             s.slide = .Some(held_slide(s.slide_from - by, room))
         }
-        .Wheel { by, room } => s.slide = .Some(held_slide((s.slide ?? 0.0) + by, room))
+        .Wheel { by, room } => s.slide = .Some(held_slide(held_slide(s.slide ?? 0.0, room) + by, room))
         .StartFocus => s.start_focus(p, w, mut out)
         .FocusTick => s.tick_focus(p, w, mut out)
         .Minutes(n) => if s.session is .None { out.push(.Shared(.Set(prefs.whole(MINUTES, n)))) }
@@ -152,7 +157,8 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
             let by_location = p.flag(prefs.WEATHER_USE_LOCATION)
             if by_location != s.by_location {
                 s.by_location = by_location
-                if s.sight.weather { s.refresh(true, p, w, mut out) }
+                // At once, also while the bar is away: the tile is there when it comes back.
+                if w.holds_tile([.Weather]) { s.refresh(true, p, w, mut out) }
             }
             s.count(p, w, mut out)
         }
@@ -196,6 +202,8 @@ priv fn State.follow(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<
 /// Asks for the weather when there is none for this place, or an old one. `force` asks anyway.
 priv fn State.refresh(mut s: State, force: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
     if w.demo || s.sky.loading || !is_there(w) { return }
+    // The weather of a guessed unit would be asked for twice. The habits come right after the start.
+    if !s.settled && !is_unit_set(p) { return }
     let imperial = in_fahrenheit(p, s.habits)
     let place: Option<Spot> = .None
     if p.flag(prefs.WEATHER_USE_LOCATION) {
@@ -353,11 +361,12 @@ priv fn State.tick_focus(mut s: State, p: prefs.Table, w: world.World, mut out: 
     }
     let ticks = one.ticks + 1
     s.session = .Some(Session { ticks, ..one })
+    if w.now() < s.told_until { out.push(.Shared(.Retell { source: "focus", detail: still_left(one, w) })) }
     if ticks % 3 == 0 { s.look_at_site(p, w, mut out) }
 }
 
 /// Hides the app that came to the front when it is on the list.
-priv fn State.meet_front(s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+priv fn State.meet_front(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
     if s.session is .None { return }
     let .Some(app) = w.front_app() else { return }
     if app.bundle_id == "" || !kept_apps(p).contains(app.bundle_id) { return }
@@ -374,10 +383,15 @@ priv fn State.look_at_site(mut s: State, p: prefs.Table, w: world.World, mut out
     out.push(.ReadSite { pid: app.pid, bundle_id: app.bundle_id.clone() })
 }
 
-priv fn State.tell_kept_away(s: State, what: str, w: world.World, mut out: Vec<Ask>) {
+priv const TOLD_FOR: f64 = 5.0
+
+priv fn State.tell_kept_away(mut s: State, what: str, w: world.World, mut out: Vec<Ask>) {
     let .Some(one) = s.session else { return }
-    out.push(.Shared(.Tell { source: "focus", symbol: "lock.fill", title: "${what} is blocked", detail: "${countdown(one.left(w.now()))} of focus left", seconds: 5.0 }))
+    s.told_until = w.now() + TOLD_FOR
+    out.push(.Shared(.Tell { source: "focus", symbol: "lock.fill", title: "${what} is blocked", detail: still_left(one, w), seconds: TOLD_FOR }))
 }
+
+priv fn still_left(one: Session, w: world.World) -> str { "${countdown(one.left(w.now()))} of focus left" }
 
 priv fn State.save_sites(mut s: State, mut out: Vec<Ask>) {
     if s.sites_at == 0.0 { return }

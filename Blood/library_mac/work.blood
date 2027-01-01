@@ -140,11 +140,14 @@ fn let_go(one: world.Held) {
     for _ in 0..1000 { if std.hot.try_box_drop<mac_screen.Picture>(one.number) { return } }
 }
 
+/// Where a film lies. What is asked for is the film's own file, not the still icon beside it.
+fn film_path(dir: str, file: str) -> str { "${icons_in(dir)}/${file}" }
+
 /// The frames of a moving icon. Nothing when its film is gone or one of its frames cannot be held.
 fn unpack(dir: str, file: str, serial: u64, tell: |move library.Msg|) needs { Work } {
     let frames: Vec<world.Held> = []
     let times: Vec<f64> = []
-    if is_plain_name(file) && mac_screen.load_film("${icons_in(dir)}/${library.film_name(file)}") is .Some(film) {
+    if is_plain_name(file) && mac_screen.load_film(film_path(dir, file)) is .Some(film) {
         let whole = film.times.len() == film.frames.len()
         for p in film.frames {
             if !whole { break }

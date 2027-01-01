@@ -16,13 +16,32 @@ test "a long title loses its middle, and no letter is cut in two" {
     assert without_middle("one two", cuts_of("one two"), 6) == "one\u{2026}two"
 }
 
-test "the close button of every window in the preview is where its tip is" {
-    let first = close_place(0)
-    assert first.x == 18.0
-    assert first.y == 46.0
-    assert close_place(7).x == 18.0 + 7.0 * 210.0
-    let (wide, high) = Inside.Windows(8).size()
-    assert close_place(7).right() < wide && first.y + first.h < high
+priv fn preview_of(s: State, mut v: ui.View<Msg>) { s.draw_preview(film.Pictures {}, mut v, { move m => m }) }
+
+/// Where the parts of the preview with this tool tip are.
+priv fn tip_places(s: State, text: str) -> Vec<ui.Rect> {
+    let Option.Some(one) = s.preview else { return [] }
+    let size = one.inside().size()
+    let w = ui.Scene.open<Msg>(4096, size.0.to_f32(), size.1.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, preview_of)
+    let out: Vec<ui.Rect> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL || mark.value_len == 0 { continue }
+        let from = mark.value_at.to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[from..from + mark.value_len.to_u64()])
+        if (std.text.from_utf8(letters) ?? "") == text { out.push(ui.engine.a11y_node_rect(w.slab.v.decl, w.slab.shown, mark.node.to_u64())) }
+    }
+    out
+}
+
+test "every picture that can be closed has its tip on the button" {
+    let one = Preview { id: "a", icon: place.Rect {}, app: world.App { pid: 7, name: "A" }, loading: false, thumbs: [Thumb { id: 4 }, Thumb { id: 5 }, Thumb { id: 6 }] }
+    let all = tip_places(State { trusted: true, preview: .Some(one.clone()) }, "Close Window")
+    assert all.len() == 3
+    assert all[0] == ui.Rect { x: 18.0, y: 46.0, w: 20.0, h: 20.0 } && all[2].x == all[0].x + 420.0
+    assert tip_places(State { preview: .Some(one.clone()) }, "Close Window").is_empty()
 }
 
 priv fn on(hex: str) -> film.Tile {

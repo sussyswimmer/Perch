@@ -6,6 +6,9 @@ pub shareable extern service Calendars {
     @objc("currentCalendar") fn current(c: objc.ObjcClass) -> mac.Obj
     @objc("firstWeekday") fn first_day(c: mac.Obj) -> u64
     @objc("minimumDaysInFirstWeek") fn least_days(c: mac.Obj) -> u64
+    @objc("component:fromDate:") fn part(c: mac.Obj, unit: u64, date: mac.Obj) -> i64
+    @objc("ordinalityOfUnit:inUnit:forDate:") fn place(c: mac.Obj, unit: u64, of: u64, date: mac.Obj) -> i64
+    @objc("rangeOfUnit:inUnit:forDate:") fn stretch(c: mac.Obj, unit: u64, of: u64, date: mac.Obj) -> mac_system.Range
 }
 
 pub shareable extern service Order {
@@ -15,17 +18,22 @@ pub shareable extern service Order {
 const SHORTCUTS: str = "/usr/bin/shortcuts"
 /// How long the list of the shortcuts may take, in seconds. Without an answer there are none.
 const LIST_LIMIT: f64 = 30.0
+// The units of `NSCalendar`.
+const YEAR: u64 = 4
+const MONTH: u64 = 8
+const DAY: u64 = 16
+const WEEK_OF_YEAR: u64 = 8192
 /// Where a shortcut reads the progress: Get File, then Get Dictionary.
 const FILE: str = "daylight.json"
 
 pub fn work(job: Job, _door: mac.Door, tell: |move clocks.Msg|) needs { Work } {
     match job {
-        .LookAround => {
+        .LookAround { today, days } => {
             let (first_day, least_days) = mac.pooled({ || {
                 let c = Calendars.current(Calendars.cls())
                 (Calendars.first_day(c).to_i64(), Calendars.least_days(c).to_i64())
             } })
-            tell(.Manners { first_day, least_days, natural: mac_system.setting_on(mac_system.EVERYWHERE, "com.apple.swipescrolldirection", true) })
+            tell(.Manners { first_day, least_days, natural: mac_system.setting_on(mac_system.EVERYWHERE, "com.apple.swipescrolldirection", true), page: page_of(today, days) })
         }
         .LoadAtlas => tell(.Atlas(clocks.load_atlas()))
         .ListShortcuts => tell(.Shortcuts(in_order(names_in(mac_system.run_within(SHORTCUTS, ["list"], LIST_LIMIT).out))))
@@ -33,6 +41,37 @@ pub fn work(job: Job, _door: mac.Door, tell: |move clocks.Msg|) needs { Work } {
         .WriteFile { dir, json } => { let _ = write_file(dir, json) }
     }
 }
+
+/// The page of a day. `days` has an instant in every day from `clocks.NEAR` before it to as many behind it.
+fn page_of(today: i64, days: [f64]) -> clocks.Page needs { mac_system.Work, Calendars } {
+    let now = days[days.len() / 2]
+    let (day, month_days, year_day, year_days, week, year) = mac.pooled({ || {
+        let (c, at) = (Calendars.current(Calendars.cls()), mac_system.Dates.at(mac_system.Dates.cls(), now))
+        (
+            Calendars.part(c, DAY, at), counted(Calendars.stretch(c, DAY, MONTH, at), 30), placed(Calendars.place(c, DAY, YEAR, at))
+            counted(Calendars.stretch(c, DAY, YEAR, at), 365), Calendars.part(c, WEEK_OF_YEAR, at), Calendars.part(c, YEAR, at)
+        )
+    } })
+    let long: Vec<str> = []
+    if mac_system.date_writer(.Parts { template: mac_system.DAY_LONG }) is .Some(w) {
+        for at in days { long.push(w.text(at)) }
+        w.end()
+    }
+    clocks.Page {
+        today, day, month_days, year_day, year_days, week, year
+        weekday: written(now, "EEE"), date: written(now, "d"), month: written(now, "MMM"), month_year: written(now, "yMMM")
+        brief: written(now, "EEEMMMd"), full: written(now, mac_system.DAY_COMPLETE), long
+    }
+}
+
+/// The parts of a date in the order of the person's language.
+fn written(at: f64, template: str) -> str needs { mac_system.Work } { mac_system.date_text(at, .Parts { template: template.clone() }) }
+
+/// How long a stretch is, or the usual length when macOS does not say.
+fn counted(found: mac_system.Range, usual: i64) -> i64 { if found.length == 0 || found.length > 1000 { usual } else { found.length.to_i64() } }
+
+/// `NSNotFound` is the largest number there is.
+fn placed(n: i64) -> i64 { if n < 1 || n > 1000 { 1 } else { n } }
 
 /// One name a line.
 fn names_in(text: str) -> Vec<str> { [line.trim().clone() for line in text.lines() if line.trim() != ""] }

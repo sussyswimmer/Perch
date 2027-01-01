@@ -54,6 +54,9 @@ pub enum Fact {
     Notch { tab: Option<str>, tiles: Vec<layout.Kind> }
     /// The Mac is kept awake, until a time or until someone ends it (0).
     Awake(Option<f64>)
+    /// Perch itself put something on the clipboard, and this is the clipboard's count since then. The
+    /// history leaves that one out: nobody copied it.
+    OwnCopy(i64)
 }
 
 /// Writes a fact down. True when it is new.
@@ -73,8 +76,16 @@ pub fn World.learn(mut w: World, fact: Fact) -> bool {
             w.notch_tiles = tiles.clone()
         }
         .Awake(a) => { if w.awake == a { return false }; w.awake = a.clone() }
+        .OwnCopy(count) => { if w.own_copy == count { return false }; w.own_copy = count }
     }
     true
+}
+
+/// True while a tile of one of these kinds is on the bar or in the open notch, also while the bar is
+/// hidden at the edge of the screen or leaves the tile out. For what has to go on meanwhile, such as a
+/// graph of the last minute, or the music that brings its tile back.
+pub fn World.holds_tile(w: World, kinds: [layout.Kind]) -> bool {
+    kinds.any({ k => w.notch_tiles.any({ t => t == k }) || w.bar.spots.any({ s => s.kind == k }) || w.bar.left_out.any({ o => o == k }) })
 }
 
 /// True while a tile of one of these kinds can be seen, on the bar or in the open notch.

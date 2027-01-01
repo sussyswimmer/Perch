@@ -126,11 +126,12 @@ priv fn State.look(mut s: State, mut out: Vec<Ask>) {
     out.push(.Look)
 }
 
-/// Whether anyone looks at the readings or waits for an alert. Nothing is read while the displays are
-/// dark, however many tiles there are.
+/// Whether a tile, the panel, the menu bar or an alert needs the readings. A bar that is hidden at the
+/// edge keeps them going, so that it comes back with a graph of the whole last minute. Nothing is read
+/// while the displays are dark, however many tiles there are.
 priv fn State.is_wanted(s: State, p: prefs.Table, w: world.World) -> bool {
     if w.demo || w.asleep || w.locked { return false }
-    s.card || s.shows_facts() || p.flag(prefs.MONITOR_READOUTS) || p.flag(prefs.MONITOR_ALERTS) || w.shows_tile(TILES)
+    s.card || s.shows_facts() || p.flag(prefs.MONITOR_READOUTS) || p.flag(prefs.MONITOR_ALERTS) || w.holds_tile(TILES)
 }
 
 /// After every message: starts and stops the readings, and writes the text for the menu bar.
@@ -152,8 +153,9 @@ priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<As
     s.busy = true
     s.ticks += 1
     // Weighing every app takes longer than the rest together, so it is done every third time.
-    let weigh = s.ticks % 3 == 1 && (w.shows_tile([.TopMemory, .TopCpu]) || s.shows_facts() || p.flag(prefs.MONITOR_ALERTS))
-    out.push(.Read { apps: if weigh { [(a.name.clone(), a.path.clone()) for a in w.apps] } else { [] } })
+    let weigh = s.ticks % 3 == 1 && (w.holds_tile([.TopMemory, .TopCpu]) || s.shows_facts() || p.flag(prefs.MONITOR_ALERTS))
+    // A program without a bundle has no folder of its own: an empty one would take in every process.
+    out.push(.Read { apps: if weigh { [(a.name.clone(), a.path.clone()) for a in w.apps if a.path != ""] } else { [] } })
 }
 
 /// What stands beside the menu bar icon, from kinds such as "cpu,memory".

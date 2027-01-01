@@ -11,7 +11,7 @@ pub fn State.needs_pointer(s: State, p: prefs.Table) -> bool { s.hidden || p.fla
 
 /// The room the bar keeps free at the bottom of the screen for other windows.
 pub fn State.kept_room(s: State, p: prefs.Table) -> f64 {
-    if s.hidden || p.flag(prefs.AUTOHIDE) { 0.0 } else { s.bar_reach(p) }
+    if !p.flag(prefs.DOCK_ENABLED) || s.hidden || p.flag(prefs.AUTOHIDE) { 0.0 } else { s.bar_reach(p) }
 }
 
 /// The bar's height with the gap below it.
@@ -21,6 +21,7 @@ priv fn State.bar_reach(s: State, p: prefs.Table) -> f64 {
 
 /// The pointer is at `x`, `y` from the lower left corner of the screen.
 fn State.watch(mut s: State, p: prefs.Table, x: f64, y: f64, now: f64, mut out: Vec<Ask>) {
+    if !p.flag(prefs.DOCK_ENABLED) { return }
     if !p.flag(prefs.AUTOHIDE) {
         s.rise(now, mut out)
         return

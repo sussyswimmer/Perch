@@ -273,6 +273,77 @@ test "a popover of something else closes the card, its own one keeps it" {
     assert !b.s.open
 }
 
+test "a popover forgets the card that was about to open, and one that waits" {
+    let b = bench()
+    b.over("weather")
+    b.pass(0.1)
+    b.w.popover = .Some(world.Popover { name: "timer", by: .Spot("x"), rect: place.Rect {} })
+    b.tell(.News(.Popover))
+    assert b.s.show_at == 0.0 && !b.s.waiting
+    b.w.popover = .None
+    b.tell(.News(.Popover))
+    b.pass(1.0)
+    assert b.card() == ""
+    // One that only moved is no new one: the card that waits for its end opens then.
+    b.w.popover = .Some(world.Popover { name: "timer", by: .Spot("x"), rect: place.Rect {} })
+    b.tell(.News(.Popover))
+    b.over("")
+    b.over("weather")
+    b.pass(0.1)
+    assert b.s.waiting
+    b.w.popover = .Some(world.Popover { name: "timer", by: .Spot("x"), rect: place.Rect { x: 9.0 } })
+    b.tell(.News(.Popover))
+    assert b.s.waiting
+    b.w.popover = .None
+    b.tell(.News(.Popover))
+    b.pass(0.5)
+    assert b.card() == "weather"
+}
+
+test "a click while a card is about to open does not put it off" {
+    let b = bench()
+    b.over("weather")
+    b.pass(0.1)
+    b.w.pressed = true
+    // The pointer is looked at meanwhile.
+    b.pass(0.1)
+    b.w.pressed = false
+    b.pass(0.045)
+    assert b.card() == "weather"
+    // Only the moment it opens counts.
+    let b = bench()
+    b.over("weather")
+    b.pass(0.125)
+    b.w.pressed = true
+    b.pass(0.3)
+    assert b.card() == "" && b.s.waiting
+}
+
+test "an app that runs from another place has its windows under the name the bar has for it" {
+    let b = bench()
+    for i in 0..b.w.bar.spots.len() { if b.w.bar.spots[i].id == "shut" { b.w.bar.spots[i].bundle_id = "c"; b.w.bar.spots[i].name = "See" } }
+    b.w.apps.push(world.App { pid: 9, name: "C copy", path: "/Old/C.app", bundle_id: "c" })
+    b.over("shut")
+    b.pass(0.5)
+    assert b.asks.any({ a => a is .Look { turn: 1, pid: 9 } })
+    let .Some(one) = b.s.preview.clone() else { assert false; return }
+    assert one.name == "See" && one.path == "/C.app" && one.app.path == "/Old/C.app"
+    b.tell(.Found { turn: 1, thumbs: [Thumb { id: 4 }] })
+    b.tell(.Shut { turn: 1, id: 4 })
+    b.pass(0.5)
+    let .Some(again) = b.s.preview.clone() else { assert false; return }
+    assert b.s.turn == 2 && again.loading && again.thumbs.is_empty() && again.name == "See" && again.path == "/C.app"
+    // Two apps without a name for themselves have none in common.
+    assert running(world.Spot { path: "/D.app" }, b.w) is .None
+}
+
+test "whoever sent the person to allow looking at the screen, the preview offers the restart" {
+    let b = bench()
+    assert !b.s.asked
+    b.tell(.Asked)
+    assert b.s.asked && b.asks.is_empty()
+}
+
 test "music opens only with something loaded, and lets an open card go" {
     let b = Bench.opened("weather")
     b.over("music")

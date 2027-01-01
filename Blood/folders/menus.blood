@@ -2,10 +2,10 @@
 namespace folders
 
 /// "Customize Icon…", and "Reset Icon" for what has one.
-priv fn icon_items(path: str, p: prefs.Table, mut out: Vec<film.Entry<Msg>>) {
+priv fn State.icon_items(s: State, path: str, p: prefs.Table, mut out: Vec<film.Entry<Msg>>) {
     if !p.flag(prefs.ICONS_ENABLED) { return }
     out.push(film.item("Customize Icon…", Msg.PickIcon { path: path.clone() }))
-    if p.pairs(prefs.CUSTOM_ICONS).any({ one => one.0 == path }) { out.push(film.item("Reset Icon", Msg.ResetIcon { path: path.clone() })) }
+    if s.own_icons.any({ one => one == path }) { out.push(film.item("Reset Icon", Msg.ResetIcon { path: path.clone() })) }
 }
 
 /// The menu of an app or a file in the open sheet.
@@ -13,11 +13,11 @@ pub fn State.cell_menu(s: State, path: str, p: prefs.Table) -> Vec<film.Entry<Ms
     let .Some(one) = s.sheet else { return [] }
     match one.source {
         .Folder { .. } => if s.files is .Ready(files) && files.find({ f => f.path == path }) is .Some(f) { file_menu(f, p) } else { [] }
-        _ => app_menu(path, one.source, p)
+        _ => s.app_menu(path, one.source, p)
     }
 }
 
-priv fn app_menu(path: str, source: Source, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+priv fn State.app_menu(s: State, path: str, source: Source, p: prefs.Table) -> Vec<film.Entry<Msg>> {
     let out = [film.item("Open", Msg.Open { path: path.clone(), app: true })]
     if source is .Group { id } {
         out.push(film.item("Move Back to the Dock", Msg.Change(.Back { id: id.clone(), path: path.clone() })))
@@ -28,7 +28,7 @@ priv fn app_menu(path: str, source: Source, p: prefs.Table) -> Vec<film.Entry<Ms
         out.push(film.item("Quit", Msg.QuitApp { path: path.clone() }))
     }
     out.push(.Line)
-    icon_items(path, p, mut out)
+    s.icon_items(path, p, mut out)
     out.push(film.item("Show in Finder", Msg.Reveal { path: path.clone() }))
     out
 }
@@ -50,12 +50,12 @@ priv fn file_menu(f: File, p: prefs.Table) -> Vec<film.Entry<Msg>> {
 }
 
 /// What the menu of a tile starts with, above the lines every tile has.
-pub fn menu_head(t: layout.Tile, p: prefs.Table, w: world.World) -> Vec<film.Entry<Msg>> {
+pub fn State.menu_head(s: State, t: layout.Tile, p: prefs.Table, w: world.World) -> Vec<film.Entry<Msg>> {
     match t.kind {
         .Folder | .Downloads => {
             let path = folder_of(t, w)
             let out = [film.item("Open in Finder", Msg.OpenFolder { path: path.clone() })]
-            icon_items(path, p, mut out)
+            s.icon_items(path, p, mut out)
             out
         }
         .Trash => [film.item("Open Trash", Msg.OpenTrash), film.item("Empty Trash…", Msg.AskToEmpty)]

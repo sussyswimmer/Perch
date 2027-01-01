@@ -92,7 +92,7 @@ pub fn update(mut s: State, move msg: Msg, mut p: prefs.Table, now: f64, mut out
             if s.layout.tile(id) is .Some(t) { s.replace(layout.Tile { path: .Some(to), label, ..t }, mut out) } else { s.add_link(to, label, mut out) }
         }
         .Follow { id } => if s.layout.tile(id) is .Some(t) {
-            if address(t.path ?? "") is .Some(to) { out.push(.OpenAddress { address: to }) } else { update(mut s, .AskLink { id }, mut p, now, mut out) }
+            if film.address(t.path ?? "") is .Some(to) { out.push(.OpenAddress { address: to }) } else { update(mut s, .AskLink { id }, mut p, now, mut out) }
         }
         .Copy { text } => out.push(.Copy { text })
 

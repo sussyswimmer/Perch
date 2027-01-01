@@ -95,8 +95,7 @@ priv fn grid<M: std.Storable>(s: State, t: film.Tile, w: world.World, mut v: ui.
 priv fn day_button<M: std.Storable>(s: State, t: film.Tile, day: i64, number: i64, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     let now = today(w) == day
     let shown = s.agenda.card.day == day
-    let weekend = almanac.week_day(day) == 1 || almanac.week_day(day) == 7
-    let ink = if now { film.paint(film.WHITE) } else if weekend { t.dim() } else { t.fg() }
+    let ink = if now { film.paint(film.WHITE) } else if s.habits.is_weekend(day) { t.dim() } else { t.fg() }
     v.stack("day-${number}", ui.Box { w: .Fill, h: pt(22.0) }) { mut v =>
         let fill = if now { film.paint(layout.Rgb.hex(TODAY_RED)) } else if shown { t.shade(0.14) } else { ui.Color.clear() }
         v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>

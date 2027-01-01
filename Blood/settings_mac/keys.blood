@@ -2,8 +2,9 @@
 /// hot key gives its keys here under a head of its own, and asks here whose a pressed one is.
 namespace settings_mac
 
-/// After this many seconds the shortcuts of macOS are looked at again.
-const LOOK_AGAIN: f64 = 4.0
+/// After this many seconds the shortcuts of macOS are looked at again. Settings has a timer for it every
+/// four seconds, and one that comes a little early counts.
+const LOOK_AGAIN: f64 = 3.5
 
 pub struct Keys {
     priv list: settings.Registry

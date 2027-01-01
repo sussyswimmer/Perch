@@ -125,6 +125,8 @@ pub struct State {
     pub apps_at: f64 = 0.0
     /// The names macOS shows for paths, as far as they were asked for.
     pub names: Vec<Known> = []
+    /// The apps and folders on the bar, in groups and open beside them, in every Space.
+    pub placed: Vec<str> = []
     /// Where apps really lie, see `Kept.key`.
     pub real: Vec<(str, str)> = []
     /// What lies in the folder `Icons`.
@@ -133,7 +135,12 @@ pub struct State {
     pub reading: Vec<Reading> = []
     pub tickets: u64 = 0
     pub reels: Vec<Reel> = []
-    pub play: Option<Play> = Option.None
+    /// The icons that play now. Each place has its own film, and one does not end another.
+    pub plays: Vec<Play> = []
+    /// The icons the pointer is on, by their names, and the tile of the bar it is on. Each coming of
+    /// the pointer plays an icon once.
+    pub over: Vec<str> = []
+    pub bar_over: str = ""
     pub sites: Vec<Site> = []
     /// What is typed above the list of apps in the settings.
     pub search: str = ""
@@ -201,6 +208,8 @@ pub enum Msg {
     /// What lies in `Icons`.
     Files(Vec<str>)
     Resolved(Vec<(str, str)>)
+    /// What the dock holds now: the paths of its apps and folders, also those in groups.
+    Placed(Vec<str>)
     /// An icon comes under the pointer, or the pointer leaves it.
     Over { name: str, path: str }
     Away { name: str }
@@ -361,6 +370,12 @@ pub fn State.film(s: State, path: str, p: prefs.Table) -> Option<str> {
 }
 
 pub fn State.is_own(s: State, path: str, p: prefs.Table) -> bool { Kept.of(p).is_own(path, s.real) }
+
+/// Those of the placed apps and folders whose icon can be taken back.
+pub fn State.own_icons(s: State, p: prefs.Table) -> Vec<str> {
+    let kept = Kept.of(p)
+    [path.clone() for path in s.placed if kept.is_own(path, s.real)]
+}
 
 /// Where the icon of a path came from: "Picture", "Folder", "Animated", "Assistant", "Custom".
 pub fn State.source(s: State, path: str, p: prefs.Table) -> Option<str> {

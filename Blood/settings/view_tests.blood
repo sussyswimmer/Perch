@@ -1,6 +1,6 @@
 namespace settings
 
-struct Seen { s: State, p: prefs.Table, w: world.World }
+struct Seen { s: State, p: prefs.Table, w: world.World, asked: Vec<Ask> = [] }
 
 priv fn shown(t: Seen, mut v: ui.View<Msg>) {
     draw(.Window, t.s, t.p, t.w, film.Pictures {}, mut v, { move m => move m }, { id, mut v => v.text("foreign", id, v.style(ui.Style {})) }, { _one, move _t, mut v => v.rect("tile", ui.Box { w: .Fill, h: .Fill }) })
@@ -8,7 +8,7 @@ priv fn shown(t: Seen, mut v: ui.View<Msg>) {
 
 priv fn heard(mut t: Seen, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     provide { Counting } {
-        for a in step(mut t.s, move m, mut t.p, t.w) { if a is .Menu(_) { t.s.query = "menu" } }
+        for a in step(mut t.s, move m, mut t.p, t.w) { t.asked.push(a.clone()); if a is .Menu(_) { t.s.query = "menu" } }
     }
     c
 }
@@ -25,6 +25,109 @@ priv fn click(mut t: Seen, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell, x: f32, y
     w.input_with(mut t, .Down { x, y }, shown, heard)
     w.input_with(mut t, .Up { x, y }, shown, heard)
     let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+}
+
+/// Where the part with this tool tip lies.
+priv fn tip_place(w: ui.Scene<Msg>, text: str) -> Option<ui.Rect> {
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL || mark.value_len == 0 { continue }
+        let from = mark.value_at.to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[from..from + mark.value_len.to_u64()])
+        if (std.text.from_utf8(letters) ?? "") == text { return .Some(ui.engine.a11y_node_rect(w.slab.v.decl, w.slab.shown, mark.node.to_u64())) }
+    }
+    .None
+}
+
+/// Draws the window and clicks the part with this tool tip. Answers whether there is one.
+priv fn click_tip(mut t: Seen, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell, text: str) -> bool {
+    w.invalidate()
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+    let .Some(r) = tip_place(w, text) else { return false }
+    click(mut t, mut w, mut sh, r.x + r.w / 2.0, r.y + r.h / 2.0)
+    true
+}
+
+priv fn has_tip(t: Seen, text: str) -> bool {
+    let w = ui.Scene.open<Msg>(8192, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+    tip_place(w, text) is .Some(_)
+}
+
+test "a shortcut of the person takes keys and gives them up" {
+    let t = open_at("shortcuts")
+    t.s.own = [Binding { id: "a", kind: .Url, value: "https://example.com" }]
+    let w = ui.Scene.open<Msg>(8192, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    assert click_tip(mut t, mut w, mut sh, launcher.recorder_help(false))
+    assert t.s.recording == "user.a"
+    provide { Counting } { let _ = step(mut t.s, .Recorded { code: 5, mods: launcher.COMMAND }, mut t.p, t.w) }
+    assert t.s.own[0].combo == .Some(launcher.Combo.new(5, launcher.COMMAND))
+    assert click_tip(mut t, mut w, mut sh, launcher.RECORDER_REMOVE)
+    assert t.s.own[0].combo is .None
+}
+
+test "what only a picture says has a tool tip" {
+    let t = open_at("dock")
+    for g in SIDEBAR { for id in std.text.split(g.1, " ") { if side_place(id).0 < 400.0 { assert has_tip(t, pane_info(id).summary) } } }
+    let look = open_at("appearance")
+    assert has_tip(look, "Greys taken from the wallpaper") && has_tip(look, "Can’t read this wallpaper")
+    let icons = open_at("icons")
+    assert !has_tip(icons, "Reset Icon")
+    icons.p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [("/System/Applications/Mail.app", "1.png")] })
+    assert has_tip(icons, "Reset Icon")
+}
+
+/// Clicks every few points over this place, and types an "m" after each click.
+priv fn type_over(mut t: Seen, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell, r: ui.Rect) {
+    for i in 1..9 {
+        click(mut t, mut w, mut sh, r.x - 60.0, r.y - i.to_f32() * 7.0)
+        w.input_with(mut t, .Commit { text: "m" }, shown, heard)
+    }
+}
+
+test "with custom icons off the list stays in sight and answers nothing" {
+    let t = open_at("icons")
+    t.p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [("/System/Applications/Mail.app", "1.png")] })
+    t.p.set_flag(prefs.ICONS_ENABLED, false)
+    let w = ui.Scene.open<Msg>(8192, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+    let off: Vec<Ask> = []
+    let .Some(r) = tip_place(w, "Reset Icon") else { assert false; return }
+    let places = [(r.x + r.w / 2.0, r.y + r.h / 2.0), (r.x + r.w + 30.0, r.y + r.h / 2.0), (r.x - 60.0, r.y + r.h / 2.0)]
+    t.asked = []
+    for (x, y) in places { click(mut t, mut w, mut sh, x, y); click(mut t, mut w, mut sh, x, y) }
+    assert t.asked == off
+    // The search field lies over the list, and takes no letters either.
+    type_over(mut t, mut w, mut sh, r)
+    assert t.s.icon_query == ""
+    t.p.set_flag(prefs.ICONS_ENABLED, true)
+    w.invalidate()
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+    type_over(mut t, mut w, mut sh, r)
+    assert t.s.icon_query != ""
+    t.s.icon_query = ""
+    t.asked = []
+    w.invalidate()
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+    click(mut t, mut w, mut sh, places[1].0, places[1].1)
+    assert t.asked.len() == 1
+}
+
+test "Return takes an import, and leaves out its scripts" {
+    for (scripts, kind) in [(1u64, Kind.Script), (0, Kind.Url)] {
+        let t = open_at("shortcuts")
+        t.s.own = []
+        t.s.import = .Some(Import { list: [Binding { id: "1", kind: .Url, value: "https://a.b" }, Binding { id: "2", kind, value: "ls" }], scripts, shots: [] })
+        let w = ui.Scene.open<Msg>(8192, SIZE.w, SIZE.h)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+        w.input_with(mut t, .Key { key: .Enter, mods: ui.Mods {} }, shown, heard)
+        assert t.s.import is .None
+        assert t.s.own.len() == if scripts == 1 { 1 } else { 2 }
+    }
 }
 
 test "a click in the sidebar opens the pane that lies there" {

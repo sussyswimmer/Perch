@@ -20,7 +20,7 @@ fn State.numeral_clock<M>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Tab
             let n = drawn.numerals[i]
             numeral(mut v, i, n, font, on.ink(ink, globe.NUMERAL_INK))
         }
-        if drawn.date_size is .Some(size) { date_plate(mut v, dated(w, "EEE, MMM d"), size.to_f32(), side, face, ink) }
+        if drawn.date_size is .Some(size) { date_plate(mut v, s.page_now(w).brief, size.to_f32(), side, face, ink) }
         v.canvas_static("hands", ui.Size { w: side, h: side }) { mut c =>
             for line in drawn.hands {
                 let color = match line.tone { .Ink => film.paint(ink, line.opacity), .Face => film.paint(face, line.opacity), .Hand => film.paint(hand, line.opacity) }

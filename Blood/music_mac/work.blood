@@ -6,11 +6,9 @@ const COVER_SIDE: u64 = 1000
 /// No cover is larger than this, in bytes.
 const COVER_LIMIT: i64 = 12_000_000
 
-/// The background sound: a piece of this many seconds that is repeated, and how long its end runs into its
-/// start.
+/// The background sound: a piece that is repeated. Its end runs into its start for so many seconds.
 const RATE: u32 = 44_100
-const PIECE: u64 = 32
-const BLEND: u64 = 2
+const BLEND: f64 = 2.0
 
 pub fn work(job: Job, door: mac.Door, tell: |move music.Msg|) needs { Work } {
     match job {
@@ -54,8 +52,9 @@ pub fn work(job: Job, door: mac.Door, tell: |move music.Msg|) needs { Work } {
             tell(.Weeks { this: now, last: before })
         }
         .Sound(sound) => {
-            let rate = RATE.to_u64()
-            let made = mac_sound.wav_of(mac_sound.seamless(music.samples_of(sound, RATE.to_f64(), rate * (PIECE + BLEND)), rate * BLEND), RATE, 1)
+            let rate = RATE.to_f64()
+            let samples = music.samples_of(sound, rate, (rate * (sound.piece() + BLEND)).round().to_u64())
+            let made = mac_sound.wav_of(mac_sound.seamless(samples, (rate * BLEND).to_u64()), RATE, 1)
             if std.hot.try_box_new_shared<Vec<u8>>(move made) is .Ok(number) { let _ = door.knock(SOUND, number.to_i64(), index_of(sound)) }
         }
         .LookSigned => tell(.Signed(mac_system.has_secret(music.KEYCHAIN_SERVICE, music.KEYCHAIN_ACCOUNT)))

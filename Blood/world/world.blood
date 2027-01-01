@@ -35,6 +35,8 @@ pub struct World {
     pub tab: Option<str> = Option.None
     pub notch_tiles: Vec<layout.Kind> = []
     pub awake: Option<f64> = Option.None
+    /// The count of the clipboard after Perch itself put something there last, see `Fact.OwnCopy`.
+    pub own_copy: i64 = 0
     pub apps: Vec<App> = []
     /// The process number of the app in front, or 0.
     pub front: i32 = 0

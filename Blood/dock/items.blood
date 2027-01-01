@@ -1,7 +1,18 @@
 /// Which apps the bar shows, and how large its tiles can be.
 namespace dock
 
-pub fn State.bundle(s: State, path: str) -> str { s.bundles.get_cloned(path) ?? "" }
+pub fn State.bundle(s: State, path: str) -> str {
+    if s.bundles.get_cloned(path) is .Some(id) { return move id }
+    // Only what has a place is asked about, but an open app says its identifier itself.
+    for app in s.running { if app.path == path { return app.bundle_id.clone() } }
+    ""
+}
+
+/// True when both paths lead to the same app.
+pub fn State.same(s: State, a: str, b: str) -> bool {
+    let id = s.bundle(a)
+    a == b || id != "" && id == s.bundle(b)
+}
 
 /// An app's place and its bundle identifier name the same app.
 pub fn State.same_app(s: State, app: Running, path: str) -> bool {
@@ -27,8 +38,7 @@ pub fn State.placed(s: State) -> Vec<str> {
 
 /// True when the app at this path has a place in this Space, under this path or another.
 pub fn State.has_app(s: State, path: str) -> bool {
-    let id = s.bundle(path)
-    s.placed().any() { p => p == path || id != "" && s.bundle(p) == id }
+    s.placed().any() { p => s.same(p, path) }
 }
 
 /// Open apps that have no place in this Space.

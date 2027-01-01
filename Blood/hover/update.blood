@@ -66,6 +66,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             out.push(.Shut { turn: s.turn, pid: one.app.pid, thumb: t.clone() })
         }
         .Allow => { s.asked = true; out.push(.AskToSee) }
+        .Asked => s.asked = true
         .Restart => out.push(.Shared(.Relaunch))
     }
     s.run_due(p, w, mut out)
@@ -76,7 +77,13 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
     match news {
         .Hover => s.move_over(p, w, mut out)
         .Bar => s.follow_bar(p, w, mut out)
-        .Popover => if w.popover is .Some(one) && one.name != OWN_POPOVER && s.is_up() { s.close_card(w, mut out) }
+        .Popover => {
+            let name = if w.popover is .Some(one) { one.name.clone() } else { "" }
+            if name == s.popover { return }
+            s.popover = name.clone()
+            // It stands where a card would. One that was about to open is forgotten too.
+            if name != "" && name != OWN_POPOVER { s.close_card(w, mut out) }
+        }
         .Settings => {
             if !p.flag(prefs.HOVER_CARDS) { s.close_card(w, mut out) }
             if !p.flag(prefs.PREVIEWS) { s.close_preview(mut out) }
@@ -118,9 +125,13 @@ priv fn State.enter_icon(mut s: State, spot: world.Spot, p: prefs.Table, w: worl
     s.peek_at = w.now() + (if s.preview is .Some(_) { NEXT_PEEK_AFTER } else { PEEK_AFTER })
 }
 
-/// The app behind an icon, when it is open.
+/// The app behind an icon, when it is open: from the place the icon names, or from another one.
 fn running(spot: world.Spot, w: world.World) -> Option<world.App> {
-    w.apps.find({ a => a.path != "" && a.path == spot.path })
+    w.apps.find({ a => a.path != "" && a.path == spot.path || a.bundle_id != "" && a.bundle_id == spot.bundle_id })
+}
+
+fn Preview.over(spot: world.Spot, app: world.App) -> Preview {
+    Preview { id: spot.id.clone(), icon: spot.rect, path: spot.path.clone(), name: if spot.name == "" { app.name.clone() } else { spot.name.clone() }, app: app.clone() }
 }
 
 /// Waits a moment before the card opens: on the way over the bar no card should.
@@ -207,7 +218,7 @@ priv fn State.peek(mut s: State, w: world.World, mut out: Vec<Ask>) {
     let Option.Some(app) = running(spot, w) else { return }
     s.near_preview = w.now()
     s.unpeek_at = 0.0
-    s.load(Preview { id: spot.id.clone(), icon: spot.rect, app }, mut out)
+    s.load(Preview.over(spot, app), mut out)
 }
 
 priv fn State.load(mut s: State, move one: Preview, mut out: Vec<Ask>) {
@@ -237,7 +248,6 @@ priv fn State.look(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<As
     let before = s.face()
     s.looked = now
     if s.waiting && !s.in_the_way(w) { s.waiting = false; if s.on_tile != "" { s.begin(w) } }
-    if s.show_at != 0.0 && s.in_the_way(w) { s.show_at = 0.0; s.waiting = true }
     s.look_at_card(now, w, mut out)
     s.look_at_preview(now, p, w, mut out)
     s.run_due(p, w, mut out)
@@ -292,7 +302,7 @@ priv fn State.run_due(mut s: State, _p: prefs.Table, w: world.World, mut out: Ve
     if is_due(s.peek_at, now) { s.peek_at = 0.0; if !w.bar.busy { s.peek(w, mut out) } }
     if s.is_ripe(s.unpeek_at, now) { s.close_preview(mut out) }
     if is_due(s.reload_at, now) && s.preview is .Some(one) {
-        s.load(Preview { id: one.id.clone(), icon: one.icon, app: one.app.clone() }, mut out)
+        s.load(Preview { thumbs: [], loading: true, barred: false, ..one.clone() }, mut out)
     }
 }
 

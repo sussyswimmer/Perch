@@ -51,12 +51,17 @@ priv fn medium<M: std.Storable>(r: Report, t: film.Tile, room: f32, mut v: ui.Vi
     let u = t.u()
     v.col("medium", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0 * u, 0.0) }) { mut v =>
         city(t, mut v, r.city, room - 20.0 * u)
+        // Hard frost and great heat take more room. Both figures then become smaller together: text
+        // without enough room would push its degree sign to a line of its own.
+        let (temp, range) = (degrees(r.temp), "↑${degrees(r.high)} ↓${degrees(r.low)}")
+        let taken = v.measure_text(temp, t.type_of(23.0, .Bold)) + v.measure_text(range, even(t.type_of(8.0, .Semibold)))
+        let part = if taken > 0.0 { ((room - 34.0 * u) / taken).min(1.0).max(0.6) } else { 1.0 }
         v.row("row", ui.Box { w: .Fill, gap: 6.0 * u, align: .Center }) { mut v =>
-            t.text(mut v, "temp", degrees(r.temp), 23.0, t.fg(), .Bold)
+            t.text(mut v, "temp", temp, 23.0 * part, t.fg(), .Bold)
             v.spacer("space", .Fill, .Hug)
             v.col("side", ui.Box { w: .Hug, gap: u, align: .End }) { mut v =>
                 icon(t, mut v, "icon", r.code, r.day, 14.0)
-                figures(t, mut v, "range", "↑${degrees(r.high)} ↓${degrees(r.low)}", 8.0, t.dim(), .Semibold)
+                figures(t, mut v, "range", range, 8.0 * part, t.dim(), .Semibold)
             }
         }
     }

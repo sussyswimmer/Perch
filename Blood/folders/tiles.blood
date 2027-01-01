@@ -1,33 +1,50 @@
 /// The tiles: Active Apps, App Group, Folder, Downloads, Trash, Shortcuts and the shelf.
 namespace folders
 
-/// Draws the tile `one`.
-pub fn tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+/// Draws the tile `one`. `icon` draws the icon that goes by a name, of what lies at a path, as large as
+/// it is told.
+pub fn tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, icon: |str, str, f64, ui.Style, mut ui.View<M>| -> ()) {
     // What lies over a tile needs a layer of its own, and the badge hangs over its corner.
     let b = ui.Box { w: .Fixed { pt: (t.h * one.size.units()).round().to_f32() }, h: .Fixed { pt: t.h.to_f32() } }
-    v.stack("whole", b) { mut v => face(s, one, t, p, w, pics, mut v, { move m => wrap(move m) }) }
+    v.stack("whole", b) { mut v => face(s, one, t, p, w, pics, mut v, { move m => wrap(move m) }, icon) }
 }
 
-priv fn face<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+priv fn face<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, icon: |str, str, f64, ui.Style, mut ui.View<M>| -> ()) {
+    let wide = (t.h * one.size.units()).round().to_f32()
+    let fresh = s.fresh_in(one.id) > 0
+    let held = shelf(p).len()
+    let .Some(label) = inside(s, one, t, held, w, pics, mut v, icon) else { return }
+    v.on_click(wrap(.Tap { tile: one.clone(), side: t.h, radius: t.radius().to_f64() }))
+    v.describe_label(label)
+    if one.kind == .Shelf && held > 0 {
+        v.describe(0u8, "${held}")
+        badge(t, mut v, held)
+    }
+    if (one.kind == .Folder || one.kind == .Downloads) && fresh {
+        v.describe(0u8, "New files")
+        news(t, mut v, wide)
+    }
+}
+
+/// What is on the tile, and what a screen reader calls it.
+priv fn inside<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, held: u64, w: world.World, pics: film.Pictures, mut v: ui.View<M>, icon: |str, str, f64, ui.Style, mut ui.View<M>| -> ()) -> Option<str> {
     let h = t.h.to_f32()
     let wide = (t.h * one.size.units()).round().to_f32()
     let none: Vec<str> = []
-    let fresh = s.fresh_in(one.id) > 0
-    let held = shelf(p).len()
-    let label: str = match one.kind {
+    .Some(match one.kind {
         .ActiveApps => {
             t.shell(mut v, "shell", one.size.units()) { mut v =>
-                if s.open_apps.is_empty() { dots(t, mut v, wide - 32.0 * t.u(), h - 32.0 * t.u()) } else { s.cluster_view(one.id, s.open_apps, t, pics, mut v) }
+                if s.open_apps.is_empty() { dots(t, mut v, wide - 32.0 * t.u(), h - 32.0 * t.u()) } else { cluster_view(one.id, s.open_apps, t, mut v, icon) }
             }
             "Active apps, ${s.open_apps.len()}"
         }
         .AppGroup => {
             let apps = (one.paths ?? none).clone()
-            t.shell(mut v, "shell", one.size.units()) { mut v => if apps.is_empty() { no_apps(t, mut v) } else { s.cluster_view(one.id, apps, t, pics, mut v) } }
+            t.shell(mut v, "shell", one.size.units()) { mut v => if apps.is_empty() { no_apps(t, mut v) } else { cluster_view(one.id, apps, t, mut v, icon) } }
             "${one.label ?? "App group"}, ${apps.len()} apps"
         }
         .Folder => {
-            t.shell(mut v, "shell", one.size.units()) { mut v => picture(s, mut v, "icon", folder_of(one, w), t.h - 12.0 * t.u().to_f64(), one.id, pics) }
+            t.shell(mut v, "shell", one.size.units()) { mut v => icon(one.id, folder_of(one, w), folder_side(t), ui.Style {}, mut v) }
             s.name(folder_of(one, w), w)
         }
         .Downloads => {
@@ -35,7 +52,7 @@ priv fn face<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs
             let down = s.dip.path == one.id && s.dip.at != 0.0 && !w.still
             let y = v.spring("dip", if down { 3.0 * t.u() } else { 0.0 }, if down { DIP_DOWN } else { DIP_UP })
             t.shell(mut v, "shell", 1.0, { mut v =>
-                v.col("dip", at(0.0, y.to_f64())) { mut v => picture(s, mut v, "icon", folder_of(one, w), t.h, one.id, pics) }
+                v.col("dip", at(0.0, y.to_f64())) { mut v => icon(one.id, folder_of(one, w), t.h, ui.Style {}, mut v) }
             }, true)
             s.name(folder_of(one, w), w)
         }
@@ -53,18 +70,8 @@ priv fn face<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs
             t.shell(mut v, "shell", 1.0) { mut v => mark(t, mut v, if held == 0 { "tray" } else { "tray.full.fill" }, w.bar.aim == one.id) }
             "File Shelf"
         }
-        _ => return
-    }
-    v.on_click(wrap(.Tap { tile: one.clone(), side: t.h, radius: t.radius().to_f64() }))
-    v.describe_label(label)
-    if one.kind == .Shelf && held > 0 {
-        v.describe(0u8, "${held}")
-        badge(t, mut v, held)
-    }
-    if (one.kind == .Folder || one.kind == .Downloads) && fresh {
-        v.describe(0u8, "New files")
-        news(t, mut v, wide)
-    }
+        _ => return .None
+    })
 }
 
 priv fn no_apps<M>(t: film.Tile, mut v: ui.View<M>) {
@@ -79,20 +86,18 @@ priv fn no_apps<M>(t: film.Tile, mut v: ui.View<M>) {
 priv const DIP_DOWN: motion.Token = motion.Token { enter: motion.Spring { duration: 0.1, bounce: 0.0 }, exit: motion.Spring { duration: 0.1, bounce: 0.0 } }
 priv const DIP_UP: motion.Token = motion.Token { enter: motion.Spring { duration: 0.15, bounce: 0.0 }, exit: motion.Spring { duration: 0.15, bounce: 0.0 } }
 
-/// An icon of a tile: the picture the person chose, or the one the Finder shows.
-priv fn picture<M>(s: State, mut v: ui.View<M>, key: str, path: str, side: f64, id: str, pics: film.Pictures) {
-    if s.icons.contains(path) && film.picture(mut v, key, pics, "${id} icon ${path}") { return }
-    let size = ui.Size { w: side.to_f32(), h: side.to_f32() }
-    v.icon_styled(key, path, size, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
-}
+/// How wide the icon on a folder's tile is.
+priv fn folder_side(t: film.Tile) -> f64 { t.h - 12.0 * t.u().to_f64() }
 
 /// The icons of the apps behind the tile, in the places the sheet takes them from.
-priv fn State.cluster_view<M>(s: State, id: str, apps: [str], t: film.Tile, pics: film.Pictures, mut v: ui.View<M>) {
+priv fn cluster_view<M: std.Storable>(id: str, apps: [str], t: film.Tile, mut v: ui.View<M>, icon: |str, str, f64, ui.Style, mut ui.View<M>| -> ()) {
     let c = cluster(apps.len(), t.h)
     v.col("cluster", ui.Box { w: .Hug, gap: c.gap.to_f32() }) { mut v =>
         for row in 0..c.rows {
             v.row("row ${row}", ui.Box { w: .Hug, gap: c.gap.to_f32() }) { mut v =>
-                for i in row * c.columns..least(least(apps.len(), CLUSTER), (row + 1) * c.columns) { picture(s, mut v, "app ${i}", apps[i], c.side, id, pics) }
+                for i in row * c.columns..least(least(apps.len(), CLUSTER), (row + 1) * c.columns) {
+                    v.col("app ${i}", sized(c.side, c.side)) { mut v => icon("${id} ${apps[i]}", apps[i], c.side, ui.Style {}, mut v) }
+                }
             }
         }
     }
@@ -148,26 +153,26 @@ priv fn badge<M>(t: film.Tile, mut v: ui.View<M>, count: u64) {
 }
 
 /// The pictures of a tile. Their names start with its id, as two tiles can show the same app.
-pub fn tile_pictures(s: State, one: layout.Tile, t: film.Tile, _p: prefs.Table, w: world.World) -> Vec<film.Want> {
+pub fn tile_pictures(s: State, one: layout.Tile, t: film.Tile) -> Vec<film.Want> {
     let out: Vec<film.Want> = []
-    let none: Vec<str> = []
-    match one.kind {
-        .Trash => {
-            let number = if s.trash_full { s.trash_art.full } else { s.trash_art.empty }
-            if number != 0 { out.push(film.Want { name: "${one.id} trash", source: .Held { number, serial: number }, w: t.h, h: t.h, fit: .Inside }) }
-        }
-        .Folder => s.want_icon(one.id, folder_of(one, w), t.h - 12.0 * t.u().to_f64(), mut out)
-        .Downloads => s.want_icon(one.id, folder_of(one, w), t.h, mut out)
-        .ActiveApps | .AppGroup => {
-            let apps = if one.kind == .ActiveApps { s.open_apps.clone() } else { (one.paths ?? none).clone() }
-            let side = cluster(apps.len(), t.h).side
-            for i in 0..least(apps.len(), CLUSTER) { s.want_icon(one.id, apps[i], side, mut out) }
-        }
-        _ => {}
+    if one.kind == .Trash {
+        let number = if s.trash_full { s.trash_art.full } else { s.trash_art.empty }
+        if number != 0 { out.push(film.Want { name: "${one.id} trash", source: .Held { number, serial: number }, w: t.h, h: t.h, fit: .Inside }) }
     }
     out
 }
 
-priv fn State.want_icon(s: State, id: str, path: str, side: f64, mut out: Vec<film.Want>) {
-    if s.icons.get_cloned(path) is .Some(file) { out.push(film.Want { name: "${id} icon ${path}", source: .File { path: file }, w: side, h: side, fit: .Inside }) }
+/// The icons of apps and folders on a tile.
+pub fn tile_icons(s: State, one: layout.Tile, t: film.Tile, w: world.World) -> Vec<Icon> {
+    let none: Vec<str> = []
+    match one.kind {
+        .Folder => [Icon { name: one.id.clone(), path: folder_of(one, w), side: folder_side(t) }]
+        .Downloads => [Icon { name: one.id.clone(), path: folder_of(one, w), side: t.h }]
+        .ActiveApps | .AppGroup => {
+            let apps = if one.kind == .ActiveApps { s.open_apps.clone() } else { (one.paths ?? none).clone() }
+            let side = cluster(apps.len(), t.h).side
+            [Icon { name: "${one.id} ${apps[i]}", path: apps[i].clone(), side } for i in 0..least(apps.len(), CLUSTER)]
+        }
+        _ => []
+    }
 }

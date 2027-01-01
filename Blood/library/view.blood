@@ -27,7 +27,7 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World
         sh.on_close(wrap(.ClosePanel))
     }
     if !s.later.is_empty() { sh.every("library later", std.time.millis(50), wrap(.Tick)) }
-    if s.play is .Some(_) { sh.every("library icon", std.time.millis(33), wrap(.Frame)) }
+    if !s.plays.is_empty() { sh.every("library icon", std.time.millis(33), wrap(.Frame)) }
     else if !s.reels.is_empty() { sh.every("library rest", std.time.seconds(5), wrap(.Tick)) }
 }
 

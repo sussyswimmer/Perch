@@ -29,7 +29,7 @@ pub fn work(job: Job, _door: mac.Door, tell: |move settings.Msg|) needs { Work }
             let _ = mac_system.may_send(id, true)
             tell(.Facts(all_facts(known, home)))
         }
-        .Check { permission, why, known, home } => if !all_facts(known, home).gives(permission) { tell(.Explain { permission, why: why.clone() }) }
+        .Check { permission, why, known, home } => tell(if all_facts(known, home).gives(permission) { .Given { permission } } else { .Explain { permission, why: why.clone() } })
         .Apps { home } => tell(.Apps(all_apps(home)))
         .Names => tell(.Names(shortcut_names()))
         .Moving { dir, icons } => tell(.Moving([path.clone() for (path, picture) in icons if is_there("${dir}/Icons/${settings.film_of(picture)}")]))
@@ -48,7 +48,10 @@ pub fn work(job: Job, _door: mac.Door, tell: |move settings.Msg|) needs { Work }
         .Import { path } => tell(.ImportRead { text: if size_of(path) < settings.LARGEST_IMPORT { text_of(path) ?? "" } else { "" } })
         .Script { source, home } => tell(.ScriptEnded { source: source.clone(), status: mac_system.run_quietly("/bin/zsh", ["-c", source.clone()], home).status })
         .Shortcut { name, home } => { let _ = mac_system.run_quietly("/usr/bin/shortcuts", ["run", name.clone()], home) }
-        .Snippet { text, here, id, paste } => if put_in(text, here, id, paste) { tell(.Ask(world.tell("settings", "doc.on.clipboard", "Copied the snippet", "Press ⌘V. Typing it needs Accessibility"))) }
+        .Snippet { text, here, id, paste } => if put_in(text, here, id, paste) is .Some(count) {
+            tell(.Ask(.Publish(.OwnCopy(count))))
+            tell(.Ask(world.tell("settings", "doc.on.clipboard", "Copied the snippet", "Press ⌘V. Typing it needs Accessibility")))
+        }
     }
 }
 
@@ -156,26 +159,23 @@ fn users_of(combo: launcher.Combo, key: Option<str>, apps: [(i32, str)]) -> Vec<
 const MOST_KEPT: u64 = 30_000_000
 
 /// Puts a snippet where the cursor is. Without the permission it is copied instead, and then this
-/// answers true.
-fn put_in(text: str, here: almanac.Here, id: str, paste: u16) -> bool needs { Work } {
+/// answers the count of the clipboard, by which the history knows that nobody copied it by hand.
+fn put_in(text: str, here: almanac.Here, id: str, paste: u16) -> Option<i64> needs { Work } {
     let trusted = mac_windows.is_trusted()
     // A shortcut's own keys would turn the typing into commands.
     if trusted { mac_input.wait_for_free_keys() }
     let full = launcher.expand(text, here, || id.clone(), || mac_screen.board_text(.Clipboard) ?? "")
-    if !trusted {
-        let _ = mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: [] })
-        return true
-    }
-    if full == "" { return false }
+    if !trusted { return .Some(mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: [] }) ?? 0) }
+    if full == "" { return .None }
     std.sys.Clock.sleep(std.time.millis(12))
-    if mac_input.is_typed(full) { mac_input.type_text(full); return false }
-    let .Some(items) = mac_screen.board_items(.Clipboard, MOST_KEPT) else { mac_input.type_text(full); return false }
+    if mac_input.is_typed(full) { mac_input.type_text(full); return .None }
+    let .Some(items) = mac_screen.board_items(.Clipboard, MOST_KEPT) else { mac_input.type_text(full); return .None }
     // Other programs that watch the clipboard pass over what has this mark.
     let marks: Vec<str> = [mac_screen.TRANSIENT]
-    let .Some(ours) = mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: marks.clone(), only_here: true }) else { return false }
+    let .Some(ours) = mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: marks.clone(), only_here: true }) else { return .None }
     mac_input.press(paste, mac_input.COMMAND)
     // The app in front reads the clipboard in this time. What someone copies meanwhile stays.
     std.sys.Clock.sleep(std.time.millis(450))
     let _ = mac_screen.put_back(.Clipboard, items, marks, ours)
-    false
+    .None
 }

@@ -62,7 +62,10 @@ priv fn State.icon_row(s: State, path: str, enabled: bool, p: prefs.Table, w: wo
         film.words(mut v, "name", film.fitted(mut v, name, 13.0, .Regular, LIST_W - 24.0 - 250.0), 13.0, on)
         if source is .Some(text) { film.words(mut v, "source", text, 11.5, on, film.SECONDARY) }
         v.spacer("between", .Fill, .Fixed { pt: 1.0 })
-        if source is .Some(_) { film.icon_button(mut v, "reset", "arrow.uturn.backward", "Reset the icon of ${name}", on, 22.0, .ResetIcon { path: path.clone() }, enabled) }
+        if source is .Some(_) {
+            film.icon_button(mut v, "reset", "arrow.uturn.backward", "Reset the icon of ${name}", on, 22.0, .ResetIcon { path: path.clone() }, enabled)
+            film.tip(mut v, "Reset Icon")
+        }
         film.button(mut v, "change", "Change…", on, film.ButtonSpec { height: 22.0, enabled }, .PickIcon { path: path.clone() })
         v.describe_label("Change the icon of ${name}")
     }

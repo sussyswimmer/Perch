@@ -1,0 +1,36 @@
+/// A gap between tiles. It cannot be seen by itself, so it may hold a line or wear an outline.
+namespace film
+
+/// What shows of a gap `w` points wide, drawn into the stack around it: a line in its middle, and the
+/// dashed outline it has wherever a bar is arranged or only shown.
+pub fn Tile.gap<Msg>(t: Tile, mut v: ui.View<Msg>, w: f32, lined: bool, outlined: bool) {
+    let h = t.h.to_f32()
+    if lined {
+        v.row("middle", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center }) { mut v => t.line(mut v, 0.28) }
+    }
+    if outlined { dashes(mut v, "edge", w, h, t.radius().min(RADIUS_S), t.bar.ink(t.ink(), 0.4)) }
+}
+
+/// A line that stands on the bar, between tiles.
+pub fn Tile.line<Msg>(t: Tile, mut v: ui.View<Msg>, strength: f64) {
+    let look = v.style(ui.Style { bg: .Some(t.bar.ink(t.ink(), strength)) })
+    v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: (t.h * 0.72).to_f32() }, style: look })
+}
+
+/// A rounded outline of short dashes inside a box `w` by `h`: 3 points of line, 3 of nothing.
+priv fn dashes<Msg>(mut v: ui.View<Msg>, key: str, w: f32, h: f32, radius: f32, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w, h }) { mut c =>
+        let pen = ui.canvas.StrokeStyle { width: 1.0, ink, dash_period: 6.0, dash_duty: 0.5 }
+        let (x0, y0, x1, y1): (f32, f32, f32, f32) = (0.5, 0.5, w - 0.5, h - 0.5)
+        let r = radius.min((w - 1.0) / 2.0)
+        let quarter: f32 = 1.5707964
+        c.line(ui.canvas.Pt.new(x0 + r, y0), ui.canvas.Pt.new(x1 - r, y0), pen)
+        c.line(ui.canvas.Pt.new(x1, y0 + r), ui.canvas.Pt.new(x1, y1 - r), pen)
+        c.line(ui.canvas.Pt.new(x1 - r, y1), ui.canvas.Pt.new(x0 + r, y1), pen)
+        c.line(ui.canvas.Pt.new(x0, y1 - r), ui.canvas.Pt.new(x0, y0 + r), pen)
+        c.arc(ui.canvas.Pt.new(x1 - r, y0 + r), r, 0.0 - quarter, 0.0, pen)
+        c.arc(ui.canvas.Pt.new(x1 - r, y1 - r), r, 0.0, quarter, pen)
+        c.arc(ui.canvas.Pt.new(x0 + r, y1 - r), r, quarter, 2.0 * quarter, pen)
+        c.arc(ui.canvas.Pt.new(x0 + r, y0 + r), r, 2.0 * quarter, 3.0 * quarter, pen)
+    }
+}

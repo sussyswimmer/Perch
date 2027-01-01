@@ -94,6 +94,7 @@ pub fn card<M: std.Storable>(mut v: ui.View<M>, key: str, pics: film.Pictures, n
             .Wide => wide(mut v, pics, name, now, at, c, look, { move a => wrap(move a) })
         }
     }
+    if c.is_square() { film.tip(mut v, "${now.media.title} by ${now.media.artist}") }
 }
 
 /// The picture part of a card: the cover, or a record.

@@ -37,6 +37,8 @@ pub struct State {
     /// The bundle identifier of each path asked about so far; empty for one that has none.
     pub bundles: std.Map<str, str>
     pub names: std.Map<str, str>
+    /// The apps whose icon is not their own any more, so that it can be taken back.
+    pub own_icons: Vec<str> = []
     pub screen: ui.Size = ui.Size { w: 1440.0, h: 900.0 }
     pub editing: bool = false
     pub drag: Option<Drag> = Option.None

@@ -8,6 +8,8 @@ priv fn import_sheet(i: Import, k: launcher.Keyboard, mut v: ui.View<Msg>) {
     v.on_click(.DropImport)
     v.decorative()
     v.key(.Escape, ui.Mods {}, .DropImport)
+    // Return presses the button that stands out.
+    v.key(.Enter, ui.Mods {}, .TakeImport { scripts: i.scripts == 0 })
     v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
         v.col("sheet", ui.Box { w: .Fixed { pt: 510.0 }, h: .Hug, gap: 12.0, style: v.style(film.pane_style(on, film.RADIUS_L, ui.Insets.all(20.0))) }) { mut v =>
             film.words(mut v, "title", i.title(), 15.0, on, 1.0, .Semibold)

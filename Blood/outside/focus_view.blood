@@ -23,7 +23,9 @@ priv fn focus_body<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p:
             // A click on the time steps through the usual lengths while nothing runs.
             figures(t, mut v, "clock", s.focus_clock(p, w.now()), 19.0, t.fg(), .Bold)
             if !on { v.on_click(wrap(.NextLength)) }
-            v.describe_label("${s.focus_clock(p, w.now())}. ${if on { "Time left" } else { "Click to change the length" }}")
+            let hint = if on { "Time left" } else { "Click to change the length" }
+            v.describe_label("${s.focus_clock(p, w.now())}. ${hint}")
+            film.tip(mut v, hint)
             // Nothing is blocked while the switch is off: the apps and sites are only on the list.
             if one.size != .Wide { t.text(mut v, "count", "${apps + sites}${if on { " blocked" } else { " on the list" }}", 9.5, t.dim()) }
         }
@@ -40,6 +42,7 @@ priv fn focus_body<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p:
         if !on { v.on_click(wrap(.StartFocus)) }
         v.describe_switch(on)
         v.describe_label(if on { "Focus is on" } else { "Turn on focus" })
+        film.tip(mut v, focus_tip(s, p))
     }
 }
 

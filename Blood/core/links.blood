@@ -8,6 +8,14 @@ struct Told {
     /// The open apps without a place, and the tiles that hold folders or apps.
     open: Vec<str> = []
     tiles: Vec<layout.Tile> = []
+    /// Every app and folder whose icon can be changed in the dock.
+    placed: Vec<str> = []
+    /// What was known when it was last looked up which of them have one of their own: the change of the
+    /// settings, and where how many apps lie.
+    icons_at: Option<u64> = Option.None
+    places: u64 = 0
+    /// The app under the pointer in the sheet of a tile.
+    over: str = ""
     /// The tab or the page that the panel in the menu bar shows.
     tab: Option<str> = Option.None
     /// The pane about Daylight is in sight.
@@ -16,9 +24,61 @@ struct Told {
     /// Something of the tiles with folders is open over the bar, where the card of a tile would be.
     sheet: bool = false
     shelf: bool = false
+    /// The switch that turns Perch's dock off.
+    away: bool = false
 }
 
 priv fn holds_things(one: layout.Tile) -> bool { one.kind is .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf }
+
+/// The apps and the folders on the bar, in its groups and open beside them, in every Space.
+priv fn State.placed(s: State, open: [str]) -> Vec<str> {
+    let all: Vec<str> = []
+    for space in s.dock.layout.spaces {
+        for one in space.tiles {
+            match one.kind {
+                .App => if one.path is .Some(path) { all.push(path.clone()) }
+                .AppGroup => for path in one.paths ?? [] { all.push(path.clone()) }
+                .Folder | .Downloads => all.push(folders.folder_of(one, s.world))
+                _ => {}
+            }
+        }
+    }
+    for path in open { all.push(path.clone()) }
+    let out: Vec<str> = []
+    for path in all { if !out.contains(path) { out.push(path.clone()) } }
+    out
+}
+
+/// Tells the library whose icons are in sight, and the menus whose can be taken back.
+priv fn State.tell_icons(mut s: State, open: [str], moved: bool) -> bool needs { layout.Ids } {
+    let news = false
+    if moved {
+        let placed = s.placed(open)
+        if placed != s.told.placed {
+            news = true
+            s.told.placed = placed.clone()
+            s.told.icons_at = .None
+            s.to_library(.Placed(move placed))
+        }
+    }
+    if s.told.icons_at != .Some(s.prefs.version) || s.told.places != s.library.real.len() {
+        s.told.icons_at = .Some(s.prefs.version)
+        s.told.places = s.library.real.len()
+        let own = s.library.own_icons(s.prefs)
+        if own != s.dock.own_icons { news = true }
+        s.dock.own_icons = own.clone()
+        s.folders.own_icons = move own
+    }
+    if s.folders.over != s.told.over {
+        news = true
+        let before = s.told.over.clone()
+        let path = s.folders.over.clone()
+        s.told.over = path.clone()
+        if before != "" { s.to_library(.Away { name: folders.in_sheet(before) }) }
+        if path != "" { s.to_library(.Over { name: folders.in_sheet(path), path: move path }) }
+    }
+    news
+}
 
 /// Tells the features what changed in another one. True when there was something to tell.
 fn State.tell(mut s: State) -> bool needs { layout.Ids } {
@@ -27,8 +87,15 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
     if song != s.dock.song { s.dock.song = move song; s.redraw = true; news = true }
     s.dock.playing = s.world.media.loaded
     s.dock.held = s.world.popover is .Some(_) || s.folders.is_open() || s.hover.holds(s.prefs, s.world)
+    let away = !s.prefs.flag(prefs.DOCK_ENABLED)
+    if away { s.dock.editing = false }
     s.library.around.editing = s.dock.editing
     s.settings.place_problem = s.outside.whereabouts.problem.clone() ?? ""
+    if s.settings.open {
+        s.settings.city = outside.city_query(s.prefs, s.world.here)
+        // The list of apps has only the usual folders. What the dock holds from elsewhere is known here.
+        s.settings.docked = [settings.Installed { name: s.dock.name(p), path: p.clone(), bundle_id: s.dock.bundle(p) } for p in s.dock.placed() if s.dock.names.contains(p)]
+    }
 
     let same = if s.told.layout is .Some(l) { l == s.dock.layout } else { false }
     let moved = !same
@@ -39,6 +106,7 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
         s.to_settings(.Layout { layout: s.dock.layout.clone(), editing: s.dock.editing })
     }
     let open = s.dock.unplaced()
+    if s.tell_icons(open, moved || open != s.told.open) { news = true }
     if moved || open != s.told.open {
         let tiles: Vec<layout.Tile> = []
         for space in s.dock.layout.spaces { for one in space.tiles { if holds_things(one) { tiles.push(one.clone()) } } }
@@ -56,7 +124,7 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
     if daylight != s.told.daylight {
         news = true
         s.told.daylight = daylight
-        if daylight { s.to_clocks(.PaneShown) }
+        s.to_clocks(if daylight { .PaneShown } else { .EndTime })
     }
     let typing = s.hover.typing
     if typing != s.told.typing {
@@ -67,5 +135,6 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
     let (sheet, shelf) = (s.folders.is_open(), s.world.shows("folders.shelf"))
     if sheet != s.told.sheet { news = true; s.told.sheet = sheet; s.to_hover(.Block { by: "folder", on: sheet }) }
     if shelf != s.told.shelf { news = true; s.told.shelf = shelf; s.to_hover(.Block { by: "shelf", on: shelf }) }
+    if away != s.told.away { news = true; s.told.away = away; s.to_hover(.Block { by: "dock", on: away }) }
     news
 }

@@ -43,10 +43,6 @@ pub struct Hands {
     wants_front: bool = false
     drops: Option<mac_menus.DropSpot> = Option.None
     takes: bool = false
-    tip: Option<folders.Tip> = Option.None
-    /// The popover that has the labels of the shelf, and how many files it has them for.
-    shelf: u64 = 0
-    shelf_tips: u64 = 0
     /// The window a file was pulled out of.
     pulled_from: u64 = 0
     /// The last number given to a reading, a picture or a watch.
@@ -71,10 +67,8 @@ pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut out: mac.Out
 }
 
 /// Brings what macOS shows in line with what the folders say. It does nothing when nothing changed.
-/// `popover` is the window of the open popover, whosever it is, or 0.
-pub fn keep(mut h: Hands, s: folders.State, p: prefs.Table, w: world.World, door: mac.Door, host: |folders.Win| -> u64, popover: u64, mut out: mac.Out<folders.Msg, Job>) needs { Loop } {
+pub fn keep(mut h: Hands, s: folders.State, _p: prefs.Table, w: world.World, door: mac.Door, host: |folders.Win| -> u64, _popover: u64, mut out: mac.Out<folders.Msg, Job>) needs { Loop } {
     h.keep_watches(s.watches(w), mut out)
-    h.keep_shelf_tips(p, w, popover)
     if !h.art_asked && w.shows_tile([.Trash]) { h.art_asked = true; out.jobs.push(.Art) }
     let now = if s.sheet is .Some(_) { host(.Sheet) } else { 0 }
     if now != h.host {
@@ -90,7 +84,6 @@ pub fn keep(mut h: Hands, s: folders.State, p: prefs.Table, w: world.World, door
         let _ = mac_menus.set_frame(h.host, mac_menus.Area { x: h.over.x, y: h.over.y, width: h.over.w, height: h.over.h })
     }
     h.keep_drops(s.group_open() is .Some(_))
-    h.keep_tip(s.name_tip())
     if !h.wants_front { return }
     if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
     h.wants_front = false
@@ -98,6 +91,7 @@ pub fn keep(mut h: Hands, s: folders.State, p: prefs.Table, w: world.World, door
     let _ = mac_menus.front_with_keys(h.host)
 }
 
+/// Does one thing that was asked. `popover` is the window of the open popover, whosever it is, or 0.
 pub fn take(mut h: Hands, ask: folders.Ask, _s: folders.State, _p: prefs.Table, w: world.World, door: mac.Door, popover: u64, mut out: mac.Out<folders.Msg, Job>) needs { Loop } {
     match ask {
         .Front => h.wants_front = true
@@ -114,14 +108,13 @@ pub fn take(mut h: Hands, ask: folders.Ask, _s: folders.State, _p: prefs.Table, 
         .CopyFile { path } => { let _ = mac_screen.put_files(.Clipboard, [path.clone()]) }
         .Throw { files } => mac_system.recycle(files, door.box, door.tag(THROWN))
         .Hide { path } => for pid in open_copies(path) { let _ = mac_windows.hide_app(pid, true) }
-        .QuitApp { path } => for pid in open_copies(path) { let _ = mac_windows.quit_app(pid) }
         .LookAtTrash => h.look("${w.home}/.Trash", mut out)
         // The Finder may take its time, and macOS may ask first whether Perch may speak to it.
         .EmptyTrash => out.long.push(.EmptyTrash)
         .RunShortcut { name } => out.long.push(.RunShortcut { name: name.clone() })
         .ListShortcuts => out.long.push(.ListShortcuts)
         // The app does these.
-        .Shared(_) | .Menu(_) | .Question(_) | .Edit(_) | .ResetIcon { .. } | .CloseNotch => {}
+        .Shared(_) | .Menu(_) | .Question(_) | .Edit(_) | .QuitApp { .. } | .ResetIcon { .. } | .CloseNotch => {}
     }
 }
 
@@ -181,7 +174,6 @@ priv fn Hands.strip(mut h: Hands) needs { Loop } {
     if h.drops is .Some(spot) { spot.remove() }
     h.drops = .None
     h.takes = false
-    h.tip = .None
     h.over = place.Rect {}
 }
 
@@ -190,28 +182,6 @@ priv fn Hands.keep_drops(mut h: Hands, takes: bool) needs { Loop } {
     if h.takes == takes { return }
     h.takes = takes
     if h.drops is .Some(spot) { spot.allow(takes) }
-}
-
-priv fn Hands.keep_tip(mut h: Hands, tip: Option<folders.Tip>) needs { Loop } {
-    if tip == h.tip { return }
-    let list: Vec<folders.Tip> = []
-    if tip is .Some(one) { list.push(one.clone()) }
-    lay_tips(h.host, list)
-    h.tip = tip.clone()
-}
-
-/// The popover is the app's, but what its buttons say is known here.
-priv fn Hands.keep_shelf_tips(mut h: Hands, p: prefs.Table, w: world.World, popover: u64) needs { Loop } {
-    let mine = if w.shows(folders.SHELF_POPOVER) { popover } else { 0 }
-    let count = if mine == 0 { 0 } else { folders.shelf(p).len() }
-    if mine == h.shelf && count == h.shelf_tips { return }
-    h.shelf = mine
-    h.shelf_tips = count
-    if mine != 0 { lay_tips(mine, folders.shelf_tips(p)) }
-}
-
-priv fn lay_tips(host: u64, tips: [folders.Tip]) needs { Loop } {
-    let _ = mac_menus.set_tips(host, [mac_menus.Tip { x: t.area.x, y: t.area.y, width: t.area.w, height: t.area.h, text: t.text.clone() } for t in tips])
 }
 
 fn dragged(drag: mac_menus.Drag, mut out: mac.Out<folders.Msg, Job>) {

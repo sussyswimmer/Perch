@@ -15,7 +15,8 @@ Package {
         Dep { name: "world", caps: [.Fs] }
     ]
     ffi: Ffi {
-        symbols: ["NSCalendar", "currentCalendar", "firstWeekday", "minimumDaysInFirstWeek", "sortedArrayUsingSelector:"]
+        symbols: ["NSCalendar", "currentCalendar", "firstWeekday", "minimumDaysInFirstWeek", "component:fromDate:", "ordinalityOfUnit:inUnit:forDate:"
+            "rangeOfUnit:inUnit:forDate:", "sortedArrayUsingSelector:"]
         macos: Link { frameworks: ["Foundation"] }
     }
 }

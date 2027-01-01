@@ -4,7 +4,7 @@ Package {
     version: "0.1.0"
     deps: [
         Dep { name: "clocks", caps: [.Fs] }
-        Dep { name: "dock" }
+        Dep { name: "dock", caps: [.Fs] }
         Dep { name: "film" }
         Dep { name: "folders", caps: [.Fs] }
         Dep { name: "gauges", caps: [.Fs] }

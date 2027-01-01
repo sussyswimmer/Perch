@@ -1,17 +1,18 @@
 /// What the clocks draw, touched as someone touches it.
 namespace clocks
 
-enum Shown { Tile, Card, Panel, Page }
+enum Shown { Tile, Card, Panel, Page, Beside(str) }
 
 /// A window drawn on paper. What its controls ask of the app is kept in `asked`.
-struct Desk { shown: Shown, one: layout.Tile, s: State, w: world.World, p: prefs.Table = prefs.Table.new(), asked: Vec<Ask> = [] }
+struct Desk { shown: Shown, one: layout.Tile, s: State, w: world.World, p: prefs.Table = prefs.Table.new(), asked: Vec<Ask> = [], high: f64 = 56.0 }
 
 fn paint(d: Desk, mut v: ui.View<Msg>) {
     match d.shown {
-        .Tile => tile(d.s, d.one, film.Tile.new(layout.palette("Dark")), d.p, d.w, mut v, { move m => move m })
+        .Tile => tile(d.s, d.one, film.Tile { h: d.high, ..film.Tile.new(layout.palette("Dark")) }, d.p, d.w, mut v, { move m => move m })
         .Card => card("clock", d.one, d.s, d.p, d.w, mut v, { move m => move m })
         .Panel => popover(POMODORO_PANEL, d.s, mut v, { move m => move m })
         .Page => pane("daylight", d.s, d.p, d.w, mut v, { move m => move m })
+        .Beside(source) => beside(source, false, 24.0, d.s, d.p, d.w, mut v, { move m => move m })
     }
 }
 
@@ -135,6 +136,109 @@ test "on the page a range is added, opened and removed, and a style is chosen" {
     touch(mut scene, mut d, page.child("editor").child("rows").child("remove").child("button"))
     let .Some(three) = d.s.watch else { assert false; return }
     assert three.settings.ranges.len() == 1
+}
+
+/// The texts of a window, in the order they are drawn.
+fn texts(scene: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..scene.slab.v.decl.text_len.len() {
+        let from = scene.slab.v.decl.text_at[i].to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(scene.slab.v.decl.bytes.view_of()[from..from + scene.slab.v.decl.text_len[i].to_u64()])
+        if !letters.is_empty() { out.push(std.text.from_utf8(letters) ?? "") }
+    }
+    out
+}
+
+fn drawn(mut d: Desk, wide: f32, high: f32) -> Vec<str> {
+    let scene = ui.Scene.open<Msg>(2048, wide, high)
+    send(mut scene, mut d, [.Move { x: 1.0, y: 1.0 }])
+    texts(scene)
+}
+
+test "the tiles count in the calendar of the Mac and write in the order of its language" {
+    let wanted: Vec<(layout.Kind, layout.Size, Vec<str>)> = [
+        (.Date, .Medium, ["FR", "3.", "KIS 5787", "WEEK 10", "DAY 63"])
+        (.MonthGrid, .Medium, ["KIS", "3"])
+        (.DaysLeft, .Medium, ["KIS", "27 DAYS LEFT"])
+        (.DaysLeft, .Wide, ["5787", "321 DAYS LEFT"])
+    ]
+    for (kind, size, said) in wanted {
+        let d = desk(.Tile, kind.clone(), size.clone())
+        d.s.page = .Some(other_page(d.w))
+        let seen = drawn(mut d, 260.0, 56.0)
+        for text in said { assert seen.any({ x => x.upper() == text.upper() }) }
+    }
+    // The plate with the date needs a large face.
+    let clock = desk(.Tile, .NumeralClock, .Compact)
+    clock.high = 90.0
+    assert drawn(mut clock, 90.0, 90.0).any({ x => x == "Fri, Nov 13" })
+    clock.s.page = .Some(other_page(clock.w))
+    assert drawn(mut clock, 90.0, 90.0).any({ x => x == "Fr. 3. Kis" })
+}
+
+test "the card writes the day without its weekday, and stays in the calendar of the Mac as the time is moved" {
+    let d = desk(.Card, .DigitalClock, .Medium)
+    assert drawn(mut d, 604.0, 292.0).any({ x => x == "November 13, 2026" })
+    d.s.page = .Some(other_page(d.w))
+    assert drawn(mut d, 604.0, 292.0).any({ x => x == "3. Kislew 5787" })
+    d.s.card.by.offset = 1440
+    assert drawn(mut d, 604.0, 292.0).any({ x => x == "4. Kislew 5787" })
+}
+
+/// The tips of a window, in the order of its parts.
+fn tips(mut d: Desk, wide: f32, high: f32) -> Vec<str> {
+    let scene = ui.Scene.open<Msg>(4096, wide, high)
+    send(mut scene, mut d, [.Move { x: 1.0, y: 1.0 }])
+    let out: Vec<str> = []
+    for mark in scene.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(scene.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
+test "every control on the page of Daylight has its tip" {
+    let d = desk(.Page, .Daylight, .Medium)
+    let .Some(one) = d.s.watch else { assert false; return }
+    d.s.pane.range = one.settings.ranges[0].id.clone()
+    let styles = ["Pie", "Ring", "Dots", "Bar", "Thin Bar", "Hours", "Battery"]
+    let wanted: Vec<str> = [
+        "Turn Daylight on or off everywhere", daylight_summary(one, d.p, d.w), "Show the time left or the time done"
+        "Turn Day off", "Close the editor", "Move Day up", "Move Day down", "Add a range of hours"
+        "Name of the range", "Use one set of hours for every day, or set each day", "Hours, start", "Hours, end"
+        "A shortcut from the Shortcuts app to run when this range ends", "Remove Day"
+        "Show the progress in the menu bar"
+    ]
+    for title in styles { wanted.push(title.clone()) }
+    for text in ["Draw the chosen style in the menu bar", "The words beside the drawing", "Keep the item in the menu bar between ranges", "Show a notice at the notch when a range ends"] { wanted.push(text.clone()) }
+    for _ in automation(one.settings) { wanted.push("Copy") }
+    assert tips(mut d, 620.0, 1900.0) == wanted
+    // With hours for each day, every day can be turned off.
+    let id = d.s.pane.range.clone()
+    provide { Counting } {
+        let out: Vec<Ask> = []
+        update(mut d.s, .SameHours { id, same: false }, d.p, d.w, mut out)
+    }
+    let week = tips(mut d, 620.0, 2400.0)
+    assert ["Turn Monday off", "Monday, start", "Monday, end", "Sunday, start"].all({ x => week.any({ y => y == x }) })
+    d.s.pane.range = ""
+    let closed = tips(mut d, 620.0, 1900.0)
+    assert closed.any({ x => x == "Edit Day" }) && !closed.any({ x => x == "Name of the range" })
+}
+
+test "what stands on the card, on the tile and beside the notch has its tip" {
+    let card = desk(.Card, .DigitalClock, .Medium)
+    assert tips(mut card, 604.0, 292.0) == ["Drag to try another time. Click to go back to now."]
+    let timer = desk(.Tile, .Pomodoro, .Medium)
+    assert tips(mut timer, 130.0, 56.0) == ["Pomodoro settings", if timer.s.pomodoro_runs() { "Pause the timer" } else { "Start the timer" }]
+    let small = desk(.Beside("pomodoro"), .Pomodoro, .Medium)
+    assert tips(mut small, 130.0, 24.0) == [if small.s.pomodoro_runs() { "Pause the timer" } else { "Go on with the timer" }, "Stop the timer"]
+    let chip = desk(.Beside("daylight"), .Daylight, .Medium)
+    chip.p.set_flag(prefs.NOTCH_SHOW_DAYLIGHT, true)
+    assert tips(mut chip, 130.0, 24.0) == ["Workday: 3h 9m left"]
 }
 
 test "every tile says something to a screen reader" {

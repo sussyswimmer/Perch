@@ -123,3 +123,12 @@ test "the sounds are as loud as the ones the Swift app makes" {
     }
     assert Sound.of("cafe").title() == "Café" && Sound.of("no such sound") == .Rain
 }
+
+test "the waves and the wind go on where the piece begins again" {
+    let (waves, wind) = (Sound.Waves.piece().to_f32(), Sound.Wind.piece().to_f32())
+    for i in 0..200 {
+        let at = i.to_f32() / 100.0
+        assert (swell_at(waves + at) - swell_at(at)).abs() < 0.001
+        assert (gust_at(wind + at) - gust_at(at)).abs() < 0.01
+    }
+}

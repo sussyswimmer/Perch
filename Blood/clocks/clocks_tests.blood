@@ -128,7 +128,7 @@ test "the card changes the cities of its tile, or those of all plain clocks" {
         let p = prefs.Table.new()
         let (s, w, _) = started(p)
         w.card = .Some("clock")
-        assert say(mut s, .News(.Facts), p, w) == [.LoadAtlas]
+        assert say(mut s, .News(.Facts), p, w) == [.LookAround, .LoadAtlas]
         assert say(mut s, .News(.Facts), p, w) == []
         let _ = say(mut s, .Atlas(november()), p, w)
         let clock = layout.Tile { id: "c", kind: .DotClock, size: .Medium }
@@ -166,11 +166,50 @@ test "typing asks for the keys and gives them back" {
 }
 
 test "times are read as they are typed" {
-    assert typed_time("9:30") == .Some(daylight.ClockTime { hour: 9, minute: 30 })
-    assert typed_time("17") == .Some(daylight.ClockTime { hour: 17, minute: 0 })
-    assert typed_time("5 pm") == .Some(daylight.ClockTime { hour: 17, minute: 0 })
-    assert typed_time("12:15\u{202F}AM") == .Some(daylight.ClockTime { hour: 0, minute: 15 })
-    assert typed_time("9:3") == .None && typed_time("") == .None && typed_time("25") == .None && typed_time("13 pm") == .None
+    let (morning, evening) = (daylight.ClockTime { hour: 9, minute: 0 }, daylight.ClockTime { hour: 17, minute: 0 })
+    for all in [true, false] {
+        assert typed_time("9:30", morning, all) == .Some(daylight.ClockTime { hour: 9, minute: 30 })
+        assert typed_time("17", morning, all) == .Some(evening)
+        assert typed_time("5 pm", morning, all) == .Some(evening)
+        assert typed_time("9:00 am", evening, all) == .Some(morning)
+        assert typed_time("12:15\u{202F}AM", evening, all) == .Some(daylight.ClockTime { hour: 0, minute: 15 })
+        for no in ["9:3", "", "25", "13 pm"] { assert typed_time(no, morning, all) == .None }
+    }
+}
+
+test "a time without AM or PM stays in the half of the day it was in, on a clock that has halves" {
+    let (morning, evening) = (daylight.ClockTime { hour: 9, minute: 0 }, daylight.ClockTime { hour: 17, minute: 0 })
+    assert typed_time("5:30", evening, false) == .Some(daylight.ClockTime { hour: 17, minute: 30 })
+    assert typed_time("5:30", morning, false) == .Some(daylight.ClockTime { hour: 5, minute: 30 })
+    assert typed_time("12:30", evening, false) == .Some(daylight.ClockTime { hour: 12, minute: 30 })
+    assert typed_time("12:30", morning, false) == .Some(daylight.ClockTime { hour: 0, minute: 30 })
+    assert typed_time("0:30", evening, false) == .Some(daylight.ClockTime { hour: 0, minute: 30 })
+    assert typed_time("5:30", evening, true) == .Some(daylight.ClockTime { hour: 5, minute: 30 })
+}
+
+test "a time is saved when its field is left, not while it is typed" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        workday(mut p)
+        p.set_word(prefs.CLOCK_FORMAT, "twentyFour")
+        let (s, w, _) = started(p)
+        let end = Slot { range: watch_of(s).settings.ranges[0].id.clone(), day: 0, end: true }
+        for text in ["1", "18", "18:", "18:0", "18:00"] { assert say(mut s, .TypeTime { slot: end.clone(), text: text.clone() }, p, w).is_empty() }
+        assert watch_of(s).settings.ranges[0].every_day.end.hour == 17
+        let asks = say(mut s, .EndTime, p, w)
+        assert asks.any({ a => if a is .Shared(.Set(_)) { true } else { false } })
+        assert watch_of(s).settings.ranges[0].every_day.end == (daylight.ClockTime { hour: 18, minute: 0 }) && s.pane.draft is .None
+        // What is no time is forgotten.
+        let _ = say(mut s, .TypeTime { slot: end.clone(), text: "18:7" }, p, w)
+        assert say(mut s, .EndTime, p, w).is_empty() && s.pane.draft is .None
+        // Another range in the editor, the page shown anew and the end of the app all leave the field.
+        let ways: Vec<(str, Msg, i64)> = [("19:00", .OpenRange(""), 19), ("20:00", .PaneShown, 20), ("21:00", .News(.Quitting), 21)]
+        for (text, by, hour) in ways {
+            let _ = say(mut s, .TypeTime { slot: end.clone(), text: text.clone() }, p, w)
+            let _ = say(mut s, by.clone(), p, w)
+            assert watch_of(s).settings.ranges[0].every_day.end.hour == hour && s.pane.draft is .None
+        }
+    }
 }
 
 /// One range from 9 to 17 on every day.
@@ -198,7 +237,8 @@ test "the pane adds, moves and removes ranges" {
         let _ = say(mut s, .SameHours { id: "NEW", same: false }, p, w)
         let _ = say(mut s, .TypeTime { slot: Slot { range: "NEW", day: 2, end: true }, text: "9:0" }, p, w)
         assert s.pane.draft is .Some(_)
-        let _ = say(mut s, .TypeTime { slot: Slot { range: "NEW", day: 2, end: true }, text: "9:00" }, p, w)
+        let _ = say(mut s, .TypeTime { slot: Slot { range: "NEW", day: 2, end: true }, text: "9:00 AM" }, p, w)
+        let _ = say(mut s, .EndTime, p, w)
         let one = watch_of(s)
         assert next_day(hours_of(one.settings.ranges[0], 2), p, w) == "Runs a full day."
         assert overlaps(one.settings.ranges, "NEW", 1, w) == "Overlaps Workday on Sun, Mon, Tue, Wed, Thu, Fri, Sat. The one that started last is shown."
@@ -280,13 +320,79 @@ test "the wheel brings the globe nearer, a step for every eight points" {
 test "the month starts where the calendar of the Mac starts it, and the weeks are counted as there" {
     let friday = almanac.Civil { year: 2026, month: 11, day: 13 }
     // 1 November 2026 is a Sunday.
-    assert month_lead(friday, 1) == 0 && month_lead(friday, 2) == 6
+    let w = here("UTC", 0)
+    w.here.now = 1_794_561_600.0
+    let page = State {}.reckoned(w.now(), w)
+    assert page.lead(1) == 0 && page.lead(2) == 6 && page.day == 13 && page.month_days == 30 && page.year_day == 317 && page.year_days == 365
     assert day_of_year(friday) == 317 && day_of_year(almanac.Civil { year: 2028, month: 12, day: 31 }) == 366
     // ISO weeks, and those of the United States.
     assert week_of_year(friday, 2, 4) == 46 && week_of_year(friday, 1, 1) == 46
     assert week_of_year(almanac.Civil { year: 2027, month: 1, day: 1 }, 2, 4) == 53
     assert week_of_year(almanac.Civil { year: 2027, month: 1, day: 1 }, 1, 1) == 1
     assert week_of_year(almanac.Civil { year: 2026, month: 12, day: 31 }, 1, 1) == 1
+}
+
+/// Friday 13 November 2026 on a Mac with the Hebrew calendar and German words.
+fn other_page(w: world.World) -> Page {
+    Page {
+        today: today(w), day: 3, month_days: 30, year_day: 63, year_days: 384, week: 10, year: 5787
+        weekday: "Fr", date: "3.", month: "Kis", month_year: "Kis 5787", brief: "Fr. 3. Kis", full: "Freitag, 3. Kislew 5787"
+        long: ["${i}. Kislew 5787" for i in 0..7]
+    }
+}
+
+test "the page of the Mac is asked for again with a new day, and is good for its own day only" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        let (s, w, asks) = started(p)
+        assert asks.any({ a => a == .LookAround })
+        let _ = say(mut s, .Manners { first_day: 2, least_days: 4, natural: false, page: other_page(w) }, p, w)
+        assert s.page_now(w).year == 5787 && s.page_now(w).brief == "Fr. 3. Kis" && s.page_now(w).lead(s.first_day) == 2
+        // The card goes days away from now.
+        assert s.long_day(w.now(), w) == "3. Kislew 5787" && s.long_day(w.now() + 2.0 * 86_400.0, w) == "5. Kislew 5787"
+        assert s.long_day(w.now() + 9.0 * 86_400.0, w) == "November 22, 2026"
+        w.here.now += 86_400.0
+        assert s.page_now(w).day == 14 && s.page_now(w).year == 2026 && s.long_day(w.now(), w) == "4. Kislew 5787"
+        assert say(mut s, .News(.Day), p, w).any({ a => a == .LookAround })
+    }
+}
+
+test "the days around today are one each" {
+    let w = here("America/New_York", -5)
+    // Half past eleven in the evening.
+    w.here.now = 1_794_630_600.0
+    let days = [almanac.wall(w.here.zone, at).day - today(w) for at in near_days(w)]
+    assert days == [-3, -2, -1, 0, 1, 2, 3]
+}
+
+test "without a Mac the texts of a date are in the order of its region" {
+    let w = here("UTC", 0)
+    w.here.now = 1_794_561_600.0
+    let s = State {}
+    assert s.page_now(w).brief == "Fri, Nov 13" && s.page_now(w).month_year == "Nov 2026" && s.long_day(w.now(), w) == "November 13, 2026"
+    w.here.dates.brief = "EEE d. MMM"
+    assert s.page_now(w).brief == "Fri 13. Nov"
+}
+
+test "the way of scrolling is asked again before the wheel can move a converter or the globe" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        let (s, w, _) = started(p)
+        let on = with_tile(w, .TimeConverter, 1.0)
+        on.bar.over = "t"
+        assert say(mut s, .News(.Hover), p, on).any({ a => a == .LookAround })
+        let other = with_tile(w, .Date, 1.0)
+        other.bar.over = "t"
+        assert say(mut s, .News(.Hover), p, other).is_empty()
+        // Once for each time the card opens, not for every fact.
+        w.card = .Some("clock")
+        assert say(mut s, .News(.Facts), p, w).any({ a => a == .LookAround })
+        assert !say(mut s, .News(.Facts), p, w).any({ a => a == .LookAround })
+        w.card = .None
+        assert !say(mut s, .News(.Facts), p, w).any({ a => a == .LookAround })
+        w.card = .Some("clock")
+        assert say(mut s, .News(.Facts), p, w).any({ a => a == .LookAround })
+    }
 }
 
 test "a tile has a tip, and the launcher reaches the Pomodoro and Daylight" {

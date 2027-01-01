@@ -285,8 +285,8 @@ pub fn words<M>(mut v: ui.View<M>, key: str, now: Now, at: f64, l: Words, w: f32
                     let i = sung - l.around.to_i64() + step.to_i64()
                     let there = i >= 0 && i < now.lyrics.lines.len().to_i64()
                     let size = if i == sung { l.size * 1.12 } else { l.size }
-                    let font = ui.Font { align: side, ..film.type_of(size, .Semibold) }
-                    let text = if there { two_lines(mut v, now.lyrics.lines[i.to_u64()].text, font, w) } else { " " }
+                    let (text, fits) = if there { two_rows(mut v, now.lyrics.lines[i.to_u64()].text, size, w) } else { (" ", size) }
+                    let font = ui.Font { align: side, ..film.type_of(fits, .Semibold) }
                     // A line keeps its place in the song as its name, so it moves up as the song goes on.
                     let look = v.style(ui.Style { animate: true, transition: film.ease() })
                     v.row_ix((i + 1000).to_u64(), ui.Box { w: .Fill, justify: if l.centered { .Center } else { .Start }, style: look }) { mut v =>
@@ -298,19 +298,45 @@ pub fn words<M>(mut v: ui.View<M>, key: str, now: Now, at: f64, l: Words, w: f32
     }
 }
 
-/// The text in at most two lines of this width, cut with an ellipsis where it is longer.
-priv fn two_lines<M>(mut v: ui.View<M>, text: str, font: ui.Font, w: f32) -> str {
-    if v.measure_text(text, font) <= w { return text.clone() }
-    let first = ""
-    let rest = ""
-    for word in text.split(" ") {
-        let longer = if first == "" { word.clone() } else { "${first} ${word}" }
-        if rest == "" && v.measure_text(longer, font) <= w { first = longer } else { rest = if rest == "" { word.clone() } else { "${rest} ${word}" } }
+/// The text in at most two rows of this width, and the size it has then. It gets smaller, down to seven
+/// tenths, before it is cut with an ellipsis.
+fn two_rows<M>(mut v: ui.View<M>, text: str, size: f32, w: f32) -> (str, f32) {
+    let now = size
+    loop {
+        let font = film.type_of(now, .Semibold)
+        if v.measure_text(text, font) <= w { return (text.clone(), now) }
+        let end = row_end(mut v, text, font, w)
+        let first = text[0..end].trim_end()
+        let rest = text[end..text.len()].trim_start()
+        if v.measure_text(rest, font) <= w { return ("${first}\n${rest}", now) }
+        if now <= size * 0.7 { return ("${first}\n${film.fitted(mut v, rest, now, .Semibold, w)}", now) }
+        now = (now - size * 0.05).max(size * 0.7)
     }
-    if first == "" { return text.clone() }
-    while v.measure_text(rest, font) > w && rest.len() > 1 {
-        let end = std.text.prev_grapheme(rest, rest.len() - (if rest.ends_with("…") { 3 } else { 0 }))
-        rest = "${rest[0..end].trim_end()}…"
-    }
-    "${first}\n${rest}"
 }
+
+/// Where the first row of this width ends: after a word, or after any letter where the text has no spaces.
+priv fn row_end<M>(mut v: ui.View<M>, text: str, font: ui.Font, w: f32) -> u64 {
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() && cuts.len() < 400 { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    // The last cut that fits lies from `low` on and before `high`. One letter is always taken.
+    let low: u64 = 1
+    let high = cuts.len()
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if v.measure_text(text[0..cuts[middle]].trim_end(), font) <= w { low = middle } else { high = middle }
+    }
+    let at = low
+    while at > 0 && at + 1 < cuts.len() {
+        let before = text[cuts[at - 1]..cuts[at]]
+        let after = text[cuts[at]..cuts[at + 1]]
+        if before == " " || after == " " || (is_wide(before) || is_wide(after)) && !CLOSING.contains(after) { return cuts[at] }
+        at -= 1
+    }
+    cuts[low]
+}
+
+/// Chinese and Japanese marks that never begin a row.
+priv const CLOSING: str = "、。，．！？：；）」』】〉》ー々"
+
+/// A letter of a script that is written without spaces. Korean has them.
+priv fn is_wide(letter: str) -> bool { letter >= "\u{2E80}" && !(letter >= "\u{AC00}" && letter < "\u{D7B0}") }

@@ -47,18 +47,6 @@ test "a gap's menu turns its line on and off" {
     assert titles(s.menu("g", prefs.Table.new()))[0] == "Without a Line"
 }
 
-test "an address is completed, and one that runs something is refused" {
-    assert address(" example.com/a b ") == .Some("https://example.com/a%20b")
-    assert address("localhost:3000") == .Some("http://localhost:3000")
-    assert address("mailto:me@example.com") == .Some("mailto:me@example.com")
-    assert address("raycast://extensions") == .Some("raycast://extensions")
-    for no in ["", "  ", "file:///etc/passwd", "SSH://host", "javascript://x", "my site.com"] { assert address(no) is .None }
-    assert host("https://me@www.example.com:8080/a?b#c") == "www.example.com"
-    assert host("mailto:me@example.com") == ""
-    assert link_name(layout.Tile { path: .Some("https://www.example.com/x"), ..tile("l", .Link) }) == "example.com"
-    assert link_name(layout.Tile { path: .Some("example.com"), label: .Some("Mine"), ..tile("l", .Link) }) == "Mine"
-}
-
 test "a link tile opens its address, or asks for one" {
     let s = with([tile("l", .Link)])
     assert told(mut s, .Follow { id: "l" }) == [Ask.AskLink { id: "l", address: "", name: "" }]
@@ -167,6 +155,16 @@ test "the bar hides after the pointer left it, and comes back at the edge" {
     assert s.needs_pointer(p)
     assert looked(mut s, p, 720.0, 500.0, 21.0) == [Ask.Slide { up: true }]
     assert !s.needs_pointer(p)
+}
+
+test "a dock that is turned off takes no room, and the edge does not bring it back" {
+    let p = prefs.Table.new()
+    let s = with([icon("a", SAFARI)])
+    assert s.kept_room(p) > 0.0
+    p.set_flag(prefs.DOCK_ENABLED, false)
+    assert s.kept_room(p) == 0.0
+    s.hidden = true
+    assert looked(mut s, p, 720.0, 1.0, 10.0).is_empty()
 }
 
 test "what is dropped on the bar finds its place" {

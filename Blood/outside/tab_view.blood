@@ -37,6 +37,7 @@ priv fn step<M: std.Storable>(mut v: ui.View<M>, symbol: str, name: str, high: f
     v.row(symbol, ui.Box { w: pt(22.0), h: pt(high), align: .Center, justify: .Center, style: v.style(look) }) { mut v => glyph(mut v, "sign", symbol, 10.0, film.paint(film.INK), 4u8) }
     v.on_click(move msg)
     v.describe_label(name)
+    film.tip(mut v, name)
 }
 
 priv fn date_card<M: std.Storable>(s: State, w: world.World, corner: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
@@ -179,7 +180,9 @@ priv fn block<M: std.Storable>(e: Event, i: u64, x: f32, y: f32, wide: f32, high
     }
     v.margin_x(x, 0.0)
     v.on_click(move msg)
-    v.describe_label("${e.title}, ${times}${if e.place == "" { "" } else { ", ${e.place}" }}")
+    let whole = "${e.title}, ${times}${if e.place == "" { "" } else { ", ${e.place}" }}"
+    v.describe_label(whole)
+    film.tip(mut v, whole)
     v.end(move g)
 }
 

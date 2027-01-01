@@ -80,3 +80,22 @@ test "the buttons of a card stand in the order of the player" {
     for a in s.heard { if order.is_empty() || order[order.len() - 1] != a { order.push(a.clone()) } }
     assert order == [Act.Player(.Shuffle), Act.Player(.Back), Act.Player(.Toggle), Act.Player(.Next), Act.FullScreen]
 }
+
+test "a long line of lyrics gets smaller before it is cut, also one without spaces" {
+    let w = ui.Scene.open<Act>(256, 400.0, 100.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Seen {}, mut sh, ui.OutlineText {}, { _, mut v =>
+        let font = film.type_of(20.0, .Semibold)
+        assert two_rows(mut v, "Short", 20.0, 400.0) == ("Short", 20.0)
+        // Six words of one width: at full size two stand in a row, a little smaller three do.
+        let room = v.measure_text("words words words", font) * 0.9
+        let (text, size) = two_rows(mut v, "words words words words words words", 20.0, room)
+        assert text == "words words words\nwords words words" && size < 20.0 && size >= 14.0
+        let (cut, least) = two_rows(mut v, "words words words words words words words words words", 20.0, room)
+        assert cut.starts_with("words words words\n") && cut.ends_with("\u{2026}") && least == 14.0
+        // No spaces at all.
+        let song = "今夜月明人尽望不知秋思落誰家"
+        let (rows, whole) = two_rows(mut v, song, 20.0, v.measure_text("今夜月明人尽望不", font))
+        assert rows == "今夜月明人尽望不\n知秋思落誰家" && whole == 20.0
+    })
+}

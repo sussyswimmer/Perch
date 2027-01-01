@@ -37,10 +37,11 @@ priv fn State.picker_head(s: State, p: prefs.Table, w: world.World, pics: film.P
             s.draw_icon(PICKED, path, SIDE_OF_ICON, w, pics, mut v)
             v.describe_image("Icon of ${name}")
         }
-        // Only the first move starts the icon, so that the pointer does not draw the windows again and again.
-        let plays = s.play.clone() is .Some(one) && one.name == PICKED
+        // Only the first move over the icon says so: it plays once, and the pointer does not draw the
+        // windows again and again.
+        let known = s.over.any({ n => n == PICKED })
         v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev => match ev.kind {
-            .Move => if plays { .Pass } else { .Send(.Over { name: PICKED, path: path.clone() }) }
+            .Move => if known { .Pass } else { .Send(.Over { name: PICKED, path: path.clone() }) }
             .Leave => .Send(.Away { name: PICKED })
             _ => .Pass
         } })

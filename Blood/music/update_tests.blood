@@ -41,11 +41,18 @@ test "the players are asked only while someone shows music and one runs" {
         assert b.out.is_empty()
         b.tell(.Read(.Some(reading("One", 5.0))))
         assert b.s.pace(b.p, b.w) == .Some(1.0) && b.w.media.title == "One" && b.w.media.loaded
-        // The bar hides: only the log goes on, and slowly. Without it nobody asks.
-        b.w.bar.away = true
-        assert b.s.pace(b.p, b.w) == .Some(9.0)
+        // The bar hides: they are asked slowly, so the tile has its track as soon as the bar is back.
         b.turn(prefs.MUSIC_LOG, false)
-        b.tell(.News(.Settings))
+        b.w.bar.away = true
+        b.tell(.News(.Bar))
+        assert b.s.pace(b.p, b.w) == .Some(9.0) && b.w.media.title == "One" && b.out.is_empty()
+        b.w.bar.away = false
+        b.tell(.News(.Bar))
+        assert b.asks(reads()) && b.s.pace(b.p, b.w) == .Some(1.0)
+        b.tell(.Read(.Some(reading("One", 5.0))))
+        // Without a music tile nobody asks.
+        b.w.bar.spots = []
+        b.tell(.News(.Bar))
         assert b.s.pace(b.p, b.w) is .None && !b.w.media.loaded && b.s.key == ""
         // A window of another feature needs it too, and the sleep of the displays stops everything.
         b.tell(.Watch { who: "float", on: true })
@@ -60,6 +67,120 @@ test "the players are asked only while someone shows music and one runs" {
         b.w.apps = []
         b.tell(.News(.Apps))
         assert b.s.pace(b.p, b.w) is .None
+    }
+}
+
+test "a music tile the bar leaves out while nothing plays waits for the players" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.turn(prefs.NOTCH_SHOW_MUSIC, false)
+        b.w.bar.left_out = [.Music]
+        b.tell(.News(.Started))
+        assert b.asks(reads()) && b.s.pace(b.p, b.w) == .Some(3.0)
+        b.tell(.Read(.Some(reading("One", 5.0))))
+        assert b.w.media.loaded
+    }
+}
+
+test "the sleep timer wants to know what plays" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.turn(prefs.NOTCH_SHOW_MUSIC, false)
+        b.turn(prefs.MUSIC_LOG, false)
+        b.tell(.News(.Started))
+        assert b.s.pace(b.p, b.w) is .None
+        b.w.live = [world.Live { source: SLEEP_TIMER.clone() }]
+        b.tell(.News(.Facts))
+        assert b.asks(reads()) && b.s.pace(b.p, b.w) is .Some(_)
+    }
+}
+
+test "the log goes on while the displays sleep" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.tell(.News(.Started))
+        b.tell(.Read(.Some(reading("One", 0.0))))
+        assert !b.s.hears_on(b.p, b.w)
+        b.w.asleep = true
+        assert b.s.hears_on(b.p, b.w)
+        for i in 1..13 {
+            b.w.here.now = 1000.0 + 5.0 * i.to_f64()
+            b.tell(.Count)
+        }
+        assert b.out.is_empty()
+        b.w.asleep = false
+        b.tell(.Read(.Some(reading("Two", 0.0))))
+        assert b.asks(.Write(Play { title: "One", artist: "A", started: 1000.0, seconds: 60.0 }))
+        // The log is off, or the music rests: nothing to add up.
+        b.w.asleep = true
+        b.turn(prefs.MUSIC_LOG, false)
+        assert !b.s.hears_on(b.p, b.w)
+    }
+}
+
+test "a card that closes forgets its lyrics" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.w.notch_tiles = [.Music]
+        b.tell(.News(.Started))
+        b.tell(.Read(.Some(reading("One", 10.0))))
+        b.tell(.Act { at: "n", act: .Lyrics(true) })
+        b.tell(.Watch { who: "float", on: true })
+        b.tell(.Act { at: "float", act: .Lyrics(true) })
+        b.w.notch_tiles = []
+        b.tell(.News(.Facts))
+        assert !b.s.lyrics_in("n") && b.s.lyrics_in("float")
+        b.tell(.Watch { who: "float", on: false })
+        b.tell(.News(.Facts))
+        assert b.s.lyrics_at.is_empty()
+        // The next track asks nobody.
+        b.tell(.Read(.Some(reading("Two", 0.0))))
+        assert !b.out.any({ a => a is .Lyrics { .. } })
+    }
+}
+
+test "a popover of a card in the notch opens at its button" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.tell(.News(.Started))
+        b.tell(.Read(.Some(reading("One", 10.0))))
+        assert !needs_pointer(b.s, b.w)
+        b.w.notch_tiles = [.Music]
+        b.tell(.Over { id: "n" })
+        assert needs_pointer(b.s, b.w) && b.s.over_for("n", b.w) is .Some(_)
+        b.w.pointer = place.Point { x: 600.0, y: 900.0 }
+        b.tell(.Act { at: "n", act: .Volume })
+        assert b.out.any({ a => a is .Shared(.Popover { name, by: .At(on), .. }) && name == VOLUME && on == (place.Rect { x: 591.0, y: 891.0, w: 18.0, h: 18.0 }) })
+        // The panel closes: nothing is under the pointer any more.
+        b.w.notch_tiles = []
+        b.tell(.News(.Facts))
+        assert b.s.over == "" && !needs_pointer(b.s, b.w)
+        b.tell(.Watch { who: "player", on: true })
+        assert needs_pointer(b.s, b.w)
+    }
+}
+
+test "a player that is quit takes the volume of the card with it" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.tell(.News(.Started))
+        b.tell(.Read(.Some(reading("One", 10.0))))
+        b.w.popover = .Some(world.Popover { name: CARD_VOLUME.clone(), by: .Spot("m"), rect: place.Rect {} })
+        b.w.apps = []
+        b.tell(.News(.Apps))
+        assert b.asks(.Shared(.ClosePopover { name: CARD_VOLUME.clone() }))
+    }
+}
+
+test "the sign-in is looked for even without a Client ID, and a renewal takes the note away" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.tell(.News(.Started))
+        assert b.asks(.LookSigned)
+        b.tell(.Signed(true))
+        b.s.spotify.note = .Some("Spotify did not sign in.")
+        b.tell(.Renewed(.Some(Access { token: "t", until: 5000.0 })))
+        assert b.s.spotify.note is .None
     }
 }
 
@@ -132,6 +253,7 @@ test "orders show at once, and what was said before them does not count" {
 test "lyrics are asked for while they are shown, once for each track" {
     provide { Ids.Counting } {
         let b = bench()
+        b.w.notch_tiles = [.Music]
         b.tell(.News(.Started))
         b.tell(.Read(.Some(reading("One", 10.0))))
         assert !b.out.any({ a => a is .Lyrics { .. } })

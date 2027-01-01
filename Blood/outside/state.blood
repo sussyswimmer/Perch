@@ -47,6 +47,8 @@ pub struct Sight {
 
 pub struct State {
     pub habits: Region = Region {}
+    /// The habits were read: before, nobody knows in which units this place measures.
+    pub settled: bool = false
     pub sky: Sky = Sky {}
     pub whereabouts: Whereabouts = Whereabouts {}
     pub agenda: Agenda = Agenda {}
@@ -55,6 +57,8 @@ pub struct State {
     /// Where the line was when the hand took hold of it.
     pub slide_from: f64 = 0.0
     pub session: Option<Session> = Option.None
+    /// Until when the notice about an app or a site kept away shows. Its time runs down.
+    pub told_until: f64 = 0.0
     /// A browser was asked for its address and has not answered: the first time it waits for the person.
     pub asking_site: bool = false
     /// Why no session could be started.
@@ -90,6 +94,8 @@ pub enum Msg {
     OpenWeather
     /// Gives a tile another label.
     Label { id: str, label: Option<str> }
+    /// Shows other buttons in a tile of switches: one that comes in has not been read yet.
+    Buttons { id: str, label: str }
     CalendarTick
     /// The calendars changed.
     CalendarNews

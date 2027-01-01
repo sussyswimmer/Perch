@@ -9,6 +9,9 @@ pub struct Spot {
     pub kind: layout.Kind = .App
     /// The app, folder or the like it stands for, or empty.
     pub path: str = ""
+    /// For an app its bundle identifier, as far as it is known, and the name the bar has for it.
+    pub bundle_id: str = ""
+    pub name: str = ""
     pub rect: place.Rect = place.Rect {}
 }
 
@@ -22,6 +25,8 @@ pub struct Bar {
     pub side: f64 = 56.0
     pub look: Option<layout.Look> = Option.None
     pub spots: Vec<Spot> = []
+    /// The kinds of the tiles the bar leaves out for now: a music tile with nothing to play.
+    pub left_out: Vec<layout.Kind> = []
     /// The id of the piece under the pointer, or empty.
     pub over: str = ""
     /// The id of the tile files are held over, or empty.
@@ -41,6 +46,7 @@ pub fn Bar.under(b: Bar) -> Option<Spot> { b.spot(b.over) }
 @derive(Eq, Show)
 pub enum Anchor {
     Spot(str)
+    /// With the popover above it, or below where there is no room above.
     At(place.Rect)
     /// The same with the popover below it, as under the notch.
     Under(place.Rect)
@@ -75,7 +81,8 @@ pub fn World.popover_place(w: World, by: Anchor, wide: f64, high: f64) -> Option
     }
     let middle = on.x + on.w / 2.0
     let all = (place.display_at(w.displays, middle, on.y + on.h / 2.0) ?? w.first_display()).frame
-    let y = if below { on.y - GAP - high } else { on.y + on.h + GAP }
+    let full = by is .At(_) && on.y + on.h + GAP + high > all.y + all.h
+    let y = if below || full { on.y - GAP - high } else { on.y + on.h + GAP }
     let x = (middle - wide / 2.0).min(all.x + all.w - EDGE - wide).max(all.x + EDGE)
     .Some(place.Rect { x, y: y.min(all.y + all.h - high).max(all.y), w: wide, h: high })
 }

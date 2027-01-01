@@ -63,14 +63,33 @@ test "readings stop with the displays and when the tile goes" {
     let _ = told(mut s, .News(.Locked), p, w)
     assert !s.running
     w.locked = false
-    w.bar.away = true
-    let _ = told(mut s, .News(.Bar), p, w)
-    assert !s.running
-    w.bar.away = false
-    let _ = told(mut s, .News(.Bar), p, w)
+    let _ = told(mut s, .News(.Unlocked), p, w)
     assert s.running
     let _ = told(mut s, .News(.Bar), p, seen([.DotClock]))
     assert !s.running
+}
+
+test "readings go on while the bar is hidden at the edge" {
+    let p = prefs.Table.new()
+    let w = seen([.TopCpu])
+    let s = State {}
+    let _ = told(mut s, .News(.Bar), p, w)
+    let _ = told(mut s, .Read(busy(0.1)), p, w)
+    w.bar.away = true
+    assert told(mut s, .News(.Bar), p, w).is_empty() && s.running
+    let asked: Vec<u64> = []
+    for _ in 0..3 {
+        for a in told(mut s, .Tick, p, w) { if a is .Read { apps } { asked.push(apps.len()) } }
+        let _ = told(mut s, .Read(busy(0.1)), p, w)
+    }
+    assert asked == [0, 0, 1] && s.past.cpu.len() == 4
+}
+
+test "a program without a bundle is not weighed" {
+    let s = State {}
+    let w = seen([.TopMemory])
+    w.apps.push(world.App { pid: 8, name: "helper", bundle_id: "", path: "" })
+    assert told(mut s, .News(.Bar), prefs.Table.new(), w) == [Ask.Read { apps: [("Safari", "/Applications/Safari.app")] }]
 }
 
 test "apps are weighed every third time, and only for a tile that shows them" {

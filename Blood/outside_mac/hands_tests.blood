@@ -71,6 +71,7 @@ test "a Mac tells its switches, its habits and its calendars" {
         for job in out.jobs { work(job, door, { move m => told.push(move m) }) }
         for job in out.long { work(job, door, { move m => told.push(move m) }) }
         assert told[0] is .Habits(r) && r.first_day >= 1 && r.first_day <= 7 && r.first_week >= 1 && r.first_week <= 7
+            && r.weekend.len() >= 1 && r.weekend.len() <= 2 && r.weekend.all({ d => d >= 1 && d <= 7 })
         assert told[1] is .Switches(known) && known.len() == 11
         assert told[2] is .Switches(some) && some.len() == 2
         assert told[3] is .AppsNamed(apps) && apps.len() == 1 && apps[0].name == "Safari"

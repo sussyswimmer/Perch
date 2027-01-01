@@ -5,11 +5,24 @@ pub shareable extern service Weeks {
     @objc_class("NSCalendar") fn cls() -> objc.ObjcClass
     @objc("currentCalendar") fn current(c: objc.ObjcClass) -> mac.Obj
     @objc("minimumDaysInFirstWeek") fn first_week(c: mac.Obj) -> u64
+    @objc("component:fromDate:") fn part(c: mac.Obj, unit: u64, date: mac.Obj) -> i64
+    @objc("isDateInWeekend:") fn is_weekend(c: mac.Obj, date: mac.Obj) -> bool
 }
+
+/// The unit of `NSCalendar` for the day of the week.
+priv const WEEK_DAY: u64 = 512
+/// Noon of a day in January, when no clock is put forward or back.
+priv const SOME_NOON: f64 = 1767960000.0
 
 pub fn work(job: Job, _door: mac.Door, tell: |move outside.Msg|) needs { Work, std.Unsafe } {
     match job {
-        .LookAround => tell(.Habits(habits_of(mac_system.habits(), mac.pooled({ || Weeks.first_week(Weeks.current(Weeks.cls())).to_i64() }))))
+        .LookAround => {
+            let (first_week, weekend) = mac.pooled({ || {
+                let c = Weeks.current(Weeks.cls())
+                (Weeks.first_week(c).to_i64(), weekend_of(c))
+            } })
+            tell(.Habits(outside.Region { weekend, ..habits_of(mac_system.habits(), first_week) }))
+        }
         .Weather { question, now } => tell(.Weather(question.answer(now, { address => fetched(address) })))
         .ReadDays { store, range, from, to } => tell(.Events { range, from, events: [event_of(e) for e in store.events(from, to)] })
         .Hide { pid } => { let _ = mac_windows.hide_app(pid, true) }
@@ -27,6 +40,16 @@ pub fn work(job: Job, _door: mac.Door, tell: |move outside.Msg|) needs { Work, s
             std.sys.Fs.write_atomic(usage_file(dir), text) catch { _ => {} }
         }
     }
+}
+
+/// The calendar tells it only for a date, so it is asked about each day of one week.
+priv fn weekend_of(c: mac.Obj) -> Vec<i64> needs { Work } {
+    let out: Vec<i64> = []
+    for i in 0..7i64 {
+        let day = mac_system.Dates.at(mac_system.Dates.cls(), SOME_NOON + i.to_f64() * 86400.0)
+        if Weeks.is_weekend(c, day) { out.push(Weeks.part(c, WEEK_DAY, day)) }
+    }
+    out
 }
 
 fn usage_file(dir: str) -> str { "${dir}/${outside.USAGE_FILE}" }

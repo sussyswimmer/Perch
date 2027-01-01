@@ -38,7 +38,9 @@ open -a TextEdit; sleep 3; open -a Finder; sleep 1
 S=$(at Safari || at "Launchpad" || true); echo "Safari at ${S:-nowhere}"
 if [ -n "$S" ]; then
   read -r X Y <<<"$S"
-  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover
+  above="$((X-10)),$((Y-40)),20,12"; puppet move 400 300; sleep 0.5; screencapture -x -R "$above" out/still.png
+  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; screencapture -x -R "$above" out/grown.png; shot hover
+  cmp -s out/still.png out/grown.png && fail "the icon under the pointer grows" || pass "the icon under the pointer grows"
   # The window turns away from the mouse above the bar, and must still hear that the pointer left.
   for d in 30 60 120 300; do puppet move "$X" $((Y-d)); sleep 0.1; done; sleep 0.6; shot left
   puppet move "$X" "$Y"; sleep 0.5
@@ -130,6 +132,7 @@ kill -9 "$(pid)"; until_same 20 "a crash puts the system Dock back"
 start "runs after a crash"; kill -TERM "$(pid)"; sleep 3
 pgrep -x Perch >/dev/null && fail "ends on SIGTERM" || pass "ends on SIGTERM"
 until_same 6 "SIGTERM puts the system Dock back"
+. .github/blood-test/mouse.sh
 cat out/log.txt out/err.txt 2>/dev/null | tail -40
 git show FETCH_HEAD:.github/app-test/stack.py > out/stack.py
 for f in "$HOME"/Library/Logs/DiagnosticReports/Perch*.ips; do [ -f "$f" ] && { fail crash; cp "$f" out/; python3 out/stack.py "$f"; }; done

@@ -12,10 +12,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         }
         .Places(spots) => { s.places = move spots; s.look_around(w, mut out) }
         .Names(pairs) => for (path, name) in pairs { s.names.insert(path.clone(), name.clone()) }
-        .Icons(pairs) => {
-            s.icons = std.Map.new()
-            for (path, file) in pairs { s.icons.insert(path.clone(), file.clone()) }
-        }
+        .Over { path } => s.over = move path
         .Tap { tile, side, radius } => s.tap(tile, side, radius, p, w, mut out)
         .Toggle { tile, side, radius } => s.toggle(tile, side, radius, w, mut out)
         .Dressed => s.dressed = s.sheet is .Some(_)
@@ -183,6 +180,7 @@ priv fn State.forget(mut s: State, mut out: Vec<Ask>) {
     s.sheet = .None
     s.dressed = false
     s.typed = .None
+    s.over = ""
     s.held = false
 }
 

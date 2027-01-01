@@ -22,8 +22,8 @@ enum Wanted {
 pub struct Hands {
     card: u64 = 0
     preview: u64 = 0
-    /// What the preview showed when its tips were laid out.
-    shown: Option<Laid> = Option.None
+    /// What the preview showed when its shadow was drawn.
+    shown: Option<hover.Inside> = Option.None
     /// How often its shadow is still to be drawn again: now, and when the window has its new size.
     shadow: u8 = 0
     /// The card was allowed to take the keys, and has taken them.
@@ -37,9 +37,6 @@ pub struct Hands {
     boxes: Vec<u64> = []
     serial: u64 = 0
 }
-
-@derive(Copy, Eq)
-struct Laid { inside: hover.Inside, closes: bool }
 
 pub enum Job {
     /// Makes pixels of the picture a note brought.
@@ -81,11 +78,10 @@ pub fn keep(mut h: Hands, s: hover.State, _p: prefs.Table, _w: world.World, _doo
         dress(preview, true)
         out.heard.push(.Dressed(.Preview))
     }
-    let now = Laid { inside: one.inside(), closes: s.trusted }
+    let now = one.inside()
     if h.shown != .Some(now) {
         h.shown = .Some(now)
         h.shadow = 2
-        let _ = mac_menus.set_tips(preview, tips(now))
     }
     if h.shadow > 0 {
         h.shadow -= 1
@@ -222,17 +218,6 @@ priv fn drop_box(number: u64) {
     if number == 0 { return }
     // A worker that scales the picture holds it for a moment.
     for _ in 0..1000 { if std.hot.try_box_drop<mac_screen.Picture>(number) { return } }
-}
-
-fn tips(now: Laid) -> Vec<mac_menus.Tip> {
-    let hover.Inside.Windows(count) = now.inside else { return [] }
-    if !now.closes { return [] }
-    [hover_tip(i) for i in 0..count]
-}
-
-priv fn hover_tip(i: u64) -> mac_menus.Tip {
-    let r = hover.close_place(i)
-    mac_menus.Tip { x: r.x, y: r.y, width: r.w, height: r.h, text: "Close Window" }
 }
 
 priv fn find(pid: i32, t: hover.Thumb) -> Option<mac_windows.Element> needs { Work, std.Unsafe } {

@@ -34,6 +34,30 @@ priv fn pressed(mut d: Desk, size: ui.Size, places: [(f32, f32)]) {
     }
 }
 
+/// The tips of a page, in the order of its parts.
+priv fn tips(d: Desk) -> Vec<str> {
+    let w = ui.Scene.open<Said>(1024, WIDE, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, paint)
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
+test "the buttons of the tabs that are a symbol alone have a tip" {
+    let s = State.demo(1000.0)
+    assert tips(Desk { page: "awake", s: s.clone() }) == ["Keep Awake in Settings"]
+    assert tips(Desk { page: "system", s: s.clone() }) == ["Readings and alerts in Settings"]
+    assert tips(Desk { page: "network", s: s.clone() }) == ["Readings in Settings"]
+    assert tips(Desk { page: "disks", s: s.clone() }) == ["Alerts in Settings", "Eject Archive"]
+    assert tips(Desk { page: "power", s }) == ["Alerts in Settings"]
+}
+
 test "a reading of the card is picked when it has a past" {
     let d = Desk { page: "card", s: State.demo(1000.0) }
     // The graphics, the fan, and the upload.

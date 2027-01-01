@@ -242,31 +242,48 @@ test "apps dropped on the sheet join the group, and beside it they leave" {
     assert told(mut o, .Dropped { x: 2.0, y: 2.0, files: [SAFARI] }, p, w).is_empty()
 }
 
+priv fn made(mut bar: layout.Layout, mut notch: Vec<layout.Tile>, e: Edit) -> bool needs { layout.Ids } { edited(mut bar, mut notch, e, { a, b => a == b }) }
+
 test "the changes reach the bar, another Space and the notch" {
     provide { layout.Ids = layout.Ids.Live, std.sys.Random = std.sys.Random.Live } {
         let g = group("g", [SAFARI])
         let bar = two_spaces([g.clone()], [group("h", [SAFARI, MAIL]), spec("x", .DotClock)])
         let notch: Vec<layout.Tile> = [group("n", [NOTES])]
-        assert edited(mut bar, mut notch, .Fill { id: "g", files: ["/tmp/a.txt", MAIL, SAFARI, MAIL] })
+        assert made(mut bar, mut notch, .Fill { id: "g", files: ["/tmp/a.txt", MAIL, SAFARI, MAIL] })
         assert bar.tile("g") is .Some(t) && t.paths == .Some([SAFARI, MAIL])
-        assert !edited(mut bar, mut notch, .Fill { id: "g", files: [MAIL] })
-        assert edited(mut bar, mut notch, .Fill { id: "g", files: ["/Applications/A${i}.app" for i in 0..20] })
+        assert !made(mut bar, mut notch, .Fill { id: "g", files: [MAIL] })
+        assert made(mut bar, mut notch, .Fill { id: "g", files: ["/Applications/A${i}.app" for i in 0..20] })
         assert bar.tile("g") is .Some(t) && (t.paths ?? Vec.new<str>()).len() == 9
-        assert edited(mut bar, mut notch, .Name { id: "n", label: .Some("Mine") })
+        assert made(mut bar, mut notch, .Name { id: "n", label: .Some("Mine") })
         assert notch[0].label == .Some("Mine")
-        assert edited(mut bar, mut notch, .Leave { id: "n", path: NOTES })
+        assert made(mut bar, mut notch, .Leave { id: "n", path: NOTES })
         assert notch[0].paths == .Some(Vec.new<str>())
-        assert !edited(mut bar, mut notch, .Leave { id: "gone", path: NOTES })
+        assert !made(mut bar, mut notch, .Leave { id: "gone", path: NOTES })
         // Back to the bar: at its end, unless the Space has the app.
-        assert edited(mut bar, mut notch, .Back { id: "g", path: MAIL })
+        assert made(mut bar, mut notch, .Back { id: "g", path: MAIL })
         assert [t.path.clone() for t in bar.tiles() if t.kind == .App] == [.Some(MAIL)]
-        assert !edited(mut bar, mut notch, .Keep { path: MAIL })
-        assert !edited(mut bar, mut notch, .Keep { path: SAFARI })
-        assert !edited(mut bar, mut notch, .Keep { path: "/tmp/tool" })
+        assert !made(mut bar, mut notch, .Keep { path: MAIL })
+        assert !made(mut bar, mut notch, .Keep { path: SAFARI })
+        assert !made(mut bar, mut notch, .Keep { path: "/tmp/tool" })
         // On another Space: there, right after the group.
-        assert edited(mut bar, mut notch, .Back { id: "h", path: SAFARI })
+        assert made(mut bar, mut notch, .Back { id: "h", path: SAFARI })
         assert bar.spaces[1].tiles[1].path == .Some(SAFARI)
         assert bar.spaces[0].tiles.len() == 2
+    }
+}
+
+priv fn is_one(a: str, b: str) -> bool { a == b || a.ends_with("/Safari.app") && b.ends_with("/Safari.app") }
+
+test "an app that the bar has under another path does not come a second time" {
+    provide { layout.Ids = layout.Ids.Live, std.sys.Random = std.sys.Random.Live } {
+        let other = "/System/Cryptexes/App/System/Applications/Safari.app"
+        let notch: Vec<layout.Tile> = []
+        for held in [layout.Tile.app(SAFARI), group("h", [SAFARI])] {
+            let bar = two_spaces([group("g", [other.clone(), MAIL]), held.clone()], [spec("x", .DotClock)])
+            assert !edited(mut bar, mut notch, .Keep { path: other.clone() }, { a, b => is_one(a, b) })
+            assert edited(mut bar, mut notch, .Back { id: "g", path: other.clone() }, { a, b => is_one(a, b) })
+            assert bar.tiles().len() == 2 && bar.tile("g") is .Some(t) && t.paths == .Some([MAIL])
+        }
     }
 }
 
@@ -357,7 +374,7 @@ test "the menus of the cells" {
     let p = prefs.Table.new()
     let _ = told(mut s, tap(g), p, w)
     assert titles(s.cell_menu(SAFARI, p)) == ["Open", "Move Back to the Dock", "Remove from Group", "-", "Customize Icon…", "Show in Finder"]
-    p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [(SAFARI.clone(), "a.png")] })
+    s.own_icons = [SAFARI.clone()]
     assert titles(s.cell_menu(SAFARI, p))[5] == "Reset Icon"
     let _ = told(mut s, tap(t), p, w)
     p.set_flag(prefs.ICONS_ENABLED, false)
@@ -403,7 +420,7 @@ test "the Trash is emptied only after the question" {
     let w = world_with([])
     let s = state_with([], [])
     let p = prefs.Table.new()
-    assert titles(menu_head(spec("t", .Trash), p, w)) == ["Open Trash", "Empty Trash…"]
+    assert titles(s.menu_head(spec("t", .Trash), p, w)) == ["Open Trash", "Empty Trash…"]
     let asks = told(mut s, .AskToEmpty, p, w)
     assert asks.len() == 1 && asks[0] is .Question(q) && q.title == "Empty the Trash?" && q.detail == "Items in the Trash are deleted permanently." && !q.calm
         && [a.title.clone() for a in q.answers] == ["Empty Trash", "Cancel"] && q.answers[0].msg == .Some(Msg.Empty) && q.answers[1].msg is .None

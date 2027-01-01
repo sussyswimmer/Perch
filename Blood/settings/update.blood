@@ -8,10 +8,10 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
     match move msg {
         .News(news) => match news {
             .Started => out.push(.Read { pane: "" })
-            .Settings | .Facts => s.give_keys(p, mut out)
+            .Settings | .Facts => { s.give_keys(p, mut out); s.look_at_icons(p, mut out) }
             _ => {}
         }
-        .Show { pane } => s.show(pane, mut out)
+        .Show { pane } => s.show(pane, p, mut out)
         .Close => s.close(mut out)
         .Carry => out.push(.Carry)
         .Dressed => s.dressed = s.open
@@ -30,13 +30,15 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             if !found.is_empty() { s.router.go(found[0].pane) }
         }
         .Look => if s.open && looks_again(s.router.pane) { out.push(.Read { pane: s.router.pane.clone() }) }
+        .LookAtKeys => {}
 
         .Set(change) => share(mut out, move change)
         .Turn { id, on } => s.turn(id, on, p, mut out)
         .Menu(entries) => out.push(.Menu(move entries))
         .Ask(ask) => out.push(.Shared(move ask))
         .Permit(permission) => out.push(.Permit(permission))
-        .Explain { permission, why } => explain(permission, why, mut out)
+        .Explain { permission, why } => { explain(permission, why, mut out); s.show_guide(permission, mut out) }
+        .Given { permission } => s.show_guide(permission, mut out)
         .Login { on } => { s.login_problem = ""; out.push(.Login { on }) }
 
         .Facts(facts) => s.facts = move facts
@@ -48,8 +50,12 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             s.editing = editing
             if layout.tile(s.chosen) is .None { s.chosen = "" }
             s.layout = .Some(move layout)
+            s.see_to_names(mut out)
         }
-        .Snippets(list) => s.snippets = move list
+        .Snippets(list) => {
+            s.snippets = move list
+            for v in std.mem.replace(mut s.pasting, []) { s.paste(v, mut out) }
+        }
         .Keys(keys) => s.keys = move keys
 
         .Edit { on } => { s.editing = on; out.push(.Edit { on }) }
@@ -103,7 +109,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         }
         other => if !s.change_own(other, p, mut out) { s.change_dock(other, p, mut out) }
     }
-    if s.router.pane != before && s.open { s.entered(mut out) }
+    if s.router.pane != before && s.open { s.entered(p, mut out) }
 }
 
 /// Two clicks closer than this are a double click.
@@ -113,7 +119,7 @@ priv fn note(symbol: str, title: str, detail: str, seconds: f64) -> world.Ask {
     .Tell { source: "settings", symbol: symbol.clone(), title: title.clone(), detail: detail.clone(), seconds }
 }
 
-priv fn State.show(mut s: State, pane: str, mut out: Vec<Ask>) {
+priv fn State.show(mut s: State, pane: str, p: prefs.Table, mut out: Vec<Ask>) {
     let before = s.router.pane.clone()
     // The window comes back to the sidebar, not to the results of an old search.
     if pane != "" || !s.open { s.query = "" }
@@ -122,7 +128,7 @@ priv fn State.show(mut s: State, pane: str, mut out: Vec<Ask>) {
     s.open = true
     out.push(.Front)
     // A change of the pane is noticed by whoever called.
-    if !was && s.router.pane == before { s.entered(mut out) }
+    if !was && s.router.pane == before { s.entered(p, mut out) }
 }
 
 priv fn State.close(mut s: State, mut out: Vec<Ask>) {
@@ -133,9 +139,30 @@ priv fn State.close(mut s: State, mut out: Vec<Ask>) {
 }
 
 /// A pane came up: what was half done in the one before ends, and what it shows is read.
-priv fn State.entered(mut s: State, mut out: Vec<Ask>) {
+priv fn State.entered(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
     s.record("", mut out)
     out.push(.Read { pane: s.router.pane.clone() })
+    s.moving_of = p.pairs(prefs.CUSTOM_ICONS)
+    // The person may have made shortcuts since the pane was last in sight.
+    s.names = []
+    s.names_asked = false
+    s.names_read = false
+    s.see_to_names(mut out)
+}
+
+/// Asks for the shortcuts once somebody looks at the list of them, which is there with their tile.
+priv fn State.see_to_names(mut s: State, mut out: Vec<Ask>) {
+    if s.names_asked || !s.open || s.router.pane != "layout" { return }
+    if s.layout is .Some(l) && l.has(.Shortcuts) { s.names_asked = true; out.push(.ReadNames) }
+}
+
+/// Another picture was given to an app while the list of icons is in sight. It may be one that moves.
+priv fn State.look_at_icons(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    if !s.open || s.router.pane != "icons" { return }
+    let now = p.pairs(prefs.CUSTOM_ICONS)
+    if now == s.moving_of { return }
+    s.moving_of = move now
+    out.push(.Read { pane: "icons" })
 }
 
 priv fn State.turn(mut s: State, id: str, on: bool, p: prefs.Table, mut out: Vec<Ask>) {
@@ -143,7 +170,14 @@ priv fn State.turn(mut s: State, id: str, on: bool, p: prefs.Table, mut out: Vec
     let changes = one.turn(on, p)
     if changes.is_empty() { return }
     for c in changes { share(mut out, c.clone()) }
+    s.guide = .None
     if !on { return }
+    if id == "launcher" && !p.flag(prefs.LAUNCHER_GUIDE_SHOWN) && s.keys.system.any({ c => c == launcher.SPOTLIGHT }) {
+        share(mut out, prefs.turn(prefs.LAUNCHER_GUIDE_SHOWN, true))
+        out.push(.Question(keys_guide(launcher.spotlight_guide())))
+    }
+    // The permission comes first, and whether it is missing only the Mac knows.
+    if id == "shots" && shot_keys(p).any({ k => if k.1 is .Some(mine) { s.keys.system.any({ c => c == mine }) } else { false } }) { s.guide = .Some(keys_guide(shots_guide())) }
     match one.ask {
         .No => {}
         .Access { why } => out.push(.Check { permission: .Access, why: why.clone() })
@@ -151,6 +185,26 @@ priv fn State.turn(mut s: State, id: str, on: bool, p: prefs.Table, mut out: Vec
         // macOS does not say whether this one is given, so it is always explained.
         .SystemAudio { why } => explain(.SystemAudio, why, mut out)
     }
+}
+
+priv fn State.show_guide(mut s: State, permission: Permission, mut out: Vec<Ask>) {
+    if permission != .Screen { return }
+    if std.mem.replace(mut s.guide, .None) is .Some(q) { out.push(.Question(q)) }
+}
+
+/// How the keys of Apple's screenshots come to Perch. "Later" is the other button.
+pub fn shots_guide() -> launcher.Question {
+    launcher.Question {
+        question: "Give the screenshot keys to Perch"
+        detail: "macOS has ⌘⇧3, ⌘⇧4 and ⌘⇧5, and Perch does not take them away. To hand them over:\n\n1. Open System Settings, Keyboard.\n2. Click Keyboard Shortcuts…, then Screenshots.\n3. Switch off the shortcuts in the list.\n\nPerch takes each key within a few seconds of the change. Until then the tool is in the Perch menu and in the launcher, and you can give it other keys in Settings. Switch the shortcuts back on at any time and they are Apple's again."
+        button: "Open Keyboard Settings"
+    }
+}
+
+/// A text about keys macOS has, with the way to where it gives them up.
+pub fn keys_guide(move q: launcher.Question) -> film.Question<Msg> {
+    let open: Msg = .Ask(.OpenAddress(launcher.KEYBOARD_SETTINGS[0].clone()))
+    film.Question { title: q.question, detail: q.detail, answers: [film.Answer { title: q.button, msg: .Some(move open) }, film.Answer { title: "Later" }] }
 }
 
 /// Says in one line why a permission is needed, and only then lets macOS ask for it.
@@ -191,6 +245,7 @@ priv fn State.change_dock(mut s: State, msg: Msg, p: prefs.Table, mut out: Vec<A
     if msg is .Choose { id } { s.chosen = id.clone(); return }
     let .Some(now) = s.layout else { return }
     let l = now.clone()
+    let known = s.known()
     match msg {
         .RemoveTile { id } => s.take_out(mut l, id)
         .RemoveChosen => { let id = s.chosen.clone(); s.take_out(mut l, id) }
@@ -203,10 +258,10 @@ priv fn State.change_dock(mut s: State, msg: Msg, p: prefs.Table, mut out: Vec<A
         .SetSize { id, size } => if l.tile(id) is .Some(t) { let _ = l.replace(layout.Tile { size, ..t.clone() }) }
         .AddFirst => {
             if launcher.trim(s.app_query) == "" { return }
-            let .Some(first) = matching_apps(s.apps, s.app_query).find({ a => !has_app(l, a.path, s.apps) }) else { return }
-            let _ = keep_app(mut l, first.path, s.apps)
+            let .Some(first) = matching_apps(s.apps, s.app_query).find({ a => !has_app(l, a.path, known) }) else { return }
+            let _ = keep_app(mut l, first.path, known)
         }
-        .TurnApp { path } => if has_app(l, path, s.apps) { drop_app(mut l, path, s.apps) } else { let _ = keep_app(mut l, path, s.apps) }
+        .TurnApp { path } => if has_app(l, path, known) { drop_app(mut l, path, known) } else { let _ = keep_app(mut l, path, known) }
         .AddGroup => { let _ = l.add(layout.Tile.new(.AppGroup)) }
         .DockApps(entries) => take_dock(mut l, entries)
         .AddSpace { copy } => l.add_space(copy)
@@ -340,10 +395,15 @@ priv fn State.run(mut s: State, b: Binding, p: prefs.Table, w: world.World, mut 
             s.running.push(v.clone())
             out.push(.Script { source: v })
         }
-        .Snippet => if s.snippets.find({ n => n.trigger == v }) is .Some(n) { out.push(.Snippet { text: n.text.clone() }) } else {
-            out.push(.Shared(world.tell("settings", "text.badge.xmark", "No snippet ${v}", "It was removed or renamed")))
-        }
+        // Snippets are changed elsewhere in Perch, so the list is read anew before one is pasted.
+        .Snippet => { s.pasting.push(v); out.push(.Read { pane: "shortcuts" }) }
         .Feature => s.run_feature(v, p, mut out)
+    }
+}
+
+priv fn State.paste(s: State, trigger: str, mut out: Vec<Ask>) {
+    if s.snippets.find({ n => n.trigger == trigger }) is .Some(n) { out.push(.Snippet { text: n.text.clone() }) } else {
+        out.push(.Shared(world.tell("settings", "text.badge.xmark", "No snippet ${trigger}", "It was removed or renamed")))
     }
 }
 
@@ -365,7 +425,7 @@ priv fn State.run_feature(mut s: State, id: str, p: prefs.Table, mut out: Vec<As
             for c in bar.turn(!bar.is_on(p), p) { share(mut out, c.clone()) }
             return
         }
-        "daylight.settings" => { s.show("daylight", mut out); return }
+        "daylight.settings" => { s.show("daylight", p, mut out); return }
         _ => {}
     }
     if FEATURES.any({ f => f.0 == id }) { out.push(.Shared(.Run(id.clone()))) }

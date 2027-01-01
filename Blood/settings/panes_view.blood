@@ -148,5 +148,6 @@ priv fn State.dock(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
 
 /// The name of an app as the Finder shows it.
 pub fn State.app_title(s: State, path: str) -> str {
-    if s.apps.find({ a => a.path == path }) is .Some(a) { a.name.clone() } else { app_name(path) }
+    if s.apps.find({ a => a.path == path }) is .Some(a) { return a.name.clone() }
+    if s.docked.find({ a => a.path == path && a.name != "" }) is .Some(a) { a.name.clone() } else { app_name(path) }
 }

@@ -21,7 +21,8 @@ pub struct Hands {
 }
 
 pub enum Job {
-    LookAround
+    /// The day, counted from 1970, and the instants of `clocks.near_days`.
+    LookAround { today: i64, days: Vec<f64> }
     LoadAtlas
     ListShortcuts
     RunShortcut(str)
@@ -48,7 +49,7 @@ pub fn take(mut h: Hands, ask: clocks.Ask, _s: clocks.State, _p: prefs.Table, w:
     match ask {
         // The app answers these: they belong to other features, or to all of them.
         .Shared(_) | .Menu(_) | .SetLabel { .. } | .CardKeys(_) => {}
-        .LookAround => out.jobs.push(.LookAround)
+        .LookAround => out.jobs.push(.LookAround { today: clocks.today(w), days: clocks.near_days(w) })
         .LoadAtlas => out.jobs.push(.LoadAtlas)
         .ListShortcuts => out.jobs.push(.ListShortcuts)
         // A shortcut runs as long as it likes.

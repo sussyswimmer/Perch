@@ -52,6 +52,14 @@ test "a held picture is there until it is let go" {
     let_go(world.Held {})
 }
 
+test "the film that is asked for is opened under its own name" {
+    // What `library` asks for, as its state names it: "B.film.png", beside the still "B.png".
+    assert(film_path("/keep", library.film_name("B.png")) == "/keep/Icons/B.film.png")
+}
+
+/// A frame of one grey dot.
+fn dot(shade: u8) -> mac_screen.Picture { mac_screen.Picture { width: 1, height: 1, rgba: [shade, shade, shade, 255u8] } }
+
 /// Does a job and gives what it said.
 fn heard_from(job: Job) -> Vec<library.Msg> needs { Work } {
     let out: Vec<library.Msg> = []
@@ -83,7 +91,16 @@ test "icons are made, unpacked and taken away as files" {
         assert(!mac.is_there("${dir}/Icons/C.png"))
 
         // No film lies beside a still icon.
-        assert(heard_from(.Unpack { dir: dir.clone(), file: "B.png", serial: 1 }) == [library.Msg.Unpacked { file: "B.png", frames: [], times: [] }])
+        let film = library.film_name("B.png")
+        assert(heard_from(.Unpack { dir: dir.clone(), file: film.clone(), serial: 1 }) == [library.Msg.Unpacked { file: film.clone(), frames: [], times: [] }])
+
+        // One that does is unpacked frame by frame, and its frames go when they are let go.
+        assert(mac_screen.save_film([dot(10), dot(200)], [0.1, 0.2], "${dir}/Icons/${film}"))
+        if heard_from(.Unpack { dir: dir.clone(), file: film.clone(), serial: 5 })[0] is .Unpacked { file, frames, times } {
+            assert(file == film && frames.len() == 2 && times.len() == 2 && frames.all({ f => f.number != 0 && f.serial == 5 }))
+            let _ = heard_from(.Forget(frames.clone()))
+        } else { assert(false) }
+        assert(heard_from(.Drop { dir: dir.clone(), files: [film] }).is_empty())
         assert(names_in(icons_in(dir)).len() == 2)
         assert(heard_from(.Drop { dir: dir.clone(), files: ["A.png", "A.film.png", "../words.txt"] }).is_empty())
         assert(heard_from(.ListIcons { dir: dir.clone() }) == [library.Msg.Files(["B.png"])] && mac.is_there("${dir}/words.txt"))

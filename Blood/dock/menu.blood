@@ -101,7 +101,7 @@ priv fn State.app_menu(s: State, path: str, own: Option<layout.Tile>, p: prefs.T
     }
     if p.flag(prefs.ICONS_ENABLED) {
         out.push(film.item("Customize Icon…", .CustomizeIcon { path: path.clone() }))
-        if p.pairs(prefs.CUSTOM_ICONS).any({ one => one.0 == path }) { out.push(film.item("Reset Icon", .ResetIcon { path: path.clone() })) }
+        if s.own_icons.any({ one => one == path }) { out.push(film.item("Reset Icon", .ResetIcon { path: path.clone() })) }
     }
     out.push(film.item("Show in Finder", .Reveal { path: path.clone() }))
     if own is .Some(t) {
@@ -112,7 +112,7 @@ priv fn State.app_menu(s: State, path: str, own: Option<layout.Tile>, p: prefs.T
 }
 
 priv fn State.link_menu(s: State, t: layout.Tile) -> Vec<film.Entry<Msg>> {
-    let to = address(t.path ?? "")
+    let to = film.address(t.path ?? "")
     let out: Vec<film.Entry<Msg>> = [
         .Item(film.Item { title: "Open", msg: .Follow { id: t.id.clone() }, enabled: to is .Some(_) })
         film.item("Edit Link…", .AskLink { id: t.id.clone() })

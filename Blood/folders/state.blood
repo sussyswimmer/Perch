@@ -9,7 +9,8 @@ pub const SHELF_POPOVER: str = "folders.shelf"
 pub const LEAVING: f64 = 0.34
 /// How long a download pushes its icon down.
 pub const DIP: f64 = 0.1
-/// Files pulled further than this are on their way out of the window.
+/// Files of the shelf pulled further than this are on their way out of its window. In the sheet they
+/// have to leave the `SLIP` of a click first.
 pub const PULL: f64 = 3.0
 /// A press that slips less than this is still a click.
 pub const SLIP: f64 = 12.5
@@ -89,8 +90,10 @@ pub struct State {
     pub places: Vec<world.Spot> = []
     /// What the Finder calls things, by path.
     pub names: std.Map<str, str> = std.Map.new()
-    /// The picture files of the icons the person chose, by path.
-    pub icons: std.Map<str, str> = std.Map.new()
+    /// The apps and folders whose icon is not their own any more, so that it can be taken back.
+    pub own_icons: Vec<str> = []
+    /// The app under the pointer in the sheet, or empty.
+    pub over: str = ""
     pub files: Files = Files.Loading
     pub thumbs: Vec<Thumb> = []
     /// A group name being typed. None while the text is as the group is called.
@@ -123,7 +126,8 @@ pub enum Msg {
     Around { open: Vec<str>, tiles: Vec<layout.Tile> }
     Places(Vec<world.Spot>)
     Names(Vec<(str, str)>)
-    Icons(Vec<(str, str)>)
+    /// The pointer came to another app in the sheet, or with an empty path left them all.
+    Over { path: str }
     /// A click on a tile. `side` and `radius` are those it is drawn with.
     Tap { tile: layout.Tile, side: f64, radius: f64 }
     /// The sheet of a tile opens, or closes when it is the open one.
@@ -233,6 +237,14 @@ pub enum Ask {
     RunShortcut { name: str }
     ListShortcuts
 }
+
+/// An icon that is drawn elsewhere, `side` points wide. `name` is one name for each place where an icon
+/// stands. The icon of a folder's tile goes by the tile's id, as it moves when the pointer comes there.
+@derive(Eq, Show)
+pub struct Icon { pub name: str, pub path: str, pub side: f64 }
+
+/// The name of an app's icon in the sheet.
+pub fn in_sheet(path: str) -> str { "sheet ${path}" }
 
 /// The last part of a path.
 pub fn last(path: str) -> str {

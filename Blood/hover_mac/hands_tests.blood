@@ -1,5 +1,5 @@
-/// The parts of the Mac half that need no Mac: what takes clicks, the tips, and which answer belongs
-/// to which question.
+/// The parts of the Mac half that need no Mac: what takes clicks, and which answer belongs to which
+/// question.
 namespace hover_mac
 
 priv fn sample() -> world.World {
@@ -20,15 +20,6 @@ test "only the card takes clicks, and only while it is up" {
     // The window ends in the middle of the bar; the card and the strip under it end at the bar's top.
     assert one.solid[0].y == hover.HEADROOM - high
     assert one.solid[0].height == high + hover.LIFT
-}
-
-test "every picture that can be closed has its tip" {
-    assert tips(Laid { inside: .Windows(3), closes: false }).is_empty()
-    assert tips(Laid { inside: .Waiting, closes: true }).is_empty()
-    let all = tips(Laid { inside: .Windows(3), closes: true })
-    assert all.len() == 3
-    assert all[2].text == "Close Window"
-    assert all[2].x == all[0].x + 420.0
 }
 
 test "marks never touch the one of a worker, and start over at the end" {

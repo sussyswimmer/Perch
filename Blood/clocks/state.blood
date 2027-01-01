@@ -13,6 +13,8 @@ pub struct State {
     /// The converters that were moved away from now.
     pub moved: Vec<Moved> = []
     pub card: Card = Card {}
+    /// The card "clock" was there at the last look.
+    pub card_open: bool = false
     pub pane: Pane = Pane {}
     /// The drag in progress.
     pub grip: Option<Grip> = Option.None
@@ -22,6 +24,8 @@ pub struct State {
     pub least_days: i64 = 1
     /// What scrolls follows the fingers.
     pub natural: bool = true
+    /// Today in the calendar of this Mac. None on a picture, and before macOS has answered.
+    pub page: Option<Page> = Option.None
 }
 
 @derive(Eq, Show)
@@ -52,7 +56,7 @@ pub struct Card {
 pub struct Pane {
     /// The range in the editor, or "".
     pub range: str = ""
-    /// A time that is being typed, while it is no time yet.
+    /// A time that is being typed. It is saved when the field is left.
     pub draft: Option<Draft> = Option.None
     pub shortcuts: Vec<str> = []
 }
@@ -84,8 +88,8 @@ pub enum Msg {
     /// The time `next_look` asked for has come.
     Tick
     Atlas(Atlas)
-    /// How this Mac counts weeks and scrolls.
-    Manners { first_day: i64, least_days: i64, natural: bool }
+    /// How this Mac counts days and weeks, and scrolls.
+    Manners { first_day: i64, least_days: i64, natural: bool, page: Page }
     OpenCalendar
     SecondHand
     /// Another setting of a tile: a round face, the range it stays with.

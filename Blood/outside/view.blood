@@ -33,7 +33,7 @@ pub fn tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.
 pub fn tip(s: State, one: layout.Tile, p: prefs.Table) -> str {
     match one.kind {
         .Weather => weather_tip(s)
-        .Focus => focus_tip(s, p)
+        // The others have tips on their parts.
         _ => ""
     }
 }
@@ -48,13 +48,12 @@ pub fn tile_menu(s: State, one: layout.Tile, p: prefs.Table) -> Vec<film.Entry<M
             out.push(film.item("Choose City…", .Wish(.Settings { pane: "widgets" })))
             if one.size != .Compact {
                 let told = one.label == .Some(SENTENCE)
-                out.push(film.checked("Standard Style", !told, .Label { id: one.id.clone(), label: .None }))
-                out.push(film.checked("Sentence Style", told, .Label { id: one.id.clone(), label: .Some(SENTENCE) }))
+                out.push(film.item(if told { "Standard Style" } else { "Sentence Style" }, .Label { id: one.id.clone(), label: if told { .None } else { .Some(SENTENCE) } }))
             }
         }
         .Toggles => for it in SWITCHES {
             let shown = shown_switches(one).contains(it.id)
-            out.push(film.item("${if shown { "Hide" } else { "Show" }} ${it.title}", .Label { id: one.id.clone(), label: .Some(switched_label(one, it.id)) }))
+            out.push(film.item("${if shown { "Hide" } else { "Show" }} ${it.title}", .Buttons { id: one.id.clone(), label: switched_label(one, it.id) }))
         }
         .Focus => {
             if s.session is .None {

@@ -81,6 +81,7 @@ priv fn knob<M: std.Storable>(t: film.Tile, name: str, label: str, size: f32, li
     if act is .Lyrics(_) || act == .Player(.Shuffle) { v.describe_switch(lit) }
     v.on_click(wrap(.Act { at: CARD, act: act }))
     v.describe_label(label)
+    film.tip(mut v, label)
 }
 
 // --- Beside the closed notch ---

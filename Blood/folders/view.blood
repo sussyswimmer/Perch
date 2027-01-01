@@ -62,17 +62,20 @@ pub fn pictures(_win: Win, s: State, _w: world.World) -> Vec<film.Want> {
         for f in s.page_files() {
             if s.thumbs.find({ t => t.path == f.path }) is .Some(t) {
                 out.push(film.Want { name: "thumb ${f.path}", source: .Held { number: t.number, serial: t.serial }, w: THUMB, h: THUMB, fit: .Inside })
-            } else if s.icons.get_cloned(f.path) is .Some(file) { out.push(own_icon(f.path, file, THUMB)) }
+            }
         }
-        return out
     }
-    for path in s.apps(one.source) { if s.icons.get_cloned(path) is .Some(file) { out.push(own_icon(path, file, ICON)) } }
     out
 }
 
-fn own_icon(path: str, file: str, side: f64) -> film.Want { film.Want { name: "icon ${path}", source: .File { path: file.clone() }, w: side, h: side, fit: .Inside } }
+/// The icons of the apps in the open sheet. A file there has the one the Finder shows.
+pub fn sheet_icons(s: State) -> Vec<Icon> {
+    let .Some(one) = s.sheet else { return [] }
+    [Icon { name: in_sheet(path), path: path.clone(), side: ICON } for path in s.apps(one.source)]
+}
 
-pub fn draw<M: std.Storable>(_win: Win, s: State, _p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+/// `icon` draws the icon that goes by a name, of what lies at a path, as large as it is told.
+pub fn draw<M: std.Storable>(_win: Win, s: State, _p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, icon: |str, str, f64, ui.Style, mut ui.View<M>| -> ()) {
     let .Some(one) = s.sheet.clone() else { return }
     let token = if w.still { FADE } else { SMOOTH }
     let open = v.spring("open ${one.id}", if one.shown { 1.0 } else { 0.0 }, token).to_f64()
@@ -86,16 +89,14 @@ pub fn draw<M: std.Storable>(_win: Win, s: State, _p: prefs.Table, w: world.Worl
         v.decorative()
         pane(f, one.radius, s.held, mut v, { move m => wrap(move m) })
         v.col("head place", at(f.to.x + INSET, f.to.y + 14.0)) { mut v => s.head(one, f, w, mut v, { move m => wrap(move m) }) }
-        if one.source is .Folder { .. } { s.files_view(f, pics, mut v, { move m => wrap(move m) }) } else { s.apps_view(one, f, w, pics, mut v, { move m => wrap(move m) }) }
+        if one.source is .Folder { .. } { s.files_view(f, pics, mut v, { move m => wrap(move m) }) } else { s.apps_view(one, f, w, mut v, { move m => wrap(move m) }, icon) }
         s.pages_view(one, f, mut v, { move m => wrap(move m) })
     }
-}
-
-/// What the name of an open group says, and where it is in the window.
-pub fn State.name_tip(s: State) -> Option<Tip> {
-    if s.group_open() is .None { return .None }
-    let to = s.target(s.sheet.clone()?)
-    .Some(Tip { area: place.Rect { x: to.x + INSET, y: to.y + 14.0, w: to.w - INSET * 2.0, h: 30.0 }, text: "Click to rename the group" })
+    // The icon under the pointer may be one that moves.
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
+        let path = if ev.kind is .Move { s.app_at(ev.x.to_f64(), ev.y.to_f64()) } else { "" }
+        if path == s.over { .Pass } else { .Send(wrap(.Over { path })) }
+    })
 }
 
 /// The card, which grows out of the tile. Its edge brightens while apps are held over it.
@@ -128,6 +129,7 @@ priv fn State.head<M: std.Storable>(s: State, one: Sheet, f: Frame, w: world.Wor
             v.field("name", "Group name", value, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: v.style(look) }, { move text => wrap(.Type { text: move text }) })
             v.on_key(.Enter, ui.Mods {}, wrap(.Rename))
             v.on_key(.Escape, ui.Mods {}, wrap(.Close))
+            film.tip(mut v, "Click to rename the group")
             return
         }
         let .Folder { path, .. } = one.source else {

@@ -36,12 +36,14 @@ pub fn tile_pictures(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, _
     move out
 }
 
-/// What the pointer reads while it rests on a tile.
+priv fn State.song(s: State) -> str { "${s.media.title} by ${s.media.artist}" }
+
+/// What the pointer reads while it rests on a tile. Empty where only parts of the tile have a tip.
 pub fn tip(s: State, one: layout.Tile) -> str {
     match one.kind {
         .Sounds => "Background sound: ${s.sounds.sound.title()}"
         .Listening => ""
-        _ => if s.media.loaded { "${s.media.title} by ${s.media.artist}" } else if s.installed != "" { "Open ${tracks.player_name(s.installed)}" } else { "Nothing is playing in Music or Spotify" }
+        _ => if s.media.loaded { if one.size == .Compact { s.song() } else { "" } } else if s.installed != "" { "Open ${tracks.player_name(s.installed)}" } else { "Nothing is playing in Music or Spotify" }
     }
 }
 
@@ -163,7 +165,8 @@ priv fn State.medium<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, 
         let g = v.open_row("open", ui.Box { w: .Fixed { pt: room }, align: .Center })
         s.names(one, t, w, look, room, mut v)
         v.end(move g)
-        v.describe_label("${s.media.title} by ${s.media.artist}")
+        v.describe_label(s.song())
+        film.tip(mut v, s.song())
         s.pulls(one, false, .Some(.OpenPlayer), mut v, { move m => wrap(move m) })
     }
 }
@@ -177,9 +180,11 @@ priv fn State.wide<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, w:
         s.art(one, t, pics, look, side, mut v)
         v.end(move g)
         v.describe_label("Open the full-screen player")
+        film.tip(mut v, "Open the full-screen player")
         s.pulls(one, false, .Some(.OpenFullScreen), mut v, { move m => wrap(move m) })
         v.col("middle", ui.Box { w: .Fixed { pt: room }, gap: 3.0 * u }) { mut v =>
             s.names(one, t, w, look, room, mut v)
+            film.tip(mut v, s.song())
             let bar = tracks.Bar { look, size: 8.0 * u, stacked: false, thick: 3.0 * u, band: 11.0 * u, held: s.held_in(one.id), strength: 1.0, left: false }
             tracks.progress(mut v, "bar", s.media, w.now(), bar, room, { move a => wrap(.Act { at: one.id.clone(), act: move a }) })
         }
@@ -206,6 +211,7 @@ priv fn State.control<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile,
     v.row("middle", box) { mut v => symbol(mut v, "symbol", name, 9.0 * u, under.color(if on { 1.0 } else { 0.8 }), 3u8) }
     v.end(move g)
     v.describe_label(label)
+    film.tip(mut v, label)
     if act == .Shuffle { v.describe_switch(on) }
     s.pulls(one, false, .Some(.Act { at: one.id.clone(), act: .Player(act) }), mut v, { move m => wrap(move m) })
 }
@@ -262,6 +268,10 @@ priv fn State.card_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Til
         v.describe_label("${if s.media.playing { "Pause" } else { "Play" }} ${s.media.title}")
         s.pulls(one, true, .Some(.Act { at: one.id.clone(), act: .Player(.Toggle) }), mut v, { move m => wrap(move m) })
     } else { s.pulls(one, true, .None, mut v, { move m => wrap(move m) }) }
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
+        let id = if ev.kind is .Leave { "" } else { one.id.clone() }
+        if id == s.over { .Pass } else { .Send(wrap(.Over { id })) }
+    })
 }
 
 // --- Pulled out of the bar ---

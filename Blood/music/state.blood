@@ -16,8 +16,9 @@ pub struct State {
     pub installed: str = ""
     /// The windows of other features that show music now, and which of them show its lyrics.
     watchers: Vec<str> = []
-    /// Somebody wanted to know what plays when it was last asked.
+    /// Somebody wanted to know what plays when it was last asked, and it was only for a bar that is away.
     attended: bool = false
+    is_slow: bool = false
     /// The players were asked and did not answer yet. An answer from before an order is thrown away.
     reading: bool = false
     stale: bool = false
@@ -32,7 +33,7 @@ pub struct State {
     known: Vec<(str, tracks.Lyrics)> = []
     /// The playhead is held: where, and at which second.
     held: Option<(str, f64)> = Option.None
-    /// The piece of the bar under the pointer, and since when.
+    /// The piece of the bar or the card of the notch under the pointer, and since when.
     over: str = ""
     over_since: f64 = 0.0
     /// A music tile is pulled up, to float: which, and how far it went.
@@ -108,6 +109,10 @@ pub enum Msg {
     Tick
     /// Nothing but another picture: lyrics, the waves and a running title move on.
     Beat
+    /// Adds up what was heard while nobody asks the players.
+    Count
+    /// The pointer came to this card in the notch, or left it ("").
+    Over { id: str }
     /// The music has paused long enough for the marks beside the notch to dim.
     Rested
     Read(Option<Reading>)
@@ -191,7 +196,7 @@ pub enum Ask {
 pub fn State.now(s: State, w: world.World) -> tracks.Now {
     tracks.Now {
         media: s.media.clone(), shuffle: s.shuffle, liked: s.liked, volume: s.volume, lyrics: s.lyrics.clone()
-        queue: s.spotify.connected && s.media.app == tracks.SPOTIFY, sleeping: w.live.any({ l => l.source == "sleep timer" }), glow: s.glow.clone()
+        queue: s.spotify.connected && s.media.app == tracks.SPOTIFY, sleeping: w.live.any({ l => l.source == SLEEP_TIMER }), glow: s.glow.clone()
     }
 }
 
@@ -201,11 +206,14 @@ pub fn State.lyrics_in(s: State, at: str) -> bool { s.lyrics_at.any({ a => a == 
 /// The second the playhead is held at in this place.
 pub fn State.held_in(s: State, at: str) -> Option<f64> { if s.held is .Some((who, x)) && who == at { .Some(x) } else { .None } }
 
-/// How long the pointer has been over this piece of the bar.
+/// How long the pointer has been over this piece of the bar, or this card of the notch.
 pub fn State.over_for(s: State, id: str, w: world.World) -> Option<f64> { if id != "" && s.over == id { .Some(w.now() - s.over_since) } else { .None } }
 
 /// The player a click opens: the one that has the track, else the first on this Mac.
 pub fn State.to_open(s: State) -> str { if s.media.loaded { s.media.app.clone() } else { s.installed.clone() } }
+
+/// What the sleep timer calls itself in `World.live` while it runs.
+pub const SLEEP_TIMER: str = "sleep timer"
 
 /// The popovers of this feature, and how wide they are.
 pub const VOLUME: str = "music.volume"
@@ -217,7 +225,10 @@ pub const SOUNDS_PANEL: str = "music.sounds"
 pub const CARD: str = "card"
 
 /// True while a popover may have to hang at the pointer, so that someone has to keep its place.
-pub fn needs_pointer(_s: State, w: world.World) -> bool { w.card == .Some("music") }
+pub fn needs_pointer(s: State, w: world.World) -> bool {
+    // What the closed notch and the lock screen show has no button with a popover.
+    w.card == .Some("music") || s.over_card(w) || s.watchers.any({ a => a != "notch" && a != "lockScreen" })
+}
 
 /// Whether this held picture is the cover of now, or its light.
 pub fn State.holds(s: State, number: u64) -> bool {

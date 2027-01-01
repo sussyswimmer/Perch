@@ -18,6 +18,8 @@ fn State.wish(mut s: State, move ask: world.Ask) needs { layout.Ids } {
         .Publish(fact) => if s.world.learn(fact) { s.hear(.Facts) }
         .Redraw => s.redraw = true
         .Quit => s.asks.push(.Quit)
+        // The player covers the whole display, and a card over the dock would stay on top of it.
+        .Player => { s.to_hover(.CloseCard); s.asks.push(.Shared(.Player)) }
         other => s.asks.push(.Shared(move other))
     }
 }
@@ -44,7 +46,7 @@ fn State.own_entries(s: State, id: str) -> Vec<film.Entry<Msg>> {
     let all = match one.kind {
         .Events | .Weather | .Toggles | .ScreenTime | .Focus => return film.wrapped(outside.tile_menu(s.outside, one, s.prefs), { move m => Msg.Outside(move m) })
         .Music | .Listening | .Sounds => film.wrapped(music.tile_menu(one, false, s.prefs), { move m => Msg.Music(move m) })
-        .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => film.wrapped(folders.menu_head(one, s.prefs, s.world), { move m => Msg.Folders(move m) })
+        .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => film.wrapped(s.folders.menu_head(one, s.prefs, s.world), { move m => Msg.Folders(move m) })
         _ => none
     }
     if !all.is_empty() { all.push(.Line) }

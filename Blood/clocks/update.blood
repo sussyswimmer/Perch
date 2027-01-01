@@ -13,7 +13,12 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .News(news) => s.hear(news, p, w, mut out)
         .Tick => s.tick(p, w, mut out)
         .Atlas(a) => s.atlas = .Some(move a)
-        .Manners { first_day, least_days, natural } => { s.first_day = first_day; s.least_days = least_days; s.natural = natural }
+        .Manners { first_day, least_days, natural, page } => {
+            s.first_day = first_day
+            s.least_days = least_days
+            s.natural = natural
+            s.page = .Some(move page)
+        }
         .OpenCalendar => out.push(.Shared(.OpenApp { path: "", bundle_id: CALENDAR }))
         .SecondHand => out.push(.Shared(.Set(p.turned(prefs.ANALOG_SECONDS))))
         .Label { id, label } => out.push(.SetLabel { id, label })
@@ -125,9 +130,18 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
                 if saved != one.settings { s.change_pomodoro(saved, mut out) }
             }
         }
-        .Facts => if w.card != .Some("clock") && s.card != (Card {}) {
-            if s.card.typing { out.push(.CardKeys(false)) }
-            s.card = Card {}
+        .Quitting => s.end_time(p, w, mut out)
+        // macOS tells nobody when the way of scrolling is turned around, so it is asked before the
+        // wheel can move a converter or the globe.
+        .Hover => if !w.demo && w.bar.under() is .Some(spot) && spot.kind == layout.Kind.TimeConverter { out.push(.LookAround) }
+        .Facts => {
+            let open = w.card == .Some("clock")
+            if open && !s.card_open && !w.demo { out.push(.LookAround) }
+            s.card_open = open
+            if !open && s.card != (Card {}) {
+                if s.card.typing { out.push(.CardKeys(false)) }
+                s.card = Card {}
+            }
         }
         _ => {}
     }

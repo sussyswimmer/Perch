@@ -32,6 +32,9 @@ pub struct Preview {
     /// The piece of the bar it belongs to, and where that is.
     pub id: str
     pub icon: place.Rect
+    /// The app as the bar has it. The open one may be another copy, with a name of its own.
+    pub path: str = ""
+    pub name: str = ""
     pub app: world.App
     pub thumbs: Vec<Thumb> = []
     pub loading: bool = true
@@ -58,6 +61,8 @@ pub struct State {
     inside: bool = false
     /// What else is open or works over the bar, by name.
     blocks: Vec<str> = []
+    /// The popover that was open at the last news about it.
+    popover: str = ""
     pub preview: Option<Preview> = Option.None
     pub preview_dressed: bool = false
     /// Perch may move the windows of other apps.
@@ -112,6 +117,8 @@ pub enum Msg {
     Focus { id: u32 }
     Close { id: u32 }
     Allow
+    /// Another part of Perch sent the person to allow looking at the screen.
+    Asked
     Restart
 }
 

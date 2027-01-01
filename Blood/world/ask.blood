@@ -6,6 +6,9 @@ pub enum Ask {
     /// A short notice: in the notch when it is on, else beside the dock. `source` names the feature, so
     /// that a later notice of the same one takes the place of the first.
     Tell { source: str, symbol: str, title: str, detail: str, seconds: f64 }
+    /// Another second line for the notice of `source` that shows now, such as time that runs down. It
+    /// stays no longer for it, and nothing happens once it is gone or another took its place.
+    Retell { source: str, detail: str }
     /// Opens a file, a folder or an address the way the Finder would.
     OpenPath(str)
     OpenAddress(str)

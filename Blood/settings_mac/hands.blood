@@ -25,9 +25,10 @@ pub struct Hands {
     priv host: u64 = 0
     /// The window wants the front and the keys as soon as it shows.
     priv wants_keys: bool = false
+    /// Where the window was last, with the height the person gave it.
+    priv at: Option<mac_menus.Area> = Option.None
     priv keys: Keys
     priv apps_read: f64 = 0.0
-    priv names_read: bool = false
     priv wallpaper: str = ""
     /// A window for choosing a file is up. There is one at a time.
     priv errand: Option<Errand> = Option.None
@@ -49,16 +50,12 @@ pub fn pressed(h: Hands, number: u32) -> Option<str> { h.keys.list.pressed(numbe
 /// Brings what macOS shows in line with what Settings says.
 pub fn keep(mut h: Hands, s: settings.State, _p: prefs.Table, w: world.World, _door: mac.Door, host: |settings.Win| -> u64, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
     h.see_to_keys(s, w, mut out)
-    // Listing the shortcuts starts a program, so it waits until someone looks at the list, and is done once.
-    if !h.names_read && s.open && s.router.pane == "layout" && s.layout is .Some(l) && l.has(.Shortcuts) {
-        h.names_read = true
-        out.long.push(.Names)
-    }
     let now = if s.open { host(.Window) } else { 0 }
     if now != h.host {
         h.host = now
-        if now != 0 { dress(now); out.heard.push(.Dressed) }
+        if now != 0 { h.dress(now); out.heard.push(.Dressed) }
     }
+    if h.host != 0 && s.dressed && mac_menus.frame_of(h.host) is .Some(at) { h.at = .Some(at) }
     if h.host == 0 { out.again = s.open; return }
     if !h.wants_keys { return }
     if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
@@ -73,12 +70,13 @@ priv fn Hands.see_to_keys(mut h: Hands, s: settings.State, w: world.World, mut o
     if h.keys.refresh(w.now(), s.open) is .Some(use_now) { out.heard.push(.Keys(move use_now)) }
 }
 
-/// The window has no title, fills its frame and opens in the middle of the screen each time.
-fn dress(host: u64) needs { Loop } {
+/// The window has no title and fills its frame. It opens in the middle of the screen the first time,
+/// and then where it was closed, as high as it was.
+priv fn Hands.dress(h: Hands, host: u64) needs { Loop } {
     let (size, least) = (settings.SIZE, settings.LEAST)
     let _ = mac_menus.give_close_button(host)
     let _ = mac_menus.set_size_limits(host, (least.w.to_f64(), least.h.to_f64()), (size.w.to_f64(), TALLEST))
-    let _ = mac_menus.center_window(host)
+    if h.at is .Some(at) { let _ = mac_menus.set_frame(host, at) } else { let _ = mac_menus.center_window(host) }
 }
 
 pub fn take(mut h: Hands, ask: settings.Ask, s: settings.State, p: prefs.Table, w: world.World, door: mac.Door, _host: |settings.Win| -> u64, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
@@ -95,6 +93,8 @@ pub fn take(mut h: Hands, ask: settings.Ask, s: settings.State, p: prefs.Table, 
         .AskPlayer { id } => out.long.push(.AskPlayer { id: id.clone(), known: known(), home: w.home.clone() })
         .Check { permission, why } => out.jobs.push(.Check { permission, why: why.clone(), known: known(), home: w.home.clone() })
         .Read { pane } => h.read(pane, p, w, mut out)
+        // `shortcuts` takes its time.
+        .ReadNames => out.long.push(.Names)
         .ReadDock => out.heard.push(.DockApps(mac.dock_apps()))
         .Pick(pick) => h.pick(pick, door)
         .Keys { head, keys } => { h.keys.give(head, keys); h.see_to_keys(s, w, mut out) }

@@ -3,25 +3,6 @@ namespace folders
 
 priv const GROUND: film.Ground = film.GROUND
 
-/// A small label that macOS shows beside the pointer, and the part of the window it belongs to.
-@derive(Eq, Show)
-pub struct Tip { pub area: place.Rect, pub text: str }
-
-/// What the two buttons beside each file say. A list that is long enough to scroll has none, because
-/// its rows do not stay in one place.
-pub fn shelf_tips(p: prefs.Table) -> Vec<Tip> {
-    let out: Vec<Tip> = []
-    let count = shelf(p).len()
-    if count == 0 || shelf_list(count) < count.to_f64() * (SHELF_ROW + 2.0) - 2.0 { return out }
-    let (wide, _) = shelf_size(count)
-    for i in 0..count {
-        let y = 42.0 + i.to_f64() * (SHELF_ROW + 2.0) + (SHELF_ROW - 20.0) / 2.0
-        out.push(Tip { area: place.Rect { x: wide - 66.0, y, w: 20.0, h: 20.0 }, text: "Show in Finder" })
-        out.push(Tip { area: place.Rect { x: wide - 38.0, y, w: 20.0, h: 20.0 }, text: "Remove from Shelf" })
-    }
-    out
-}
-
 /// Draws the popover `name`, if it is one of this package.
 pub fn popover<M: std.Storable>(name: str, s: State, p: prefs.Table, _w: world.World, _pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     if name != SHELF_POPOVER { return }
@@ -54,7 +35,9 @@ priv fn State.shelf_row<M: std.Storable>(_s: State, path: str, mut v: ui.View<M>
         }
         if over {
             film.icon_button(mut v, "show", "magnifyingglass", "Show in Finder", GROUND, 20.0, wrap(.ShelfReveal { path: path.clone() }))
+            film.tip(mut v, "Show in Finder")
             film.icon_button(mut v, "remove", "xmark", "Remove from Shelf", GROUND, 20.0, wrap(.Unshelve { path: path.clone() }))
+            film.tip(mut v, "Remove from Shelf")
         }
     }
     v.on_click(wrap(.ShelfOpen { path: path.clone() }))

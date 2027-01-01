@@ -16,7 +16,11 @@ pub fn recorder<M>(mut v: ui.View<M>, key: str, combo: Option<launcher.Combo>, r
         }
         v.on_click(move start)
         v.describe_label(launcher.recorder_label(combo, k))
-        if has && !recording { film.icon_button(mut v, "remove", "xmark.circle.fill", launcher.RECORDER_REMOVE, on, 18.0, move clear) }
+        film.tip(mut v, launcher.recorder_help(recording))
+        if has && !recording {
+            film.icon_button(mut v, "remove", "xmark.circle.fill", launcher.RECORDER_REMOVE, on, 18.0, move clear)
+            film.tip(mut v, launcher.RECORDER_REMOVE)
+        }
     }
 }
 
@@ -39,11 +43,13 @@ pub fn State.own_cards(s: State, p: prefs.Table, w: world.World, mut v: ui.View<
 priv fn State.own_row(s: State, b: Binding, p: prefs.Table, w: world.World, mut v: ui.View<Msg>) {
     let title = b.title(s.commands)
     let id = b.id.clone()
+    // The recorder is there for the keys of every feature, so it has to know whose these are.
+    let key = "${OWN_HEAD}${b.id}"
     v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
         film.menu_box(mut v, "kind", "What it does", b.kind.title(), film.RAISED, .Menu([film.checked(k.title(), k == b.kind, Msg.SetKind { id: b.id.clone(), kind: k }) for k in Kind.values()]))
         room(mut v)
-        recorder(mut v, "recorder", b.combo, s.recording == b.id, s.keys.keyboard(), .Record { id: b.id.clone() }, .ClearKeys { id: b.id.clone() })
-        minus(mut v, "Remove the shortcut ${title}", .RemoveOwn { id: b.id.clone() })
+        recorder(mut v, "recorder", b.combo, s.recording == key, s.keys.keyboard(), .Record { id: key.clone() }, .ClearKeys { id: key.clone() })
+        film.icon_button(mut v, "remove", "minus", "Remove the shortcut ${title}", film.RAISED, 22.0, .RemoveOwn { id: b.id.clone() })
     }
     s.value_editor(b, w, mut v)
     let users: Vec<str> = if s.users.find({ u => u.0 == id }) is .Some(u) { u.1.clone() } else { [] }

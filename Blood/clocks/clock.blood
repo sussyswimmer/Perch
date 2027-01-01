@@ -31,4 +31,5 @@ fn is_today(t: std.time.Timestamp, w: world.World) -> bool { daylight.same_day(w
 /// A date by a form of letters, in the zone and the language of this Mac.
 fn dated(w: world.World, form: str) -> str { almanac.date_text(w.now(), w.here.zone, w.here.dates, form) }
 
-fn today(w: world.World) -> almanac.Civil { almanac.Civil.from_days(almanac.wall(w.here.zone, w.now()).day) }
+/// The day, counted from 1970.
+pub fn today(w: world.World) -> i64 { almanac.wall(w.here.zone, w.now()).day }

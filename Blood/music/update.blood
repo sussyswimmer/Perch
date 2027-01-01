@@ -21,16 +21,20 @@ priv const STEP_REST: f64 = 0.3
 priv const STEPS: u64 = 7
 
 @derive(Copy, Eq, Show)
-enum Need { Nobody, Log, Shown }
+enum Need { Nobody, Away, Shown }
 
 fn running(w: world.World) -> Vec<str> { [id.clone() for id in PLAYERS if w.runs(id)] }
 
 /// Who wants to know what plays.
 fn State.need(s: State, p: prefs.Table, w: world.World) -> Need {
     let notch = p.flag(prefs.NOTCH_ENABLED) && p.flag(prefs.NOTCH_SHOW_MUSIC)
-    if notch || !s.watchers.is_empty() || w.card == .Some("music") || w.shows_tile([.Music]) { return .Shown }
-    // The bar hides, and the log goes on.
-    if p.flag(prefs.MUSIC_LOG) && w.bar.spots.any({ t => t.kind == .Music }) { .Log } else { .Nobody }
+    // The sleep timer lowers the volume of what plays, so it has to know it.
+    let sleeps = w.live.any({ l => l.source == SLEEP_TIMER })
+    if notch || sleeps || !s.watchers.is_empty() || w.card == .Some("music") || w.shows_tile([.Music]) { return .Shown }
+    if !w.holds_tile([.Music]) { return .Nobody }
+    // A bar that hides has its track again as soon as it is back, and the log goes on meanwhile. A tile
+    // that is left out while nothing plays waits for what is read here.
+    if w.bar.away { .Away } else { .Shown }
 }
 
 /// Nobody can see anything. While the Mac is locked only the card on the lock screen needs the player.
@@ -39,15 +43,22 @@ fn State.rests(s: State, w: world.World) -> bool { w.asleep || (w.locked && !s.w
 /// The seconds between two looks at the players, or None while nobody needs one.
 fn State.pace(s: State, p: prefs.Table, w: world.World) -> Option<f64> {
     if w.demo || s.rests(w) || running(w).is_empty() { return .None }
-    match s.need(p, w) { .Nobody => .None, .Log => .Some(9.0), .Shown => if s.media.playing { .Some(1.0) } else { .Some(3.0) } }
+    match s.need(p, w) { .Nobody => .None, .Away => .Some(9.0), .Shown => if s.media.playing { .Some(1.0) } else { .Some(3.0) } }
 }
+
+/// Nobody asks the players while the displays are dark or the Mac is locked. What played before goes on
+/// for the log.
+fn State.hears_on(s: State, p: prefs.Table, w: world.World) -> bool { !w.demo && p.flag(prefs.MUSIC_LOG) && s.media.playing && s.rests(w) }
+
+/// The pointer is over a music card of the notch panel. Its tile is not a piece of the bar.
+fn State.over_card(s: State, w: world.World) -> bool { s.over != "" && w.bar.spot(s.over) is .None && w.notch_tiles.any({ k => k == .Music }) }
 
 /// Whether something of it moves now, so that it has to be drawn a few times a second.
 fn State.moves(s: State, p: prefs.Table, w: world.World) -> bool {
     if w.demo || s.rests(w) { return false }
     if s.sounds.playing && !w.still && w.shows_tile([.Sounds]) { return true }
     if !s.media.loaded { return false }
-    if w.bar.under() is .Some(t) && t.kind == .Music && !w.still { return true }
+    if !w.still && (s.over_card(w) || w.bar.under() is .Some(t) && t.kind == .Music) { return true }
     if !s.media.playing { return false }
     let words = s.lyrics_at.any({ a => a != CARD || w.card == .Some("music") })
     words || (s.beside && !w.still)
@@ -58,6 +69,8 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .News(news) => s.news(news, p, w, mut out)
         .Tick => s.read(w, mut out)
         .Beat | .Rested => {}
+        .Count => s.count(p, w, mut out)
+        .Over { id } => s.move_over(id, w)
         .Read(reading) => s.hear(reading, p, w, mut out)
         .Installed(id) => s.installed = id
         .Cover { key, cover } => if key == s.key { s.wear(cover, mut out) }
@@ -104,7 +117,6 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .Signed(yes) => s.spotify.connected = yes
         .SignedIn(access) => if s.admit(access) {
             s.spotify.connected = true
-            s.spotify.note = .None
             s.load_queue(p, w, mut out)
         }
         .Renewed(access) => if s.admit(access) { s.load_queue(p, w, mut out) }
@@ -129,11 +141,11 @@ priv fn State.news(mut s: State, n: world.News, p: prefs.Table, w: world.World, 
     match n {
         .Started => {
             out.push(.Installed { players: [id.clone() for id in PLAYERS] })
-            if p.word(SPOTIFY_CLIENT).trim() != "" { out.push(.LookSigned) }
+            out.push(.LookSigned)
         }
         .Apps => if s.installed == "" { out.push(.Installed { players: [id.clone() for id in PLAYERS] }) }
         .Wake | .ScreensOn | .Unlocked => if s.attended { s.read(w, mut out) }
-        .Hover => if s.over != w.bar.over { s.over = w.bar.over.clone(); s.over_since = w.now() }
+        .Hover => s.move_over(w.bar.over, w)
         .Popover => {
             let shown = w.shows(QUEUE)
             if shown && !s.queue_open { s.load_queue(p, w, mut out) }
@@ -150,17 +162,39 @@ priv fn State.news(mut s: State, n: world.News, p: prefs.Table, w: world.World, 
         }
         _ => {}
     }
-    if w.card != .Some("music") { s.lyrics_at.retain({ a => a != CARD }) }
+    s.forget_places(w)
     s.attend(p, w, mut out)
     s.tell_beside(p, w, mut out)
     s.look_back(w, mut out)
 }
 
+priv fn State.move_over(mut s: State, id: str, w: world.World) {
+    if s.over == id { return }
+    s.over = id.clone()
+    s.over_since = w.now()
+}
+
+/// A card that is gone comes back with its title and not with its lyrics, and nobody looks lyrics up for
+/// it meanwhile. What is no card and no window of another feature is a tile of the notch panel.
+priv fn State.forget_places(mut s: State, w: world.World) {
+    let (card, notch) = (w.card == .Some("music"), w.notch_tiles.any({ k => k == .Music }))
+    let windows = s.watchers.clone()
+    s.lyrics_at.retain({ a => if a == CARD { card } else { notch || windows.any({ one => one == a }) } })
+    if !notch && w.bar.spot(s.over) is .None { s.over = "" }
+}
+
 /// Starts to watch the players, or stops.
 priv fn State.attend(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
     if w.demo { return }
-    let wanted = s.need(p, w) != .Nobody && !running(w).is_empty()
-    if wanted == s.attended { return }
+    let need = s.need(p, w)
+    let wanted = need != .Nobody && !running(w).is_empty()
+    let is_back = s.is_slow && need == .Shown
+    s.is_slow = need == .Away
+    if wanted == s.attended {
+        // While the bar was away the players were asked only now and then.
+        if wanted && is_back { s.read(w, mut out) }
+        return
+    }
     s.attended = wanted
     if wanted { s.read(w, mut out) } else { s.clear(p, w, mut out) }
 }
@@ -225,6 +259,8 @@ priv fn State.clear(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<A
     s.spotify.sought = ""
     s.spotify.step_at = 0.0
     if s.media.playing { s.rest_until = 0.0 }
+    // The buttons these hang on are gone.
+    for name in [CARD_VOLUME, VOLUME, QUEUE] { if w.shows(name) { out.push(.Shared(.ClosePopover { name: name.clone() })) } }
     s.publish(world.Media {}, mut out)
     s.want_lyrics(mut out)
     s.count(p, w, mut out)
@@ -292,11 +328,13 @@ priv fn State.learn_lyrics(mut s: State, key: str, found: Option<tracks.Lyrics>)
 
 // --- Orders ---
 
-/// What a popover of the piece hangs on: the tile, else the place of the pointer.
+/// About half of a button of a player.
+priv const HALF: f64 = 9.0
+
+/// What a popover of the piece hangs on: the tile, else the button under the pointer.
 priv fn hook(at: str, w: world.World) -> world.Anchor {
     if w.bar.spot(at) is .Some(_) { return .Spot(at.clone()) }
-    let here = place.Rect { x: w.pointer.x, y: w.pointer.y, w: 0.0, h: 0.0 }
-    if at == "notch" { .Under(here) } else { .At(here) }
+    .At(place.Rect { x: w.pointer.x, y: w.pointer.y, w: 0.0, h: 0.0 }.grown(HALF))
 }
 
 priv fn State.act(mut s: State, at: str, act: tracks.Act, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
@@ -419,6 +457,7 @@ priv fn State.follow_sound(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
 priv fn State.admit(mut s: State, access: Option<Access>) -> bool {
     if access is .None { s.spotify.note = .Some("Spotify did not give access. Check the Client ID and the redirect address."); return false }
     s.spotify.access = access.clone()
+    s.spotify.note = .None
     true
 }
 

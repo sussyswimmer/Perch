@@ -21,8 +21,13 @@ const GROUP_FOOT: f32 = 6.0
 @derive(Copy, Eq, Show)
 pub enum Win { Window }
 
+/// How often the keys of Perch are held against those of macOS, as people change them meanwhile.
+const KEYS_AGAIN: i64 = 4
+
 /// The window while it is open, and a look at the Mac every two seconds while a pane shows some of it.
+/// The keys are looked at with the window closed as well.
 pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if !w.asleep && !s.keys.perch.is_empty() { sh.every("settings keys", std.time.seconds(KEYS_AGAIN), wrap(.LookAtKeys)) }
     if !s.open { return }
     let kind = runner.WindowKind.Standard { initial_size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo }
     sh.window_with(win(.Window), "Perch Settings", runner.WindowSpec { kind, theme: .Dark })
@@ -115,6 +120,7 @@ priv fn State.pane_list(s: State, mut v: ui.View<Msg>) {
                 v.on_key(.Down, ui.Mods {}, .Step { by: 1 })
                 v.describe_radio(id == s.router.pane)
                 v.describe_label(pane.title)
+                film.tip(mut v, pane.summary)
             }
         }
     }

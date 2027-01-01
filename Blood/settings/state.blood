@@ -75,13 +75,19 @@ pub struct State {
     pub icon_query: str = ""
     pub apps: Vec<Installed> = []
     pub apps_read: bool = false
-    /// The shortcuts of the Shortcuts app, and whether the list has come.
+    /// The apps the dock holds. One of them may lie in a folder the list does not look into.
+    pub docked: Vec<Installed> = []
+    /// The shortcuts of the Shortcuts app, whether they were asked for, and whether the list has come.
     pub names: Vec<str> = []
+    names_asked: bool = false
     pub names_read: bool = false
+    /// The apps and folders whose picture moves, and the pictures they had when that was looked up.
     pub moving: Vec<str> = []
+    moving_of: Vec<(str, str)> = []
     /// The looks made of the wallpaper: its greys, its color deep and bright. Empty until it was read.
     pub wallpaper: Option<str> = Option.None
     pub wall_looks: Vec<layout.Look> = []
+    /// What the field for the city shows while it is empty: the place the weather is from then.
     pub city: str = ""
     /// Why the place of this Mac is not known, or "".
     pub place_problem: str = ""
@@ -102,6 +108,29 @@ pub struct State {
     pub import: Option<Import> = Option.None
     /// The scripts that run now. Each runs once at a time.
     pub running: Vec<str> = []
+    /// The snippets to paste as soon as the list was read anew, by their triggers.
+    pasting: Vec<str> = []
+    /// What to say about keys macOS has, after the question about a permission.
+    guide: Option<film.Question<Msg>> = Option.None
+}
+
+/// Two paths of one app, as `same_app` has it.
+fn State.is_same(s: State, a: str, b: str) -> bool {
+    if a == b { return true }
+    let one = s.bundle_of(a)
+    one != "" && one == s.bundle_of(b)
+}
+
+priv fn State.bundle_of(s: State, path: str) -> str {
+    if s.apps.find({ a => a.path == path }) is .Some(a) { return a.bundle_id.clone() }
+    if s.docked.find({ a => a.path == path }) is .Some(a) { a.bundle_id.clone() } else { "" }
+}
+
+/// Every app there is a name for: the ones of this Mac, and the ones of the dock.
+pub fn State.known(s: State) -> Vec<Installed> {
+    let all = [a.clone() for a in s.apps]
+    for d in s.docked { if !all.any({ a => a.path == d.path }) { all.push(d.clone()) } }
+    all
 }
 
 @derive(Eq, Show)
@@ -120,6 +149,8 @@ pub enum Msg {
     Query { text: str }
     Submit
     Look
+    /// Time to hold the hot keys against what macOS has now. The app does that after every message.
+    LookAtKeys
 
     Set(prefs.Change)
     /// A switch of the table, by its id.
@@ -133,6 +164,8 @@ pub enum Msg {
     AskPlayer { id: str }
     /// A part was switched on that waits for this permission.
     Explain { permission: Permission, why: str }
+    /// Nothing is missing of what `Ask.Check` asked about.
+    Given { permission: Permission }
     Login { on: bool }
 
     Facts(Facts)
@@ -216,10 +249,12 @@ pub enum Ask {
     /// Lets the system ask for a permission, or opens its page in System Settings.
     Permit(Permission)
     AskPlayer { id: str }
-    /// Checks a permission a part needs, and answers with `Explain` when it is missing.
+    /// Checks a permission a part needs, and answers with `Explain` when it is missing, else with `Given`.
     Check { permission: Permission, why: str }
     /// Reads what the pane shows that only the Mac knows.
     Read { pane: str }
+    /// Lists the shortcuts of the Shortcuts app. That starts a program.
+    ReadNames
     Pick(Pick)
     /// The apps and gaps of the system Dock.
     ReadDock

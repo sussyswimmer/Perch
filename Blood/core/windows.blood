@@ -28,11 +28,14 @@ pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
         .Dock => dock.view_with(
             s.dock, s.prefs, mut v, { move m => .Dock(move m) }, { move one, move t, mut v => live_tile(s, one, t, pics, mut v) }
             { id, path, side, style, mut v => s.library.draw_icon(id, path, side, s.world, pics, mut v, style) }
-            { one, t, mut v => s.library.draw_link(one.id, one.path ?? "", library.link_title(one), t, pics, mut v) }
+            { one, t, mut v => s.library.draw_link(one.id, one.path ?? "", film.link_name(one), t, pics, mut v) }
         )
         .Popover => popover(s, pics, mut v)
         .Notes(w) => notes.draw(w, s.notes, s.world, mut v, { move m => .Notes(move m) })
-        .Folders(w) => folders.draw(w, s.folders, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) })
+        .Folders(w) => folders.draw(
+            w, s.folders, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) }
+            { name, path, side, style, mut v => s.library.draw_icon(name, path, side, s.world, pics, mut v, style) }
+        )
         .Hover(w) => hover.draw(w, s.hover, s.world, pics, mut v, { move m => .Hover(move m) }, { name, mut v => card(s, name, pics, mut v) })
         .Library(w) => library.draw(
             w, s.library, s.dock.layout, s.prefs, s.world, pics, mut v, { move m => .Library(move m) }
@@ -55,11 +58,15 @@ pub fn wanted(s: State) -> Vec<(Win, Vec<film.Want>)> {
         for path in s.dock.unplaced() { for want in s.library.icon_wants(path, path, t.h, s.prefs, s.world) { bar.push(want.clone()) } }
     }
     all.push((.Dock, move bar))
-    if s.folders.sheet is .Some(_) { all.push((.Folders(.Sheet), folders.pictures(.Sheet, s.folders, s.world))) }
+    if s.folders.sheet is .Some(_) {
+        let wants = folders.pictures(.Sheet, s.folders, s.world)
+        s.want_icons(folders.sheet_icons(s.folders), mut wants)
+        all.push((.Folders(.Sheet), move wants))
+    }
     if s.hover.card is .Some(one) { all.push((.Hover(.Card), music.card_pictures(one.topic.name(), s.music))) }
     if s.hover.preview is .Some(one) {
         let wants = hover.pictures(.Preview, s.hover)
-        for want in s.library.icon_wants("preview icon", one.app.path, hover.ICON, s.prefs, s.world) { wants.push(want.clone()) }
+        for want in s.library.icon_wants("preview icon", one.path, hover.ICON, s.prefs, s.world) { wants.push(want.clone()) }
         all.push((.Hover(.Preview), move wants))
     }
     for win in [library.Win.Library, .Icon, .Panel] {
@@ -77,8 +84,13 @@ pub fn wanted(s: State) -> Vec<(Win, Vec<film.Want>)> {
 /// The pictures of a tile, by names that start with its id.
 priv fn State.want_tile(s: State, one: layout.Tile, t: film.Tile, mut out: Vec<film.Want>) {
     for want in s.library.piece_wants(one.id, one, t.h, s.prefs, s.world) { out.push(want.clone()) }
-    for want in folders.tile_pictures(s.folders, one, t, s.prefs, s.world) { out.push(want.clone()) }
+    for want in folders.tile_pictures(s.folders, one, t) { out.push(want.clone()) }
+    s.want_icons(folders.tile_icons(s.folders, one, t, s.world), mut out)
     for want in music.tile_pictures(s.music, one, t, s.prefs, s.world) { out.push(want.clone()) }
+}
+
+priv fn State.want_icons(s: State, icons: [folders.Icon], mut out: Vec<film.Want>) {
+    for one in icons { for want in s.library.icon_wants(one.name, one.path, one.side, s.prefs, s.world) { out.push(want.clone()) } }
 }
 
 /// A tile on the bar. Each kind is drawn by the package it belongs to.
@@ -87,7 +99,10 @@ priv fn tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut 
     else if clocks.KINDS.any({ k => k == one.kind }) { clocks.tile(s.clocks, one, t, s.prefs, s.world, mut v, { move m => .Clocks(move m) }) }
     else {
         match one.kind {
-            .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => folders.tile(s.folders, one, t, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) })
+            .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => folders.tile(
+                s.folders, one, t, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) }
+                { name, path, side, style, mut v => s.library.draw_icon(name, path, side, s.world, pics, mut v, style) }
+            )
             .Events | .Weather | .Toggles | .ScreenTime | .Focus => outside.tile(s.outside, one, t, s.prefs, s.world, mut v, { move m => .Outside(move m) })
             .Music | .Listening | .Sounds => music.tile(s.music, one, t, s.prefs, s.world, pics, mut v, { move m => .Music(move m) })
             _ => t.shell(mut v, "tile", 1.0, { mut v => t.label(mut v, "name", one.kind.info().title) })

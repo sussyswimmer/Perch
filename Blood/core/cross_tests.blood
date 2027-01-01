@@ -60,6 +60,17 @@ test "a click on a folder opens its sheet, and the bar stays for it" {
     }
 }
 
+test "turning the dock off ends editing and keeps cards from opening until it is back" {
+    provide { Counting } {
+        let s = with_tiles([piece("clock", .DigitalClock)])
+        s.dock.editing = true
+        s.say(.Settings(.Set(prefs.turn(prefs.DOCK_ENABLED, false))))
+        assert !s.dock.editing && s.hover.blocks == ["dock"]
+        s.say(.Settings(.Set(prefs.turn(prefs.DOCK_ENABLED, true))))
+        assert s.hover.blocks.is_empty()
+    }
+}
+
 test "a card opens over its tile, holds the bar and closes with the Space" {
     provide { Counting } {
         let s = with_tiles([piece("clock", .DigitalClock), piece("cpu", .Cpu)])
@@ -89,6 +100,42 @@ test "the gauges read as soon as one of their tiles is there" {
     }
 }
 
+test "a music tile that hides while nothing plays comes up with the music" {
+    provide { Counting } {
+        let s = with_tiles([piece("clock", .DigitalClock), piece("song", .Music)])
+        s.say(.Settings(.Set(prefs.turn(prefs.MEDIA_HIDE_IDLE, true))))
+        s.say(.Settings(.Set(prefs.turn(prefs.NOTCH_SHOW_MUSIC, false))))
+        assert s.world.bar.spot("song") is .None
+        s.world.apps = [world.App { bundle_id: "com.spotify.client" }]
+        s.say(.News(.Apps))
+        assert s.asks.any({ a => a is .Music(.Read { .. }) }) && s.timers().any({ id => id.starts_with("music") })
+        s.say(.Music(.Read(.Some(music.Reading { title: "One", artist: "A", app: "com.spotify.client", playing: true, at: 0.0, length: 200.0 }))))
+        assert s.world.bar.spot("song") is .Some(_)
+        // The player is quit, and the tile goes again.
+        s.world.apps = []
+        s.say(.News(.Apps))
+        assert s.world.bar.spot("song") is .None
+    }
+}
+
+test "the full-screen player closes the card it was opened from" {
+    provide { Counting } {
+        let s = with_tiles([piece("song", .Music)])
+        // Without music there is no card.
+        s.world.apps = [world.App { bundle_id: "com.spotify.client" }]
+        s.say(.News(.Apps))
+        s.say(.Music(.Read(.Some(music.Reading { title: "One", artist: "A", app: "com.spotify.client", playing: true, at: 0.0, length: 200.0 }))))
+        let spot = s.world.bar.spot("song") ?? world.Spot {}
+        s.point(spot.rect.x + 5.0, spot.rect.y + 5.0, 0)
+        s.say(.Dock(.Over { id: "song" }))
+        s.world.here.now += 0.3
+        s.say(.Hover(.Due))
+        assert s.hover.is_up() && s.world.card == .Some("music")
+        s.say(.Music(.Act { at: music.CARD, act: .FullScreen }))
+        assert !s.hover.is_up() && s.asks.any({ a => a == Ask.Shared(.Player) })
+    }
+}
+
 priv fn State.timers(s: State) -> Vec<str> {
     let sh = runner.Shell.new<Win, Msg>()
     shell(s, mut sh)
@@ -106,6 +153,57 @@ test "the settings show the dock as it is, and what is changed there reaches it"
         s.asks = []
         s.say(.Settings(.Edit { on: true }))
         assert s.dock.editing && s.settings.editing && s.library.around.editing
+    }
+}
+
+test "the settings know the apps of the dock, and the city the weather is from" {
+    provide { Counting } {
+        let s = with_tiles([layout.Tile { path: .Some("/Old/Mail.app"), ..piece("mail", .App) }, piece("cpu", .Cpu)])
+        s.world.here.zone_name = "America/New_York"
+        s.say(.Dock(.Settings { pane: "layout" }))
+        assert s.settings.city == "New York" && s.settings.docked.is_empty()
+        s.say(.Dock(.Known { path: "/Old/Mail.app", bundle_id: "m", name: "Post.app" }))
+        assert s.settings.docked == [settings.Installed { name: "Post", path: "/Old/Mail.app", bundle_id: "m" }]
+        s.say(.Settings(.Set(prefs.word(prefs.WEATHER_CITY, " Oslo "))))
+        assert s.settings.city == "Oslo"
+    }
+}
+
+test "the preview finds an app by its identifier, and has the name from the bar" {
+    provide { Counting } {
+        let s = with_tiles([layout.Tile { path: .Some("/Applications/Mail.app"), ..piece("mail", .App) }, layout.Tile { path: .Some("/F"), ..piece("f", .Folder) }])
+        assert (s.world.bar.spot("mail") ?? world.Spot {}).name == ""
+        s.say(.Dock(.Known { path: "/Applications/Mail.app", bundle_id: "m", name: "Post.app" }))
+        let spot = s.world.bar.spot("mail") ?? world.Spot {}
+        assert spot.bundle_id == "m" && spot.name == "Post"
+        s.world.apps = [world.App { pid: 7, name: "Mail", path: "/Old/Mail.app", bundle_id: "m" }]
+        s.say(.News(.Apps))
+        s.point(spot.rect.x + 5.0, spot.rect.y + 5.0, 0)
+        s.say(.Dock(.Over { id: "mail" }))
+        s.world.here.now += 0.5
+        s.say(.Hover(.Due))
+        assert s.hover.preview is .Some(one) && one.app.pid == 7 && one.name == "Post" && one.path == "/Applications/Mail.app"
+    }
+}
+
+test "asking for a look at the screen in the settings counts for the previews" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Settings(.Permit(.Access)))
+        assert !s.hover.asked
+        s.say(.Settings(.Permit(.Screen)))
+        assert s.hover.asked && s.asks.any({ a => a == .Settings(.Permit(.Screen)) })
+    }
+}
+
+test "the hot keys are held against those of macOS with the settings closed" {
+    provide { Counting } {
+        let s = with_tiles([])
+        assert !s.timers().any({ id => id == "settings keys" })
+        s.say(.Settings(.Keys(settings.KeyUse { perch: [settings.Wanted { id: "launcher", combo: launcher.Combo.new(49, 2048), title: "Launcher" }] })))
+        assert !s.settings.open && s.timers().any({ id => id == "settings keys" })
+        s.world.asleep = true
+        assert !s.timers().any({ id => id == "settings keys" })
     }
 }
 
@@ -212,5 +310,111 @@ test "the tiles on the bar say what they are, those in a picture of it take no c
         w.input_with(mut s, .Down { x: 26.0, y: 26.0 }, still, tell)
         w.input_with(mut s, .Up { x: 26.0, y: 26.0 }, still, tell)
         assert !s.folders.is_open()
+    }
+}
+
+const SAFARI: str = "/Applications/Safari.app"
+const SAFARI_AT: str = "/System/Cryptexes/App/System/Applications/Safari.app"
+const WORK: str = "/Users/me/Work"
+
+/// A dock with Safari in a group and a folder, where both have an icon of the person's own. Safari's is
+/// kept under the place it really has.
+priv fn with_icons() -> State needs { layout.Ids } {
+    let group = layout.Tile { paths: .Some([SAFARI.clone()]), ..piece("g", .AppGroup) }
+    let s = with_tiles([group, layout.Tile { path: .Some(WORK.clone()), ..piece("f", .Folder) }, piece("open", .ActiveApps)])
+    s.world.dir = "/perch"
+    s.say(.Set(prefs.Change.Put { key: prefs.CUSTOM_ICONS.clone(), value: .Pairs { pairs: [(SAFARI_AT.clone(), "a.png"), (WORK.clone(), "b.png")] } }))
+    s
+}
+
+priv fn titles(entries: [film.Entry<Msg>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in entries { if e is .Item(i) { out.push(i.title.clone()) } }
+    out
+}
+
+priv fn shows(s: State, win: Win, name: str, file: str) -> bool {
+    for (w, wants) in wanted(s) { if w == win && wants.any({ one => one.name == name && one.source == film.Source.File { path: file.clone() } }) { return true } }
+    false
+}
+
+test "an app in a group and a folder show their own icon, on the tile and in its sheet" {
+    provide { Counting } {
+        let s = with_icons()
+        assert s.asks.any({ a => a is .Library(.Resolve(paths)) && paths == [SAFARI_AT, SAFARI] })
+        assert shows(s, .Dock, "f still", "/perch/Icons/b.png") && !shows(s, .Dock, "g ${SAFARI} still", "/perch/Icons/a.png")
+        s.say(.Library(.Resolved([(SAFARI.clone(), SAFARI_AT.clone()), (SAFARI_AT.clone(), SAFARI_AT.clone())])))
+        assert shows(s, .Dock, "g ${SAFARI} still", "/perch/Icons/a.png")
+        s.click("g", 0.5)
+        assert s.folders.is_open() && shows(s, .Folders(.Sheet), "sheet ${SAFARI} still", "/perch/Icons/a.png")
+    }
+}
+
+test "an icon of the person's own can be taken back in every menu, under whichever path it is kept" {
+    provide { Counting } {
+        let s = with_icons()
+        let reset = "Reset Icon"
+        s.say(.Library(.Resolved([(SAFARI.clone(), SAFARI_AT.clone()), (SAFARI_AT.clone(), SAFARI_AT.clone())])))
+        assert titles(s.own_entries("f")).contains(reset) && s.dock.own_icons == [SAFARI, WORK]
+        s.click("g", 0.5)
+        s.asks = []
+        s.say(.Folders(.CellMenu { path: SAFARI.clone() }))
+        assert s.asks.len() == 1 && s.asks[0] is .Menu(all) && titles(all).contains(reset)
+        s.say(.Library(.ResetIcon { path: SAFARI.clone() }))
+        assert s.dock.own_icons == [WORK] && s.folders.own_icons == [WORK]
+    }
+}
+
+test "an icon that moves plays in the sheet when the pointer comes to it" {
+    provide { Counting } {
+        let s = with_icons()
+        s.say(.Library(.Files(["a.png", "a.film.png"])))
+        s.say(.Library(.Resolved([(SAFARI.clone(), SAFARI_AT.clone()), (SAFARI_AT.clone(), SAFARI_AT.clone())])))
+        s.click("g", 0.5)
+        s.asks = []
+        s.say(.Folders(.Over { path: SAFARI.clone() }))
+        assert s.asks.any({ a => a is .Library(.Unpack { file }) && file == "a.film.png" })
+        s.say(.Folders(.Over { path: "" }))
+        assert s.library.plays.is_empty()
+    }
+}
+
+test "an app the bar has under another path is not kept a second time" {
+    provide { Counting } {
+        let s = with_tiles([layout.Tile { path: .Some(SAFARI.clone()), ..piece("a", .App) }, piece("open", .ActiveApps)])
+        s.say(.Dock(.Known { path: SAFARI.clone(), bundle_id: "com.apple.Safari", name: "Safari" }))
+        s.dock.running = [dock.Running { pid: 7, name: "Safari", path: SAFARI_AT.clone(), bundle_id: "com.apple.Safari" }, dock.Running { pid: 8, name: "Tool", path: "/tmp/Tool.app", bundle_id: "" }]
+        s.say(.Folders(.Change(.Keep { path: SAFARI_AT.clone() })))
+        assert s.dock.layout.tiles().len() == 2
+        s.say(.Folders(.Change(.Keep { path: "/tmp/Tool.app" })))
+        assert s.dock.layout.tiles().len() == 3
+    }
+}
+
+test "Quit in the sheet ends one app, also one without an identifier" {
+    provide { Counting } {
+        let s = with_tiles([piece("open", .ActiveApps)])
+        s.dock.running = [dock.Running { pid: 8, name: "Tool", path: "/tmp/Tool.app", bundle_id: "" }, dock.Running { pid: 9, name: "Tool", path: "/tmp/Tool.app", bundle_id: "" }]
+        s.asks = []
+        s.say(.Folders(.QuitApp { path: "/tmp/Tool.app" }))
+        assert [a.clone() for a in s.asks if a is .Dock(.Quit { .. })] == [Ask.Dock(.Quit { pid: 8 })]
+    }
+}
+
+test "what is clicked in a menu of the panel does not close the panel" {
+    provide { Counting } {
+        let s = with_tiles([])
+        let area = s.world.displays[0].visible
+        s.say(.Library(.Status { other: false, icon: .Some(place.Rect { x: 1000.0, y: 880.0, w: 20.0, h: 20.0 }), area }))
+        s.library.panel.rect = place.Rect { x: 800.0, y: 300.0, w: 340.0, h: 560.0 }
+        s.say(.Pointer { x: 900.0, y: 400.0, pressed: false, clicks: 4 })
+        s.menu([film.item("Quit", folders.Msg.Empty)], { move m => .Folders(move m) })
+        // This look is from before the menu, the next one from after it.
+        s.say(.Pointer { x: 900.0, y: 400.0, pressed: true, clicks: 5 })
+        s.world.here.now = s.world.now() + 1.0
+        s.say(.Pointer { x: 700.0, y: 380.0, pressed: false, clicks: 6 })
+        assert s.library.panel.open
+        s.say(.Pointer { x: 700.0, y: 380.0, pressed: false, clicks: 7 })
+        assert !s.library.panel.open
     }
 }

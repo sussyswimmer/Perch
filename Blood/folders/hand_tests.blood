@@ -8,12 +8,24 @@ priv fn heard(mut h: Held, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     c
 }
 
-priv fn sheet(h: Held, mut v: ui.View<Msg>) { draw(.Sheet, h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+priv fn sheet(h: Held, mut v: ui.View<Msg>) { draw(.Sheet, h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }, { _name, path, side, style, mut v => finder_icon(mut v, path, side, style) }) }
 
 priv fn list(h: Held, mut v: ui.View<Msg>) { popover(SHELF_POPOVER, h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
 
+/// The tips of what was drawn last, in the order of its parts.
+priv fn tips(w: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
 priv fn one_tile(h: Held, mut v: ui.View<Msg>) {
-    if h.one is .Some(one) { tile(h.s, one, film.Tile.new(layout.palette("film")), h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+    if h.one is .Some(one) { tile(h.s, one, film.Tile.new(layout.palette("film")), h.p, h.w, film.Pictures {}, mut v, { move m => m }, { _name, path, side, style, mut v => finder_icon(mut v, path, side, style) }) }
 }
 
 /// The first `count` of these files, in the open sheet of a folder.
@@ -24,6 +36,41 @@ priv fn with_files(count: u64) -> Held {
     s.tiles = [t.clone()]
     if s.files is .Ready(all) { s.files = .Ready([all[i].clone() for i in 0..least(count, all.len())]) }
     Held { s, p: prefs.Table.new(), w }
+}
+
+test "a press that slips a little still opens the file, and pulls nothing out" {
+    for slip in [4.0f32, 8.0, 12.0] {
+        let h = with_files(20)
+        let to = opened(h.s)
+        let w = ui.Scene.open<Msg>(1024, SCREEN.w.to_f32(), SCREEN.h.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
+        let (x, y) = ((to.x + INSET + CELL / 2.0).to_f32(), (to.y + HEADER + 40.0).to_f32())
+        w.input_with(mut h, .Down { x, y }, sheet, heard)
+        w.input_with(mut h, .Move { x: x + slip, y }, sheet, heard)
+        assert h.asks.is_empty()
+        w.input_with(mut h, .Up { x: x + slip, y }, sheet, heard)
+        assert h.asks.contains(Ask.Shared(.OpenPath("/Users/me/Documents/Invoices 2026"))) && !h.s.is_open()
+    }
+}
+
+test "the icon of the app under the pointer in the sheet is known, and the one that was left" {
+    let t = group("g", [SAFARI, MAIL])
+    let w = world_with([t.clone()])
+    let h = Held { s: demo_sheet(w, t), p: prefs.Table.new(), w }
+    h.s.tiles = [t.clone()]
+    let to = opened(h.s)
+    let g = ui.Scene.open<Msg>(1024, SCREEN.w.to_f32(), SCREEN.h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = g.step_with(h, mut sh, ui.OutlineText {}, sheet)
+    assert [one.name.clone() for one in sheet_icons(h.s)] == [in_sheet(SAFARI), in_sheet(MAIL)]
+    for i in 0..2 {
+        let r = grid_slot(i, h.s.grid(.Group { id: "g" }).columns, to)
+        g.input_with(mut h, .Move { x: middle_x(r).to_f32(), y: middle_y(r).to_f32() }, sheet, heard)
+        assert h.s.over == [SAFARI, MAIL][i]
+    }
+    g.input_with(mut h, .Move { x: to.x.to_f32() - 20.0, y: to.y.to_f32() }, sheet, heard)
+    assert h.s.over == ""
 }
 
 priv fn opened(s: State) -> place.Rect { if s.sheet is .Some(one) { s.target(one) } else { place.Rect {} } }
@@ -77,9 +124,7 @@ test "the name of a group is typed in its sheet" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
     let (x, y) = (middle_x(to).to_f32(), to.y.to_f32() + 29.0)
-    let .Some(tip) = h.s.name_tip() else { assert false
-        return }
-    assert tip.text == "Click to rename the group" && tip.area.holds(x.to_f64(), y.to_f64())
+    assert tips(w) == ["Click to rename the group"]
     w.input_with(mut h, .Down { x, y }, sheet, heard)
     w.input_with(mut h, .Up { x, y }, sheet, heard)
     let _ = w.step_with(h, mut sh, ui.OutlineText {}, sheet)
@@ -134,24 +179,15 @@ test "two clicks open a file on the shelf, and its button takes it off" {
     }
     assert h.asks.contains(Ask.Shared(.OpenPath("/a/one.txt")))
     h.asks = []
+    assert tips(scene).is_empty()
     scene.input_with(mut h, .Move { x: 61.0, y }, list, heard)
     let _ = scene.step_with(h, mut sh, ui.OutlineText {}, list)
-    // The labels lie over the buttons they are for.
-    let tips = shelf_tips(h.p)
-    assert tips.len() == 4 && tips[0].text == "Show in Finder" && tips[1].text == "Remove from Shelf"
-    for (i, what) in [(0u64, Ask.Shared(.Reveal(["/a/one.txt"]))), (1u64, Ask.Shared(.Set(prefs.words("shelf", ["/a/two.txt"]))))] {
-        let (x, y) = ((tips[i].area.x + 10.0).to_f32(), (tips[i].area.y + 10.0).to_f32())
+    assert tips(scene) == ["Show in Finder", "Remove from Shelf"]
+    for (x, what) in [(wide.to_f32() - 56.0, Ask.Shared(.Reveal(["/a/one.txt"]))), (wide.to_f32() - 28.0, Ask.Shared(.Set(prefs.words("shelf", ["/a/two.txt"]))))] {
         scene.input_with(mut h, .Down { x, y }, list, heard)
         scene.input_with(mut h, .Up { x, y }, list, heard)
         assert h.asks.contains(what)
     }
-}
-
-test "a shelf that scrolls has no labels" {
-    let p = prefs.Table.new()
-    assert shelf_tips(p).is_empty()
-    p.put("shelf", .Words { texts: ["/a/${i}" for i in 0..40] })
-    assert shelf_tips(p).is_empty()
 }
 
 test "a tile takes its click, also under its badge and its dot" {

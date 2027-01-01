@@ -1,8 +1,13 @@
 /// The changes the sheet makes to the bar and the notch.
 namespace folders
 
-priv fn has_app(tiles: [layout.Tile], path: str) -> bool {
-    tiles.any({ t => match t.kind { .App => t.path == .Some(path.clone()), .AppGroup => (t.paths ?? Vec.new<str>()).contains(path), _ => false } })
+/// An app can lie under two paths, so `same` says which paths are one app.
+priv fn has_app(tiles: [layout.Tile], path: str, same: |str, str| -> bool) -> bool {
+    for t in tiles {
+        if t.kind == .App && t.path is .Some(own) && same(own, path) { return true }
+        if t.kind == .AppGroup { for own in t.paths ?? Vec.new<str>() { if same(own, path) { return true } } }
+    }
+    false
 }
 
 priv fn filled(t: layout.Tile, files: [str]) -> layout.Tile {
@@ -35,8 +40,8 @@ priv fn put(mut bar: layout.Layout, mut notch: Vec<layout.Tile>, t: layout.Tile)
 }
 
 /// Makes the change, to the bar's tiles or to the notch's. True when something is different and has to
-/// be saved.
-pub fn edited(mut bar: layout.Layout, mut notch: Vec<layout.Tile>, e: Edit) -> bool needs { layout.Ids } {
+/// be saved. `same` tells whether two paths lead to the same app.
+pub fn edited(mut bar: layout.Layout, mut notch: Vec<layout.Tile>, e: Edit, same: |str, str| -> bool) -> bool needs { layout.Ids } {
     match e {
         .Fill { id, files } => if found(bar, notch, id) is .Some(t) { put(mut bar, mut notch, filled(t, files)) } else { false }
         .Leave { id, path } => if found(bar, notch, id) is .Some(t) { put(mut bar, mut notch, without(t, path)) } else { false }
@@ -44,9 +49,9 @@ pub fn edited(mut bar: layout.Layout, mut notch: Vec<layout.Tile>, e: Edit) -> b
         .Back { id, path } => {
             // On a Space that is not the main display's, the app stays there, right after its group.
             if bar.home(id) is .Some(at) && at.0 != bar.current { bar.ungroup(path, id); return true }
-            let left = edited(mut bar, mut notch, .Leave { id: id.clone(), path: path.clone() })
-            edited(mut bar, mut notch, .Keep { path: path.clone() }) || left
+            let left = edited(mut bar, mut notch, .Leave { id: id.clone(), path: path.clone() }, { a, b => same(a, b) })
+            edited(mut bar, mut notch, .Keep { path: path.clone() }, { a, b => same(a, b) }) || left
         }
-        .Keep { path } => path.ends_with(".app") && !has_app(bar.tiles(), path) && bar.add(layout.Tile.app(path))
+        .Keep { path } => path.ends_with(".app") && !has_app(bar.tiles(), path, { a, b => same(a, b) }) && bar.add(layout.Tile.app(path))
     }
 }

@@ -35,9 +35,8 @@ pub struct Hands {
     drops: Option<mac_menus.DropSpot> = Option.None
     /// Files are held over the icon.
     aimed: bool = false
-    /// Where the panel was last, and whose tips it has.
+    /// Where the panel was last.
     panel_at: place.Rect = place.Rect {}
-    tips_for: str = ""
     item: Option<mac_menus.StatusItem> = Option.None
     /// macOS was asked for an item, so that it is not asked again and again when it has none.
     item_asked: bool = false
@@ -74,10 +73,9 @@ pub fn keep(mut h: Hands, s: library.State, p: prefs.Table, w: world.World, door
     if panel != h.panel {
         h.panel = panel
         h.panel_at = place.Rect {}
-        h.tips_for = ""
         if panel != 0 { h.dress_panel(); out.heard.push(.PanelDressed) }
     }
-    if h.panel != 0 { h.follow_panel(s, p, mut out) }
+    if h.panel != 0 { h.follow_panel(mut out) }
 
     // A window takes the keys only once it is on the screen.
     if h.shop_waits { h.shop_waits = !to_front(h.shop, s.shop.open, s.shop.dressed, mut out) }
@@ -332,8 +330,8 @@ priv fn Hands.dress_panel(mut h: Hands) needs { Loop } {
     h.panel_waits = true
 }
 
-/// Tells where the panel is, and lays the names of its tabs under the pointer.
-priv fn Hands.follow_panel(mut h: Hands, s: library.State, p: prefs.Table, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
+/// Tells where the panel is.
+priv fn Hands.follow_panel(mut h: Hands, mut out: mac.Out<library.Msg, Job>) needs { Loop } {
     if mac_menus.frame_of(h.panel) is .Some(f) {
         let now = place.Rect { x: f.x, y: f.y, w: f.width, h: f.height }
         if now != h.panel_at {
@@ -342,13 +340,4 @@ priv fn Hands.follow_panel(mut h: Hands, s: library.State, p: prefs.Table, mut o
             out.heard.push(.PanelAt(now))
         }
     }
-    // A page has no tabs above it.
-    let places: Vec<(str, place.Rect)> = if s.panel.page is .Some(_) { [] } else { library.tab_places(p) }
-    let names = "tabs"
-    for (title, _) in places { names = "${names}|${title}" }
-    if names == h.tips_for { return }
-    h.tips_for = names
-    let tips: Vec<mac_menus.Tip> = []
-    for (title, r) in places { tips.push(mac_menus.Tip { x: r.x, y: r.y, width: r.w, height: r.h, text: title.clone() }) }
-    let _ = mac_menus.set_tips(h.panel, tips)
 }

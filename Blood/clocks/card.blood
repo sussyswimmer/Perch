@@ -44,7 +44,7 @@ priv fn State.card_head<M: std.Storable>(s: State, a: Atlas, t: film.Tile, at: f
         v.col("now", ui.Box { w: .Hug, gap: 1.0, align: .Start }) { mut v =>
             set(mut v, "time", hour_text(a, w.here.zone_name, at, p, w), 29.0, t.fg(), .Medium)
             set(mut v, "home", if offset == 0 { home.name } else { "${home.name}  ${daylight.offset_text(offset).lower()}" }, 12.0, if offset == 0 { t.fg() } else { line_ink(t) }, .Semibold)
-            set(mut v, "day", w.here.full_day(at), 11.0, t.dim())
+            set(mut v, "day", s.long_day(at, w), 11.0, t.dim())
         }
         let wall = almanac.wall(w.here.zone, at)
         day_curve(t, (wall.second / 60).to_f64() / 1440.0, mut v)
@@ -52,6 +52,7 @@ priv fn State.card_head<M: std.Storable>(s: State, a: Atlas, t: film.Tile, at: f
         hand(mut v, .Curve, CURVE_WIDTH, .None, { move m => wrap(move m) })
         adjust(mut v, .Curve, offset, { move m => wrap(move m) })
         v.describe_label("Try another time")
+        film.tip(mut v, "Drag to try another time. Click to go back to now.")
     }
 }
 

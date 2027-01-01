@@ -4,6 +4,9 @@ namespace core
 /// A click on the button of an open popover closes it from outside first. So soon after that the button
 /// does not open it again.
 priv const SAME_CLICK: f64 = 0.25
+/// The app waits while a menu is open. A look at the pointer from right before it opened is known after
+/// that, but with the time it was made, which is never this long after the menu was asked for.
+priv const MENU_LEAST: f64 = 0.1
 
 /// The features that have to know where the pointer is, and the popover that closes with a click beside it.
 pub fn State.needs_pointer(s: State) -> bool {
@@ -11,7 +14,20 @@ pub fn State.needs_pointer(s: State) -> bool {
         || s.hover.needs_pointer(s.world) || library.needs_pointer(s.library, s.world) || music.needs_pointer(s.music, s.world)
 }
 
+/// A menu opens at the pointer. One that opens out of the popover or the panel is a part of it, and
+/// what is clicked there is no click beside it.
+fn State.menu_opens(mut s: State) {
+    let (x, y) = (s.world.pointer.x, s.world.pointer.y)
+    let panel = s.library.panel.open && s.library.panel.rect.holds(x, y)
+    if panel || s.world.popover is .Some(p) && p.rect.holds(x, y) { s.menu_at = s.world.now() }
+}
+
 fn State.look_at_pointer(mut s: State, x: f64, y: f64, pressed: bool, clicks: u64) needs { layout.Ids } {
+    if s.menu_at != 0.0 && s.world.now() - s.menu_at > MENU_LEAST {
+        s.menu_at = 0.0
+        s.clicks = .None
+        s.library.panel.clicks = .None
+    }
     s.world.pointer = place.Point { x, y }
     s.world.pressed = pressed
     s.world.clicks = clicks
@@ -45,6 +61,13 @@ priv fn on_screen(r: ui.Rect, corner: place.Point) -> place.Rect {
     place.Rect { x: corner.x + r.x.to_f64(), y: corner.y - (r.y + r.h).to_f64(), w: r.w.to_f64(), h: r.h.to_f64() }
 }
 
+priv fn State.spot(s: State, one: dock.Piece, rect: place.Rect) -> world.Spot {
+    let spot = world.Spot { id: one.id.clone(), kind: one.kind, path: one.path.clone(), rect }
+    // Before the app behind the path was looked up there is only the path, and that is no name.
+    if one.kind == .App && s.dock.names.contains(one.path) { spot.bundle_id = s.dock.bundle(one.path); spot.name = s.dock.name(one.path) }
+    spot
+}
+
 priv fn State.bar(s: State) -> world.Bar {
     let all = s.world.first_display().frame
     let size = s.dock.window_size(s.prefs)
@@ -52,7 +75,8 @@ priv fn State.bar(s: State) -> world.Bar {
     let (pieces, bar, radius) = s.dock.pieces(s.prefs)
     world.Bar {
         rect: on_screen(bar, corner), radius, side: s.dock.icon_size(s.prefs), look: .Some(s.dock.look())
-        spots: [world.Spot { id: one.id.clone(), kind: one.kind, path: one.path.clone(), rect: on_screen(one.rect, corner) } for one in pieces]
+        spots: [s.spot(one, on_screen(one.rect, corner)) for one in pieces]
+        left_out: [one.kind for one in s.dock.layout.tiles() if !pieces.any({ p => p.id == one.id })]
         over: s.dock.over.clone(), aim: s.dock.aim.clone(), away: s.dock.hidden, busy: s.dock.editing || s.dock.drag is .Some(_)
     }
 }

@@ -48,6 +48,16 @@ priv fn Synth.white(mut s: Synth) -> f32 {
     (s.seed % 2_000_001).to_f32() / 1_000_000.0 - 1.0
 }
 
+/// How high the waves and how strong the wind are at a time, from 0 to 1.
+fn swell_at(time: f32) -> f32 { 0.5 + 0.5 * (ROUND * 0.11 * time).sin() }
+fn gust_at(time: f32) -> f32 { 0.5 + 0.5 * (ROUND * 0.07 * time + (ROUND * 0.023 * time).sin() * 2.0).sin() }
+
+/// The seconds of a sound that are made, to be repeated. The waves and the wind are back where they began
+/// by then, so they keep their rhythm. In the café a voice or a cup would be known again, so it takes longer.
+pub fn Sound.piece(s: Sound) -> f64 {
+    match s { .Waves => 4.0 / 0.11, .Wind => 43.1, .Cafe => 90.0, _ => 32.0 }
+}
+
 /// The next sample, from -1 to 1.
 pub fn Synth.next(mut s: Synth) -> f32 {
     s.time += 1.0 / s.rate
@@ -64,7 +74,7 @@ pub fn Synth.next(mut s: Synth) -> f32 {
         }
         .Waves => {
             // Brown noise that swells and falls back about every nine seconds.
-            let swell = 0.5 + 0.5 * (ROUND * 0.11 * s.time).sin()
+            let swell = swell_at(s.time)
             s.low += 0.05 * (noise - s.low)
             s.brown * 1.6 * (0.2 + 0.8 * swell * swell) + s.low * 0.075 * swell
         }
@@ -76,7 +86,7 @@ pub fn Synth.next(mut s: Synth) -> f32 {
         }
         .Wind => {
             // Brown noise through a filter that opens and closes slowly.
-            let gust = 0.5 + 0.5 * (ROUND * 0.07 * s.time + (ROUND * 0.023 * s.time).sin() * 2.0).sin()
+            let gust = gust_at(s.time)
             s.low += (0.01 + 0.05 * gust) * (noise - s.low)
             (s.brown * 1.2 + s.low * 0.68) * (0.35 + 0.65 * gust)
         }

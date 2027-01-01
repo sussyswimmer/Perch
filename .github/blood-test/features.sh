@@ -28,16 +28,16 @@ used = (s(sys.argv[2]) - s(sys.argv[1])) / 20 * 100
 print("PASS" if used <= float(sys.argv[4]) else "FAIL", f"{sys.argv[3]}: {used:.1f} % of a core, at most {sys.argv[4]}; {int(sys.argv[5]) // 1024} MB")
 P
 }
-tree() { puppet ax $D 14 | cut -c1-170 | grep -v '^ *$' | head -"${1:-60}"; }
+tree() { puppet ax $D 14 | cut -c1-170 | grep -v '^ *$' | head -"${1:-220}"; }
 # with NAME TILE...: starts again with this bar
 with() { local name="$1"; shift; stop || fail "quits before $name"; bar "$@"; start "runs with $name"; sleep 4; puppet move 400 300; sleep 1; shot "$name"; }
 
 section "tiles: time and readings"
 with readings dotClock,medium digitalClock,medium numeralClock,compact timeConverter,medium,label=Europe/London date,medium monthGrid,medium daylight,medium monitor,wide cpu,medium ram,medium network,medium disk,medium battery,compact
-tree 50
+tree 220
 rest "clocks and readings at rest" 8
 # A card after a while over the tile, and none once the pointer is gone.
-P=$(where Date --exact); echo "date at ${P:-nowhere}"
+P=$(where "Week "); echo "date at ${P:-nowhere}"
 if [ -n "$P" ]; then
   read -r X Y <<<"$P"; A=$(count_windows); puppet move "$X" "$Y"; sleep 2.5; puppet windows Perch; shot card; B=$(count_windows)
   [ "$B" -gt "$A" ] && pass "resting on the date opens its card" || fail "resting on the date opens its card: $A then $B windows"
@@ -46,7 +46,7 @@ else fail "the date is on the bar"; fi
 
 section "tiles: music, weather, focus"
 with living music,medium pomodoro,medium sounds,medium weather,medium toggles,medium screenTime,medium listening,medium focus,medium topMemory,medium topCPU,medium
-tree 60
+tree 220
 rest "music, weather and apps at rest" 8
 stop; start "runs with the timer" --run pomodoro; T=$(puppet find "24:" 2>/dev/null | head -1); sleep 3; shot pomodoro
 echo "timer: ${T:-no 24: to read}"; rest "the timer running" 8
@@ -55,10 +55,10 @@ section "tiles: files"
 mkdir -p "$HOME/probe/Box" "$HOME/Downloads"; rm -f "$HOME/probe/"*.txt; for n in one two three; do echo $n > "$HOME/probe/$n.txt"; echo $n > "$HOME/Downloads/$n.txt"; done
 defaults delete $D shelf 2>/dev/null
 with files "folder,compact,path=$HOME/probe" downloads,compact shelf,compact trash,compact shortcuts,compact link,compact,path=https://example.com app,compact,path=/System/Applications/TextEdit.app "appGroup,compact,label=Tools,paths=/System/Applications/TextEdit.app;/System/Applications/Calculator.app" activeApps,compact
-tree 50
-P=$(where Folder --exact); echo "folder at ${P:-nowhere}"
+tree 220
+P=$(where probe --exact); echo "folder at ${P:-nowhere}"
 if [ -n "$P" ]; then
-  A=$(count_windows); puppet click $P; sleep 2; puppet windows Perch; shot sheet; tree 40
+  A=$(count_windows); puppet click $P; sleep 2; puppet windows Perch; shot sheet; tree 220
   [ "$(count_windows)" -gt "$A" ] && pass "a click opens the folder's sheet" || fail "a click opens the folder's sheet"
   [ -n "$(where one.txt)" ] && pass "the sheet shows the files" || fail "the sheet shows the files"
   puppet key esc; sleep 1; [ "$(count_windows)" -le "$A" ] && pass "escape closes the sheet" || fail "escape closes the sheet"
@@ -84,10 +84,10 @@ rest "files at rest" 8
 osascript -e 'tell application "TextEdit" to quit' >/dev/null 2>&1
 
 section settings
-stop; defaults delete $D magnify 2>/dev/null; start "runs for its settings" --run daylight.settings; sleep 1; puppet windows Perch; shot settings; tree 70
+stop; defaults delete $D magnify 2>/dev/null; start "runs for its settings" --run daylight.settings; sleep 1; puppet windows Perch; shot settings; tree 220
 if [ -n "$(where General)" ]; then
   pass "the settings open"
-  puppet click $(where Behavior); sleep 1.2; shot settings-behavior; P=$(where Magnification --role AXCheckBox); [ -n "$P" ] || P=$(where Magnification); echo "magnification at ${P:-nowhere}"; tree 60
+  puppet click $(where Behavior); sleep 1.2; shot settings-behavior; P=$(where "Magnify the icon"); echo "magnification at ${P:-nowhere}"; tree 220
   if [ -n "$P" ]; then puppet click $P; sleep 1; fi
   V=$(defaults read $D magnify 2>/dev/null || echo unset); [ "$V" = 0 ] && pass "a switch is saved at once" || fail "a switch is saved at once: $V"
   for name in Appearance Widgets Icons General; do P=$(where "$name"); [ -n "$P" ] && { puppet click $P; sleep 1.5; shot "settings-$name"; }; done
@@ -101,15 +101,16 @@ else fail "the settings open"; fi
 defaults delete $D magnify 2>/dev/null
 
 section "menu bar, links, awake"
-W=$(puppet windows Perch | grep 'layer 25' | head -1); echo "item: ${W:-none}"; puppet find --role AXMenuBarItem 2>/dev/null | head -4
-if [ -n "$W" ]; then
-  read -r IX IY IW IH <<<"$(box "$W")"; A=$(count_windows); puppet click $((IX+IW/2)) $((IY+IH/2)); sleep 1.5; puppet windows Perch; shot panel; tree 50
+# From macOS 26 on the system draws the icon, so it is no window of Perch: only its name tells where it is.
+P=$(where Perch --role AXMenuBarItem); echo "item at ${P:-nowhere}"; puppet find --role AXMenuBarItem 2>/dev/null | head -4
+if [ -n "$P" ]; then
+  A=$(count_windows); puppet click $P; sleep 1.5; puppet windows Perch; shot panel; tree 220
   [ "$(count_windows)" -gt "$A" ] && pass "the menu bar icon opens the panel" || fail "the menu bar icon opens the panel"
   puppet click 400 500; sleep 1
 else fail "Perch has an icon in the menu bar"; fi
-V=$(defaults read $D daylight.settings 2>/dev/null); open "perch://daylight/off"; sleep 1.5; open "perch://daylight/on"; sleep 2
+V=$(defaults read $D daylight.settings 2>/dev/null); open "perch://daylight/off?range=Day"; sleep 2.5
 N2=$(defaults read $D daylight.settings 2>/dev/null); [ -n "$N2" ] && [ "$N2" != "$V" ] && pass "a perch:// link reaches Daylight" || fail "a perch:// link reaches Daylight"
-open "perch://daylight/off"; sleep 1
+open "perch://daylight/on?range=Day"; sleep 1
 stop; start "runs to keep the Mac awake" --run awake; sleep 1; pmset -g assertions | grep -i perch | head -3
 pmset -g assertions | grep -qi perch && pass "Awake holds the Mac awake" || fail "Awake holds the Mac awake"
 stop; sleep 1; pmset -g assertions | grep -qi perch && fail "a quit lets go of it" || pass "a quit lets go of it"

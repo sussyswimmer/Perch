@@ -87,6 +87,7 @@ fn State.daylight_chip<M>(s: State, side: f32, p: prefs.Table, w: world.World, m
         v.text("text", chip.text, v.style(ui.Style { color: .Some(ink), font: ui.Font { tabular_digits: true, ..film.type_of(11.0, .Bold) } }))
     }
     v.describe_label("${named(chip.name)}, ${chip.text} ${left(chip.remaining)}")
+    film.tip(mut v, "${named(chip.name)}: ${chip.text} ${left(chip.remaining)}")
 }
 
 /// A ring clockwise from the top, for what stands outside a tile.

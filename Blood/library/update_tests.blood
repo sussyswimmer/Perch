@@ -72,6 +72,10 @@ test "a folder carries a symbol or a sign, not both" {
     assert(told(mut s, .Symbol("globe")) == [Ask.Preview(Folder { symbol: "globe" })])
     let _ = told(mut s, .Emoji(""))
     assert(s.picker.made.symbol == "globe")
+    // "No symbol" takes the symbol away, and never a sign.
+    let _ = told(mut s, .Emoji("🎲"))
+    assert(told(mut s, .Symbol("")) == [Ask.Preview(Folder { emoji: "🎲" })])
+    let _ = told(mut s, .Symbol("globe"))
     let out = told(mut s, .UseFolder)
     assert(out == [Ask.Make { path: FOLDER, ticket: 1, folder: Folder { symbol: "globe" } }])
 }
@@ -157,7 +161,7 @@ test "a moving icon plays once when the pointer rests on it" {
     let (s, p) = moving()
     let w = world.World.new(1000.0)
     let held: Vec<world.Held> = [world.Held { number: 1, serial: 1 }, world.Held { number: 2, serial: 2 }]
-    assert(told_with(mut s, .Over { name: "dock", path: FOLDER }, mut p, w).is_empty())
+    assert(told_with(mut s, .Over { name: "folder", path: FOLDER }, mut p, w).is_empty())
     assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w) == [Ask.Unpack { file: "a.film.png" }])
     w.here.now = 1000.3
     let _ = told_with(mut s, .Unpacked { file: "a.film.png", frames: held.clone(), times: [0.5, 0.5] }, mut p, w)
@@ -165,15 +169,15 @@ test "a moving icon plays once when the pointer rests on it" {
     // It plays to its end, also without the pointer.
     w.here.now = 1000.6
     let _ = told_with(mut s, .Away { name: "dock" }, mut p, w)
-    assert(s.play is .Some(_))
+    assert(!s.plays.is_empty())
     w.here.now = 1001.4
     let _ = told_with(mut s, .Frame, mut p, w)
-    assert(s.play is .None && s.frame("dock", 1001.4) is .None)
+    assert(s.plays.is_empty() && s.frame("dock", 1001.4) is .None)
     // Again, without reading it again; a pointer that only passes does not start it.
-    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty())
+    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty() && !s.plays.is_empty())
     w.here.now = 1001.45
     let _ = told_with(mut s, .Away { name: "dock" }, mut p, w)
-    assert(s.play is .None)
+    assert(s.plays.is_empty())
     // Its frames go 30 seconds after they last played.
     w.here.now = 1031.0
     assert(told_with(mut s, .Tick, mut p, w).is_empty())
@@ -181,17 +185,76 @@ test "a moving icon plays once when the pointer rests on it" {
     assert(told_with(mut s, .Tick, mut p, w) == [Ask.Forget(held)])
 }
 
+const REEL: [f64; 2] = [0.5, 0.5]
+
+priv fn reel_of(number: u64) -> Vec<world.Held> { [world.Held { number, serial: number }, world.Held { number: number + 1, serial: number }] }
+
+test "a pointer that stays on an icon plays it once, and again only when it comes back" {
+    let (s, p) = moving()
+    let w = world.World.new(1000.0)
+    let _ = told_with(mut s, .Over { name: PICKED, path: APP }, mut p, w)
+    let _ = told_with(mut s, .Unpacked { file: "a.film.png", frames: reel_of(1), times: [t for t in REEL] }, mut p, w)
+    w.here.now = 1002.0
+    let _ = told_with(mut s, .Frame, mut p, w)
+    assert(s.plays.is_empty())
+    // The pointer moves on the icon.
+    let _ = told_with(mut s, .Over { name: PICKED, path: APP }, mut p, w)
+    assert(s.plays.is_empty())
+    let _ = told_with(mut s, .Away { name: PICKED }, mut p, w)
+    let _ = told_with(mut s, .Over { name: PICKED, path: APP }, mut p, w)
+    assert(s.plays.len() == 1)
+    // In the bar it is the same: news while the pointer rests there start nothing.
+    s.plays = []
+    w.bar.spots = [world.Spot { id: "x", kind: .App, path: APP }]
+    w.bar.over = "x"
+    let _ = told_with(mut s, .News(.Hover), mut p, w)
+    assert([one.name.clone() for one in s.plays] == ["x"])
+    w.here.now = 1004.0
+    let _ = told_with(mut s, .Frame, mut p, w)
+    let _ = told_with(mut s, .News(.Bar), mut p, w)
+    assert(s.plays.is_empty())
+    w.bar.over = ""
+    let _ = told_with(mut s, .News(.Hover), mut p, w)
+    w.bar.over = "x"
+    let _ = told_with(mut s, .News(.Hover), mut p, w)
+    assert(s.plays.len() == 1)
+}
+
+test "a film goes on to its end while the next icon plays" {
+    let p = prefs.Table.new()
+    let apps = ["/Applications/A.app", "/Applications/B.app", "/Applications/C.app", "/Applications/D.app"]
+    p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [(apps[i].clone(), "${i}.png") for i in 0..4] })
+    let s = State { files: ["${i}.film.png" for i in 0..4] }
+    let w = world.World.new(1000.0)
+    w.bar.spots = [world.Spot { id: "${i}", kind: .App, path: apps[i].clone() } for i in 0..4]
+    for i in 0..4 {
+        w.bar.over = "${i}"
+        assert(told_with(mut s, .News(.Hover), mut p, w) == [Ask.Unpack { file: "${i}.film.png" }])
+        w.here.now = w.here.now + 0.15
+        // None of the first ones may lose its frames while it plays, however many there are.
+        assert(told_with(mut s, .Unpacked { file: "${i}.film.png", frames: reel_of(i * 2 + 1), times: [2.0, 2.0] }, mut p, w).is_empty())
+    }
+    assert(s.plays.len() == 4 && s.frame("0", 1000.6) == .Some(0u64) && s.frame("0", 1002.5) == .Some(1u64) && s.frame("3", 1002.5) == .Some(0u64))
+    w.here.now = 1004.2
+    let _ = told_with(mut s, .Frame, mut p, w)
+    assert(s.frame("0", 1004.2) is .None && s.frame("3", 1004.2) is .Some(_))
+    // Turned off, all of them rest.
+    p.set_flag(prefs.ICONS_MOTION, false)
+    let _ = told_with(mut s, .News(.Settings), mut p, w)
+    assert(s.plays.is_empty())
+}
+
 test "a moving icon rests with less motion, and when moving icons are off" {
     let (s, p) = moving()
     let w = world.World.new(1000.0)
     w.still = true
-    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty())
+    assert(told_with(mut s, .Over { name: "a", path: APP }, mut p, w).is_empty())
     w.still = false
     p.set_flag(prefs.ICONS_MOTION, false)
-    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty())
+    assert(told_with(mut s, .Over { name: "b", path: APP }, mut p, w).is_empty())
     p.set_flag(prefs.ICONS_MOTION, true)
     p.set_flag(prefs.ICONS_ENABLED, false)
-    assert(told_with(mut s, .Over { name: "dock", path: APP }, mut p, w).is_empty())
+    assert(told_with(mut s, .Over { name: "c", path: APP }, mut p, w).is_empty() && s.plays.is_empty())
     assert(s.source(APP, p) == .Some("Custom"))
 }
 
@@ -213,6 +276,19 @@ test "apps are looked up where they lie once one has an icon" {
     let _ = told_with(mut s, .Resolved([(APP, APP), ("/Applications/Mail.app", "/System/Applications/Mail.app")]), mut p, w)
     assert(told_with(mut s, .News(.Bar), mut p, w).is_empty())
     assert(told_with(mut State {}, .News(.Bar), mut prefs.Table.new(), w).is_empty())
+}
+
+priv const REAL: str = "/System/Cryptexes/App/Safari.app"
+
+test "an app in a group or open beside the bar is looked up too, and keeps its icon under either path" {
+    let (s, p) = moving()
+    let w = world.World.new(1000.0)
+    assert(told_with(mut s, .Placed([REAL, "/tmp/Old"]), mut p, w) == [Ask.Resolve([APP, REAL])])
+    assert(s.own_icons(p).is_empty())
+    let _ = told_with(mut s, .Resolved([(APP, REAL), (REAL, REAL)]), mut p, w)
+    assert(s.own_icons(p) == [REAL])
+    p.put(prefs.ICONS_IN_FINDER, .Words { texts: ["/tmp/Old"] })
+    assert(s.own_icons(p) == [REAL, "/tmp/Old"])
 }
 
 priv fn click(other: bool = false) -> Msg { .Status { other, icon: .Some(place.Rect { x: 900.0, y: 876.0, w: 30.0, h: 24.0 }), area: place.Rect { w: 1440.0, h: 875.0 } } }

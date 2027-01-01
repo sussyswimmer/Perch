@@ -50,16 +50,43 @@ fn press(mut h: Held, move key: ui.KeyIn, mods: ui.Mods) {
     w.input_with(mut h, .Key { key: move key, mods }, shown, taken)
 }
 
+/// The tips of a window, in the order of its parts.
+priv fn tips(h: Held) -> Vec<str> {
+    let (wide, high) = size_of(h)
+    let w = ui.Scene.open<Msg>(1024, wide, high)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, shown)
+    tips_of(w)
+}
+
+fn tips_of(w: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
 priv fn kinds_of(tiles: [layout.Tile]) -> Vec<str> { ["${t.kind} ${t.size} ${t.label ?? "none"}" for t in tiles] }
 
 test "a tab of the panel opens where its symbol is, and the footer stands below" {
     let h = open(.Panel)
     h.s.panel.page = .None
-    let places = tab_places(h.p)
-    assert(places.len() == shown_tabs(h.p).len())
-    clicks(mut h, [((r.x + r.w / 2.0).to_f32(), (r.y + r.h / 2.0).to_f32()) for (_, r) in places])
-    let want = [Msg.ChooseTab(t) for t in shown_tabs(h.p)]
+    let all = shown_tabs(h.p)
+    assert(tips(h) == [t.title() for t in all])
+    // The strip is 336 points wide, with 4 around its tabs and 2 between them.
+    let n = all.len().to_f32()
+    let wide = (336.0 - 8.0 - 2.0 * (n - 1.0)) / n
+    clicks(mut h, [(16.0 + i.to_f32() * (wide + 2.0) + wide / 2.0, 68.0) for i in 0..all.len()])
+    let want = [Msg.ChooseTab(t) for t in all]
     assert(h.heard == want)
+    // A page has no tabs above it.
+    h.s.panel.page = .Some(.Ports)
+    assert(tips(h).is_empty())
+    h.s.panel.page = .None
     h.heard = []
     let (_, high) = size_of(h)
     clicks(mut h, [(90.0, high - 29.0), (270.0, high - 29.0)])
@@ -124,4 +151,62 @@ test "a preset is shown with the tiles that taking it gives" {
     for one in layout.presets() {
         provide { layout.Ids.Numbered } { assert(kinds_of(preset_tiles(one, have)) == kinds_of(one.tiles(have))) }
     }
+}
+
+/// One tile as the Library and the settings show it.
+struct Sampled { one: layout.Tile, preview: bool }
+
+fn piece(d: Sampled, mut v: ui.View<Msg>) {
+    State.demo().draw_piece("tile", d.one.clone(), film.Tile.new(layout.palette("Dark"), 50.0, d.preview), world.World.new(1000.0), film.Pictures {}, mut v, { move _one, move _t, mut v => v.rect("other", ui.Box { w: .Fill, h: .Fill }) })
+}
+
+fn ignored(mut _d: Sampled, move _m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { move cmds }
+
+/// The texts of a tile with the names of its symbols, and how many lines are painted in it.
+fn painted(d: Sampled) -> (Vec<str>, u64) {
+    let w = ui.Scene.open<Msg>(1024, 200.0, 60.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, piece)
+    (texts(w), w.slab.v.decl.strokes.len())
+}
+
+fn texts<M>(w: ui.Scene<M>) -> Vec<str> {
+    let all: Vec<str> = []
+    for i in 0..w.slab.v.decl.text_len.len() {
+        let from = w.slab.v.decl.text_at[i].to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[from..from + w.slab.v.decl.text_len[i].to_u64()])
+        if !letters.is_empty() { all.push(std.text.from_utf8(letters) ?? "") }
+    }
+    all
+}
+
+test "a link that cannot be opened shows that it has no address" {
+    for path in ["", " ", "file:///etc/passwd", "ssh://host", "example.com"] {
+        let (said, _) = painted(Sampled { one: layout.Tile { id: "l", kind: .Link, size: .Compact, path: .Some(path.clone()) }, preview: true })
+        assert(said.contains("link.badge.plus") == (path != "example.com"))
+    }
+}
+
+test "a gap has its outline in a picture of a bar, with and without a line" {
+    for (label, preview, lines) in [("", false, 0u64), ("", true, 8u64), ("line", true, 8u64)] {
+        let (_, count) = painted(Sampled { one: layout.Tile { id: "g", kind: .Spacer, size: .Compact, label: .Some(label.clone()) }, preview })
+        assert(count == lines)
+    }
+}
+
+priv fn icons_shown(h: Held, mut v: ui.View<Msg>) { icon_list(h.s, h.l, h.p, h.w, film.Pictures {}, mut v, { move m => move m }) }
+
+test "an app with an icon of its own can have it taken back in the settings, and the button says so" {
+    let h = open(.Icon)
+    let path = "/Applications/Notes.app"
+    h.s.apps = [Known { path: path.clone(), name: "Notes" }]
+    let w = ui.Scene.open<Msg>(1024, 560.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, icons_shown)
+    assert(tips_of(w).is_empty())
+    h.p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [(path, "a.png")] })
+    w.invalidate()
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, icons_shown)
+    assert(tips_of(w) == ["Reset Icon"])
 }

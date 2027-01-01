@@ -20,12 +20,22 @@ pub struct FieldSpec {
     pub size: f32 = 13.0
     /// Without the well, for a field that stands in a box of its own.
     pub bare: bool = false
+    pub enabled: bool = true
 }
 
 /// One line of text. `name` is what a screen reader says, `hint` what stands there while it is empty.
 pub fn field<Msg>(mut v: ui.View<Msg>, key: str, name: str, hint: str, value: str, spec: FieldSpec, send: |move str| -> Msg) {
     let pad = ui.Insets.xy(if spec.bare { 0.0 } else { 7.0 }, 0.0)
-    let style = v.style(field_style(value.is_empty(), spec.size, control_radius(spec.height), pad, spec.bare))
+    let look = field_style(value.is_empty(), spec.size, control_radius(spec.height), pad, spec.bare)
+    if !spec.enabled {
+        v.row(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.height }, align: .Center, style: v.style(ui.Style { hover_border: .None, ..look }) }) { mut v =>
+            words(mut v, "text", if value.is_empty() { hint } else { value }, spec.size, WELL, DISABLED.to_f64())
+        }
+        v.describe(ui.DISABLED, "")
+        v.describe_label(name)
+        return
+    }
+    let style = v.style(look)
     v.field(key, if hint.is_empty() { name } else { hint }, value, ui.FieldSpec { w: spec.w, h: .Fixed { pt: spec.height }, style }, send)
     v.describe_label(name)
 }

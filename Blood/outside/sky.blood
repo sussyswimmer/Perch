@@ -83,6 +83,9 @@ pub fn in_fahrenheit(p: prefs.Table, r: Region) -> bool {
     match p.word(prefs.WEATHER_UNITS) { "imperial" => true, "metric" => false, _ => r.imperial }
 }
 
+/// The person chose the units, so the place has no say.
+fn is_unit_set(p: prefs.Table) -> bool { let set = p.word(prefs.WEATHER_UNITS); set == "imperial" || set == "metric" }
+
 /// `value` with a fixed number of places behind the point.
 pub fn fixed(value: f64, places: i64) -> str {
     let scale: f64 = if places == 2 { 100.0 } else { 1000.0 }

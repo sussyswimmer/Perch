@@ -52,12 +52,13 @@ priv fn touch(on: film.Ground, radius: f32, bare: bool) -> ui.Style {
     ui.Style { bg: .Some(ON.fill()), border_w: 1.0, border: .Some(ON.white(film.HAIRLINE)), hover_border: .Some(ON.white(film.STRONG)), ..base }
 }
 
-/// A button that is a symbol alone.
+/// A button that is a symbol alone, with its name as its tip.
 fn small_button<M>(mut v: ui.View<M>, key: str, symbol: str, name: str, size: f32, room: ui.Size, on: film.Ground, move msg: M) {
     let b = ui.Box { w: .Fixed { pt: room.w }, h: .Fixed { pt: room.h }, align: .Center, justify: .Center, style: v.style(touch(on, film.RADIUS_S, true)) }
     v.row(key, b) { mut v => film.symbol(mut v, "symbol", symbol, size, on, 1.0, 2u8) }
     v.on_click(move msg)
     v.describe_label(name)
+    film.tip(mut v, name)
 }
 
 /// A button as wide as its card, with a line of text.

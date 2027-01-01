@@ -143,8 +143,3 @@ pub fn preview_place(size: (f64, f64), icon: place.Rect, lift: f64, screen: plac
     let x = (icon.x + icon.w / 2.0 - size.0 / 2.0).min(screen.right() - size.0 - EDGE).max(screen.x + EDGE)
     place.Rect { x, y: icon.far() + lift + 10.0, w: size.0, h: size.1 }
 }
-
-/// Where the button that closes the window `i` is in the preview, from its top left corner.
-pub fn close_place(i: u64) -> place.Rect {
-    place.Rect { x: PAD + i.to_f64() * (THUMB.0 + GAP) + CLOSE_IN, y: PAD + HEADER + GAP + CLOSE_IN, w: CLOSE, h: CLOSE }
-}

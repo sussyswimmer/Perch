@@ -110,6 +110,7 @@ priv fn strip(now: Tab, p: prefs.Table, mut v: ui.View<Msg>) {
             v.on_click(.ChooseTab(t))
             v.describe_radio(t == now)
             v.describe_label(t.title())
+            film.tip(mut v, t.title())
         }
     }
 }
@@ -128,17 +129,4 @@ priv fn foot_button(mut v: ui.View<Msg>, key: str, title: str, symbol: str, move
     }
     v.on_click(move msg)
     v.describe_label(title)
-}
-
-/// The tabs by name, for what shows when the pointer rests on their symbols, with the place of each
-/// in the panel from its upper left corner.
-pub fn tab_places(p: prefs.Table) -> Vec<(str, place.Rect)> {
-    let all = shown_tabs(p)
-    let n = all.len().to_f64()
-    let wide = (PANEL_INSIDE - 8.0 - 2.0 * (n - 1.0)) / n
-    let out: Vec<(str, place.Rect)> = []
-    for i in 0..all.len() {
-        out.push((all[i].title(), place.Rect { x: 16.0 + i.to_f64() * (wide + 2.0), y: (PANEL_PAD + TOP + STACK).to_f64() + 4.0, w: wide, h: (STRIP - 8.0).to_f64() }))
-    }
-    out
 }

@@ -57,6 +57,7 @@ priv fn tile_button<M>(t: film.Tile, mut v: ui.View<M>, key: str, symbol: str, n
     }
     v.on_click(move msg)
     v.describe_label(name)
+    film.tip(mut v, name)
 }
 
 /// The edge of a pane lights up as the session runs, clockwise from the middle of its right side.
@@ -200,4 +201,5 @@ priv fn mini_button<M>(mut v: ui.View<M>, key: str, symbol: str, name: str, move
     v.row(key, ui.Box { w: points(16.0), h: points(16.0), align: .Center, justify: .Center, style: v.style(look) }) { mut v => film.symbol(mut v, "symbol", symbol, 7.5, on, 1.0, 3u8) }
     v.on_click(move msg)
     v.describe_label(name)
+    film.tip(mut v, name)
 }

@@ -4,6 +4,7 @@ namespace core
 
 /// A menu of a feature, at the pointer.
 fn State.menu<M: std.Storable>(mut s: State, move entries: Vec<film.Entry<M>>, wrap: |move M| -> Msg) {
+    s.menu_opens()
     s.asks.push(.Menu(film.wrapped(move entries, { move m => wrap(move m) })))
 }
 
@@ -34,9 +35,11 @@ fn State.to_folders(mut s: State, move m: folders.Msg) needs { layout.Ids } {
                 let l = s.dock.layout.clone()
                 // The notch has no tiles yet.
                 let notch: Vec<layout.Tile> = []
-                if folders.edited(mut l, mut notch, change) { s.to_dock(.Take(move l)) }
+                if folders.edited(mut l, mut notch, change, { a, b => s.dock.same(a, b) }) { s.to_dock(.Take(move l)) }
             }
             .ResetIcon { path } => s.to_library(.ResetIcon { path: move path })
+            // The dock knows which running app lies at a path, also one without an identifier.
+            .QuitApp { path } => s.to_dock(.Quit { path: move path })
             other => s.asks.push(.Folders(move other))
         }
     }
@@ -79,7 +82,11 @@ fn State.to_settings(mut s: State, move m: settings.Msg) needs { layout.Ids } {
             .Layout(l) => s.to_dock(.Take(move l))
             .Edit { on } => s.to_dock(.Edit(on))
             .ResetIcon { path } => s.to_library(.ResetIcon { path: move path })
-            other => s.asks.push(.Settings(move other))
+            other => {
+                // The previews of windows wait for the same permission, and it counts only after a restart.
+                if other == .Permit(.Screen) { s.to_hover(.Asked) }
+                s.asks.push(.Settings(move other))
+            }
         }
     }
 }

@@ -4,7 +4,7 @@ namespace settings
 /// Where the icon of a path comes from, in a word, or nothing while it is the one macOS gives.
 pub fn State.icon_source(s: State, path: str, p: prefs.Table) -> Option<str> {
     let own = p.pairs(prefs.CUSTOM_ICONS)
-    let key = if own.any({ o => o.0 == path }) { path.clone() } else if own.find({ o => o.0.ends_with(".app") && same_app(o.0, path, s.apps) }) is .Some(o) { o.0.clone() } else { "" }
+    let key = if own.any({ o => o.0 == path }) { path.clone() } else if own.find({ o => o.0.ends_with(".app") && s.is_same(o.0, path) }) is .Some(o) { o.0.clone() } else { "" }
     if key == "" && !p.words(prefs.ICONS_IN_FINDER).any({ f => f == path }) { return .None }
     if s.moving.any({ m => m == path }) { return .Some("Animated") }
     let at = if key == "" { path.clone() } else { key }
@@ -36,21 +36,18 @@ pub fn State.icon_rows(s: State, p: prefs.Table, home: str) -> Vec<(str, str)> {
 pub fn State.icon_cards(s: State, p: prefs.Table, w: world.World, mut v: ui.View<Msg>) {
     let c = Catalog.new()
     film.card(mut v, "use", "", { mut v => part(mut v, c, "icons", p); part(mut v, c, "icons.motion", p) })
-    if !p.flag(prefs.ICONS_ENABLED) {
-        // The list is at rest as a whole. What it would change is not in use.
-        film.card(mut v, "off", "Apps and Folders", { mut v => film.action_row(mut v, "folder", "Another folder", "", "Choose Folder…", .Pick(.IconFolder), false) })
-        return
-    }
+    // While the part is off the list stays in sight, and nothing in it answers.
+    let can = p.flag(prefs.ICONS_ENABLED)
     film.card(mut v, "icons", "Apps and Folders", { mut v =>
-        film.plain_row(mut v, "find", { mut v => s.find_field(mut v, "Search", "Search apps and folders", s.icon_query, { move t => .FindIcon { text: move t } }) })
+        film.plain_row(mut v, "find", { mut v => s.find_field(mut v, "Search", "Search apps and folders", s.icon_query, { move t => .FindIcon { text: move t } }, can) })
         let rows = s.icon_rows(p, w.home)
         let empty = if !s.apps_read { "Reading Applications" } else if rows.is_empty() { "No results" } else { "" }
-        list(mut v, "list", 9.0 * 34.0 + 4.0, empty, { mut v => for r in rows { s.icon_line(r.0, r.1, p, mut v) } })
-        film.action_row(mut v, "folder", "Another folder", "", "Choose Folder…", .Pick(.IconFolder))
+        list(mut v, "list", 9.0 * 34.0 + 4.0, empty, { mut v => for r in rows { s.icon_line(r.0, r.1, can, p, mut v) } })
+        film.action_row(mut v, "folder", "Another folder", "", "Choose Folder…", .Pick(.IconFolder), can)
     })
 }
 
-priv fn State.icon_line(s: State, path: str, name: str, p: prefs.Table, mut v: ui.View<Msg>) {
+priv fn State.icon_line(s: State, path: str, name: str, can: bool, p: prefs.Table, mut v: ui.View<Msg>) {
     let on = film.RAISED
     let open: Msg = .Ask(.IconPicker { path: path.clone() })
     line(mut v, path, 34.0, false, { mut v =>
@@ -59,9 +56,12 @@ priv fn State.icon_line(s: State, path: str, name: str, p: prefs.Table, mut v: u
         let from = s.icon_source(path, p)
         if from is .Some(word) { film.words(mut v, "source", word, 11.5, on, film.SECONDARY) }
         room(mut v)
-        if from is .Some(_) { film.icon_button(mut v, "reset", "arrow.uturn.backward", "Reset the icon of ${name}", on, 22.0, .ResetIcon { path: path.clone() }) }
-        film.button(mut v, "change", "Change…", on, film.ButtonSpec { height: 22.0 }, open.clone())
+        if from is .Some(_) {
+            film.icon_button(mut v, "reset", "arrow.uturn.backward", "Reset the icon of ${name}", on, 22.0, .ResetIcon { path: path.clone() }, can)
+            film.tip(mut v, "Reset Icon")
+        }
+        film.button(mut v, "change", "Change…", on, film.ButtonSpec { height: 22.0, enabled: can }, open.clone())
         v.describe_label("Change the icon of ${name}")
     })
-    v.on_click(.Tap { row: path.clone(), then: [open.clone()] })
+    if can { v.on_click(.Tap { row: path.clone(), then: [open.clone()] }) }
 }
