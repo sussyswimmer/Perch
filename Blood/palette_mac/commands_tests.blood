@@ -32,6 +32,12 @@ test "a process with its children is stopped in the given order, without Perch, 
     }
 }
 
+test "the key that renames presses Return in the Finder alone" {
+    let app = mac_windows.OpenApp { pid: 90, name: "One", bundle_id: "test.one", path: "/Applications/One.app", kind: .Regular }
+    assert renames(.Some(mac_windows.OpenApp { bundle_id: "com.apple.finder", ..app.clone() }))
+    assert !renames(.Some(app)) && !renames(.None)
+}
+
 test "only an app with a Quit of its own is asked, and the Finder never" {
     let app = mac_windows.OpenApp { pid: 90, name: "One", bundle_id: "test.one", path: "/Applications/One.app", kind: .Regular }
     assert can_be_asked(app, 1) && can_be_asked(app, 77)

@@ -3,6 +3,8 @@ namespace perch
 const BUNDLE_ID: str = "dev.perch.Perch"
 const SAVE_DELAY: f64 = layout.SAVE_DELAY
 
+const SYSTEM_SETTINGS: str = "com.apple.systempreferences"
+
 /// How often the system Dock is looked at while it is put away.
 const DOCK_WATCH: f64 = 2.0
 
@@ -22,7 +24,7 @@ const MARK_LINK: u32 = 5
 pub layer Worker = {
     mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, mac_views.Metals, mac.Class, mac.Value, mac.Text, mac.Pool, std.sys.Fs
     notes_mac.Work, folders_mac.Work, hover_mac.Work, library_mac.Work, settings_mac.Work, gauges_mac.Work, clocks_mac.Work, outside_mac.Work, music_mac.Work
-    notch_mac.Work, trays_mac.Work, clips_mac.Work, players_mac.Work, assistant_mac.Work
+    notch_mac.Work, trays_mac.Work, clips_mac.Work, players_mac.Work, assistant_mac.Work, palette_mac.Work
 }
 
 /// What the loop may use as well.
@@ -30,7 +32,7 @@ pub layer Loop = {
     Worker, mac_menus.All, mac_windows.Screens, mac_system.Styling, mac_system.Facts, mac.Kinds
     std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.Unsafe, layout.Ids, ui.WindowHost
     notes_mac.Loop, folders_mac.Loop, hover_mac.Loop, library_mac.Loop, settings_mac.Loop, gauges_mac.Loop, clocks_mac.Loop, outside_mac.Loop, music_mac.Loop
-    notch_mac.Loop, trays_mac.Loop, clips_mac.Loop, players_mac.Loop, assistant_mac.Loop, assistant_mac.Desk
+    notch_mac.Loop, trays_mac.Loop, clips_mac.Loop, players_mac.Loop, assistant_mac.Loop, assistant_mac.Desk, palette_mac.Loop
 }
 
 /// The services of macOS, each once.
@@ -39,6 +41,7 @@ pub layer Mac = {
     mac_sound.All
     Talking, folders_mac.Button, library_mac.Sizes, clocks_mac.Calendars, clocks_mac.Order, outside_mac.Weeks, music_mac.Sqlite
     trays_mac.Button, clips_mac.Pointer, players_mac.KeyCalls, assistant_mac.Ports, assistant_mac.Secrets, assistant_mac.Program, assistant_mac.Wire, assistant_mac.OverThePort
+    palette_mac.Bars, palette_mac.Dice, palette_mac.OnMac, palette_mac.OnSystem
 }
 
 /// `mac_system` one by one: its own layers of everything hold the clock and the files of `std.sys.Host` too.
@@ -94,6 +97,8 @@ struct Desk {
     tipped: Vec<Tipped> = []
     /// A new copy of Perch waits for this one to end.
     relaunching: bool = false
+    /// The cursor is to go into the field of the launcher, as soon as its window is there.
+    cursor: bool = false
 }
 
 /// Gives the layout to a worker when it is due. `last` also gives what is not certain to be on the disk.
@@ -240,7 +245,8 @@ fn turn(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: D
     round.again = false
     hands.keep(s, r, desk.box, desk.passage, lanes, mut round)
     settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
-    desk.again = round.again
+    see_to_cursor(mut s, mut r, mut desk)
+    desk.again = round.again || desk.cursor
     if desk.gallery.is_due(s.turns, [(win, handle_of(r, win)) for win in r.shown()]) { desk.gallery.see(mut s, mut r, lanes) }
     save_layout(s, mut desk, lanes, false)
     mac.save_settings(desk.saved_in, mut s.prefs)
@@ -268,6 +274,7 @@ fn settle(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk:
     while !round.heard.is_empty() {
         let none = ui.Cmds.new<core.Msg>()
         for msg in std.mem.replace(mut round.heard, []) {
+            hands.look_near(mut s)
             core.update(mut s, msg.clone(), mut none)
         }
         hand_out(mut s, mut r, mut desk, mut hands, lanes, mut round)
@@ -298,6 +305,14 @@ fn see_to_dock_window(s: core.State, host: u64, open: bool, mut desk: Desk) need
     if s.dock.hidden && mac_menus.frame_of(host) is .Some(f) && f.y >= 0.0 && mac_menus.alpha_of(host) == .Some(0.0) {
         let _ = mac_menus.set_frame(host, mac_menus.Area { y: 0.0 - f.height, ..f })
     }
+}
+
+/// Puts the cursor into the field of the launcher. Without it no key does anything there.
+fn see_to_cursor(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk) needs { ui.WindowHost } {
+    if !desk.cursor { return }
+    if !s.palette.shown { desk.cursor = false; return }
+    let field = palette.field_id(s.palette)
+    if r.send(mut s, .Launcher(.Launcher), .Woken, { mut _s, move _m, mut c => c.focus(field) }) { desk.cursor = false }
 }
 
 /// Gives the popover round corners, a shadow and its place above everything else.
@@ -350,6 +365,8 @@ fn shell(s: core.State, desk: Desk, mut sh: runner.Shell<core.Win, core.Msg>) {
     let pace = if desk.save_at != 0.0 { 200 } else { desk.keeper.pace() }
     if pace != 0 { sh.every("save", std.time.millis(pace), .Woken) }
     if desk.again { sh.every("again", std.time.millis(8), .Woken) }
+    // It is silent, too, about its own keys. They can only change while its settings are in front.
+    if s.world.front_app() is .Some(app) && app.bundle_id == SYSTEM_SETTINGS { sh.every("system keys", std.time.seconds(3), .Woken) }
     // macOS says nothing when it takes back the right to follow the keys, so the snippets look for it.
     if !s.clips.watched(s.prefs, s.world).is_empty() { sh.every("snippets", std.time.seconds(3), .Woken) }
 }
@@ -388,6 +405,8 @@ fn run() -> u8 needs { Loop } {
     let fifth = std.sync.Channel.new<Job>(0)
     let slow = std.sync.Channel.new<Job>(0)
     let texts = std.sync.Channel.new<Job>(0)
+    let launches = std.sync.Channel.new<Job>(0)
+    let hunts = std.sync.Channel.new<Job>(0)
     let answers = std.sync.Channel.new<Answer>(0)
     scope {
         let one = fork { work(first, answers, box) }
@@ -397,15 +416,16 @@ fn run() -> u8 needs { Loop } {
         let five = fork { work(fifth, answers, box) }
         let typist = fork { work(texts, answers, box) }
         let long = fork { crew(slow, answers, box) }
+        let launching = fork { launcher_crew(launches, hunts, answers, box) }
         let r = runner.Runner.open<core.Win, core.Msg>()
-        let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink(), typing: texts.sink() }
+        let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink(), typing: texts.sink(), launcher: launches.sink(), hunts: hunts.sink() }
         let round = Round {}
         let hands = Hands.start(s, box, lanes, mut round)
         round.heard.push(.News(.Started))
         for id in wanted() { round.heard.push(.Run(id.clone())) }
         if unread { round.heard.push(trouble("Your dock could not be read")) }
         settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
-        while r.next(mut s, { s, mut sh => shell(s, desk, mut sh) }, core.draw, { mut s, move m, mut c => s.world.here.now = seconds(); core.update(mut s, move m, mut c) }) {
+        while r.next(mut s, { s, mut sh => shell(s, desk, mut sh) }, core.draw, { mut s, move m, mut c => s.world.here.now = seconds(); hands.look_near(mut s); core.update(mut s, move m, mut c) }) {
             s.world.here.now = seconds()
             mac.pooled() { turn(mut s, mut r, mut desk, mut hands, lanes, answers) }
         }
@@ -433,7 +453,7 @@ fn run() -> u8 needs { Loop } {
         // Nobody else sees to the system Dock now.
         if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
         patience.looks = if well { LAST_LOOKS } else { 0 }
-        while !long.is_finished() && patience.holds() {}
+        while !(long.is_finished() && launching.is_finished()) && patience.holds() {}
         // What still goes on does so by itself, or has to end with Perch.
         if patience.looks == 0 { std.sys.Process.exit(0) }
         std.tasks.Task.join_ok(move one)
@@ -443,6 +463,7 @@ fn run() -> u8 needs { Loop } {
         std.tasks.Task.join_ok(move five)
         std.tasks.Task.join_ok(move typist)
         std.tasks.Task.join_ok(move long)
+        std.tasks.Task.join_ok(move launching)
     }
     if links is .Some(door) { door.close() }
     mac_menus.SignalWatch.stop(move signals)
@@ -453,6 +474,8 @@ fn run() -> u8 needs { Loop } {
     std.sync.Channel.release(move fifth)
     std.sync.Channel.release(move slow)
     std.sync.Channel.release(move texts)
+    std.sync.Channel.release(move launches)
+    std.sync.Channel.release(move hunts)
     std.sync.Channel.release(move answers)
     0
 }

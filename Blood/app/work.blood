@@ -25,6 +25,7 @@ pub enum Job {
     Clips(clips_mac.Job)
     Players(players_mac.Job)
     Assistant(assistant_mac.Job)
+    Palette(palette_mac.Job)
     /// Makes the pixels of a picture; answered with `Answer.Painted` under the same number.
     Paint { number: u64, want: film.Want }
 }
@@ -49,11 +50,16 @@ linear struct Lanes {
     long: std.sync.Sink<Job>
     /// For texts that are typed into other apps, one after the other.
     typing: std.sync.Sink<Job>
+    /// For the launcher alone, in its order, and for what it waits for: searches, other apps, disk images.
+    launcher: std.sync.Sink<Job>
+    hunts: std.sync.Sink<Job>
 }
 
 /// Puts a job of the feature with this number behind its others. 0 is the app itself.
 fn Lanes.send(l: Lanes, area: u32, move job: Job) {
+    if types(job) { let _ = l.typing.send(move job); return }
     if area == core.PLAYERS { let _ = l.sound.send(move job); return }
+    if area == core.PALETTE { let _ = l.launcher.send(move job); return }
     match area % 4 {
         0 => { let _ = l.one.send(move job) }
         1 => { let _ = l.two.send(move job) }
@@ -65,11 +71,22 @@ fn Lanes.send(l: Lanes, area: u32, move job: Job) {
 /// Whether a job types a text into another app. It must not stand behind a film or a question of macOS: the
 /// person would long be in another window when it comes. Two at once would mix their keys, and the second
 /// would take the text of the first for what was on the clipboard.
-fn types(job: Job) -> bool { job is .Clips(.PutIn { .. }) || job is .Settings(.PutIn { .. }) }
+/// What the launcher does with the clipboard goes this way too: a copy has to be there before it is pasted,
+/// and nobody may read the clipboard while it holds a text only to be pasted without its looks.
+fn types(job: Job) -> bool {
+    match job {
+        .Clips(.PutIn { .. }) | .Settings(.PutIn { .. }) => true
+        .Clips(.Copy { then, .. }) => then == .Paste
+        .Palette(.Paste { .. }) | .Palette(.PastePlain { .. }) | .Palette(.LookAtClipboard { .. }) => true
+        .Palette(.Do(act)) => act is .Copy { .. } | .ReadCopied { .. } | .ReplaceLink { .. } | .ClearClipboard { .. } | .PressReturn | .Lock
+        _ => false
+    }
+}
 
 /// False when nobody takes jobs any more.
 fn Lanes.send_long(l: Lanes, move job: Job) -> bool {
     if types(job) { return l.typing.send(move job) is .Ok(_) }
+    if job is .Palette(_) { return l.hunts.send(move job) is .Ok(_) }
     l.long.send(move job) is .Ok(_)
 }
 
@@ -85,7 +102,7 @@ fn Lanes.close(move l: Lanes, hiding: bool) needs { mac_windows.SystemDock } {
 }
 
 fn Lanes.release(move l: Lanes) {
-    let Lanes { one, two, three, four, sound, long, typing } = move l
+    let Lanes { one, two, three, four, sound, long, typing, launcher, hunts } = move l
     std.sync.Sink.release(move one)
     std.sync.Sink.release(move two)
     std.sync.Sink.release(move three)
@@ -93,6 +110,8 @@ fn Lanes.release(move l: Lanes) {
     std.sync.Sink.release(move sound)
     std.sync.Sink.release(move long)
     std.sync.Sink.release(move typing)
+    std.sync.Sink.release(move launcher)
+    std.sync.Sink.release(move hunts)
 }
 
 /// Six workers for one channel: each takes the next job when it is free. They have their own scope, as the
@@ -111,6 +130,23 @@ fn crew(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac
         std.tasks.Task.join_ok(move four)
         std.tasks.Task.join_ok(move five)
         std.tasks.Task.join_ok(move six)
+    }
+}
+
+/// The launcher's own workers: one for what has to be done in its order, and four for what takes long. An app
+/// that is being copied out of a disk image and one that does not answer leave two for the rest.
+fn launcher_crew(jobs: std.sync.Channel<Job>, hunts: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker, std.tasks.Tasks, std.Unsafe } {
+    scope {
+        let all = fork { work(jobs, answers, box) }
+        let one = fork { work(hunts, answers, box) }
+        let two = fork { work(hunts, answers, box) }
+        let three = fork { work(hunts, answers, box) }
+        let four = fork { work(hunts, answers, box) }
+        std.tasks.Task.join_ok(move all)
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+        std.tasks.Task.join_ok(move four)
     }
 }
 
@@ -168,6 +204,7 @@ fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker, std.
         .Clips(j) => clips_mac.work(j, door(core.CLIPS, box), { move m => tell(.Clips(move m)) })
         .Players(j) => players_mac.work(j, door(core.PLAYERS, box), { move m => tell(.Players(move m)) })
         .Assistant(j) => assistant_mac.work(j, door(core.ASSISTANT, box), { move m => tell(.Assistant(move m)) })
+        .Palette(j) => palette_mac.work(j, door(core.PALETTE, box), { move m => tell(.Palette(move m)) })
     }
 }
 

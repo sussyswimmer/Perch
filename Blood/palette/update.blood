@@ -31,7 +31,11 @@ pub fn update(mut s: State, move msg: Msg, b: Beside, p: prefs.Table, w: world.W
         .Back => s.back(b, p, w, mut out)
         .Escape => s.escape(b, p, w, mut out)
         .Tab => s.tab(b, p, w, mut out)
-        .Pick(at) => if at < s.rows.len() { s.at = at; s.first(b, p, w, mut out) }
+        .Pick { at, id } => {
+            // The list may have changed since it was drawn.
+            let here = if at < s.rows.len() && s.rows[at].id == id { Option.Some(at) } else { s.rows.find_index({ r => r.id == id }) }
+            if here is .Some(now) { s.at = now; s.first(b, p, w, mut out) }
+        }
         .Select(at) => if at < s.rows.len() { s.at = at }
         .Step { back } => s.at = launcher.stepped(s.rows.len(), s.at, back, s.page)
         .Across { down } => s.at = launcher.grid_step(s.rows, s.at, down)
@@ -91,7 +95,7 @@ pub fn update(mut s: State, move msg: Msg, b: Beside, p: prefs.Table, w: world.W
         .RunNamed { id, name, asks } => s.run_named(id, name, asks, b, p, w, mut out)
         .OpenNamedApp { id, name } => s.open_named_app(id, name, w, mut out)
 
-        .Apps(apps) => { s.pool.apps = apps; s.sync_keys(b, p, w, mut out); s.refresh(b, p, w) }
+        .Apps(apps) => { s.pool.apps = apps; s.awaits_apps = false; s.sync_keys(b, p, w, mut out); s.refresh(b, p, w) }
         .Emojis(list) => { s.emoji = list; s.reads_emoji = false; s.refresh(b, p, w) }
         .Files { id, paths } => s.found_files(id, paths, b, p, w)
         .Menus { pid, entries } => if s.page == Option.Some(launcher.Page.Menu) && s.front is .Some(app) && app.pid == pid {
@@ -99,7 +103,11 @@ pub fn update(mut s: State, move msg: Msg, b: Beside, p: prefs.Table, w: world.W
             s.loading = false
             s.refresh(b, p, w)
         }
-        .Windows(list) => if s.page == Option.Some(launcher.Page.Windows) { s.windows = list; s.refresh(b, p, w) }
+        .Windows(list) => if s.page == Option.Some(launcher.Page.Windows) {
+            s.windows = list
+            s.loading = false
+            s.refresh(b, p, w)
+        }
         .Calendars { access, force } => {
             if s.schedule.load(access, force, w.now()) {
                 let (from, to) = launcher.schedule_span(w.here)
@@ -155,7 +163,7 @@ priv fn State.hear(mut s: State, news: world.News, b: Beside, p: prefs.Table, w:
         .Started => {
             s.read(p)
             s.look_at_links(w, mut out)
-            if p.flag(prefs.LAUNCHER_ENABLED) { s.apps_at = w.now(); act(mut out, .ReadApps) }
+            if p.flag(prefs.LAUNCHER_ENABLED) { s.read_apps(w, mut out) }
             s.sync_keys(b, p, w, mut out)
             s.tools.update(.Apply, b, p, w, mut out)
         }
@@ -167,7 +175,7 @@ priv fn State.hear(mut s: State, news: world.News, b: Beside, p: prefs.Table, w:
             // Switched off, it closes once. The button of the panel can still open it then.
             if was_on && s.combo is .None && s.shown { s.hide(mut out) }
             if !was_on && s.combo is .Some(_) {
-                if s.pool.apps.is_empty() { s.apps_at = w.now(); act(mut out, .ReadApps) }
+                if s.pool.apps.is_empty() { s.read_apps(w, mut out) }
                 s.guide(false, b, p, mut out)
             }
             s.refresh(b, p, w)

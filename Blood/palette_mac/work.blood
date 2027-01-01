@@ -123,7 +123,7 @@ priv fn do_one(act: palette.Act, door: mac.Door, tell: |move palette.Msg|) needs
             tell(.Tool(.Landed { path: path.clone(), result }))
         }
         .OpenImage { path } => { let _ = mac_windows.open_path(path) }
-        .PressReturn => mac_input.press(mac_input.KEY_RETURN, 0)
+        .PressReturn => if renames(mac_windows.app_with(mac_windows.front_app())) { mac_input.press(mac_input.KEY_RETURN, 0) }
         // The loop does these, or makes another job of them.
         .FindFiles { .. } | .StopFiles | .LookAtCalendars { .. } | .AskForCalendars | .ReadCalendar { .. } | .Answer { .. } | .Glance { .. } | .LetGo(_) => {}
         .Paste | .PastePlain | .QuickLook { .. } | .Press(_) | .Activate(_) | .AskForAccess { .. } | .Beep | .ShowDesktop | .ReadImages | .RunTool { .. } | .LookAtClipboard => {}

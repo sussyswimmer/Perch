@@ -43,9 +43,9 @@ pub fn panel_page_height(name: str, s: State) -> f64 {
     }
 }
 
-/// A heading and the room under it. The card of a switch.
+/// A heading and the room under it. The card of a switch, whose words take two lines.
 priv const HEADING: f64 = 22.0
-priv const SWITCH_CARD: f64 = 50.0
+priv const SWITCH_CARD: f64 = 53.0
 
 /// A note and the room between it and what is next to it.
 priv fn note_high(note: Option<str>) -> f64 {

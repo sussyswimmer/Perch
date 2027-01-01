@@ -1,0 +1,230 @@
+/// The launcher among the other features: what it has to know of them with every message, what it asks
+/// of them, and the names it can be asked for from outside.
+namespace core
+
+/// The features the launcher lists as commands: the id for `State.run`, the title, the symbol, and the
+/// words it is also found by.
+priv const FEATURES: [(str, str, str, str); 5] = [
+    ("clipboard", "Clipboard History", "doc.on.clipboard.fill", "clipboard paste history")
+    ("focus", "Start Focus Session", "moon.fill", "focus session block")
+    ("pomodoro", "Start or Pause Pomodoro", "timer", "pomodoro timer tomato")
+    ("daylight.menuBar", "Show or Hide Daylight in the Menu Bar", "sun.horizon", "daylight day progress workday")
+    ("daylight.settings", "Daylight Settings", "sun.horizon", "daylight day progress workday")
+]
+
+/// The tools it lists after them. Each runs under its id behind "tool.".
+priv const PANEL_TOOLS: [(str, str, str, str); 14] = [
+    ("grab", "Copy Text from Screen", "text.viewfinder", "ocr text qr")
+    ("record", "Record the Screen", "record.circle", "record video")
+    ("media", "Compress Media", "arrow.down.right.and.arrow.up.left", "compress video image smaller")
+    ("clipboard", "Clipboard History", "doc.on.clipboard.fill", "clipboard paste")
+    ("pastePlain", "Paste as Plain Text", "doc.plaintext.fill", "paste plain")
+    ("dictation", "Dictation", "mic.fill", "dictate dictation speech speak voice talk transcribe microphone parakeet")
+    ("cleanURL", "Clean the Copied Link", "link", "url link tracking utm")
+    ("launcher", "Command Bar", "magnifyingglass", "launcher search command")
+    ("images", "Disk Images", "shippingbox.fill", "dmg install image")
+    ("processes", "Processes", "list.bullet.rectangle.fill", "kill process quit force")
+    ("ports", "Ports", "point.3.connected.trianglepath.dotted", "port listen server")
+    ("awake", "Keep Awake", "cup.and.saucer.fill", "awake caffeine sleep")
+    ("mic", "Mute the Microphone", "mic.slash.fill", "mic mute")
+    ("output", "Next Sound Output", "hifispeaker.2.fill", "output speaker headphones")
+]
+
+/// Commands that other features add to the quick commands. The tweaks put theirs here.
+fn more_commands() -> Vec<launcher.QuickCommand> { [] }
+
+priv fn listed(id: str, title: str, symbol: str, words: str) -> launcher.Feature {
+    launcher.Feature { id: id.clone(), title: title.clone(), symbol: symbol.clone(), keywords: [w.clone() for w in words.split(" ")] }
+}
+
+/// What the launcher lists under Commands: the features that are switched on, then the tools.
+fn launcher_features(p: prefs.Table) -> Vec<launcher.Feature> {
+    let out: Vec<launcher.Feature> = []
+    for (id, title, symbol, words) in FEATURES { if id != "clipboard" || shows_clipboard(p) { out.push(listed(id, title, symbol, words)) } }
+    // The modes of the screenshot tool, the tweaks, and the tools for colours, the camera, the calculator,
+    // the layout of windows and the cleaner come into these two lists with their features.
+    for (id, title, symbol, words) in PANEL_TOOLS { out.push(listed("${TOOL}${id}", title, symbol, words)) }
+    out
+}
+
+/// The history is kept, and the notch has the tab that shows it.
+priv fn shows_clipboard(p: prefs.Table) -> bool { p.flag(prefs.CLIPS_ENABLED) && notch.tabs(p).any({ t => t == notch.Tab.Clips }) }
+
+/// Who answers a question in the launcher, without the answer itself.
+priv fn State.chat_beside(s: State) -> palette.Chat {
+    if !assistant.answers_on(s.prefs) { return palette.Chat {} }
+    palette.Chat {
+        name: assistant.chosen(s.prefs).title(), source: s.assistant.chat.source(s.prefs), asked: !s.assistant.chat.turns.is_empty()
+        busy: s.assistant.chat.is_busy(), acting: s.assistant.chat.is_acting(), continuing: s.assistant.chat.continuing
+    }
+}
+
+/// What the rest of Perch gives the launcher, as it is now.
+pub fn State.beside(s: State) -> palette.Beside {
+    palette.Beside {
+        chat: palette.Chat { last: s.assistant.chat.last_answer(), ..s.chat_beside() }, history: s.prefs.flag(prefs.CLIPS_ENABLED), undo: s.assistant.can_undo()
+        // The sheets of the calculator, the film of the mark, the hands on other apps and the places a
+        // window can go to come here with their features.
+        features: launcher_features(s.prefs), more: more_commands(), keep: prefs.split_list(s.prefs.word(prefs.APPS_QUIT_EXCLUDE))
+        me: s.near.me, menus: s.near.menus, trusted: s.near.trusted, keyboard: s.near.keyboard.clone(), held: s.near.held.clone()
+        others: [palette.Taken { combo: k.combo, title: k.title.clone() } for k in s.settings.keys.perch if !is_launchers(k.id)]
+    }
+}
+
+/// The keys the launcher asked for itself.
+priv fn is_launchers(id: str) -> bool { id.starts_with(palette.LAUNCHER_KEY) || id == palette.PLAIN_KEY || id == palette.RENAME_KEY }
+
+/// The lists the launcher searches.
+fn State.launcher_lists(s: State) -> palette.Lists {
+    palette.Lists { clips: s.clips.listed(s.world), notes: [launcher.Note { id: n.id.clone(), title: n.title(), text: n.text.clone(), date: n.date } for n in s.notes.notes] }
+}
+
+/// Whether the lists it was given are still these. Looked at after every message while it shows.
+priv fn State.lists_stand(s: State) -> bool {
+    let had = s.palette.lists
+    let have = s.clips.clips
+    if had.clips.len() != have.len() || had.notes.len() != s.notes.notes.len() { return false }
+    for i in 0..have.len() { if had.clips[i].id != have[i].id || had.clips[i].pinned != have[i].pinned || had.clips[i].date != have[i].date { return false } }
+    for i in 0..had.notes.len() { if had.notes[i].id != s.notes.notes[i].id || had.notes[i].date != s.notes.notes[i].date { return false } }
+    true
+}
+
+/// What the launcher was told of the others last.
+struct Beheld {
+    chat: palette.Chat = palette.Chat {}
+    near: Near = Near {}
+    clip: Option<str> = Option.None
+    /// Its keys that another app holds.
+    refused: Vec<str> = []
+    /// The calls of its field for the cursor that were passed on.
+    calls: u64 = 0
+}
+
+/// Tells the launcher what changed beside it, and the clips which of them it shows. True when there was
+/// something to tell.
+fn State.tell_launcher(mut s: State) -> bool needs { layout.Ids } {
+    let news = false
+    let chat = s.chat_beside()
+    if chat != s.told.beheld.chat || s.near != s.told.beheld.near {
+        news = true
+        s.told.beheld.chat = move chat
+        s.told.beheld.near = s.near.clone()
+        s.to_palette(.Changed)
+    }
+    let refused = [id.clone() for id in s.settings.keys.refused if is_launchers(id)]
+    if refused != s.told.beheld.refused {
+        let fresh = [id.clone() for id in refused if !s.told.beheld.refused.contains(id)]
+        s.told.beheld.refused = move refused
+        for id in fresh { news = true; s.to_palette(.KeyRefused(id.clone())) }
+    }
+    if s.palette.shown && !s.lists_stand() { news = true; s.to_palette(.Lists(s.launcher_lists())) }
+    let clip: Option<str> = if s.palette.shown { s.palette.clip_shown(s.beside(), s.world) } else { .None }
+    if clip != s.told.beheld.clip {
+        news = true
+        s.told.beheld.clip = clip.clone()
+        s.to_clips(.Chosen(move clip))
+    }
+    // The field the calls are for may be another one each time, so the app looks it up.
+    let calls = s.palette.field_calls()
+    if calls != s.told.beheld.calls { s.told.beheld.calls = calls; if s.palette.shown { s.asks.push(.LauncherField) } }
+    news
+}
+
+/// The calculator as it is without its window: no names of the person's own.
+priv fn State.calculator(s: State) -> tally.Engine {
+    let here = s.world.here
+    let locale = tally.Locale {
+        decimal: here.numbers.decimal.clone(), grouping: here.numbers.grouping.clone(), months: here.dates.months.clone()
+        time: here.dates.time.clone(), am: here.dates.am.clone(), pm: here.dates.pm.clone()
+    }
+    tally.Engine {
+        rates: Map.new(), format: tally.Format { locale }, definitions: tally.Definitions.none(), now: s.world.now(), zone: here.zone.clone()
+        seed: (s.world.now() * 1000.0).abs().to_u64()
+    }
+}
+
+fn State.to_palette(mut s: State, move m: palette.Msg) needs { layout.Ids } {
+    let out: Vec<palette.Ask> = []
+    let b = s.beside()
+    palette.update(mut s.palette, move m, b, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Palette(move m) })
+            .Question { ask, quiet } => s.question(film.Question { quiet, ..move ask }, { move m => .Palette(move m) })
+            .Sum { text } => { let sums = s.palette.sums(s.calculator(), text, s.world); s.to_palette(move sums) }
+            .Lists => s.to_palette(.Lists(s.launcher_lists()))
+            .Clip(one) => s.to_clips(match move one {
+                .Copy { id, paste } => .Copy { id: move id, then: if paste { .Paste } else { .Say } }
+                .Pin(id) => .Star { id: move id }
+                .Delete(id) => .Delete { id: move id }
+                .Clear => .Clear
+                .TurnOn => .TurnOn
+                .Insert(text) => .Insert { text: move text, snippet: false }
+            })
+            .Note(one) => s.to_notes(match move one { .Show(id) => .Show { id: move id }, .Delete(id) => .Delete { id: move id } })
+            .Countdown { seconds, spoken } => s.to_trays(.StartFor { seconds: seconds.to_f64(), spoken: move spoken })
+            .Chat(one) => s.chat_asked(move one)
+            .Keys { head, keys } => s.give_keys(head, [settings.Wanted { id: k.id.clone(), combo: k.combo, title: k.title.clone() } for k in keys])
+            .Did { id, outcome } => s.to_assistant(.Did { id, outcome: move outcome, record: assistant.Record {} })
+            // `Beside` says that none of these is there, so the launcher does not offer them yet.
+            .Command { .. } | .Sheet(_) | .Swoop(_) | .Film => {}
+            other => s.asks.push(.Palette(move other))
+        }
+    }
+}
+
+/// A word of the conversation in the launcher. A model may run the commands the launcher knows now.
+priv fn State.chat_asked(mut s: State, move ask: palette.ChatAsk) needs { layout.Ids } {
+    let commands = if ask is .Ask(_) | .AskAbout(_) | .Send(_) { [e.title.clone() for e in launcher.model_entries(s.palette.pool.entries)] } else { [] }
+    s.to_assistant(match move ask {
+        .Opened => .Opened
+        .Closed => .Closed
+        .Ask(text) => .Ask { text: move text, commands: move commands }
+        .AskAbout(text) => .AskAbout { text: move text, commands: move commands }
+        .Send(text) => .Send { text: move text, commands: move commands }
+        .Continue => .Continue
+        .Stop => .Stop
+        .Forget => .Forget
+        .Undo => .Undo
+    })
+}
+
+/// Says that something cannot run, and where it is switched on.
+priv fn State.tell_off(mut s: State, name: str, pane: str) needs { layout.Ids } {
+    s.wish(.Tell { source: "shortcut", symbol: "switch.2", title: "$name is switched off", detail: "Turn it on in Settings, $pane", seconds: 4.0 })
+}
+
+/// The key that opens the launcher, and everything else that runs it by its name.
+fn State.run_launcher(mut s: State) needs { layout.Ids } {
+    if s.prefs.flag(prefs.LAUNCHER_ENABLED) { s.to_palette(.Toggle) } else { s.tell_off("The launcher", "Launcher") }
+}
+
+/// The history in a window of its own, which stays while something is pasted.
+fn State.run_clipboard(mut s: State) needs { layout.Ids } {
+    if !s.prefs.flag(prefs.CLIPS_ENABLED) { s.tell_off("The clipboard history", "Clipboard") }
+    else if !shows_clipboard(s.prefs) { s.tell_off("The Clipboard tab", "Features") }
+    else { s.to_notch(.Float(.Clips)) }
+}
+
+/// Starts a tool by the name behind "tool.". One that is a page of the panel opens the panel there.
+fn State.run_tool(mut s: State, name: str) needs { layout.Ids } {
+    if library.page_named(name) is .Some(page) && page is .Media | .Processes | .Ports | .Images {
+        let tab = if library.shown_tabs(s.prefs).any({ t => t == library.Tab.Tools }) { library.Tab.Tools } else { library.tab_of(s.prefs) }
+        s.asks.push(.ShowPage { tab, page })
+        return
+    }
+    match name {
+        "grab" => s.to_clips(clips.grab_text())
+        "record" => s.to_trays(.Record)
+        "clipboard" => s.run_clipboard()
+        "launcher" => s.run_launcher()
+        "dictation" => s.wish(.Settings { pane: "dictation" })
+        "cleanURL" => s.to_palette(.Tool(.CleanNow))
+        "awake" => s.to_gauges(.ToggleAwake)
+        "mic" => s.to_players(.Mic)
+        "output" => s.to_players(.NextOutput)
+        // The key that pastes without the looks of the text, and the one that renames in the Finder.
+        _ => s.to_palette(.Hotkey("${TOOL}${name}"))
+    }
+}

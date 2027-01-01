@@ -479,15 +479,17 @@ test "a model that opens an app has the apps read, and is told to try again unti
         s.say(.Assistant(.Ask { text: "open it", commands: [] }))
         let reading = "The list of apps is still being read. Try again in a moment."
         let id = s.assistant.chat.turns[0].id
-        assert s.opens(id, "Safari").contains(reading) && s.asks.contains(.Library(.ListApps))
-        s.say(.Library(.Apps([library.Known { path: SAFARI.clone(), name: "Safari" }])))
+        // The start has asked for them already, unless the launcher was off.
+        s.palette.awaits_apps = false
+        assert s.opens(id, "Safari").contains(reading) && s.asks.contains(.Palette(.Act(.ReadApps)))
+        s.say(.Palette(.Apps([launcher.App { path: SAFARI.clone(), name: "Safari" }])))
         assert s.opens(id, "Safari").contains("Opened Safari.") && s.asks.contains(.Shared(.OpenPath(SAFARI.clone())))
-        assert s.opens(id, "Mail").contains("No app named") && !s.asks.contains(.Library(.ListApps))
+        assert s.opens(id, "Mail").contains("No app named") && !s.asks.contains(.Palette(.Act(.ReadApps)))
         // Mail was installed since. What is on the old list opens at once all the same.
         s.world.here.now = s.world.now() + 61.0
-        assert s.opens(id, "Mail").contains(reading) && s.asks.contains(.Library(.ListApps))
+        assert s.opens(id, "Mail").contains(reading) && s.asks.contains(.Palette(.Act(.ReadApps)))
         assert s.opens(id, "Safari").contains("Opened Safari.")
-        s.say(.Library(.Apps([library.Known { path: MAIL.clone(), name: "Mail" }, library.Known { path: SAFARI.clone(), name: "Safari" }])))
+        s.say(.Palette(.Apps([launcher.App { path: MAIL.clone(), name: "Mail" }, launcher.App { path: SAFARI.clone(), name: "Safari" }])))
         assert s.opens(id, "Mail").contains("Opened Mail.") && s.asks.contains(.Shared(.OpenPath(MAIL.clone())))
     }
 }

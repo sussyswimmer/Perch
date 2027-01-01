@@ -66,6 +66,15 @@ test "an old search is not taken for the one that runs, and the marks stay apart
     assert PICTURES + h.number() < SEARCHES && h.number() == 1 && CHANGED < PICTURES
 }
 
+test "a key is recorded once, with what is held, and only from the launcher's window" {
+    let r = Recorder {}
+    let j = mac_input.Watch { kind: mac.KEY_DOWN, code: 38, held: mac_input.flags_of(launcher.OPTION | launcher.COMMAND), window: 12 }
+    assert r.key(j) is .None
+    r.window = 12
+    assert r.key(j) == .Some(palette.Key { code: 38, mods: launcher.OPTION | launcher.COMMAND })
+    assert r.key(mac_input.Watch { again: true, ..j }) is .None && r.key(mac_input.Watch { window: 13, ..j }) is .None
+}
+
 test "what macOS allows is told as it is" {
     assert known_access(.NotAsked) == .NotAsked && known_access(.Granted) == .Granted && known_access(.Denied) == .Denied
 }

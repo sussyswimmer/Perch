@@ -143,6 +143,22 @@ test "a model always gets an answer" {
     }
 }
 
+priv fn reads_apps(asks: [Ask]) -> bool { acts(asks).any({ a => a is .ReadApps }) }
+
+test "an app that is missing on an old list has the apps read, and the model waits for them" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.w.here.now += 200.0
+        let out = t.ask(.OpenNamedApp { id: 1, name: "Chess" })
+        assert reads_apps(out) && told_of(out) == [(1u64, "The list of apps is still being read. Try again in a moment.", true)]
+        assert !reads_apps(t.ask(.OpenNamedApp { id: 2, name: "Chess" }))
+        // What is on the old list opens at once all the same.
+        assert told_of(t.ask(.OpenNamedApp { id: 3, name: "mail" })) == [(3u64, "Opened Mail.", false)]
+        let _ = t.ask(.Apps([launcher.App { path: "/Applications/Chess.app", name: "Chess" }]))
+        assert told_of(t.ask(.OpenNamedApp { id: 4, name: "Chess" })) == [(4u64, "Opened Chess.", false)]
+    }
+}
+
 test "a model moves no window without Accessibility" {
     provide { Ids.Counting } {
         let t = open()

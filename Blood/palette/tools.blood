@@ -60,8 +60,8 @@ pub struct Tools {
     /// The clipboard's count at the last look and when it changed.
     pub seen: Option<i64> = .None
     pub changed_at: f64 = 0.0
-    /// Perch emptied it. Nothing to empty until something is copied again.
-    pub emptied: bool = false
+    /// Perch emptied it. Nothing to empty until something is copied again, which was never at the start.
+    pub emptied: bool = true
     pub looking: bool = false
     pub look_at: f64 = 0.0
     /// The link that was cleaned last, and what the button came to.
@@ -77,6 +77,7 @@ pub struct Tools {
     pub keys: Vec<HotKey> = []
 }
 
+@derive(Eq, Show)
 pub enum ToolMsg {
     /// The tools were switched on or off as a whole, or one of them was.
     Apply
@@ -188,7 +189,6 @@ priv fn Tools.apply(mut t: Tools, b: Beside, p: prefs.Table, w: world.World, mut
         t.look_at = 0.0
         t.looking = false
     } else if t.look_at == 0.0 && !t.looking {
-        t.emptied = true
         t.looking = true
         act(mut out, .LookAtClipboard)
     }

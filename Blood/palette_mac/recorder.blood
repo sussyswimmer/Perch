@@ -1,0 +1,35 @@
+/// The keys of the launcher's window while a hot key is being recorded. Without this macOS gives a key
+/// with Option to the field as a letter, and one with Command to the menus.
+namespace palette_mac
+
+struct Recorder {
+    /// The window whose keys are wanted, or 0.
+    host: u64 = 0
+    /// The same window by macOS's number. Keys in Perch's other windows come here too.
+    window: i64 = 0
+    keys: Option<mac_input.Monitor> = Option.None
+}
+
+/// Listens to this window, or to none with 0.
+fn Recorder.keep(mut r: Recorder, host: u64, door: mac.Door) needs { Loop } {
+    if host == r.host { return }
+    r.end()
+    r.host = host
+    if host == 0 { return }
+    let .Some(window) = mac_menus.window_number(host) else { return }
+    r.window = window
+    r.keys = mac_input.watch_own([mac.KEY_DOWN], door.area.to_u8(), door.box, mac_input.Rule { keep: .EveryKey, window })
+}
+
+fn Recorder.end(mut r: Recorder) needs { Loop } {
+    if r.keys is .Some(one) { one.stop() }
+    r.keys = .None
+    r.host = 0
+    r.window = 0
+}
+
+/// The key to record, when this is one: it went down in the launcher's window and is not just held.
+fn Recorder.key(r: Recorder, what: mac_input.Watch) -> Option<palette.Key> {
+    if r.window == 0 || what.window != r.window || what.again { return .None }
+    .Some(palette.Key { code: what.code.to_u32(), mods: mac_input.mods_of(what.held) })
+}

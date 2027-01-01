@@ -380,6 +380,7 @@ test "the last answer is pasted, or only copied without Accessibility" {
         let out = t.ask(.PasteAnswer)
         assert !t.s.shown
         same("copied first", "${acts(out)}", "[Act.Copy { text: Because of the air., own: true, concealed: false }, Act.StopFiles]")
+        same("a second click", "${t.ask(.PasteAnswer)}", "[]")
         same("then pasted", "${waits(t)} ${acts(t.wait(0.2))}", "15 [Act.Paste]")
         t.send(.Show)
         t.b.trusted = false

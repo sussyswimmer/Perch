@@ -19,9 +19,20 @@ test "text with a mark of a password manager is not read, nor the text beside fi
     assert seen_board(6, ["public.utf8-plain-text"], false, { || .Some("plain") }) == palette.Board { count: 6, text: .Some("plain"), files: false, secret: false }
 }
 
-test "a link is put only in the place of what was looked at, or of anything when that was asked for" {
-    assert may_replace(7, 7) && !may_replace(7, 8) && !may_replace(8, 7)
-    assert may_replace(-1, 7) && !may_replace(0, 7)
+/// `there` is the text that is copied now.
+priv fn may(asked: i64, now: i64, there: Option<str>) -> bool { may_replace(asked, now, "https://a.example/x", { || there.clone() }) }
+
+test "a link is put only in the place of what was looked at, or of the same link when that was asked for" {
+    let same = Option.Some("https://a.example/x?utm_source=b")
+    assert may(7, 7, same) && !may(7, 8, same) && !may(8, 7, same)
+    assert may(-1, 7, same) && !may(0, 7, same)
+    // What was copied since the person asked stays.
+    assert !may(-1, 7, .Some("something new")) && !may(-1, 7, .Some("https://b.example/y?utm_source=b")) && !may(-1, 7, .None)
+}
+
+test "a secret that is pasted as plain text keeps its marks" {
+    assert marks_kept(["public.utf8-plain-text", "public.rtf"]).is_empty()
+    for mark in mac_screen.marks_for_history() { assert marks_kept(["public.utf8-plain-text", mark.clone()]) == [mark.clone()] }
 }
 
 priv const OURS: str = "dev.perch.test.palette"
@@ -67,6 +78,10 @@ test "what was copied comes back after pasting as plain text, unless something n
         told = 0
         assert paste_plain(.Named(OURS), { => let _ = put("news", []) }, { _ => told += 1 })
         assert told == 1 && mac_screen.board_text(.Named(OURS)) == .Some("news")
+        let _ = mac_screen.clear_board(.Named(OURS))
+        let _ = put("hidden words", [launcher.CONCEALED])
+        assert paste_plain(.Named(OURS), { || during = mac_screen.board_types(.Named(OURS)) }, { _ => {} })
+        assert during.contains(launcher.CONCEALED) && mac_screen.board_types(.Named(OURS)).contains(launcher.CONCEALED)
         let _ = mac_screen.clear_board(.Named(OURS))
         let pressed: i64 = 0
         told = 0

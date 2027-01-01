@@ -74,7 +74,7 @@ fn frames(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
     good = draw(.Library(.Panel), "${dir}/panel_mixer.png", mut s) && good
     s.library = library.State {}
     s.settings = settings.State.demo()
-    for id in ["notch", "notices", "sound", "music", "clipboard", "launcher", "icons"] {
+    for id in ["notch", "notices", "sound", "music", "clipboard", "icons"] {
         s.settings.router.go(id)
         good = draw(.Settings(.Window), "${dir}/settings_${id}.png", mut s) && good
     }

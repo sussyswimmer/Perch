@@ -14,6 +14,7 @@ fn State.wish(mut s: State, move ask: world.Ask) needs { layout.Ids } {
         .IconPicker { path } => s.to_library(.PickIcon { path: move path })
         .Shelve { files } => s.to_folders(.Shelve { files: move files })
         .Media(act) => s.play(act)
+        .Launcher { page, text } => s.to_palette(.OpenNamed { page: move page, text: move text })
         .Notes { new } => s.to_notes(if new { .ShowNew } else { .Toggle })
         .Popover { name, by, w, h } => s.toggle_popover(name, by, w, h)
         .SizePopover { name, w, h } => if s.world.popover.clone() is .Some(p) && p.name == name { s.put_popover(name, p.by, w, h) }
@@ -46,21 +47,21 @@ fn State.run(mut s: State, id: str) needs { layout.Ids } {
             s.wish(world.tell("awake", word.symbol, word.title, word.detail))
         }
         "notch.toggle" => s.to_notch(.Key)
-        // In a window of their own, which stays while something is pasted.
-        "clipboard" => s.to_notch(.Float(.Clips))
+        "launcher" => s.run_launcher()
+        "clipboard" => s.run_clipboard()
         "clips.grab" => s.to_clips(clips.grab_text())
         "record" => s.to_trays(.Record)
-        "tool.output" => s.to_players(.NextOutput)
-        "tool.mic" => s.to_players(.Mic)
         "player" => s.wish(.Player)
         "player.float" => s.to_players(.Float)
         "player.float.here" => s.to_players(.FloatHere)
         "player.floating" => s.to_players(.FloatToggle)
-        // The launcher's own ids come here with its window: "volumeup", "volumedown", "mute", "lock", "wifi",
-        // "updates.menu", "whatsnew", "shots.pinLast", "swoop.stop" and "swoop.ask". So does the wish
-        // `.Launcher`, which opens it at a page.
-        _ => if clocks.run_id(id) is .Some(m) { s.to_clocks(m.clone()) } else if outside.run_id(id) is .Some(m) { s.to_outside(m.clone()) }
+        // "updates.menu" and "whatsnew" come here with the updates, "shots.pinLast" with the screenshots, and
+        // "swoop.stop" and "swoop.ask" with the hands on other apps.
+        _ => if id.starts_with(TOOL) { s.run_tool(id[TOOL.len()..id.len()]) }
+            else if id.starts_with(palette.ROW_KEY) { s.to_palette(.Hotkey(id.clone())) }
+            else if clocks.run_id(id) is .Some(m) { s.to_clocks(m.clone()) } else if outside.run_id(id) is .Some(m) { s.to_outside(m.clone()) }
             else if clips.run_id(id) is .Some(m) { s.to_clips(m.clone()) } else if notch.tab_of(id) is .Some(tab) { s.to_notch(.Open { tab: .Some(tab) }) }
+            else { s.to_palette(.Run(id.clone())) }
     }
 }
 

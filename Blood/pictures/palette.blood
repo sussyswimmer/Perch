@@ -1,0 +1,36 @@
+/// The launcher, its page in the settings, and the pages it has in the panel.
+namespace pictures
+
+/// Every feature with made-up content, and the launcher showing one of its views.
+fn launching(view: str) -> core.State needs { layout.Ids } {
+    let s = notched()
+    s.notes = notes.State.demo(NOW)
+    s.prefs.apply(prefs.turn(prefs.LAUNCHER_ENABLED, true))
+    let held = palette.Lists { clips: s.clips.listed(s.world), notes: [launcher.Note { id: n.id.clone(), title: n.title(), text: n.text.clone(), date: n.date } for n in s.notes.notes] }
+    s.palette = palette.demo(view, move held, s.beside(), s.prefs, s.world)
+    s
+}
+
+/// The window on each of its views, the settings from their top to their end, and the three pages of the panel.
+fn launches(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    for view in ["home", "results", "actions", "clipboard", "emoji", "schedule", "form", "chat"] {
+        let s = launching(view)
+        good = draw(.Launcher(.Launcher), "${dir}/launcher_${view}.png", mut s) && good
+    }
+    let s = launching("home")
+    s.palette.shown = false
+    s.settings = settings.State.demo()
+    s.settings.router.go("launcher")
+    good = draw(.Settings(.Window), "${dir}/settings_launcher.png", mut s) && good
+    s.settings = settings.State {}
+    s.library = library.State.demo()
+    s.prefs.apply(prefs.word(prefs.PANEL_TAB, "tools"))
+    s.palette.tasks = palette.demo_tasks()
+    s.palette.tools.images = ["/Users/you/Downloads/Firefox 140.0.dmg", "/Users/you/Downloads/Blender 5.1.dmg"]
+    for (name, page) in [("processes", library.Page.Processes), ("ports", .Ports), ("images", .Images)] {
+        s.library.panel.page = .Some(page)
+        good = draw(.Library(.Panel), "${dir}/panel_${name}.png", mut s) && good
+    }
+    good
+}

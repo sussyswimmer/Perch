@@ -16,6 +16,7 @@ struct Hands {
     clips: clips_mac.Hands
     players: players_mac.Hands
     assistant: assistant_mac.Hands
+    palette: palette_mac.Hands
 }
 
 /// What passes between the features' halves and the app: messages, jobs, and whether someone waits
@@ -37,6 +38,7 @@ struct Round {
     clips: mac.Out<clips.Msg, clips_mac.Job> = mac.Out.new()
     players: mac.Out<players.Msg, players_mac.Job> = mac.Out.new()
     assistant: mac.Out<assistant.Msg, assistant_mac.Job> = mac.Out.new()
+    palette: mac.Out<palette.Msg, palette_mac.Job> = mac.Out.new()
 }
 
 fn door(area: u32, box: mac.Inbox) -> mac.Door { mac.Door { box, area } }
@@ -65,6 +67,7 @@ fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) ->
         clips: clips_mac.start(s.prefs, s.world, door(core.CLIPS, box), mut round.clips)
         players: players_mac.start(s.prefs, s.world, door(core.PLAYERS, box), mut round.players)
         assistant: assistant_mac.start(s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
+        palette: palette_mac.start(s.prefs, s.world, door(core.PALETTE, box), mut round.palette)
     }
     round.pass_on(lanes)
     hands
@@ -87,6 +90,7 @@ fn Hands.keep(mut h: Hands, s: core.State, r: runner.Runner<core.Win, core.Msg>,
     clips_mac.keep(mut h.clips, s.clips, s.prefs, s.world, door(core.CLIPS, box), { w => handle_of(r, .Clips(w)) }, mut round.clips)
     players_mac.keep(mut h.players, s.players, s.prefs, s.world, door(core.PLAYERS, box), { w => handle_of(r, .Players(w)) }, mut round.players)
     assistant_mac.keep(mut h.assistant, s.assistant, s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
+    palette_mac.keep(mut h.palette, s.palette, s.prefs, s.world, door(core.PALETTE, box), handle_of(r, .Launcher(.Launcher)), mut round.palette)
     round.pass_on(lanes)
 }
 
@@ -107,6 +111,14 @@ fn Hands.take(mut h: Hands, ask: core.Ask, s: core.State, r: runner.Runner<core.
         .Clips(one) => clips_mac.take(mut h.clips, one, s.clips, s.prefs, s.world, door(core.CLIPS, box), tray_panel(s, r).host, mut round.clips)
         .Players(one) => players_mac.take(mut h.players, one, s.players, s.prefs, s.world, door(core.PLAYERS, box), { w => handle_of(r, .Players(w)) }, mut round.players)
         .Assistant(one) => assistant_mac.take(mut h.assistant, one, s.assistant, s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
+        // One set of hot keys for all of Perch. What changes here takes effect with the next `keep`.
+        .Palette(.PauseKeys(on)) => { settings_mac.pause_keys(mut h.settings, on); round.again = true }
+        .Palette(one) => palette_mac.take(mut h.palette, one, s.palette, s.prefs, s.world, door(core.PALETTE, box), handle_of(r, .Launcher(.Launcher)), mut round.palette)
+        // The panel opens under the icon, whose place only its own half knows.
+        .ShowPage { tab, page } => {
+            round.heard.push(.Library(library_mac.show_tab(h.library, tab, s.world)))
+            round.heard.push(.Library(.Open(page)))
+        }
         // The loop does the rest. This comes first, so that the helper does not put the Dock back
         // between the old copy and the new one.
         .Shared(.Relaunch) => {
@@ -136,6 +148,7 @@ fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: L
         core.CLIPS => clips_mac.note(mut h.clips, n, s.clips, s.world, door(core.CLIPS, box), mut round.clips)
         core.PLAYERS => players_mac.note(mut h.players, n, s.players, s.world, door(core.PLAYERS, box), mut round.players)
         core.ASSISTANT => assistant_mac.note(mut h.assistant, n, s.assistant, s.world, door(core.ASSISTANT, box), mut round.assistant)
+        core.PALETTE => palette_mac.note(mut h.palette, n, s.palette, s.world, door(core.PALETTE, box), mut round.palette)
         _ => return false
     }
     round.pass_on(lanes)
@@ -156,8 +169,15 @@ fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
     clips_mac.end(mut h.clips, s.clips)
     players_mac.end(mut h.players, s.players)
     assistant_mac.end(mut h.assistant, s.assistant)
+    palette_mac.end(mut h.palette, s.palette)
     // Last, because it takes up to a second when something is being recorded.
     trays_mac.end(mut h.trays, s.trays)
+}
+
+/// Tells the state what the launcher has to know of the Mac before it takes a message in.
+fn Hands.look_near(h: Hands, mut s: core.State) needs { Loop } {
+    let now = palette_mac.near(h.palette)
+    s.near = core.Near { me: now.me, menus: now.menus, trusted: now.trusted, keyboard: now.keyboard.clone(), held: now.held.clone() }
 }
 
 /// A hot key was pressed. The person's own shortcuts belong to the settings, the rest are ids of
@@ -191,6 +211,7 @@ priv fn Round.pass_on(mut round: Round, lanes: Lanes) {
     passed(mut round.clips, core.CLIPS, lanes, mut round.heard, mut round.again, { move m => .Clips(move m) }, { move j => .Clips(move j) })
     passed(mut round.players, core.PLAYERS, lanes, mut round.heard, mut round.again, { move m => .Players(move m) }, { move j => .Players(move j) })
     passed(mut round.assistant, core.ASSISTANT, lanes, mut round.heard, mut round.again, { move m => .Assistant(move m) }, { move j => .Assistant(move j) })
+    passed(mut round.palette, core.PALETTE, lanes, mut round.heard, mut round.again, { move m => .Palette(move m) }, { move j => .Palette(move j) })
 }
 
 priv fn passed<M: std.Storable, J: std.Storable>(mut out: mac.Out<M, J>, area: u32, lanes: Lanes, mut heard: Vec<core.Msg>, mut again: bool, msg: |move M| -> core.Msg, job: |move J| -> Job) {

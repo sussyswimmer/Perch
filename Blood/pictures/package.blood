@@ -12,12 +12,14 @@ Package {
         Dep { name: "folders", caps: [.Fs] }
         Dep { name: "gauges", caps: [.Fs] }
         Dep { name: "hover", caps: [.Fs] }
+        Dep { name: "launcher", caps: [.Fs] }
         Dep { name: "layout" }
         Dep { name: "library", caps: [.Fs] }
         Dep { name: "music", caps: [.Fs] }
         Dep { name: "notch", caps: [.Fs] }
         Dep { name: "notes", caps: [.Fs] }
         Dep { name: "outside", caps: [.Fs] }
+        Dep { name: "palette", caps: [.Fs] }
         Dep { name: "place" }
         Dep { name: "players", caps: [.Fs] }
         Dep { name: "prefs" }

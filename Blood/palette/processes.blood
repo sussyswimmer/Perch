@@ -46,6 +46,7 @@ pub struct Tasks {
     pub frees: Option<i64> = .None
 }
 
+@derive(Eq, Show)
 pub enum TaskMsg {
     /// The page came into sight, and its button to read again.
     Look

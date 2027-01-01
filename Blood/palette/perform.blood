@@ -299,7 +299,10 @@ fn State.copied(mut s: State, why: Why, text: str, w: world.World, mut out: Vec<
     match why {
         .Form => s.form_copied(text)
         .Link { link, words, answer } => s.link_with(link, words, text, answer, false, w, mut out)
-        .Clean => s.tools.clean(text, mut out)
+        .Clean => {
+            s.tools.clean(text, mut out)
+            shared(mut out, .Tell { source: "tools", symbol: "link", title: "Clean link", detail: s.tools.note.clone() ?? "", seconds: 4.0 })
+        }
     }
 }
 
@@ -399,6 +402,7 @@ fn State.send(mut s: State, b: Beside, mut out: Vec<Ask>) {
 }
 
 fn State.paste_answer(mut s: State, b: Beside, w: world.World, mut out: Vec<Ask>) {
+    if !s.shown { return }
     if b.chat.busy || b.chat.last == "" { act(mut out, .Beep); return }
     act(mut out, .Copy { text: b.chat.last.clone(), own: true, concealed: false })
     s.hide(mut out)

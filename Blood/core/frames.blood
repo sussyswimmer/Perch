@@ -50,22 +50,38 @@ fn State.tab_height(s: State, name: str) -> f64 {
     match name {
         "mixer" => players.tab_height(name, s.players, s.prefs, s.world)
         "media" => trays.media_height(s.trays)
-        _ => gauges.tab_height(name, s.gauges, gauges.Beside {})
+        "processes" | "ports" | "images" => palette.panel_page_height(name, s.palette)
+        _ => gauges.tab_height(name, s.gauges, s.beside_gauges())
     }
 }
 
-/// A tab or a page of the panel in the menu bar. The ones about tools and controls are not there yet.
+/// What the tabs of the gauges say about other features.
+priv fn State.beside_gauges(s: State) -> gauges.Beside { gauges.Beside { images: .Some(s.palette.tools.images.len()) } }
+
+/// A tab or a page of the panel in the menu bar.
 fn tab(s: State, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
     match name {
         "mixer" => players.tab(name, s.players, s.prefs, s.world, pics, mut v, { move m => .Players(move m) }, { id, on => turn(id, on) }, { pane => .Settings(.Show { pane: pane.clone() }) })
         // A page lies in the panel as it is, and the list of results can be longer than the display.
         "media" => v.scroll("media page", ui.Box { w: .Fill, h: .Fill }) { mut v => trays.media_page(s.trays, s.world, mut v, { move m => .Trays(move m) }) }
-        _ => gauges.panel_tab(name, s.gauges, s.prefs, s.world, gauges.Beside {}, mut v, { move m => .Gauges(move m) }, { page => .Library(.Open(library.page_named(page) ?? .Processes)) })
+        "processes" | "ports" | "images" => v.scroll("$name page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            palette.panel_page(name, s.palette, mut v, { move m => .Palette(move m) }, { id, mut v => switch_card(s, id, mut v) })
+        }
+        _ => gauges.panel_tab(name, s.gauges, s.prefs, s.world, s.beside_gauges(), mut v, { move m => .Gauges(move m) }, { page => .Library(.Open(library.page_named(page) ?? .Processes)) })
     }
 }
 
 /// A switch of the settings by its name, with the question that belongs to it.
 priv fn turn(id: str, on: bool) -> Msg { .Settings(.Turn { id: id.clone(), on }) }
+
+/// A switch of the settings as a card in the panel.
+priv fn switch_card(s: State, id: str, mut v: ui.View<Msg>) {
+    let .Some(one) = settings.Catalog.new().find(id) else { return }
+    let on = one.is_on(s.prefs)
+    let symbol = "switch.2"
+    for (name, its) in settings.TOOL_SYMBOLS { if name == id { symbol = its.clone() } }
+    gauges.toggle(mut v, id, symbol, one.title, "", on, turn(id, !on))
+}
 
 /// The field that records the hot key of a feature.
 priv fn recorder(s: State, id: str, combo: Option<launcher.Combo>, mut v: ui.View<Msg>) {
@@ -90,12 +106,12 @@ fn pane(s: State, id: str, mut v: ui.View<Msg>) {
             notch.pane(id, s.prefs, taken, mut v, { move m => .Notch(move m) }, { mut v => recorder(s, notch.KEY_ID, combo, mut v) }, { mut v => trays.pane("claude", s.trays, mut v, { move m => .Trays(move m) }) })
         }
         "clipboard" => clips.pane(id, s.clips, s.prefs, s.world, mut v, { move m => .Clips(move m) })
-        // The launcher's own cards come here: its switch and its key above the answers, its links and
-        // commands between the answers and the snippets.
-        "launcher" => film.form(mut v, "form") { mut v =>
-            assistant.pane("launcher.answers", s.assistant, s.prefs, s.world, mut v, { move m => .Assistant(move m) })
-            clips.pane("snippets", s.clips, s.prefs, s.world, mut v, { move m => .Clips(move m) })
-        }
+        "launcher" => palette.pane(
+            s.palette, s.beside(), s.prefs, s.world, mut v, { move m => .Palette(move m) }, { id, on => turn(id, on) }
+            { id, combo, mut v => recorder(s, "${palette.ROW_KEY}${id}", combo, mut v) }
+            { mut v => assistant.pane("launcher.answers", s.assistant, s.prefs, s.world, mut v, { move m => .Assistant(move m) }) }
+            { mut v => clips.pane("snippets", s.clips, s.prefs, s.world, mut v, { move m => .Clips(move m) }) }
+        )
         "icons.assistants" => assistant.pane(id, s.assistant, s.prefs, s.world, mut v, { move m => .Assistant(move m) })
         _ => {}
     }

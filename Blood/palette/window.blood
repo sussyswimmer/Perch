@@ -61,10 +61,16 @@ pub fn State.title_of(s: State, id: str) -> str {
 
 // Open and closed
 
+fn State.read_apps(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.apps_at = w.now()
+    s.awaits_apps = true
+    act(mut out, .ReadApps)
+}
+
 fn State.show(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
     if s.shown { return }
     let now = w.now()
-    if s.pool.apps.is_empty() || now - s.apps_at > APPS_AGE { s.apps_at = now; act(mut out, .ReadApps) }
+    if s.pool.apps.is_empty() || now - s.apps_at > APPS_AGE { s.read_apps(w, mut out) }
     if s.emoji.is_empty() && !s.reads_emoji { s.reads_emoji = true; act(mut out, .ReadEmoji) }
     s.front = w.front_app()
     s.pool.running = [a.path.clone() for a in w.apps if a.path != ""]
@@ -99,6 +105,8 @@ fn State.hide(mut s: State, mut out: Vec<Ask>) {
     if !s.shown { return }
     s.shown = false
     s.dressed = false
+    // A second click may be on its way, and finds no row any more.
+    s.rows = []
     s.stop_search(mut out)
     out.push(.Chat(.Closed))
     s.stop_recording(mut out)
@@ -128,7 +136,10 @@ fn State.open(mut s: State, page: launcher.Page, b: Beside, p: prefs.Table, w: w
             s.loading = true
             act(mut out, .ReadMenus { pid: app.pid })
         }
-        .Windows => act(mut out, .ReadWindows)
+        .Windows => {
+            s.loading = true
+            act(mut out, .ReadWindows)
+        }
         .Files => s.find_files("", w, mut out)
         _ => {}
     }
@@ -258,6 +269,11 @@ fn State.refresh(mut s: State, b: Beside, p: prefs.Table, w: world.World) {
     let at = s.at
     s.rebuild(b, p, w)
     s.at = launcher.kept_choice(before, at, s.rows)
+    // The open actions belong to one row. They go where it goes, and go away with it.
+    if s.panel is .None || at >= before.len() { return }
+    let id = before[at].id.clone()
+    if s.at < s.rows.len() && s.rows[s.at].id == id { return }
+    if s.rows.find_index({ r => r.id == id }) is .Some(i) { s.at = i } else { s.panel = .None }
 }
 
 fn State.rebuild(mut s: State, b: Beside, p: prefs.Table, w: world.World) {

@@ -258,22 +258,8 @@ fn State.to_assistant(mut s: State, move m: assistant.Msg) needs { layout.Ids } 
         match move ask {
             .Shared(wish) => s.wish(move wish)
             .Menu(entries) => s.menu(move entries, { move m => .Assistant(move m) })
-            .OpenApp { id, name } => {
-                s.to_library(.NeedApps)
-                let found = launcher.named_app([launcher.App { path: one.path.clone(), name: one.name.clone() } for one in s.library.apps], name)
-                // An app that is not on an old list may be on the one that comes, so the model is told to try again.
-                if found is .Refused(_) && s.apps_awaited { found = launcher.named_app([], name) }
-                let outcome = match found {
-                    .Run(app) => { s.wish(.OpenPath(app.path.clone())); app.opened() }
-                    .Refused(why) => why
-                }
-                s.to_assistant(.Did { id, outcome, record: assistant.Record {} })
-            }
-            // The launcher answers this with its `model_entries`. Until it is here it has no command.
-            .RunCommand { id, name, .. } => {
-                let outcome = match launcher.named_entry([], name) { .Refused(why) => why, .Run(entry) => entry.not_run() }
-                s.to_assistant(.Did { id, outcome, record: assistant.Record {} })
-            }
+            .OpenApp { id, name } => s.to_palette(.OpenNamedApp { id, name: move name })
+            .RunCommand { id, name, asks } => s.to_palette(.RunNamed { id, name: move name, asks })
             .Around { asked } => {
                 s.to_library(.NeedApps)
                 let around = s.around_assistant()

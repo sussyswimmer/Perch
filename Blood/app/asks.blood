@@ -9,6 +9,8 @@ fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut des
             let _ = r.send(mut s, .Settings(.Window), .Woken, { mut _s, move _m, mut c => c.focus(settings.search_id()) })
             continue
         }
+        // Its window may not be open yet, so the cursor goes there at the end of a turn.
+        if ask is .LauncherField { desk.cursor = true; continue }
         if hands.take(ask, s, r, desk.box, lanes, mut round) { continue }
         match ask {
             .LookAtApps => {
@@ -79,6 +81,8 @@ priv fn choose(entries: [film.Entry<core.Msg>], show: |[mac_menus.Item]| -> Opti
 
 priv fn put(q: film.Question<core.Msg>) -> Option<core.Msg> needs { Loop } {
     let buttons = [mac_menus.Button { title: a.title.clone(), danger: a.danger } for a in q.answers]
+    // Return alone must not say yes to what cannot be undone.
+    if q.quiet && !buttons.is_empty() { buttons[0].quiet = true }
     let answer = mac_menus.ask(mac_menus.Question { title: q.title.clone(), detail: q.detail.clone(), calm: q.calm, buttons })
     let .Some(i) = answer.button else { return .None }
     if i < q.answers.len() { q.answers[i].msg.clone() } else { .None }

@@ -53,6 +53,8 @@ pub struct Question<M> {
     pub detail: str = ""
     /// Only tells something. Without it the question is a warning.
     pub calm: bool = false
+    /// Return alone does not press the first answer. For one that should not be given by accident.
+    pub quiet: bool = false
     /// The first is the one Return presses.
     pub answers: Vec<Answer<M>>
 }
@@ -67,12 +69,12 @@ pub struct Answer<M> {
 
 /// The same question with the messages of whoever asks it.
 pub fn asked<A, B>(move q: Question<A>, wrap: |move A| -> B) -> Question<B> {
-    let Question { title, detail, calm, answers } = move q
+    let Question { title, detail, calm, quiet, answers } = move q
     let out: Vec<Answer<B>> = []
     for a in move answers {
         let Answer { title, msg, danger } = move a
         let sent: Option<B> = match move msg { .Some(m) => .Some(wrap(move m)), .None => .None }
         out.push(Answer { title: move title, msg: move sent, danger })
     }
-    Question { title: move title, detail: move detail, calm, answers: move out }
+    Question { title: move title, detail: move detail, calm, quiet, answers: move out }
 }

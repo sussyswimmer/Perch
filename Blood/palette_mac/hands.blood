@@ -6,7 +6,7 @@
 namespace palette_mac
 
 pub layer Loop = {
-    mac_menus.All, mac_input.Posts, mac_input.Layouts, mac_screen.Work, mac_screen.Panel, mac_windows.ForWorkers, mac_sound.Chime
+    mac_menus.All, mac_input.Posts, mac_input.Layouts, mac_input.Monitors, mac_screen.Work, mac_screen.Panel, mac_windows.ForWorkers, mac_sound.Chime
     mac_system.Hearing, mac_system.Spotlight, mac_system.Calendars, mac_system.CalendarQuestion, mac_system.Dates, mac_system.Processes
     mac_system.Private, mac_system.Watching, mac.Tap, objc.BlockSys, objc.DarwinBlockRuntime, Bars, layout.Ids, std.Unsafe
 }
@@ -60,6 +60,7 @@ pub struct Hands {
     wants_keys: bool = false
     focus: u64 = 0
     lost: Option<mac_menus.Watch> = Option.None
+    recorder: Recorder = Recorder {}
 
     search: Option<Search> = Option.None
     /// The items of the menus that the launcher lists.
@@ -98,6 +99,7 @@ pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out
 pub fn keep(mut h: Hands, s: palette.State, p: prefs.Table, w: world.World, door: mac.Door, host: u64, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
     if h.keys_may_differ(s.shown, w) { h.look_at_keys(mut out) }
     h.keep_window(s, door, host, mut out)
+    h.recorder.keep(if s.recording is .Some(_) { h.window } else { 0 }, door)
     if !s.shown { h.end_search() }
     if s.menus.is_empty() && s.later.is_empty() { h.let_go_items() }
     h.keep_ear(s.shown, door)
@@ -159,8 +161,8 @@ priv fn Hands.dress(mut h: Hands, host: u64, s: palette.State, door: mac.Door) n
     let _ = mac_menus.set_takes_keys(host, true)
     let _ = mac_menus.set_movable(host, false, false)
     let _ = mac_menus.set_entrance(host, .None)
-    // The pane draws its own shadow.
-    let _ = mac_menus.set_shadow(host, false)
+    // Around what is drawn, as the window is clear beside it.
+    let _ = mac_menus.set_shadow(host, true)
     let _ = mac_menus.set_hides_when_inactive(host, false)
     let _ = mac_menus.set_look(host, .Dark)
     h.put(host, s.frame)
@@ -175,6 +177,7 @@ priv fn Hands.put(mut h: Hands, host: u64, to: place.Rect) needs { Loop } {
 priv fn Hands.leave_window(mut h: Hands) needs { Loop } {
     if h.lost is .Some(one) { one.stop() }
     h.lost = .None
+    h.recorder.end()
     let _ = mac_menus.take_out(h.window)
     h.window = 0
     h.wants_keys = false
@@ -245,6 +248,11 @@ pub fn take(mut h: Hands, ask: palette.Ask, s: palette.State, p: prefs.Table, w:
 }
 
 pub fn note(mut h: Hands, n: mac.Note, s: palette.State, _w: world.World, door: mac.Door, mut out: mac.Out<palette.Msg, Job>) needs { Loop } {
+    // What is typed carries the number of the feature inside, and no mark.
+    if mac_input.heard(n) is .Some(.Watched { mark, what }) {
+        if mark.to_u32() == door.area && h.recorder.key(what) is .Some(key) { out.heard.push(.Key(key)) }
+        return
+    }
     if n.kind != .Job || n.area() != door.area { return }
     match n.mark() {
         LAYOUT => { let _ = mac_menus.heard(n); h.look_at_keys(mut out) }

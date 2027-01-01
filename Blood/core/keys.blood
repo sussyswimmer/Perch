@@ -8,6 +8,7 @@ fn State.give_keys(mut s: State, head: str, move keys: Vec<settings.Wanted>) { s
 /// A hot key of a feature was recorded, or taken away.
 fn State.new_keys(mut s: State, id: str, combo: Option<launcher.Combo>) needs { layout.Ids } {
     if id == notch.KEY_ID { s.to_notch(.NewKeys { combo }) }
+    else if id.starts_with(palette.ROW_KEY) { s.to_palette(.KeyRow { id: id[palette.ROW_KEY.len()..id.len()].clone(), combo }) }
     else if id.starts_with(TOOL) { s.prefs.apply(prefs.json(TOOL_KEYS, with_tool_key(s.prefs.json(TOOL_KEYS) ?? "", tool_of(id), combo))) }
 }
 
@@ -17,11 +18,18 @@ fn State.tell_keys(mut s: State) needs { layout.Ids } {
     s.told.keys_at = .Some(s.prefs.version)
     let clips = [settings.Wanted { id: "clips.${id}", combo, title: "Copy Text from Screen" } for (id, combo) in clips.keys(s.prefs)]
     if clips != s.told.clip_keys { s.told.clip_keys = clips.clone(); s.give_keys("clips.", move clips) }
+    // Each under its own name as the head: the launcher has keys that start with "tool." as well.
     let tools: Vec<settings.Wanted> = []
     for (flag, id, title, _) in TOOLS {
         if s.prefs.flag(flag) && tool_key(s.prefs, id) is .Some(combo) { tools.push(settings.Wanted { id: "${TOOL}${id}", combo, title: title.clone() }) }
     }
-    if tools != s.told.tool_keys { s.told.tool_keys = tools.clone(); s.give_keys(TOOL, move tools) }
+    if tools == s.told.tool_keys { return }
+    for (_, id, _, _) in TOOLS {
+        let name = "${TOOL}${id}"
+        let (had, has) = (s.told.tool_keys.find({ k => k.id == name }), tools.find({ k => k.id == name }))
+        if had != has { s.give_keys(name, if has is .Some(key) { [key.clone()] } else { [] }) }
+    }
+    s.told.tool_keys = move tools
 }
 
 const TOOL: str = "tool."

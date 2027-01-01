@@ -25,7 +25,7 @@ pub fn shell(s: State, mut sh: runner.Shell<Win, Msg>) {
     clips.windows(s.clips, s.world, mut sh, { w => .Clips(w) }, { move m => .Clips(move m) })
     players.windows(s.players, s.prefs, s.world, mut sh, { w => .Players(w) }, { move m => .Players(move m) })
     assistant.timers(s.assistant, mut sh, { move m => .Assistant(move m) })
-    // The window of the launcher comes here, its case to `draw`, and its pictures to `wanted`.
+    palette.windows(s.palette, s.world, mut sh, { w => .Launcher(w) }, { move m => .Palette(move m) })
 }
 
 pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
@@ -65,6 +65,12 @@ pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
                 { last, mut v, room => music.week_panel(s.music, last, mut v, room, { last => .Players(.LastWeek(last)) }) }
             )
         }
+        .Launcher(_) => palette.draw(
+            s.palette, s.beside(), s.world, pics, mut v, { move m => .Palette(move m) }
+            { mut v, wide, _high, room => assistant.draw_chat(s.assistant, wide, room, pics, mut v, { move m => .Assistant(move m) }) }
+            { id, mut v, wide, high => clips.clip_detail(s.clips, id, s.world, wide, high, pics, mut v) }
+            { mut v, wide, high, on => library.mark(mut v, "mark", library.SMALL, wide, high, on) }
+        )
     }
 }
 
@@ -104,7 +110,19 @@ pub fn wanted(s: State) -> Vec<(Win, Vec<film.Want>)> {
     for win in [players.Win.Player, .Float, .Lock] {
         if s.shows_player(win) { all.push((.Players(win), players.pictures(win, s.players, s.prefs, s.world, s.world.media))) }
     }
+    if s.palette.shown { all.push((.Launcher(.Launcher), s.launcher_wants())) }
     all
+}
+
+/// The pictures of the launcher: its own, and those of the conversation or the clip it shows.
+priv fn State.launcher_wants(s: State) -> Vec<film.Want> {
+    let b = s.beside()
+    let wants = palette.pictures(s.palette, b, s.world)
+    if s.palette.chatting { for want in assistant.chat_pictures(s.assistant, palette.WIDE.to_f64()) { wants.push(want.clone()) } }
+    if s.palette.clip_shown(b, s.world) is .Some(id) {
+        for want in clips.clip_detail_pictures(s.clips, id, s.world, palette.DETAIL_WIDE, palette.DETAIL_HIGH) { wants.push(want.clone()) }
+    }
+    wants
 }
 
 priv fn State.shows_player(s: State, win: players.Win) -> bool {

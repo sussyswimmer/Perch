@@ -75,6 +75,22 @@ test "the clipboard is emptied once, after the time that is set, and never what 
     assert acts(s.ask(.Board(Board { count: 6 }))) == [Act.ClearClipboard { count: 6 }]
 }
 
+test "what was copied is still emptied when the switch was off for a moment" {
+    let s = shop()
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)
+    s.p.set_number(prefs.FILES_CLEAR_AFTER, 2.0)
+    let _ = s.ask(.Apply)
+    let _ = s.ask(.Board(Board { count: 4 }))
+    let _ = s.look(Board { count: 5, text: .Some("a") })
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, false)
+    let _ = s.ask(.Apply)
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)
+    let _ = s.ask(.Apply)
+    let _ = s.ask(.Board(Board { count: 5, text: .Some("a") }))
+    let _ = s.wait(121.0)
+    assert acts(s.ask(.Board(Board { count: 5, text: .Some("a") }))) == [Act.ClearClipboard { count: 5 }]
+}
+
 test "one minute is the shortest time, and a setting that is off empties nothing" {
     let s = shop()
     s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)

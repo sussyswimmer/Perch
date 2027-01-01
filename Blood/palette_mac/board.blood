@@ -28,12 +28,16 @@ fn copied(board: mac_screen.Board) -> str needs { mac_screen.Work } {
     launcher.copied_text(mac_screen.board_types(board), { || mac_screen.board_text(board) })
 }
 
-/// -1 stands for whatever is there.
-fn may_replace(asked: i64, now: i64) -> bool { asked == -1 || asked == now }
+/// -1 stands for the link that is there, when `link` is still what it looks like without its tracking
+/// parameters. Something copied since the person asked stays.
+fn may_replace(asked: i64, now: i64, link: str, there: || -> Option<str>) -> bool {
+    if asked != -1 { return asked == now }
+    there() is .Some(text) && palette.clean_link(text) == Option.Some(link.clone())
+}
 
 /// The new count, or nothing when something else was copied since.
 fn replace(board: mac_screen.Board, text: str, count: i64) -> Option<i64> needs { mac_screen.Work } {
-    if !may_replace(count, mac_screen.board_count(board)) { return .None }
+    if !may_replace(count, mac_screen.board_count(board), text, { || mac_screen.board_text(board) }) { return .None }
     mac_screen.put_text(board, text, mac_screen.Putting { marks: [] })
 }
 
@@ -42,13 +46,17 @@ fn clear(board: mac_screen.Board, count: i64) -> Option<i64> needs { mac_screen.
     .Some(mac_screen.clear_board(board))
 }
 
+/// The marks of a password manager and of passing text stay on the plain text too: until the old content
+/// is back, this is what every history of the clipboard sees.
+fn marks_kept(types: [str]) -> Vec<str> { [m.clone() for m in mac_screen.marks_for_history() if types.any({ t => t == m })] }
+
 /// Pastes the copied text as plain text and puts back what was copied, unless something else was
 /// copied meanwhile. `key` is the one with the V of Command V. Every change of the clipboard is told,
 /// so that the history does not take it for news.
 fn paste_plain(board: mac_screen.Board, press: ||, changed: |i64|) -> bool needs { mac_screen.Work, mac_input.Threads } {
     let .Some(text) = mac_screen.board_text(board) else { return false }
     let .Some(before) = mac_screen.board_items(board, EVERYTHING) else { return false }
-    let .Some(ours) = mac_screen.put_text(board, text, mac_screen.Putting { marks: [] }) else { return false }
+    let .Some(ours) = mac_screen.put_text(board, text, mac_screen.Putting { marks: marks_kept(mac_screen.board_types(board)) }) else { return false }
     changed(ours)
     let _ = mac_input.Threads.rest(BEFORE_PASTE)
     press()

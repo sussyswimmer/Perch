@@ -17,7 +17,7 @@ pub enum Win {
     Players(players.Win)
     /// The box that reads text from the screen.
     Clips(clips.Win)
-    // The window of the launcher comes here.
+    Launcher(palette.Win)
 }
 
 /// The features' numbers. A note from macOS carries the number of the one it is for, and the jobs of
@@ -38,6 +38,8 @@ pub const CLIPS: u32 = 12
 /// Has a thread of its own: its first look at the sound can wait for the answer to a question of macOS.
 pub const PLAYERS: u32 = 13
 pub const ASSISTANT: u32 = 14
+/// Has threads of its own: an app can take seconds over its menus, and a disk image minutes.
+pub const PALETTE: u32 = 15
 
 pub struct State {
     pub prefs: prefs.Table
@@ -58,6 +60,9 @@ pub struct State {
     pub clips: clips.State = clips.State {}
     pub players: players.State = players.State {}
     pub assistant: assistant.State = assistant.State {}
+    pub palette: palette.State = palette.State {}
+    /// What the launcher has to know of the Mac with every message. The app keeps it up.
+    pub near: Near = Near {}
     /// What the services still have to do, in order.
     pub asks: Vec<Ask> = []
     /// The pictures each window has. The app fills them in.
@@ -88,8 +93,21 @@ pub struct State {
 pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State {
     let heard = p.version
     let s = State { prefs: move p, world: world.World.new(0.0), dock: dock.State.new(move l), heard }
-    s.settings.commands = launcher.quick_commands([])
+    s.settings.commands = launcher.quick_commands(more_commands())
     s
+}
+
+/// What the launcher has to know of the Mac besides the world.
+@derive(Eq, Show)
+pub struct Near {
+    /// The process numbers of Perch itself, and of the app whose menus are in the menu bar.
+    pub me: i32 = 0
+    pub menus: i32 = 0
+    /// Perch has Accessibility.
+    pub trusted: bool = false
+    pub keyboard: launcher.Keyboard = launcher.Keyboard.us()
+    /// The keys macOS holds for itself now.
+    pub held: Vec<launcher.Combo> = []
 }
 
 /// The pictures a window has.
@@ -118,6 +136,7 @@ pub enum Msg {
     Clips(clips.Msg)
     Players(players.Msg)
     Assistant(assistant.Msg)
+    Palette(palette.Msg)
     /// Something in `State.world` is new. The app has put it there.
     News(world.News)
     /// A change of a setting, from a pane.
@@ -157,6 +176,11 @@ pub enum Ask {
     Clips(clips.Ask)
     Players(players.Ask)
     Assistant(assistant.Ask)
+    Palette(palette.Ask)
+    /// The field of the launcher takes the keys.
+    LauncherField
+    /// Opens the panel in the menu bar at a page. The app knows where its icon is.
+    ShowPage { tab: library.Tab, page: library.Page }
     /// What any feature may ask of macOS, or of a feature that is not written yet.
     Shared(world.Ask)
     /// Shows a menu at the pointer, and sends the message of what is chosen.

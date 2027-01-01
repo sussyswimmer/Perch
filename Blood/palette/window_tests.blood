@@ -74,9 +74,52 @@ test "the arrows go round, and a click runs the row under it" {
         assert t.s.at == 0
         t.send(.Typed("mail"))
         same("first", t.picks(), "app.${MAIL}")
-        let out = t.ask(.Pick(0))
+        let out = t.ask(.Pick { at: 0, id: "app.${MAIL}" })
         assert shares(out).contains(world.Ask.OpenPath(MAIL))
         assert !t.s.shown
+    }
+}
+
+test "a second click after the launcher went away runs nothing again" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("mail"))
+        assert shares(t.ask(.Pick { at: 0, id: "app.${MAIL}" })).contains(world.Ask.OpenPath(MAIL))
+        let again = t.ask(.Pick { at: 0, id: "app.${MAIL}" })
+        same("click", "$again", "[]")
+        same("key", "${t.ask(.First)}", "[]")
+        same("button", "${t.ask(.Do(.Perform))}", "[]")
+    }
+}
+
+test "a click runs the row that was drawn, also when the list changed since" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.lists = Lists { clips: [clip("old", "the old one")] }
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        let drawn = t.s.rows[0].id.clone()
+        t.send(.Lists(Lists { clips: [clip("new", "the new one"), clip("old", "the old one")] }))
+        assert t.s.rows[0].id != drawn
+        assert clip_asks(t.ask(.Pick { at: 0, id: drawn.clone() })) == [ClipAsk.Copy { id: "old", paste: true }]
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        t.send(.Lists(Lists { clips: [clip("new", "the new one")] }))
+        assert t.ask(.Pick { at: 0, id: drawn }).is_empty() && t.s.shown
+    }
+}
+
+test "an open list of actions stays with its row, and goes away with it" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.lists = Lists { clips: [clip("old", "the old one")] }
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        t.send(.TogglePanel)
+        let .Some(at) = t.s.actions(t.b, t.w).find_index({ a => a.deed is .DeleteClip(_) }) else { std.test.fail_msg("no action deletes"); return }
+        for _ in 0..at { t.send(.PanelStep { back: false }) }
+        // Another app copies something while the person looks at the list.
+        t.send(.Lists(Lists { clips: [clip("new", "the new one"), clip("old", "the old one")] }))
+        same("return", "${t.s.route(plain(36), t.b, t.w)}", "${Option.Some(Msg.Do(.DeleteClip("old")))}")
+        t.send(.Lists(Lists { clips: [clip("new", "the new one")] }))
+        assert t.s.panel is .None
     }
 }
 
@@ -195,6 +238,13 @@ test "windows are read when their page opens" {
     provide { Ids.Counting } {
         let t = open()
         assert acts(t.ask(.OpenNamed { page: "windows", text: "" })).contains(Act.ReadWindows)
+        // Until they are there the page says so, and not that there are none.
+        assert t.s.loading
+        t.send(.Back)
+        assert !t.s.loading
+        t.send(.OpenNamed { page: "windows", text: "" })
+        t.send(.Windows([]))
+        assert !t.s.loading
         let one = launcher.Window { id: "1", pid: 50, app: "Safari", title: "Apple", is_window: true }
         t.send(.Windows([one.clone()]))
         assert t.picks() == "window.1"

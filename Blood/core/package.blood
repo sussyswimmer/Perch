@@ -18,10 +18,12 @@ Package {
         Dep { name: "notch", caps: [.Fs] }
         Dep { name: "notes", caps: [.Fs] }
         Dep { name: "outside", caps: [.Fs] }
+        Dep { name: "palette", caps: [.Fs] }
         Dep { name: "place" }
         Dep { name: "players", caps: [.Fs] }
         Dep { name: "prefs" }
         Dep { name: "settings", caps: [.Fs] }
+        Dep { name: "tally", caps: [.Fs] }
         Dep { name: "trays", caps: [.Fs] }
         Dep { name: "world", caps: [.Fs] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

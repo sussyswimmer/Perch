@@ -148,7 +148,8 @@ pub enum Act {
     /// Whether the clipboard changed, and what is on it: `.Tool(.Board)`.
     LookAtClipboard
     /// Puts the cleaned link in the place of the copied one, if the count is still this. -1: whatever
-    /// the count. `.Tool(.Replaced(count))`, for the history keeps the new text.
+    /// the count, while the link it was made from is still there. `.Tool(.Replaced(count))`, for the
+    /// history keeps the new text.
     ReplaceLink { text: str, count: i64 }
     /// Empties it, if the count is still this: `.Tool(.Replaced(count))` and `.Wrote(count)`.
     ClearClipboard { count: i64 }

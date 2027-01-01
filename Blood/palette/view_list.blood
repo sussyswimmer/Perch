@@ -76,7 +76,7 @@ priv fn list_row(line: Line, n: u64, split: bool, wide: f32, pics: film.Pictures
     if !number.is_empty() { caps(mut v, "number", number, on, if line.picked { 1.0 } else { 0.7 }) }
     if line.kind != "" { typed(mut v, "kind", line.kind, on.white(film.LABEL), kind_font) }
     v.end(move g)
-    v.on_click(.Pick(n))
+    v.on_click(.Pick { at: n, id: line.id.clone() })
     v.describe_label(line.label)
     if line.picked { v.describe(ui.SELECTED, "") }
 }
@@ -96,7 +96,7 @@ priv fn answer_card(line: Line, a: (str, str, str), n: u64, wide: f32, mut v: ui
     }
     answer_half("answer", a.1, a.2, half, on, mut v)
     v.end(move g)
-    v.on_click(.Pick(n))
+    v.on_click(.Pick { at: n, id: line.id.clone() })
     v.describe_label(line.label)
     if line.picked { v.describe(ui.SELECTED, "") }
 }
@@ -140,7 +140,7 @@ fn State.grid(s: State, b: Beside, groups: [Group], pics: film.Pictures, w: worl
             if picked { look.border_w = 2.0; look.border = .Some(film.paint(film.INK)) }
             v.col("place ${i}", at(all[i].x, all[i].y - s.slid)) { mut v =>
                 v.row("square", ui.Box { align: .Center, justify: .Center, style: v.style(look), ..sized(square_wide(), SQUARE) }) { mut v => icon(mut v, "icon", r.icon, r.id, 38.0, pics, w) }
-                v.on_click(.Pick(i))
+                v.on_click(.Pick { at: i, id: r.id.clone() })
                 v.describe_label(r.title)
                 if picked { v.describe(ui.SELECTED, "") }
             }

@@ -1,0 +1,222 @@
+/// The launcher among the other features: how it opens, what it asks of them, and who answers.
+namespace core
+
+priv const ESCAPE: u32 = 53
+priv const RETURN: u32 = 36
+priv const KEY_J: u32 = 38
+
+priv fn State.key(mut s: State, code: u32, mods: u32) needs { layout.Ids } { s.say(.Palette(.Key(palette.Key { code, mods }))) }
+
+/// The dock after the start, with the launcher switched on.
+priv fn with_key() -> State needs { layout.Ids } {
+    let s = with_tiles([])
+    s.prefs.set_flag(prefs.LAUNCHER_GUIDE_SHOWN, true)
+    s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, true)))
+    s
+}
+
+/// The same with the launcher open.
+priv fn with_launcher() -> State needs { layout.Ids } {
+    let s = with_key()
+    s.say(.Palette(.Apps([launcher.App { path: "/Applications/Safari.app", name: "Safari" }])))
+    s.say(.Run("launcher"))
+    s
+}
+
+priv fn State.acts(s: State) -> Vec<palette.Act> {
+    let all: Vec<palette.Act> = []
+    for a in s.asks { if a is .Palette(.Act(one)) { all.push(one.clone()) } }
+    all
+}
+
+/// The keys the launcher asked for last.
+priv fn State.keys_asked(s: State) -> Vec<str> {
+    let last: Vec<str> = ["nothing was asked"]
+    for a in s.asks { if a is .Settings(.Keys { head, keys }) && head == palette.LAUNCHER_KEY { last = [k.id.clone() for k in keys] } }
+    last
+}
+
+/// The launcher's windows, of those Perch has now.
+priv fn State.launcher_windows(s: State) -> u64 {
+    let sh = runner.Shell.new<Win, Msg>()
+    shell(s, mut sh)
+    let n: u64 = 0
+    for w in sh.items { if w.id is .Launcher(_) { n += 1 } }
+    n
+}
+
+/// The question that was put last, which stands before the keys of the launcher.
+priv fn State.question_put(s: State) -> Option<film.Question<Msg>> {
+    for a in s.asks { if a is .Question(q) { return .Some(q.clone()) } }
+    .None
+}
+
+test "the hot key opens the launcher with the cursor in its field, and closes it" {
+    provide { Counting } {
+        let s = with_launcher()
+        assert s.palette.shown && s.asks.contains(.LauncherField)
+        assert s.launcher_windows() == 1
+        s.asks = []
+        s.say(.Run("launcher"))
+        assert !s.palette.shown && s.launcher_windows() == 0
+        // Each time it opens the cursor goes there again.
+        s.say(.Run("launcher"))
+        assert s.palette.shown && s.asks.contains(.LauncherField)
+    }
+}
+
+test "the menu, the notch and the key of the tool open the launcher too" {
+    provide { Counting } {
+        for way in 0..3 {
+            let s = with_key()
+            if way == 0 { s.wish(.Launcher { page: "", text: "" }) } else if way == 1 { s.wish(.Run("launcher")) } else { s.say(.Run("tool.launcher")) }
+            assert s.palette.shown
+        }
+        let s = with_key()
+        s.wish(.Launcher { page: "", text: "mail" })
+        assert s.palette.shown && s.palette.query == "mail"
+    }
+}
+
+test "the keys it asks for go to the hot keys of Perch under their own ids" {
+    provide { Counting } {
+        let s = with_key()
+        s.say(.Palette(.Apps([launcher.App { path: "/Applications/Safari.app", name: "Safari" }])))
+        assert s.keys_asked() == ["launcher"]
+        s.say(.Palette(.KeyRow { id: "app./Applications/Safari.app", combo: .Some(launcher.Combo.new(KEY_J, launcher.OPTION | launcher.COMMAND)) }))
+        let id = "${palette.ROW_KEY}app./Applications/Safari.app"
+        assert s.keys_asked() == ["launcher", id.clone()]
+        s.asks = []
+        s.say(.Run(id.clone()))
+        assert !s.palette.shown && s.asks.contains(.Shared(.OpenPath("/Applications/Safari.app")))
+    }
+}
+
+test "Escape closes only what lies on top" {
+    provide { Counting } {
+        let s = with_launcher()
+        s.library.panel.open = true
+        s.say(.Palette(.Typed("safari")))
+        s.say(.Palette(.TogglePanel))
+        assert s.palette.panel is .Some(_)
+        s.key(ESCAPE, 0)
+        assert s.palette.panel is .None && s.palette.shown && s.palette.query == "safari"
+        let steps: u64 = 0
+        while s.palette.shown && steps < 5 { s.key(ESCAPE, 0); steps += 1 }
+        assert !s.palette.shown && steps <= 2
+        // The panel under it is none of its business.
+        assert s.library.panel.open
+    }
+}
+
+test "a clip that is chosen in the launcher is pasted into the app in front" {
+    provide { Counting } {
+        let s = with_key()
+        s.say(.Set(prefs.turn(prefs.CLIPS_ENABLED, true)))
+        s.say(.Clips(.Loaded(clips.Stored {})))
+        s.say(.Clips(.Looked(clips.Look { count: 11, clip: .Some(clips.Clip { id: "a", kind: .Text, text: .Some("one"), date: s.world.now() }) })))
+        assert s.clips.clips.len() == 1
+        s.say(.Run("${palette.ROW_KEY}page.clipboard"))
+        assert s.palette.shown && s.palette.rows.len() == 1
+        assert s.clips.chosen == .Some("a")
+        s.asks = []
+        s.key(RETURN, 0)
+        assert !s.palette.shown && s.asks.any({ a => a is .Clips(.Copy { clip, then }) && clip.id == "a" && then == clips.Then.Paste })
+    }
+}
+
+test "a restart is asked first, and Return does not confirm it" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Run("restart"))
+        let Option.Some(q) = s.question_put() else { assert false; return }
+        assert q.quiet && q.answers[0].title == "Restart" && s.acts().is_empty()
+        if q.answers[1].msg is .Some(no) { s.say(no.clone()) }
+        assert s.acts().is_empty()
+        if q.answers[0].msg is .Some(yes) { s.say(yes.clone()) }
+        assert s.acts().len() == 1
+    }
+}
+
+test "the commands that had no feature are answered by the launcher, also while it is off" {
+    provide { Counting } {
+        for id in ["volumeup", "volumedown", "mute", "lock", "wifi"] {
+            let s = with_tiles([])
+            s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, false)))
+            s.asks = []
+            s.say(.Run(id.clone()))
+            assert s.acts().len() == 1 && !s.palette.shown
+        }
+        assert with_tiles([]).settings.commands.any({ c => c.id == "lock" })
+    }
+}
+
+test "a switched-off feature says so" {
+    provide { Counting } {
+        let s = with_key()
+        s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, false)))
+        s.say(.Run("launcher"))
+        assert !s.palette.shown && s.told() == "The launcher is switched off"
+        // And its key is free for others.
+        assert s.keys_asked().is_empty()
+    }
+}
+
+test "a hot key that is recorded in the launcher stops the others until it is there" {
+    provide { Counting } {
+        let s = with_launcher()
+        s.asks = []
+        s.say(.Palette(.Do(.RecordKey("app./Applications/Safari.app"))))
+        assert s.asks.contains(.Palette(.PauseKeys(true))) && s.palette.recording is .Some(_)
+        s.asks = []
+        s.key(KEY_J, launcher.OPTION | launcher.COMMAND)
+        assert s.asks.contains(.Palette(.PauseKeys(false))) && s.palette.recording is .None && s.palette.shown
+        assert s.keys_asked().len() == 2
+        // Closed in the middle of it, the others come back as well.
+        s.say(.Palette(.Do(.RecordKey("app./Applications/Safari.app"))))
+        s.asks = []
+        s.say(.Run("launcher"))
+        assert s.asks.contains(.Palette(.PauseKeys(false)))
+    }
+}
+
+test "a model runs a command of the launcher and hears how it went" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Assistant(.Opened))
+        s.say(.Assistant(.Ask { text: "turn it up", commands: ["Turn Volume Up"] }))
+        s.asks = []
+        let call = assistant.Call { id: "t1", name: "run_command", input: .Some("{\"name\":\"Turn Volume Up\"}") }
+        s.say(.Assistant(.Replied { id: s.assistant.chat.turns[0].id, answer: assistant.Answer { message: "{\"role\":\"assistant\",\"content\":[]}", calls: [move call] } }))
+        assert s.acts().len() == 1
+        assert s.asks.any({ a => a is .Assistant(.Send { request, .. }) && request.body.contains("Done: Turn Volume Up.") })
+    }
+}
+
+test "a question typed in the launcher goes to the assistant with the commands a model may run" {
+    provide { Counting } {
+        let s = with_launcher()
+        assert s.beside().chat.name != ""
+        s.say(.Palette(.Typed("why is the sky blue")))
+        let Option.Some(row) = s.palette.rows.find({ r => r.target is .Ask(_) }) else { assert false; return }
+        s.asks = []
+        s.say(.Palette(.Perform(row.clone())))
+        assert s.assistant.chat.turns.len() == 1 && s.beside().chat.asked && s.palette.chatting
+        assert s.asks.any({ a => a is .Assistant(.Send { request, .. }) && request.body.contains("why is the sky blue") })
+        // Put away and opened again it starts anew.
+        s.say(.Run("launcher"))
+        s.say(.Run("launcher"))
+        assert s.palette.shown && !s.palette.chatting
+    }
+}
+
+test "the pages of the tools open in the panel" {
+    provide { Counting } {
+        for (id, page) in [("tool.processes", library.Page.Processes), ("tool.ports", .Ports), ("tool.images", .Images), ("tool.media", .Media)] {
+            let s = with_tiles([])
+            s.asks = []
+            s.say(.Run(id.clone()))
+            assert s.asks.any({ a => a is .ShowPage { page: to, .. } && to == page })
+        }
+    }
+}

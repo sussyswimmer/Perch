@@ -2,6 +2,9 @@
 /// and what is said afterwards.
 namespace palette
 
+/// How old the list of apps may be for a name that is not on it.
+priv const NEW_APPS: f64 = 60.0
+
 /// Runs a quick command. With `asks`, one that cannot be undone is confirmed first. `answer` is the
 /// number of an AI model's wish, which is told how it ended.
 fn State.run_command(mut s: State, id: str, asks: bool, answer: Option<u64>, b: Beside, w: world.World, mut out: Vec<Ask>) {
@@ -106,11 +109,14 @@ fn State.declined(s: State, command: str, number: u64, mut out: Vec<Ask>) {
 }
 
 fn State.open_named_app(mut s: State, number: u64, name: str, w: world.World, mut out: Vec<Ask>) {
-    match launcher.named_app(s.pool.apps, name) {
-        .Refused(why) => {
-            if s.pool.apps.is_empty() { s.apps_at = w.now(); act(mut out, .ReadApps) }
-            out.push(.Did { id: number, outcome: why.clone() })
-        }
+    let found = launcher.named_app(s.pool.apps, name)
+    if found is .Refused(_) {
+        // An app that is not on an old list may be on the one that comes, so the model is told to try again.
+        if (s.pool.apps.is_empty() && !s.awaits_apps) || w.now() - s.apps_at > NEW_APPS { s.read_apps(w, mut out) }
+        if s.awaits_apps { found = launcher.named_app([], name) }
+    }
+    match found {
+        .Refused(why) => out.push(.Did { id: number, outcome: why.clone() })
         .Run(app) => {
             shared(mut out, .OpenPath(app.path.clone()))
             s.count_use("app.${app.path}", w, mut out)

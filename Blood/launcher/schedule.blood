@@ -2,6 +2,7 @@
 namespace launcher
 
 /// An event as the calendars of this Mac give it.
+@derive(Eq, Show)
 pub struct CalendarEvent {
     pub id: Option<str> = .None
     pub title: Option<str> = .None

@@ -52,6 +52,10 @@ test "the clipboard in its own window stays open while the notch is off" {
     provide { Counting } {
         let s = with_tiles([])
         s.say(.Set(prefs.turn(prefs.NOTCH_ENABLED, false)))
+        // Nothing is kept until the person turns it on, and then there is nothing to show.
+        s.say(.Run("clipboard"))
+        assert !s.notch.detached && s.told() == "The clipboard history is switched off"
+        s.say(.Set(prefs.turn(prefs.CLIPS_ENABLED, true)))
         s.say(.Run("clipboard"))
         s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, true)))
         s.say(.News(.Displays))

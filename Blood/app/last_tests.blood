@@ -28,15 +28,42 @@ test "what saves something is done also when it stands behind a job that never e
 
 test "a text for another app does not stand behind what takes long" {
     let (files, slow, texts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
-    let lanes = Lanes { one: files.sink(), two: files.sink(), three: files.sink(), four: files.sink(), sound: files.sink(), long: slow.sink(), typing: texts.sink() }
+    let (own, hunts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
+    let lanes = Lanes { one: files.sink(), two: files.sink(), three: files.sink(), four: files.sink(), sound: files.sink(), long: slow.sink(), typing: texts.sink(), launcher: own.sink(), hunts: hunts.sink() }
     // More than there are workers: nobody waits to hand one over either.
     for _ in 0..20 { assert lanes.send_long(.Clips(.ReadPictures(["/a.png"]))) }
     assert lanes.send_long(.Clips(.PutIn { line: 1 })) && lanes.send_long(.Settings(.PutIn { line: 2 }))
     assert std.sync.Channel.len(slow) == 20 && std.sync.Channel.len(texts) == 2
     Lanes.release(move lanes)
+    std.sync.Channel.release(move own)
+    std.sync.Channel.release(move hunts)
     std.sync.Channel.release(move files)
     std.sync.Channel.release(move slow)
     std.sync.Channel.release(move texts)
+}
+
+test "what the launcher does holds up no other feature, and a copy is there before it is pasted" {
+    let (files, slow, texts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
+    let (own, hunts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
+    let lanes = Lanes {
+        one: files.sink(), two: files.sink(), three: files.sink(), four: files.sink(), sound: files.sink(), long: slow.sink(), typing: texts.sink()
+        launcher: own.sink(), hunts: hunts.sink()
+    }
+    for _ in 0..20 { assert lanes.send_long(.Palette(.Do(.ReadApps))) }
+    lanes.send(core.PALETTE, .Palette(.Do(.Trash { path: "/a" })))
+    lanes.send(core.PALETTE, .Palette(.Do(.Copy { text: "one", own: true, concealed: false })))
+    lanes.send(core.PALETTE, .Palette(.Paste { key: 9 }))
+    lanes.send(core.CLIPS, .Clips(.Save { dir: "/perch", json: "1" }))
+    assert std.sync.Channel.len(hunts) == 20 && std.sync.Channel.len(own) == 1 && std.sync.Channel.len(files) == 1 && std.sync.Channel.len(slow) == 0
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(texts, mut all)
+    assert all.len() == 2 && all[0] is .Palette(.Do(.Copy { .. })) && all[1] is .Palette(.Paste { .. })
+    Lanes.release(move lanes)
+    std.sync.Channel.release(move files)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move texts)
+    std.sync.Channel.release(move own)
+    std.sync.Channel.release(move hunts)
 }
 
 test "the pictures are seen to when a window or a picture came, also without a message" {

@@ -97,11 +97,14 @@ pub struct Window {
 
 pub fn Window.label(w: Window) -> str { if w.title == "" { w.app.clone() } else { w.title.clone() } }
 
+@derive(Eq, Show)
 pub struct Note { pub id: str, pub title: str, pub text: str, pub date: f64 }
 
+@derive(Eq, Show)
 pub struct Sheet { pub id: str, pub title: str, pub detail: str }
 
 /// What listens on a port.
+@derive(Eq, Show)
 pub struct Port { pub port: i64, pub pid: i32, pub command: str, pub address: str }
 
 /// A feature of another part of Perch, or a place for a window.

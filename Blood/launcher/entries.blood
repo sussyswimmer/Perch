@@ -23,6 +23,7 @@ pub struct Kit {
 }
 
 /// What the search finds that is not an app or a file.
+@derive(Eq, Show)
 pub struct Entry {
     pub id: str
     pub title: str

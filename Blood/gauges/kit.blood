@@ -92,7 +92,7 @@ priv fn names<M>(mut v: ui.View<M>, title: str, caption: str) {
 }
 
 /// A switch with what it does written under its name. The whole card is the button.
-fn toggle<M>(mut v: ui.View<M>, key: str, symbol: str, title: str, caption: str, is_on: bool, move msg: M) {
+pub fn toggle<M>(mut v: ui.View<M>, key: str, symbol: str, title: str, caption: str, is_on: bool, move msg: M) {
     let look = film.pane_style(ON, film.RADIUS_L, ui.Insets.all(10.0))
     v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: v.style(look) }) { mut v =>
         glyph_box(mut v, symbol, is_on)

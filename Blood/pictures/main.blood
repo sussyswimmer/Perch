@@ -191,7 +191,8 @@ fn run(dir: str) -> u8 needs { ui.WindowHost, layout.Ids } {
     let own = windows(dir)
     let notch = notches(dir)
     let rest = frames(dir)
-    if all && more && over && open && own && notch && rest { 0 } else { 1 }
+    let launcher = launches(dir)
+    if all && more && over && open && own && notch && rest && launcher { 0 } else { 1 }
 }
 
 pub fn main() -> u8 { provide { ui.WindowHost, std.sys.Random = std.sys.Random.Live, layout.Ids = layout.Ids.Live } { run(".") } }

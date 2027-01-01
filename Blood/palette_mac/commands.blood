@@ -40,6 +40,10 @@ fn ask_to_quit(pid: i32, parent: i32) -> palette.Reply needs { Work } {
     if mac_windows.quit_app(pid) { .Asked } else { .Refused }
 }
 
+/// Return renames in the Finder, and sends or confirms in other apps. A text on its way into another app
+/// comes first, and the person may be elsewhere by then.
+fn renames(front: Option<mac_windows.OpenApp>) -> bool { front is .Some(app) && app.bundle_id == FINDER }
+
 /// Quits an app and opens it again once it is gone, or after eight seconds.
 fn reopen(pid: i32, tell: |move palette.Msg|) needs { Work } {
     let path = if may_stop(pid, mac_system.own_pid()) && mac_windows.app_with(pid) is .Some(app) { app.path.clone() } else { "" }

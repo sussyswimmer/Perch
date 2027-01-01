@@ -11,7 +11,7 @@ fn name_of(m: Msg) -> str {
         .StopAnswer => "stop answer", .Send => "send", .Escape => "escape", .Perform(_) => "perform", .Recorded(c) => "recorded ${c.code} ${c.mods}", .StopRecording => "stop recording"
         .Step { back } => "step $back", .PanelStep { back } => "panel step $back", .PanelFilter(text) => "filter $text", .Across { down } => "across $down"
         .Nothing => "nothing", .LostCursor => "lost cursor", .Beep => "beep", .PasteAnswer => "paste answer", .Guide => "guide", .KeyboardSettings => "keyboard", .AddLink => "add", .StandardLinks => "restore"
-        .Pick(n) => "pick $n", .RemoveLink(n) => "remove $n", .StopMenu(id) => "stop menu $id", .ForgetRow(id) => "forget $id"
+        .Pick { at, id: _ } => "pick $at", .RemoveLink(n) => "remove $n", .StopMenu(id) => "stop menu $id", .ForgetRow(id) => "forget $id"
         .Typed(text) => "typed $text", .Do(deed) => "do $deed", .Slide(y) => "slide $y", .SlideActions(y) => "slide actions $y"
         .FieldTyped { id, text } => "$id $text", .SetCommand { id, on } => "$id $on", .ChangeLink { at, part, text } => "$at $part $text"
         .KeyRow { id, combo } => "key $id ${combo is .Some(_)}"
@@ -37,7 +37,7 @@ fn stage_drawn(h: Stage, mut v: ui.View<Msg>) {
             { mut v => v.rect("answers", sized(90.0, 24.0)) }
             { mut v => v.rect("snippets", sized(90.0, 24.0)) })
         // In a column, as the panel has it: what is at the top would be stretched to the window.
-        _ => v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v => panel_page(h.page, t.s, mut v, { move m => move m }, { id, mut v => v.rect("card $id", sized(PANEL_PAGE, 50.0)) }) }
+        _ => v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v => panel_page(h.page, t.s, mut v, { move m => move m }, { id, mut v => v.rect("card $id", sized(PANEL_PAGE, 53.0)) }) }
     }
 }
 

@@ -93,7 +93,12 @@ fn icon<M>(mut v: ui.View<M>, key: str, one: launcher.Icon, id: str, side: f32, 
         // A command's own mark is white on a raised tile. Its color is never used.
         .Tile(name, _) => v.row(key, ui.Box { style: v.style(ui.Style { border: .Some(plate.white(film.STRONG)), ..tile }), ..middle }) { mut v => film.symbol(mut v, "symbol", name, side * 0.5, plate, 1.0, 2u8) }
         .Picture(_) => v.row(key, ui.Box { style: v.style(ui.Style { clip_children: true, ..tile }), ..middle }) { mut v => if film.picture(mut v, "picture", pics, "row $id") { v.decorative() } }
-        .Glyph(text) => v.row(key, middle) { mut v => typed(mut v, "glyph", text, film.paint(film.INK), film.type_of(side * 0.86)) }
+        // An emoji is wider than its size says, and a text with too little room becomes three dots.
+        .Glyph(text) => v.row(key, middle) { mut v =>
+            let font = film.type_of(side * 0.86)
+            let wide = v.measure_text(text, font).ceil() + 1.0
+            v.row("room", ui.Box { align: .Center, justify: .Center, ..sized(std.num.max(wide, side), side) }) { mut v => typed(mut v, "glyph", text, film.paint(film.INK), font) }
+        }
         .Swatch(hex) => v.rect(key, ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(layout.Rgb.hex(hex))), border: .Some(film.GROUND.white(film.STRONG)), ..tile }), ..sized(side, side) })
     }
     v.decorative()
