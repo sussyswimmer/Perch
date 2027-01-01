@@ -106,8 +106,9 @@ fn Gallery.take(mut g: Gallery, number: u64, picture: Option<mac_screen.Picture>
             let id = ui.ImageId.none()
             r.with_window(h.win) { mut w => id = w.upload_image(p.rgba, p.width, p.height) }
             if !id.is_none() { h.id = .Some(id) }
-            h.w = p.width.to_f64() / SHARP
-            h.h = p.height.to_f64() / SHARP
+            let (wide, high) = h.want.size_shown(p.width, p.height, SHARP)
+            h.w = wide
+            h.h = high
             g.changed = true
         }
         return

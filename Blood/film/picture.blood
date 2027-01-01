@@ -35,6 +35,17 @@ pub struct Want {
     pub fit: Filling = .Fill
 }
 
+/// The size in points at which a picture of so many pixels is shown, `sharp` pixels being made for a
+/// point. Nobody makes a picture larger than it is, so one that is small for its place is pulled to
+/// fit it here. Within half a point of the place it keeps its own size, for its pixels to stay sharp.
+pub fn Want.size_shown(want: Want, width: u64, height: u64, sharp: f64) -> (f64, f64) {
+    let (w, h) = (width.to_f64() / sharp, height.to_f64() / sharp)
+    if w <= 0.0 || h <= 0.0 || w + 0.5 >= want.w || (want.fit == .Inside && h + 0.5 >= want.h) { return (w, h) }
+    if want.fit == .Fill { return (want.w, want.h) }
+    let by = (want.w / w).min(want.h / h)
+    (w * by, h * by)
+}
+
 @derive(Eq)
 pub struct Shown {
     pub name: str

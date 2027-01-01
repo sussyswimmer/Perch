@@ -142,3 +142,20 @@ test "lines are laid on weaker than they look, for the window mixes in light" {
     assert steps.len() == 256 && steps[0] == 0 && steps[255] == 255
     assert steps[128] < 100 && steps[128] > 20 && steps[64] < steps[128]
 }
+
+test "a picture smaller than its place is pulled to fit it" {
+    let want = Want { name: "a", source: .File { path: "/a" }, w: 48.0, h: 48.0 }
+    // Made for the place: its own size.
+    assert want.size_shown(96, 96, 2.0) == (48.0, 48.0)
+    // A screen without Retina brings 48 pixels: they fill the place all the same.
+    assert want.size_shown(48, 48, 2.0) == (48.0, 48.0)
+    assert Want { w: 164.0, h: 82.0, ..want.clone() }.size_shown(20, 10, 2.0) == (164.0, 82.0)
+    let whole = Want { w: 100.0, h: 60.0, fit: .Inside, ..want }
+    assert whole.size_shown(200, 50, 2.0) == (100.0, 25.0)
+    assert whole.size_shown(40, 120, 2.0) == (20.0, 60.0)
+    assert whole.size_shown(50, 50, 2.0) == (60.0, 60.0)
+    assert whole.size_shown(100, 25, 2.0) == (100.0, 25.0)
+    // Half a point short by rounding: the pixels stay as they are.
+    assert whole.size_shown(199, 50, 2.0) == (99.5, 25.0)
+    assert whole.size_shown(0, 5, 2.0) == (0.0, 2.5)
+}
