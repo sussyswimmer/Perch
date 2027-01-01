@@ -28,6 +28,7 @@ const KEYS_AGAIN: i64 = 4
 /// The keys are looked at with the window closed as well.
 pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
     if !w.asleep && !s.keys.perch.is_empty() { sh.every("settings keys", std.time.seconds(KEYS_AGAIN), wrap(.LookAtKeys)) }
+    if s.own_track.again != 0.0 { sh.every("settings own", std.time.seconds(1), wrap(.OwnAgain)) }
     if !s.open { return }
     let kind = runner.WindowKind.Standard { initial_size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo }
     sh.window_with(win(.Window), "Perch Settings", runner.WindowSpec { kind, theme: .Dark })

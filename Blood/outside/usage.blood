@@ -19,6 +19,7 @@ pub struct Usage {
     /// The app that is in front, and since when. Empty for one without a file.
     pub front: str = ""
     pub since: f64 = 0.0
+    pub track: layout.Track = layout.Track {}
 }
 
 /// "2026-01-09"
@@ -68,7 +69,34 @@ pub fn span(seconds: f64) -> str {
     if minutes >= 60 { "${minutes / 60}h ${minutes % 60}m" } else { "${minutes}m" }
 }
 
-pub fn Usage.written(u: Usage) -> str { std.json.encode(u.days) }
+/// Reads the file in `dir`. One that this version cannot read is moved aside, never written over.
+/// `name` is a day in the calendar chosen in Language & Region. The Swift app writes the days like that,
+/// so they must be known again, and it must know ours.
+pub fn load_usage(dir: str, here: almanac.Here, name: |i64| -> str) -> Msg needs { std.sys.Fs } {
+    match layout.open_file("${dir}/${USAGE_FILE}", here.now.to_i64(), { text => read_usage(text) }) {
+        .Read(days) => .UsageRead(renamed(days, here, { day => (name(day), day_key(day)) }))
+        .New => .UsageRead(std.BTreeMap.new())
+        .Stuck => .UsageStuck
+    }
+}
 
-/// Reads the file. One that cannot be read counts as none, as it did before.
-pub fn read_usage(text: str) -> std.BTreeMap<str, std.BTreeMap<str, f64>> { std.json.decode<std.BTreeMap<str, std.BTreeMap<str, f64>>>(text) catch { _ => std.BTreeMap.new() } }
+pub fn save_usage(dir: str, days: std.BTreeMap<str, std.BTreeMap<str, f64>>, here: almanac.Here, name: |i64| -> str) -> Msg needs { std.sys.Fs } {
+    let text = std.json.encode(renamed(days, here, { day => (day_key(day), name(day)) }))
+    .UsageSaved { well: layout.write_file("${dir}/${USAGE_FILE}", text, 0o644) is .None }
+}
+
+priv fn read_usage(text: str) -> Option<std.BTreeMap<str, std.BTreeMap<str, f64>>> {
+    .Some(std.json.decode<std.BTreeMap<str, std.BTreeMap<str, f64>>>(text) catch { _ => return .None })
+}
+
+/// Gives each of the last days its other name.
+priv fn renamed(days: std.BTreeMap<str, std.BTreeMap<str, f64>>, here: almanac.Here, names: |i64| -> (str, str)) -> std.BTreeMap<str, std.BTreeMap<str, f64>> {
+    let out = days.clone()
+    let today = almanac.wall(here.zone, here.now).day
+    for back in 0..KEPT_DAYS {
+        let (old, new) = names(today - back)
+        if old == new { continue }
+        if out.get_cloned(old) is .Some(day) { let _ = out.remove(old); out.insert(new, day) }
+    }
+    out
+}

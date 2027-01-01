@@ -19,16 +19,29 @@ priv fn value_of(o: Obj) -> Option<prefs.Value> needs { Kinds, Value, Text } {
         for one in items_of(.Some(o)) { if !Value.is_kind(one, Value.string_cls()) { return .None } }
         return .Some(.Words { texts: texts_of(.Some(o)) })
     }
-    if Value.is_kind(o, Value.table_cls()) {
-        let pairs: Vec<(str, str)> = []
-        for key in items_of(.Some(Value.keys(o))) {
-            let .Some(one) = Value.get(o, key) else { continue }
-            if !Value.is_kind(one, Value.string_cls()) { return .None }
-            pairs.push((str_of(.Some(key)), str_of(.Some(one))))
-        }
-        return .Some(.Pairs { pairs: move pairs })
-    }
+    if Value.is_kind(o, Value.table_cls()) { return table_of(o) }
     .None
+}
+
+/// A table of texts or one of numbers. Of numbers, one with a fraction makes the whole table such.
+priv fn table_of(o: Obj) -> Option<prefs.Value> needs { Kinds, Value, Text } {
+    let pairs: Vec<(str, str)> = []
+    let counts: Vec<(str, i64)> = []
+    let amounts: Vec<(str, f64)> = []
+    let fractions = false
+    for key in items_of(.Some(Value.keys(o))) {
+        let .Some(one) = Value.get(o, key) else { continue }
+        let name = str_of(.Some(key))
+        if Value.is_kind(one, Value.string_cls()) { pairs.push((name, str_of(.Some(one)))); continue }
+        // A yes or no is a number to macOS, and Perch never wrote a table of those.
+        if !Value.is_kind(one, Value.number_cls()) || Kinds.type_of(one) == Kinds.bool_type() { return .None }
+        if Kinds.is_float(one) { fractions = true }
+        counts.push((name.clone(), Value.i64_of(one)))
+        amounts.push((name, Value.f64_of(one)))
+    }
+    if counts.is_empty() { return .Some(.Pairs { pairs: move pairs }) }
+    if !pairs.is_empty() { return .None }
+    .Some(if fractions { .Amounts { amounts: move amounts } } else { .Counts { counts: move counts } })
 }
 
 priv fn object_of(v: prefs.Value) -> Option<Obj> needs { Value, Text } {
@@ -38,13 +51,17 @@ priv fn object_of(v: prefs.Value) -> Option<Obj> needs { Value, Text } {
         .Whole(value) => .Some(int(value))
         .Word(text) => ns(text)
         .Words(texts) => .Some(array_of([o for t in texts if ns(t) is .Some(o)]))
-        .Pairs(pairs) => {
-            let d = Value.new_dict(Value.dict_cls())
-            for (key, text) in pairs { if ns(key) is .Some(k) && ns(text) is .Some(t) { Value.put(d, t, k) } }
-            .Some(d)
-        }
+        .Pairs(pairs) => .Some(dict_of([(key.clone(), o) for (key, text) in pairs if ns(text) is .Some(o)]))
+        .Counts(counts) => .Some(dict_of([(key.clone(), int(value)) for (key, value) in counts]))
+        .Amounts(amounts) => .Some(dict_of([(key.clone(), real(value)) for (key, value) in amounts]))
         .Bytes(bytes) => .Some(data_of(bytes))
     }
+}
+
+priv fn dict_of(entries: [(str, Obj)]) -> Obj needs { Value, Text } {
+    let d = Value.new_dict(Value.dict_cls())
+    for (key, o) in entries { if ns(key) is .Some(k) { Value.put(d, o, k) } }
+    d
 }
 
 /// Everything saved under `domain`, an app's bundle identifier. Values of a shape Perch never

@@ -45,3 +45,21 @@ test "lists and data come back as they were" {
     assert split_list(" a, b ,,c") == ["a", "b", "c"]
     assert split_lines("one\n\n two ") == ["one", "two"]
 }
+
+test "a table of numbers is read in either form, and only whole numbers count uses" {
+    let t = Table.new()
+    assert t.counts(LAUNCHER_USES).is_empty() && t.amounts(RATES_VALUES).is_empty()
+    t.apply(counts(LAUNCHER_USES, [("app./A.app", 3), ("b", 1)]))
+    t.apply(amounts(RATES_VALUES, [("USD", 1.0), ("EUR", 0.9)]))
+    assert t.counts(LAUNCHER_USES) == [("app./A.app", 3), ("b", 1)]
+    assert t.amounts(RATES_VALUES) == [("USD", 1.0), ("EUR", 0.9)]
+    assert t.take_changes() == [LAUNCHER_USES.clone(), RATES_VALUES.clone()]
+    // What holds only whole numbers on disk may still be meant as numbers, and the other way round.
+    assert t.amounts(LAUNCHER_USES) == [("app./A.app", 3.0), ("b", 1.0)]
+    assert t.counts(RATES_VALUES).is_empty()
+    t.load(LAUNCHER_USES, .Amounts { amounts: [("b", 2.0)] })
+    assert t.counts(LAUNCHER_USES) == [("b", 2)]
+    // A table of texts is none of both, and an empty table has no form.
+    t.load(LAUNCHER_USES, .Pairs { pairs: [("b", "2")] })
+    assert t.counts(LAUNCHER_USES).is_empty() && t.amounts(LAUNCHER_USES).is_empty()
+}

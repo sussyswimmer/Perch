@@ -15,6 +15,7 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner
     if s.look_at != 0.0 { sh.every("outside-switched", std.time.millis(500), wrap(.SwitchedTick)) }
     // Nobody is at a Mac that sleeps or is locked, so nothing is counted there.
     if s.usage.counting && is_there(w) { sh.every("outside-usage", std.time.millis(30_000), wrap(.UsageTick)) }
+    if s.usage.track.again != 0.0 { sh.every("outside-usage-again", std.time.millis(1000), wrap(.UsageAgain)) }
 }
 
 /// The tiles of this package: Events, Weather, Toggles, ScreenTime and Focus.

@@ -15,6 +15,11 @@ pub struct Keys {
     priv changed: bool = true
     priv told: settings.KeyUse = settings.KeyUse {}
     priv recorder: Option<mac_input.Monitor> = Option.None
+    /// The window the recorder listens to, by macOS's number, or 0. Word of the keys in Perch's other
+    /// windows comes as well.
+    priv window: i64 = 0
+    /// Hears when that window loses the keys.
+    priv ear: Option<mac_menus.Watch> = Option.None
 }
 
 fn Keys.open(box: mac.Inbox) -> Keys { Keys { list: settings.Registry.new(), held: mac_input.HotKeys.open(box) } }
@@ -45,14 +50,34 @@ fn Keys.refresh(mut k: Keys, now: f64, looking: bool) -> Option<settings.KeyUse>
     .Some(use_now)
 }
 
-/// The keys go to the recorder, and to nothing else in Perch.
-fn Keys.record(mut k: Keys, on: bool, door: mac.Door) needs { Loop } {
-    if k.recorder is .Some(m) { m.stop(); k.recorder = .None }
-    if on { k.recorder = mac_input.watch_own([mac.KEY_DOWN], door.area.to_u8(), door.box, mac_input.Rule { keep: .EveryKey, window: 0 }) }
-    k.pause(on)
+/// The keys of this window go to the recorder and to nothing else, until `stop_recording`. Other windows
+/// keep theirs. False when that cannot be: then nothing is recorded.
+fn Keys.record(mut k: Keys, host: u64, door: mac.Door) -> bool needs { Loop } {
+    k.stop_recording()
+    let .Some(window) = mac_menus.window_number(host) else { return false }
+    let .Some(m) = mac_input.watch_own([mac.KEY_DOWN], door.area.to_u8(), door.box, mac_input.Rule { keep: .EveryKey, window }) else { return false }
+    k.recorder = .Some(m)
+    k.window = window
+    k.ear = .Some(mac_menus.watch_mac([.WindowLostKeys, .WindowClosing], door.tag(LEFT), door.box))
+    k.pause(true)
+    true
 }
 
-fn Keys.close(mut k: Keys) needs { Loop } {
+fn Keys.stop_recording(mut k: Keys) needs { Loop } {
     if k.recorder is .Some(m) { m.stop(); k.recorder = .None }
+    if k.ear is .Some(e) { e.stop(); k.ear = .None }
+    // Only what the recorder paused: another part of Perch may be recording.
+    if k.window != 0 { k.pause(false) }
+    k.window = 0
+}
+
+/// Whether a key that went down somewhere in Perch is one to record.
+fn Keys.records(k: Keys, what: mac_input.Watch) -> bool { k.is_listening_to(.Some(what.window)) && !what.again }
+
+/// Whether the recorder listens to this window.
+fn Keys.is_listening_to(k: Keys, window: Option<i64>) -> bool { k.window != 0 && window == .Some(k.window) }
+
+fn Keys.close(mut k: Keys) needs { Loop } {
+    k.stop_recording()
     k.held.close()
 }

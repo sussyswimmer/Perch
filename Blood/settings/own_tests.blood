@@ -9,17 +9,68 @@ priv fn combo(code: u32, mods: u32) -> Option<launcher.Combo> { .Some(launcher.C
 
 test "the file the Swift app writes reads, and ours has the same shape" {
     let text = "[\n  {\n    \"action\" : {\n      \"kind\" : \"url\",\n      \"value\" : \"https:\\/\\/example.com\"\n    },\n    \"combo\" : {\n      \"code\" : 9,\n      \"mods\" : 768\n    },\n    \"id\" : \"A\"\n  },\n  {\n    \"action\" : {\n      \"kind\" : \"script\",\n      \"value\" : \"say hi\"\n    },\n    \"id\" : \"B\"\n  }\n]"
-    let list = read_own(.Some(text))
+    let list = read_bindings(text) ?? []
     assert list == [
         Binding { id: "A", combo: combo(9, 768), kind: .Url, value: "https://example.com" }
         Binding { id: "B", kind: .Script, value: "say hi" }
     ]
     let back = own_text(list)
-    assert read_own(.Some(back.clone())) == list
+    assert read_bindings(back) == .Some(list.clone())
     assert !back.contains("null") && back.contains("\n")
-    assert read_own(.None) == standard_own()
-    assert read_own(.Some("[{\"id\":\"A\",\"action\":{\"kind\":\"fax\",\"value\":\"\"}}]")) == standard_own()
-    assert read_own(.Some("[]")).is_empty()
+    assert read_bindings("[]") == .Some([])
+}
+
+/// A disk that gives out nothing and takes nothing.
+layer Dead(): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { fail std.sys.io(.Other { code: 5 }, path) }
+    fn write_all(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail std.sys.io(.Other { code: 28 }, "") }
+    ..
+}
+
+test "a file with a kind this version does not know is kept under another name" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live } {
+        assert load_own("/p", 7) == .OwnRead(standard_own())
+        for (now, text) in [(7i64, "[{\"id\":\"A\",\"action\":{\"kind\":\"fax\",\"value\":\"\"}}]"), (8, "[{\"id\":")] {
+            assert save_own("/p", text) == .OwnSaved { well: true }
+            assert load_own("/p", now) == .OwnRead(standard_own())
+            assert save_own("/p", own_text(standard_own())) == .OwnSaved { well: true }
+            assert std.sys.Fs.read_text("/p/shortcuts-unreadable-${now}.json")? == text
+        }
+        assert load_own("/p", 9) == .OwnRead(standard_own())
+    }
+}
+
+test "shortcuts that the disk does not give out are never written over" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Counting } {
+        let mine: Vec<Binding> = [Binding { id: "mine", kind: .Url, value: "https://example.com" }]
+        assert save_own("/p", own_text(mine)) == .OwnSaved { well: true }
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(100.0))
+        let first = provide { Dead() } { load_own("/p", 7) }
+        assert step(mut s, move first, mut p, w) == [own_trouble("Your shortcuts could not be read")]
+        // A change waits for the file. Nothing is written, not even at the end.
+        assert step(mut s, .AddOwn, mut p, w).is_empty() && step(mut s, .News(.Quitting), mut p, w).is_empty()
+        assert step(mut s, .OwnAgain, mut p, world.World.new(109.0)).is_empty()
+        assert step(mut s, .OwnAgain, mut p, world.World.new(110.0)) == [.Read { pane: "" }]
+        assert step(mut s, .OwnStuck, mut p, world.World.new(110.0)).is_empty()
+        let out = step(mut s, load_own("/p", 8), mut p, world.World.new(120.0))
+        assert [b.id.clone() for b in s.own] == ["mine", "id1"]
+        assert out[0] == .SaveOwn { text: own_text(s.own) }
+    }
+}
+
+test "shortcuts that could not be saved are saved again, and told once" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Counting } {
+        let (s, p, w) = (State { own_read: true }, prefs.Table.new(), world.World.new(100.0))
+        let _ = step(mut s, .AddOwn, mut p, w)
+        let failed = provide { Dead() } { save_own("/p", own_text(s.own)) }
+        assert step(mut s, move failed, mut p, w) == [own_trouble("Your shortcuts could not be saved")]
+        assert step(mut s, .OwnAgain, mut p, world.World.new(109.0)).is_empty()
+        assert step(mut s, .OwnAgain, mut p, world.World.new(110.0)) == [.SaveOwn { text: own_text(s.own) }]
+        assert step(mut s, .OwnSaved { well: false }, mut p, world.World.new(110.0)).is_empty()
+        assert step(mut s, .News(.Quitting), mut p, w) == [.SaveOwn { text: own_text(s.own) }]
+        assert step(mut s, .OwnSaved { well: true }, mut p, w).is_empty() && step(mut s, .News(.Quitting), mut p, w).is_empty()
+    }
 }
 
 test "what a shortcut is called" {

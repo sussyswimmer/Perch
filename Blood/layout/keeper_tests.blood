@@ -1,0 +1,89 @@
+/// The layout file from the launch to the end, on a disk that fails now and then.
+namespace layout
+
+const HOME: str = "/Perch"
+
+/// The file of an earlier version, which is moved over when it is read.
+priv fn earlier() -> str needs { Ids } {
+    let l = first([])
+    l.spaces[0].pinned.push("/Applications/Safari.app")
+    l.to_json()
+}
+
+priv fn found() -> Found needs { Ids, std.sys.Fs } { load(HOME, Moved {}, 5, { _ => false }, || first([])) }
+
+priv fn lay(text: str) needs { std.sys.Fs } { assert write_file("${HOME}/${FILE}", text, MODE) is .None }
+
+/// Sends what is due, and tells how it went.
+priv fn sent(mut k: Keeper, l: Layout, now: f64, last: bool = false) -> Option<Outcome> needs { std.sys.Fs } {
+    let p = k.due(l, now, last)?
+    .Some(k.heard(p.write(), now))
+}
+
+test "the looks are this version's only once a save went well" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
+        let before = earlier()
+        lay(before)
+        let f = found()
+        assert f.changed && !f.copies.is_empty()
+        let k = Keeper.at(HOME)
+        assert !k.take(f, 100.0) && k.pace() != 0 && k.due(f.layout, 103.0, false) is .None
+        provide { Shaky(.Write, ALWAYS, BROKEN) } {
+            assert sent(mut k, f.layout, 103.5) == .Some(Outcome { tell: true })
+            // The next one comes without a change, and is not told again.
+            assert sent(mut k, f.layout, 113.0) is .None && k.pace() != 0
+            assert sent(mut k, f.layout, 113.5) == .Some(Outcome {})
+        }
+        // The file from before the change is still there, as its copy could not be written.
+        assert std.sys.Fs.read_text("${HOME}/${FILE}")? == before
+        assert sent(mut k, f.layout, 123.5) == .Some(Outcome { looks: true }) && k.pace() == 0
+        for name in f.copies { assert std.sys.Fs.read_text("${HOME}/${name}")? == before }
+        assert std.sys.Fs.read_text("${HOME}/${FILE}")? == f.layout.to_json()
+        k.changed(130.4)
+        assert sent(mut k, f.layout, 130.5) == .Some(Outcome {})
+    }
+}
+
+test "without the safety copy the file is not written over" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
+        let before = earlier()
+        lay(before)
+        let f = found()
+        let k = Keeper.at(HOME)
+        let _ = k.take(f, 100.0)
+        // Only the copy fails, with all its tries.
+        provide { Shaky(.Write, 3, BROKEN) } { assert sent(mut k, f.layout, 104.0) == .Some(Outcome { tell: true }) }
+        assert std.sys.Fs.read_text("${HOME}/${FILE}")? == before
+        assert sent(mut k, f.layout, 114.0) == .Some(Outcome { looks: true })
+        assert std.sys.Fs.read_text("${HOME}/${f.copies[0]}")? == before
+    }
+}
+
+test "a file that the disk does not give out is never written, and read again" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
+        let mine = found().layout
+        lay(mine.to_json())
+        let k = Keeper.at(HOME)
+        let f = provide { Shaky(.Read, ALWAYS, BROKEN) } { found() }
+        assert k.take(f, 100.0)
+        k.changed(101.4)
+        assert k.due(f.layout, 105.0, true) is .None && !k.reads_again(109.0) && k.reads_again(110.0)
+        // The person hears of it once.
+        assert !k.take(f, 110.0) && !k.reads_again(111.0) && k.pace() != 0
+        let again = found()
+        assert !k.take(again, 120.0) && again.layout == mine && k.pace() == 0
+    }
+}
+
+test "the last save takes what is not certain to be on the disk" {
+    let k = Keeper.at(HOME)
+    let l = provide { std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } { first([]) }
+    let _ = k.take(Found { layout: l.clone() }, 100.0)
+    assert k.due(l, 100.0, true) is .None
+    k.changed(100.4)
+    assert k.due(l, 100.1, false) is .None && k.due(l, 100.1, true) is .Some(_)
+    // No answer yet.
+    assert k.due(l, 100.2, false) is .None && k.due(l, 100.2, true) is .Some(_)
+    let _ = (k.heard(true, 100.3), k.heard(true, 100.3))
+    assert k.due(l, 100.4, true) is .None
+}

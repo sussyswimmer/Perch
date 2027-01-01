@@ -3,7 +3,7 @@ namespace notes
 
 pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
     // Nothing may be written before the file was read, or it would be lost.
-    if !s.loaded && !(msg is .News(_) | .Loaded(_)) {
+    if !s.loaded && !(msg is .News(_) | .Loaded(_) | .Stuck | .Tick) {
         if is_on(p) { s.waiting.push(move msg) }
         return
     }
@@ -11,10 +11,13 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .News(news) => s.hear(news, p, w, mut out)
         .Loaded(notes) => if !s.loaded {
             s.loaded = true
+            s.track = layout.Track {}
             s.notes = notes.clone()
             s.current = s.first_id()
             for one in std.mem.replace(mut s.waiting, []) { update(mut s, one.clone(), p, w, mut out) }
         }
+        .Stuck => if s.track.heard(false, w.now()) { out.push(trouble("Your notes could not be read")) }
+        .Saved { well } => if s.track.heard(well, w.now()) { out.push(trouble("Your notes could not be saved")) }
         .Show { id } => if is_on(p) { s.choose(id); s.show(w, mut out) }
         .ShowNew => if is_on(p) { s.add("", w, mut out); s.show(w, mut out) }
         .Toggle => if s.open { s.close(w, mut out) } else if is_on(p) { s.show(w, mut out) }
@@ -26,7 +29,9 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .Menu => out.push(.Menu([film.item(n.title(), .Choose { id: n.id.clone() }) for n in s.notes]))
         .Carry => out.push(.Carry)
         .Dressed => s.dressed = s.open
-        .Tick => if s.save_at != 0.0 && w.now() >= s.save_at { s.save(w, mut out) }
+        .Tick => if (s.save_at != 0.0 && w.now() >= s.save_at) || s.track.is_due(w.now()) {
+            if s.loaded { s.save(w, mut out) } else { s.track.again = 0.0; out.push(.Read) }
+        }
     }
 }
 
@@ -36,7 +41,7 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
             s.waiting = []
             if s.open { s.close(w, mut out) }
         }
-        .Quitting => if s.save_at != 0.0 { s.save(w, mut out) }
+        .Quitting => if s.loaded && (s.save_at != 0.0 || s.track.is_open()) { s.save(w, mut out) }
         _ => {}
     }
 }
@@ -85,5 +90,9 @@ priv fn State.put(mut s: State, text: str, w: world.World) {
 
 priv fn State.save(mut s: State, w: world.World, mut out: Vec<Ask>) {
     s.save_at = 0.0
-    if !w.demo { out.push(.Save { json: write(s.notes) }) }
+    if w.demo { return }
+    s.track.sent()
+    out.push(.Save { json: write(s.notes) })
 }
+
+priv fn trouble(title: str) -> Ask { .Shared(world.tell("notes", "exclamationmark.triangle", title, "Perch tries again")) }

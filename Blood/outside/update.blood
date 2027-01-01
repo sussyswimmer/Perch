@@ -117,10 +117,16 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .KeepAwake { minutes } => out.push(.KeepAwake { minutes })
         .LetSleep => out.push(.LetSleep)
         .UsageTick => out.push(.LookIdle)
-        .UsageRead(text) => if !s.usage.loaded {
+        .UsageRead(days) => if !s.usage.loaded {
             s.usage.loaded = true
-            s.usage.days = read_usage(text)
+            s.usage.days = move days
+            s.usage.track = layout.Track {}
             s.count(p, w, mut out)
+        }
+        .UsageStuck => if s.usage.track.heard(false, w.now()) { out.push(usage_trouble("Your screen time could not be read")) }
+        .UsageSaved { well } => if s.usage.track.heard(well, w.now()) { out.push(usage_trouble("Your screen time could not be saved")) }
+        .UsageAgain => if s.usage.track.is_due(w.now()) {
+            if s.usage.loaded { s.save_usage(w, mut out) } else { s.usage.track.again = 0.0; out.push(.ReadUsage) }
         }
         .Idle(seconds) => if s.usage.counting { s.usage.account(seconds, is_there(w), front_path(w), w.here) }
         .Wish(ask) => out.push(.Shared(move ask))
@@ -473,5 +479,8 @@ priv fn State.save_usage(mut s: State, w: world.World, mut out: Vec<Ask>) {
     if !s.usage.loaded || w.demo { return }
     if s.usage.counting { s.usage.account(0.0, is_there(w), s.usage.front.clone(), w.here) }
     s.usage.prune(w.here)
-    out.push(.WriteUsage(s.usage.written()))
+    s.usage.track.sent()
+    out.push(.WriteUsage(s.usage.days.clone()))
 }
+
+priv fn usage_trouble(title: str) -> Ask { .Shared(world.tell("screen time", "exclamationmark.triangle", title, "Perch tries again")) }

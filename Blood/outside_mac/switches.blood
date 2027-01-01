@@ -79,20 +79,43 @@ fn turn(id: str, on: bool) -> Option<outside.Known> needs { Work } {
 
 // The hot corners.
 
-/// Off keeps what each corner did, for when they are turned on again.
 priv fn set_corners(on: bool) -> bool needs { Work } {
     let own = mac.own_bundle_id()
     if own == "" { return false }
+    let ran = mac_system.run(DEFAULTS, ["read", own.clone(), SAVED_CORNERS])
+    let .Some(kept) = kept_from(ran, { || !(mac_system.stored_setting(own, SAVED_CORNERS) is .Nothing) }) else { return false }
+    turn_corners(on, mac_system.hot_corners(), kept, { corners => mac_system.set_hot_corners(corners) }) { corners =>
+        if corners.is_empty() { mac_system.write_setting(own, SAVED_CORNERS, .None) } else { mac_system.run(DEFAULTS, words_for(own, corners)).status == 0 }
+    }
+}
+
+/// What an earlier time wrote down, or nothing when it is there and did not come out this time: then
+/// writing would take the place of something nobody has seen. Without a list the tool fails too.
+fn kept_from(ran: mac_system.Ran, is_there: || -> bool) -> Option<Vec<(str, i64)>> {
+    if ran.status == 0 && !ran.late { return .Some(read_corners(ran.out)) }
+    if is_there() { .None } else { .Some([]) }
+}
+
+/// Off keeps what each corner did, for when they are turned on again. `set` changes the corners and
+/// `keep` the list that is written down; both answer whether it went well.
+fn turn_corners(on: bool, now: [(str, i64)], kept: [(str, i64)], set: |[(str, i64)]| -> bool, keep: |[(str, i64)]| -> bool) -> bool {
     if on {
-        let kept = read_corners(mac_system.run(DEFAULTS, ["read", own.clone(), SAVED_CORNERS]).out)
-        if !mac_system.set_hot_corners(kept) { return false }
-        let _ = mac_system.write_setting(own, SAVED_CORNERS, .None)
+        // The list is the only place that still knows, so it goes last.
+        if !set(kept) { return false }
+        let _ = keep([])
         return true
     }
-    let now = mac_system.hot_corners()
     // Nothing is taken away that is not written down first.
-    if now.is_empty() || mac_system.run(DEFAULTS, words_for(own, now)).status != 0 { return false }
-    mac_system.set_hot_corners([(key.clone(), 1i64) for (key, _) in now])
+    if now.is_empty() || !keep(joined(now, kept)) { return false }
+    set([(key.clone(), 1i64) for (key, _) in now])
+}
+
+/// What is written down when the corners go off: what they do now, and what an earlier time already
+/// wrote down for the others. Those are off since then, and would otherwise be lost.
+fn joined(now: [(str, i64)], kept: [(str, i64)]) -> Vec<(str, i64)> {
+    let out: Vec<(str, i64)> = [(key.clone(), value) for (key, value) in now]
+    for (key, value) in kept { if !now.any({ one => one.0 == key }) { out.push((key.clone(), value)) } }
+    out
 }
 
 /// The words after `defaults` that save the corners as a list of names and numbers.

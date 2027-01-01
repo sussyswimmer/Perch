@@ -5,7 +5,8 @@ namespace perch
 pub enum Job {
     Ask(core.Ask)
     /// Writes the layout; `copies` are kept first, from the file's text before the change.
-    SaveLayout { dir: str, json: str, original: str, copies: Vec<str>, moved: bool }
+    /// Answered with `Answer.Saved`.
+    SaveLayout(layout.Parcel)
     /// Puts the system Dock away, or back. `asked` when the user switched it.
     SystemDock { hide: bool, asked: bool }
     /// Puts the system Dock away again when something brought it back.
@@ -27,6 +28,7 @@ pub enum Job {
 pub enum Answer {
     Say(core.Msg)
     Painted { number: u64, picture: Option<mac_screen.Picture> }
+    Saved { well: bool }
 }
 
 /// The ways to the workers. The jobs of one feature go to one worker, so they are done in the order
@@ -78,6 +80,9 @@ fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac
             if job is .Paint { number, want } {
                 let _ = answers.send(.Painted { number, picture: painted(want, mut brush) })
                 let _ = box.put(mac.Note { kind: .Job })
+            } else if job is .SaveLayout(parcel) {
+                let _ = answers.send(.Saved { well: parcel.write() })
+                let _ = box.put(mac.Note { kind: .Job })
             } else {
                 perform(job, box, { move msg =>
                     let _ = answers.send(.Say(move msg))
@@ -99,16 +104,13 @@ fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker, std.
         .Ask(.Dock(.Quit { pid })) => { let _ = mac_windows.quit_app(pid) }
         .Ask(.Shared(ask)) => fulfil(ask)
         .Ask(_) => {}
-        .SaveLayout { dir, json, original, copies, moved } => {
-            layout.keep(dir, original, copies)
-            if layout.save(dir, json) && moved { tell(.LooksSaved) }
-        }
         .SystemDock { hide, asked } => if hide { let _ = mac_windows.SystemDock.hide() } else { mac_windows.SystemDock.restore(asked) }
         .WatchSystemDock { dragging } => {
             mac_windows.SystemDock.keep_hidden()
             mac_windows.SystemDock.note_if_showing(dragging)
         }
-        .Paint { .. } => {}
+        // `work` sees to these.
+        .Paint { .. } | .SaveLayout(_) => {}
         .Notes(j) => notes_mac.work(j, door(core.NOTES, box), { move m => tell(.Notes(move m)) })
         .Folders(j) => folders_mac.work(j, door(core.FOLDERS, box), { move m => tell(.Folders(move m)) })
         .Hover(j) => hover_mac.work(j, door(core.HOVER, box), { move m => tell(.Hover(move m)) })

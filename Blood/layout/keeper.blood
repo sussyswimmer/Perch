@@ -1,0 +1,82 @@
+/// When the layout is written, and what must lie beside it first.
+namespace layout
+
+/// How long changes to the layout are gathered before they are written.
+pub const SAVE_DELAY: f64 = 0.4
+
+/// When a layout that was changed for this version is written. A launch that fails before then leaves the
+/// old file.
+const MOVE_DELAY: f64 = 3.5
+
+/// What Perch knows of the layout file while it runs.
+pub struct Keeper {
+    dir: str
+    /// The file was read, or there is none. Nothing is written before that.
+    read: bool = false
+    /// When the layout is written, or 0 for no change.
+    save_at: f64 = 0.0
+    /// The file from before its first change, and the names to keep it under. They stay here until a save
+    /// went well.
+    original: str = ""
+    copies: Vec<str> = []
+    /// The next save that goes well also settles that the looks are this version's.
+    moved: bool = false
+    track: Track = Track {}
+}
+
+/// One save, for a worker.
+@derive(Eq, Show)
+pub struct Parcel { dir: str, json: str, original: str, copies: Vec<str> }
+
+pub fn Keeper.at(dir: str) -> Keeper { Keeper { dir: dir.clone() } }
+
+/// Takes in what came of reading. True when the person is to hear that the file does not come.
+pub fn Keeper.take(mut k: Keeper, found: Found, now: f64) -> bool {
+    if found.stuck { return k.track.heard(false, now) }
+    k.read = true
+    k.track = Track {}
+    k.original = found.original.clone()
+    k.copies = found.copies.clone()
+    k.save_at = if found.fresh { now + SAVE_DELAY } else if found.changed { now + MOVE_DELAY } else { 0.0 }
+    k.moved = k.save_at != 0.0
+    false
+}
+
+/// The layout is another one, to be written at `time`, or with a change from before that is not written yet.
+pub fn Keeper.changed(mut k: Keeper, time: f64) { if k.read && k.save_at == 0.0 { k.save_at = time } }
+
+/// How often, in milliseconds, someone must look whether something is due. 0 for never.
+pub fn Keeper.pace(k: Keeper) -> i64 { if k.save_at != 0.0 { 200 } else if k.track.again != 0.0 { 1000 } else { 0 } }
+
+/// Whether it is time to read the file again that the disk did not give out.
+pub fn Keeper.reads_again(k: Keeper, now: f64) -> bool { !k.read && k.track.is_due(now) }
+
+/// What is to be written now. `last` is before the end, when everything goes that is not certain to be on
+/// the disk.
+pub fn Keeper.due(mut k: Keeper, l: Layout, now: f64, last: bool) -> Option<Parcel> {
+    if !k.read { return .None }
+    let time = (k.save_at != 0.0 && now >= k.save_at) || k.track.is_due(now)
+    if !time && !(last && (k.save_at != 0.0 || k.track.is_open())) { return .None }
+    k.save_at = 0.0
+    k.track.sent()
+    .Some(Parcel { dir: k.dir.clone(), json: l.to_json(), original: k.original.clone(), copies: k.copies.clone() })
+}
+
+/// What a save comes to.
+@derive(Copy, Eq, Show)
+pub struct Outcome {
+    /// The person is to hear that it failed.
+    pub tell: bool = false
+    /// The file has the looks of this version now.
+    pub looks: bool = false
+}
+
+pub fn Keeper.heard(mut k: Keeper, well: bool, now: f64) -> Outcome {
+    let tell = k.track.heard(well, now)
+    let looks = well && k.moved
+    if well { k.moved = false; k.original = ""; k.copies = [] }
+    Outcome { tell, looks }
+}
+
+/// Writes the layout, but not before the file it replaces lies under its other names.
+pub fn Parcel.write(p: Parcel) -> bool needs { std.sys.Fs } { keep(p.dir, p.original, p.copies) && save(p.dir, p.json) }

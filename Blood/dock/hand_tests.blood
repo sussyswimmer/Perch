@@ -317,6 +317,19 @@ test "files go to the tile they are let go over" {
     assert s.aim == ""
 }
 
+test "a Folder and Downloads leave what is let go over them to the bar" {
+    for kind in [layout.Kind.Folder, .Downloads] {
+        let s = with([icon("a", SAFARI), tile("f", kind, .Compact), tile("s", .Shelf, .Compact)])
+        let (pieces, _, _) = s.pieces(prefs.Table.new())
+        let (x, y) = corner(pieces[1])
+        let _ = told(mut s, .Aimed { x, y, files: true })
+        assert s.aim == ""
+        let asks = told(mut s, .Dropped { x, y, files: [MAIL.clone(), "/a.txt"], folders: ["/b"], link: "" })
+        assert saves(asks) == 2 && asks.contains(Ask.Shelve { files: ["/a.txt"] }) && !asks.any({ a => a is .DroppedOn { .. } })
+        assert s.has_app(MAIL) && s.layout.tiles().any({ t => t.kind == layout.Kind.Folder && t.path == .Some("/b") })
+    }
+}
+
 priv fn saved(asks: [Ask]) -> bool { asks.any({ a => a is .SaveLayout }) }
 
 test "what the Library and the settings change in the dock is saved each time" {

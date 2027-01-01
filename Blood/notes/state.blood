@@ -18,12 +18,16 @@ pub struct State {
     pub waiting: Vec<Msg> = []
     /// When the changes are written, or 0 while there are none.
     pub save_at: f64 = 0.0
+    pub track: layout.Track = layout.Track {}
 }
 
 @derive(Eq, Show)
 pub enum Msg {
     News(world.News)
     Loaded(Vec<Note>)
+    /// The file is there, but the disk does not give it out.
+    Stuck
+    Saved { well: bool }
     /// Opens the window, with the note of this id when it still exists.
     Show { id: str }
     ShowNew
@@ -44,12 +48,15 @@ pub enum Msg {
 
 @derive(Eq, Show)
 pub enum Ask {
+    /// Reads the file again.
+    Read
     Save { json: str }
     /// A list of choices below the title.
     Menu(Vec<film.Entry<Msg>>)
     /// Brings the window to the front, with the keys in the text.
     Front
     Carry
+    Shared(world.Ask)
 }
 
 /// Whether the person has the notes switched on.

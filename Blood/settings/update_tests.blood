@@ -58,11 +58,23 @@ test "a part that needs a permission says why before macOS asks" {
     }
 }
 
+test "recording ends when the window loses the keys" {
+    provide { Counting } {
+        let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
+        assert step(mut s, .Record { id: "tally" }, mut p, w) == [.Recording { on: true }]
+        assert step(mut s, .KeysLost, mut p, w) == [.Recording { on: false }]
+        assert s.recording == ""
+        // What was pressed before word of it came belongs to nobody, and there is nothing to end twice.
+        assert step(mut s, .Recorded { code: 5, mods: launcher.COMMAND }, mut p, w).is_empty()
+        assert step(mut s, .KeysLost, mut p, w).is_empty()
+    }
+}
+
 test "keys are recorded for a shortcut, and hot keys rest meanwhile" {
     provide { Counting } {
         let (s, p, w) = (State {}, prefs.Table.new(), world.World.new(0.0))
         p.set_flag(prefs.SHORTCUTS_ENABLED, true)
-        let out = step(mut s, .OwnRead(.None), mut p, w)
+        let out = step(mut s, .OwnRead(standard_own()), mut p, w)
         assert s.own.len() == 3 && out.len() == 1 && out[0] is .Keys { .. }
         assert step(mut s, .Record { id: "user.focus" }, mut p, w) == [.Recording { on: true }]
         assert step(mut s, .Recorded { code: 5, mods: 0 }, mut p, w) == [.Beep]
@@ -122,6 +134,16 @@ test "a snippet is pasted as it is now, not as it was when the list was read las
         assert step(mut s, .Snippets([]), mut p, w).is_empty()
         ran(mut s, .Snippet, ";sig", mut p, w, .Read { pane: "shortcuts" })
         assert step(mut s, .Snippets([]), mut p, w) == [.Shared(world.tell("settings", "text.badge.xmark", "No snippet ;sig", "It was removed or renamed"))]
+    }
+}
+
+test "a snippet is pasted from the last list when the disk does not give out a new one" {
+    provide { Counting } {
+        let (s, p, w) = (State { own_read: true }, prefs.Table.new(), world.World.new(0.0))
+        s.snippets = [launcher.Snippet { id: "1", trigger: ";sig", text: "old" }]
+        ran(mut s, .Snippet, ";sig", mut p, w, .Read { pane: "shortcuts" })
+        assert step(mut s, .SnippetsStuck, mut p, w) == [.Snippet { text: "old" }]
+        assert s.snippets.len() == 1 && step(mut s, .SnippetsStuck, mut p, w).is_empty()
     }
 }
 

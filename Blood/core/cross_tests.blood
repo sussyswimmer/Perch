@@ -279,6 +279,18 @@ test "files dropped on a shelf are on it" {
     }
 }
 
+test "a file that could not be saved is told, whichever feature it belongs to" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Notes(.Loaded([])))
+        for msg in [Msg.Notes(.Saved { well: false }), Msg.Settings(.OwnSaved { well: false }), Msg.Outside(.UsageSaved { well: false })] {
+            s.asks = []
+            s.say(msg.clone())
+            assert s.asks.any({ a => a is .Shared(.Tell { .. }) })
+        }
+    }
+}
+
 test "the panel tells the gauges which of its tabs is open, and closes before the displays sleep" {
     provide { Counting } {
         let s = with_tiles([])

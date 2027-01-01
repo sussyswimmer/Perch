@@ -25,21 +25,15 @@ pub fn write(notes: [Note]) -> str {
 }
 
 /// Reads the notes in `dir`. A file this version cannot read is moved aside, never written over.
-pub fn load(dir: str, now: i64) -> Vec<Note> needs { std.sys.Fs } {
-    let path = "${dir}/${FILE}"
-    let there = std.sys.Fs.exists(path) catch { _ => false }
-    if !there { return [] }
-    let json = std.sys.Fs.read_text(path) catch { _ => "" }
-    if read(json) is .Some(all) { return all }
-    std.sys.Fs.rename(path, "${dir}/notes-unreadable-${now}.json") catch { _ => {} }
-    []
+pub fn load(dir: str, now: i64) -> Msg needs { std.sys.Fs } {
+    match layout.open_file("${dir}/${FILE}", now, { text => read(text) }) {
+        .Read(all) => .Loaded(move all)
+        .New => .Loaded([])
+        .Stuck => .Stuck
+    }
 }
 
 /// Writes the notes in one step. The file is for this person alone from its first byte on.
-pub fn save(dir: str, json: str) -> bool needs { std.sys.Fs } {
-    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
-    let file = std.sys.AtomicFile.create("${dir}/${FILE}", 0o600u32) catch { _ => return false }
-    file.write_all(std.bytes.of_str(json)) catch { _ => { std.sys.AtomicFile.abort(move file); return false } }
-    std.sys.AtomicFile.commit(move file) catch { _ => return false }
-    true
+pub fn save(dir: str, json: str) -> Msg needs { std.sys.Fs } {
+    .Saved { well: layout.write_file("${dir}/${FILE}", json, 0o600) is .None }
 }

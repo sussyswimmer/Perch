@@ -15,6 +15,9 @@ pub enum Value {
     Word { text: str }
     Words { texts: Vec<str> }
     Pairs { pairs: Vec<(str, str)> }
+    /// A table of text to whole numbers, and one to numbers of which some are not whole.
+    Counts { counts: Vec<(str, i64)> }
+    Amounts { amounts: Vec<(str, f64)> }
     /// JSON and other data, as it was written.
     Bytes { bytes: Vec<u8> }
 }
@@ -83,6 +86,28 @@ pub fn Table.words(t: Table, key: str) -> Vec<str> {
 pub fn Table.pairs(t: Table, key: str) -> Vec<(str, str)> {
     match t.saved.get_cloned(key) { .Some(.Pairs { pairs }) => pairs.clone(), _ => [] }
 }
+
+/// A table of text to whole numbers. Nothing of it counts when one of them is not whole.
+pub fn Table.counts(t: Table, key: str) -> Vec<(str, i64)> {
+    match t.saved.get_cloned(key) {
+        .Some(.Counts { counts }) => counts.clone()
+        .Some(.Amounts { amounts }) => if amounts.all({ one => is_whole(one.1) }) { [(name.clone(), value.to_i64()) for (name, value) in amounts] } else { [] }
+        _ => []
+    }
+}
+
+/// A table of text to numbers, whole or not.
+pub fn Table.amounts(t: Table, key: str) -> Vec<(str, f64)> {
+    match t.saved.get_cloned(key) {
+        .Some(.Amounts { amounts }) => amounts.clone()
+        .Some(.Counts { counts }) => [(name.clone(), value.to_f64()) for (name, value) in counts]
+        _ => []
+    }
+}
+
+/// Past this, numbers of that kind skip some whole ones.
+priv const MOST_WHOLE: f64 = 9007199254740992.0
+priv fn is_whole(value: f64) -> bool { value.abs() <= MOST_WHOLE && value.floor() == value }
 
 /// The text of a value kept as data, for the settings Perch writes as JSON.
 pub fn Table.json(t: Table, key: str) -> Option<str> {

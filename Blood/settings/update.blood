@@ -9,6 +9,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .News(news) => match news {
             .Started => out.push(.Read { pane: "" })
             .Settings | .Facts => { s.give_keys(p, mut out); s.look_at_icons(p, mut out) }
+            .Quitting => if s.own_track.is_open() { s.keep_own(p, mut out) }
             _ => {}
         }
         .Show { pane } => s.show(pane, p, mut out)
@@ -52,10 +53,9 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             s.layout = .Some(move layout)
             s.see_to_names(mut out)
         }
-        .Snippets(list) => {
-            s.snippets = move list
-            for v in std.mem.replace(mut s.pasting, []) { s.paste(v, mut out) }
-        }
+        .Snippets(list) => { s.snippets = move list; s.paste_waiting(mut out) }
+        // Those of the last time are better than none.
+        .SnippetsStuck => s.paste_waiting(mut out)
         .Keys(keys) => s.keys = move keys
 
         .Edit { on } => { s.editing = on; out.push(.Edit { on }) }
@@ -80,13 +80,24 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         }))
         .RemoveChosenAndCopy => { s.chosen = ""; out.push(.ReadDock) }
 
-        .OwnRead(text) => {
-            s.own = read_own(text)
+        .OwnRead(list) => if !s.own_read {
+            // What was added while the file could not be read stays.
+            let added = [b.clone() for b in s.own if !list.any({ o => o.id == b.id })]
+            let changed = !added.is_empty()
+            s.own = move list
+            for b in move added { s.own.push(move b) }
             s.own_read = true
-            s.give_keys(p, mut out)
+            s.own_track = layout.Track {}
+            if changed { s.keep_own(p, mut out) } else { s.give_keys(p, mut out) }
+        }
+        .OwnStuck => if s.own_track.heard(false, w.now()) { out.push(own_trouble("Your shortcuts could not be read")) }
+        .OwnSaved { well } => if s.own_track.heard(well, w.now()) { out.push(own_trouble("Your shortcuts could not be saved")) }
+        .OwnAgain => if s.own_track.is_due(w.now()) {
+            if s.own_read { s.keep_own(p, mut out) } else { s.own_track.again = 0.0; out.push(.Read { pane: "" }) }
         }
         .Record { id } => s.record(if s.recording == id { "" } else { id }, mut out)
         .Recorded { code, mods } => s.recorded(code, mods, p, mut out)
+        .KeysLost => s.record("", mut out)
         .ClearKeys { id } => s.set_keys(id, .None, p, mut out)
         .Users { id, combo, users } => s.found_users(id, combo, users)
         .Exported { problem } => s.own_note = if problem == "" { own_exported(s.own.len()) } else { "Could not save: ${problem}" }
@@ -307,9 +318,12 @@ priv fn State.change_own(mut s: State, msg: Msg, p: prefs.Table, mut out: Vec<As
 priv fn State.keep_own(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
     // Nothing is written before the file was read, or the person's shortcuts would be lost.
     if !s.own_read { return }
+    s.own_track.sent()
     out.push(.SaveOwn { text: own_text(s.own) })
     s.give_keys(p, mut out)
 }
+
+priv fn own_trouble(title: str) -> Ask { .Shared(world.tell("settings", "exclamationmark.triangle", title, "Perch tries again")) }
 
 /// Tells which hot keys are wanted now. A part that went on or off changes them too.
 priv fn State.give_keys(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
@@ -400,6 +414,8 @@ priv fn State.run(mut s: State, b: Binding, p: prefs.Table, w: world.World, mut 
         .Feature => s.run_feature(v, p, mut out)
     }
 }
+
+priv fn State.paste_waiting(mut s: State, mut out: Vec<Ask>) { for v in std.mem.replace(mut s.pasting, []) { s.paste(v, mut out) } }
 
 priv fn State.paste(s: State, trigger: str, mut out: Vec<Ask>) {
     if s.snippets.find({ n => n.trigger == trigger }) is .Some(n) { out.push(.Snippet { text: n.text.clone() }) } else {

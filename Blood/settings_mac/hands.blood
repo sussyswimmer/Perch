@@ -11,6 +11,8 @@ pub layer Loop = {
 /// The marks of the notes that come back.
 const PICKED: u32 = 1
 const PERMITTED: u32 = 2
+/// A window of Perch no longer has the keys.
+const LEFT: u32 = 3
 
 /// The list of apps is read again when it is older than this.
 const APPS_KEEP: f64 = 60.0
@@ -33,9 +35,11 @@ pub struct Hands {
     /// A window for choosing a file is up. There is one at a time.
     priv errand: Option<Errand> = Option.None
     priv calendars: Option<mac_system.CalendarStore> = Option.None
+    /// The box of the snippets that wait.
+    priv line: u64 = 0
 }
 
-pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out<settings.Msg, Job>) -> Hands { Hands { keys: Keys.open(door.box) } }
+pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out<settings.Msg, Job>) -> Hands { Hands { keys: Keys.open(door.box), line: new_line() } }
 
 /// Gives the hot keys of a feature, in place of those with the same head before. They are taken in the
 /// next `keep`, so the caller asks for another turn.
@@ -52,6 +56,8 @@ pub fn keep(mut h: Hands, s: settings.State, _p: prefs.Table, w: world.World, _d
     h.see_to_keys(s, w, mut out)
     let now = if s.open { host(.Window) } else { 0 }
     if now != h.host {
+        // The recorder belongs to the window that is gone.
+        if s.recording != "" { out.heard.push(.KeysLost) }
         h.host = now
         if now != 0 { h.dress(now); out.heard.push(.Dressed) }
     }
@@ -98,12 +104,15 @@ pub fn take(mut h: Hands, ask: settings.Ask, s: settings.State, p: prefs.Table, 
         .ReadDock => out.heard.push(.DockApps(mac.dock_apps()))
         .Pick(pick) => h.pick(pick, door)
         .Keys { head, keys } => { h.keys.give(head, keys); h.see_to_keys(s, w, mut out) }
-        .Recording { on } => { h.keys.record(on, door); h.see_to_keys(s, w, mut out) }
+        .Recording { on } => {
+            if !on { h.keys.stop_recording() } else if !h.keys.record(h.host, door) { out.heard.push(.KeysLost) }
+            h.see_to_keys(s, w, mut out)
+        }
         .FindUsers { id, combo } => {
             let apps = [(a.pid, a.name.clone()) for a in w.apps if a.bundle_id != mac.own_bundle_id()]
             out.long.push(.Users { id: id.clone(), combo, key: s.keys.keyboard().character(combo.code), apps })
         }
-        .SaveOwn { text } => out.jobs.push(.Save { path: "${w.dir}/${settings.OWN_FILE}", text: text.clone() })
+        .SaveOwn { text } => out.jobs.push(.SaveOwn { dir: w.dir.clone(), text: text.clone() })
         .Export { text } => {
             if h.errand is .Some(_) { return }
             h.errand = .Some(.Export { text: text.clone() })
@@ -117,7 +126,12 @@ pub fn take(mut h: Hands, ask: settings.Ask, s: settings.State, p: prefs.Table, 
         .OpenFile { path } => open_file(path, mut out)
         .Script { source } => out.long.push(.Script { source: source.clone(), home: w.home.clone() })
         .Shortcut { name } => out.long.push(.Shortcut { name: name.clone(), home: w.home.clone() })
-        .Snippet { text } => out.long.push(.Snippet { text: text.clone(), here: w.here.clone(), id: layout.Ids.next(), paste: (s.keys.keyboard().code("v") ?? 9).to_u16() })
+        // Whatever else puts text into the app in front has to come through here too, as a second way in
+        // would mix with this one. The v is looked for with ⌘ down: some layouts have it elsewhere then.
+        .Snippet { text } => {
+            let paste = mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V
+            if stand_in_line(h.line, Placing { text: text.clone(), here: w.here.clone(), id: layout.Ids.next(), paste }) { out.long.push(.PutIn { line: h.line }) }
+        }
         // The app shows menus and questions, moves the keys and the list, and passes the rest on.
         .Shared(_) | .Menu(_) | .Question(_) | .Focus | .ScrollTo { .. } | .Layout(_) | .Edit { .. } | .ResetIcon { .. } | .NewKeys { .. } => {}
     }
@@ -126,7 +140,7 @@ pub fn take(mut h: Hands, ask: settings.Ask, s: settings.State, p: prefs.Table, 
 pub fn note(mut h: Hands, n: mac.Note, s: settings.State, w: world.World, door: mac.Door, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
     match mac_input.heard(n) {
         .Some(.Watched { what, .. }) => {
-            if s.recording != "" && !what.again { out.heard.push(.Recorded { code: what.code.to_u32(), mods: mac_input.mods_of(what.held) }) }
+            if s.recording != "" && h.keys.records(what) { out.heard.push(.Recorded { code: what.code.to_u32(), mods: mac_input.mods_of(what.held) }) }
             return
         }
         // A hot key of another feature goes to that feature, by way of the app.
@@ -140,13 +154,15 @@ pub fn note(mut h: Hands, n: mac.Note, s: settings.State, w: world.World, door: 
     match n.mark() {
         PERMITTED => out.jobs.push(facts(w))
         PICKED => h.chosen(mac_menus.chosen(n), w, mut out)
+        LEFT => if h.keys.is_listening_to(mac_menus.window_of(n)) { out.heard.push(.KeysLost) }
         _ => {}
     }
 }
 
-/// Gives back every key. Nothing else of Settings outlives it.
+/// Gives back every key, and the clipboard if a snippet is on it. Nothing else of Settings outlives it.
 pub fn end(mut h: Hands, _s: settings.State) needs { Loop } {
     h.keys.close()
+    close_line(h.line)
     if h.calendars is .Some(c) { c.close(); h.calendars = .None }
     h.host = 0
 }
@@ -216,7 +232,7 @@ fn facts(w: world.World) -> Job needs { Loop } { .Facts { known: known(), home: 
 
 /// Reads what a pane shows. The name "" is for what is needed from the start.
 priv fn Hands.read(mut h: Hands, pane: str, p: prefs.Table, w: world.World, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
-    if pane == "" { out.jobs.push(.Own { dir: w.dir.clone() }); return }
+    if pane == "" { out.jobs.push(.Own { dir: w.dir.clone(), now: w.now().to_i64() }); return }
     if pane is "general" | "permissions" { out.jobs.push(facts(w)) }
     if settings.lists_apps(pane) && (h.apps_read == 0.0 || w.now() - h.apps_read > APPS_KEEP) {
         h.apps_read = w.now()

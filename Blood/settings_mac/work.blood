@@ -9,17 +9,17 @@ pub enum Job {
     Names
     Moving { dir: str, icons: Vec<(str, str)> }
     Wallpaper { path: str }
-    Own { dir: str }
+    Own { dir: str, now: i64 }
     Snippets { dir: str }
-    Save { path: str, text: str }
+    SaveOwn { dir: str, text: str }
     /// `key` is the sign on the key, and the apps are their processes with their names.
     Users { id: str, combo: launcher.Combo, key: Option<str>, apps: Vec<(i32, str)> }
     Export { path: str, text: str }
     Import { path: str }
     Script { source: str, home: str }
     Shortcut { name: str, home: str }
-    /// `id` is a new id for the place that asks for one, and `paste` the key with the v.
-    Snippet { text: str, here: almanac.Here, id: str, paste: u16 }
+    /// Puts in the snippets that stand in this line, until there are no more.
+    PutIn { line: u64 }
 }
 
 pub fn work(job: Job, _door: mac.Door, tell: |move settings.Msg|) needs { Work } {
@@ -37,21 +37,18 @@ pub fn work(job: Job, _door: mac.Door, tell: |move settings.Msg|) needs { Work }
             let picture = mac_screen.read_picture(path, WALLPAPER) ?? mac_screen.Picture {}
             tell(.Wallpaper { path: path.clone(), looks: settings.wallpaper_looks(picture.width, picture.height, picture.rgba) })
         }
-        .Own { dir } => {
-            tell(.OwnRead(text_of("${dir}/${settings.OWN_FILE}")))
-            tell(.Snippets(snippets_in(dir)))
+        .Own { dir, now } => {
+            tell(settings.load_own(dir, now))
+            tell(snippets_in(dir))
         }
-        .Snippets { dir } => tell(.Snippets(snippets_in(dir)))
-        .Save { path, text } => { let _ = write(path, text) }
+        .Snippets { dir } => tell(snippets_in(dir))
+        .SaveOwn { dir, text } => tell(settings.save_own(dir, text))
         .Users { id, combo, key, apps } => tell(.Users { id: id.clone(), combo, users: users_of(combo, key, apps) })
-        .Export { path, text } => tell(.Exported { problem: write(path, text) ?? "" })
+        .Export { path, text } => tell(.Exported { problem: layout.write_file(path, text, 0o600) ?? "" })
         .Import { path } => tell(.ImportRead { text: if size_of(path) < settings.LARGEST_IMPORT { text_of(path) ?? "" } else { "" } })
         .Script { source, home } => tell(.ScriptEnded { source: source.clone(), status: mac_system.run_quietly("/bin/zsh", ["-c", source.clone()], home).status })
         .Shortcut { name, home } => { let _ = mac_system.run_quietly("/usr/bin/shortcuts", ["run", name.clone()], home) }
-        .Snippet { text, here, id, paste } => if put_in(text, here, id, paste) is .Some(count) {
-            tell(.Ask(.Publish(.OwnCopy(count))))
-            tell(.Ask(world.tell("settings", "doc.on.clipboard", "Copied the snippet", "Press ⌘V. Typing it needs Accessibility")))
-        }
+        .PutIn { line } => while next_in_line(line) is .Some(one) { for word in words_on(put_in(one, line)) { tell(word.clone()) } }
     }
 }
 
@@ -93,19 +90,20 @@ fn size_of(path: str) -> u64 needs { std.sys.Fs } {
     st.len
 }
 
-/// Writes a file in one step, for this person alone from its first byte on. Answers what went wrong.
-fn write(path: str, text: str) -> Option<str> needs { std.sys.Fs } {
-    let parts = path.split("/")
-    std.sys.Fs.make_dir_all(std.text.join([p.clone() for p in parts[0..parts.len() - 1]], "/")) catch { _ => {} }
-    let file = std.sys.AtomicFile.create(path, 0o600u32) catch { e => return .Some("${e}") }
-    file.write_all(std.bytes.of_str(text)) catch { e => { std.sys.AtomicFile.abort(move file); return .Some("${e}") } }
-    std.sys.AtomicFile.commit(move file) catch { e => return .Some("${e}") }
-    .None
-}
+/// So often in a row the disk is asked for the snippets.
+priv const TRIES: u32 = 3
 
-fn snippets_in(dir: str) -> Vec<launcher.Snippet> needs { std.sys.Fs } {
-    let .Some(text) = text_of("${dir}/${launcher.SNIPPETS_FILE}") else { return [] }
-    launcher.read_snippets(std.bytes.of_str(text)) ?? []
+/// The snippets. Without the file, or with one that is no list of them, there are none. One that the disk
+/// does not give out right now says nothing about them.
+fn snippets_in(dir: str) -> settings.Msg needs { std.sys.Fs } {
+    for _ in 0..TRIES {
+        let text = std.sys.Fs.read_text("${dir}/${launcher.SNIPPETS_FILE}") catch {
+            std.sys.IoError { kind, .. } => { if kind is .NotFound { return .Snippets([]) }; continue }
+            std.Malformed { .. } => ""
+        }
+        return .Snippets(launcher.read_snippets(std.bytes.of_str(text)) ?? [])
+    }
+    .SnippetsStuck
 }
 
 /// The names of the shortcuts of the app Shortcuts, in the order of the alphabet.
@@ -153,29 +151,4 @@ fn users_of(combo: launcher.Combo, key: Option<str>, apps: [(i32, str)]) -> Vec<
         if mac_windows.command_on_keys(pid, combo.code, combo.mods, key, ends) is .Some(title) { out.push("${if name == "" { "An app" } else { name }}: ${title}") }
     }
     out
-}
-
-/// More than this on the clipboard is not taken along, and the text is typed instead.
-const MOST_KEPT: u64 = 30_000_000
-
-/// Puts a snippet where the cursor is. Without the permission it is copied instead, and then this
-/// answers the count of the clipboard, by which the history knows that nobody copied it by hand.
-fn put_in(text: str, here: almanac.Here, id: str, paste: u16) -> Option<i64> needs { Work } {
-    let trusted = mac_windows.is_trusted()
-    // A shortcut's own keys would turn the typing into commands.
-    if trusted { mac_input.wait_for_free_keys() }
-    let full = launcher.expand(text, here, || id.clone(), || mac_screen.board_text(.Clipboard) ?? "")
-    if !trusted { return .Some(mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: [] }) ?? 0) }
-    if full == "" { return .None }
-    std.sys.Clock.sleep(std.time.millis(12))
-    if mac_input.is_typed(full) { mac_input.type_text(full); return .None }
-    let .Some(items) = mac_screen.board_items(.Clipboard, MOST_KEPT) else { mac_input.type_text(full); return .None }
-    // Other programs that watch the clipboard pass over what has this mark.
-    let marks: Vec<str> = [mac_screen.TRANSIENT]
-    let .Some(ours) = mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: marks.clone(), only_here: true }) else { return .None }
-    mac_input.press(paste, mac_input.COMMAND)
-    // The app in front reads the clipboard in this time. What someone copies meanwhile stays.
-    std.sys.Clock.sleep(std.time.millis(450))
-    let _ = mac_screen.put_back(.Clipboard, items, marks, ours)
-    .None
 }

@@ -41,8 +41,8 @@ pub enum Job {
     Turn { id: str, on: bool }
     FlipSystem { id: str }
     Shortcut(str)
-    ReadUsage { dir: str }
-    WriteUsage { dir: str, text: str }
+    ReadUsage { dir: str, here: almanac.Here }
+    WriteUsage { dir: str, days: std.BTreeMap<str, std.BTreeMap<str, f64>>, here: almanac.Here }
 }
 
 pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<outside.Msg, Job>) -> Hands { Hands {} }
@@ -90,8 +90,8 @@ pub fn take(mut h: Hands, ask: outside.Ask, _s: outside.State, _p: prefs.Table, 
         }
         // A shortcut runs as long as it likes.
         .Shortcut(name) => out.long.push(.Shortcut(name.clone()))
-        .ReadUsage => out.jobs.push(.ReadUsage { dir: w.dir.clone() })
-        .WriteUsage(text) => out.jobs.push(.WriteUsage { dir: w.dir.clone(), text: text.clone() })
+        .ReadUsage => out.jobs.push(.ReadUsage { dir: w.dir.clone(), here: w.here.clone() })
+        .WriteUsage(days) => out.jobs.push(.WriteUsage { dir: w.dir.clone(), days: days.clone(), here: w.here.clone() })
         .LookIdle => out.heard.push(.Idle(mac_input.Reads.idle(0, ANY_INPUT)))
     }
 }

@@ -1,0 +1,49 @@
+/// The file of the screen time: what is in it, and what comes of it when the disk fails.
+namespace outside
+
+/// 1 January 2027 at noon.
+const NEW_YEARS_DAY: f64 = 1798804800.0
+
+/// A disk that gives out nothing and takes nothing.
+layer Dead(): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { fail std.sys.io(.Other { code: 5 }, path) }
+    fn write_all(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail std.sys.io(.Other { code: 28 }, "") }
+    ..
+}
+
+fn put(text: str) needs { std.sys.Fs } { assert layout.write_file("/p/${USAGE_FILE}", text, 0o644) is .None }
+
+/// A day so many years ahead of the common calendar.
+priv fn ahead(day: i64, years: i64) -> str {
+    let c = almanac.Civil.from_days(day)
+    "${almanac.padded(c.year + years, 4)}-${almanac.padded(c.month, 2)}-${almanac.padded(c.day, 2)}"
+}
+
+test "days in the calendar of the Mac are counted on, and keep their form" {
+    provide { std.sys.MemFs } {
+        let here = world.World.new(NEW_YEARS_DAY).here
+        // As the Swift app writes them on a Mac set to the Buddhist, the Taiwanese, the Japanese and the common calendar.
+        for (years, today, yesterday, old) in [(543i64, "2570-01-01", "2569-12-31", "2569-12-20"), (-1911, "0116-01-01", "0115-12-31", "0115-12-20"), (-2018, "0009-01-01", "0008-12-31", "0008-12-20"), (0, "2027-01-01", "2026-12-31", "2026-12-20")] {
+            put("{\"$old\":{\"/A.app\":9},\"$yesterday\":{\"/A.app\":60},\"$today\":{\"/A.app\":30}}")
+            let .UsageRead(days) = load_usage("/p", here, { day => ahead(day, years) }) else { assert false; return }
+            let u = Usage { loaded: true, days, front: "/A.app", since: NEW_YEARS_DAY - 10.0 }
+            assert (u.total(0, here), u.total(1, here)) == (30.0, 60.0)
+            u.account(0.0, true, "", here)
+            u.prune(here)
+            assert save_usage("/p", u.days, here, { day => ahead(day, years) }) == .UsageSaved { well: true }
+            let now = read_usage(std.sys.Fs.read_text("/p/${USAGE_FILE}")?) ?? std.BTreeMap.new()
+            assert now.keys_cloned() == [yesterday.clone(), today.clone()] && (now.get_cloned(today) ?? std.BTreeMap.new()).get_cloned("/A.app") == .Some(40.0)
+        }
+    }
+}
+
+test "a count that cannot be read is moved aside" {
+    provide { std.sys.MemFs } {
+        let here = world.World.new(NEW_YEARS_DAY).here
+        assert load_usage("/p", here, { day => day_key(day) }) == .UsageRead(std.BTreeMap.new())
+        put("nonsense")
+        assert load_usage("/p", here, { day => day_key(day) }) == .UsageRead(std.BTreeMap.new())
+        assert std.sys.Fs.read_text("/p/usage-unreadable-1798804800.json")? == "nonsense" && !std.sys.Fs.exists("/p/${USAGE_FILE}")?
+    }
+}

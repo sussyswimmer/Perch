@@ -94,6 +94,7 @@ pub struct State {
 
     pub own: Vec<Binding> = []
     pub own_read: bool = false
+    pub own_track: layout.Track = layout.Track {}
     /// The one line under the own shortcuts: what came of an import or an export.
     pub own_note: str = ""
     /// Which menu items of open apps have the same keys, by the id of the shortcut.
@@ -177,6 +178,8 @@ pub enum Msg {
     Wallpaper { path: str, looks: Vec<layout.Look> }
     Layout { layout: layout.Layout, editing: bool }
     Snippets(Vec<launcher.Snippet>)
+    /// Their file is there, but the disk does not give it out now.
+    SnippetsStuck
     Keys(KeyUse)
 
     Choose { id: str }
@@ -207,7 +210,12 @@ pub enum Msg {
     Picked { pick: Pick, path: str }
     ResetIcon { path: str }
 
-    OwnRead(Option<str>)
+    OwnRead(Vec<Binding>)
+    /// The file is there, but the disk does not give it out.
+    OwnStuck
+    OwnSaved { well: bool }
+    /// Time to read or to write the file again, when that failed.
+    OwnAgain
     AddOwn
     RemoveOwn { id: str }
     SetKind { id: str, kind: Kind }
@@ -215,6 +223,8 @@ pub enum Msg {
     /// Starts to record the keys of a hot key, or stops when it is recording.
     Record { id: str }
     Recorded { code: u32, mods: u32 }
+    /// The window no longer has the keys, so there are none to record.
+    KeysLost
     ClearKeys { id: str }
     Users { id: str, combo: launcher.Combo, users: Vec<str> }
     Export

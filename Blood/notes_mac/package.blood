@@ -13,4 +13,6 @@ Package {
         Dep { name: "prefs" }
         Dep { name: "world", caps: [.Fs] }
     ]
+    // For `std.Unsafe`, which reading the keyboard layout needs.
+    ffi: Ffi { symbols: [] }
 }

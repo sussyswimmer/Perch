@@ -138,10 +138,11 @@ priv fn State.add_link(mut s: State, to: str, label: Option<str>, mut out: Vec<A
 /// How many apps a group has room for.
 priv const GROUP_ROOM: u64 = 9
 
-/// The tile at a point of the window, if it has a use for files.
+/// The tile at a point of the window, if it has a use for files. A Folder and Downloads have none: what
+/// is let go over them goes to the bar.
 fn State.taker(s: State, p: prefs.Table, x: f64, y: f64) -> Option<layout.Tile> {
     if s.piece_at(p, x, y) is .Some(one) && one.what is .Tile(t) {
-        match t.kind { .Trash | .Folder | .Downloads | .Shelf | .AppGroup => return .Some(t), _ => {} }
+        match t.kind { .Trash | .Shelf | .AppGroup => return .Some(t), _ => {} }
     }
     .None
 }

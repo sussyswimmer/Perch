@@ -141,7 +141,13 @@ pub enum Msg {
     KeepAwake { minutes: Option<i64> }
     LetSleep
     UsageTick
-    UsageRead(str)
+    /// The seconds of each app under the last days.
+    UsageRead(std.BTreeMap<str, std.BTreeMap<str, f64>>)
+    /// The file is there, but the disk does not give it out.
+    UsageStuck
+    UsageSaved { well: bool }
+    /// Time to read or to write the file again, when that failed.
+    UsageAgain
     /// For how long nobody touched the Mac.
     Idle(f64)
     Wish(world.Ask)
@@ -181,7 +187,7 @@ pub enum Ask {
     KeepAwake { minutes: Option<i64> }
     LetSleep
     ReadUsage
-    WriteUsage(str)
+    WriteUsage(std.BTreeMap<str, std.BTreeMap<str, f64>>)
     LookIdle
 }
 

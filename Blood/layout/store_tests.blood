@@ -30,8 +30,35 @@ test "a file that cannot be read is moved aside and never lost" {
 test "the file from before a change is kept once" {
     provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
         assert save(DIR, "{}")
-        keep(DIR, "first", [ROWS_COPY])
-        keep(DIR, "second", [ROWS_COPY])
+        assert keep(DIR, "first", [ROWS_COPY])
+        assert keep(DIR, "second", [ROWS_COPY])
         assert std.sys.Fs.read_text("${DIR}/${ROWS_COPY}")? == "first"
+    }
+}
+
+test "a file that can neither be read nor be moved is not written over" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
+        std.sys.Fs.make_dir_all(DIR)?
+        std.sys.Fs.symlink("/Volumes/Away/layout.json", "${DIR}/${FILE}")?
+        let a = open()
+        assert a.stuck && !a.fresh && !a.changed
+    }
+}
+
+test "the layout is saved through a link" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, Ids = Ids.Live } {
+        std.sys.Fs.make_dir_all(DIR)?
+        std.sys.Fs.make_dir_all("/Own")?
+        std.sys.Fs.symlink("/Own/dock.json", "${DIR}/${FILE}")?
+        assert save(DIR, "{}") && std.sys.Fs.read_text("/Own/dock.json")? == "{}"
+        assert std.sys.Fs.read_link("${DIR}/${FILE}")? == "/Own/dock.json"
+    }
+}
+
+test "the safety copy says when it could not be written" {
+    provide { std.sys.MemFs } {
+        provide { Shaky(.Write, ALWAYS, BROKEN) } { assert !keep(DIR, "first", [ROWS_COPY]) }
+        assert !std.sys.Fs.exists("${DIR}/${ROWS_COPY}")?
+        assert keep(DIR, "first", [ROWS_COPY]) && std.sys.Fs.read_text("${DIR}/${ROWS_COPY}")? == "first"
     }
 }

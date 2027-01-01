@@ -9,7 +9,10 @@ pub shareable extern service Weeks {
     @objc("isDateInWeekend:") fn is_weekend(c: mac.Obj, date: mac.Obj) -> bool
 }
 
-/// The unit of `NSCalendar` for the day of the week.
+/// Units of `NSCalendar`.
+priv const YEAR: u64 = 4
+priv const MONTH: u64 = 8
+priv const DAY: u64 = 16
 priv const WEEK_DAY: u64 = 512
 /// Noon of a day in January, when no clock is put forward or back.
 priv const SOME_NOON: f64 = 1767960000.0
@@ -33,13 +36,18 @@ pub fn work(job: Job, _door: mac.Door, tell: |move outside.Msg|) needs { Work, s
         .Turn { id, on } => if turn(id, on) is .Some(known) { tell(.Switches([known])) }
         .FlipSystem { id } => tell(flip_system(id))
         .Shortcut(name) => { let _ = mac_system.run("/usr/bin/shortcuts", ["run", name.clone()]) }
-        // No file yet, or one that cannot be read, is an empty count.
-        .ReadUsage { dir } => tell(.UsageRead(std.sys.Fs.read_text(usage_file(dir)) catch { _ => "" }))
-        .WriteUsage { dir, text } => {
-            std.sys.Fs.make_dir_all(dir) catch { _ => {} }
-            std.sys.Fs.write_atomic(usage_file(dir), text) catch { _ => {} }
-        }
+        .ReadUsage { dir, here } => tell(outside.load_usage(dir, here, { day => day_name(day, here) }))
+        .WriteUsage { dir, days, here } => tell(outside.save_usage(dir, days, here, { day => day_name(day, here) }))
     }
+}
+
+/// A day as the calendar chosen in Language & Region counts it, in the form of the Swift app.
+priv fn day_name(day: i64, here: almanac.Here) -> str needs { Work } {
+    mac.pooled({ || {
+        let c = Weeks.current(Weeks.cls())
+        let noon = mac_system.Dates.at(mac_system.Dates.cls(), almanac.instant(here.zone, day, 43_200).to_f64())
+        "${almanac.padded(Weeks.part(c, YEAR, noon), 4)}-${almanac.padded(Weeks.part(c, MONTH, noon), 2)}-${almanac.padded(Weeks.part(c, DAY, noon), 2)}"
+    } })
 }
 
 /// The calendar tells it only for a date, so it is asked about each day of one week.
@@ -51,8 +59,6 @@ priv fn weekend_of(c: mac.Obj) -> Vec<i64> needs { Work } {
     }
     out
 }
-
-fn usage_file(dir: str) -> str { "${dir}/${outside.USAGE_FILE}" }
 
 /// The body of an answer, or None when none came.
 priv fn fetched(address: str) -> Option<Vec<u8>> needs { Work } {

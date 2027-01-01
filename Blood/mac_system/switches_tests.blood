@@ -7,6 +7,14 @@ test "levels stay between dark and full" {
     assert stepped_level(.None, 1.0) == 0.5625 && stepped_level(.Some(1.0), 1.0) == 1.0
 }
 
+test "corners that could not be written are not called done" {
+    // This layer starts no program, so no write gets through.
+    provide { std.sys.Process.Test } {
+        assert !set_hot_corners([("wvous-tl-corner", 2), ("wvous-br-corner", 14)])
+        assert !set_hot_corners([])
+    }
+}
+
 @target(os: "macos")
 test "every switch can be read on any Mac" {
     provide { std.Unsafe, Private, Lights, Settings, mac.Kinds, Radio, std.sys.SystemProcess } {

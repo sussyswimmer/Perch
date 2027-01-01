@@ -30,3 +30,8 @@ pub const SHORTCUT_NAMES: str = "shortcutNames"
 pub const CUSTOM_ICONS: str = "customIcons"
 pub const ICON_SOURCES: str = "icons.sources"
 pub const ICONS_IN_FINDER: str = "icons.inFinder"
+/// Read and written with `counts`.
+pub const LAUNCHER_USES: str = "launcher.uses"
+/// Read and written with `amounts`.
+pub const LAUNCHER_LAST: str = "launcher.last"
+pub const RATES_VALUES: str = "rates.values"

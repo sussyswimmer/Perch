@@ -398,7 +398,7 @@ test "the screen time counts while its switch is on" {
     d.w.front = 7
     assert d.hear(.News(.Started)) == [.LookAround, .ReadUsage]
     assert !d.s.usage.counting
-    let _ = d.hear(.UsageRead("{\"2026-01-09\":{\"/a.app\":60}}"))
+    let _ = d.hear(.UsageRead(read_usage("{\"2026-01-09\":{\"/a.app\":60}}") ?? std.BTreeMap.new()))
     assert d.s.usage.counting && d.s.usage.front == "/System/Applications/Mail.app"
     d.wait(40.0)
     d.w.front = 8
@@ -414,15 +414,48 @@ test "the screen time counts while its switch is on" {
 test "the count is written when the tile comes into sight and at the end" {
     let d = desk()
     assert d.show([.ScreenTime]) == []
-    let _ = d.hear(.UsageRead(""))
+    let _ = d.hear(.UsageRead(std.BTreeMap.new()))
     assert d.hear(.News(.Quitting)).len() == 1
+}
+
+test "a count that the disk does not give out is never written over" {
+    provide { std.sys.MemFs } {
+        let d = desk()
+        let here = d.w.here.clone()
+        put("{\"2026-01-09\":{\"/a.app\":60}}")
+        let stuck = provide { Dead() } { load_usage("/p", here, { day => day_key(day) }) }
+        assert d.hear(move stuck) == [usage_trouble("Your screen time could not be read")]
+        // Nothing is written, not even at the end.
+        assert !d.hear(.News(.Quitting)).any({ a => a is .WriteUsage(_) }) && d.hear(.UsageAgain).is_empty()
+        d.wait(10.0)
+        assert d.hear(.UsageAgain) == [.ReadUsage] && d.hear(.UsageAgain).is_empty() && d.hear(.UsageStuck).is_empty()
+        let _ = d.hear(load_usage("/p", here, { day => day_key(day) }))
+        assert d.s.usage.total(0, here) == 60.0
+    }
+}
+
+test "a count that could not be saved is saved again, and told once" {
+    provide { std.sys.MemFs } {
+        let d = desk()
+        let _ = d.hear(.UsageRead(read_usage("{\"2026-01-09\":{\"/a.app\":60}}") ?? std.BTreeMap.new()))
+        let _ = d.hear(.News(.Quitting))
+        let failed = provide { Dead() } { save_usage("/p", d.s.usage.days, d.w.here, { day => day_key(day) }) }
+        assert d.hear(move failed) == [usage_trouble("Your screen time could not be saved")]
+        assert d.hear(.UsageAgain).is_empty()
+        d.wait(10.0)
+        assert d.hear(.UsageAgain) == [.WriteUsage(d.s.usage.days.clone())]
+        assert d.hear(.UsageSaved { well: false }).is_empty()
+        assert d.hear(.UsageSaved { well: true }).is_empty()
+        d.wait(60.0)
+        assert d.hear(.UsageAgain).is_empty()
+    }
 }
 
 test "the time the Mac was away is nobody's" {
     let d = desk()
     d.w.apps = [mail()]
     d.w.front = 7
-    let _ = d.hear(.UsageRead(""))
+    let _ = d.hear(.UsageRead(std.BTreeMap.new()))
     d.w.asleep = true
     let _ = d.hear(.News(.ScreensOff))
     d.wait(60.0)

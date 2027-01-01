@@ -32,11 +32,13 @@ pub fn hot_corners() -> Vec<(str, i64)> needs { Reading } {
 }
 
 /// Gives the corners back what they did, or, with 1 for each, takes it away. Starts the Dock again.
+/// False when a corner could not be written, so that the caller keeps what it saved.
 pub fn set_hot_corners(corners: [(str, i64)]) -> bool needs { std.sys.Process } {
     if corners.is_empty() { return false }
-    for (key, value) in corners { let _ = write_setting(DOCK, key, .Some(.Whole { value })) }
+    let all = true
+    for (key, value) in corners { if !write_setting(DOCK, key, .Some(.Whole { value })) { all = false } }
     restart_program("Dock")
-    true
+    all
 }
 
 /// Whether the menu bar hides until the pointer reaches the top.

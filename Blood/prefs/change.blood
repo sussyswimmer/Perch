@@ -13,6 +13,8 @@ pub fn number(p: Number, value: f64) -> Change { .Put { key: p.key.clone(), valu
 pub fn whole(p: Whole, value: i64) -> Change { .Put { key: p.key.clone(), value: .Whole { value } } }
 pub fn word(p: Word, text: str) -> Change { .Put { key: p.key.clone(), value: .Word { text: text.clone() } } }
 pub fn words(key: str, texts: [str]) -> Change { .Put { key: key.clone(), value: .Words { texts: [t.clone() for t in texts] } } }
+pub fn counts(key: str, counts: [(str, i64)]) -> Change { .Put { key: key.clone(), value: .Counts { counts: [(name.clone(), value) for (name, value) in counts] } } }
+pub fn amounts(key: str, amounts: [(str, f64)]) -> Change { .Put { key: key.clone(), value: .Amounts { amounts: [(name.clone(), value) for (name, value) in amounts] } } }
 pub fn json(key: str, text: str) -> Change { .Put { key: key.clone(), value: .Bytes { bytes: std.bytes.of_str(text) } } }
 pub fn forget(key: str) -> Change { .Forget { key: key.clone() } }
 

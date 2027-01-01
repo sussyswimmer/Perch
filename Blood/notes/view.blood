@@ -27,7 +27,7 @@ pub struct Gaps {
 @derive(Copy, Eq, Show)
 pub enum Win { Pad }
 
-/// The window while it is open, and the timer of the next save.
+/// The window while it is open, and the timers of the next save.
 pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
     if s.open {
         let kind = runner.WindowKind.FloatingPanel { size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo }
@@ -35,6 +35,7 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner
         sh.on_close(wrap(.Close))
     }
     if s.save_at != 0.0 { sh.every("notes save", std.time.millis(200), wrap(.Tick)) }
+    if s.track.again != 0.0 { sh.every("notes again", std.time.seconds(1), wrap(.Tick)) }
 }
 
 pub fn draw<M: std.Storable>(_win: Win, s: State, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {

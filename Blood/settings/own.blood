@@ -71,10 +71,19 @@ pub fn standard_own() -> Vec<Binding> {
     ]
 }
 
-/// What the file holds. Without one, or with one that cannot be read whole, the shortcuts Perch comes with.
-pub fn read_own(text: Option<str>) -> Vec<Binding> {
-    let .Some(text) = text else { return standard_own() }
-    read_bindings(text) ?? standard_own()
+/// Reads the file in `dir`. Without one there are the shortcuts Perch comes with. One that this version
+/// cannot read whole is moved aside, never written over.
+pub fn load_own(dir: str, now: i64) -> Msg needs { std.sys.Fs } {
+    match layout.open_file("${dir}/${OWN_FILE}", now, { text => read_bindings(text) }) {
+        .Read(list) => .OwnRead(move list)
+        .New => .OwnRead(standard_own())
+        .Stuck => .OwnStuck
+    }
+}
+
+/// Writes the file in one step, for this person alone from its first byte on.
+pub fn save_own(dir: str, text: str) -> Msg needs { std.sys.Fs } {
+    .OwnSaved { well: layout.write_file("${dir}/${OWN_FILE}", text, 0o600) is .None }
 }
 
 priv fn bindings_of(saved: [SavedBinding]) -> Option<Vec<Binding>> {
