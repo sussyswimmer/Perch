@@ -6,6 +6,11 @@ namespace film
 @derive(Copy, Eq, Show)
 pub enum LineShape { Rise, Level }
 
+/// How much light lies on the lines. Where it follows the pointer in the film, the lines wait for it at
+/// less than half the light.
+@derive(Copy, Eq, Show)
+pub enum LineLight { Still, Pointer }
+
 @derive(Copy, Eq, Show)
 pub struct Lines {
     pub shape: LineShape = .Rise
@@ -15,6 +20,7 @@ pub struct Lines {
     pub y: f64 = 0.5
     pub lines: u64 = 7
     pub gap: f64 = 12.75
+    pub light: LineLight = .Still
     pub speed: f64 = 0.6
     pub rest: f64 = 0.12
     pub mirror: bool = false

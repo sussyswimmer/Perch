@@ -49,7 +49,8 @@ priv fn lined(l: film.Lines, w: u64, h: u64, mut brush: Brush) -> Option<mac_scr
     if !brush.looked { brush.looked = true; brush.gpu = mac_views.gpu() }
     let Option.Some(g) = brush.gpu else { return .None }
     let shape: mac_views.LineShape = if l.shape == .Rise { .Rise } else { .Level }
-    let spec = mac_views.LineSpec { shape, size: l.size, x: l.x, y: l.y, lines: l.lines, gap: l.gap, speed: l.speed, rest: l.rest, mirror: l.mirror, inked: l.inked, light: .Still }
+    let light: mac_views.LineLight = if l.light == .Pointer { .Pointer } else { .Still }
+    let spec = mac_views.LineSpec { shape, size: l.size, x: l.x, y: l.y, lines: l.lines, gap: l.gap, speed: l.speed, rest: l.rest, mirror: l.mirror, inked: l.inked, light }
     let Option.Some(bytes) = mac_views.lines_picture(spec, g, w, h, SHARP) else { return .None }
     let strong = l.strengths()
     let ink: u8 = if l.inked { 0 } else { 255 }

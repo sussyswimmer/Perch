@@ -11,7 +11,7 @@ fn lock_card(p: prefs.Table, w: world.World, play: Playing) -> tracks.Card {
 }
 
 fn float_pictures(p: prefs.Table, w: world.World, media: world.Media) -> Vec<film.Want> {
-    if !media.loaded { return [film.lines_wanted("float.lines", film.Lines { shape: .Rise, size: 0.5, x: 0.58, y: 0.74, lines: 5 }, FLOAT_W, 150.0)] }
+    if !media.loaded { return [film.lines_wanted("float.lines", film.Lines { shape: .Rise, size: 0.5, x: 0.58, y: 0.74, lines: 5, light: .Pointer }, FLOAT_W, 150.0)] }
     let out: Vec<film.Want> = []
     tracks.card_pictures(mut out, "float", media, float_card(p, w, Playing {}, false))
     out

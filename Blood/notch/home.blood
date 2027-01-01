@@ -3,7 +3,7 @@ namespace notch
 
 /// With no tiles yet the row is an empty state: the film's lines, still, in the right half, clear of the
 /// add button.
-const EMPTY_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.5, x: 0.68, y: 0.62, lines: 5 }
+const EMPTY_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.5, x: 0.68, y: 0.62, lines: 5, on: BLACK }
 
 const KNOB: f32 = 22.0
 /// A knob can be hit this far outside its disc.

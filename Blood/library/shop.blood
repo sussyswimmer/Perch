@@ -124,7 +124,7 @@ priv fn State.shop_row(s: State, section: Section, title: str, symbol: str, mut 
     v.describe_label(title)
 }
 
-const HEAD_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, rest: 0.13, mirror: true }
+const HEAD_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, light: .Pointer, rest: 0.13, mirror: true }
 
 /// The title over the film's lines, as in Settings.
 priv fn shop_head(title: str, pics: film.Pictures, mut v: ui.View<Msg>) {

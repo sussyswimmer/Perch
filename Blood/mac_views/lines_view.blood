@@ -312,13 +312,13 @@ fn encode_lines(commands: mac.Obj, target: mac.Obj, g: Gpu, p: Plate) needs { Me
 
 /// The lines as a picture of `width` by `height` pixels, for a picture of the window or a place
 /// where no native view can be: rows from the top, four bytes a pixel in the order blue, green,
-/// red, alpha, multiplied by alpha. Waits, so it belongs on a worker.
+/// red, alpha, multiplied by alpha. It stands still whatever the light. Waits, so it belongs on a worker.
 pub fn lines_picture(spec: LineSpec, g: Gpu, width: u64, height: u64, scale: f64) -> Option<Vec<u8>> needs { Metals, mac.Value, mac.Pool } {
     if !g.has_lines() || width < 2 || height < 2 || width >= LONGEST || height >= LONGEST || !scale.is_finite() { return .None }
     let grid = grid_for(spec, width, height, scale.max(1.0))
     mac.pooled() {
         let .Some(field) = grid_texture(g, grid) else { return .None }
-        let plate = Plate { uniforms: line_uniforms(spec, grid, width, height, still_time(spec), 1, Lamp {}), field }
+        let plate = Plate { uniforms: picture_uniforms(spec, grid, width, height), field }
         let out = drawn_off_screen(g, width, height) { commands, target => encode_lines(commands, target, g, plate) }
         mac.Value.release(field)
         out

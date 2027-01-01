@@ -169,7 +169,7 @@ priv fn side_row(mut v: ui.View<Msg>, key: str, pane: Pane, title: str, below: s
 
 // The header
 
-pub const HEAD_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, rest: 0.13, mirror: true }
+pub const HEAD_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, light: .Pointer, rest: 0.13, mirror: true }
 
 priv fn header(here: Pane, pics: film.Pictures, mut v: ui.View<Msg>) {
     v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER } }) { mut v =>

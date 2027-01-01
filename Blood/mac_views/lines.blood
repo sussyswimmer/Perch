@@ -193,6 +193,9 @@ fn pool_at(g: Grid, p: Pool, t: f64, dim: f64) -> ((f64, f64, f64, f64), f64) {
 
 /// The nine rows of four numbers the shader takes: the view and the grid, the lines, the switches,
 /// the four pools of light and how bright each is.
+///
+/// The third switch lets the drifting pools fill the gaps between the lines with chrome, in a picture as
+/// in a field that moves. Where the light follows the pointer they only wake the hairlines.
 fn line_uniforms(p: LineSpec, g: Grid, width: u64, height: u64, t: f64, seed: i64, lamp: Lamp) -> Vec<f32> {
     let lines = std.num.max(p.lines, 1).to_f64()
     let flag: fn(bool) -> f64 = { on => if on { 1.0 } else { 0.0 } }
@@ -224,6 +227,11 @@ fn light_rows(p: LineSpec, g: Grid, t: f64, lamp: Lamp) -> Vec<f64> {
 
 /// The moment a still shows: the lights are well inside the frame then.
 fn still_time(p: LineSpec) -> f64 { 6.0 + 4.2 * p.speed }
+
+/// What the shader takes for a picture of the field.
+fn picture_uniforms(p: LineSpec, g: Grid, width: u64, height: u64) -> Vec<f32> {
+    line_uniforms(p, g, width, height, still_time(p), 1, Lamp {})
+}
 
 /// True when the field moves at all.
 fn moves(p: LineSpec) -> bool { !p.reduce && p.light != .Still && p.light != .Off }

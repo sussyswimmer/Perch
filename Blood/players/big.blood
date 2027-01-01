@@ -44,7 +44,7 @@ fn stage_of(style: tracks.PlayerStyle, w: f32, h: f32) -> Stage {
     }
 }
 
-fn rise_lines(w: f64, h: f64) -> film.Want { film.lines_wanted("player.lines", film.Lines { shape: .Rise, size: 0.42, x: 0.56, y: 0.72, lines: 6 }, w, (h * 0.22).min(200.0)) }
+fn rise_lines(w: f64, h: f64) -> film.Want { film.lines_wanted("player.lines", film.Lines { shape: .Rise, size: 0.42, x: 0.56, y: 0.72, lines: 6, light: .Pointer }, w, (h * 0.22).min(200.0)) }
 
 /// The pictures of the full screen player.
 fn big_pictures(b: Big, p: prefs.Table, media: world.Media) -> Vec<film.Want> {
