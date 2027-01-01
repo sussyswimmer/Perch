@@ -104,7 +104,7 @@ fn take_key(ear: mac.Obj, command: objc.ObjcSel, sends: bool) -> bool needs { Fi
     true
 }
 
-fn ear_class() -> Option<objc.ObjcClass> needs { Fields, Kinds, Later, mac.Class, objc.Runtime } {
+fn ear_class() -> Option<objc.ObjcClass> needs { Fields, Papers, Kinds, Later, mac.Class, objc.Runtime } {
     if mac.known_class(c"PerchEar") is .Some(c) { return .Some(c) }
     let .Some(made) = start_class(Later.cls(), c"PerchEar") else { return .None }
     let _ = Kinds.add_with(made, sel(c"controlTextDidChange:"), Fields.changed(), c"v@:@")
@@ -113,12 +113,16 @@ fn ear_class() -> Option<objc.ObjcClass> needs { Fields, Kinds, Later, mac.Class
     let _ = Kinds.add_with(made, sel(c"searchFieldDidEndSearching:"), Fields.cleared(), c"v@:@")
     let _ = Kinds.add_with(made, sel(c"perchChanged:"), Fields.changed(), c"v@:@")
     let _ = Kinds.add_field_command(made, sel(c"control:textView:doCommandBySelector:"), Fields.key(), c"B@:@@:")
+    let _ = Kinds.add_with(made, sel(c"textDidChange:"), Fields.changed(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"textDidBeginEditing:"), Fields.entered(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"textDidEndEditing:"), Fields.left(), c"v@:@")
+    let _ = Kinds.add_command(made, sel(c"textView:doCommandBySelector:"), Papers.command(), c"B@:@:")
     mac.Class.register(made)
     .Some(made)
 }
 
 /// Gives a field its listener, which lives as long as the field does.
-fn give_ear(f: mac.Obj, l: Line) -> Option<mac.Obj> needs { Fields, Kinds, Later, mac.Class, mac.Value, objc.Runtime } {
+fn give_ear(f: mac.Obj, l: Line) -> Option<mac.Obj> needs { Fields, Papers, Kinds, Later, mac.Class, mac.Value, objc.Runtime } {
     let .Some(c) = ear_class() else { return .None }
     let ear = mac.Class.fresh(c)
     tie(ear, l)
@@ -129,7 +133,7 @@ fn give_ear(f: mac.Obj, l: Line) -> Option<mac.Obj> needs { Fields, Kinds, Later
 
 /// A new field, not yet in a window. Its notes (`Changed`, `Entered`, `Left`, `Sent`, `Cleared`,
 /// `Pressed`) come to `box` marked `mark`; read the text with `text_of`. For the loop only.
-pub fn field(spec: FieldSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs { Fields, Faces, Views, Layers, Kinds, Later, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+pub fn field(spec: FieldSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs { Fields, Papers, Faces, Views, Layers, Kinds, Later, mac.Class, mac.Value, mac.Text, objc.Runtime } {
     let kind = match spec.kind { .Plain => Fields.cls(), .Secure => Fields.secure_cls(), .Search => Fields.search_cls() }
     let f = Views.init(Views.alloc(kind), objc.CgRect.zero())
     let .Some(ear) = give_ear(f, line_to(box, mark)) else { mac.Value.release(f); return .None }

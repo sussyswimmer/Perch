@@ -100,7 +100,9 @@ test "typed text is a new version and its own step in Undo" {
         mac.let_run(0.02)
         let .Some(u) = Typing.undo(b.desk.text) else { assert false; return }
         Bench.undo(u)
-        assert sheet_text(b.view) is .Some(s) && s.text == stored() && s.version > 2
+        let back = sheet_text(b.view) ?? SheetText { text: "nothing", version: 0 }
+        if back.text != stored() { std.test.fail_msg("after Undo: ${back.text}") }
+        assert back.version > 2
         Bench.redo(u)
         assert sheet_text(b.view) is .Some(s) && s.text == after
         Fields.select(b.desk.text, Range { start: 2, count: 20 })

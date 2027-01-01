@@ -36,7 +36,7 @@ open -a TextEdit; sleep 3; open -a Finder; sleep 1
 S=$(at Safari || at "Launchpad" || true); echo "Safari at ${S:-nowhere}"
 if [ -n "$S" ]; then
   read -r X Y <<<"$S"
-  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover
+  puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; shot hover; echo "--- trace"; uniq -c out/err.txt | tail -12
   # The window turns away from the mouse above the bar, and must still hear that the pointer left.
   for d in 30 60 120 300; do puppet move "$X" $((Y-d)); sleep 0.1; done; sleep 0.6; shot left
   puppet move "$X" "$Y"; sleep 0.5
@@ -56,6 +56,7 @@ if [ -n "$S" ]; then
   cmp -s "$L" out/before-drag.json && fail "a drag changes the order" || pass "a drag changes the order"
   puppet key esc; sleep 0.4
 fi
+cp out/err.txt out/err_pointer.txt; uniq -c out/err.txt | tail -60; grep -c far out/err.txt; grep -c near out/err.txt
 section "hiding itself"
 defaults write dev.perch.Perch autohide -bool true
 osascript -e 'tell application id "dev.perch.Perch" to quit'; sleep 2

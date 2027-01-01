@@ -1,0 +1,52 @@
+/// A plain text of many lines, typed into the way macOS does it, in a window that is never shown.
+namespace mac_views
+
+@target(os: "macos")
+test "a plain text tells of typing, keeps its lines, hands over the keys asked for and forgets the old text" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let w = open_desk(300.0, 200.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let .Some(v) = paper(PaperSpec { text: "Build review\n\n- one", label: "Note", keys: [.Escape] }, box, 6) else { assert false; return }
+        assert put_in(root, v, Spot { x: 10.0, y: 30.0, width: 280.0, height: 160.0 }, .Over)
+        std.test.assert_eq("the text it starts with", paper_text(v), "Build review\n\n- one")
+        assert box.take() == .None
+        assert !focused(v) && focus_paper(v) && focused(v)
+        assert type_in(w, "Cá ")
+        assert next(box, .Changed) is .Some(_)
+        std.test.assert_eq("typing goes to the start", paper_text(v), "Cá Build review\n\n- one")
+        press_in(w, c"cancelOperation:")
+        assert next(box, .Pressed) == .Some(std.arena.Ordinal.index(Key.Escape).to_i64())
+        press_in(w, c"insertNewline:")
+        assert next(box, .Changed) is .Some(_)
+        std.test.assert_eq("Return makes a line", paper_text(v), "Cá \nBuild review\n\n- one")
+        set_paper(v, "Another note")
+        assert box.take() == .None && paper_text(v) == "Another note"
+        let .Some(t) = page_of(v) else { assert false; return }
+        if Typing.undo(t) is .Some(u) { assert !Papers.can_undo(u) }
+        assert Views.frame(t).size.width > 200.0
+        unfocus(v)
+        assert next(box, .Left) is .Some(_)
+        mac.Pool.pop(pool)
+        remove(v)
+        close_desk(w)
+    }
+}
+
+@target(os: "macos")
+test "a plain text that is taken out gives its memory back" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let w = open_desk(300.0, 80.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let .Some(v) = paper(PaperSpec { text: "a\nb" }, box, 4) else { assert false; return }
+        assert put_in(root, v, Spot { x: 10.0, y: 10.0, width: 200.0, height: 60.0 }, .Over)
+        mac.Pool.pop(pool)
+        assert leaves(v)
+        close_desk(w)
+    }
+}

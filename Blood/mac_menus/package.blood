@@ -8,7 +8,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "@indirect", "addGlobalMonitorForEventsMatchingMask:handler:", "addLocalMonitorForEventsMatchingMask:handler:", "removeMonitor:", "mouseExited:", "ignoresMouseEvents", "subviews", 
-            "CAMediaTimingFunction", "CGSessionCopyCurrentDictionary",
+            "CAMediaTimingFunction", "CGWarpMouseCursorPosition", "CGSessionCopyCurrentDictionary",
             "NSAccessibilityPostNotificationWithUserInfo", "NSAlert", "NSAnimationContext", "NSAppearance",
             "NSAppleEventDescriptor", "NSAppleEventManager", "NSAttributedString", "NSColor", "NSColorPanel",
             "NSColorSampler", "NSColorSpace", "NSDistributedNotificationCenter", "NSDraggingItem", "NSEvent",

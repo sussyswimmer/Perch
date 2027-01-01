@@ -46,8 +46,12 @@ fn lets_through(shape: Shape, x: f64, y: f64, pressed: bool, now: bool) -> bool 
 pub fn follow_pointer() -> Option<Passage> needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime, objc.BlockSys, objc.BlockRuntime } {
     let none: Vec<Clear> = []
     let .Ok(list) = std.hot.try_box_new_shared<Vec<Clear>>(move none) else { return .None }
-    let far = Passing.on_other() { _ => look(list) }
+    let far = Passing.on_other() { _ =>
+        let _ = dbg("far")
+        look(list)
+    }
     let near = Passing.on_own() { e =>
+        let _ = dbg("near")
         look(list)
         .Some(e)
     }
@@ -66,6 +70,11 @@ pub fn follow_pointer() -> Option<Passage> needs { mac.Windows, Passing, Own, Ba
 /// when they change. False while there is no such window. For the loop only.
 pub fn Passage.set(p: Passage, host: u64, shape: Shape) -> bool needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
     let .Some(window) = mac.Windows.of_host(host) else { return false }
+    p.give(host, window, shape)
+    true
+}
+
+fn Passage.give(p: Passage, host: u64, window: mac.Obj, shape: Shape) needs { mac.Windows, Passing, Own, Basic, mac.Value, objc.Runtime } {
     let known = std.hot.try_with_box_mut<Vec<Clear>, bool>(p.list) { mut all =>
         match all.find_index({ c => c.host == host && c.window == window }) {
             .Some(i) => { all[i].shape = shape.clone(); true }
@@ -78,7 +87,6 @@ pub fn Passage.set(p: Passage, host: u64, shape: Shape) -> bool needs { mac.Wind
         let _ = std.hot.try_with_box_mut<Vec<Clear>, ()>(p.list, { mut all => all.push(one.clone()) })
     }
     look(p.list)
-    true
 }
 
 /// A window takes every click again, or is gone. For the loop only.
@@ -114,6 +122,7 @@ priv fn look(list: u64) needs { mac.Windows, Passing, Own, Basic, mac.Value, obj
             let f = area(mac.Windows.frame(c.window))
             let now = Passing.turned_away(c.window)
             let next = lets_through(c.shape, at.x - f.x, f.y + f.height - at.y, pressed, now)
+            let _ = dbg("look at ${at.x} ${at.y} in ${f.x} ${f.y} ${f.width} ${f.height} pressed $pressed now $now next $next solid ${c.shape.solid[0].x} ${c.shape.solid[0].y} ${c.shape.solid[0].width} ${c.shape.solid[0].height}")
             if next == now { continue }
             Own.set_ignores_mouse(c.window, next)
             if next { tell_left(c.window) }

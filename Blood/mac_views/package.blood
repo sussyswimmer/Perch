@@ -12,7 +12,7 @@ Package {
         symbols: [
             "@indirect", "_Block_copy",
             "perchEnd", "perch_camera_end", "perch_clay_end", "perch_clay_tick", "perch_ear_changed",
-            "perch_ear_cleared", "perch_ear_entered", "perch_ear_key", "perch_ear_left", "perch_ear_picked",
+            "perch_ear_cleared", "perch_ear_command", "perch_ear_entered", "perch_ear_key", "perch_ear_left", "perch_ear_picked",
             "perch_film_clicked", "perch_film_ended", "perch_film_keys", "perch_film_step", "perch_glass_end",
             "perch_glass_frame", "perch_hover_away", "perch_hover_moved", "perch_hover_over", "perch_lines_end",
             "perch_lines_entered", "perch_lines_look", "perch_lines_moved", "perch_lines_resized",
@@ -155,6 +155,7 @@ Package {
             "snapshotAtTime:withSize:antialiasingMode:", "speed", "sphereWithRadius:", "status", "string",
             "stringForType:", "stringValue", "stroke", "substringWithRange:", "subviews", "superview",
             "synchronizeResource:", "systemFontOfSize:weight:", "tag", "targetPresentationTimestamp", "textContainer",
+            "canUndo", "documentView", "setString:",
             "textContainerOrigin", "textContentManager", "textLayoutFragmentForPosition:", "textLayoutManager",
             "textLineFragments", "textStorage", "textViewUsingTextLayoutManager:", "texture",
             "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "timeIntervalSince1970", "timeOffset",

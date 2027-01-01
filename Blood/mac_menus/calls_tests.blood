@@ -159,6 +159,12 @@ const NAMES: [(str, str); 24] = [
     ("NSCalendarDayChangedNotification", "NSCalendarDayChangedNotification")
 ]
 
+fn joined(all: [str]) -> str {
+    let out = ""
+    for one in all { out.push("${one}; ") }
+    out
+}
+
 /// The text behind a name of AppKit or of what AppKit is built on, or nothing when it has none.
 fn text_behind(name: str) -> str needs { mac.Loader, mac.Text, std.Unsafe } {
     provide { std.mem.Arena } {
@@ -174,7 +180,7 @@ test "the texts behind AppKit's names are the ones this package writes" {
     provide { mac.Loader, mac.Text, std.Unsafe } {
         let wrong: Vec<str> = []
         for (name, ours) in NAMES { if text_behind(name) != ours { wrong.push("${name} is ${text_behind(name)}") } }
-        std.test.assert_eq("names that differ", wrong, [])
+        if !wrong.is_empty() { std.test.fail_msg(joined(wrong)) }
     }
 }
 
@@ -186,6 +192,6 @@ test "each notice of this app and of the workspace bears the name AppKit has for
             // The notices of any app have no name in AppKit.
             if voice != .Everywhere && text_behind(name) != name { wrong.push("${name} is ${text_behind(name)}") }
         }
-        std.test.assert_eq("names that differ", wrong, [])
+        if !wrong.is_empty() { std.test.fail_msg(joined(wrong)) }
     }
 }
