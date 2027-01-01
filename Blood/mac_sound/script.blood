@@ -1,0 +1,53 @@
+/// Small scripts for other apps.
+///
+/// A script waits for the app it speaks to, so all of this belongs on a worker. Two scripts at
+/// once confuse each other: whoever comes second waits for the first.
+namespace mac_sound
+
+pub shareable extern service Script {
+    @objc_class("NSAppleScript") fn cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithSource:") fn of(fresh: mac.Obj, source: mac.Obj) -> Option<mac.Obj>
+    @objc("executeAndReturnError:") fn run(s: mac.Obj, mut failed: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("stringValue") fn text(answer: mac.Obj) -> Option<mac.Obj>
+    @objc("data") fn data(answer: mac.Obj) -> Option<mac.Obj>
+    fn enter(c: objc.ObjcClass) -> i32 = "objc_sync_enter"
+    fn leave(c: objc.ObjcClass) -> i32 = "objc_sync_exit"
+}
+
+/// What a script answered. It is gone when the pool of this turn ends.
+priv fn answer_of(script: mac.Obj) -> Option<mac.Obj> needs { Script } {
+    let failed: Option<mac.Obj> = .None
+    let c = Script.cls()
+    let _ = Script.enter(c)
+    let answer = Script.run(script, mut failed)
+    let _ = Script.leave(c)
+    if failed is .Some(_) { .None } else { answer }
+}
+
+/// A script ready to run. Release it.
+priv fn script_of(source: str) -> Option<mac.Obj> needs { Script, mac.Text } {
+    let .Some(text) = mac.ns(source) else { return .None }
+    Script.of(Script.alloc(Script.cls()), text)
+}
+
+/// Runs a script and gives its answer as text, which is nothing for one that answers something
+/// else. `None` when it failed or macOS did not let it. Waits, so it belongs on a worker.
+pub fn run_script(source: str) -> Option<str> needs { Script, mac.Value, mac.Text } {
+    let .Some(script) = script_of(source) else { return .None }
+    defer mac.Value.release(script)
+    match answer_of(script) { .Some(a) => .Some(mac.str_of(Script.text(a))), .None => .None }
+}
+
+/// Runs a script that answers a picture or other bytes. `None` when it failed or had none. Waits,
+/// so it belongs on a worker.
+pub fn run_script_for_bytes(source: str) -> Option<Vec<u8>> needs { Script, mac.Value, mac.Text } {
+    let .Some(script) = script_of(source) else { return .None }
+    defer mac.Value.release(script)
+    let .Some(answer) = answer_of(script) else { return .None }
+    let bytes = mac.bytes_of(Script.data(answer))
+    if bytes.len() == 0 { .None } else { .Some(bytes) }
+}
+
+/// A text as AppleScript writes it, so that what the person typed cannot become a command.
+pub fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }

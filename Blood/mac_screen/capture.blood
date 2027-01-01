@@ -1,0 +1,168 @@
+/// Pictures of windows and displays by ScreenCaptureKit.
+///
+/// Two steps, both answered later: `look_up` lists what there is, then `grab_window` or
+/// `grab_display` pictures something on that list. Without the permission the list fails with an
+/// error and nothing is shown to the person.
+namespace mac_screen
+
+pub shareable extern service Shots {
+    @objc_class("SCShareableContent") fn content_cls() -> objc.ObjcClass
+    @objc("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:") fn look(c: objc.ObjcClass, without_desktop: bool, on_screen: bool, done: objc.ObjcBlock<fn(Option<mac.Obj>, Option<mac.Obj>) -> ()>)
+    @objc_block("repeatable") fn on_answer(f: (Option<mac.Obj>, Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(Option<mac.Obj>, Option<mac.Obj>) -> ()>
+    @objc("windows") fn windows(content: mac.Obj) -> Option<mac.Obj>
+    @objc("displays") fn displays(content: mac.Obj) -> Option<mac.Obj>
+    @objc("windowID") fn window_id(w: mac.Obj) -> u32
+    @objc("title") fn title(w: mac.Obj) -> Option<mac.Obj>
+    @objc("frame") fn frame(o: mac.Obj) -> objc.CgRect
+    @objc("windowLayer") fn layer(w: mac.Obj) -> i64
+    @objc("isOnScreen") fn on_screen(w: mac.Obj) -> bool
+    @objc("owningApplication") fn owner(w: mac.Obj) -> Option<mac.Obj>
+    @objc("processID") fn pid(app: mac.Obj) -> i32
+    @objc("displayID") fn display_id(d: mac.Obj) -> u32
+    @objc("width") fn width(d: mac.Obj) -> i64
+    @objc("height") fn height(d: mac.Obj) -> i64
+    @objc_class("SCContentFilter") fn filter_cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithDisplay:excludingWindows:") fn of_display(o: mac.Obj, display: mac.Obj, hidden: mac.Obj) -> mac.Obj
+    @objc("initWithDesktopIndependentWindow:") fn of_window(o: mac.Obj, window: mac.Obj) -> mac.Obj
+    @objc_class("SCStreamConfiguration") fn setup_cls() -> objc.ObjcClass
+    @objc("new") fn fresh(c: objc.ObjcClass) -> mac.Obj
+    @objc("setWidth:") fn set_width(s: mac.Obj, to: u64)
+    @objc("setHeight:") fn set_height(s: mac.Obj, to: u64)
+    @objc("setShowsCursor:") fn set_pointer(s: mac.Obj, on: bool)
+    @objc("setCaptureResolution:") fn set_resolution(s: mac.Obj, to: i64)
+    @objc("setSourceRect:") fn set_part(s: mac.Obj, move to: objc.CgRect)
+    @objc("setIgnoreShadowsSingleWindow:") fn set_no_shadow(s: mac.Obj, on: bool)
+    @objc_class("SCScreenshotManager") fn taker_cls() -> objc.ObjcClass
+    @objc("captureImageWithFilter:configuration:completionHandler:") fn take(c: objc.ObjcClass, filter: mac.Obj, setup: mac.Obj, done: objc.ObjcBlock<fn(Option<mac.Obj>, Option<mac.Obj>) -> ()>)
+}
+
+/// The full pixels of a Retina display, whatever size is asked for.
+priv const BEST: i64 = 1
+
+/// The windows and displays there were at one moment. It is held until `end`. Copies name the same list.
+@derive(Copy, Eq)
+pub struct Content { held: mac.Obj }
+
+/// Asks what can be pictured. A note with `tag` brings the answer for `content_of`. `desktop` includes
+/// the wallpaper and the desktop's own windows, `only_on_screen` leaves out hidden and minimized ones.
+/// For the loop only.
+pub fn look_up(desktop: bool, only_on_screen: bool, tag: u32, box: mac.Inbox) needs { Shots, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let done = Shots.on_answer() { content, failed => answer(box, tag, content, failed) }
+    Shots.look(Shots.content_cls(), !desktop, only_on_screen, done)
+    objc.block_release(move done)
+}
+
+/// The answer to `look_up`, or nothing when it failed. Ends the note: without an answer its error is
+/// gone afterwards, so ask `why_failed` first. On any thread.
+pub fn content_of(note: mac.Note) -> Option<Content> needs { mac.Value } {
+    if mac.Obj.of(note.a) is .Some(error) { mac.Value.release(error) }
+    match mac.Obj.of(note.b) { .Some(held) => .Some(Content { held }), .None => .None }
+}
+
+/// Lets the list go. Once, when no more pictures are asked of it. On any thread.
+pub fn Content.end(c: Content) needs { mac.Value } { mac.Value.release(c.held) }
+
+priv fn area_of(r: objc.CgRect) -> Area { Area { x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height } }
+
+/// The windows on the list, from front to back. On any thread.
+pub fn Content.windows(c: Content) -> Vec<ShownWindow> needs { Work } {
+    mac.pooled() {
+        [ShownWindow {
+            id: Shots.window_id(w)
+            pid: match Shots.owner(w) { .Some(app) => Shots.pid(app), .None => 0 }
+            title: mac.str_of(Shots.title(w))
+            layer: Shots.layer(w)
+            on_screen: Shots.on_screen(w)
+            at: area_of(Shots.frame(w))
+        } for w in mac.items_of(Shots.windows(c.held))]
+    }
+}
+
+/// The displays on the list, the main one first. On any thread.
+pub fn Content.displays(c: Content) -> Vec<ShownDisplay> needs { Work } {
+    mac.pooled() {
+        [ShownDisplay {
+            id: Shots.display_id(d)
+            width: std.num.max(Shots.width(d), 0i64).to_u64()
+            height: std.num.max(Shots.height(d), 0i64).to_u64()
+            at: area_of(Shots.frame(d))
+        } for d in mac.items_of(Shots.displays(c.held))]
+    }
+}
+
+/// How something is pictured.
+@derive(Eq, Show)
+pub struct Shot {
+    /// The size of the picture in pixels.
+    pub size: Size
+    /// Shows the pointer, for a display.
+    pub pointer: bool = false
+    /// Takes the full pixels of a Retina display before it is brought to `size`.
+    pub best: bool = false
+    /// Only this part of a display, in points from its top left corner.
+    pub part: Option<Area> = .None
+    /// The numbers of windows a display's picture leaves out.
+    pub hiding: Vec<u32>
+}
+
+fn setup_of(shot: Shot) -> mac.Obj needs { Shots } {
+    let setup = Shots.fresh(Shots.setup_cls())
+    Shots.set_width(setup, shot.size.width)
+    Shots.set_height(setup, shot.size.height)
+    Shots.set_pointer(setup, shot.pointer)
+    if shot.best { Shots.set_resolution(setup, BEST) }
+    if shot.part is .Some(p) { Shots.set_part(setup, objc.CgRect.new(p.x, p.y, p.width, p.height)) }
+    setup
+}
+
+/// Asks for the picture and gives back the filter and the setup, which macOS keeps as long as it needs them.
+priv fn take(filter: mac.Obj, setup: mac.Obj, tag: u32, box: mac.Inbox) needs { Shots, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let done = Shots.on_answer() { image, failed => answer(box, tag, image, failed) }
+    Shots.take(Shots.taker_cls(), filter, setup, done)
+    objc.block_release(move done)
+    mac.Value.release(filter)
+    mac.Value.release(setup)
+}
+
+/// Pictures one window, without its shadow and whatever lies over it. A note with `tag` brings the
+/// picture for `grabbed`. False, and no note, when the window is not on the list or has no surface.
+/// For the loop only.
+pub fn grab_window(c: Content, window: u32, shot: Shot, tag: u32, box: mac.Inbox) -> bool needs { Shots, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    if !can_hold(shot.size.width, shot.size.height) { return false }
+    for w in mac.items_of(Shots.windows(c.held)) {
+        if Shots.window_id(w) != window { continue }
+        let at = Shots.frame(w)
+        if !(at.size.width > 1.0) || !(at.size.height > 1.0) { return false }
+        let setup = setup_of(shot)
+        Shots.set_no_shadow(setup, true)
+        take(Shots.of_window(Shots.alloc(Shots.filter_cls()), w), setup, tag, box)
+        return true
+    }
+    false
+}
+
+/// Pictures a display or a part of it. A note with `tag` brings the picture for `grabbed`. False, and
+/// no note, when the display is not on the list. For the loop only.
+pub fn grab_display(c: Content, display: u32, shot: Shot, tag: u32, box: mac.Inbox) -> bool needs { Shots, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    if !can_hold(shot.size.width, shot.size.height) { return false }
+    for d in mac.items_of(Shots.displays(c.held)) {
+        if Shots.display_id(d) != display { continue }
+        let hidden = mac.array_of([])
+        for w in mac.items_of(Shots.windows(c.held)) {
+            let id = Shots.window_id(w)
+            if shot.hiding.any({ h => h == id }) { mac.Value.push(hidden, w) }
+        }
+        take(Shots.of_display(Shots.alloc(Shots.filter_cls()), d, hidden), setup_of(shot), tag, box)
+        return true
+    }
+    false
+}
+
+/// The picture a note of `grab_window` or `grab_display` brings, or nothing when it failed. Ends the
+/// note. Copies every pixel, so it belongs on a worker.
+pub fn grabbed(note: mac.Note) -> Option<Picture> needs { Work } {
+    defer let_go(note)
+    let .Some(image) = mac.Obj.of(note.b) else { return .None }
+    mac.pooled() { as_it_is(image) }
+}

@@ -1,0 +1,31 @@
+/// The permission to see the screen.
+namespace mac_screen
+
+pub shareable extern service Sight {
+    fn given() -> bool = "CGPreflightScreenCaptureAccess"
+    fn ask() -> bool = "CGRequestScreenCaptureAccess"
+    @objc("openURL:") fn open(workspace: mac.Obj, url: mac.Obj) -> bool
+}
+
+/// Where the permission is given, in System Settings.
+pub const SCREEN_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+
+/// True when Perch may picture the screen. Never shows anything. A permission given while Perch runs
+/// counts only after it starts again. On any thread.
+pub fn may_see() -> bool needs { Sight } { Sight.given() }
+
+/// Asks for the permission. macOS shows its question once; after that the answer is the old one, and
+/// with false System Settings is opened at the right place. Only after the person asked for a feature
+/// that needs it. For the loop only.
+pub fn ask_to_see() -> bool needs { Sight, mac.Apps, mac.Value, mac.Text } {
+    if Sight.ask() { return true }
+    let _ = open_screen_settings()
+    false
+}
+
+/// Opens System Settings where the permission is given. False when macOS refused. For the loop only.
+pub fn open_screen_settings() -> bool needs { Sight, mac.Apps, mac.Value, mac.Text } {
+    let .Some(text) = mac.ns(SCREEN_SETTINGS) else { return false }
+    let .Some(url) = mac.Value.web_url(mac.Value.url_cls(), text) else { return false }
+    Sight.open(mac.Apps.workspace(mac.Apps.workspace_cls()), url)
+}

@@ -1,0 +1,121 @@
+/// The media keys, and Music kept shut when one of them would open it.
+namespace mac_sound
+
+pub const PLAY_KEY: i64 = 16
+pub const NEXT_KEY: i64 = 17
+pub const PREVIOUS_KEY: i64 = 18
+pub const FAST_KEY: i64 = 19
+pub const REWIND_KEY: i64 = 20
+
+/// One key of the top row that is not a letter or a number key: volume, brightness, play.
+@derive(Copy, Eq, Show)
+pub struct SystemKey { pub code: i64, pub down: bool, pub repeated: bool }
+
+/// The subtype of an event that carries such a key.
+priv const KEYS: i16 = 8
+priv const PRESSED: i64 = 0xA
+
+/// Reads the number a system event carries.
+pub fn key_of(data: i64) -> SystemKey {
+    SystemKey { code: (data & 0xFFFF0000) >> 16, down: (data & 0xFF00) >> 8 == PRESSED, repeated: data & 1 != 0 }
+}
+
+/// True for play, next, previous and the two that wind.
+pub fn is_media_key(code: i64) -> bool { code >= PLAY_KEY && code <= REWIND_KEY }
+
+pub shareable extern service KeyEvent {
+    @objc_class("NSEvent") fn cls() -> objc.ObjcClass
+    @objc("eventWithCGEvent:") fn of(c: objc.ObjcClass, event: mac.Obj) -> Option<mac.Obj>
+    @objc("type") fn kind(e: mac.Obj) -> u64
+    @objc("subtype") fn subtype(e: mac.Obj) -> i16
+    @objc("data1") fn data(e: mac.Obj) -> i64
+}
+
+priv fn key_in(e: mac.Obj) -> Option<SystemKey> needs { KeyEvent } {
+    // The other questions stop the app when they are put to an event of another kind.
+    if KeyEvent.kind(e) != mac.SYSTEM_KEY.to_u64() || KeyEvent.subtype(e) != KEYS { return .None }
+    .Some(key_of(KeyEvent.data(e)))
+}
+
+/// The key in an event of kind `mac.SYSTEM_KEY` that a tap was given. `None` for any other event.
+/// For the tap's own thread, inside a pool.
+pub fn system_key(event: mac.Obj) -> Option<SystemKey> needs { KeyEvent } {
+    let .Some(e) = KeyEvent.of(KeyEvent.cls(), event) else { return .None }
+    key_in(e)
+}
+
+pub extern service KeyWatch {
+    @objc_class("NSEvent") fn cls() -> objc.ObjcClass
+    @objc("addGlobalMonitorForEventsMatchingMask:handler:") fn monitor(c: objc.ObjcClass, mask: u64, body: objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>) -> Option<mac.Obj>
+    @objc("removeMonitor:") fn end_monitor(c: objc.ObjcClass, monitor: mac.Obj)
+    @objc_block("repeatable") fn on_key(f: (Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>
+    @objc("userInfo") fn facts(note: mac.Obj) -> Option<mac.Obj>
+    @objc("removeObserver:") fn end_observer(center: mac.Obj, observer: mac.Obj)
+}
+
+/// Both things that have to be seen to keep Music shut. `unwatch_music` ends them.
+@derive(Copy, Eq, Show)
+pub struct MusicWatch { priv monitor: i64 = 0, priv observer: i64 = 0 }
+
+/// Before the watch begins.
+pub fn MusicWatch.none() -> MusicWatch { MusicWatch {} }
+
+/// What `a` is in the note about Music opening; in the note about a key it is the key.
+pub const MUSIC_OPENED: i64 = -1
+
+/// Tells when a media key was pressed and when Music opened. Both come as notes of kind `Job` with
+/// `tag`: `a` is the key, or `MUSIC_OPENED` and then `b` is the process. Keys are seen only with
+/// the Accessibility permission. For the loop only.
+pub fn watch_music(box: mac.Inbox, tag: u32) -> MusicWatch needs { KeyWatch, KeyEvent, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    MusicWatch { monitor: watch_keys(box, tag), observer: watch_launches(box, tag) }
+}
+
+priv fn watch_keys(box: mac.Inbox, tag: u32) -> i64 needs { KeyWatch, KeyEvent, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let body = KeyWatch.on_key() { event =>
+        if event is .Some(e) && key_in(e) is .Some(key) && is_media_key(key.code) {
+            let _ = box.put(mac.Note { kind: .Job, tag, a: key.code })
+        }
+    }
+    let made = KeyWatch.monitor(KeyWatch.cls(), mac.mask([mac.SYSTEM_KEY]), body)
+    objc.block_release(move body)
+    match made { .Some(m) => mac.Value.retain(m).number(), .None => 0 }
+}
+
+priv fn watch_launches(box: mac.Inbox, tag: u32) -> i64 needs { KeyWatch, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(name) = mac.ns("NSWorkspaceDidLaunchApplicationNotification") else { return 0 }
+    let body = mac.Workspace.on_note() { note =>
+        if note is .Some(n) && music_in(n) is .Some(pid) { let _ = box.put(mac.Note { kind: .Job, tag, a: MUSIC_OPENED, b: pid.to_i64() }) }
+    }
+    let center = mac.Workspace.center(mac.Workspace.shared(mac.Workspace.cls()))
+    let made = mac.Workspace.observe(center, name, .None, .None, body)
+    objc.block_release(move body)
+    mac.Value.retain(made).number()
+}
+
+/// The process of the app a note is about, when that is Music.
+priv fn music_in(note: mac.Obj) -> Option<i32> needs { KeyWatch, mac.Workspace, mac.Value, mac.Text } {
+    let .Some(app) = mac.entry(KeyWatch.facts(note), "NSWorkspaceApplicationKey") else { return .None }
+    if mac.str_of(mac.Workspace.bundle_id(app)) == Player.Music.id() { .Some(mac.Workspace.pid(app)) } else { .None }
+}
+
+/// Ends both. A second call does nothing. For the loop only.
+pub fn unwatch_music(mut w: MusicWatch) needs { KeyWatch, mac.Workspace, mac.Value } {
+    if mac.Obj.of(w.monitor) is .Some(m) {
+        KeyWatch.end_monitor(KeyWatch.cls(), m)
+        mac.Value.release(m)
+    }
+    if mac.Obj.of(w.observer) is .Some(o) {
+        KeyWatch.end_observer(mac.Workspace.center(mac.Workspace.shared(mac.Workspace.cls())), o)
+        mac.Value.release(o)
+    }
+    w = MusicWatch {}
+}
+
+/// Whether Music opened because of a key: within two seconds after it. Both are in the caller's seconds.
+pub fn opened_by_key(opened_at: f64, key_at: f64) -> bool { opened_at - key_at < 2.0 }
+
+/// Ends Music at once, if that process still is Music. Any thread.
+pub fn shut_music(pid: i32) -> bool needs { Process, mac.Workspace, mac.Text } {
+    let .Some(app) = Process.app(Process.app_cls(), pid) else { return false }
+    mac.str_of(mac.Workspace.bundle_id(app)) == Player.Music.id() && mac.Workspace.force_quit(app)
+}

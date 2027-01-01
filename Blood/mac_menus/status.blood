@@ -1,0 +1,194 @@
+/// Perch's items in the menu bar: a picture, some words, a tool tip, clicks and a menu.
+namespace mac_menus
+
+/// What an item in the menu bar shows.
+@derive(Eq, Show)
+pub struct StatusLook {
+    pub title: str = ""
+    /// A symbol of the system's set. `picture` wins when both are given.
+    pub symbol: str = ""
+    /// An image file as bytes.
+    pub picture: Vec<u8> = []
+    /// The size of `picture` in points. 18 is the height of the menu bar's own symbols.
+    pub width: f64 = 18.0
+    pub height: f64 = 18.0
+    /// Drawn in the color of the menu bar, light or dark, from the picture's shape alone.
+    pub template: bool = true
+    pub tip: str = ""
+    /// What VoiceOver says. Empty: the title, or nothing.
+    pub label: str = ""
+    /// Grayed, as for something that rests.
+    pub dim: bool = false
+    pub visible: bool = true
+}
+
+/// An item in the menu bar. It stays until `remove_status`.
+@derive(Copy, Eq)
+pub struct StatusItem { priv item: mac.Obj, priv aim: mac.Obj }
+
+/// How an item was clicked.
+@derive(Copy, Eq, Show)
+pub struct Click { pub right: bool = false, pub option: bool = false }
+
+fn Click.code(c: Click) -> i64 { if c.right { 1 } else { 0 } + if c.option { 2 } else { 0 } }
+
+/// The click in a `.Picked` note from a status item.
+pub fn click_of(note: mac.Note) -> Click { Click { right: note.a & 1 != 0, option: note.a & 2 != 0 } }
+
+priv const RIGHT_DOWN: u64 = 3
+priv const RIGHT_UP: u64 = 4
+
+fn click_from(kind: u64, keys: u64) -> Click {
+    Click { right: kind == RIGHT_DOWN || kind == RIGHT_UP, option: keys & OPTION != 0 }
+}
+
+/// Where the picture stands beside the words: none, alone, or before them.
+fn picture_place(picture: bool, title: str) -> u64 { if !picture { 0 } else if title.is_empty() { 1 } else { 7 } }
+
+pub extern service Bar {
+    @objc_class("NSStatusBar") fn cls() -> objc.ObjcClass
+    @objc("systemStatusBar") fn bar(c: objc.ObjcClass) -> mac.Obj
+    @objc("statusItemWithLength:") fn add(bar: mac.Obj, length: f64) -> mac.Obj
+    @objc("removeStatusItem:") fn remove(bar: mac.Obj, item: mac.Obj)
+    @objc("button") fn button(item: mac.Obj) -> Option<mac.Obj>
+    @objc("setMenu:") fn set_menu(item: mac.Obj, m: Option<mac.Obj>)
+    @objc("setVisible:") fn set_visible(item: mac.Obj, on: bool)
+    @objc("isVisible") fn visible(item: mac.Obj) -> bool
+    @objc("setTitle:") fn set_title(b: mac.Obj, t: mac.Obj)
+    @objc("title") fn title(b: mac.Obj) -> Option<mac.Obj>
+    @objc("setFont:") fn set_font(b: mac.Obj, f: mac.Obj)
+    @objc("monospacedDigitSystemFontOfSize:weight:") fn digits(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+    @objc("setImagePosition:") fn set_place(b: mac.Obj, v: u64)
+    @objc("setAppearsDisabled:") fn set_dim(b: mac.Obj, on: bool)
+    @objc("setToolTip:") fn set_tip(b: mac.Obj, t: Option<mac.Obj>)
+    @objc("setAccessibilityLabel:") fn set_label(b: mac.Obj, t: Option<mac.Obj>)
+    @objc("sendActionOn:") fn set_sends_on(b: mac.Obj, events: u64) -> i64
+    @objc("performClick:") fn click(b: mac.Obj, from: Option<mac.Obj>)
+    @objc("window") fn window(v: mac.Obj) -> Option<mac.Obj>
+    @c_symbol("perch_menus_click") fn click_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+/// Reads which button and key made the click while the event is still the current one, and writes
+/// them to the inbox.
+@c_fn("perch_menus_click")
+pub fn click_body(me: mac.Obj, _cmd: objc.ObjcSel, _sender: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, objc.Runtime, mac.Pipe, mac.Windows, Basic } {
+        let click = match Basic.event(the_app()) {
+            .Some(e) => click_from(Basic.event_type(e), Basic.event_keys(e))
+            .None => Click {}
+        }
+        let box = mac.Inbox { reader: -1, writer: mac.recall(me, c"perchWriter").to_i32() }
+        let _ = box.put(mac.Note { kind: .Picked, tag: mac.recall(me, c"perchMark").to_u32(), a: click.code() })
+    }
+}
+
+priv fn click_class() -> Option<objc.ObjcClass> needs { Bar, Menus, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchStatusClick") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Menus.root(), c"PerchStatusClick", 0) else { return .None }
+    let _ = mac.Class.add_act(made, sel(c"perchClick:"), Bar.click_body(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// What an item in the menu bar needs of macOS.
+pub layer StatusWork = { Bar, MenuWork }
+
+/// When an item reports a click.
+@derive(Copy, Eq, Show)
+pub enum ClickAt {
+    /// When the button goes up, as an icon that opens a panel does.
+    Release
+    /// When it goes down, as an item that opens a menu does.
+    Press
+}
+
+/// Adds an item to the menu bar. `square` gives it the width of an icon; without it the item is as
+/// wide as what it shows. Each click writes a `.Picked` note with `mark`, which `click_of` reads.
+/// `None` when macOS gives no item. For the loop only.
+pub fn add_status(mark: u32, square: bool, at: ClickAt, box: mac.Inbox) -> Option<StatusItem> needs { StatusWork } {
+    let .Some(cls) = click_class() else { return .None }
+    let item = mac.Value.retain(Bar.add(Bar.bar(Bar.cls()), if square { -2.0 } else { -1.0 }))
+    let aim = mac.Class.fresh(cls)
+    let out = StatusItem { item, aim }
+    let .Some(b) = Bar.button(item) else {
+        remove_status(out)
+        return .None
+    }
+    mac.remember(aim, c"perchWriter", box.writer.to_i64())
+    mac.remember(aim, c"perchMark", mark.to_i64())
+    // Digits of one width, so that a readout does not tremble.
+    Bar.set_font(b, Bar.digits(Basic.font_cls(), 11.0, 0.23))
+    Menus.set_target(b, .Some(aim))
+    Menus.set_action(b, sel(c"perchClick:"))
+    let _ = Bar.set_sends_on(b, if at == .Release { 1 << 2 | 1 << 4 } else { 1 << 1 | 1 << 3 })
+    .Some(out)
+}
+
+/// Takes the item out of the menu bar. Do not use it afterwards.
+pub fn remove_status(me: StatusItem) needs { StatusWork } {
+    if Bar.button(me.item) is .Some(b) { Menus.set_target(b, .None) }
+    Bar.remove(Bar.bar(Bar.cls()), me.item)
+    mac.Value.release(me.item)
+    mac.Value.release(me.aim)
+}
+
+/// Gives the item its look. `was` is the look it got the last time, so that only what changed is
+/// drawn: an item whose title is set each second makes the menu bar work each second. Pass `None`
+/// the first time. For the loop only.
+pub fn dress_status(me: StatusItem, look: StatusLook, was: Option<StatusLook>) needs { StatusWork } {
+    let old = was ?? StatusLook {}
+    // Nothing is drawn on a hidden item, so one that comes back is dressed from the start.
+    let all = was is .None || !old.visible
+    if was is .None || look.visible != old.visible { Bar.set_visible(me.item, look.visible) }
+    if !look.visible { return }
+    let .Some(b) = Bar.button(me.item) else { return }
+    if all || !same_picture(look, old) { set_picture(b, look) }
+    if all || look.title != old.title { if mac.ns(look.title) is .Some(t) { Bar.set_title(b, t) } }
+    let place = picture_place(has_picture(look), look.title)
+    if all || place != picture_place(has_picture(old), old.title) { Bar.set_place(b, place) }
+    if all || look.dim != old.dim { Bar.set_dim(b, look.dim) }
+    if all || look.tip != old.tip { Bar.set_tip(b, text_or_none(look.tip)) }
+    if all || spoken(look) != spoken(old) { Bar.set_label(b, text_or_none(spoken(look))) }
+}
+
+fn same_picture(a: StatusLook, b: StatusLook) -> bool {
+    a.picture == b.picture && a.symbol == b.symbol && a.template == b.template && a.width == b.width && a.height == b.height
+}
+
+fn has_picture(look: StatusLook) -> bool { look.picture.len() > 0 || !look.symbol.is_empty() }
+fn spoken(look: StatusLook) -> str { if look.label.is_empty() { look.title.clone() } else { look.label.clone() } }
+fn text_or_none(text: str) -> Option<mac.Obj> needs { mac.Text } { if text.is_empty() { .None } else { mac.ns(text) } }
+
+priv fn set_picture(b: mac.Obj, look: StatusLook) needs { StatusWork } {
+    if image_from(look.picture, look.width, look.height, look.template) is .Some(image) {
+        Menus.set_image(b, .Some(image))
+        mac.Value.release(image)
+        return
+    }
+    Menus.set_image(b, symbol_image(look.symbol))
+}
+
+/// Opens a menu under the item and answers with the id of what was chosen. The item shows no menu
+/// by itself, because then it would show it on every click; this one is lent for one click and
+/// taken back. It comes back when the menu has closed. For the loop only.
+pub fn menu_under_status(me: StatusItem, items: [Item]) -> Option<u32> needs { StatusWork } {
+    let .Some(b) = Bar.button(me.item) else { return .None }
+    let .Some(to) = picker() else { return .None }
+    let .Some(m) = build_menu("", items, to) else { return .None }
+    forget_choice(to)
+    Bar.set_menu(me.item, .Some(m))
+    Bar.click(b, .None)
+    Bar.set_menu(me.item, .None)
+    let id = late_choice(to)
+    mac.Value.release(m)
+    id
+}
+
+/// Where the item stands in the menu bar, to hang a panel under it. `None` while it has no place,
+/// as on a screen whose menu bar is full.
+pub fn status_area(me: StatusItem) -> Option<Area> needs { StatusWork } {
+    let .Some(b) = Bar.button(me.item) else { return .None }
+    let .Some(w) = Bar.window(b) else { return .None }
+    let a = area(mac.Windows.frame(w))
+    if a.width > 0.0 && a.height > 0.0 { .Some(a) } else { .None }
+}

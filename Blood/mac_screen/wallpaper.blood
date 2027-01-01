@@ -1,0 +1,67 @@
+/// The pictures behind the desktop.
+namespace mac_screen
+
+pub extern service Desk {
+    @objc_class("NSScreen") fn screen_cls() -> objc.ObjcClass
+    @objc("screens") fn screens(c: objc.ObjcClass) -> mac.Obj
+    @objc("deviceDescription") fn about(screen: mac.Obj) -> mac.Obj
+    @objc("desktopImageURLForScreen:") fn picture(workspace: mac.Obj, screen: mac.Obj) -> Option<mac.Obj>
+    @objc("desktopImageOptionsForScreen:") fn options(workspace: mac.Obj, screen: mac.Obj) -> Option<mac.Obj>
+    @objc("setDesktopImageURL:forScreen:options:error:") fn set(workspace: mac.Obj, url: mac.Obj, screen: mac.Obj, options: mac.Obj, error: u64) -> bool
+}
+
+/// The picture of one display and how it is laid out. The defaults fill the display and cut off what
+/// stands out, as Perch does with its own pictures.
+@derive(Eq, Show)
+pub struct Wallpaper {
+    pub path: str
+    /// AppKit's number for how the picture is fitted.
+    pub scaling: i64 = 3
+    pub clipping: bool = true
+}
+
+priv const SCALING: str = "NSWorkspaceDesktopImageScalingKey"
+priv const CLIPPING: str = "NSWorkspaceDesktopImageAllowClippingKey"
+
+/// The display with this number, as long as it is connected.
+priv fn screen_of(display: u32) -> Option<mac.Obj> needs { Desk, mac.Value, mac.Text } {
+    for s in mac.items_of(.Some(Desk.screens(Desk.screen_cls()))) {
+        if mac.entry_int(.Some(Desk.about(s)), "NSScreenNumber") is .Some(n) { if n == display.to_i64() { return .Some(s) } }
+    }
+    .None
+}
+
+/// The numbers of the connected displays, the one with the menu bar first. For the loop only.
+pub fn display_numbers() -> Vec<u32> needs { Desk, mac.Value, mac.Text } {
+    let out: Vec<u32> = []
+    for s in mac.items_of(.Some(Desk.screens(Desk.screen_cls()))) {
+        if mac.entry_int(.Some(Desk.about(s)), "NSScreenNumber") is .Some(n) { if n > 0 && n <= 0xFFFFFFFF { out.push(n.to_u32()) } }
+    }
+    out
+}
+
+/// The picture behind the desktop of a display, to show it or to put it back later. Nothing when the
+/// display is gone or its picture is not a file. For a folder of pictures that change by themselves
+/// macOS names the folder. For the loop only.
+pub fn wallpaper_of(display: u32) -> Option<Wallpaper> needs { Desk, mac.Apps, mac.Value, mac.Text } {
+    let .Some(screen) = screen_of(display) else { return .None }
+    let all = mac.Apps.workspace(mac.Apps.workspace_cls())
+    let .Some(url) = Desk.picture(all, screen) else { return .None }
+    let path = mac.str_of(mac.Value.path_of(url))
+    if path == "" { return .None }
+    let how = Desk.options(all, screen)
+    let clips = mac.entry(how, CLIPPING) is .None || mac.entry_bool(how, CLIPPING)
+    .Some(Wallpaper { path, scaling: mac.entry_int(how, SCALING) ?? 3, clipping: clips })
+}
+
+/// Puts a picture behind the desktop of a display. macOS keeps it after Perch has quit, so save what
+/// `wallpaper_of` says before the first change. A picture has to have a new path each time, because
+/// macOS does not read a path again that it knows. False when it was refused. For the loop only.
+pub fn set_wallpaper(display: u32, w: Wallpaper) -> bool needs { Desk, mac.Apps, mac.Value, mac.Text } {
+    let .Some(screen) = screen_of(display) else { return false }
+    let .Some(url) = mac.file_url(w.path) else { return false }
+    let how = table()
+    put(how, SCALING, mac.int(w.scaling))
+    put(how, CLIPPING, mac.yes_no(w.clipping))
+    Desk.set(mac.Apps.workspace(mac.Apps.workspace_cls()), url, screen, how, 0)
+}

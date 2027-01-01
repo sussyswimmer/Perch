@@ -1,0 +1,90 @@
+/// Devices, levels and processes, asked of a real Mac. It may have no sound device at all.
+namespace mac_sound
+
+@target(os: "macos")
+test "every device has a name, a UID and a side" {
+    provide { Hal, mac.Value, mac.Text } {
+        let all = list_of(SYSTEM, DEVICES, EVERYWHERE)
+        let found = devices()
+        assert found.len() <= all.len()
+        for d in found {
+            assert d.uid != "" && d.name != "" && d.transport != AGGREGATE
+            assert d.output || d.input
+            assert all.contains(d.id)
+        }
+        let out = default_output()
+        assert out == 0 || outputs().any({ c => c.id == out })
+        assert default_input() == 0 || stream_count(default_input(), INPUT) > 0
+    }
+}
+
+@target(os: "macos")
+test "an object that is not there answers nothing" {
+    provide { Hal, Ear, mac.Value, mac.Text } {
+        let gone = 0xFFFFFFF0u32
+        assert word(gone, TRANSPORT, EVERYWHERE) is .None
+        assert level_of(gone, MAIN_VOLUME, OUTPUT) is .None
+        assert text_of(gone, UID) is .None
+        assert list_of(gone, STREAMS, OUTPUT) == []
+        assert !put_word(gone, MUTE, INPUT, 1)
+        assert look_at(gone) is .None
+        assert watch(gone, ALIVE, EVERYWHERE, mac.Inbox { reader: -1, writer: -1 }, 1) is .None
+    }
+}
+
+@target(os: "macos")
+test "the volume is read, set to what it was, and is the same" {
+    provide { Hal } {
+        if volume() is .Some(before) {
+            assert before >= 0.0 && before <= 1.0
+            if set_volume(before) { assert volume() is .Some(after) && (after - before).abs() < 0.01 }
+        }
+        if output_muted() is .Some(before) && set_output_muted(before) { assert output_muted() == .Some(before) }
+        if default_input() == 0 { assert !mic_muted() && !set_mic_muted(false) && !mic_in_use() }
+    }
+}
+
+@target(os: "macos")
+test "sound is listened to and then no more" {
+    provide { Ear } {
+        let list = watch_devices(mac.Inbox { reader: -1, writer: -1 }, 3)
+        assert list.len() == 3
+        unwatch_all(list)
+    }
+}
+
+@target(os: "macos")
+test "a change that Perch makes itself comes back as a note" {
+    provide { Hal, Ear, mac.Pipe, mac.Queue, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let out = default_output()
+        let muted = output_muted()
+        if out != 0 && muted is .Some(before) && watch(out, MUTE, OUTPUT, box, 21) is .Some(w) {
+            // Some outputs show their mute and do not let anyone change it.
+            let changed = set_output_muted(!before)
+            let got = box.take()
+            for _ in 0..100 { if changed && got is .None { mac.let_run(0.02); got = box.take() } }
+            if changed { assert set_output_muted(before) }
+            unwatch(w)
+            assert !changed || got is .Some(n) && n.tag == 21 && n.a == MUTE.to_i64() && n.b == out.to_i64()
+        }
+    }
+}
+
+@target(os: "macos")
+test "processes are named and Perch is not among them" {
+    provide { Hal, Process, Camera, mac.Workspace, mac.Value, mac.Text } {
+        let me = Process.own_id()
+        let own = path_of(me)
+        assert own.starts_with("/")
+        assert path_of(-1) == ""
+        assert pid_of(0xFFFFFFF0) is .None
+        for root in sound_roots() { assert root.path.starts_with("/") && root.name != "" }
+        for app in sound_apps() { assert app.objects.len() > 0 && app.path != "" }
+        for pid in mic_pids() { assert pid > 0 }
+        let _ = mic_app_names()
+        assert !is_running("dev.perch.nobody-has-this")
+        let _ = camera_in_use()
+    }
+}

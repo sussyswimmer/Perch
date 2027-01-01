@@ -1,0 +1,121 @@
+/// Places on the screens, in numbers.
+///
+/// macOS has two systems. AppKit counts upwards from the bottom left of the main display.
+/// Accessibility, the window list and events count downwards from its top left. Each function here
+/// says which one it means; `flip` goes between them.
+namespace mac_windows
+
+/// A place and a size in points.
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+}
+
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.w }
+/// The edge with the larger y: the top in AppKit, the bottom in the other system.
+pub fn Rect.far(r: Rect) -> f64 { r.y + r.h }
+pub fn Rect.size(r: Rect) -> f64 { r.w * r.h }
+
+/// True when the point is inside, or on the two edges with the smaller numbers.
+pub fn Rect.holds(r: Rect, x: f64, y: f64) -> bool { x >= r.x && x < r.right() && y >= r.y && y < r.far() }
+
+/// The rectangle with every edge moved outwards by `by`.
+pub fn Rect.grown(r: Rect, by: f64) -> Rect { Rect { x: r.x - by, y: r.y - by, w: r.w + 2.0 * by, h: r.h + 2.0 * by } }
+
+/// How much of the two lies over each other, in square points.
+pub fn Rect.shared(a: Rect, b: Rect) -> f64 {
+    let w = a.right().min(b.right()) - a.x.max(b.x)
+    let h = a.far().min(b.far()) - a.y.max(b.y)
+    if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
+}
+
+/// True when every edge is less than three points off, which is how near a window lands to where it
+/// was sent.
+pub fn Rect.is_close(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() < 3.0 && (a.y - b.y).abs() < 3.0 && (a.w - b.w).abs() < 3.0 && (a.h - b.h).abs() < 3.0
+}
+
+/// True when all four numbers can be used. A window of another app can answer with anything.
+pub fn Rect.is_sane(r: Rect) -> bool {
+    r.w >= 0.0 && r.h >= 0.0 && r.x.abs() < 1e7 && r.y.abs() < 1e7 && r.w < 1e7 && r.h < 1e7
+}
+
+/// From AppKit's system to the other one, or back: the same sum works both ways. `main_height` is the
+/// height of the first display.
+pub fn flip(r: Rect, main_height: f64) -> Rect { Rect { x: r.x, y: main_height - r.far(), w: r.w, h: r.h } }
+
+/// The same for one point.
+pub fn flip_y(y: f64, main_height: f64) -> f64 { main_height - y }
+
+/// One display, as it was when it was asked for.
+@derive(Eq, Show)
+pub struct Display {
+    /// The number macOS gives it while it is connected.
+    pub id: u32 = 0
+    /// A name that stays the same when the display is unplugged and connected again, or nothing.
+    pub uuid: str = ""
+    /// The name people know it by.
+    pub name: str = ""
+    /// The whole display, in AppKit's system.
+    pub frame: Rect = Rect {}
+    /// The part without the menu bar and the system Dock, in AppKit's system.
+    pub visible: Rect = Rect {}
+    /// How much of the top the camera housing takes, or 0.
+    pub safe_top: f64 = 0.0
+    /// The two parts of the menu bar beside the camera housing, in AppKit's system.
+    pub left_of_notch: Option<Rect> = Option.None
+    pub right_of_notch: Option<Rect> = Option.None
+    /// Pixels to a point.
+    pub scale: f64 = 1.0
+    /// The most pictures a second it can show.
+    pub frames_per_second: i64 = 60
+    pub built_in: bool = false
+}
+
+/// The height both systems are flipped with. 0 without a display.
+pub fn main_height(all: [Display]) -> f64 { if all.is_empty() { 0.0 } else { all[0].frame.h } }
+
+/// The display that has the most of a frame given in the top-left system. A frame that is on none of
+/// them gets the first display.
+pub fn display_of(all: [Display], frame: Rect) -> Option<Display> {
+    if all.is_empty() { return .None }
+    let here = flip(frame, main_height(all))
+    let best = 0u64
+    for i in 1..all.len() { if all[i].frame.shared(here) > all[best].frame.shared(here) { best = i } }
+    .Some(all[best].clone())
+}
+
+/// The display under a point in AppKit's system. A point right on the edge still counts.
+pub fn display_at(all: [Display], x: f64, y: f64) -> Option<Display> {
+    for d in all { if d.frame.grown(1.0).holds(x, y) { return .Some(d.clone()) } }
+    .None
+}
+
+pub fn display_with(all: [Display], id: u32) -> Option<Display> {
+    for d in all { if d.id == id { return .Some(d.clone()) } }
+    .None
+}
+
+/// The height of the menu bar, as far as the display says: 0 when it hides itself.
+pub fn Display.bar_height(d: Display) -> f64 { (d.frame.far() - d.visible.far()).max(0.0) }
+
+/// The size of the camera housing in the menu bar, or `None` for a display without one.
+pub fn Display.notch(d: Display) -> Option<(f64, f64)> {
+    let .Some(left) = d.left_of_notch else { return .None }
+    let .Some(right) = d.right_of_notch else { return .None }
+    if d.safe_top <= 0.0 { return .None }
+    .Some(((d.frame.w - left.w - right.w).max(120.0), d.safe_top))
+}
+
+/// The part of a display windows are placed in, in the top-left system. `above` is the room Perch
+/// takes at the bottom of the first display, or 0 when windows may go behind it; so much that hardly
+/// any display is left is ignored.
+pub fn work_area(d: Display, main_height: f64, above: f64) -> Rect {
+    let area = d.visible
+    let top = d.frame.y + above
+    if above > 0.0 && top > area.y && top < area.far() - 200.0 { area = Rect { x: area.x, y: top, w: area.w, h: area.far() - top } }
+    flip(area, main_height)
+}

@@ -1,0 +1,56 @@
+/// The strip above the bar: the numbered Spaces, and the buttons of edit mode.
+namespace dock
+
+priv const STRIP: f32 = 22.0
+priv const STRIP_GAP: f32 = 6.0
+/// Side of a numbered key.
+priv const KEY: f32 = 21.0
+
+/// Shows the strip while the pointer is in the window or the dock is edited.
+fn State.strip<M: std.Storable>(s: State, p: prefs.Table, f: Frame, inside: bool, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let spaces = p.flag(prefs.SHOW_SPACES) && !(s.drag is .Some(_))
+    let wanted = s.editing || inside && spaces
+    let seen = v.spring("strip", if wanted { 1.0 } else { 0.0 }, motion.LEAD)
+    if seen < 0.01 { return }
+    v.col("strip", at(f.left, f.top - STRIP_GAP - STRIP)) { mut v =>
+        // It reaches down to the bar, so that the pointer is never outside on its way up.
+        let look = v.style(ui.Style { opacity: seen })
+        v.row("line", ui.Box { w: .Fixed { pt: f.wide }, h: .Fixed { pt: STRIP + STRIP_GAP }, gap: 6.0, pad: ui.Insets { left: 8.0, right: 8.0 }, style: look }) { mut v =>
+            v.on_right_click(wrap(.Menu { id: "" }))
+            if spaces { s.keys(mut v, wrap) }
+            v.spacer("between", .Fill, .Fixed { pt: KEY })
+            if s.editing {
+                let small = film.ButtonSpec { kind: .Secondary, height: KEY, small: true, symbol: "plus" }
+                film.button(mut v, "add", "Add Widgets", film.GROUND, small, wrap(.Library { presets: false }))
+                film.button(mut v, "done", "Done", film.GROUND, film.ButtonSpec { kind: .Primary, symbol: "checkmark", ..small }, wrap(.Edit(false)))
+            }
+        }
+    }
+}
+
+priv fn State.keys<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.row("spaces", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+        for i in 0..s.layout.spaces.len() {
+            let on = i == s.layout.current
+            key(mut v, s.layout.spaces[i].id, on, { mut v, move ink => v.text("number", "${i + 1}", v.style(ui.Style { color: .Some(ink), font: ui.Font { tabular_digits: true, ..film.type_centered(11.0, .Semibold) } })) })
+            v.on_click(wrap(.Select(i)))
+            v.on_right_click(wrap(.SpaceMenu(i)))
+            v.describe_label("Space ${i + 1}")
+            if on { v.describe(ui.SELECTED, "") }
+        }
+        key(mut v, "plus", false, { mut v, move ink => v.icon_styled("symbol", "plus", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 3u8, pt_size: 9.0 }, v.style(ui.Style { color: .Some(ink) })) })
+        v.on_click(wrap(.SpacesMenu))
+        v.describe_label("Add a Space")
+    }
+}
+
+/// A small rounded key that reads over any wallpaper.
+priv fn key<M>(mut v: ui.View<M>, name: str, on: bool, face: |mut ui.View<M>, move ui.Color| -> ()) {
+    let ground = film.GROUND
+    let look = ui.Style {
+        bg: .Some(if on { ground.white(film.SELECTED) } else { ground.fill() }), radius: film.RADIUS_S, squircle: true
+        border_w: 1.0, border: .Some(ground.white(if on { film.STRONG } else { film.HAIRLINE })), pressed_opacity: .Some(0.7)
+    }
+    let ink = if on { film.paint(film.INK) } else { ground.white(film.SECONDARY) }
+    v.row(name, ui.Box { w: .Fixed { pt: KEY }, h: .Fixed { pt: KEY }, align: .Center, justify: .Center, style: v.style(look) }) { mut v => face(mut v, ink.clone()) }
+}

@@ -1,0 +1,17 @@
+/// The package's work on a worker, asked of a real Mac.
+namespace mac_screen
+
+@target(os: "macos")
+test "a worker draws, encodes and reads a picture" {
+    provide { Work, std.tasks.PoolTasks } {
+        let back = scope {
+            let t = fork {
+                let p = plain(40, 20, Ink { r: 1.0 })
+                let look = changed(p, Look { saturation: 0.0 })
+                match look { .Some(_) => read_bytes(encode(p, Writing {}), 0), .None => Option<Picture>.None }
+            }
+            std.tasks.Task.join_ok(move t)
+        }
+        assert back is .Some(p) && p.width == 40 && p.height == 20 && p.at(3, 3).r > 0.99
+    }
+}

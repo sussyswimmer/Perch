@@ -1,0 +1,83 @@
+/// Choosing devices and naming apps, without a Mac.
+namespace mac_sound
+
+fn device(id: u32, name: str, output: bool, input: bool) -> Device {
+    Device { id, uid: "uid$id", name: name.clone(), transport: BUILT_IN, output, input, alive: true }
+}
+
+test "the key for the next output goes round" {
+    assert next_place([4u32, 7, 9], 4) == .Some(1)
+    assert next_place([4u32, 7, 9], 9) == .Some(0)
+    assert next_place([4u32, 7, 9], 5) == .Some(0)
+    assert next_place([4u32], 4) == .Some(0)
+    assert next_place([], 4) is .None
+}
+
+test "the first wish that is connected on that side wins" {
+    let list = [device(1, "Speakers", true, false), device(2, "Desk", false, true), device(3, "Desk", true, false)]
+    assert preferred(["Pods", "Desk", "Speakers"], list, true) == .Some(3)
+    assert preferred(["Pods", "Desk", "Speakers"], list, false) == .Some(2)
+    assert preferred(["Pods"], list, true) is .None
+    assert preferred([], list, true) is .None
+}
+
+test "a wireless device is one of two kinds" {
+    assert is_wireless(BLUETOOTH) && is_wireless(BLUETOOTH_LOW_ENERGY)
+    assert !is_wireless(BUILT_IN) && !is_wireless(AGGREGATE) && !is_wireless(0)
+}
+
+test "a level stays between nothing and everything" {
+    assert within_one(-1.0) == 0.0
+    assert within_one(0.4) == 0.4
+    assert within_one(3.0) == 1.0
+    assert within_one(0.0 / 0.0) == 0.0
+}
+
+test "a helper counts as the app around it" {
+    let roots = [
+        Root { path: "/Applications/Browser.app/Contents/Frameworks/Helper.app", name: "Helper" }
+        Root { path: "/Applications/Browser.app", name: "Browser" }
+        Root { path: "/Applications/Brow", name: "Brow" }
+    ]
+    assert owner_of("/Applications/Browser.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper", roots) == .Some(1)
+    assert owner_of("/Applications/Browser.app/Contents/MacOS/Browser", roots) == .Some(1)
+    assert owner_of("/Applications/Browser.app", roots) is .None
+    assert owner_of("/usr/sbin/coreaudiod", roots) is .None
+    assert owner_of("", roots) is .None
+}
+
+test "the objects of one app are gathered" {
+    let list: Vec<SoundApp> = []
+    let browser = Root { path: "/Applications/Browser.app", name: "Browser" }
+    add_object(mut list, browser, 5, false)
+    add_object(mut list, Root { path: "/Applications/Song.app", name: "Song" }, 6, false)
+    add_object(mut list, browser, 7, true)
+    add_object(mut list, browser, 8, false)
+    assert list.len() == 2
+    assert list[0] == SoundApp { path: "/Applications/Browser.app", name: "Browser", objects: [5u32, 7, 8], playing: true }
+    assert !list[1].playing
+}
+
+test "an inbox and a mark fit into one number" {
+    let box = mac.Inbox { reader: 11, writer: 12 }
+    let context = packed(box, 0xFFFFFFFE)
+    assert box_of(context).writer == 12
+    assert tag_of(context) == 0xFFFFFFFE
+    assert box_of(packed(mac.Inbox { reader: -1, writer: -1 }, 3)).writer == -1
+}
+
+test "a change of sound becomes one note for each property" {
+    provide { mac.Pipe, Memory, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let at = room(24)
+        std.ffi.MutPtr.from_raw<Address>(at).write_at(0, Address { selector: DEVICES, scope: EVERYWHERE })
+        std.ffi.MutPtr.from_raw<Address>(at).write_at(1, Address { selector: DEFAULT_OUTPUT, scope: EVERYWHERE })
+        assert sound_changed(SYSTEM, 2, at, packed(box, 9)) == 0
+        assert sound_changed(SYSTEM, 1, 0, packed(box, 9)) == 0
+        assert box.take() == .Some(mac.Note { kind: .Job, tag: 9, a: DEVICES.to_i64(), b: 1 })
+        assert box.take() == .Some(mac.Note { kind: .Job, tag: 9, a: DEFAULT_OUTPUT.to_i64(), b: 1 })
+        assert box.take() is .None
+        Memory.free(at)
+    }
+}

@@ -3,7 +3,7 @@ name: Blood on a Mac
 on:
   push:
     branches: [claude/nifty-goodall-6ubort]
-    paths: ['Blood/**', '.github/workflows/blood-spike.yml']
+    paths: ['Blood/**', '.github/workflows/blood-spike.yml', '.github/blood-test/**']
 permissions:
   contents: read
 concurrency: { group: blood-mac, cancel-in-progress: true }
@@ -11,9 +11,9 @@ jobs:
   mac:
     strategy:
       fail-fast: false
-      matrix: { os: [macos-15, macos-26] }
+      matrix: { os: [macos-15, macos-26], part: [tests, app] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -24,29 +24,24 @@ jobs:
           echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $RUNNER_TEMP/blood.tgz" | shasum -a 256 -c
           mkdir -p "$RUNNER_TEMP/tc" && tar xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/tc"
           dirname "$(find "$RUNNER_TEMP/tc" -name blood -type f -perm +111 | head -1)" >> "$GITHUB_PATH"
-      - name: Tests of the mac package
+      - name: Tests of the packages that talk to macOS
+        if: matrix.part == 'tests'
         working-directory: Blood
         run: |
-          sw_vers; blood --version
-          time blood test mac/ 2>&1 | tail -80
-          exit "${PIPESTATUS[0]}"
+          sw_vers; blood --version; bad=0
+          for p in mac mac_*; do
+            [ -d "$p" ] || continue
+            echo "=== $p ($(date +%T))"
+            perl -e 'alarm 300; exec @ARGV' blood test "$p/" > "$RUNNER_TEMP/$p.txt" 2>&1; code=$?
+            grep -v '^skipped' "$RUNNER_TEMP/$p.txt" | tail -40
+            [ $code = 0 ] && echo "PASS $p" || { echo "FAIL $p ($code)"; bad=1; }
+          done
+          exit $bad
       - name: The app, on a screen
-        if: always()
+        if: matrix.part == 'app'
         run: |
-          set +e; mkdir -p out
-          bash Blood/build.sh 2>&1 | tail -40 || exit 1
-          APP="$PWD/Blood/build/Perch.app"; SUP="$HOME/Library/Application Support/Perch"
-          start() { open -a "$APP" --stdout out/log.txt --stderr out/err.txt; sleep 5; pgrep -x Perch >/dev/null && echo "PASS runs" || echo "FAIL not running"; }
-          shot() { perl -e 'alarm 15; exec @ARGV' screencapture -x "out/$1.png" && sips -Z 1400 "out/$1.png" >/dev/null; }
-          start; shot first
-          sample Perch 2 -file out/sample.txt >/dev/null 2>&1; sed -n '/Call graph/,/Total number/p' out/sample.txt | cut -c1-170 | head -90
-          ls -la "$SUP"; head -c 1500 "$SUP/layout.json"; echo; defaults read dev.perch.Perch || true
-          open -a TextEdit; sleep 4; shot textedit
-          ps -o %cpu=,rss= -p "$(pgrep -x Perch)"; sleep 20; ps -o %cpu=,rss=,time= -p "$(pgrep -x Perch)"
-          osascript -e 'tell application id "dev.perch.Perch" to quit'; sleep 2
-          pgrep -x Perch && echo "FAIL still running after quit" || echo "PASS quits"
-          cat out/log.txt out/err.txt 2>/dev/null | tail -40
-          for f in "$HOME"/Library/Logs/DiagnosticReports/Perch*.ips; do [ -f "$f" ] && { echo "FAIL crash"; cp "$f" out/; head -c 6000 "$f"; }; done; true
+          bash Blood/build.sh 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ] || exit 1
+          bash .github/blood-test/app.sh
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.part == 'app'
         with: { name: 'shots-${{ matrix.os }}', path: out, if-no-files-found: ignore, retention-days: 3 }

@@ -1,0 +1,311 @@
+/// What macOS can do with Perch's own windows beyond what the window library offers.
+///
+/// Each function takes the host handle of a window (`ui.app`). It answers false, and does nothing,
+/// while there is no such window: before it is made, after it is closed, and in a test without a
+/// screen. All of it is for the loop only.
+namespace mac_menus
+
+/// Window levels. A higher one is drawn over a lower one, whatever app it belongs to.
+pub const LEVEL_NORMAL: i64 = 0
+pub const LEVEL_FLOATING: i64 = 3
+/// A question that must be seen: over floating panels.
+pub const LEVEL_MODAL: i64 = 8
+pub const LEVEL_DOCK: i64 = 20
+pub const LEVEL_MAIN_MENU: i64 = 24
+pub const LEVEL_STATUS: i64 = 25
+pub const LEVEL_POP_UP: i64 = 101
+pub const LEVEL_SCREEN_SAVER: i64 = 1000
+
+/// How a window lives with Spaces and full-screen apps. Add up what it should do.
+pub const ON_ALL_SPACES: u64 = 1
+/// Leaves with its Space, and goes when the user looks at all windows.
+pub const TRANSIENT: u64 = 8
+/// Stays where it is while Spaces slide by.
+pub const STATIONARY: u64 = 16
+pub const NOT_IN_CYCLE: u64 = 64
+/// May stand beside a full-screen window on its Space.
+pub const WITH_FULL_SCREEN: u64 = 256
+
+/// How a window comes and goes.
+@derive(Copy, Eq, Show)
+pub enum Entrance { Usual, None, Document, Utility, Alert }
+
+fn Entrance.code(e: Entrance) -> i64 { match e { .Usual => 0, .None => 2, .Document => 3, .Utility => 4, .Alert => 5 } }
+
+/// Light or dark, or as the system is.
+@derive(Copy, Eq, Show)
+pub enum Look { System, Light, Dark }
+
+fn Look.name(l: Look) -> str { match l { .System => "", .Light => "NSAppearanceNameAqua", .Dark => "NSAppearanceNameDarkAqua" } }
+
+pub extern service Own {
+    @objc("setIgnoresMouseEvents:") fn set_ignores_mouse(w: mac.Obj, on: bool)
+    @objc("setSharingType:") fn set_sharing(w: mac.Obj, kind: u64)
+    @objc("styleMask") fn style(w: mac.Obj) -> u64
+    @objc("setStyleMask:") fn set_style(w: mac.Obj, bits: u64)
+    @objc("setAllowsKey:") fn set_allows_key(w: mac.Obj, on: bool)
+    @objc("setBecomesKeyOnlyIfNeeded:") fn set_key_if_needed(w: mac.Obj, on: bool)
+    @objc("setHidesOnDeactivate:") fn set_hides(w: mac.Obj, on: bool)
+    @objc("setAnimationBehavior:") fn set_entrance(w: mac.Obj, kind: i64)
+    @objc("setHasShadow:") fn set_shadow(w: mac.Obj, on: bool)
+    @objc("invalidateShadow") fn redo_shadow(w: mac.Obj)
+    @objc("setMovable:") fn set_movable(w: mac.Obj, on: bool)
+    @objc("setMovableByWindowBackground:") fn set_movable_by_ground(w: mac.Obj, on: bool)
+    @objc("setCanBecomeVisibleWithoutLogin:") fn set_without_login(w: mac.Obj, on: bool)
+    @objc("setFrame:display:") fn set_frame(w: mac.Obj, move to: objc.CgRect, draw: bool)
+    @objc("setAlphaValue:") fn set_alpha(w: mac.Obj, v: f64)
+    @objc("alphaValue") fn alpha(w: mac.Obj) -> f64
+    @objc("orderFrontRegardless") fn front(w: mac.Obj)
+    @objc("orderOut:") fn out(w: mac.Obj, from: Option<mac.Obj>)
+    @objc("orderWindow:relativeTo:") fn order(w: mac.Obj, place: i64, other: i64)
+    @objc("makeKeyAndOrderFront:") fn front_with_keys(w: mac.Obj, from: Option<mac.Obj>)
+    @objc("isKeyWindow") fn has_keys(w: mac.Obj) -> bool
+    @objc("windowNumber") fn number(w: mac.Obj) -> i64
+    @objc_class("NSWindow") fn window_cls() -> objc.ObjcClass
+    @objc("windowNumberAtPoint:belowWindowWithWindowNumber:") fn number_at(c: objc.ObjcClass, move at: objc.CgPoint, below: i64) -> i64
+    @objc("performWindowDragWithEvent:") fn drag(w: mac.Obj, e: mac.Obj)
+    @objc("setAppearance:") fn set_appearance(w: mac.Obj, look: Option<mac.Obj>)
+    @objc_class("NSAppearance") fn look_cls() -> objc.ObjcClass
+    @objc("appearanceNamed:") fn look(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("setFrameAutosaveName:") fn remember_frame(w: mac.Obj, name: mac.Obj) -> bool
+    @objc("setContentMinSize:") fn set_least(w: mac.Obj, move size: objc.CgSize)
+    @objc("setContentMaxSize:") fn set_most(w: mac.Obj, move size: objc.CgSize)
+    @objc("center") fn center(w: mac.Obj)
+    @objc("layer") fn layer(v: mac.Obj) -> Option<mac.Obj>
+    @objc("setWantsLayer:") fn wants_layer(v: mac.Obj, on: bool)
+    @objc("setCornerRadius:") fn set_radius(l: mac.Obj, v: f64)
+    @objc("setCornerCurve:") fn set_curve(l: mac.Obj, name: mac.Obj)
+    @objc("setMasksToBounds:") fn set_clips(l: mac.Obj, on: bool)
+    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:") fn press(c: objc.ObjcClass, kind: u64, move at: objc.CgPoint, keys: u64, when: f64, window: i64, context: Option<mac.Obj>, number: i64, clicks: i64, pressure: f32) -> Option<mac.Obj>
+    @objc("mouseLocationOutsideOfEventStream") fn mouse_in(w: mac.Obj) -> objc.CgPoint
+}
+
+/// Does `act` with the window, if it is there.
+fn with_window(host: u64, act: |mac.Obj| -> ()) -> bool needs { mac.Windows } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    act(w)
+    true
+}
+
+fn answers(o: mac.Obj, name: std.ffi.CStr) -> bool needs { mac.Class, objc.Runtime } { mac.Class.responds(o, sel(name)) }
+
+/// Puts the window on a level: one of the `LEVEL_` numbers, or a few above it.
+pub fn set_level(host: u64, level: i64) -> bool needs { mac.Windows } {
+    with_window(host) { w => mac.Windows.set_level(w, level) }
+}
+
+pub fn level_of(host: u64) -> Option<i64> needs { mac.Windows } {
+    let .Some(w) = mac.Windows.of_host(host) else { return .None }
+    .Some(mac.Windows.level(w))
+}
+
+/// How the window lives with Spaces: a sum of `ON_ALL_SPACES`, `TRANSIENT`, `STATIONARY`,
+/// `NOT_IN_CYCLE` and `WITH_FULL_SCREEN`.
+pub fn set_spaces(host: u64, bits: u64) -> bool needs { mac.Windows } {
+    with_window(host) { w => mac.Windows.set_behavior(w, bits) }
+}
+
+/// Lets every click go to what is under the window. Say false for a clear window that has buttons:
+/// until it is said once, macOS passes the clicks on its clear parts through.
+pub fn set_click_through(host: u64, on: bool) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w => Own.set_ignores_mouse(w, on) }
+}
+
+/// Whether other apps may see the window in a screen recording or a picture of the screen.
+pub fn set_in_recordings(host: u64, on: bool) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w => Own.set_sharing(w, if on { 1 } else { 0 }) }
+}
+
+priv const NON_ACTIVATING: u64 = 128
+
+/// Whether a click in the panel leaves the app in front where it is. Only a panel can do that, so
+/// for another window this answers false.
+pub fn set_non_activating(host: u64, on: bool) -> bool needs { mac.Windows, Own, mac.Class, objc.Runtime } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    if !answers(w, c"setBecomesKeyOnlyIfNeeded:") { return false }
+    let now = Own.style(w)
+    let wanted = if on { now | NON_ACTIVATING } else { now & ~NON_ACTIVATING }
+    if wanted != now { Own.set_style(w, wanted) }
+    true
+}
+
+/// Whether the panel may take the keyboard. False for a window that is not one of the host's
+/// panels; an ordinary window always may.
+pub fn set_takes_keys(host: u64, on: bool) -> bool needs { mac.Windows, Own, mac.Class, objc.Runtime } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    if !answers(w, c"setAllowsKey:") { return false }
+    Own.set_allows_key(w, on)
+    true
+}
+
+/// Takes the keyboard only for a click in a text field. Panels only.
+pub fn set_keys_if_needed(host: u64, on: bool) -> bool needs { mac.Windows, Own, mac.Class, objc.Runtime } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    if !answers(w, c"setBecomesKeyOnlyIfNeeded:") { return false }
+    Own.set_key_if_needed(w, on)
+    true
+}
+
+/// Brings the window to the front and gives it the keyboard.
+pub fn front_with_keys(host: u64) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w => Own.front_with_keys(w, .None) }
+}
+
+pub fn has_keys(host: u64) -> bool needs { mac.Windows, Own } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    Own.has_keys(w)
+}
+
+/// Whether the window goes away while another app is in front.
+pub fn set_hides_when_inactive(host: u64, on: bool) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w => Own.set_hides(w, on) }
+}
+
+pub fn set_entrance(host: u64, how: Entrance) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w => Own.set_entrance(w, how.code()) }
+}
+
+pub fn set_shadow(host: u64, on: bool) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w => Own.set_shadow(w, on) }
+}
+
+/// Draws the shadow again. macOS keeps the old one when the shape of a clear window changes.
+pub fn redo_shadow(host: u64) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w => Own.redo_shadow(w) }
+}
+
+/// Whether the user can move the window, and whether any empty part of it will do as a handle.
+pub fn set_movable(host: u64, on: bool, by_ground: bool) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w =>
+        Own.set_movable(w, on)
+        Own.set_movable_by_ground(w, by_ground)
+    }
+}
+
+/// Lets the window show while nobody is logged in and on the lock screen's side of the session.
+pub fn set_without_login(host: u64, on: bool) -> bool needs { mac.Windows, Own } {
+    with_window(host) { w => Own.set_without_login(w, on) }
+}
+
+/// Cuts the window to rounded corners. `smooth` is the curve macOS gives its own windows; without it
+/// the corner is a part of a circle, which a round window needs. A radius of 0 gives the corners back.
+pub fn round_corners(host: u64, radius: f64, smooth: bool) -> bool needs { mac.Windows, Own, Basic, mac.Text } {
+    if !sound(radius) || radius < 0.0 { return false }
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    let .Some(v) = Basic.content(w) else { return false }
+    Own.wants_layer(v, true)
+    let .Some(l) = Own.layer(v) else { return false }
+    Own.set_radius(l, radius)
+    if mac.ns(if smooth { "continuous" } else { "circular" }) is .Some(curve) { Own.set_curve(l, curve) }
+    Own.set_clips(l, radius > 0.0)
+    Own.redo_shadow(w)
+    true
+}
+
+pub fn frame_of(host: u64) -> Option<Area> needs { mac.Windows } {
+    let .Some(w) = mac.Windows.of_host(host) else { return .None }
+    .Some(area(mac.Windows.frame(w)))
+}
+
+/// Moves and resizes the window at once.
+pub fn set_frame(host: u64, to: Area) -> bool needs { mac.Windows, Own } {
+    if !to.usable() { return false }
+    with_window(host) { w => Own.set_frame(w, rect(to), true) }
+}
+
+/// The smallest and largest size the user can give the window's content.
+pub fn set_size_limits(host: u64, least: (f64, f64), most: (f64, f64)) -> bool needs { mac.Windows, Own } {
+    if !(sound(least.0) && sound(least.1) && sound(most.0) && sound(most.1)) { return false }
+    with_window(host) { w =>
+        Own.set_least(w, objc.CgSize.new(least.0, least.1))
+        Own.set_most(w, objc.CgSize.new(most.0, most.1))
+    }
+}
+
+/// Puts the window in the middle of its screen, a little above the center, as macOS does.
+pub fn center_window(host: u64) -> bool needs { mac.Windows, Own } { with_window(host) { w => Own.center(w) } }
+
+/// Keeps the window's place under `name` in Perch's settings, and puts it where it was last. False
+/// when another window already uses the name.
+pub fn remember_frame(host: u64, name: str) -> bool needs { mac.Windows, Own, mac.Text } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    let .Some(n) = mac.ns(name) else { return false }
+    Own.remember_frame(w, n)
+}
+
+/// How solid the window is, from 0 to 1.
+pub fn set_alpha(host: u64, v: f64) -> bool needs { mac.Windows, Own } {
+    if !v.is_finite() { return false }
+    with_window(host) { w => Own.set_alpha(w, v.clamp(0.0, 1.0)) }
+}
+
+pub fn alpha_of(host: u64) -> Option<f64> needs { mac.Windows, Own } {
+    let .Some(w) = mac.Windows.of_host(host) else { return .None }
+    .Some(Own.alpha(w))
+}
+
+/// Brings the window in front of the others on its level, also while another app is active. The
+/// keyboard stays where it is.
+pub fn bring_front(host: u64) -> bool needs { mac.Windows, Own } { with_window(host) { w => Own.front(w) } }
+
+/// Takes the window off the screen. It stays ready to come back.
+pub fn take_out(host: u64) -> bool needs { mac.Windows, Own } { with_window(host) { w => Own.out(w, .None) } }
+
+/// Puts the window right above or right below another one, which can belong to another app.
+pub fn order_beside(host: u64, other: i64, above: bool) -> bool needs { mac.Windows, Own } {
+    if other <= 0 { return false }
+    with_window(host) { w => Own.order(w, if above { 1 } else { -1 }, other) }
+}
+
+pub fn is_showing(host: u64) -> bool needs { mac.Windows, Basic } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    Basic.visible(w)
+}
+
+/// The number the window server knows the window by, or `None` while it has none.
+pub fn window_number(host: u64) -> Option<i64> needs { mac.Windows, Own } {
+    let .Some(w) = mac.Windows.of_host(host) else { return .None }
+    let n = Own.number(w)
+    if n > 0 { .Some(n) } else { .None }
+}
+
+/// The number of the top window at a point of the screens, of any app, or `None`. With `below`, the
+/// search starts under the window of that number; 0 searches from the top. A window that lets
+/// clicks through is not counted.
+pub fn window_at(x: f64, y: f64, below: i64) -> Option<i64> needs { Own } {
+    if !sound(x) || !sound(y) || below < 0 { return .None }
+    let n = Own.number_at(Own.window_cls(), objc.CgPoint.new(x, y), below)
+    if n > 0 { .Some(n) } else { .None }
+}
+
+pub fn set_look(host: u64, look: Look) -> bool needs { mac.Windows, Own, mac.Text } {
+    with_window(host) { w => Own.set_appearance(w, appearance(look)) }
+}
+
+fn appearance(look: Look) -> Option<mac.Obj> needs { Own, mac.Text } {
+    if look == .System { return .None }
+    let .Some(n) = mac.ns(look.name()) else { return .None }
+    Own.look(Own.look_cls(), n)
+}
+
+/// The kinds of event that press a mouse button down or drag with it held.
+fn holds_button(kind: u64) -> bool { kind == 1 || kind == 6 }
+
+/// The press that macOS starts a carry or a drag from, or `None` when the button is already up: a
+/// drag without a button held would hang on the pointer until the next click.
+fn press_in(w: mac.Obj) -> Option<mac.Obj> needs { mac.Windows, Own, Basic } {
+    if Basic.buttons(Basic.event_cls()) & 1 == 0 { return .None }
+    let now = Basic.event(the_app())
+    if now is .Some(e) && holds_button(Basic.event_type(e)) { return now }
+    // The loop hears of the press a moment later, when another event can be the current one.
+    Own.press(Basic.event_cls(), 1, Own.mouse_in(w), 0, 0.0, Own.number(w), .None, 0, 1, 1.0f32)
+}
+
+/// Lets the user carry the window with the pointer until the button is up. Call it while the button
+/// is down; macOS moves the window by itself from then on. False when the button is up.
+pub fn carry_window(host: u64) -> bool needs { mac.Windows, Own, Basic } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    let .Some(press) = press_in(w) else { return false }
+    Own.drag(w, press)
+    true
+}

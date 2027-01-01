@@ -1,0 +1,216 @@
+/// What macOS tells every app: screens that change, sleep, the lock screen, the clock, and the
+/// messages apps send each other by name.
+///
+/// Apps that start, quit or come to the front are told by `mac.watch_workspace`; quitting and
+/// reopening Perch itself by the events of the window host.
+namespace mac_menus
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Event {
+    /// Screens were added, removed, moved or given another size.
+    ScreensChanged
+    /// Perch came to the front, or left it.
+    PerchActive
+    PerchInactive
+    /// One of Perch's windows closes, or stops getting keys; `window_of` names it.
+    WindowClosing
+    WindowLostKeys
+    SpaceChanged
+    WillSleep
+    DidWake
+    ScreensSlept
+    ScreensWoke
+    /// Another user took the screen, or this one came back to it.
+    SessionLeft
+    SessionBack
+    /// The Mac is about to log out, restart or turn off.
+    PoweringOff
+    ScreenLocked
+    ScreenUnlocked
+    SaverStarted
+    SaverStopped
+    /// Light or dark, or the accent color.
+    AppearanceChanged
+    ClockChanged
+    ZoneChanged
+    DayChanged
+}
+
+/// Who says it: this app, the workspace, or any app on the Mac.
+@derive(Copy, Eq)
+enum Voice { Here, Workspace, Everywhere }
+
+const WATCHED: [(Event, Voice, str); 21] = [
+    (.ScreensChanged, .Here, "NSApplicationDidChangeScreenParametersNotification")
+    (.PerchActive, .Here, "NSApplicationDidBecomeActiveNotification")
+    (.PerchInactive, .Here, "NSApplicationDidResignActiveNotification")
+    (.WindowClosing, .Here, "NSWindowWillCloseNotification")
+    (.WindowLostKeys, .Here, "NSWindowDidResignKeyNotification")
+    (.SpaceChanged, .Workspace, "NSWorkspaceActiveSpaceDidChangeNotification")
+    (.WillSleep, .Workspace, "NSWorkspaceWillSleepNotification")
+    (.DidWake, .Workspace, "NSWorkspaceDidWakeNotification")
+    (.ScreensSlept, .Workspace, "NSWorkspaceScreensDidSleepNotification")
+    (.ScreensWoke, .Workspace, "NSWorkspaceScreensDidWakeNotification")
+    (.SessionLeft, .Workspace, "NSWorkspaceSessionDidResignActiveNotification")
+    (.SessionBack, .Workspace, "NSWorkspaceSessionDidBecomeActiveNotification")
+    (.PoweringOff, .Workspace, "NSWorkspaceWillPowerOffNotification")
+    (.ScreenLocked, .Everywhere, "com.apple.screenIsLocked")
+    (.ScreenUnlocked, .Everywhere, "com.apple.screenIsUnlocked")
+    (.SaverStarted, .Everywhere, "com.apple.screensaver.didstart")
+    (.SaverStopped, .Everywhere, "com.apple.screensaver.didstop")
+    (.AppearanceChanged, .Everywhere, "AppleInterfaceThemeChangedNotification")
+    (.ClockChanged, .Here, "NSSystemClockDidChangeNotification")
+    (.ZoneChanged, .Here, "NSSystemTimeZoneDidChangeNotification")
+    (.DayChanged, .Here, "NSCalendarDayChangedNotification")
+]
+
+/// The calls a block may use on any thread: the clock's notices come from wherever they please.
+pub shareable extern service Hearing {
+    @objc("object") fn about(notice: mac.Obj) -> Option<mac.Obj>
+    @objc("windowNumber") fn window_number(w: mac.Obj) -> i64
+}
+
+pub extern service Notices {
+    @objc_class("NSNotificationCenter") fn here_cls() -> objc.ObjcClass
+    @objc_class("NSDistributedNotificationCenter") fn everywhere_cls() -> objc.ObjcClass
+    @objc("defaultCenter") fn center(c: objc.ObjcClass) -> mac.Obj
+    @objc("removeObserver:") fn forget(center: mac.Obj, token: mac.Obj)
+    @objc("postNotificationName:object:userInfo:deliverImmediately:") fn post(center: mac.Obj, name: mac.Obj, about: Option<mac.Obj>, more: Option<mac.Obj>, now: bool)
+}
+
+/// What this file needs of macOS.
+pub layer NoticeWork = {
+    Hearing, Notices, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.DarwinBlockRuntime
+}
+
+/// A running watch. `Watch.stop` ends it; it does not end by itself.
+@derive(Copy, Eq)
+pub struct Watch { priv held: mac.Obj }
+
+fn center_of(v: Voice) -> mac.Obj needs { Notices, mac.Workspace } {
+    match v {
+        .Here => Notices.center(Notices.here_cls())
+        .Workspace => mac.Workspace.center(mac.Workspace.shared(mac.Workspace.cls()))
+        .Everywhere => Notices.center(Notices.everywhere_cls())
+    }
+}
+
+/// An empty watch: a list that will hold each center and the token it gave.
+fn new_watch() -> Watch needs { mac.Value } { Watch { held: mac.Value.retain(mac.array_of([])) } }
+
+fn keep(w: Watch, center: mac.Obj, token: mac.Obj) needs { mac.Value } {
+    mac.Value.push(w.held, center)
+    mac.Value.push(w.held, token)
+}
+
+fn speaks_of_window(e: Event) -> bool { e == .WindowClosing || e == .WindowLostKeys }
+
+/// Tells the loop each time one of these happens, as a `.Job` note with `tag`; read it with
+/// `event_of`. An event named twice is told twice. For the loop only.
+pub fn watch_mac(events: [Event], tag: u32, box: mac.Inbox) -> Watch needs { NoticeWork } {
+    let out = new_watch()
+    for (event, voice, name) in WATCHED {
+        for wanted in events {
+            if wanted == event { watch_one(out, event, voice, name, tag, box) }
+        }
+    }
+    out
+}
+
+priv fn watch_one(out: Watch, event: Event, voice: Voice, name: str, tag: u32, box: mac.Inbox) needs { NoticeWork } {
+    let .Some(n) = mac.ns(name) else { return }
+    let center = center_of(voice)
+    let number = event_number(event)
+    let windows = speaks_of_window(event)
+    let told = mac.Workspace.on_note() { notice =>
+        let b = if windows { window_in(notice) } else { 0 }
+        let _ = box.put(mac.Note { kind: .Job, tag, a: number, b })
+    }
+    keep(out, center, mac.Workspace.observe(center, n, .None, .None, told))
+    objc.block_release(move told)
+}
+
+priv fn window_in(notice: Option<mac.Obj>) -> i64 needs { Hearing } {
+    let .Some(n) = notice else { return 0 }
+    match Hearing.about(n) { .Some(w) => Hearing.window_number(w), .None => 0 }
+}
+
+/// Ends the watch. Notes already in the inbox still arrive. Do not use the watch afterwards.
+pub fn Watch.stop(w: Watch) needs { Notices, mac.Value } {
+    let held = mac.items_of(.Some(w.held))
+    let i: u64 = 0
+    while i + 1 < held.len() {
+        Notices.forget(held[i], held[i + 1])
+        i += 2
+    }
+    mac.Value.release(w.held)
+}
+
+fn event_number(e: Event) -> i64 {
+    let n: i64 = 0
+    for (event, _, _) in WATCHED {
+        n += 1
+        if event == e { return n }
+    }
+    0
+}
+
+/// What a note from `watch_mac` tells, or `None` for another note.
+pub fn event_of(note: mac.Note) -> Option<Event> {
+    let n: i64 = 0
+    for (event, _, _) in WATCHED {
+        n += 1
+        if n == note.a { return .Some(event) }
+    }
+    .None
+}
+
+/// The number of the window an event is about, as `window_number` gives it.
+pub fn window_of(note: mac.Note) -> Option<i64> { if note.b > 0 { .Some(note.b) } else { .None } }
+
+/// Listens for the messages with this name that any app on the Mac may send. Each comes as a `.Job`
+/// note with `tag`; read it with `heard`. For the loop only.
+pub fn listen(name: str, tag: u32, box: mac.Inbox) -> Watch needs { NoticeWork } {
+    let out = new_watch()
+    let .Some(n) = mac.ns(name) else { return out }
+    let center = center_of(.Everywhere)
+    let told = mac.Workspace.on_note() { notice => hand_over(box, tag, 0, words_in(notice)) }
+    keep(out, center, mac.Workspace.observe(center, n, .None, .None, told))
+    objc.block_release(move told)
+    out
+}
+
+/// The text of a message, when it is one.
+priv fn words_in(notice: Option<mac.Obj>) -> Option<mac.Obj> needs { Hearing, mac.Value } {
+    let .Some(n) = notice else { return .None }
+    let .Some(o) = Hearing.about(n) else { return .None }
+    if mac.Value.is_kind(o, mac.Value.string_cls()) { .Some(o) } else { .None }
+}
+
+/// The text a message from `listen` brought, or nothing. Any app can send one, so believe nothing
+/// in it. Ends what the note carries, so read it once.
+pub fn heard(note: mac.Note) -> str needs { mac.Value, mac.Text } {
+    let .Some(text) = mac.Obj.of(note.b) else { return "" }
+    let out = mac.str_of(.Some(text))
+    mac.Value.release(text)
+    out
+}
+
+/// Sends a message with this name to every app that listens, with `about` as its text and a table
+/// of texts. An empty text or table is left out. For the loop only.
+pub fn tell_everyone(name: str, about: str, more: [(str, str)]) needs { Notices, mac.Value, mac.Text } {
+    let .Some(n) = mac.ns(name) else { return }
+    let words = if about.is_empty() { Option<mac.Obj>.None } else { mac.ns(about) }
+    Notices.post(Notices.center(Notices.everywhere_cls()), n, words, text_table(more), true)
+}
+
+/// A table of texts for macOS, or `None` for an empty one.
+fn text_table(pairs: [(str, str)]) -> Option<mac.Obj> needs { mac.Value, mac.Text } {
+    if pairs.len() == 0 { return .None }
+    let table = mac.Value.new_dict(mac.Value.dict_cls())
+    for (k, v) in pairs {
+        let .Some(key) = mac.ns(k) else { continue }
+        if mac.ns(v) is .Some(value) { mac.Value.put(table, value, key) }
+    }
+    .Some(table)
+}

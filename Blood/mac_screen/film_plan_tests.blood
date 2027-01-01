@@ -1,0 +1,72 @@
+/// Which frames an icon keeps.
+namespace mac_screen
+
+fn played(p: Plan) -> f64 {
+    let sum = 0.0
+    for k in p.picks { sum += k.time }
+    sum
+}
+
+test "a short film keeps every frame" {
+    let p = plan([0.1 for _ in 0..10])
+    assert p.picks.len() == 10 && !p.trimmed && near(played(p), 1.0) && p.picks[9].index == 9
+}
+
+test "a film of six seconds is not called cut" {
+    let p = plan([0.1 for _ in 0..60])
+    assert !p.trimmed && near(played(p), 6.0) && p.picks.len() == 60
+}
+
+test "a long film loses its end" {
+    let p = plan([1.0 for _ in 0..10])
+    assert p.trimmed && p.picks.len() == 6 && near(played(p), 6.0)
+}
+
+test "a fast film is thinned out evenly" {
+    let p = plan([1.0 / 60.0 for _ in 0..600])
+    assert p.trimmed && p.picks.len() == MOST_FRAMES && p.picks[0].index == 0 && near(played(p), 6.0)
+    let last = p.picks[p.picks.len() - 1]
+    assert last.index > 350 && last.index < 360
+}
+
+test "a film of nothing" {
+    assert plan([]).picks.is_empty() && !plan([]).trimmed
+}
+
+test "frames without a time play at ten a second" {
+    assert stays_of([0.0, 0.01, 0.02, 0.0 / 0.0]) == [0.1, 0.1, 0.02, 0.1]
+}
+
+test "the size frames are kept in" {
+    assert kept_size(1920, 1080) == Size { width: 455, height: 256 }
+    assert kept_size(100, 50) == Size { width: 100, height: 50 }
+    assert kept_size(4000, 100) == Size { width: 1024, height: 26 }
+    assert kept_size(0, 0) == Size { width: 1, height: 1 }
+}
+
+test "when the frames of a movie are taken" {
+    let long = beat(10.0, 60.0, 0.0)
+    assert long.count == 120 && near(long.step, 0.05) && near(long.offset, 1.0 / 120.0)
+    let slow = beat(2.0, 10.0, 0.0)
+    assert slow.count == 20 && near(slow.step, 0.1) && near(slow.offset, 0.05)
+    // A screen recording that moved little on average is still a fast one.
+    assert beat(2.0, 3.0, 1.0 / 60.0).count == 60
+    assert beat(1.0, 0.0, 0.0).count == 30 && beat(0.0, 30.0, 0.0).count == 1
+}
+
+test "the frame at a moment" {
+    let times: Vec<f64> = [0.1, 0.2, 0.3]
+    assert frame_at(times, 0.0) == 0 && frame_at(times, 0.15) == 1 && frame_at(times, 0.5) == 2 && frame_at(times, 9.0) == 2
+    assert frame_at([], 1.0) == 0
+}
+
+test "the frames of a strip" {
+    assert strip_picks(1) == [0u64] && strip_picks(3) == [0u64, 1u64, 2u64]
+    let six = strip_picks(61)
+    assert six.len() == 6 && six[0] == 0 && six[5] == 60 && six[1] == 12
+}
+
+test "moments of a movie" {
+    assert moment(1.5).seconds() is .Some(s) && near(s, 1.5)
+    assert Moment {}.seconds() is .None
+}

@@ -1,0 +1,97 @@
+/// Menus, the item in the menu bar and the questions, as plain data.
+namespace mac_menus
+
+test "only what can be chosen is among the choices" {
+    let more: Vec<Item> = [entry(4, "Large"), .Entry(Entry { id: 5, title: "Gone", enabled: false })]
+    let shut: Vec<Item> = [entry(6, "Inside")]
+    let items: Vec<Item> = [
+        .Title("Finder")
+        entry(1, "Open")
+        .Line
+        checked(2, "Keep in Dock", true)
+        .Sub(Sub { title: "Size", items: more })
+        .Sub(Sub { title: "Off", enabled: false, items: shut })
+        .Entry(Entry { id: 3, title: "Quit", danger: true })
+    ]
+    assert choices(items) == [1, 2, 4, 3]
+    assert choices([]).len() == 0
+}
+
+test "an entry is plain until told otherwise" {
+    assert entry(7, "Open") is .Entry(e) && e.id == 7 && e.enabled && !e.checked && !e.danger && e.key.is_empty()
+    assert checked(7, "Open", true) is .Entry(e) && e.checked
+}
+
+test "the keys of a text field" {
+    assert edit_for("c", COMMAND) == .Some(.Copy)
+    assert edit_for("v", COMMAND) == .Some(.Paste)
+    assert edit_for("x", COMMAND) == .Some(.Cut)
+    assert edit_for("a", COMMAND) == .Some(.SelectAll)
+    assert edit_for("z", COMMAND) == .Some(.Undo)
+    assert edit_for("Z", COMMAND | SHIFT) == .Some(.Redo)
+}
+
+test "other keys and other modifiers mean nothing to a text field" {
+    assert edit_for("c", 0) is .None
+    assert edit_for("c", CONTROL) is .None
+    assert edit_for("c", COMMAND | OPTION) is .None
+    assert edit_for("V", COMMAND | SHIFT) is .None
+    assert edit_for("w", COMMAND) is .None
+    assert edit_for("", COMMAND) is .None
+}
+
+test "caps lock and the function key do not stand in the way of a key" {
+    assert edit_for("C", COMMAND | 0x10000) == .Some(.Copy)
+    assert edit_for("c", COMMAND | 0x800000) == .Some(.Copy)
+}
+
+test "a click travels as a number and comes back" {
+    for right in [false, true] {
+        for option in [false, true] {
+            let click = Click { right, option }
+            assert click_of(mac.Note { kind: .Picked, a: click.code() }) == click
+        }
+    }
+}
+
+test "the event tells which button and which key" {
+    assert click_from(2, 0) == Click {}
+    assert click_from(3, 0) == Click { right: true }
+    assert click_from(4, OPTION | SHIFT) == Click { right: true, option: true }
+    assert click_from(1, OPTION) == Click { option: true }
+}
+
+test "the picture stands before the words, or alone" {
+    assert picture_place(false, "12:30") == 0
+    assert picture_place(true, "") == 1
+    assert picture_place(true, "42%") == 7
+}
+
+test "VoiceOver says the label, or else the title" {
+    assert spoken(StatusLook { title: "42%" }) == "42%"
+    assert spoken(StatusLook { title: "42%", label: "Battery" }) == "Battery"
+    assert has_picture(StatusLook { symbol: "moon" }) && has_picture(StatusLook { picture: [1u8] })
+    assert !has_picture(StatusLook { title: "42%" })
+}
+
+test "a picture is drawn again when its bytes, name, size or color change" {
+    let old = StatusLook { symbol: "moon" }
+    assert same_picture(old, StatusLook { symbol: "moon", title: "other words" })
+    assert !same_picture(old, StatusLook { symbol: "sun.max" })
+    assert !same_picture(old, StatusLook { symbol: "moon", template: false })
+    assert !same_picture(old, StatusLook { symbol: "moon", width: 20.0 })
+    assert !same_picture(old, StatusLook { symbol: "moon", picture: [1u8] })
+}
+
+test "the answer names the button, counted from 0" {
+    assert button_of(1000) == .Some(0) && button_of(1002) == .Some(2)
+    assert button_of(0) is .None && button_of(-1000) is .None && button_of(-1001) is .None
+    assert Answer { button: .Some(0) }.yes()
+    assert !Answer { button: .Some(1) }.yes() && !Answer {}.yes()
+}
+
+test "the box around the fields grows with them" {
+    assert field_box(0) == (0.0, 0.0)
+    assert field_box(1) == (240.0, 24.0)
+    assert field_box(2) == (300.0, 54.0)
+}

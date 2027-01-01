@@ -1,0 +1,200 @@
+/// Questions macOS asks for Perch: a title, a few words, up to three buttons, and at times a field
+/// to fill in or a long text to read first.
+namespace mac_menus
+
+@derive(Eq, Show)
+pub struct Button {
+    pub title: str
+    /// Return alone does not press it. For an answer that should not be given by accident.
+    pub quiet: bool = false
+    /// It takes something away for good.
+    pub danger: bool = false
+}
+
+pub fn button(title: str) -> Button { Button { title: title.clone() } }
+
+@derive(Eq, Show)
+pub struct Field { pub hint: str, pub text: str = "" }
+
+/// A long text in a box that scrolls. It can be read and copied, not changed.
+@derive(Eq, Show)
+pub struct Script { pub text: str, pub width: f64, pub height: f64, pub framed: bool = false }
+
+@derive(Eq, Show)
+pub struct Question {
+    pub title: str
+    pub detail: str = ""
+    /// Only tells something. Without it the question is a warning, as macOS has it.
+    pub calm: bool = false
+    /// The first is the one at the right, which Return presses.
+    pub buttons: Vec<Button> = []
+    pub fields: Vec<Field> = []
+    pub script: Option<Script> = Option.None
+    /// Shown over Perch's floating panels.
+    pub above: bool = false
+    /// Brings Perch to the front first, so that the question is not left behind another app.
+    pub forward: bool = true
+}
+
+@derive(Eq, Show)
+pub struct Answer {
+    /// Which button, counted from 0. `None` when the question ended without one.
+    pub button: Option<u64> = Option.None
+    /// What the fields hold, in their order.
+    pub texts: Vec<str> = []
+}
+
+/// True when the first button was pressed, which in Perch is the one that says yes.
+pub fn Answer.yes(a: Answer) -> bool { a.button == .Some(0) }
+
+priv const FIRST_BUTTON: i64 = 1000
+
+fn button_of(code: i64) -> Option<u64> { if code >= FIRST_BUTTON && code < FIRST_BUTTON + 100 { .Some((code - FIRST_BUTTON).to_u64()) } else { .None } }
+
+/// The box around the fields: how wide it is and how high. One field is narrower than two, because
+/// two hold an address and a name.
+pub fn field_box(count: u64) -> (f64, f64) {
+    if count == 0 { return (0.0, 0.0) }
+    (if count == 1 { 240.0 } else { 300.0 }, 24.0 + 30.0 * (count - 1).to_f64())
+}
+
+pub extern service Asking {
+    @objc_class("NSAlert") fn cls() -> objc.ObjcClass
+    @objc("setMessageText:") fn set_title(a: mac.Obj, t: mac.Obj)
+    @objc("setInformativeText:") fn set_detail(a: mac.Obj, t: mac.Obj)
+    @objc("setAlertStyle:") fn set_style(a: mac.Obj, v: u64)
+    @objc("addButtonWithTitle:") fn add_button(a: mac.Obj, t: mac.Obj) -> mac.Obj
+    @objc("setKeyEquivalent:") fn set_key(b: mac.Obj, t: mac.Obj)
+    @objc("setHasDestructiveAction:") fn set_danger(b: mac.Obj, on: bool)
+    @objc("setAccessoryView:") fn set_extra(a: mac.Obj, v: mac.Obj)
+    @objc("layout") fn layout(a: mac.Obj)
+    @objc("window") fn window(a: mac.Obj) -> mac.Obj
+    @objc("setInitialFirstResponder:") fn set_first(w: mac.Obj, v: mac.Obj)
+    @objc("runModal") fn run(a: mac.Obj) -> i64
+    @objc("beginSheetModalForWindow:completionHandler:") fn sheet(a: mac.Obj, w: mac.Obj, done: objc.ObjcBlock<fn(i64) -> ()>)
+    @objc_block("repeatable") fn on_answer(f: (i64) -> ()) -> objc.ObjcBlock<fn(i64) -> ()>
+    @objc_class("NSView") fn view_cls() -> objc.ObjcClass
+    @objc_class("NSTextField") fn field_cls() -> objc.ObjcClass
+    @objc("initWithFrame:") fn view(a: mac.Obj, move at: objc.CgRect) -> mac.Obj
+    @objc("addSubview:") fn add(v: mac.Obj, child: mac.Obj)
+    @objc("setStringValue:") fn set_text(f: mac.Obj, t: mac.Obj)
+    @objc("stringValue") fn text(f: mac.Obj) -> Option<mac.Obj>
+    @objc("setPlaceholderString:") fn set_hint(f: mac.Obj, t: mac.Obj)
+    @objc_class("NSTextView") fn long_cls() -> objc.ObjcClass
+    @objc("scrollableTextView") fn scrolling(c: objc.ObjcClass) -> mac.Obj
+    @objc("documentView") fn inner(scroll: mac.Obj) -> Option<mac.Obj>
+    @objc("setFrame:") fn set_area(v: mac.Obj, move at: objc.CgRect)
+    @objc("setBorderType:") fn set_border(scroll: mac.Obj, v: u64)
+    @objc("setString:") fn set_long(v: mac.Obj, t: mac.Obj)
+    @objc("setEditable:") fn set_editable(v: mac.Obj, on: bool)
+    @objc("setFont:") fn set_font(v: mac.Obj, f: mac.Obj)
+    @objc("setTextContainerInset:") fn set_inset(v: mac.Obj, move size: objc.CgSize)
+    @objc("monospacedSystemFontOfSize:weight:") fn mono(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+}
+
+/// What a question needs of macOS.
+pub layer AskWork = {
+    Asking, Basic, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.DarwinBlockRuntime
+}
+
+/// A question before it is shown: the alert, which belongs to whoever shows it, and its fields,
+/// which the alert keeps alive.
+struct Sheet { alert: mac.Obj, fields: Vec<mac.Obj> }
+
+fn prepare(q: Question) -> Sheet needs { AskWork } {
+    let alert = mac.Class.fresh(Asking.cls())
+    Asking.set_style(alert, if q.calm { 1 } else { 0 })
+    if mac.ns(q.title) is .Some(t) { Asking.set_title(alert, t) }
+    if mac.ns(q.detail) is .Some(t) { Asking.set_detail(alert, t) }
+    for b in q.buttons { add_button(alert, b) }
+    let fields = add_fields(alert, q.fields)
+    if q.script is .Some(s) { add_script(alert, s) }
+    // The alert makes its window only now, so only now does the window take a level.
+    Asking.layout(alert)
+    let w = Asking.window(alert)
+    if fields.len() > 0 { Asking.set_first(w, fields[0]) }
+    if q.above { mac.Windows.set_level(w, LEVEL_MODAL + 1) }
+    Sheet { alert, fields }
+}
+
+priv fn add_button(alert: mac.Obj, b: Button) needs { AskWork } {
+    let .Some(t) = mac.ns(b.title) else { return }
+    let made = Asking.add_button(alert, t)
+    if b.quiet { if mac.ns("") is .Some(none) { Asking.set_key(made, none) } }
+    if b.danger { Asking.set_danger(made, true) }
+}
+
+priv fn new_field(f: Field, at: Area) -> mac.Obj needs { AskWork } {
+    let made = Asking.view(Basic.alloc(Asking.field_cls()), rect(at))
+    if mac.ns(f.text) is .Some(t) { Asking.set_text(made, t) }
+    if mac.ns(f.hint) is .Some(t) { Asking.set_hint(made, t) }
+    made
+}
+
+/// Puts the fields under the words, the first one on top.
+priv fn add_fields(alert: mac.Obj, fields: [Field]) -> Vec<mac.Obj> needs { AskWork } {
+    let out: Vec<mac.Obj> = []
+    if fields.len() == 0 { return out }
+    let (width, height) = field_box(fields.len())
+    let box = Asking.view(Basic.alloc(Asking.view_cls()), rect(Area { width, height }))
+    for i in 0..fields.len() {
+        let made = new_field(fields[i], Area { y: height - 24.0 - 30.0 * i.to_f64(), width, height: 24.0 })
+        Asking.add(box, made)
+        mac.Value.release(made)
+        out.push(made)
+    }
+    Asking.set_extra(alert, box)
+    mac.Value.release(box)
+    out
+}
+
+priv fn add_script(alert: mac.Obj, s: Script) needs { AskWork } {
+    let size = Area { width: s.width, height: s.height }
+    if !size.usable() { return }
+    let scroll = Asking.scrolling(Asking.long_cls())
+    Asking.set_area(scroll, rect(size))
+    if s.framed { Asking.set_border(scroll, 2) }
+    if Asking.inner(scroll) is .Some(v) {
+        if mac.ns(s.text) is .Some(t) { Asking.set_long(v, t) }
+        Asking.set_editable(v, false)
+        Asking.set_font(v, Asking.mono(Basic.font_cls(), 11.0, 0.0))
+        if s.framed { Asking.set_inset(v, objc.CgSize.new(6.0, 6.0)) }
+    }
+    Asking.set_extra(alert, scroll)
+}
+
+priv fn texts_in(fields: [mac.Obj]) -> Vec<str> needs { Asking, mac.Text } { [mac.str_of(Asking.text(f)) for f in fields] }
+
+/// Shows the question and answers when the user has. As with every such window on the Mac, the rest
+/// of Perch waits until then. For the loop only.
+pub fn ask(q: Question) -> Answer needs { AskWork } {
+    let sheet = prepare(q)
+    if q.forward { Basic.activate(the_app(), true) }
+    let code = Asking.run(sheet.alert)
+    let out = Answer { button: button_of(code), texts: texts_in(sheet.fields) }
+    mac.Value.release(sheet.alert)
+    out
+}
+
+/// Shows the question on one of Perch's windows, which waits for it while the rest goes on. The
+/// answer comes as a `.Job` note with `tag`; read it with `answer_of`. False when the window is not
+/// on the screen: then use `ask`. For the loop only.
+pub fn ask_on(host: u64, q: Question, tag: u32, box: mac.Inbox) -> bool needs { AskWork } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    if !Basic.visible(w) { return false }
+    let sheet = prepare(q)
+    if q.forward { Basic.activate(the_app(), true) }
+    let alert = sheet.alert
+    let fields = mac.Value.retain(mac.array_of(sheet.fields))
+    let done = Asking.on_answer() { code =>
+        hand_over(box, tag, code, .Some(text_list(texts_in(mac.items_of(.Some(fields))))))
+        mac.Value.release(fields)
+        mac.Value.release(alert)
+    }
+    Asking.sheet(alert, w, done)
+    objc.block_release(move done)
+    true
+}
+
+/// The answer in a note from `ask_on`. Ends what the note carries, so read it once.
+pub fn answer_of(note: mac.Note) -> Answer needs { mac.Value, mac.Text } { Answer { button: button_of(note.a), texts: carried(note) } }

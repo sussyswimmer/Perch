@@ -1,0 +1,84 @@
+/// How the notices of macOS are numbered, and what a start soon after a login means.
+namespace mac_menus
+
+test "every event has a name of its own and its own number" {
+    let seen: Vec<str> = []
+    for (event, _, name) in WATCHED {
+        assert !seen.contains(name)
+        seen.push(name.clone())
+        let number = event_number(event)
+        assert number > 0
+        assert event_of(mac.Note { kind: .Job, a: number }) == .Some(event)
+    }
+    assert seen.len() == Event.count()
+}
+
+test "a note of another kind is no event" {
+    assert event_of(mac.Note { kind: .Job }) is .None
+    assert event_of(mac.Note { kind: .Job, a: 22 }) is .None
+    assert event_of(mac.Note { kind: .Job, a: -1 }) is .None
+}
+
+test "only the two events about windows name one" {
+    for (event, _, _) in WATCHED {
+        assert speaks_of_window(event) == (event == .WindowClosing || event == .WindowLostKeys)
+    }
+    assert window_of(mac.Note { kind: .Job, b: 42 }) == .Some(42)
+    assert window_of(mac.Note { kind: .Job }) is .None
+}
+
+test "the four letters of an Apple event make its number" {
+    assert four([71u8, 85u8, 82u8, 76u8]) == GET_LINK
+    assert four([45u8, 45u8, 45u8, 45u8]) == DIRECT
+    assert four([111u8, 97u8, 112u8, 112u8]) == OPEN_APP
+    assert four([112u8, 114u8, 100u8, 116u8]) == WHY_OPENED
+    assert four([108u8, 103u8, 105u8, 116u8]) == AT_LOGIN
+}
+
+test "an inbox, a tag and a number fit into one number" {
+    for tag in [0u32, 7, 0xffff_ffff] {
+        for extra in [0u8, 15, 255] {
+            let (box, t, e) = unpack_box(pack_box(mac.Inbox { reader: 3, writer: 65_000 }, tag, extra))
+            assert box.writer == 65_000 && box.reader == -1 && t == tag && e == extra
+        }
+    }
+}
+
+test "a start within two minutes of the login is the login's" {
+    assert opened_at_login(false, .Some(1_000), 1_060.0)
+    assert opened_at_login(false, .Some(1_000), 1_119.9)
+    assert !opened_at_login(false, .Some(1_000), 1_120.0)
+    assert !opened_at_login(false, .Some(1_000), 90_000.0)
+}
+
+test "what macOS says goes before the clock" {
+    assert opened_at_login(true, .None, 0.0)
+    assert opened_at_login(true, .Some(1_000), 90_000.0)
+    assert !opened_at_login(false, .None, 1_060.0)
+}
+
+/// A record with these words in it, the rest empty.
+fn login_record(line: str, kind: i16) -> Login {
+    let out = Login {
+        user: [0u8; 256], id: [0u8; 4], line: [0u8; 32], pid: 1, kind, seconds: 1_000, micros: 0, gap: 0, host: [0u8; 256], pad: [0u32; 16]
+    }
+    let bytes = std.bytes.of_str(line)
+    for i in 0..bytes.len() { out.line[i] = bytes[i] }
+    out
+}
+
+test "only a user at the screen of this Mac counts as a login" {
+    assert at_screen(login_record("console", 7))
+    assert !at_screen(login_record("ttys001", 7))
+    assert !at_screen(login_record("console", 8))
+    assert !at_screen(login_record("", 7))
+}
+
+test "a line with no zero at its end is read to its end" {
+    assert line_of(login_record("console", 7)) == "console"
+    assert line_of(login_record("abcdefghijklmnopqrstuvwxyz012345", 7)) == "abcdefghijklmnopqrstuvwxyz012345"
+}
+
+test "a login record is as long as the one macOS keeps" {
+    assert std.mem.size_of<Login>() == 640
+}

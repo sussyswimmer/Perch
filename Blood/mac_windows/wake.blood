@@ -1,0 +1,46 @@
+/// Apps made from Chromium or with Electron name what is in their windows only when another app asks.
+namespace mac_windows
+
+priv const CHROMIUM: [str; 9] = [
+    "com.google.Chrome"
+    "com.google.Chrome.canary"
+    "org.chromium.Chromium"
+    "com.microsoft.edgemac"
+    "com.brave.Browser"
+    "company.thebrowser.Browser"
+    "company.thebrowser.dia"
+    "com.vivaldi.Vivaldi"
+    "com.operasoftware.Opera"
+]
+
+/// What an app made with Electron carries inside.
+pub const ELECTRON: str = "Contents/Frameworks/Electron Framework.framework"
+
+/// True for an app that has to be asked. `electron` says that it carries `ELECTRON`.
+pub fn has_to_be_woken(bundle_id: str, electron: bool) -> bool {
+    if electron { return true }
+    for id in CHROMIUM { if id == bundle_id { return true } }
+    false
+}
+
+priv const NAMES: str = "AXManualAccessibility"
+priv const NAME_PATIENCE: f64 = 0.6
+
+/// Asks an app to name what is in its windows. True when this turned it on, and then `rest_app` has to
+/// turn it off again: it costs the other app time. False when it is not such an app, or something
+/// else had asked already. Waits, so it belongs on a worker.
+pub fn wake_app(pid: i32) -> bool needs { Reach, AppReach } {
+    let .Some(it) = app_with(pid) else { return false }
+    let electron = it.path != "" && mac.is_there("${it.path}/${ELECTRON}")
+    if !has_to_be_woken(it.bundle_id, electron) { return false }
+    mac.pooled() {
+        let .Some(app) = app_element(pid, NAME_PATIENCE) else { return false }
+        if app.flag_at(NAMES) ?? false { return false }
+        app.set_flag(NAMES, true) == .Done
+    }
+}
+
+/// Ends what `wake_app` turned on. Waits, so it belongs on a worker.
+pub fn rest_app(pid: i32) needs { Reach } {
+    mac.pooled() { if app_element(pid, NAME_PATIENCE) is .Some(app) { let _ = app.set_flag(NAMES, false) } }
+}

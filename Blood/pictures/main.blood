@@ -24,14 +24,40 @@ fn demo() -> core.State needs { layout.Ids } {
     s
 }
 
-fn run(dir: str) -> u8 needs { ui.WindowHost, layout.Ids } {
+/// A dock in the middle of being edited: with a gap, a widget, a link and an app tile with no app.
+fn editing() -> core.State needs { layout.Ids } {
     let s = demo()
+    let _ = s.dock.layout.add(layout.Tile.gap(.Medium))
+    let _ = s.dock.layout.add(layout.Tile { path: .Some("https://www.example.com"), ..layout.Tile.new(.Link) })
+    let _ = s.dock.layout.add(layout.Tile.new(.DigitalClock))
+    let _ = s.dock.layout.add(layout.Tile.new(.App))
+    s.dock.layout.add_space(true)
+    s.dock.editing = true
+    s
+}
+
+/// The third app in the hand, part of the way to its neighbor.
+fn dragging() -> core.State needs { layout.Ids } {
+    let s = demo()
+    s.dock.drag = .Some(dock.Drag { id: s.dock.layout.tiles()[2].id.clone(), pulled: 24.0, far: 24.0, live: true })
+    s
+}
+
+fn draw(path: str, mut s: core.State) -> bool needs { ui.WindowHost, layout.Ids } {
     let r = ui.app.Runner.open_headless<core.Win, core.Msg>()
     defer r.close()
     for _ in 0..3 { let _ = r.next(mut s, core.shell, core.draw, core.update) }
     let saved = false
-    r.with_window(.Dock) { mut w => saved = w.screenshot("${dir}/dock.png") }
-    if saved { 0 } else { 1 }
+    r.with_window(.Dock) { mut w => saved = w.screenshot(path) }
+    saved
+}
+
+fn run(dir: str) -> u8 needs { ui.WindowHost, layout.Ids } {
+    let one = demo()
+    let two = editing()
+    let three = dragging()
+    let all = draw("${dir}/dock.png", mut one) && draw("${dir}/dock_edit.png", mut two) && draw("${dir}/dock_drag.png", mut three)
+    if all { 0 } else { 1 }
 }
 
 pub fn main() -> u8 { provide { ui.WindowHost, std.sys.Random = std.sys.Random.Live, layout.Ids = layout.Ids.Live } { run(".") } }

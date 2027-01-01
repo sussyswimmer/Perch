@@ -1,0 +1,148 @@
+/// How apps, folders and files look, and giving a file a picture of its own.
+namespace mac_screen
+
+pub shareable extern service Icons {
+    @objc("iconForFile:") fn of_file(workspace: mac.Obj, path: mac.Obj) -> mac.Obj
+    @objc("iconForContentType:") fn of_kind(workspace: mac.Obj, kind: mac.Obj) -> mac.Obj
+    @objc("setIcon:forFile:options:") fn give(workspace: mac.Obj, image: Option<mac.Obj>, path: mac.Obj, options: u64) -> bool
+    @objc("noteFileSystemChanged:") fn note_changed(workspace: mac.Obj, path: mac.Obj)
+    @objc_class("NSImage") fn image_cls() -> objc.ObjcClass
+    @objc("imageNamed:") fn named(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithCGImage:size:") fn of_cg(o: mac.Obj, image: mac.Obj, move size: objc.CgSize) -> Option<mac.Obj>
+    @objc("size") fn size(image: mac.Obj) -> objc.CgSize
+    @objc("CGImageForProposedRect:context:hints:") fn cg(image: mac.Obj, mut at: objc.CgRect, context: Option<mac.Obj>, hints: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("stringByResolvingSymlinksInPath") fn real_path(path: mac.Obj) -> mac.Obj
+}
+
+fn workspace() -> mac.Obj needs { Work } { mac.Apps.workspace(mac.Apps.workspace_cls()) }
+
+/// An image of AppKit drawn into a square of `side` pixels, keeping its proportions.
+fn square_of(image: mac.Obj, side: u64) -> Option<Picture> needs { Work } {
+    let at = whole(side, side)
+    let .Some(cg) = Icons.cg(image, mut at, .None, .None) else { return .None }
+    fitted(cg, side, side)
+}
+
+/// An image of Core Graphics in the middle of a picture, as large as it fits whole.
+fn fitted(image: mac.Obj, width: u64, height: u64) -> Option<Picture> needs { Work } {
+    let at = inside(Cg.width(image).to_f64(), Cg.height(image).to_f64(), width.to_f64(), height.to_f64())
+    drawn(width, height, .High) { canvas => Cg.paint(canvas, objc.CgRect.new(at.x, at.y, at.width, at.height), image) }
+}
+
+/// Where something of one size lies in the middle of another, as large as it fits whole.
+pub fn inside(width: f64, height: f64, in_width: f64, in_height: f64) -> Area {
+    if !(width > 0.0) || !(height > 0.0) { return Area {} }
+    centred(width, height, in_width, in_height, std.f64.min(in_width / width, in_height / height))
+}
+
+/// The same, but large enough to leave nothing of the other uncovered.
+pub fn covering(width: f64, height: f64, in_width: f64, in_height: f64) -> Area {
+    if !(width > 0.0) || !(height > 0.0) { return Area {} }
+    centred(width, height, in_width, in_height, std.f64.max(in_width / width, in_height / height))
+}
+
+priv fn centred(width: f64, height: f64, in_width: f64, in_height: f64, scale: f64) -> Area {
+    Area { x: (in_width - width * scale) / 2.0, y: (in_height - height * scale) / 2.0, width: width * scale, height: height * scale }
+}
+
+/// The icon macOS shows for a file, folder or app, in a square of `side` pixels. A link is followed.
+/// Reads the disk the first time, so it belongs on a worker.
+pub fn file_icon(path: str, side: u64) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(p) = mac.ns(path) else { return .None }
+        square_of(Icons.of_file(workspace(), Icons.real_path(p)), side)
+    }
+}
+
+/// The icon of a kind of file, such as `public.folder` or `com.apple.application`. Waits a little, so it belongs on a worker.
+pub fn kind_icon(name: str, side: u64) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(image) = kind_image(name) else { return .None }
+        square_of(image, side)
+    }
+}
+
+fn kind_image(name: str) -> Option<mac.Obj> needs { Work } {
+    let .Some(n) = mac.ns(name) else { return .None }
+    let .Some(kind) = ImageIo.kind_of(ImageIo.kind_cls(), n) else { return .None }
+    .Some(Icons.of_kind(workspace(), kind))
+}
+
+/// A picture macOS keeps under a name: `NSTrashEmpty` and `NSTrashFull` for the bin, `NSApplicationIcon`
+/// for Perch itself. Waits a little, so it belongs on a worker.
+pub fn named_icon(name: str, side: u64) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(n) = mac.ns(name) else { return .None }
+        let .Some(image) = Icons.named(Icons.image_cls(), n) else { return .None }
+        square_of(image, side)
+    }
+}
+
+/// The picture placed as a Mac icon on a square of `side` pixels: as it is, or cut to the rounded
+/// square of a Mac app icon when nothing can be seen through it. Waits, so it belongs on a worker.
+pub fn as_icon(p: Picture, side: u64, cut: bool) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(image) = to_image(p) else { return .None }
+        defer Cg.release(image)
+        if !cut { return fitted(image, side, side) }
+        let unit = side.to_f64() / 512.0
+        let inset = 50.0 * unit
+        let edge = side.to_f64() - 2.0 * inset
+        let at = covering(p.width.to_f64(), p.height.to_f64(), edge, edge)
+        drawn(side, side, .High) { canvas =>
+            clip_rounded(canvas, objc.CgRect.new(inset, inset, edge, edge), 92.0 * unit)
+            Cg.paint(canvas, objc.CgRect.new(inset + at.x, inset + at.y, at.width, at.height), image)
+        }
+    }
+}
+
+/// Keeps what is drawn from here on inside a rounded rectangle.
+fn clip_rounded(canvas: mac.Obj, at: objc.CgRect, corner: f64) needs { Cg } {
+    let round = std.f64.min(corner, std.f64.min(at.size.width, at.size.height) / 2.0)
+    let .Some(path) = Cg.rounded(at, round, round, 0) else { return }
+    Cg.add_path(canvas, path)
+    Cg.clip(canvas)
+    Cg.release(path)
+}
+
+/// True when something behind the picture would show through it. Many opaque pictures still say they
+/// have transparency, so a small copy is looked at. Waits, so it belongs on a worker.
+pub fn shows_through(p: Picture) -> bool needs { Work } {
+    match sized(p, 64, 64, .Medium) { .Some(small) => small.is_clear(), .None => false }
+}
+
+/// How far two pictures of any size are apart, seen from a distance: 0 for the same picture, 1 for
+/// black against white. Waits, so it belongs on a worker.
+pub fn apart(a: Picture, b: Picture) -> f64 needs { Work } {
+    let .Some(one) = sized(a, 64, 64, .Medium) else { return 1.0 }
+    let .Some(two) = sized(b, 64, 64, .Medium) else { return 1.0 }
+    difference(one, two)
+}
+
+/// A retained `NSImage` of the picture, its size in points.
+fn to_ns_image(p: Picture, scale: f64) -> Option<mac.Obj> needs { Work } {
+    let .Some(image) = to_image(p) else { return .None }
+    defer Cg.release(image)
+    let by = if scale > 0.0 { scale } else { 1.0 }
+    Icons.of_cg(Icons.alloc(Icons.image_cls()), image, objc.CgSize.new(p.width.to_f64() / by, p.height.to_f64() / by))
+}
+
+/// Gives a file, folder or app on the disk a picture of its own in the Finder, or takes it away again
+/// with `.None`. False when macOS refused, as it does for apps Perch may not change. Before the first
+/// change ask `has_own_icon`, so that an icon someone else gave is not lost. Waits, so it belongs on a worker.
+pub fn set_own_icon(path: str, p: Option<Picture>) -> bool needs { Work } {
+    mac.pooled() {
+        let .Some(to) = mac.ns(path) else { return false }
+        let image: Option<mac.Obj> = match p { .Some(one) => to_ns_image(one, 1.0), .None => .None }
+        if p is .Some(_) && image is .None { return false }
+        let done = Icons.give(workspace(), image, to, 0)
+        if image is .Some(i) { mac.Value.release(i) }
+        Icons.note_changed(workspace(), to)
+        // Taking away an icon that is not there is answered with false, though nothing is wrong.
+        done || (p is .None && !has_own_icon(path))
+    }
+}
+
+/// True when a folder or app has a picture of its own in the Finder. It is kept in a hidden file inside.
+pub fn has_own_icon(path: str) -> bool needs { Work } { mac.is_there(std.path.join(path, "Icon\r")) }

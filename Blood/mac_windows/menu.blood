@@ -1,0 +1,157 @@
+/// The commands in the menu bar of another app.
+namespace mac_windows
+
+/// A command that can be chosen now.
+@derive(Eq)
+pub struct MenuCommand {
+    pub title: str
+    /// The menus on the way to it, such as "File › Export".
+    pub path: str
+    /// Its keys as macOS draws them, or nothing.
+    pub keys: str
+    /// Kept for as long as the list is; `let_go_commands` ends that.
+    pub item: Element
+}
+
+/// How long an app may take for one answer, and for the whole menu bar.
+priv const MENU_PATIENCE: f64 = 0.5
+priv const MENU_TIME: i64 = 2
+/// How deep menus are followed and how many commands are taken.
+priv const MENU_DEPTH: u32 = 5
+priv const MENU_MOST: u64 = 1500
+
+/// The keys of a menu item as macOS draws them. `mods` is Accessibility's own number: 1, 2 and 4 are
+/// shift, option and control, and 8 means "without command".
+pub fn keys_text(mods: i64, key: str) -> str {
+    if key == "" { return "" }
+    let out = ""
+    if mods & 4 != 0 { out = "${out}⌃" }
+    if mods & 2 != 0 { out = "${out}⌥" }
+    if mods & 1 != 0 { out = "${out}⇧" }
+    if mods & 8 == 0 { out = "${out}⌘" }
+    "${out}${key.upper()}"
+}
+
+/// The same number as the one hot keys are registered with.
+pub fn hot_key_mods(mods: i64) -> u32 {
+    let out = 0u32
+    if mods & 8 == 0 { out = out | 0x100 }
+    if mods & 1 != 0 { out = out | 0x200 }
+    if mods & 2 != 0 { out = out | 0x800 }
+    if mods & 4 != 0 { out = out | 0x1000 }
+    out
+}
+
+/// What is known during a scan.
+struct MenuWalk { found: Vec<MenuCommand>, ends: u64 }
+
+fn MenuWalk.is_over(w: MenuWalk) -> bool needs { std.sys.Clock } { w.found.len() >= MENU_MOST || std.sys.Clock.now() >= w.ends }
+
+/// Every command in the menu bar of an app that can be chosen now, without the Apple menu, which is
+/// the same in every app. It gives up after two seconds with what it has. Each command is kept: the
+/// list ends with `let_go_commands`. Waits, so it belongs on a worker.
+pub fn menu_commands(pid: i32) -> Vec<MenuCommand> needs { Reach, std.sys.Clock } {
+    let walk = MenuWalk { found: [], ends: std.sys.Clock.now() + seconds_ns(MENU_TIME) }
+    mac.pooled() {
+        let .Some(app) = app_element(pid, MENU_PATIENCE) else { return () }
+        let .Some(bar) = app.one_at("AXMenuBar") else { return () }
+        let first = true
+        for top in bar.all_at("AXChildren") {
+            if first { first = false; continue }
+            if std.sys.Clock.now() >= walk.ends { break }
+            let title = top.text_at("AXTitle") ?? ""
+            if first_child(top) is .Some(menu) { walk_menu(mut walk, menu, title, 0) }
+        }
+    }
+    walk.found
+}
+
+priv fn seconds_ns(s: i64) -> u64 { s.to_u64() * 1000000000 }
+
+priv fn first_child(e: Element) -> Option<Element> needs { Ax, Shared, mac.Value, mac.Text } {
+    for child in e.all_at("AXChildren") { return .Some(child) }
+    .None
+}
+
+priv fn walk_menu(mut w: MenuWalk, menu: Element, path: str, depth: u32) needs { Reach, std.sys.Clock } {
+    if depth >= MENU_DEPTH || w.is_over() { return }
+    for item in menu.all_at("AXChildren") {
+        if w.is_over() { return }
+        mac.pooled() { walk_item(mut w, item, path, depth) }
+    }
+}
+
+priv fn walk_item(mut w: MenuWalk, item: Element, path: str, depth: u32) needs { Reach, std.sys.Clock } {
+    let title = (item.text_at("AXTitle") ?? "").trim()
+    if title == "" { return }
+    if first_child(item) is .Some(menu) { return walk_menu(mut w, menu, "${path} › ${title}", depth + 1) }
+    if !(item.flag_at("AXEnabled") ?? true) { return }
+    let key = item.text_at("AXMenuItemCmdChar") ?? ""
+    let keys = if key == "" { "" } else { keys_text(item.whole_at("AXMenuItemCmdModifiers") ?? 0, key) }
+    w.found.push(MenuCommand { title: title.clone(), path: path.clone(), keys, item: item.keep() })
+}
+
+/// Ends a list of commands. Any thread, and it does not wait.
+pub fn let_go_commands(all: [MenuCommand]) needs { mac.Value } { for c in all { c.item.let_go() } }
+
+/// Chooses a command. The app may have built its menus again since they were read, so it is chosen
+/// only while it still has the name the user saw. Waits, so it belongs on a worker.
+pub fn press_command(item: Element, title: str) -> bool needs { Reach } {
+    mac.pooled() {
+        if (item.text_at("AXTitle") ?? "").trim() != title { return false }
+        item.press() == .Done
+    }
+}
+
+/// One menu item with its keys, as read with one question.
+@derive(Eq, Show)
+pub struct ItemKeys {
+    /// The letter of its keys, and the number of the key for those without a letter.
+    pub key: Option<str> = .None
+    pub code: Option<i64> = .None
+    pub mods: Option<i64> = .None
+}
+
+/// True when the menu item is on this key with these modifiers. `mods` is the number hot keys are
+/// registered with, `key` the letter the key gives on this keyboard.
+pub fn is_on_keys(it: ItemKeys, code: u32, mods: u32, key: Option<str>) -> bool {
+    let .Some(m) = it.mods else { return false }
+    if hot_key_mods(m) != mods { return false }
+    if it.key is .Some(has) { return match key { .Some(k) => has.lower() == k.lower(), .None => false } }
+    it.code is .Some(c) && c == code.to_i64()
+}
+
+/// How long an app may take for one answer when many are asked.
+priv const KEYS_PATIENCE: f64 = 0.3
+
+/// The title of the menu item of an app that is on these keys, for the question whether a hot key
+/// would take something away. `ends` is the moment of `Clock.now` at which it gives up.
+/// Waits, so it belongs on a worker.
+pub fn command_on_keys(pid: i32, code: u32, mods: u32, key: Option<str>, ends: u64) -> Option<str> needs { Reach, std.sys.Clock } {
+    mac.pooled() {
+        let .Some(app) = app_element(pid, KEYS_PATIENCE) else { return .None }
+        let .Some(bar) = app.one_at("AXMenuBar") else { return .None }
+        let names: Vec<mac.Obj> = []
+        for n in ["AXChildren", "AXTitle", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXMenuItemCmdVirtualKey"] { if mac.ns(n) is .Some(o) { names.push(o) } }
+        search_keys(bar, mac.array_of(names), KeysWanted { code, mods, key: match key { .Some(k) => .Some(k.clone()), .None => .None }, ends }, 0)
+    }
+}
+
+struct KeysWanted { code: u32, mods: u32, key: Option<str>, ends: u64 }
+
+priv fn whole_if(got: mac.Obj) -> Option<i64> needs { mac.Value } {
+    match if_kind(.Some(got), mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.i64_of(o)), .None => .None }
+}
+
+priv fn search_keys(e: Element, names: mac.Obj, want: KeysWanted, depth: u32) -> Option<str> needs { Reach, std.sys.Clock } {
+    if depth >= MENU_DEPTH || std.sys.Clock.now() >= want.ends { return .None }
+    let .Some(got) = e.many(names) else { return .None }
+    if got.len() != 5 { return .None }
+    let it = ItemKeys { key: text_if(.Some(got[2])), code: whole_if(got[4]), mods: whole_if(got[3]) }
+    if is_on_keys(it, want.code, want.mods, want.key) { return .Some(text_if(.Some(got[1])) ?? "a menu item") }
+    for child in as_elements(.Some(got[0])) {
+        let hit = mac.pooled() { search_keys(child, names, want, depth + 1) }
+        if hit is .Some(title) { return .Some(title) }
+    }
+    .None
+}

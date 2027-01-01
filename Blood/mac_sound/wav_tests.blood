@@ -1,0 +1,33 @@
+namespace mac_sound
+
+test "samples become a WAV file" {
+    let w = wav_of([0.0f32, 1.0, -1.0, 2.0], 8000, 2)
+    assert w.len() == 52
+    assert (std.bytes.to_str(w[0..4]) ?? "") == "RIFF"
+    assert w[4] == 44 && w[5] == 0
+    assert (std.bytes.to_str(w[8..16]) ?? "") == "WAVEfmt "
+    assert w[16..24] == [16u8, 0, 0, 0, 1, 0, 2, 0]
+    assert w[24..36] == [64u8, 31, 0, 0, 0, 125, 0, 0, 4, 0, 16, 0]
+    assert (std.bytes.to_str(w[36..40]) ?? "") == "data"
+    assert w[40..52] == [8u8, 0, 0, 0, 0, 0, 255, 127, 1, 128, 255, 127]
+}
+
+test "nothing to play gives no file" {
+    assert wav_of([], 8000, 1) == []
+    assert wav_of([0.5f32], 0, 1) == []
+    assert wav_of([0.5f32], 8000, 0) == []
+    assert wav_of([0.5f32], 8000, 3) == []
+}
+
+test "a piece that repeats runs into its own start" {
+    let long: Vec<f32> = [i.to_f32() / 1000.0 for i in 0u64..1000]
+    let piece = seamless(long, 100)
+    assert piece.len() == 900
+    // The first sample is nearly the one that followed the last one.
+    assert (piece[0] - long[900]).abs() < 0.07
+    assert piece[100] == long[100]
+    assert piece[899] == long[899]
+    assert seamless([0.5f32, 0.25], 9).len() == 1
+    assert seamless([], 9) == []
+    assert seamless(long, 0) == long
+}

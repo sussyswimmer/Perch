@@ -1,0 +1,117 @@
+/// The sound thread's part of the mixer.
+///
+/// macOS calls `perch_sound_render` many times a second and plays what it leaves behind. If it is
+/// late there is a crackle, so nothing here waits, allocates, locks or calls Objective-C: it reads
+/// and writes the buffers it is given and one small cell of plain numbers. The one thing outside
+/// this file is the program's own marks for each thread, which macOS sets up when a thread of its
+/// own comes in for the first time.
+namespace mac_sound
+
+/// What the sound thread and the rest share. Each side writes one of the numbers and reads the
+/// other. Both are aligned words of 32 bits, which the processor reads and writes whole.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Cell { pub gain: f32, pub heard: u32 }
+
+priv const HEARD_AT: u64 = 4
+
+/// One buffer of a list: a list is their count, in 8 bytes, and then the buffers.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Buffer { pub channels: u32, pub bytes: u32, pub data: u64 }
+
+priv const FIRST_BUFFER: u64 = 8
+priv const SAMPLE: u64 = 4
+
+/// Where the left and the right samples of the incoming sound lie, and how far apart.
+@derive(Copy)
+priv struct Source { left: u64, right: u64, step: u64, frames: u64 }
+
+priv fn count_of(list: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(list).read().to_u64() }
+
+@overflow(wrap)
+priv fn buffer_at(list: u64, i: u64) -> Buffer needs { std.Unsafe } { std.ffi.Ptr.from_raw<Buffer>(list + FIRST_BUFFER).read_at(i) }
+
+@overflow(wrap)
+priv fn silence(list: u64) needs { std.Unsafe } {
+    for i in 0..count_of(list) {
+        let b = buffer_at(list, i)
+        if b.data == 0 { continue }
+        let bytes = std.ffi.MutPtr.from_raw<u8>(b.data)
+        for k in 0..b.bytes.to_u64() { bytes.write_at(k, 0) }
+    }
+}
+
+/// Two buffers of one channel each, or one buffer with the channels side by side.
+@overflow(wrap)
+priv fn source_of(list: u64) -> Option<Source> needs { std.Unsafe } {
+    if count_of(list) == 0 { return .None }
+    let first = buffer_at(list, 0)
+    if first.data == 0 { return .None }
+    let channels: u64 = if first.channels == 0 { 1 } else { first.channels.to_u64() }
+    let frames = first.bytes.to_u64() / (SAMPLE * channels)
+    if channels > 1 { return .Some(Source { left: first.data, right: first.data + SAMPLE, step: channels, frames }) }
+    let right = first.data
+    if count_of(list) > 1 {
+        let second = buffer_at(list, 1)
+        if second.data != 0 && second.bytes >= first.bytes { right = second.data }
+    }
+    .Some(Source { left: first.data, right, step: 1, frames })
+}
+
+/// A sample no speaker is harmed by.
+priv fn held(x: f32) -> f32 { if x > 1.0 { 1.0 } else if x < -1.0 { -1.0 } else if x == x { x } else { 0.0 } }
+
+/// Copies one side of `s` to channel `own` of `b`, times `gain`. True when it was not silent.
+@overflow(wrap)
+priv fn copy_side(s: Source, side: u64, b: Buffer, own: u64, channels: u64, gain: f32) -> bool needs { std.Unsafe } {
+    let from = std.ffi.Ptr.from_raw<f32>(if side == 0 { s.left } else { s.right })
+    let to = std.ffi.MutPtr.from_raw<f32>(b.data)
+    let room = b.bytes.to_u64() / (SAMPLE * channels)
+    let loud = false
+    for k in 0..(if room < s.frames { room } else { s.frames }) {
+        let sample = from.read_at(k * s.step)
+        if sample != 0.0 { loud = true }
+        to.write_at(k * channels + own, held(sample * gain))
+    }
+    loud
+}
+
+/// Left and right of the incoming sound go to the first two channels of the output, times `gain`.
+/// The other channels are silent. True when anything came in that was not silence. The two lists
+/// are addresses of buffer lists. For the sound thread only.
+@overflow(wrap)
+pub fn render(input: u64, output: u64, gain: f32) -> bool needs { std.Unsafe } {
+    if output == 0 { return false }
+    silence(output)
+    if input == 0 { return false }
+    let .Some(s) = source_of(input) else { return false }
+    let loud = false
+    let channel: u64 = 0
+    for i in 0..count_of(output) {
+        if channel > 1 { break }
+        let b = buffer_at(output, i)
+        if b.data == 0 { continue }
+        let channels: u64 = if b.channels == 0 { 1 } else { b.channels.to_u64() }
+        for own in 0..(if channels > 2 - channel { 2 - channel } else { channels }) {
+            if copy_side(s, channel + own, b, own, channels, gain) { loud = true }
+        }
+        channel = channel + channels
+    }
+    loud
+}
+
+/// One turn: reads the level from the cell at `cell`, and marks there that something was heard.
+@overflow(wrap)
+priv fn turn(input: u64, output: u64, cell: u64) needs { std.Unsafe } {
+    if cell == 0 { return }
+    if render(input, output, std.ffi.Ptr.from_raw<f32>(cell).read()) {
+        std.ffi.MutPtr.from_raw<u32>(cell + HEARD_AT).write(1)
+    }
+}
+
+/// What macOS calls: the device, the time now, the incoming sound and its time, the place for the
+/// outgoing sound and its time, and the address of the cell.
+@c_fn("perch_sound_render")
+pub fn render_proc(_device: u32, _now: u64, input: u64, _input_time: u64, output: u64, _output_time: u64, cell: u64) -> i32 {
+    provide { std.Unsafe } { turn(input, output, cell) }
+    0
+}

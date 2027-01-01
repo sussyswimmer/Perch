@@ -6,11 +6,17 @@ Package {
     deps: [
         Dep { name: "core" }
         Dep { name: "dock" }
+        Dep { name: "film" }
         Dep { name: "layout" }
         Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_windows", allow_ffi: true }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "prefs" }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
+    // For `std.Unsafe`, which a few services need to call what they found by name.
+    ffi: Ffi { symbols: [] }
 }

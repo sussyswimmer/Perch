@@ -1,0 +1,46 @@
+/// Samples as the bytes of a WAV file, which every player of macOS takes.
+namespace mac_sound
+
+/// One sample from -1 to 1 as 16 bits.
+priv fn short(x: f32) -> u16 { (held(x) * 32767.0).round().to_i32().to_u16() }
+
+priv const MOST_SAMPLES: u64 = 1000000000
+
+/// The samples as a 16-bit WAV file. With two channels they come left, right, left, right.
+/// Nothing when there is nothing to play.
+pub fn wav_of(samples: [f32], rate: u32, channels: u32) -> Vec<u8> {
+    if samples.len() == 0 || rate == 0 || channels == 0 || channels > 2 || rate > 384000 { return [] }
+    // The file gives its own length in 32 bits.
+    if samples.len() > MOST_SAMPLES { return [] }
+    let frame = channels * 2
+    let bytes = (samples.len() * 2).to_u32()
+    let out: Vec<u8> = []
+    out.push_str("RIFF")
+    out.push_u32_le(bytes + 36)
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(channels.to_u16())
+    out.push_u32_le(rate)
+    out.push_u32_le(rate * frame)
+    out.push_u16_le(frame.to_u16())
+    out.push_u16_le(16)
+    out.push_str("data")
+    out.push_u32_le(bytes)
+    for x in samples { out.push_u16_le(short(x)) }
+    out
+}
+
+/// A piece of one channel that can be repeated without a click: its last `blend` samples are laid
+/// over its first ones, so the end runs into the start. The piece becomes that much shorter.
+pub fn seamless(samples: [f32], blend: u64) -> Vec<f32> {
+    let over = std.num.min(blend, samples.len() / 2)
+    let kept = samples.len() - over
+    let out: Vec<f32> = [samples[i] for i in 0..kept]
+    for i in 0..over {
+        // Two noises with nothing in common keep their loudness when the squares of the shares add up to 1.
+        let share = (i.to_f32() + 0.5) / over.to_f32()
+        out[i] = samples[i] * share.sqrt() + samples[kept + i] * (1.0 - share).sqrt()
+    }
+    out
+}

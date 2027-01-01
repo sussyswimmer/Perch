@@ -1,0 +1,94 @@
+/// What the features ask of the loop itself: windows, menus and questions.
+namespace perch
+
+/// Does what the features ask for, or hands it to the workers. What is answered at once goes into
+/// `heard`.
+fn hand_out(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, jobs: std.sync.Channel<Job>, mut heard: Vec<core.Msg>) needs { Loop } {
+    for ask in std.mem.replace(mut s.asks, []) {
+        match ask {
+            .LookAtApps => {
+                s.dock.still = mac_menus.reduces_motion()
+                heard.push(open_apps())
+            }
+            .LookAtPointer => {
+                let at = mac_windows.Mouse.place(mac_windows.Mouse.cls())
+                heard.push(.Dock(.Pointer { x: at.x, y: at.y }))
+            }
+            .Menu(entries) => if choose(entries) is .Some(msg) { heard.push(msg) }
+            .Question(q) => if put(q) is .Some(msg) { heard.push(msg) }
+            .Quit => r.request_quit()
+            .Dock(.SaveLayout) => if desk.save_at == 0.0 { desk.save_at = s.now + SAVE_DELAY }
+            .Dock(.Open { path, bundle_id }) => {
+                desk.opened += 1
+                if mac.open_app(path, bundle_id, desk.opened, desk.box) is .Some(detail) {
+                    heard.push(.Dock(.Failed { path: path.clone(), detail }))
+                } else {
+                    desk.opening.insert(desk.opened, path.clone())
+                }
+            }
+            .Dock(.AskLink { id, address, name }) => if ask_link(address, name) is .Some((to, called)) {
+                heard.push(.Dock(.Link { id: id.clone(), address: to, name: called }))
+            }
+            .Dock(.ChooseApp { id }) => for path in choose_apps() { heard.push(.Dock(.Chosen { id: id.clone(), path: path.clone() })) }
+            .Dock(.Slide { up }) => slide(r.window_handle(.Dock), up, desk.box)
+            _ => { let _ = jobs.send(.Ask(ask.clone())) }
+        }
+    }
+}
+
+/// The items of a menu for macOS. Each one's number is the place of its message in `sent`, from 1.
+fn menu_items(entries: [film.Entry<core.Msg>], mut sent: Vec<core.Msg>) -> Vec<mac_menus.Item> {
+    let out: Vec<mac_menus.Item> = []
+    for e in entries {
+        match e {
+            .Line => out.push(.Line)
+            .Title(text) => out.push(.Title(text.clone()))
+            .Item(i) => {
+                sent.push(i.msg.clone())
+                out.push(.Entry(mac_menus.Entry { id: sent.len().to_u32(), title: i.title.clone(), symbol: i.symbol.clone(), checked: i.checked, enabled: i.enabled, danger: i.danger }))
+            }
+            .Sub { title, items } => out.push(.Sub(mac_menus.Sub { title: title.clone(), items: menu_items(items, mut sent) }))
+        }
+    }
+    out
+}
+
+priv fn choose(entries: [film.Entry<core.Msg>]) -> Option<core.Msg> needs { Loop } {
+    let sent: Vec<core.Msg> = []
+    let items = menu_items(entries, mut sent)
+    let .Some(id) = mac_menus.menu_at_pointer(items) else { return .None }
+    sent.get_cloned(id.to_u64() - 1)
+}
+
+priv fn put(q: film.Question<core.Msg>) -> Option<core.Msg> needs { Loop } {
+    let buttons = [mac_menus.Button { title: a.title.clone(), danger: a.danger } for a in q.answers]
+    let answer = mac_menus.ask(mac_menus.Question { title: q.title.clone(), detail: q.detail.clone(), calm: q.calm, buttons })
+    let .Some(i) = answer.button else { return .None }
+    if i < q.answers.len() { q.answers[i].msg.clone() } else { .None }
+}
+
+/// Asks for the address of a link and its name.
+priv fn ask_link(address: str, name: str) -> Option<(str, str)> needs { Loop } {
+    let answer = mac_menus.ask(mac_menus.Question {
+        title: if address == "" { "New link" } else { "Edit link" }
+        detail: "The address opens in your browser, or in the app it belongs to, with one click. The name is optional."
+        buttons: [mac_menus.button("Save"), mac_menus.button("Cancel")]
+        fields: [mac_menus.Field { hint: "example.com/page", text: address.clone() }, mac_menus.Field { hint: "Name", text: name.clone() }]
+    })
+    if answer.yes() && answer.texts.len() == 2 { .Some((answer.texts[0].clone(), answer.texts[1].clone())) } else { .None }
+}
+
+priv fn choose_apps() -> Vec<str> needs { Loop } {
+    mac_menus.choose_files(mac_menus.Opening {
+        many: true, kinds: [mac_menus.KIND_APP.clone()], start: "/Applications", prompt: "Add", message: "Choose one or more apps"
+    })
+}
+
+/// Moves the bar below the edge of the screen and out of sight, or back.
+priv fn slide(host: u64, up: bool, box: mac.Inbox) needs { Loop } {
+    let .Some(f) = mac_menus.frame_of(host) else { return }
+    let to = mac_menus.Area { y: if up { 0.0 } else { 0.0 - f.height }, ..f }
+    let how = if up { mac_menus.Glide { frame: .Some(to), alpha: .Some(1.0), seconds: 0.2, ease: .Out } }
+        else { mac_menus.Glide { frame: .Some(to), alpha: .Some(0.0), seconds: 0.16, ease: .In } }
+    let _ = mac_menus.glide(host, how, 0, box)
+}

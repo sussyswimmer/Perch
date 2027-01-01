@@ -1,0 +1,70 @@
+/// The two systems of macOS and the displays in them.
+namespace mac_windows
+
+priv const MAIN: Rect = Rect { x: 0.0, y: 0.0, w: 1512.0, h: 982.0 }
+
+/// A laptop with a camera housing, and a larger display to its right that stands higher.
+priv fn two_displays() -> Vec<Display> {
+    [
+        Display {
+            id: 1, frame: MAIN, visible: Rect { x: 0.0, y: 70.0, w: 1512.0, h: 875.0 }, safe_top: 32.0
+            left_of_notch: .Some(Rect { x: 0.0, y: 950.0, w: 660.0, h: 32.0 })
+            right_of_notch: .Some(Rect { x: 852.0, y: 950.0, w: 660.0, h: 32.0 })
+        }
+        Display { id: 2, frame: Rect { x: 1512.0, y: 200.0, w: 2560.0, h: 1440.0 }, visible: Rect { x: 1512.0, y: 200.0, w: 2560.0, h: 1415.0 } }
+    ]
+}
+
+test "a frame flips to the other system and back to itself" {
+    let r = Rect { x: 100.0, y: 50.0, w: 300.0, h: 200.0 }
+    assert flip(r, 982.0) == Rect { x: 100.0, y: 732.0, w: 300.0, h: 200.0 }
+    assert flip(flip(r, 982.0), 982.0) == r
+    assert flip(MAIN, 982.0) == MAIN
+    // A display that stands higher than the main one has a negative place from the top.
+    assert flip(two_displays()[1].frame, 982.0).y == -658.0
+    assert flip_y(flip_y(12.5, 982.0), 982.0) == 12.5
+}
+
+test "a frame belongs to the display that has the most of it" {
+    let all = two_displays()
+    assert (display_of(all, Rect { x: 1400.0, y: 100.0, w: 600.0, h: 400.0 }) is .Some(d) && d.id == 2)
+    assert (display_of(all, Rect { x: 1000.0, y: 100.0, w: 600.0, h: 400.0 }) is .Some(d) && d.id == 1)
+    assert (display_of(all, Rect { x: -9000.0, y: 0.0, w: 10.0, h: 10.0 }) is .Some(d) && d.id == 1)
+    assert display_of([], MAIN) == .None
+}
+
+test "the display under a point counts its own edge" {
+    let all = two_displays()
+    assert (display_at(all, 756.0, 982.0) is .Some(d) && d.id == 1)
+    assert (display_at(all, 2000.0, 1600.0) is .Some(d) && d.id == 2)
+    assert display_at(all, 100.0, 1400.0) == .None
+    assert (display_with(all, 2) is .Some(d) && d.frame.w == 2560.0)
+    assert display_with(all, 9) == .None
+}
+
+test "the camera housing and the menu bar are measured from the display" {
+    let all = two_displays()
+    assert all[0].notch() == .Some((192.0, 32.0))
+    assert all[1].notch() == .None
+    assert all[0].bar_height() == 37.0
+    assert all[1].bar_height() == 25.0
+    assert Display { frame: MAIN, visible: MAIN }.bar_height() == 0.0
+}
+
+test "windows are placed below the menu bar and above Perch's own dock" {
+    let all = two_displays()
+    assert work_area(all[0], 982.0, 0.0) == Rect { x: 0.0, y: 37.0, w: 1512.0, h: 875.0 }
+    assert work_area(all[0], 982.0, 100.0) == Rect { x: 0.0, y: 37.0, w: 1512.0, h: 845.0 }
+    // Less than the system already keeps free, or nearly the whole display: both are ignored.
+    assert work_area(all[0], 982.0, 40.0).h == 875.0
+    assert work_area(all[0], 982.0, 800.0).h == 875.0
+}
+
+test "numbers from another app are looked at before they are used" {
+    assert MAIN.is_sane()
+    assert !Rect { w: -1.0, ..MAIN }.is_sane()
+    assert !Rect { x: 1e9, ..MAIN }.is_sane()
+    assert !Rect { x: 0.0 / 0.0, ..MAIN }.is_sane()
+    assert MAIN.is_close(Rect { x: 2.9, ..MAIN }) && !MAIN.is_close(Rect { h: 985.0, ..MAIN })
+    assert MAIN.shared(Rect { x: 1512.0, ..MAIN }) == 0.0
+}

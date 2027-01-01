@@ -1,0 +1,129 @@
+/// Reading pictures on this Mac: their text, their bar codes, and what stands in front.
+namespace mac_screen
+
+pub shareable extern service Eyes {
+    @objc_class("VNRecognizeTextRequest") fn text_cls() -> objc.ObjcClass
+    @objc_class("VNDetectBarcodesRequest") fn codes_cls() -> objc.ObjcClass
+    @objc_class("VNGenerateForegroundInstanceMaskRequest") fn front_cls() -> objc.ObjcClass
+    @objc("new") fn fresh(c: objc.ObjcClass) -> mac.Obj
+    @objc("setRecognitionLevel:") fn set_level(ask: mac.Obj, level: i64)
+    @objc("setUsesLanguageCorrection:") fn set_corrects(ask: mac.Obj, on: bool)
+    @objc("supportedRecognitionLanguagesAndReturnError:") fn languages(ask: mac.Obj, error: u64) -> Option<mac.Obj>
+    @objc("setRecognitionLanguages:") fn set_languages(ask: mac.Obj, languages: mac.Obj)
+    @objc_class("VNImageRequestHandler") fn handler_cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithCGImage:options:") fn of_image(o: mac.Obj, image: mac.Obj, options: mac.Obj) -> Option<mac.Obj>
+    @objc("initWithURL:options:") fn of_url(o: mac.Obj, url: mac.Obj, options: mac.Obj) -> Option<mac.Obj>
+    @objc("performRequests:error:") fn perform(handler: mac.Obj, asks: mac.Obj, error: u64) -> bool
+    @objc("results") fn results(ask: mac.Obj) -> Option<mac.Obj>
+    @objc("topCandidates:") fn best(line: mac.Obj, count: u64) -> Option<mac.Obj>
+    @objc("string") fn string(candidate: mac.Obj) -> Option<mac.Obj>
+    @objc("confidence") fn sure(o: mac.Obj) -> f32
+    @objc("boundingBox") fn bounds(o: mac.Obj) -> objc.CgRect
+    @objc("payloadStringValue") fn payload(code: mac.Obj) -> Option<mac.Obj>
+    @objc("allInstances") fn everything(front: mac.Obj) -> mac.Obj
+    @objc("generateMaskedImageOfInstances:fromRequestHandler:croppedToInstancesExtent:error:") fn cut(front: mac.Obj, which: mac.Obj, handler: mac.Obj, close: bool, error: u64) -> Option<mac.Obj>
+}
+
+/// The languages Perch reads, in the order Vision tries them.
+pub fn reading_languages() -> Vec<str> { ["en-US", "vi-VT", "zh-Hans", "zh-Hant"] }
+
+/// The wanted languages this Mac can read, or English when it knows none of them.
+pub fn languages_to_read(wanted: [str], known: [str]) -> Vec<str> {
+    let both: Vec<str> = [w.clone() for w in wanted if known.any({ k => k == w })]
+    if both.is_empty() { ["en-US"] } else { both }
+}
+
+/// A line of text found in a picture.
+@derive(Eq, Show)
+pub struct Line {
+    pub text: str
+    /// From 0 to 1.
+    pub sure: f64
+    /// Where it is, in parts of the picture's width and height from its top left corner.
+    pub at: Area
+}
+
+/// Vision counts from the bottom, Perch from the top.
+fn from_top(x: f64, y: f64, width: f64, height: f64) -> Area { Area { x, y: 1.0 - y - height, width, height } }
+
+/// Asks one question of a picture and hands over what was found. The handler is released afterwards.
+priv fn ask_picture<T>(p: Picture, ask: mac.Obj, move none: T, found: |mac.Obj, Vec<mac.Obj>| -> T) -> T needs { Work } {
+    let .Some(image) = to_image(p) else { return none }
+    defer Cg.release(image)
+    let .Some(handler) = Eyes.of_image(Eyes.alloc(Eyes.handler_cls()), image, table()) else { return none }
+    defer mac.Value.release(handler)
+    if !Eyes.perform(handler, mac.array_of([ask]), 0) { return none }
+    found(handler, mac.items_of(Eyes.results(ask)))
+}
+
+priv fn line_of(found: mac.Obj) -> Option<Line> needs { Work } {
+    let best = mac.items_of(Eyes.best(found, 1))
+    if best.is_empty() { return .None }
+    let at = Eyes.bounds(found)
+    .Some(Line {
+        text: mac.str_of(Eyes.string(best[0]))
+        sure: Eyes.sure(best[0]).to_f64()
+        at: from_top(at.origin.x, at.origin.y, at.size.width, at.size.height)
+    })
+}
+
+/// The text in a picture, line by line, in the order Vision finds it. Nothing leaves the Mac. Takes
+/// up to a few seconds, so it belongs on a worker.
+pub fn read_text(p: Picture, languages: [str]) -> Vec<Line> needs { Work } {
+    mac.pooled() {
+        let ask = Eyes.fresh(Eyes.text_cls())
+        defer mac.Value.release(ask)
+        Eyes.set_level(ask, 0)
+        Eyes.set_corrects(ask, true)
+        let chosen = mac.array_of([])
+        for name in languages_to_read(languages, mac.texts_of(Eyes.languages(ask, 0))) {
+            if mac.ns(name) is .Some(n) { mac.Value.push(chosen, n) }
+        }
+        Eyes.set_languages(ask, chosen)
+        let none: Vec<Line> = []
+        ask_picture(p, ask, move none) { _, found =>
+            let out: Vec<Line> = []
+            for f in found { if line_of(f) is .Some(line) { out.push(line) } }
+            out
+        }
+    }
+}
+
+/// What the bar codes and QR codes in a picture say, each once, in the order they were found. Takes
+/// up to a second, so it belongs on a worker.
+pub fn read_codes(p: Picture) -> Vec<str> needs { Work } {
+    mac.pooled() {
+        let ask = Eyes.fresh(Eyes.codes_cls())
+        defer mac.Value.release(ask)
+        let none: Vec<str> = []
+        ask_picture(p, ask, move none) { _, found => each_once([mac.str_of(Eyes.payload(f)) for f in found]) }
+    }
+}
+
+/// The texts without empty ones and without those that came before.
+pub fn each_once(texts: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in texts { if !t.is_empty() && !out.contains(t) { out.push(t.clone()) } }
+    out
+}
+
+/// What stands in front of a picture, without what is behind it. `close` cuts the picture to it; else
+/// it keeps its size. Nothing when there is no subject. Takes up to a few seconds, so it belongs on a worker.
+pub fn without_background(p: Picture, close: bool) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let ask = Eyes.fresh(Eyes.front_cls())
+        defer mac.Value.release(ask)
+        let none: Option<Picture> = .None
+        ask_picture(p, ask, move none) { handler, found =>
+            if found.is_empty() { return .None }
+            let .Some(buffer) = Eyes.cut(found[0], Eyes.everything(found[0]), handler, close, 0) else { return .None }
+            defer Cg.release(buffer)
+            let image = Filters.of_buffer(Filters.image_cls(), buffer)
+            let size = Filters.extent(image)
+            let .Some(made) = Filters.make(shared_context(), image, size) else { return .None }
+            defer Cg.release(made)
+            as_it_is(made)
+        }
+    }
+}

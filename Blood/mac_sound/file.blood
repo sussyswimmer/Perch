@@ -1,0 +1,46 @@
+/// Sound files as the samples the speech model hears.
+namespace mac_sound
+
+pub shareable extern service SoundFile {
+    fn open(url: mac.Obj, mut file: u64) -> i32 = "ExtAudioFileOpenURL"
+    fn set_format(file: u64, what: u32, size: u32, format: Format) -> i32 = "ExtAudioFileSetProperty"
+    fn read(file: u64, mut frames: u32, mut into: OneBuffer) -> i32 = "ExtAudioFileRead"
+    fn close(file: u64) -> i32 = "ExtAudioFileDispose"
+}
+
+/// A buffer list with one buffer in it.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct OneBuffer { pub count: u32, pub pad: u32, pub buffer: Buffer }
+
+priv const CLIENT_FORMAT: u32 = 0x63666D74
+priv const FRAMES: u64 = 16384
+
+pub const NO_FILE: str = "The file could not be read."
+
+/// The sound in a file as 16 kHz samples of one channel, ten minutes of it at the most. The error
+/// is a sentence for the person. Waits, so it belongs on a worker.
+pub fn samples_of_file(path: str) -> Result<Vec<f32>, str> needs { SoundFile, Memory, mac.Value, mac.Text } {
+    let .Some(url) = mac.file_url(path) else { return .Err(NO_FILE) }
+    let file: u64 = 0
+    if SoundFile.open(url, mut file) != 0 || file == 0 { return .Err(NO_FILE) }
+    defer let_file_go(file)
+    if SoundFile.set_format(file, CLIENT_FORMAT, FORMAT_BYTES, speech_format()) != 0 { return .Err(NO_FILE) }
+    let memory = room(FRAMES * SAMPLE)
+    if memory == 0 { return .Err(NO_FILE) }
+    defer Memory.free(memory)
+    read_all(file, memory)
+}
+
+priv fn let_file_go(file: u64) needs { SoundFile } { let _ = SoundFile.close(file) }
+
+priv fn read_all(file: u64, memory: u64) -> Result<Vec<f32>, str> needs { SoundFile, Memory } {
+    let out: Vec<f32> = []
+    while out.len() < LONGEST {
+        let frames = FRAMES.to_u32()
+        let list = OneBuffer { count: 1, pad: 0, buffer: Buffer { channels: 1, bytes: (FRAMES * SAMPLE).to_u32(), data: memory } }
+        if SoundFile.read(file, mut frames, mut list) != 0 { return .Err(NO_FILE) }
+        if frames == 0 { break }
+        for x in copied(memory, std.num.min(frames.to_u64(), FRAMES)) { out.push(x) }
+    }
+    .Ok(out)
+}

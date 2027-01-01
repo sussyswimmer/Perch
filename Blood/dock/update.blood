@@ -4,8 +4,15 @@ namespace dock
 /// How long an app that was asked to open stays dimmed when it never comes.
 pub const LAUNCH_PATIENCE: f64 = 12.0
 
+/// Asks what each path is that has not been asked about.
 priv fn State.learn(s: State, mut out: Vec<Ask>) {
     for p in s.placed() { if !s.bundles.contains(p) { out.push(.Learn { path: p.clone() }) } }
+}
+
+/// The layout was changed here: it is to be saved, and new paths are to be looked up.
+priv fn State.changed(s: State, mut out: Vec<Ask>) {
+    out.push(.SaveLayout)
+    s.learn(mut out)
 }
 
 /// Puts a layout in place of the one shown.
@@ -22,7 +29,7 @@ priv fn State.settle_launches(mut s: State, now: f64) {
 pub fn State.is_launching(s: State, path: str) -> bool { s.launching.any() { l => l.0 == path } }
 
 /// `now` is the time in seconds, from any fixed start.
-pub fn update(mut s: State, move msg: Msg, mut _p: prefs.Table, now: f64, mut out: Vec<Ask>) {
+pub fn update(mut s: State, move msg: Msg, mut p: prefs.Table, now: f64, mut out: Vec<Ask>) needs { layout.Ids } {
     match move msg {
         .Apps { running, front } => {
             s.running = move running
@@ -34,19 +41,108 @@ pub fn update(mut s: State, move msg: Msg, mut _p: prefs.Table, now: f64, mut ou
             s.bundles.insert(path.clone(), move bundle_id)
             s.names.insert(move path, move name)
         }
-        .Open { path } => {
-            if !(s.app(path) is .Some(_)) && !s.is_launching(path) { s.launching.push((path.clone(), now + LAUNCH_PATIENCE)) }
-            out.push(.Open { bundle_id: s.bundle(path), path: move path })
-        }
         .Failed { path, detail } => {
             s.launching.retain() { l => l.0 != path }
             out.push(.Tell { symbol: "exclamationmark.triangle.fill", title: "Could not open ${s.name(path)}", detail, seconds: 5.0 })
         }
-        .Menu { .. } => {}
-        .Edit(on) => s.editing = on
         .Screen { w, h } => s.screen = ui.Size { w, h }
         .Second => s.settle_launches(now)
+        .Pointer { x, y } => s.watch(p, x, y, now, mut out)
+
+        .Open { path } => {
+            if !(s.app(path) is .Some(_)) && !s.is_launching(path) { s.launching.push((path.clone(), now + LAUNCH_PATIENCE)) }
+            out.push(.Open { bundle_id: s.bundle(path), path: move path })
+        }
+        .Hide { path } => if s.app(path) is .Some(app) { out.push(.Hide { pid: app.pid }) }
+        .Quit { path } => if s.app(path) is .Some(app) { out.push(.Quit { pid: app.pid }) }
+        .Reveal { path } => out.push(.Reveal { path })
+        .Keep { path } => s.keep(path, mut out)
+        .CustomizeIcon { path } => out.push(.CustomizeIcon { path })
+        .ResetIcon { path } => out.push(.ResetIcon { path })
+
+        .Menu { id } => out.push(.Menu(s.menu(id, p)))
+        .SpaceMenu(i) => out.push(.Menu(s.space_menu(i)))
+        .SpacesMenu => out.push(.Menu(spaces_menu()))
+        .Edit(on) => { s.editing = on; s.drag = .None }
+        .Library { presets } => out.push(.Library { presets })
+        .Settings { pane } => out.push(.Settings { pane })
+        .QuitPerch => out.push(.QuitPerch)
+
+        .Move { id, by } => if s.layout.move_by(id, by) { s.changed(mut out) }
+        .Remove { id } => if s.layout.remove(id) { s.changed(mut out) }
+        .Resize { id, size } => if s.layout.tile(id) is .Some(t) { s.replace(layout.Tile { size, ..t }, mut out) }
+        .AddGap { after, style } => { s.layout.add_after(layout.Tile.gap(style), after); s.changed(mut out) }
+        .SetLine { id, on } => if s.layout.tile(id) is .Some(t) {
+            s.replace(layout.Tile { label: if on { Option.Some("line") } else { Option.None }, ..t }, mut out)
+        }
+        .Group { path, into } => { s.layout.group(path, into); s.changed(mut out) }
+        .ChooseApp { id } => out.push(.ChooseApp { id })
+        .Chosen { id, path } => if s.layout.tile(id) is .Some(t) { s.replace(layout.Tile { path: .Some(path), ..t }, mut out) }
+
+        .AskLink { id } => {
+            let held = s.layout.tile(id)
+            let (to, name) = if held is .Some(t) { (t.path ?? "", t.label ?? "") } else { ("", "") }
+            out.push(.AskLink { id, address: to, name })
+        }
+        .Link { id, address: typed, name } => {
+            let to = typed.trim()
+            if to.is_empty() { return }
+            let called = name.trim()
+            let label: Option<str> = if called.is_empty() { .None } else { .Some(called) }
+            if s.layout.tile(id) is .Some(t) { s.replace(layout.Tile { path: .Some(to), label, ..t }, mut out) } else { s.add_link(to, label, mut out) }
+        }
+        .Follow { id } => if s.layout.tile(id) is .Some(t) {
+            if address(t.path ?? "") is .Some(to) { out.push(.OpenAddress { address: to }) } else { update(mut s, .AskLink { id }, mut p, now, mut out) }
+        }
+        .Copy { text } => out.push(.Copy { text })
+
+        .Press { id } => s.drag = .Some(Drag { id })
+        .Pull { dx, dy } => s.pull(p, dx, dy, mut out)
+        .LetGo => if s.let_go(mut out) is .Some(click) { update(mut s, move click, mut p, now, mut out) }
+        .Cancel => s.drag = .None
+        .Dropped { x, y, files, folders, link } => s.dropped(p, x, y, files, folders, link, mut out)
+
+        .Select(i) => { s.layout.select(i); s.changed(mut out) }
+        .AddSpace { copy } => { s.layout.add_space(copy); s.changed(mut out) }
+        .CopySpace(i) => { s.layout.select(i); s.layout.add_space(true); s.changed(mut out) }
+        .AskDelete(i) => if i < s.layout.spaces.len() { out.push(.Question(delete_question(s.layout, i))) }
+        .Delete { space } => if s.layout.spaces.find_index({ one => one.id == space }) is .Some(i) {
+            s.layout.remove_space(i)
+            s.changed(mut out)
+        }
     }
+}
+
+priv fn State.replace(mut s: State, t: layout.Tile, mut out: Vec<Ask>) { if s.layout.replace(t) { s.changed(mut out) } }
+
+priv fn State.keep(mut s: State, path: str, mut out: Vec<Ask>) needs { layout.Ids } {
+    if !path.ends_with(".app") || s.has_app(path) { return }
+    if s.layout.add(layout.Tile.app(path)) { s.changed(mut out) }
+}
+
+priv fn State.add_link(mut s: State, to: str, label: Option<str>, mut out: Vec<Ask>) needs { layout.Ids } {
+    if s.layout.add(layout.Tile { path: .Some(to.clone()), label: label.clone(), ..layout.Tile.new(.Link) }) { s.changed(mut out) }
+}
+
+/// Takes what was dropped: an app's icon opens it, and the bar gives it a place.
+priv fn State.dropped(mut s: State, p: prefs.Table, x: f64, y: f64, files: [str], folders: [str], link: str, mut out: Vec<Ask>) needs { layout.Ids } {
+    if s.piece_at(p, x, y) is .Some(one) && one.what is .App(path) && path != "" && !(files.is_empty() && folders.is_empty()) {
+        let all: Vec<str> = [f.clone() for f in files]
+        for f in folders { all.push(f.clone()) }
+        out.push(.OpenWith { path: path.clone(), files: all })
+        return
+    }
+    if link != "" && !s.has_tile(.Link, link) { s.add_link(link, .None, mut out) }
+    for f in folders {
+        if !s.has_tile(.Folder, f) && s.layout.add(layout.Tile { path: .Some(f.clone()), ..layout.Tile.new(.Folder) }) { s.changed(mut out) }
+    }
+    let rest: Vec<str> = []
+    for f in files { if f.ends_with(".app") { s.keep(f, mut out) } else { rest.push(f.clone()) } }
+    if !rest.is_empty() && s.layout.has(.Shelf) { out.push(.Shelve { files: rest }) }
+}
+
+priv fn State.has_tile(s: State, kind: layout.Kind, path: str) -> bool {
+    s.layout.tiles().any() { t => t.kind == kind && t.path == .Some(path.clone()) }
 }
 
 /// An app's name as Finder shows it, without the ending.

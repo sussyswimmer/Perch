@@ -1,0 +1,117 @@
+/// Movies and sounds as files: what they are, single pictures out of them, and smaller copies.
+namespace mac_screen
+
+/// A moment of Core Media: `value / scale` seconds.
+@repr(C) @derive(Copy, Eq)
+pub struct Moment { pub value: i64 = 0, pub scale: i32 = 0, pub flags: u32 = 0, pub epoch: i64 = 0 }
+
+@repr(C) @derive(Copy, Eq)
+pub struct Span { pub start: Moment, pub length: Moment }
+
+pub shareable extern service Video {
+    @objc_class("AVURLAsset") fn asset_cls() -> objc.ObjcClass
+    @objc("URLAssetWithURL:options:") fn asset(c: objc.ObjcClass, url: mac.Obj, options: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("tracksWithMediaType:") fn tracks(asset: mac.Obj, kind: mac.Obj) -> Option<mac.Obj>
+    @objc("duration") fn duration(asset: mac.Obj) -> Moment
+    @objc("timeRange") fn range(track: mac.Obj) -> Span
+    @objc("naturalSize") fn size(track: mac.Obj) -> objc.CgSize
+    @objc("nominalFrameRate") fn rate(track: mac.Obj) -> f32
+    @objc("minFrameDuration") fn shortest(track: mac.Obj) -> Moment
+    @objc_class("AVAssetImageGenerator") fn taker_cls() -> objc.ObjcClass
+    @objc("assetImageGeneratorWithAsset:") fn taker(c: objc.ObjcClass, asset: mac.Obj) -> mac.Obj
+    @objc("setAppliesPreferredTrackTransform:") fn upright(taker: mac.Obj, on: bool)
+    @objc("setMaximumSize:") fn at_most(taker: mac.Obj, move size: objc.CgSize)
+    @objc("setRequestedTimeToleranceBefore:") fn early(taker: mac.Obj, move by: Moment)
+    @objc("setRequestedTimeToleranceAfter:") fn late(taker: mac.Obj, move by: Moment)
+    @objc("copyCGImageAtTime:actualTime:error:") fn take(taker: mac.Obj, move at: Moment, actual: u64, error: u64) -> Option<mac.Obj>
+    fn sum(move a: Moment, move b: Moment) -> Moment = "CMTimeAdd"
+}
+
+priv const KNOWN: u32 = 1
+priv const ENDLESS: u32 = 4 | 8 | 16
+priv const TICKS: i32 = 60_000
+
+/// Seconds from the start, in the unit Perch counts movies in.
+fn moment(seconds: f64) -> Moment {
+    if !std.f64.is_finite(seconds) || std.f64.abs(seconds) > 1.0e9 { return Moment {} }
+    Moment { value: std.f64.round(seconds * TICKS.to_f64()).to_i64(), scale: TICKS, flags: KNOWN }
+}
+
+/// The seconds of a moment. Nothing for one that is not known or has no end.
+fn Moment.seconds(m: Moment) -> Option<f64> {
+    if m.flags & KNOWN == 0 || m.flags & ENDLESS != 0 || m.scale <= 0 { return .None }
+    .Some(m.value.to_f64() / m.scale.to_f64())
+}
+
+/// What a movie says about itself.
+@derive(Copy, Eq, Show)
+pub struct MovieFacts {
+    /// In pixels, before the file's own rotation.
+    pub width: u64 = 0
+    pub height: u64 = 0
+    /// In seconds.
+    pub length: f64 = 0.0
+    /// Pictures a second, on average.
+    pub rate: f64 = 0.0
+}
+
+fn asset_at(path: str) -> Option<mac.Obj> needs { Work } {
+    let .Some(url) = mac.file_url(path) else { return .None }
+    Video.asset(Video.asset_cls(), url, .None)
+}
+
+fn first_track(asset: mac.Obj) -> Option<mac.Obj> needs { Work } {
+    let .Some(kind) = mac.ns("vide") else { return .None }
+    let tracks = mac.items_of(Video.tracks(asset, kind))
+    if tracks.is_empty() { .None } else { .Some(tracks[0]) }
+}
+
+priv fn side(length: f64) -> u64 { pixels(std.f64.abs(length), 0) }
+
+/// The size, length and speed of a movie. Nothing for a file without pictures that move. Waits, so
+/// it belongs on a worker.
+pub fn movie_facts(path: str) -> Option<MovieFacts> needs { Work } {
+    mac.pooled() {
+        let .Some(asset) = asset_at(path) else { return .None }
+        let .Some(track) = first_track(asset) else { return .None }
+        let size = Video.size(track)
+        .Some(MovieFacts {
+            width: side(size.width)
+            height: side(size.height)
+            length: Video.duration(asset).seconds() ?? 0.0
+            rate: Video.rate(track).to_f64()
+        })
+    }
+}
+
+/// The length of a movie or sound file in seconds. Waits, so it belongs on a worker.
+pub fn play_length(path: str) -> Option<f64> needs { Work } {
+    mac.pooled() {
+        let .Some(asset) = asset_at(path) else { return .None }
+        let .Some(length) = Video.duration(asset).seconds() else { return .None }
+        if length > 0.0 { .Some(length) } else { .None }
+    }
+}
+
+/// Takes exact pictures out of a movie, upright and at most `longest` pixels on a side.
+fn taker_of(asset: mac.Obj, longest: u64, exact: bool) -> mac.Obj needs { Video } {
+    let taker = Video.taker(Video.taker_cls(), asset)
+    Video.upright(taker, true)
+    Video.at_most(taker, objc.CgSize.new(longest.to_f64(), longest.to_f64()))
+    if exact {
+        Video.early(taker, moment(0.0))
+        Video.late(taker, moment(0.0))
+    }
+    taker
+}
+
+/// The picture of a movie at a time in seconds, its longer side at most `longest` pixels. Waits, so
+/// it belongs on a worker.
+pub fn movie_picture(path: str, at: f64, longest: u64) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(asset) = asset_at(path) else { return .None }
+        let .Some(image) = Video.take(taker_of(asset, longest, false), moment(at), 0, 0) else { return .None }
+        defer Cg.release(image)
+        as_it_is(image)
+    }
+}

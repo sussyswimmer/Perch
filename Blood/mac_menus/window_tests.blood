@@ -1,0 +1,63 @@
+/// The sums and names behind the calls on windows. No window is needed for them.
+namespace mac_menus
+
+test "an area is usable when every part is a number macOS can take" {
+    assert Area { x: -1500.0, y: 20.0, width: 300.0, height: 0.0 }.usable()
+    assert !Area { width: -1.0 }.usable()
+    assert !Area { x: std.f64.NAN }.usable()
+    assert !Area { height: std.f64.INFINITY }.usable()
+    assert !Area { y: 2_000_000.0 }.usable()
+}
+
+test "an area turned twice is the same area" {
+    let a = Area { x: 10.0, y: 20.0, width: 300.0, height: 40.0 }
+    assert a.turned(900.0) == Area { x: 10.0, y: 840.0, width: 300.0, height: 40.0 }
+    assert a.turned(900.0).turned(900.0) == a
+}
+
+test "the levels stand in the order macOS draws them" {
+    let all = [LEVEL_NORMAL, LEVEL_FLOATING, LEVEL_MODAL, LEVEL_DOCK, LEVEL_MAIN_MENU, LEVEL_STATUS, LEVEL_POP_UP, LEVEL_SCREEN_SAVER]
+    for i in 1..all.len() { assert all[i - 1] < all[i] }
+}
+
+test "a look and an entrance have the numbers and names of AppKit" {
+    assert Look.System.name() == "" && Look.Dark.name() == "NSAppearanceNameDarkAqua"
+    assert Entrance.Usual.code() == 0 && Entrance.None.code() == 2 && Entrance.Document.code() == 3
+    assert Entrance.Utility.code() == 4 && Entrance.Alert.code() == 5
+}
+
+test "only a press or a drag of the left button holds the button" {
+    assert holds_button(1) && holds_button(6)
+    for kind in [0u64, 2, 3, 5, 7, 10] { assert !holds_button(kind) }
+}
+
+test "a glide with a number that is none is refused" {
+    assert Glide {}.usable()
+    assert Glide { frame: .Some(Area { width: 10.0, height: 10.0 }), alpha: .Some(0.0), seconds: 0.0 }.usable()
+    assert Glide { ease: .Curve(0.2, 0.9, 0.3, 1.4) }.usable()
+    assert !Glide { frame: .Some(Area { width: -10.0 }) }.usable()
+    assert !Glide { alpha: .Some(std.f64.NAN) }.usable()
+    assert !Glide { ease: .Curve(0.2, std.f64.NAN, 0.3, 1.0) }.usable()
+    assert !Glide { seconds: std.f64.NAN }.usable()
+    assert !Glide { seconds: -1.0 }.usable()
+    assert !Glide { seconds: 3600.0 }.usable()
+}
+
+test "each plain way to gather speed has a name" {
+    assert Ease.Linear.name() == "linear" && Ease.In.name() == "easeIn"
+    assert Ease.Out.name() == "easeOut" && Ease.InOut.name() == "easeInEaseOut"
+}
+
+test "a tip needs words and room" {
+    let tip = Tip { x: 1.0, y: 2.0, width: 30.0, height: 30.0, text: "Finder" }
+    assert tip.usable()
+    assert !Tip { x: 1.0, y: 2.0, width: 30.0, height: 30.0, text: "" }.usable()
+    assert !Tip { x: 1.0, y: 2.0, width: 0.0, height: 30.0, text: "Finder" }.usable()
+    assert !Tip { x: std.f64.NAN, y: 2.0, width: 30.0, height: 30.0, text: "Finder" }.usable()
+}
+
+test "the lock space is found among the spaces of a window" {
+    let space = LockSpace { connection: 5, id: 77 }
+    assert space.among([1, 77])
+    assert !space.among([1, 2]) && !space.among([])
+}

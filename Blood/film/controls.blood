@@ -50,6 +50,8 @@ pub struct ButtonSpec {
     /// An SF Symbol before the title, or alone where the title is empty.
     pub symbol: str = ""
     pub fill: bool = false
+    /// Smaller, heavier type, for the strip above the dock.
+    pub small: bool = false
 }
 
 pub fn ButtonSpec.style(b: ButtonSpec, on: Ground) -> ui.Style {
@@ -57,7 +59,7 @@ pub fn ButtonSpec.style(b: ButtonSpec, on: Ground) -> ui.Style {
     let base = ui.Style {
         radius: control_radius(b.height), squircle: true
         pad: ui.Insets.xy(if b.kind == .Quiet { 6.0 } else { 14.0 }, 0.0)
-        font: type_centered(13.0, .Medium), transition: ease()
+        font: if b.small { type_centered(11.0, .Semibold) } else { type_centered(13.0, .Medium) }, transition: ease()
         opacity: if b.enabled { 1.0 } else { DISABLED }
     }
     match b.kind {
@@ -82,10 +84,11 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, title: str, on: Ground, spec: 
     let look = spec.style(on)
     let w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
     let ink = v.style(ui.Style { color: look.color, hover_color: look.hover_color, font: look.font, inherit_hover: true, transition: look.transition })
-    let b = ui.Box { w, h: .Fixed { pt: spec.height }, gap: 6.0, align: .Center, justify: .Center, style: v.style(look) }
+    let b = ui.Box { w, h: .Fixed { pt: spec.height }, gap: if spec.small { 5.0 } else { 6.0 }, align: .Center, justify: .Center, style: v.style(look) }
     v.row(key, b) { mut v =>
         if !spec.symbol.is_empty() {
-            v.icon_styled("symbol", spec.symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { weight: 1u8, pt_size: 12.0 }, ink)
+            let (side, size, weight): (f32, f32, u8) = if spec.small { (11.0, 9.0, 3u8) } else { (15.0, 12.0, 1u8) }
+            v.icon_styled("symbol", spec.symbol, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, ink)
         }
         if !title.is_empty() { v.text("title", title, ink) }
     }

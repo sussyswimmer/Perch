@@ -1,0 +1,36 @@
+/// Spaces, and the other functions of macOS that Apple does not describe.
+///
+/// Each one is looked for by name when it is needed. When a future macOS no longer has it, the answer
+/// is `None` and the feature falls back to what it did before Spaces were asked about.
+namespace mac_windows
+
+pub shareable extern service Spaces {
+    @indirect fn connection(at: u64) -> i32
+    @indirect fn of_windows(at: u64, connection: i32, mask: i32, windows: mac.Obj) -> Option<mac.Obj>
+}
+
+/// The handle with which `dlsym` looks through everything this program has loaded.
+priv const LOADED: u64 = 0xFFFFFFFFFFFFFFFE
+
+/// The address of a function in any framework Perch has loaded, or 0.
+pub fn anywhere(name: std.ffi.CStr) -> u64 needs { mac.Loader } { mac.Loader.find(LOADED, name) }
+
+/// Spaces of the person, of full-screen apps and the one in front.
+priv const EVERY_SPACE: i32 = 7
+
+/// How many Spaces a window is on. 0 is a window that is on none: closed but kept by its app. `None`
+/// when this macOS does not say. Any thread.
+pub fn space_count(window: u32) -> Option<u64> needs { Spaces, Shared, mac.Loader, mac.Value, mac.Pool, std.Unsafe } {
+    let connection = anywhere(c"CGSMainConnectionID")
+    let of_windows = anywhere(c"CGSCopySpacesForWindows")
+    if connection == 0 || of_windows == 0 { return .None }
+    mac.pooled() {
+        let asked = mac.array_of([mac.int(window.to_i64())])
+        let .Some(list) = owned(Spaces.of_windows(of_windows, Spaces.connection(connection), EVERY_SPACE, asked)) else { return .Some(0u64) }
+        .Some(mac.Value.count(list))
+    }
+}
+
+/// True when this macOS says on which Spaces a window is. Without it a window on another Space cannot
+/// be told from none, and a feature that closes or quits something has to stay off. Any thread.
+pub fn are_spaces_known() -> bool needs { mac.Loader } { anywhere(c"CGSMainConnectionID") != 0 && anywhere(c"CGSCopySpacesForWindows") != 0 }

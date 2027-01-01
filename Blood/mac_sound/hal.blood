@@ -1,0 +1,111 @@
+/// Questions to the part of macOS that looks after sound devices. Everything there is a numbered
+/// object with properties, and a property has an address: what, which side, and which channel.
+namespace mac_sound
+
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Address { pub selector: u32, pub scope: u32, pub element: u32 = 0 }
+
+/// How samples are laid out, as macOS describes it.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Format {
+    pub rate: f64 = 0.0
+    pub id: u32 = 0
+    pub flags: u32 = 0
+    pub packet_bytes: u32 = 0
+    pub packet_frames: u32 = 0
+    pub frame_bytes: u32 = 0
+    pub channels: u32 = 0
+    pub bits: u32 = 0
+    pub spare: u32 = 0
+}
+
+/// The object that stands for the whole sound system.
+pub const SYSTEM: u32 = 1
+
+pub const EVERYWHERE: u32 = 0x676C6F62
+pub const INPUT: u32 = 0x696E7074
+pub const OUTPUT: u32 = 0x6F757470
+
+pub const DEVICES: u32 = 0x64657623
+pub const DEFAULT_OUTPUT: u32 = 0x644F7574
+pub const DEFAULT_INPUT: u32 = 0x64496E20
+pub const PROCESSES: u32 = 0x70727323
+
+pub const NAME: u32 = 0x6C6E616D
+pub const UID: u32 = 0x75696420
+pub const TRANSPORT: u32 = 0x7472616E
+pub const STREAMS: u32 = 0x73746D23
+pub const ALIVE: u32 = 0x6C69766E
+pub const IN_USE: u32 = 0x676F6E65
+pub const MUTE: u32 = 0x6D757465
+/// The main volume of a device, for devices that have one knob for all their channels.
+pub const MAIN_VOLUME: u32 = 0x766D7663
+
+pub const PROCESS_ID: u32 = 0x70706964
+pub const RECORDS: u32 = 0x70697269
+pub const PLAYS: u32 = 0x7069726F
+
+priv const WORD: u32 = 4
+priv const HANDLE: u32 = 8
+
+pub shareable extern service Hal {
+    fn size_of(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, mut size: u32) -> i32 = "AudioObjectGetPropertyDataSize"
+    fn get_word(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, mut size: u32, mut out: u32) -> i32 = "AudioObjectGetPropertyData"
+    fn get_real(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, mut size: u32, mut out: f32) -> i32 = "AudioObjectGetPropertyData"
+    fn get_text(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, mut size: u32, mut out: Option<mac.Obj>) -> i32 = "AudioObjectGetPropertyData"
+    fn get_format(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, mut size: u32, mut out: Format) -> i32 = "AudioObjectGetPropertyData"
+    fn get_words(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, mut size: u32, @ptr mut out: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    fn set_word(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, size: u32, @ptr value: [u32]) -> i32 = "AudioObjectSetPropertyData"
+    fn set_real(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, size: u32, @ptr value: [f32]) -> i32 = "AudioObjectSetPropertyData"
+}
+
+/// A number. `None` when the object has no such property or is gone. Any thread.
+pub fn word(object: u32, selector: u32, scope: u32) -> Option<u32> needs { Hal } {
+    let size = WORD
+    let out = 0u32
+    if Hal.get_word(object, Address { selector, scope }, 0, .None, mut size, mut out) == 0 { .Some(out) } else { .None }
+}
+
+/// True when the property is there and is not 0. Any thread.
+pub fn holds(object: u32, selector: u32, scope: u32) -> bool needs { Hal } { (word(object, selector, scope) ?? 0) != 0 }
+
+/// A level. `None` when the object has no such property or is gone. Any thread.
+pub fn level_of(object: u32, selector: u32, scope: u32) -> Option<f32> needs { Hal } {
+    let size = WORD
+    let out = 0.0f32
+    if Hal.get_real(object, Address { selector, scope }, 0, .None, mut size, mut out) == 0 { .Some(out) } else { .None }
+}
+
+/// A text. macOS hands over its own reference, which ends here. Any thread.
+pub fn text_of(object: u32, selector: u32) -> Option<str> needs { Hal, mac.Value, mac.Text } {
+    let size = HANDLE
+    let out: Option<mac.Obj> = .None
+    if Hal.get_text(object, Address { selector, scope: EVERYWHERE }, 0, .None, mut size, mut out) != 0 { return .None }
+    let .Some(made) = out else { return .None }
+    let text = mac.str_of(out)
+    mac.Value.release(made)
+    .Some(text)
+}
+
+/// The objects in a list property; none when it cannot be read. Any thread.
+pub fn list_of(object: u32, selector: u32, scope: u32) -> Vec<u32> needs { Hal } {
+    let a = Address { selector, scope }
+    let size = 0u32
+    if Hal.size_of(object, a, 0, .None, mut size) != 0 || size < WORD { return [] }
+    let out: Vec<u32> = [0u32 for _ in 0..(size / WORD).to_u64()]
+    // The list can have become shorter since its size was asked for: `size` comes back as what was written.
+    size = size / WORD * WORD
+    if Hal.get_words(object, a, 0, .None, mut size, mut out) != 0 { return [] }
+    out.truncate((size / WORD).to_u64())
+    out
+}
+
+/// Sets a number. False when the object has no such property or refuses. Any thread.
+pub fn put_word(object: u32, selector: u32, scope: u32, value: u32) -> bool needs { Hal } {
+    Hal.set_word(object, Address { selector, scope }, 0, .None, WORD, [value]) == 0
+}
+
+/// Sets a level. False when the object has no such property or refuses. Any thread.
+pub fn put_level(object: u32, selector: u32, scope: u32, value: f32) -> bool needs { Hal } {
+    Hal.set_real(object, Address { selector, scope }, 0, .None, WORD, [value]) == 0
+}

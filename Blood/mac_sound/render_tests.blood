@@ -1,0 +1,124 @@
+/// The sound thread's work, on buffers made by hand.
+namespace mac_sound
+
+/// A buffer list in memory of its own, each buffer given as its channels and samples.
+fn list_with(buffers: [(u32, Vec<f32>)]) -> u64 needs { Memory, std.Unsafe } {
+    let at = room(FIRST_BUFFER + 16 * buffers.len())
+    std.ffi.MutPtr.from_raw<u32>(at).write(buffers.len().to_u32())
+    for i in 0..buffers.len() {
+        let (channels, samples) = buffers[i].clone()
+        let data = if samples.len() == 0 { 0u64 } else { room(samples.len() * SAMPLE) }
+        for k in 0..samples.len() { std.ffi.MutPtr.from_raw<f32>(data).write_at(k, samples[k]) }
+        std.ffi.MutPtr.from_raw<Buffer>(at + FIRST_BUFFER).write_at(i, Buffer { channels, bytes: (samples.len() * SAMPLE).to_u32(), data })
+    }
+    at
+}
+
+fn samples_in(list: u64, i: u64) -> Vec<f32> needs { Memory, std.Unsafe } {
+    let b = buffer_at(list, i)
+    copied(b.data, b.bytes.to_u64() / SAMPLE)
+}
+
+fn forget(list: u64) needs { Memory, std.Unsafe } {
+    for i in 0..count_of(list) { Memory.free(buffer_at(list, i).data) }
+    Memory.free(list)
+}
+
+/// One turn of the sound thread. It stops the test when anything is allocated.
+@budget(max_heap_allocs: 0)
+fn one_turn(input: u64, output: u64, cell: u64) needs { std.Unsafe } { turn(input, output, cell) }
+
+test "two channels side by side come out at the level asked for" {
+    provide { Memory, std.Unsafe } {
+        let input = list_with([(2, [0.5f32, -0.5, 0.25, 1.0])])
+        let output = list_with([(2, [9.0f32, 9.0, 9.0, 9.0])])
+        assert render(input, output, 0.5)
+        assert samples_in(output, 0) == [0.25f32, -0.25, 0.125, 0.5]
+        forget(input)
+        forget(output)
+    }
+}
+
+test "what gets too loud is held at the edge" {
+    provide { Memory, std.Unsafe } {
+        let input = list_with([(2, [0.75f32, -0.75])])
+        let output = list_with([(2, [0.0f32, 0.0])])
+        assert render(input, output, 2.0)
+        assert samples_in(output, 0) == [1.0f32, -1.0]
+        forget(input)
+        forget(output)
+        assert held(0.0 / 0.0) == 0.0
+    }
+}
+
+test "two buffers of one channel go left and right" {
+    provide { Memory, std.Unsafe } {
+        let input = list_with([(1, [0.1f32, 0.2]), (1, [0.3f32, 0.4])])
+        let output = list_with([(1, [0.0f32, 0.0]), (1, [0.0f32, 0.0])])
+        assert render(input, output, 1.0)
+        assert samples_in(output, 0) == [0.1f32, 0.2]
+        assert samples_in(output, 1) == [0.3f32, 0.4]
+        forget(input)
+        forget(output)
+    }
+}
+
+test "one channel is heard on both sides and the other channels are silent" {
+    provide { Memory, std.Unsafe } {
+        let input = list_with([(1, [0.5f32, 0.25])])
+        let output = list_with([(4, [9.0f32, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0]), (2, [9.0f32, 9.0])])
+        assert render(input, output, 1.0)
+        assert samples_in(output, 0) == [0.5f32, 0.5, 0.0, 0.0, 0.25, 0.25, 0.0, 0.0]
+        assert samples_in(output, 1) == [0.0f32, 0.0]
+        forget(input)
+        forget(output)
+    }
+}
+
+test "sound that is shorter than the place for it ends in silence" {
+    provide { Memory, std.Unsafe } {
+        let input = list_with([(2, [0.5f32, 0.5])])
+        let output = list_with([(2, [9.0f32, 9.0, 9.0, 9.0])])
+        assert render(input, output, 1.0)
+        assert samples_in(output, 0) == [0.5f32, 0.5, 0.0, 0.0]
+        forget(input)
+        forget(output)
+    }
+}
+
+test "silence, no sound and empty buffers leave silence and are not heard" {
+    provide { Memory, std.Unsafe } {
+        let output = list_with([(2, [9.0f32, 9.0])])
+        let quiet = list_with([(2, [0.0f32, 0.0])])
+        let none = list_with([])
+        let hollow = list_with([(2, [])])
+        for input in [quiet, none, hollow, 0u64] {
+            std.ffi.MutPtr.from_raw<f32>(buffer_at(output, 0).data).write(9.0)
+            assert !render(input, output, 1.0)
+            assert samples_in(output, 0) == [0.0f32, 0.0]
+        }
+        assert !render(quiet, 0, 1.0)
+        for list in [output, quiet, none, hollow] { forget(list) }
+    }
+}
+
+test "the call macOS makes reads the level and notes that it heard something" {
+    provide { Memory, std.Unsafe } {
+        let cell = room(CELL_BYTES)
+        let r = Route { objects: [], output_uid: "", made_at: 0.0, cell }
+        set_gain(r, 0.5)
+        let input = list_with([(2, [0.0f32, 0.0])])
+        let output = list_with([(2, [0.0f32, 0.0])])
+        one_turn(input, output, cell)
+        assert !has_heard(r)
+        std.ffi.MutPtr.from_raw<f32>(buffer_at(input, 0).data).write(0.5)
+        one_turn(input, output, cell)
+        assert has_heard(r)
+        assert samples_in(output, 0) == [0.25f32, 0.0]
+        one_turn(input, output, 0)
+        assert render_proc(7, 0, input, 0, output, 0, cell) == 0
+        forget(input)
+        forget(output)
+        Memory.free(cell)
+    }
+}

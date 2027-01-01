@@ -1,0 +1,154 @@
+/// Being told when the windows of another app change, without asking again and again.
+///
+/// macOS tells on Perch's main loop. The callback only writes a note into the inbox, so the other app
+/// is never kept waiting for what a feature does about it.
+namespace mac_windows
+
+/// What another app can tell.
+@derive(Copy, Eq, Show)
+pub enum AxEvent { WindowCreated, ElementGone, FocusedWindow, MainWindow, TitleChanged }
+
+priv const AX_EVENTS: [AxEvent; 5] = [.WindowCreated, .ElementGone, .FocusedWindow, .MainWindow, .TitleChanged]
+
+/// The name macOS has for it.
+pub fn AxEvent.name(e: AxEvent) -> str {
+    match e {
+        .WindowCreated => "AXWindowCreated"
+        .ElementGone => "AXUIElementDestroyed"
+        .FocusedWindow => "AXFocusedWindowChanged"
+        .MainWindow => "AXMainWindowChanged"
+        .TitleChanged => "AXTitleChanged"
+    }
+}
+
+/// Its number in a note.
+pub fn AxEvent.number(e: AxEvent) -> i64 {
+    match e { .WindowCreated => 1, .ElementGone => 2, .FocusedWindow => 3, .MainWindow => 4, .TitleChanged => 5 }
+}
+
+/// The one number macOS hands back with every event: the inbox to write to, the tag of the watch and
+/// the event. Plain numbers, so an event that is still on its way when a watch ends touches nothing
+/// that is gone. `None` when they do not fit, which no open file and no event here does.
+pub fn pack_context(writer: i32, tag: u32, event: AxEvent) -> Option<u64> {
+    if writer < 0 || writer > 0xFFFF { return .None }
+    .Some(writer.to_u64() | (tag.to_u64() << 16u64) | (event.number().to_u64() << 48u64))
+}
+
+/// The inbox, the tag and the number of the event.
+pub fn unpack_context(context: u64) -> (i32, u32, i64) {
+    ((context & 0xFFFFu64).to_i32(), ((context >> 16u64) & 0xFFFFFFFFu64).to_u32(), (context >> 48u64).to_i64())
+}
+
+/// One note about another app.
+@derive(Copy, Eq)
+pub struct AxNews {
+    pub event: AxEvent
+    pub pid: i32
+    /// The window of a `WindowCreated`. It is kept for the reader, who ends that with `let_go`.
+    pub window: Option<Element>
+}
+
+priv fn pack_news(event: i64, pid: i32) -> i64 { event * 0x100000000 + std.num.max(pid, 0).to_i64() }
+
+/// Reads a note that came with the tag of a watch. Every `.Job` note with that tag has to be read,
+/// also after the watch has ended, or the window in it is never let go.
+pub fn ax_news(note: mac.Note) -> Option<AxNews> {
+    if note.kind != .Job || note.a < 0 { return .None }
+    for event in AX_EVENTS {
+        if event.number() == note.a / 0x100000000 {
+            return .Some(AxNews { event, pid: (note.a % 0x100000000).to_i32(), window: match mac.Obj.of(note.b) { .Some(obj) => .Some(Element { obj }), .None => .None } })
+        }
+    }
+    .None
+}
+
+pub shareable extern service Observing {
+    fn make(pid: i32, body: std.ffi.CFn<fn(mac.Obj, mac.Obj, mac.Obj, u64) -> ()>, mut out: Option<mac.Obj>) -> i32 = "AXObserverCreate"
+    fn add(observer: mac.Obj, element: mac.Obj, name: mac.Obj, context: u64) -> i32 = "AXObserverAddNotification"
+    /// The observer owns it.
+    fn source(observer: mac.Obj) -> mac.Obj = "AXObserverGetRunLoopSource"
+    fn main_loop() -> mac.Obj = "CFRunLoopGetMain"
+    fn pid(element: mac.Obj, mut pid: i32) -> i32 = "AXUIElementGetPid"
+    fn start(run_loop: mac.Obj, source: mac.Obj, mode: mac.Obj) = "CFRunLoopAddSource"
+    fn stop(run_loop: mac.Obj, source: mac.Obj, mode: mac.Obj) = "CFRunLoopRemoveSource"
+    @c_symbol("kCFRunLoopDefaultMode") fn default_mode() -> std.ffi.Ptr<mac.Obj>
+    @c_symbol("perch_ax_event") fn body() -> std.ffi.CFn<fn(mac.Obj, mac.Obj, mac.Obj, u64) -> ()>
+}
+
+/// Runs on the main loop for every event. It asks the other app nothing.
+@c_fn("perch_ax_event")
+pub fn ax_event(_observer: mac.Obj, element: mac.Obj, _name: mac.Obj, context: u64) {
+    provide { mac.Pipe, mac.Value, Observing } {
+        let (writer, tag, event) = unpack_context(context)
+        let box = mac.Inbox { reader: -1, writer }
+        let pid = 0i32
+        let _ = Observing.pid(element, mut pid)
+        let note = mac.Note { kind: .Job, tag, a: pack_news(event, pid) }
+        if event != AxEvent.WindowCreated.number() {
+            let _ = box.put(note)
+            return
+        }
+        let kept = mac.Value.retain(element)
+        // A full inbox drops the note, and then nobody else would let the window go.
+        if !box.put(mac.Note { b: kept.number(), ..note }) { mac.Value.release(kept) }
+    }
+}
+
+/// A running watch of one app. Copies name the same watch. It is ended once, with `unwatch_app`.
+@derive(Copy, Eq)
+pub struct AppWatch { pub pid: i32, priv observer: mac.Obj, priv writer: i32, priv tag: u32 }
+
+/// Every call an app watch needs.
+pub layer WatchReach = { Observing, Ax, Shared, mac.Value, mac.Text, mac.Pool, std.Unsafe }
+
+/// Starts to watch an app. `events` are asked of the app itself; `.ElementGone` for a single window
+/// is added with `watch_window`. Notes come as `.Job` with `tag`, and `ax_news` reads them. `None`
+/// without the Accessibility permission, or when the app took none of the events.
+/// Waits, so it belongs on a worker. An app that hangs can take macOS's own six seconds.
+pub fn watch_app(pid: i32, events: [AxEvent], tag: u32, box: mac.Inbox) -> Option<AppWatch> needs { WatchReach } {
+    if pid <= 0 { return .None }
+    mac.pooled() {
+        let made: Option<mac.Obj> = .None
+        let answer = Observing.make(pid, Observing.body(), mut made)
+        let .Some(observer) = owned(made) else { return .None }
+        if answer != 0 { return .None }
+        let .Some(app) = app_element(pid, 0.0) else { return .None }
+        let watch = AppWatch { pid, observer, writer: box.writer, tag }
+        let taken = 0u32
+        for event in events {
+            let answer = add_event(watch, app, event)
+            if answer == .Done { taken += 1 }
+            // It would take as long for each of the others.
+            if answer == .Busy { break }
+        }
+        if taken == 0 { return .None }
+        let _ = mac.Value.retain(observer)
+        Observing.start(Observing.main_loop(), Observing.source(observer), Observing.default_mode().read())
+        .Some(watch)
+    }
+}
+
+priv fn add_event(w: AppWatch, e: Element, event: AxEvent) -> Said needs { WatchReach } {
+    let .Some(name) = mac.ns(event.name()) else { return .Refused { code: 0 } }
+    let .Some(context) = pack_context(w.writer, w.tag, event) else { return .Refused { code: 0 } }
+    said(Observing.add(w.observer, e.obj, name, context))
+}
+
+/// Also tells when this window closes. Not after `unwatch_app`. Waits, so it belongs on a worker.
+pub fn watch_window(w: AppWatch, window: Element) -> Said needs { WatchReach } { mac.pooled() { add_event(w, window, .ElementGone) } }
+
+/// The same for every ordinary window the app has now. Gives how many it has, so that 0 is an app
+/// without a window. Waits, so it belongs on a worker.
+pub fn watch_windows(w: AppWatch) -> u64 needs { WatchReach, Reach } {
+    mac.pooled() {
+        let all = standard_windows(w.pid, 0.0)
+        for window in all { let _ = add_event(w, window, .ElementGone) }
+        all.len()
+    }
+}
+
+/// Ends a watch. Notes written before are still in the inbox. Any thread, and it does not wait.
+pub fn unwatch_app(w: AppWatch) needs { WatchReach } {
+    Observing.stop(Observing.main_loop(), Observing.source(w.observer), Observing.default_mode().read())
+    mac.Value.release(w.observer)
+}

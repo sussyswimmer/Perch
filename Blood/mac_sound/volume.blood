@@ -1,0 +1,48 @@
+/// The level of the speakers, and the mute of the speakers and the microphone.
+namespace mac_sound
+
+/// The volume of the output in use, 0 to 1. `None` for an output without a knob of its own, such
+/// as most monitors. Any thread.
+pub fn volume() -> Option<f64> needs { Hal } {
+    let device = default_output()
+    if device == 0 { return .None }
+    match level_of(device, MAIN_VOLUME, OUTPUT) { .Some(v) => .Some(v.to_f64()), .None => .None }
+}
+
+/// Sets the volume of the output in use. False for an output without a knob of its own. To undo
+/// it, set what `volume` said before. Any thread.
+pub fn set_volume(value: f64) -> bool needs { Hal } {
+    let device = default_output()
+    device != 0 && put_level(device, MAIN_VOLUME, OUTPUT, within_one(value).to_f32())
+}
+
+/// A share between 0 and 1. What is not a number counts as 0.
+pub fn within_one(value: f64) -> f64 { if value > 0.0 { std.num.min(value, 1.0) } else { 0.0 } }
+
+/// Whether the output in use is muted. `None` when it has no mute. Any thread.
+pub fn output_muted() -> Option<bool> needs { Hal } { muted_on(default_output(), OUTPUT) }
+
+/// Mutes or unmutes the output in use. False when it has no mute. Any thread.
+pub fn set_output_muted(on: bool) -> bool needs { Hal } { mute(default_output(), OUTPUT, on) }
+
+/// Whether the microphone in use is muted for every app. Any thread.
+pub fn mic_muted() -> bool needs { Hal } { muted_on(default_input(), INPUT) ?? false }
+
+/// Mutes or unmutes the microphone for every app. False when the microphone in use has no mute of
+/// its own. Any thread.
+pub fn set_mic_muted(on: bool) -> bool needs { Hal } { mute(default_input(), INPUT, on) }
+
+/// Whether any app records from the microphone in use. Any thread.
+pub fn mic_in_use() -> bool needs { Hal } {
+    let device = default_input()
+    device != 0 && holds(device, IN_USE, EVERYWHERE)
+}
+
+priv fn muted_on(device: u32, scope: u32) -> Option<bool> needs { Hal } {
+    if device == 0 { return .None }
+    match word(device, MUTE, scope) { .Some(v) => .Some(v != 0), .None => .None }
+}
+
+priv fn mute(device: u32, scope: u32, on: bool) -> bool needs { Hal } {
+    device != 0 && put_word(device, MUTE, scope, if on { 1 } else { 0 })
+}

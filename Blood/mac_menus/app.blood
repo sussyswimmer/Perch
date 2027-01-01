@@ -1,0 +1,83 @@
+/// Perch as an app among the others: whether it has a Dock icon, coming to the front, quitting,
+/// speaking to VoiceOver and a tap under the finger.
+namespace mac_menus
+
+/// How macOS treats the app.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Standing {
+    /// With an icon in the Dock and a menu bar.
+    Regular
+    /// Windows, but no icon and no place in the app switcher.
+    Accessory
+    /// Neither. It cannot come to the front.
+    Hidden
+}
+
+priv fn standing_code(s: Standing) -> i64 { match s { .Regular => 0, .Accessory => 1, .Hidden => 2 } }
+
+pub extern service AppItself {
+    @objc("activationPolicy") fn standing(app: mac.Obj) -> i64
+    @objc("isActive") fn active(app: mac.Obj) -> bool
+    @objc("deactivate") fn step_back(app: mac.Obj)
+    @objc("terminate:") fn quit(app: mac.Obj, from: Option<mac.Obj>)
+    @objc("effectiveAppearance") fn look(o: mac.Obj) -> Option<mac.Obj>
+    @objc("bestMatchFromAppearancesWithNames:") fn nearest(look: mac.Obj, names: mac.Obj) -> Option<mac.Obj>
+    @objc("isVoiceOverEnabled") fn voice_over(workspace: mac.Obj) -> bool
+    @objc("accessibilityDisplayShouldReduceMotion") fn less_motion(workspace: mac.Obj) -> bool
+    fn post(element: mac.Obj, notice: mac.Obj, more: mac.Obj) = "NSAccessibilityPostNotificationWithUserInfo"
+    @objc_class("NSHapticFeedbackManager") fn taps_cls() -> objc.ObjcClass
+    @objc("defaultPerformer") fn taps(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("performFeedbackPattern:performanceTime:") fn tap(taps: mac.Obj, pattern: i64, at: u64)
+}
+
+/// False when macOS refuses. For the loop only.
+pub fn set_standing(s: Standing) -> bool needs { mac.Windows } { mac.Windows.set_policy(the_app(), standing_code(s)) }
+
+pub fn standing_now() -> Standing needs { mac.Windows, AppItself } {
+    match AppItself.standing(the_app()) { 0 => .Regular, 1 => .Accessory, _ => .Hidden }
+}
+
+/// Brings Perch in front of the other apps, so that its window can get keys. For the loop only.
+pub fn activate_perch() needs { mac.Windows, Basic } { Basic.activate(the_app(), true) }
+
+/// Gives the front back to the app that had it. For the loop only.
+pub fn step_back() needs { mac.Windows, AppItself } { AppItself.step_back(the_app()) }
+
+pub fn perch_is_active() -> bool needs { mac.Windows, AppItself } { AppItself.active(the_app()) }
+
+/// Asks Perch to quit in the normal way. The window host turns it into its quit event, so the loop
+/// still puts the system Dock back before the end. For the loop only.
+pub fn quit_perch() needs { mac.Windows, AppItself } { AppItself.quit(the_app(), .None) }
+
+/// Whether the Mac shows its apps dark. For the loop only.
+pub fn is_dark() -> bool needs { mac.Windows, AppItself, mac.Value, mac.Text } {
+    let .Some(look) = AppItself.look(the_app()) else { return false }
+    let names = text_list([Look.Light.name(), Look.Dark.name()])
+    mac.str_of(AppItself.nearest(look, names)) == Look.Dark.name()
+}
+
+priv fn shared_workspace() -> mac.Obj needs { mac.Workspace } { mac.Workspace.shared(mac.Workspace.cls()) }
+
+/// "Reduce motion" in System Settings, Accessibility. Movements then become plain changes.
+pub fn reduces_motion() -> bool needs { mac.Workspace, AppItself } { AppItself.less_motion(shared_workspace()) }
+
+pub fn voice_over_is_on() -> bool needs { mac.Workspace, AppItself } { AppItself.voice_over(shared_workspace()) }
+
+/// The rank of a thing VoiceOver says even while it is saying something else.
+priv const AT_ONCE: i64 = 90
+
+/// Has VoiceOver say something, for what a window that never gets keys cannot tell otherwise. With
+/// VoiceOver off nothing happens. `at_once` cuts off what is being said. For the loop only.
+pub fn say(text: str, at_once: bool) needs { mac.Windows, AppItself, mac.Value, mac.Text } {
+    if text.is_empty() { return }
+    let .Some(notice) = mac.ns("AXAnnouncementRequested") else { return }
+    let .Some(more) = text_table([("AXAnnouncementKey", text.clone())]) else { return }
+    if at_once && mac.ns("AXPriorityKey") is .Some(rank) { mac.Value.put(more, mac.int(AT_ONCE), rank) }
+    AppItself.post(the_app(), notice, more)
+}
+
+/// A small tap under the finger on a trackpad that can, as when something snaps into place. For
+/// the loop only.
+pub fn tap_finger() needs { AppItself } {
+    if AppItself.taps(AppItself.taps_cls()) is .Some(t) { AppItself.tap(t, 1, 1) }
+}

@@ -1,0 +1,66 @@
+/// What the microphone's thread writes and the rest of Perch reads.
+///
+/// A tape is one piece of memory: a head of four numbers and then the samples. The microphone's
+/// thread adds samples first and moves the count afterwards, so whoever reads the count finds
+/// everything before it in place. Nothing here locks or allocates.
+namespace mac_sound
+
+/// Samples a second, in one channel: what the speech model hears.
+pub const RATE: u32 = 16000
+/// Ten minutes. What is said after that is not kept.
+pub const LONGEST: u64 = 9600000
+/// Samples in one piece, a twentieth of a second.
+priv const PIECE: u64 = 800
+priv const PIECES: u64 = 4
+
+/// The head of a tape: how many samples are on it, how loud the last piece was, and 1 while it runs.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Head { pub count: u64, pub level: f32, pub running: u32 }
+
+priv const LEVEL_AT: u64 = 8
+priv const RUNNING_AT: u64 = 12
+priv const SAMPLES_AT: u64 = 16
+
+/// The bytes a whole tape takes. Pages nobody has written to cost no memory.
+priv fn tape_bytes(longest: u64) -> u64 { SAMPLES_AT + (longest + PIECE) * SAMPLE }
+
+priv fn head_of(tape: u64) -> Head needs { std.Unsafe } { std.ffi.Ptr.from_raw<Head>(tape).read() }
+
+@overflow(wrap)
+priv fn set_running(tape: u64, on: bool) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(tape + RUNNING_AT).write(if on { 1 } else { 0 }) }
+
+/// Adds the samples at `from` while the tape is shorter than `longest`, and notes how loud they
+/// were: the root of their mean square. For the microphone's thread only.
+@overflow(wrap)
+priv fn add_piece(tape: u64, from: u64, samples: u64, longest: u64) needs { std.Unsafe } {
+    let count = head_of(tape).count
+    let n = if samples > PIECE { PIECE } else { samples }
+    let keeps = count < longest
+    let source = std.ffi.Ptr.from_raw<f32>(from)
+    let end = std.ffi.MutPtr.from_raw<f32>(tape + SAMPLES_AT + count * SAMPLE)
+    let sum = 0.0f32
+    for i in 0..n {
+        let x = source.read_at(i)
+        sum = sum + x * x
+        if keeps { end.write_at(i, x) }
+    }
+    std.ffi.MutPtr.from_raw<f32>(tape + LEVEL_AT).write(if n > 0 { (sum / n.to_f32()).sqrt() } else { 0.0 })
+    if !keeps { return }
+    std.sync.fence(.Release)
+    std.ffi.MutPtr.from_raw<u64>(tape).write(count + n)
+}
+
+/// A copy of everything on the tape.
+priv fn samples_on(tape: u64) -> Vec<f32> needs { Memory, std.Unsafe } {
+    let count = std.num.min(head_of(tape).count, LONGEST + PIECE)
+    std.sync.fence(.Acquire)
+    copied(tape + SAMPLES_AT, count)
+}
+
+/// A copy of `count` samples at an address.
+priv fn copied(at: u64, count: u64) -> Vec<f32> needs { Memory } {
+    if count == 0 { return [] }
+    let out: Vec<f32> = [0.0f32 for _ in 0..count]
+    let _ = Memory.copy_out(mut out, at, std.ffi.CSize.from_u64(count * SAMPLE))
+    out
+}

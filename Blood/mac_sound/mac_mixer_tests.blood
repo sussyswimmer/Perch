@@ -1,0 +1,97 @@
+/// The mixer on a real Mac, up to the point where macOS would ask for a permission.
+namespace mac_sound
+
+/// How often macOS called `perch_sound_test_render`, and the cell after it.
+@repr(C) @derive(Copy)
+struct Counted { cell: Cell, turns: u32 }
+
+@c_fn("perch_sound_test_render")
+pub fn test_render(device: u32, now: u64, input: u64, input_time: u64, output: u64, output_time: u64, cell: u64) -> i32 {
+    provide { std.Unsafe } {
+        let turns = std.ffi.MutPtr.from_raw<u32>(cell + CELL_BYTES)
+        turns.write(turns.read() + 1)
+        let _ = render(0, output, 1.0)
+    }
+    let _ = (device, now, input, input_time, output_time)
+    0
+}
+
+extern service TestRender { @c_symbol("perch_sound_test_render") fn body() -> std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32> }
+
+@target(os: "macos")
+test "macOS's sound thread runs a function written here" {
+    provide { Hal, Mixer, TestRender, Memory, mac.Queue, std.Unsafe } {
+        let out = default_output()
+        let proc: u64 = 0
+        let cell = room(16)
+        // An output with a microphone would open it, and macOS would ask.
+        if can_mix_on(out) && Mixer.make_proc(out, TestRender.body(), cell, mut proc) == 0 {
+            let started = Mixer.start(out, proc) == 0
+            for _ in 0..100 { if started && std.ffi.Ptr.from_raw<Counted>(cell).read().turns < 3 { mac.let_run(0.02) } }
+            let _ = Mixer.stop(out, proc)
+            assert Mixer.end_proc(out, proc) == 0
+            assert !started || std.ffi.Ptr.from_raw<Counted>(cell).read().turns >= 3
+        }
+        free_later(cell)
+    }
+}
+
+@target(os: "macos")
+test "the tap is described as private, silent at the output and ours" {
+    provide { Mixer, MixerAsk, mac.Value, mac.Class, mac.Text, mac.Loader, objc.Runtime } {
+        if can_mix() {
+            let .Some(how) = tap_plan([]) else { assert false; return }
+            assert MixerAsk.is_private(how)
+            if mac.Class.responds(how, objc.Runtime.sel_register(c"isMuted")) { assert MixerAsk.behavior(how) == MUTED_WHEN_TAPPED }
+            assert mac.str_of(MixerAsk.name(how)) == "Perch mixer"
+            mac.Value.release(how)
+        }
+    }
+}
+
+extern service MixerAsk {
+    @objc("isPrivate") fn is_private(how: mac.Obj) -> bool
+    @objc("isMuted") fn behavior(how: mac.Obj) -> i64
+    @objc("name") fn name(how: mac.Obj) -> Option<mac.Obj>
+}
+
+@target(os: "macos")
+test "a tap on nothing is made, looked at and ended" {
+    provide { Hal, Mixer, Taps, mac.Loader, mac.Value, mac.Class, mac.Text, objc.Runtime, std.Unsafe } {
+        // A Mac without a sound device refuses the tap, and then there is nothing to end.
+        if can_mix() && make_tap([]) is .Some(tap) {
+            assert text_of(tap, TAP_UID) is .Some(uid) && uid != ""
+            assert is_plain(tap)
+            end_tap(tap)
+            assert text_of(tap, TAP_UID) is .None
+        }
+    }
+}
+
+@target(os: "macos")
+test "the private device is described in full, and not with a part missing" {
+    provide { Mixer, mac.Value, mac.Text } {
+        let .Some(d) = device_plan("speakers", "tap") else { assert false; return }
+        assert mac.Value.count(d) == 8
+        assert mac.entry_text(.Some(d), "name") == "Perch mixer"
+        assert mac.entry_text(.Some(d), "master") == "speakers"
+        assert mac.entry_text(.Some(d), "uid").len() == 36
+        assert mac.entry_bool(.Some(d), "private") && mac.entry_bool(.Some(d), "tapautostart") && !mac.entry_bool(.Some(d), "stacked")
+        let taps = mac.items_of(mac.entry(.Some(d), "taps"))
+        assert taps.len() == 1 && mac.entry_text(.Some(taps[0]), "uid") == "tap" && mac.entry_bool(.Some(taps[0]), "drift")
+        assert table([("uid", .None)]) is .None
+    }
+}
+
+@target(os: "macos")
+test "a route to a device that is gone leaves nothing behind" {
+    provide { Hal, Mixer, Taps, Memory, mac.Queue, mac.Loader, mac.Value, mac.Class, mac.Text, objc.Runtime, std.Unsafe } {
+        assert open_route([], 0xFFFFFFF0, 1.0, 5.0) is .None
+        assert !can_mix_on(0)
+        let r = Route { objects: [], output_uid: "", made_at: 0.0 }
+        close_route(mut r)
+        close_route(mut r)
+        set_gain(r, 1.0)
+        assert !has_heard(r)
+    }
+}

@@ -1,0 +1,41 @@
+/// Addresses a link tile holds.
+namespace dock
+
+/// Schemes a link never opens: they run or mount things, or reach into another machine.
+priv const REFUSED: [str; 11] = ["file", "ssh", "sftp", "telnet", "vnc", "smb", "afp", "nfs", "ftp", "javascript", "data"]
+
+/// A typed address as one macOS can open. Without "://" it is a web address: https, or http for this
+/// Mac itself ("localhost:3000"). None for an address a link must not open.
+pub fn address(text: str) -> Option<str> {
+    let typed = text.trim()
+    if typed.is_empty() { return .None }
+    let low = typed.lower()
+    let whole = if low.contains("://") || low.starts_with("mailto:") || low.starts_with("tel:") {
+        typed
+    } else if low.starts_with("localhost") || low.starts_with("127.0.0.1") {
+        "http://${typed}"
+    } else {
+        "https://${typed}"
+    }
+    let scheme = std.text.split(whole, ":")[0].lower()
+    if scheme.is_empty() || REFUSED.any({ r => r == scheme }) || host(whole).contains(" ") { return .None }
+    .Some(whole.replace(" ", "%20"))
+}
+
+/// The site of an address, without a port or a name to sign in with. Empty for mail and telephone.
+pub fn host(address: str) -> str {
+    let parts = std.text.split(address, "://")
+    if parts.len() < 2 { return "" }
+    let rest = parts[1].clone()
+    for stop in ["/", "?", "#"] { rest = std.text.split(rest, stop)[0].clone() }
+    let named = std.text.split(rest, "@")
+    std.text.split(named[named.len() - 1], ":")[0].clone()
+}
+
+/// What a link tile is called: its own name, or its site.
+pub fn link_name(t: layout.Tile) -> str {
+    if t.label is .Some(own) && !own.is_empty() { return own.clone() }
+    let site = host(address(t.path ?? "") ?? "")
+    if site.is_empty() { return (t.path ?? "Link").clone() }
+    (site.strip_prefix("www.") ?? site).clone()
+}

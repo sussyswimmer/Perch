@@ -1,0 +1,57 @@
+/// Talking to Spotify and Music: one script each that is made ready once, commands and covers.
+/// Everything here waits for the player, so it belongs on a worker.
+namespace mac_sound
+
+/// The prepared scripts, which Perch runs every second while music plays. The worker that asks
+/// keeps them, and `end_scripts` frees them.
+@derive(Eq, Show)
+pub struct Scripts { priv ready: Vec<(Player, i64)> = [] }
+
+/// Before the first question.
+pub fn Scripts.none() -> Scripts { Scripts {} }
+
+priv fn prepared(mut s: Scripts, p: Player) -> Option<mac.Obj> needs { Script, mac.Text } {
+    for (player, handle) in s.ready { if player == p { return mac.Obj.of(handle) } }
+    let made = script_of(query_source(p))?
+    s.ready.push((p, made.number()))
+    .Some(made)
+}
+
+/// Frees the prepared scripts.
+pub fn end_scripts(mut s: Scripts) needs { mac.Value } {
+    for (_, handle) in s.ready { if mac.Obj.of(handle) is .Some(o) { mac.Value.release(o) } }
+    s.ready = []
+}
+
+/// What one player plays. `None` when it is closed, has no track or may not be asked. Worker.
+pub fn read_player(mut s: Scripts, p: Player) -> Option<Reading> needs { Script, Process, mac.Value, mac.Text } {
+    // Only a player that is open is spoken to, so asking never opens one.
+    if !is_running(p.id()) { return .None }
+    let answer = answer_of(prepared(mut s, p)?)?
+    parse_answer(p, mac.str_of(Script.text(answer)))
+}
+
+/// What plays: the first player that plays, or else the first with a track. Worker.
+pub fn now_playing(mut s: Scripts) -> Option<Reading> needs { Script, Process, mac.Value, mac.Text } {
+    let best: Option<Reading> = .None
+    for p in PLAYERS {
+        let .Some(r) = read_player(mut s, p) else { continue }
+        if r.now.playing { return .Some(r) }
+        if best is .None { best = .Some(r) }
+    }
+    best
+}
+
+/// Tells a player something. False when it is closed or macOS did not let Perch. Worker.
+pub fn tell(p: Player, c: Command) -> bool needs { Script, Process, mac.Value, mac.Text } {
+    is_running(p.id()) && run_script(command_source(p, c)) is .Some(_)
+}
+
+priv const COVER: str = "tell application id \"com.apple.Music\" to get raw data of artwork 1 of current track"
+
+/// The cover of the track Music plays, as the bytes of a picture file. Spotify names an address
+/// instead, in `Now.artwork`. Worker.
+pub fn music_artwork() -> Option<Vec<u8>> needs { Script, Process, mac.Value, mac.Text } {
+    if !is_running(Player.Music.id()) { return .None }
+    run_script_for_bytes(COVER)
+}

@@ -1,0 +1,121 @@
+/// The app's main menu, and the keys it stands for.
+///
+/// Perch has no menu bar of its own, but macOS routes the keys for copy, paste, undo and select all
+/// to a text field through the main menu. Without an Edit menu those keys do nothing in Perch's
+/// fields.
+namespace mac_menus
+
+/// What the Edit menu can do to the field that has the keyboard.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Edit { Undo, Redo, Cut, Copy, Paste, SelectAll, Close }
+
+fn Edit.call(e: Edit) -> std.ffi.CStr {
+    match e {
+        .Undo => c"undo:"
+        .Redo => c"redo:"
+        .Cut => c"cut:"
+        .Copy => c"copy:"
+        .Paste => c"paste:"
+        .SelectAll => c"selectAll:"
+        .Close => c"performClose:"
+    }
+}
+
+/// The title and the key of each line of the Edit menu. `None` is the line between two groups.
+priv const LINES: [(Option<Edit>, str, str, u64); 9] = [
+    (.Some(.Undo), "Undo", "z", COMMAND)
+    (.Some(.Redo), "Redo", "z", COMMAND | SHIFT)
+    (.None, "", "", 0)
+    (.Some(.Cut), "Cut", "x", COMMAND)
+    (.Some(.Copy), "Copy", "c", COMMAND)
+    (.Some(.Paste), "Paste", "v", COMMAND)
+    (.Some(.SelectAll), "Select All", "a", COMMAND)
+    (.None, "", "", 0)
+    (.Some(.Close), "Close Window", "w", COMMAND)
+]
+
+/// What a key means in a text field, or nothing. `keys` are the modifier keys held, `letter` the
+/// key without them. Close is not among them: a panel decides for itself what closes it.
+pub fn edit_for(letter: str, keys: u64) -> Option<Edit> {
+    let held = keys & (COMMAND | SHIFT | OPTION | CONTROL)
+    let shifted = held == COMMAND | SHIFT
+    if held != COMMAND && !shifted { return .None }
+    let key = letter.lower()
+    if key == "z" { return .Some(if shifted { .Redo } else { .Undo }) }
+    if shifted { return .None }
+    match key {
+        "x" => .Some(.Cut)
+        "c" => .Some(.Copy)
+        "v" => .Some(.Paste)
+        "a" => .Some(.SelectAll)
+        _ => .None
+    }
+}
+
+pub extern service MainMenu {
+    @objc("mainMenu") fn main_menu(app: mac.Obj) -> Option<mac.Obj>
+    @objc("setMainMenu:") fn set_main_menu(app: mac.Obj, m: Option<mac.Obj>)
+    @objc("sendAction:to:from:") fn send(app: mac.Obj, act: objc.ObjcSel, to: Option<mac.Obj>, from: Option<mac.Obj>) -> bool
+    @objc("charactersIgnoringModifiers") fn letters(e: mac.Obj) -> Option<mac.Obj>
+}
+
+priv fn edit_menu() -> Option<mac.Obj> needs { MenuWork } {
+    let .Some(m) = new_menu("Edit") else { return .None }
+    // Here macOS says what can be chosen: it asks the field that has the keyboard.
+    Menus.set_auto(m, true)
+    for (what, title, key, with) in LINES {
+        let made: Option<mac.Obj> = match what {
+            .Some(e) => new_item(title, e.call(), key)
+            .None => .Some(mac.Value.retain(Menus.line(Menus.item_cls())))
+        }
+        let .Some(i) = made else { continue }
+        if what is .Some(_) { Menus.set_with(i, with) }
+        Menus.add(m, i)
+        mac.Value.release(i)
+    }
+    .Some(m)
+}
+
+/// Gives the app a main menu with an Edit menu in it, unless it has one. The window library puts up
+/// its own, with the same keys, when it makes its first window, so this is for a copy of Perch that
+/// shows a question before any window. True when this call made the menu. For the loop only.
+pub fn install_main_menu() -> bool needs { MainMenu, MenuWork } {
+    let app = the_app()
+    if MainMenu.main_menu(app) is .Some(_) { return false }
+    let .Some(main) = new_menu("") else { return false }
+    let .Some(edit) = edit_menu() else {
+        mac.Value.release(main)
+        return false
+    }
+    if new_item("Edit", c"submenuAction:", "") is .Some(i) {
+        Menus.set_sub(i, .Some(edit))
+        Menus.add(main, i)
+        mac.Value.release(i)
+    }
+    MainMenu.set_main_menu(app, .Some(main))
+    mac.Value.release(edit)
+    mac.Value.release(main)
+    true
+}
+
+/// Takes the app's main menu away, whoever made it.
+pub fn remove_main_menu() needs { MainMenu, mac.Windows } { MainMenu.set_main_menu(the_app(), .None) }
+
+/// Does this to the text field that has the keyboard, whichever of Perch's windows it is in. False
+/// when nothing there can do it. For the loop only.
+pub fn edit_now(what: Edit) -> bool needs { MainMenu, mac.Windows, objc.Runtime } {
+    MainMenu.send(the_app(), sel(what.call()), .None, .None)
+}
+
+/// The same for the key that was just pressed. A panel that takes keys while another app stays in
+/// front asks this first, because the main menu may never see its keys. False when the key means
+/// nothing here. For the loop only.
+pub fn edit_key_now() -> bool needs { MainMenu, Basic, mac.Windows, mac.Text, objc.Runtime } {
+    let .Some(e) = Basic.event(the_app()) else { return false }
+    // Only a key press has letters; asking another event for them stops the app.
+    if Basic.event_type(e) != KEY_DOWN { return false }
+    let .Some(what) = edit_for(mac.str_of(MainMenu.letters(e)), Basic.event_keys(e)) else { return false }
+    edit_now(what)
+}
+
+priv const KEY_DOWN: u64 = 10

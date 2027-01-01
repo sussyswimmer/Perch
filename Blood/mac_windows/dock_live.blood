@@ -1,0 +1,154 @@
+/// The system Dock of this Mac.
+namespace mac_windows
+
+pub shareable extern service Mouse {
+    @objc_class("NSEvent") fn cls() -> objc.ObjcClass
+    @objc("mouseLocation") fn place(c: objc.ObjcClass) -> objc.CgPoint
+    @objc("pressedMouseButtons") fn buttons(c: objc.ObjcClass) -> u64
+}
+
+pub layer SystemDock.Live: SystemDock needs { DockDesk, Lists, Shared, Shown, Mouse, mac.Value, mac.Text, mac.Pool, std.sys.Clock, std.sys.Fs } {
+    let memory: std.sync.Mutex<DockMemory> = std.sync.Mutex.new(DockMemory {})
+
+    fn hide() -> bool { memory.with { mut m => hide_dock(mut m) } }
+    fn keep_hidden() { memory.with { mut m => keep_dock_hidden(mut m) } }
+    fn restore(user_asked: bool) { memory.with { mut m => restore_dock(mut m, user_asked) } }
+    fn leave_hidden() { memory.with { mut _m => DockDesk.take_ticket() } }
+    fn is_hidden() -> bool { DockDesk.read().is_hidden() }
+    fn note_if_showing(dragging: bool) { memory.with { mut m => note_showing(mut m, dragging) } }
+}
+
+/// True while a window of the Dock covers the main display.
+pub fn dock_is_on_screen() -> bool needs { Lists, Shared, Shown, mac.Value, mac.Text, mac.Pool } {
+    let screen = main_bounds()
+    let layer = dock_layer()
+    for w in window_rows(.OnScreen) ?? [] { if is_dock_over(w, screen, layer) { return true } }
+    false
+}
+
+/// From the first day of the year 1 to 1970, in seconds: how long ago the Dock was hidden when it
+/// never was, the way the log has always written it.
+priv const NEVER: f64 = 62135769600.0
+
+priv fn note_showing(mut m: DockMemory, dragging: bool) needs { Lists, Shared, Shown, Mouse, mac.Value, mac.Text, mac.Pool, std.sys.Clock, std.sys.Fs } {
+    if !dock_is_on_screen() {
+        m.showing = 0
+        return
+    }
+    m.showing += 1
+    // One check can be the Dock starting up. Two in a row is a Dock that stays.
+    if m.showing != 2 { return }
+    let now = std.sys.Clock.wall()
+    let since = match m.hidden_at { .Some(at) => clock() - at, .None => NEVER + (now.ns / 1000000000).to_f64() }
+    let at = Mouse.place(Mouse.cls())
+    let time = std.time.format_rfc3339(std.time.Timestamp { ns: now.ns / 1000000000 * 1000000000 })
+    add_to_log(showing_line(time, at.x, at.y, Mouse.buttons(Mouse.cls()), dragging, since))
+}
+
+/// Adds a line to Perch.log. A line that cannot be written is lost: nothing depends on it.
+pub fn add_to_log(line: str) needs { Shared, mac.Text, mac.Pool, std.sys.Fs } {
+    let home = home_folder()
+    if home == "" { return }
+    let fd = std.sys.Fs.open("${home}/Library/Logs/Perch.log", .Append) catch { _ => return }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(line)) catch { _ => () }
+    std.sys.Fs.close(move fd) catch { _ => () }
+}
+
+pub layer DockDesk.Live: DockDesk needs { Shared, mac.Defaults, mac.Value, mac.Text, mac.Pool, std.sys.Fs, std.sys.Process } {
+    fn read() -> DockState { mac.pooled() { read_dock() } }
+    fn act(step: DockStep) -> bool { run_tool(step) }
+    fn kept() -> DockKept { mac.pooled() { read_kept() } }
+    fn keep(k: DockKept) { mac.pooled() { write_kept(k) } }
+    fn forget() {
+        mac.pooled() {
+            let d = mac.defaults()
+            for key in KEPT_KEYS { mac.save(d, key, .None) }
+        }
+    }
+    fn leave_ticket(k: DockKept) -> bool { write_ticket(ticket_text(k, std.sys.Process.pid())) }
+    fn take_ticket() { std.sys.Fs.remove(ticket_path()) catch { _ => () } }
+    fn start_helper() -> bool { start_watchdog(std.sys.Process.pid(), ticket_path()) }
+}
+
+priv fn read_dock() -> DockState needs { Shared, mac.Value, mac.Text } {
+    DockState {
+        autohide: match if_kind(setting_of(DOCK_DOMAIN, AUTOHIDE), mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.bool_of(o)), .None => .None }
+        delay: match if_kind(setting_of(DOCK_DOMAIN, DELAY), mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.f64_of(o)), .None => .None }
+        orientation: text_if(setting_of(DOCK_DOMAIN, ORIENTATION))
+    }
+}
+
+priv const KEPT_SAVED: str = "nativeDock.saved"
+priv const KEPT_FOREIGN: str = "nativeDock.foreign"
+priv const KEPT_AUTOHIDE: str = "nativeDock.autohide"
+priv const KEPT_DELAY: str = "nativeDock.delay"
+priv const KEPT_EDGE: str = "nativeDock.orientation"
+priv const KEPT_KEYS: [str; 5] = [KEPT_SAVED, KEPT_FOREIGN, KEPT_AUTOHIDE, KEPT_DELAY, KEPT_EDGE]
+
+priv fn read_kept() -> DockKept needs { mac.Defaults, mac.Value, mac.Text } {
+    let d = mac.defaults()
+    DockKept {
+        saved: kept_flag(d, KEPT_SAVED)
+        foreign: kept_flag(d, KEPT_FOREIGN)
+        autohide: text_if(mac.saved(d, KEPT_AUTOHIDE)) ?? ""
+        delay: text_if(mac.saved(d, KEPT_DELAY)) ?? ""
+        orientation: text_if(mac.saved(d, KEPT_EDGE))
+    }
+}
+
+priv fn kept_flag(d: Option<mac.Obj>, key: str) -> bool needs { mac.Defaults, mac.Value, mac.Text } {
+    match if_kind(mac.saved(d, key), mac.Value.number_cls()) { .Some(o) => mac.Value.bool_of(o), .None => false }
+}
+
+/// The mark that values are kept goes last, so that values half written are never used.
+priv fn write_kept(k: DockKept) needs { mac.Defaults, mac.Value, mac.Text } {
+    let d = mac.defaults()
+    mac.save(d, KEPT_FOREIGN, .Some(mac.yes_no(k.foreign)))
+    mac.save(d, KEPT_AUTOHIDE, mac.ns(k.autohide))
+    mac.save(d, KEPT_DELAY, mac.ns(k.delay))
+    if k.orientation is .Some(edge) { mac.save(d, KEPT_EDGE, mac.ns(edge)) }
+    mac.save(d, KEPT_SAVED, .Some(mac.yes_no(k.saved)))
+}
+
+/// How long one of the small programs may take before Perch goes on without it. They end in a moment;
+/// the limit only keeps a Mac in trouble from holding a worker, or a quit, for ever.
+priv const TOOL_LIMIT: u64 = 15000000000
+
+priv fn run_tool(step: DockStep) -> bool needs { std.sys.Process } {
+    let (program, words) = step.command()
+    let cmd = std.sys.command(program)
+    for w in words { std.sys.arg(mut cmd, w) }
+    std.sys.timeout(mut cmd, TOOL_LIMIT)
+    let _ = std.sys.Process.run(cmd) catch { _ => return false }
+    true
+}
+
+/// Perch's own folder. The helper is given the whole path, because it has no home of its own.
+priv fn support_folder() -> str needs { Shared, mac.Text, mac.Pool } { "${home_folder()}/Library/Application Support/Perch" }
+
+/// Where the user's values stand for the helper.
+pub fn ticket_path() -> str needs { Shared, mac.Text, mac.Pool } { "${support_folder()}/dock-restore" }
+
+priv fn write_ticket(text: str) -> bool needs { Shared, mac.Text, mac.Pool, std.sys.Fs } {
+    if home_folder() == "" { return false }
+    std.sys.Fs.make_dir_all(support_folder()) catch { _ => () }
+    std.sys.Fs.write_atomic(ticket_path(), std.bytes.of_str(text)) catch { _ => return false }
+    true
+}
+
+/// Starts the helper in a session of its own, so that it lives on when Perch does not. It hears
+/// nothing and says nothing, and nobody waits for it. `pid` is the copy of Perch it watches.
+pub fn start_watchdog(pid: u32, ticket: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    for w in ["-c", WATCHDOG, "perch-watchdog", "${pid}", ticket.clone()] { std.sys.arg(mut cmd, w) }
+    cmd.env = .Some(["PATH=/usr/bin:/bin"])
+    let alone = std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(cmd, alone) catch { _ => return false }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => true
+        .Err(std.sys.IoDetachError { child, error: _ }) => {
+            child.abort()
+            false
+        }
+    }
+}

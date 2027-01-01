@@ -1,0 +1,282 @@
+/// Pages of text, rules and pictures, as a PDF or as one picture.
+///
+/// What stands on a page is plain data, measured and drawn with the same text engine, so a page breaks
+/// where it was measured to break. Everything counts in points from the top left corner.
+namespace mac_screen
+
+pub shareable extern service Press {
+    @objc_class("NSFont") fn font_cls() -> objc.ObjcClass
+    @objc("systemFontOfSize:weight:") fn plain(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+    @objc("monospacedDigitSystemFontOfSize:weight:") fn digits(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+    @objc("monospacedSystemFontOfSize:weight:") fn mono(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+    @objc("ascender") fn ascender(font: mac.Obj) -> f64
+    @objc("descender") fn descender(font: mac.Obj) -> f64
+    @objc("leading") fn leading(font: mac.Obj) -> f64
+    @objc_class("NSColor") fn colour_cls() -> objc.ObjcClass
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn colour(c: objc.ObjcClass, r: f64, g: f64, b: f64, a: f64) -> mac.Obj
+    @objc_class("NSMutableParagraphStyle") fn style_cls() -> objc.ObjcClass
+    @objc("new") fn fresh(c: objc.ObjcClass) -> mac.Obj
+    @objc("setLineSpacing:") fn set_spacing(style: mac.Obj, points: f64)
+    @objc("setAlignment:") fn set_side(style: mac.Obj, side: i64)
+    @objc("setLineBreakMode:") fn set_break(style: mac.Obj, how: u64)
+    @objc_class("NSMutableAttributedString") fn text_cls() -> objc.ObjcClass
+    @objc("appendAttributedString:") fn append(text: mac.Obj, more: mac.Obj)
+    @objc("size") fn size(text: mac.Obj) -> objc.CgSize
+    @objc("boundingRectWithSize:options:") fn bounds(text: mac.Obj, move within: objc.CgSize, options: i64) -> objc.CgRect
+    @objc("drawWithRect:options:") fn draw(text: mac.Obj, move at: objc.CgRect, options: i64)
+    @objc_class("NSGraphicsContext") fn context_cls() -> objc.ObjcClass
+    @objc("graphicsContextWithCGContext:flipped:") fn context(c: objc.ObjcClass, canvas: mac.Obj, flipped: bool) -> mac.Obj
+    @objc("saveGraphicsState") fn save(c: objc.ObjcClass)
+    @objc("restoreGraphicsState") fn restore(c: objc.ObjcClass)
+    @objc("setCurrentContext:") fn set_current(c: objc.ObjcClass, context: mac.Obj)
+    fn move_by(canvas: mac.Obj, x: f64, y: f64) = "CGContextTranslateCTM"
+    fn stretch(canvas: mac.Obj, x: f64, y: f64) = "CGContextScaleCTM"
+    fn fill_ink(canvas: mac.Obj, colour: mac.Obj) = "CGContextSetFillColorWithColor"
+    fn fill_path(canvas: mac.Obj) = "CGContextFillPath"
+    @objc_class("NSMutableData") fn data_cls() -> objc.ObjcClass
+    fn into(data: mac.Obj) -> Option<mac.Obj> = "CGDataConsumerCreateWithCFData"
+    fn book(into: mac.Obj, box: objc.CgRect, facts: mac.Obj) -> Option<mac.Obj> = "CGPDFContextCreate"
+    fn begin_page(book: mac.Obj, facts: Option<mac.Obj>) = "CGPDFContextBeginPage"
+    fn end_page(book: mac.Obj) = "CGPDFContextEndPage"
+    fn close_book(book: mac.Obj) = "CGPDFContextClose"
+}
+
+/// The system font, the one whose digits are all equally wide, or the one where every sign is.
+@derive(Copy, Eq, Show)
+pub enum Cut { Plain, Digits, Mono }
+
+/// How letters look.
+@derive(Copy, Eq, Show)
+pub struct Lettering {
+    /// In points.
+    pub size: f64 = 12.0
+    pub weight: Weight = .Regular
+    pub cut: Cut = .Plain
+    pub ink: Ink = Ink {}
+    /// Points added after every sign.
+    pub spacing: f64 = 0.0
+}
+
+/// A piece of text in one look. Several of them make a paragraph.
+@derive(Eq, Show)
+pub struct Run { pub text: str, pub look: Lettering }
+
+@derive(Copy, Eq, Show)
+pub enum Side { Left, Middle, Right }
+
+/// A paragraph.
+@derive(Eq, Show)
+pub struct Writ {
+    pub runs: Vec<Run>
+    pub side: Side = .Left
+    /// Points between its lines.
+    pub gap: f64 = 0.0
+    /// One line, with its middle left out when it is too long. Otherwise it breaks between words.
+    pub one_line: bool = false
+}
+
+/// Something on a page.
+@derive(Eq)
+pub enum Mark {
+    /// A paragraph from the top of its area. It may run on below it unless it is one line.
+    Words(Writ, Area)
+    /// A filled rectangle; the number is the radius of its corners.
+    Block(Area, Ink, f64)
+    Image(Picture, Area)
+}
+
+/// What a font measures, in points. `below` is a positive number.
+@derive(Copy, Eq, Show)
+pub struct FontFacts { pub above: f64, pub below: f64, pub gap: f64 }
+
+priv fn font_of(look: Lettering) -> mac.Obj needs { Press } {
+    let size = if look.size > 0.0 && look.size < 2000.0 { look.size } else { 12.0 }
+    let weight = look.weight.level()
+    match look.cut {
+        .Plain => Press.plain(Press.font_cls(), size, weight)
+        .Digits => Press.digits(Press.font_cls(), size, weight)
+        .Mono => Press.mono(Press.font_cls(), size, weight)
+    }
+}
+
+/// How far a font reaches over and under its line. On any thread.
+pub fn font_facts(look: Lettering) -> FontFacts needs { Work } {
+    mac.pooled() {
+        let font = font_of(look)
+        FontFacts { above: Press.ascender(font), below: -Press.descender(font), gap: Press.leading(font) }
+    }
+}
+
+/// AppKit counts the sides differently on the two kinds of Mac.
+priv fn side_number(side: Side) -> i64 {
+    let silicon = match std.os.host_cpu() { std.os.CpuArch.Aarch64 => true, std.os.CpuArch.X86_64 => false }
+    match side { .Left => 0, .Middle => if silicon { 1 } else { 2 }, .Right => if silicon { 2 } else { 1 } }
+}
+
+priv const LEAVE_OUT_MIDDLE: u64 = 5
+
+priv fn style_of(w: Writ) -> mac.Obj needs { Press } {
+    let style = Press.fresh(Press.style_cls())
+    Press.set_spacing(style, std.f64.max(w.gap, 0.0))
+    Press.set_side(style, side_number(w.side))
+    if w.one_line { Press.set_break(style, LEAVE_OUT_MIDDLE) }
+    style
+}
+
+/// A paragraph as AppKit takes it, to be released.
+priv fn written(w: Writ) -> mac.Obj needs { Work } {
+    let all = Press.fresh(Press.text_cls())
+    let style = style_of(w)
+    defer mac.Value.release(style)
+    for r in w.runs {
+        let .Some(text) = mac.ns(r.text) else { continue }
+        let look = table()
+        put(look, "NSFont", font_of(r.look))
+        put(look, "NSColor", Press.colour(Press.colour_cls(), r.look.ink.r, r.look.ink.g, r.look.ink.b, r.look.ink.a))
+        put(look, "NSParagraphStyle", style)
+        if r.look.spacing != 0.0 { put(look, "NSKern", mac.real(r.look.spacing)) }
+        let piece = Letters.text(Letters.alloc(Letters.text_cls()), text, look)
+        Press.append(all, piece)
+        mac.Value.release(piece)
+    }
+    all
+}
+
+/// Lines from the top of the area, with the font's own gap between them.
+priv const LINES: i64 = 1 | 2
+/// The last line that fits is cut short.
+priv const CUT_LAST: i64 = 32
+/// Higher than any page.
+priv const ENDLESS_HEIGHT: f64 = 1.0e7
+
+/// The width and height of a paragraph that is never broken. On any thread.
+pub fn words_size(w: Writ) -> (f64, f64) needs { Work } {
+    mac.pooled() {
+        let text = written(w)
+        defer mac.Value.release(text)
+        let size = Press.size(text)
+        (size.width, size.height)
+    }
+}
+
+/// The height of a paragraph broken to `width`. On any thread.
+pub fn words_height(w: Writ, width: f64) -> f64 needs { Work } {
+    mac.pooled() {
+        let text = written(w)
+        defer mac.Value.release(text)
+        Press.bounds(text, objc.CgSize.new(width, ENDLESS_HEIGHT), LINES).size.height
+    }
+}
+
+priv fn rect(a: Area) -> objc.CgRect { objc.CgRect.new(a.x, a.y, a.width, a.height) }
+
+/// Draws on a canvas that counts from the top left.
+priv fn draw_mark(canvas: mac.Obj, mark: Mark) needs { Work } {
+    match mark {
+        .Words(w, at) => {
+            let text = written(w)
+            defer mac.Value.release(text)
+            if w.one_line { Press.draw(text, rect(at), LINES | CUT_LAST) } else { Press.draw(text, objc.CgRect.new(at.x, at.y, at.width, ENDLESS_HEIGHT), LINES) }
+        }
+        .Block(at, ink, corner) => {
+            let colour = Letters.colour(ink.r, ink.g, ink.b, ink.a)
+            defer Cg.release(colour)
+            Press.fill_ink(canvas, colour)
+            if corner > 0.0 { fill_rounded(canvas, at, corner) } else { Cg.fill(canvas, rect(at)) }
+        }
+        .Image(p, at) => {
+            let .Some(image) = to_image(p) else { return }
+            defer Cg.release(image)
+            // Core Graphics draws pictures upwards, so this one is turned over in its place.
+            Cg.save(canvas)
+            Press.move_by(canvas, at.x, at.y + at.height)
+            Press.stretch(canvas, 1.0, -1.0)
+            Cg.paint(canvas, objc.CgRect.new(0.0, 0.0, at.width, at.height), image)
+            Cg.restore(canvas)
+        }
+    }
+}
+
+priv fn fill_rounded(canvas: mac.Obj, at: Area, corner: f64) needs { Cg, Press } {
+    let most = std.f64.min(at.width, at.height) / 2.0
+    if !(most > 0.0) { return }
+    let .Some(path) = Cg.rounded(rect(at), std.f64.min(corner, most), std.f64.min(corner, most), 0) else { return }
+    defer Cg.release(path)
+    Cg.add_path(canvas, path)
+    Press.fill_path(canvas)
+}
+
+/// Turns the canvas so that it counts from the top left, draws, and puts everything back.
+priv fn draw_marks(canvas: mac.Obj, height: f64, marks: [Mark]) needs { Work } {
+    let contexts = Press.context_cls()
+    Cg.save(canvas)
+    Press.move_by(canvas, 0.0, height)
+    Press.stretch(canvas, 1.0, -1.0)
+    Press.save(contexts)
+    Press.set_current(contexts, Press.context(contexts, canvas, true))
+    for m in marks { draw_mark(canvas, m) }
+    Press.restore(contexts)
+    Cg.restore(canvas)
+}
+
+priv fn is_page(width: f64, height: f64) -> bool { width >= 1.0 && height >= 1.0 && width <= 14400.0 && height <= 14400.0 }
+
+const CORE_GRAPHICS: std.ffi.CStr = c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+
+/// Core Graphics alone knows how the keys of a PDF are written, so they are looked up by name.
+priv fn put_fact(facts: mac.Obj, name: std.ffi.CStr, text: str) needs { Work } {
+    let .Some(key) = named(CORE_GRAPHICS, name) else { return }
+    if mac.ns(text) is .Some(t) { mac.Value.put(facts, t, key) }
+}
+
+/// Pages of one size as the bytes of a PDF with text that can be searched. Empty when the size makes
+/// no page. Waits, so it belongs on a worker.
+pub fn pdf_of(pages: [Vec<Mark>], width: f64, height: f64, title: str, creator: str) -> Vec<u8> needs { Work } {
+    if !is_page(width, height) { return [] }
+    mac.pooled() {
+        let data = Press.fresh(Press.data_cls())
+        defer mac.Value.release(data)
+        let .Some(into) = Press.into(data) else { return [] }
+        defer Cg.release(into)
+        let facts = table()
+        put_fact(facts, c"kCGPDFContextTitle", title)
+        put_fact(facts, c"kCGPDFContextCreator", creator)
+        let .Some(book) = Press.book(into, objc.CgRect.new(0.0, 0.0, width, height), facts) else { return [] }
+        defer Cg.release(book)
+        for page in pages {
+            Press.begin_page(book, .None)
+            mac.pooled() { draw_marks(book, height, page) }
+            Press.end_page(book)
+        }
+        Press.close_book(book)
+        mac.bytes_of(.Some(data))
+    }
+}
+
+/// The same marks as one picture, `scale` pixels to a point, clear where nothing is drawn. Nothing
+/// when it would be too large. Waits, so it belongs on a worker.
+pub fn sheet_picture(marks: [Mark], width: f64, height: f64, scale: f64) -> Option<Picture> needs { Work } {
+    let wide = pixels(std.f64.floor(width * scale), 0)
+    let high = pixels(std.f64.floor(height * scale), 0)
+    if !can_hold(wide, high) { return .None }
+    mac.pooled() {
+        drawn(wide, high, .High) { canvas =>
+            Press.stretch(canvas, scale, scale)
+            draw_marks(canvas, height, marks)
+        }
+    }
+}
+
+pub extern service Printer {
+    @objc_class("NSPrintInfo") fn cls() -> objc.ObjcClass
+    @objc("sharedPrintInfo") fn shared(c: objc.ObjcClass) -> mac.Obj
+    @objc("paperSize") fn paper(info: mac.Obj) -> objc.CgSize
+}
+
+/// The size of the paper in the printer's settings, in points, or a letter when it makes no sense.
+/// For the loop only.
+pub fn paper_size() -> (f64, f64) needs { Printer } {
+    let size = Printer.paper(Printer.shared(Printer.cls()))
+    if !(size.width >= 200.0) || !(size.height >= 200.0) || !is_page(size.width, size.height) { return (612.0, 792.0) }
+    (size.width, size.height)
+}

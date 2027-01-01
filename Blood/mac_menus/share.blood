@@ -1,0 +1,38 @@
+/// Handing files and texts to other devices and apps through macOS's sharing services.
+namespace mac_menus
+
+/// The name macOS has for AirDrop.
+pub const AIR_DROP: str = "com.apple.share.AirDrop.send"
+
+pub extern service Sharing {
+    @objc_class("NSSharingService") fn cls() -> objc.ObjcClass
+    @objc("sharingServiceNamed:") fn named(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("canPerformWithItems:") fn can(s: mac.Obj, items: mac.Obj) -> bool
+    @objc("performWithItems:") fn perform(s: mac.Obj, items: mac.Obj)
+}
+
+/// What sharing needs of macOS.
+pub layer ShareWork = { Sharing, Basic, mac.Windows, mac.Value, mac.Text }
+
+priv fn ready(service: str, paths: [str]) -> Option<(mac.Obj, mac.Obj)> needs { ShareWork } {
+    if paths.len() == 0 { return .None }
+    let .Some(n) = mac.ns(service) else { return .None }
+    let .Some(s) = Sharing.named(Sharing.cls(), n) else { return .None }
+    let urls: Vec<mac.Obj> = []
+    for p in paths { if mac.file_url(p) is .Some(u) { urls.push(u) } }
+    let list = mac.array_of(urls)
+    if urls.len() > 0 && Sharing.can(s, list) { .Some((s, list)) } else { .None }
+}
+
+/// Whether the service can take these files now. AirDrop cannot while Wi-Fi or Bluetooth is missing.
+/// For the loop only.
+pub fn can_share(service: str, paths: [str]) -> bool needs { ShareWork } { ready(service, paths) is .Some(_) }
+
+/// Brings Perch to the front and opens the service's own window with these files. False, with
+/// nothing done, when the service cannot take them. For the loop only.
+pub fn share_files(service: str, paths: [str]) -> bool needs { ShareWork } {
+    let .Some((s, list)) = ready(service, paths) else { return false }
+    Basic.activate(the_app(), true)
+    Sharing.perform(s, list)
+    true
+}

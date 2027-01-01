@@ -1,0 +1,252 @@
+/// Menus written as plain data, shown at a point, answered with the id of what the user chose.
+namespace mac_menus
+
+pub const COMMAND: u64 = 1048576
+pub const SHIFT: u64 = 131072
+pub const OPTION: u64 = 524288
+pub const CONTROL: u64 = 262144
+
+/// One line of a menu.
+@derive(Eq, Show)
+pub enum Item {
+    /// A heading, or a line that only tells something. It cannot be chosen.
+    Title(str)
+    Entry(Entry)
+    Line
+    Sub(Sub)
+}
+
+@derive(Eq, Show)
+pub struct Entry {
+    /// What the menu answers with when this is chosen.
+    pub id: u32
+    pub title: str
+    /// A symbol of the system's set before the title, such as "trash".
+    pub symbol: str = ""
+    pub checked: bool = false
+    pub enabled: bool = true
+    /// The key that does the same, shown at the right. A capital letter means Shift as well.
+    pub key: str = ""
+    pub with: u64 = COMMAND
+    /// Written in red: it takes something away.
+    pub danger: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Sub { pub title: str, pub symbol: str = "", pub enabled: bool = true, pub items: Vec<Item> }
+
+/// An entry with nothing but a title, the most common kind.
+pub fn entry(id: u32, title: str) -> Item { .Entry(Entry { id, title: title.clone() }) }
+
+/// An entry with a check mark when `on`.
+pub fn checked(id: u32, title: str, on: bool) -> Item { .Entry(Entry { id, title: title.clone(), checked: on }) }
+
+/// Every id that can be chosen in the menu, in the order the user sees them.
+pub fn choices(items: [Item]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for item in items {
+        match item {
+            .Entry(e) => { if e.enabled { out.push(e.id) } }
+            .Sub(s) => { if s.enabled { for id in choices(s.items) { out.push(id) } } }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub extern service Menus {
+    @objc_class("NSMenu") fn menu_cls() -> objc.ObjcClass
+    @objc("initWithTitle:") fn menu(a: mac.Obj, title: mac.Obj) -> mac.Obj
+    @objc("setAutoenablesItems:") fn set_auto(m: mac.Obj, on: bool)
+    @objc("addItem:") fn add(m: mac.Obj, item: mac.Obj)
+    @objc_class("NSMenuItem") fn item_cls() -> objc.ObjcClass
+    @objc("separatorItem") fn line(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithTitle:action:keyEquivalent:") fn item(a: mac.Obj, title: mac.Obj, act: objc.ObjcSel, key: mac.Obj) -> mac.Obj
+    @objc("setKeyEquivalentModifierMask:") fn set_with(i: mac.Obj, keys: u64)
+    @objc("setTarget:") fn set_target(i: mac.Obj, to: Option<mac.Obj>)
+    @objc("setAction:") fn set_action(i: mac.Obj, act: objc.ObjcSel)
+    @objc("setTag:") fn set_tag(i: mac.Obj, v: i64)
+    @objc("tag") fn tag(i: mac.Obj) -> i64
+    @objc("setState:") fn set_state(i: mac.Obj, v: i64)
+    @objc("setEnabled:") fn set_enabled(i: mac.Obj, on: bool)
+    @objc("setImage:") fn set_image(i: mac.Obj, image: Option<mac.Obj>)
+    @objc("setSubmenu:") fn set_sub(i: mac.Obj, m: Option<mac.Obj>)
+    @objc("setAttributedTitle:") fn set_colored(i: mac.Obj, t: mac.Obj)
+    @objc_class("NSAttributedString") fn colored_cls() -> objc.ObjcClass
+    @objc("initWithString:attributes:") fn colored(a: mac.Obj, text: mac.Obj, how: mac.Obj) -> mac.Obj
+    @objc("systemRedColor") fn red(c: objc.ObjcClass) -> mac.Obj
+    @objc("menuFontOfSize:") fn font(c: objc.ObjcClass, size: f64) -> mac.Obj
+    @objc("popUpMenuPositioningItem:atLocation:inView:") fn pop(m: mac.Obj, item: Option<mac.Obj>, move at: objc.CgPoint, v: Option<mac.Obj>) -> bool
+    @c_symbol("perch_menus_pick") fn pick_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @objc_class("NSObject") fn root() -> objc.ObjcClass
+}
+
+/// Remembers what was chosen, for the call that opened the menu to find.
+@c_fn("perch_menus_pick")
+pub fn pick_body(me: mac.Obj, _cmd: objc.ObjcSel, sender: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, objc.Runtime, Menus } {
+        let .Some(item) = sender else { return }
+        mac.remember(me, c"perchPicked", Menus.tag(item))
+        mac.remember(me, c"perchDid", 1)
+    }
+}
+
+/// What a menu needs of macOS.
+pub layer MenuWork = {
+    Menus, Basic, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Queue, objc.Runtime
+}
+
+priv fn picker_class() -> Option<objc.ObjcClass> needs { Menus, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchMenuPick") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Menus.root(), c"PerchMenuPick", 0) else { return .None }
+    let _ = mac.Class.add_act(made, sel(c"perchPick:"), Menus.pick_body(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// The one object every menu reports to. It hangs on the app object and lives as long, so a choice
+/// that macOS reports late still finds it.
+fn picker() -> Option<mac.Obj> needs { MenuWork } {
+    let app = the_app()
+    let key = sel(c"perchMenuPick")
+    if mac.Class.attached(app, key) is .Some(o) { return .Some(o) }
+    let .Some(cls) = picker_class() else { return .None }
+    let made = mac.Class.fresh(cls)
+    mac.Class.attach(app, key, made, 1)
+    mac.Value.release(made)
+    .Some(made)
+}
+
+priv fn red_title(title: mac.Obj) -> mac.Obj needs { MenuWork } {
+    let how = mac.Value.new_dict(mac.Value.dict_cls())
+    if mac.ns("NSColor") is .Some(k) { mac.Value.put(how, Menus.red(Basic.color_cls()), k) }
+    if mac.ns("NSFont") is .Some(k) { mac.Value.put(how, Menus.font(Basic.font_cls(), 0.0), k) }
+    Menus.colored(Basic.alloc(Menus.colored_cls()), title, how)
+}
+
+/// A new item that belongs to the caller. `key` is empty for most.
+fn new_item(title: str, act: std.ffi.CStr, key: str) -> Option<mac.Obj> needs { MenuWork } {
+    let .Some(t) = mac.ns(title) else { return .None }
+    let .Some(k) = mac.ns(key) else { return .None }
+    .Some(Menus.item(Basic.alloc(Menus.item_cls()), t, sel(act), k))
+}
+
+fn new_menu(title: str) -> Option<mac.Obj> needs { MenuWork } {
+    let .Some(t) = mac.ns(title) else { return .None }
+    let m = Menus.menu(Basic.alloc(Menus.menu_cls()), t)
+    // Perch says itself what can be chosen.
+    Menus.set_auto(m, false)
+    .Some(m)
+}
+
+priv fn entry_item(e: Entry, to: mac.Obj) -> Option<mac.Obj> needs { MenuWork } {
+    let .Some(i) = new_item(e.title, c"perchPick:", e.key) else { return .None }
+    Menus.set_target(i, .Some(to))
+    Menus.set_tag(i, e.id.to_i64())
+    Menus.set_state(i, if e.checked { 1 } else { 0 })
+    Menus.set_enabled(i, e.enabled)
+    if !e.key.is_empty() { Menus.set_with(i, e.with) }
+    if symbol_image(e.symbol) is .Some(image) { Menus.set_image(i, .Some(image)) }
+    if e.danger && e.enabled {
+        if mac.ns(e.title) is .Some(t) {
+            let red = red_title(t)
+            Menus.set_colored(i, red)
+            mac.Value.release(red)
+        }
+    }
+    .Some(i)
+}
+
+priv fn sub_item(s: Sub, to: mac.Obj) -> Option<mac.Obj> needs { MenuWork } {
+    let .Some(i) = new_item(s.title, c"perchPick:", "") else { return .None }
+    Menus.set_target(i, .Some(to))
+    Menus.set_enabled(i, s.enabled)
+    if symbol_image(s.symbol) is .Some(image) { Menus.set_image(i, .Some(image)) }
+    if build_menu(s.title, s.items, to) is .Some(m) {
+        Menus.set_sub(i, .Some(m))
+        mac.Value.release(m)
+    }
+    .Some(i)
+}
+
+priv fn title_item(text: str) -> Option<mac.Obj> needs { MenuWork } {
+    let .Some(i) = new_item(text, c"perchPick:", "") else { return .None }
+    Menus.set_enabled(i, false)
+    .Some(i)
+}
+
+/// A menu that belongs to the caller. Its items report to `to`.
+fn build_menu(title: str, items: [Item], to: mac.Obj) -> Option<mac.Obj> needs { MenuWork } {
+    let .Some(m) = new_menu(title) else { return .None }
+    for item in items {
+        let made: Option<mac.Obj> = match item {
+            .Title(t) => title_item(t)
+            .Entry(e) => entry_item(e, to)
+            .Sub(s) => sub_item(s, to)
+            .Line => .Some(mac.Value.retain(Menus.line(Menus.item_cls())))
+        }
+        let .Some(i) = made else { continue }
+        Menus.add(m, i)
+        mac.Value.release(i)
+    }
+    .Some(m)
+}
+
+fn forget_choice(to: mac.Obj) needs { MenuWork } { mac.remember(to, c"perchDid", 0) }
+
+/// What was chosen since `forget_choice`.
+fn choice(to: mac.Obj) -> Option<u32> needs { MenuWork } {
+    if mac.recall(to, c"perchDid") == 0 { return .None }
+    let id = mac.recall(to, c"perchPicked")
+    if id < 0 || id > 0xffff_ffff { .None } else { .Some(id.to_u32()) }
+}
+
+/// How often the loop may turn for a choice that is reported late, and for how long each time.
+priv const TURNS: u64 = 5
+priv const TURN: f64 = 0.01
+
+/// The choice after a menu has closed. macOS says at once whether something was chosen, and as a
+/// rule what it was; when that is still on its way, the loop turns a few times, 0.05 s at most.
+priv fn settled(to: mac.Obj, chosen: bool) -> Option<u32> needs { MenuWork } {
+    for _ in 0..TURNS {
+        if choice(to) is .Some(id) { return .Some(id) }
+        if !chosen { return .None }
+        let .Some(mode) = mac.ns("kCFRunLoopDefaultMode") else { return .None }
+        let _ = mac.Queue.turn(mode, TURN, true)
+    }
+    choice(to)
+}
+
+/// The same for a menu of which macOS does not say whether something was chosen: the loop turns once.
+fn late_choice(to: mac.Obj) -> Option<u32> needs { MenuWork } {
+    if choice(to) is .Some(id) { return .Some(id) }
+    if mac.ns("kCFRunLoopDefaultMode") is .Some(mode) { let _ = mac.Queue.turn(mode, 0.0, true) }
+    choice(to)
+}
+
+/// Shows a menu with its upper left corner at `x`, `y` in the window, counted from the window's own
+/// upper left corner, and answers with the id of what was chosen. `None` when the user chose
+/// nothing. It comes back when the menu has closed: as in every Mac app, the menu has the loop
+/// until then. For the loop only.
+pub fn menu_in_window(host: u64, x: f64, y: f64, items: [Item]) -> Option<u32> needs { MenuWork } {
+    if !sound(x) || !sound(y) { return .None }
+    let .Some(w) = mac.Windows.of_host(host) else { return .None }
+    let .Some(v) = Basic.content(w) else { return .None }
+    show_menu(items, inside(v, x, y), .Some(v))
+}
+
+/// Shows a menu where the pointer is, and answers as `menu_in_window` does. For the loop only.
+pub fn menu_at_pointer(items: [Item]) -> Option<u32> needs { MenuWork } {
+    show_menu(items, Basic.mouse(Basic.event_cls()), .None)
+}
+
+priv fn show_menu(items: [Item], move at: objc.CgPoint, v: Option<mac.Obj>) -> Option<u32> needs { MenuWork } {
+    if items.len() == 0 { return .None }
+    let .Some(to) = picker() else { return .None }
+    let .Some(m) = build_menu("", items, to) else { return .None }
+    forget_choice(to)
+    let chosen = Menus.pop(m, .None, at, v)
+    let id = settled(to, chosen)
+    mac.Value.release(m)
+    id
+}

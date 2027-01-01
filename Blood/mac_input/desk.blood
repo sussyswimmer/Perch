@@ -1,0 +1,139 @@
+/// The desk every key, click and turn of the wheel passes over: all stages, in their order.
+///
+/// An event meets the stages one after the other. The first that keeps it ends its way; one that
+/// changes it hands the changed event on. The desk is plain memory: it lives in a box that the thread of
+/// the tap and the loop take in turns, each for a few millionths of a second.
+namespace mac_input
+
+pub struct Desk {
+    /// The stages, the first to see an event first.
+    pub hand: Hand = Hand {}
+    pub media: bool = false
+    pub typing: bool = false
+    pub wheel: Wheel = Wheel {}
+    pub buttons: Buttons = Buttons {}
+    pub keys: Keys = Keys {}
+    pub swoop: Talk = Talk { who: .Swoop }
+    pub dictation: Talk = Talk { who: .Dictation }
+    pub snippets: Snippets = Snippets {}
+    pub ring: Ring = Ring {}
+    pub switcher: Switch = Switch {}
+    /// The end of the pipe where word for the loop goes in.
+    pub writer: i32 = -1
+}
+
+/// What becomes of an event.
+@derive(Copy, Eq, Show)
+pub enum Decision {
+    /// It goes on as it came.
+    Pass
+    /// It never reaches the app.
+    Drop
+    /// It goes on with the numbers in `Answer.event`.
+    Change
+}
+
+pub struct Answer {
+    pub decision: Decision
+    pub event: Event
+    /// What is to be done once the desk is free again, in this order.
+    pub acts: Vec<Act>
+}
+
+/// The whole way of one event.
+pub fn Desk.decide(mut d: Desk, e: Event) -> Answer {
+    let event = e
+    let acts: Vec<Act> = []
+    // What Perch presses itself is not for its own stages. Only the switcher looks at it, so that a mouse
+    // button that presses ⌘Tab opens it.
+    let keep = (!e.ours && d.tools(mut event, mut acts)) || d.switcher.see(event, mut acts)
+    let decision: Decision = if keep { .Drop } else if event == e { .Pass } else { .Change }
+    Answer { decision, event, acts }
+}
+
+priv fn Desk.tools(mut d: Desk, mut e: Event, mut out: Vec<Act>) -> bool {
+    if d.hand.see(e, mut out) || media_see(d.media, e, mut out) { return true }
+    typing_see(d.typing, e, mut out)
+    if d.wheel.turn(mut e, mut out) || d.buttons.click(e, mut out) || d.keys.press(mut e, mut out) { return true }
+    d.swoop.see(e, mut out) || d.dictation.see(e, mut out) || d.snippets.see(e, mut out) || d.ring.see(e, mut out)
+}
+
+/// The kinds of event some stage wants to see, as the mask of a tap. 0 when there is nothing to do.
+pub fn Desk.events(d: Desk) -> u64 {
+    let out = 0u64
+    if d.hand.rules.on { out |= mac.mask([mac.KEY_DOWN, mac.KEY_UP, mac.LEFT_DOWN, mac.RIGHT_DOWN, mac.OTHER_DOWN]) }
+    if d.media { out |= mac.mask([mac.SYSTEM_KEY]) }
+    if d.typing { out |= mac.mask([mac.KEY_DOWN]) }
+    if d.wheel.rules.wanted() { out |= mac.mask([mac.SCROLL]) }
+    if d.buttons.rules.wanted() { out |= mac.mask([mac.OTHER_DOWN, mac.OTHER_UP]) }
+    if d.buttons.rules.filter { out |= mac.mask([mac.LEFT_DOWN, mac.LEFT_UP, mac.RIGHT_DOWN, mac.RIGHT_UP]) }
+    if d.keys.rules.wanted() || d.switcher.on { out |= mac.mask([mac.KEY_DOWN, mac.KEY_UP, mac.FLAGS_CHANGED]) }
+    if d.swoop.rules.on || d.dictation.rules.on || d.ring.rules.on {
+        out |= mac.mask([mac.KEY_DOWN, mac.KEY_UP, mac.FLAGS_CHANGED, mac.LEFT_DOWN, mac.RIGHT_DOWN])
+    }
+    if d.ring.rules.on { out |= mac.mask([mac.LEFT_UP]) }
+    if d.snippets.wanted() { out |= mac.mask([mac.KEY_DOWN, mac.KEY_UP, mac.LEFT_DOWN, mac.RIGHT_DOWN]) }
+    out
+}
+
+/// True when some stage needs to know what a key press types. Asked for nothing else.
+pub fn Desk.reads_text(d: Desk) -> bool { d.snippets.wanted() || d.switcher.active() }
+
+/// macOS switched the tap off for a moment, and keys went by unseen. `flags` are the modifiers that are
+/// down now.
+pub fn Desk.missed(mut d: Desk, flags: u64) -> Vec<Act> {
+    let out: Vec<Act> = []
+    if d.keys.rules.wanted() { d.keys.forget(mut out) }
+    if d.swoop.rules.on { d.swoop.reset(flags, mut out) }
+    if d.dictation.rules.on { d.dictation.reset(flags, mut out) }
+    if d.snippets.on { d.snippets.reset() }
+    if d.ring.rules.on { d.ring.reset(flags, mut out) }
+    tell(.Missed, mut out)
+    out
+}
+
+// New rules. A stage that goes off forgets what it remembered about held keys: nobody watches them from
+// then on, and it may be on again only tomorrow. What that would have said goes nowhere, because whoever
+// turns a stage off knows it.
+
+/// The wheel, the mouse buttons and the keys, as `input_rules` reads them from the settings.
+pub fn Desk.set_inputs(mut d: Desk, rules: InputRules) {
+    let unsaid: Vec<Act> = []
+    d.wheel.rules = rules.wheel.clone()
+    d.buttons.rules = rules.buttons.clone()
+    d.keys.rules = rules.keys.clone()
+    if !rules.wheel.smooth { d.wheel.glide.end() }
+    if !rules.keys.wanted() { d.keys.forget(mut unsaid) }
+}
+
+/// The key for speaking, to dictation or to Swoop.
+pub fn Desk.set_talk(mut d: Desk, who: Talker, rules: TalkRules) {
+    if who == .Swoop { d.swoop.set(rules) } else { d.dictation.set(rules) }
+}
+
+/// A take is being recorded, or is over. Return and Esc belong to it meanwhile.
+pub fn Desk.set_recording(mut d: Desk, who: Talker, on: bool) { if who == .Swoop { d.swoop.recording = on } else { d.dictation.recording = on } }
+
+priv fn Talk.set(mut t: Talk, rules: TalkRules) {
+    let unsaid: Vec<Act> = []
+    t.rules = rules
+    if !rules.on {
+        t.reset(0, mut unsaid)
+        t.recording = false
+    }
+}
+
+/// The trigger of the window ring and its keys.
+pub fn Desk.set_ring(mut d: Desk, rules: RingRules) {
+    let unsaid: Vec<Act> = []
+    d.ring.rules = rules.clone()
+    if !rules.on { d.ring.reset(0, mut unsaid) }
+}
+
+pub fn Desk.set_snippets(mut d: Desk, on: bool) {
+    d.snippets.on = on
+    if !on { d.snippets.reset() }
+}
+
+/// What ends Swoop's work: a key or a click of the person.
+pub fn Desk.set_hand(mut d: Desk, rules: HandRules) { if rules.on { d.hand.rules = rules } else { d.hand = Hand {} } }

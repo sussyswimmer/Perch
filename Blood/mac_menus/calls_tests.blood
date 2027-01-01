@@ -1,0 +1,191 @@
+/// Every call and every name this package gives macOS as text, asked of macOS itself. A wrong letter
+/// in one of them compiles and links, and then stops Perch when it is used.
+namespace mac_menus
+
+extern service Roll {
+    @objc("instancesRespondToSelector:") fn of_objects(c: objc.ObjcClass, s: objc.ObjcSel) -> bool
+    @objc("respondsToSelector:") fn of_class(c: objc.ObjcClass, s: objc.ObjcSel) -> bool
+}
+
+/// The calls of an object of each class. Calls of a protocol, such as those of a drag, have no class
+/// to ask and are tried in the other tests.
+const OBJECT_CALLS: [(str, str); 52] = [
+    ("NSApplication", "currentEvent activateIgnoringOtherApps: mainMenu setMainMenu: sendAction:to:from:")
+    ("NSApplication", "activationPolicy isActive deactivate terminate: effectiveAppearance")
+    ("NSAppearance", "bestMatchFromAppearancesWithNames:")
+    ("NSWorkspace", "isVoiceOverEnabled accessibilityDisplayShouldReduceMotion iconForFile:")
+    ("NSEvent", "type modifierFlags charactersIgnoringModifiers")
+    ("NSWindow", "contentView isVisible setInitialFirstResponder: setIgnoresMouseEvents: setSharingType: styleMask setStyleMask:")
+    ("NSWindow", "setHidesOnDeactivate: setAnimationBehavior: setHasShadow: invalidateShadow setMovable: setMovableByWindowBackground:")
+    ("NSWindow", "setCanBecomeVisibleWithoutLogin: setFrame:display: setAlphaValue: alphaValue orderFrontRegardless orderOut:")
+    ("NSWindow", "orderWindow:relativeTo: makeKeyAndOrderFront: isKeyWindow windowNumber performWindowDragWithEvent: setAppearance:")
+    ("NSWindow", "setFrameAutosaveName: setContentMinSize: setContentMaxSize: center mouseLocationOutsideOfEventStream")
+    ("NSWindow", "setAllowsToolTipsWhenApplicationIsInactive: animator frame level setLevel: setCollectionBehavior:")
+    ("NSPanel", "setBecomesKeyOnlyIfNeeded:")
+    ("NSView", "initWithFrame: addSubview: setFrame: bounds isFlipped layer setWantsLayer: window")
+    ("NSView", "registerForDraggedTypes: registeredDraggedTypes unregisterDraggedTypes setAutoresizingMask: removeFromSuperview")
+    ("NSView", "convertPoint:fromView: beginDraggingSessionWithItems:event:source: addToolTipRect:owner:userData: removeAllToolTips")
+    ("CALayer", "setCornerRadius: setCornerCurve: setMasksToBounds:")
+    ("NSAnimationContext", "setDuration: setTimingFunction: setCompletionHandler:")
+    ("NSMenu", "initWithTitle: setAutoenablesItems: addItem: popUpMenuPositioningItem:atLocation:inView:")
+    ("NSMenuItem", "initWithTitle:action:keyEquivalent: setKeyEquivalentModifierMask: setTarget: setAction: setTag: tag")
+    ("NSMenuItem", "setState: setEnabled: setImage: setSubmenu: setAttributedTitle:")
+    ("NSStatusBar", "statusItemWithLength: removeStatusItem:")
+    ("NSStatusItem", "button setMenu: setVisible: isVisible")
+    ("NSStatusBarButton", "setTitle: title setFont: setImage: setImagePosition: setAppearsDisabled: setToolTip: setAccessibilityLabel:")
+    ("NSStatusBarButton", "sendActionOn: performClick: setTarget: setAction: window")
+    ("NSAlert", "setMessageText: setInformativeText: setAlertStyle: addButtonWithTitle: setAccessoryView: layout window")
+    ("NSAlert", "runModal beginSheetModalForWindow:completionHandler:")
+    ("NSButton", "setKeyEquivalent: setHasDestructiveAction:")
+    ("NSTextField", "initWithFrame: setStringValue: stringValue setPlaceholderString:")
+    ("NSScrollView", "documentView setBorderType:")
+    ("NSTextView", "setString: setEditable: setFont: setTextContainerInset:")
+    ("NSOpenPanel", "setCanChooseFiles: setCanChooseDirectories: setAllowsMultipleSelection: URLs")
+    ("NSSavePanel", "setCanCreateDirectories: setAllowedContentTypes: setDirectoryURL: setPrompt: setMessage:")
+    ("NSSavePanel", "setNameFieldStringValue: URL runModal beginWithCompletionHandler: beginSheetModalForWindow:completionHandler:")
+    ("NSString", "stringByExpandingTildeInPath")
+    ("NSSharingService", "canPerformWithItems: performWithItems:")
+    ("NSColorSampler", "showSamplerWithSelectionHandler:")
+    ("NSColor", "colorUsingColorSpace: redComponent greenComponent blueComponent")
+    ("NSColorPanel", "setShowsAlpha: setContinuous: setColor: color setTarget: setAction:")
+    ("NSImage", "initWithData: setSize: size setTemplate: copy")
+    ("NSPasteboard", "pasteboardItems")
+    ("NSPasteboardItem", "stringForType: setString:forType:")
+    ("NSDraggingItem", "initWithPasteboardWriter: setDraggingFrame:contents:")
+    ("NSNotification", "object")
+    ("NSNotificationCenter", "removeObserver: addObserverForName:object:queue:usingBlock:")
+    ("NSDistributedNotificationCenter", "postNotificationName:object:userInfo:deliverImmediately:")
+    ("NSAppleEventManager", "setEventHandler:andSelector:forEventClass:andEventID: removeEventHandlerForEventClass:andEventID: currentAppleEvent")
+    ("NSAppleEventDescriptor", "eventID paramDescriptorForKeyword: stringValue enumCodeValue")
+    ("NSProcessInfo", "processName")
+    ("NSRunningApplication", "isTerminated")
+    ("NSWorkspaceOpenConfiguration", "setCreatesNewApplicationInstance: setAddsToRecentItems: setArguments:")
+    ("SMAppService", "status registerAndReturnError: unregisterAndReturnError:")
+    ("UNUserNotificationCenter", "requestAuthorizationWithOptions:completionHandler: addNotificationRequest:withCompletionHandler: removeDeliveredNotificationsWithIdentifiers: removePendingNotificationRequestsWithIdentifiers:")
+]
+
+/// The calls of the classes themselves.
+const CLASS_CALLS: [(str, str); 27] = [
+    ("NSAppearance", "appearanceNamed:")
+    ("NSHapticFeedbackManager", "defaultPerformer")
+    ("NSTextView", "scrollableTextView")
+    ("NSFont", "monospacedSystemFontOfSize:weight: monospacedDigitSystemFontOfSize:weight: menuFontOfSize:")
+    ("NSImage", "imageWithSystemSymbolName:accessibilityDescription:")
+    ("NSEvent", "mouseLocation pressedMouseButtons")
+    ("NSEvent", "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+    ("NSOpenPanel", "openPanel")
+    ("NSSavePanel", "savePanel")
+    ("UTType", "typeWithIdentifier: typeWithFilenameExtension:")
+    ("NSColorSpace", "sRGBColorSpace")
+    ("NSColor", "colorWithSRGBRed:green:blue:alpha: systemRedColor")
+    ("NSColorPanel", "sharedColorPanel sharedColorPanelExists")
+    ("NSProcessInfo", "processInfo")
+    ("NSRunningApplication", "runningApplicationsWithBundleIdentifier:")
+    ("NSAnimationContext", "beginGrouping endGrouping currentContext")
+    ("CAMediaTimingFunction", "functionWithName: functionWithControlPoints::::")
+    ("NSAppleEventManager", "sharedAppleEventManager")
+    ("NSMenuItem", "separatorItem")
+    ("NSNotificationCenter", "defaultCenter")
+    ("NSDistributedNotificationCenter", "defaultCenter")
+    ("SMAppService", "mainAppService")
+    ("NSSharingService", "sharingServiceNamed:")
+    ("NSStatusBar", "systemStatusBar")
+    ("NSWindow", "windowNumberAtPoint:belowWindowWithWindowNumber:")
+    ("UNUserNotificationCenter", "currentNotificationCenter")
+    ("UNNotificationRequest", "requestWithIdentifier:content:trigger:")
+]
+
+/// The calls of `calls` that `owner` does not have, each with the name of its class.
+fn lacking(owner: str, calls: str, of_class: bool) -> Vec<str> needs { Roll, objc.Runtime } {
+    let out: Vec<str> = []
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(owner) catch { _ => return [owner.clone()] }
+        let .Some(cls) = mac.known_class(name) else { return [owner.clone()] }
+        for call in calls.split(" ") {
+            let text = std.ffi.CStr.from_str(call) catch { _ => continue }
+            let there = if of_class { Roll.of_class(cls, sel(text)) } else { Roll.of_objects(cls, sel(text)) }
+            if !there { out.push("${owner} ${call}") }
+        }
+    }
+    out
+}
+
+@target(os: "macos")
+test "every object has the calls this package makes" {
+    provide { Roll, All } {
+        // The class exists once its first object does.
+        let _ = the_app()
+        let wrong: Vec<str> = []
+        for (owner, calls) in OBJECT_CALLS { for w in lacking(owner, calls, false) { wrong.push(w.clone()) } }
+        assert wrong == []
+    }
+}
+
+@target(os: "macos")
+test "every class has the calls this package makes" {
+    provide { Roll, All } {
+        let _ = the_app()
+        let wrong: Vec<str> = []
+        for (owner, calls) in CLASS_CALLS { for w in lacking(owner, calls, true) { wrong.push(w.clone()) } }
+        assert wrong == []
+    }
+}
+
+/// The names AppKit has for its texts, and the texts as this package writes them.
+const NAMES: [(str, str); 24] = [
+    ("NSAppearanceNameAqua", "NSAppearanceNameAqua")
+    ("NSAppearanceNameDarkAqua", "NSAppearanceNameDarkAqua")
+    ("NSAccessibilityAnnouncementRequestedNotification", "AXAnnouncementRequested")
+    ("NSAccessibilityAnnouncementKey", "AXAnnouncementKey")
+    ("NSAccessibilityPriorityKey", "AXPriorityKey")
+    ("NSForegroundColorAttributeName", "NSColor")
+    ("NSFontAttributeName", "NSFont")
+    ("NSPasteboardTypeFileURL", "public.file-url")
+    ("NSPasteboardTypeURL", "public.url")
+    ("NSPasteboardTypeString", "public.utf8-plain-text")
+    ("NSSharingServiceNameSendViaAirDrop", "com.apple.share.AirDrop.send")
+    ("NSApplicationWillFinishLaunchingNotification", "NSApplicationWillFinishLaunchingNotification")
+    ("NSApplicationDidFinishLaunchingNotification", "NSApplicationDidFinishLaunchingNotification")
+    ("NSApplicationDidChangeScreenParametersNotification", "NSApplicationDidChangeScreenParametersNotification")
+    ("kCFRunLoopDefaultMode", "kCFRunLoopDefaultMode")
+    ("kCACornerCurveCircular", "circular")
+    ("kCACornerCurveContinuous", "continuous")
+    ("kCAMediaTimingFunctionLinear", "linear")
+    ("kCAMediaTimingFunctionEaseIn", "easeIn")
+    ("kCAMediaTimingFunctionEaseOut", "easeOut")
+    ("kCAMediaTimingFunctionEaseInEaseOut", "easeInEaseOut")
+    ("NSWorkspaceDidWakeNotification", "NSWorkspaceDidWakeNotification")
+    ("NSWorkspaceActiveSpaceDidChangeNotification", "NSWorkspaceActiveSpaceDidChangeNotification")
+    ("NSCalendarDayChangedNotification", "NSCalendarDayChangedNotification")
+]
+
+/// The text behind a name of AppKit or of what AppKit is built on, or nothing when it has none.
+fn text_behind(name: str) -> str needs { mac.Loader, mac.Text, std.Unsafe } {
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(name) catch { _ => return "" }
+        let at = mac.symbol(c"/System/Library/Frameworks/AppKit.framework/AppKit", text)
+        if at == 0 { return "" }
+        mac.str_of(std.ffi.Ptr.from_raw<Option<mac.Obj>>(at).read())
+    }
+}
+
+@target(os: "macos")
+test "the texts behind AppKit's names are the ones this package writes" {
+    provide { mac.Loader, mac.Text, std.Unsafe } {
+        let wrong: Vec<str> = []
+        for (name, ours) in NAMES { if text_behind(name) != ours { wrong.push("${name} is ${text_behind(name)}") } }
+        assert wrong == []
+    }
+}
+
+@target(os: "macos")
+test "each notice of this app and of the workspace bears the name AppKit has for it" {
+    provide { mac.Loader, mac.Text, std.Unsafe } {
+        let wrong: Vec<str> = []
+        for (_, voice, name) in WATCHED {
+            // The notices of any app have no name in AppKit.
+            if voice != .Everywhere && text_behind(name) != name { wrong.push("${name} is ${text_behind(name)}") }
+        }
+        assert wrong == []
+    }
+}

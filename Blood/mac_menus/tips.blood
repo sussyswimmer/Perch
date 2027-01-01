@@ -1,0 +1,38 @@
+/// Tool tips: the small yellow or gray text macOS shows when the pointer rests on something.
+namespace mac_menus
+
+/// The text for one part of a window, counted in points from its upper left corner.
+@derive(Eq, Show)
+pub struct Tip { pub x: f64, pub y: f64, pub width: f64, pub height: f64, pub text: str }
+
+pub extern service Tips {
+    @objc("addToolTipRect:owner:userData:") fn add(v: mac.Obj, move part: objc.CgRect, owner: mac.Obj, more: u64) -> i64
+    @objc("removeAllToolTips") fn clear(v: mac.Obj)
+    @objc("setAllowsToolTipsWhenApplicationIsInactive:") fn set_when_inactive(w: mac.Obj, on: bool)
+}
+
+fn Tip.usable(t: Tip) -> bool {
+    !t.text.is_empty() && Area { x: t.x, y: t.y, width: t.width, height: t.height }.usable() && t.width > 0.0 && t.height > 0.0
+}
+
+/// Gives the window these tips in place of the ones it had. An empty list takes them all away. They
+/// show while another app is in front too, as Perch's panels are used that way. Call it again when
+/// the window changes its size or what it shows. For the loop only.
+pub fn set_tips(host: u64, tips: [Tip]) -> bool needs { Tips, Basic, mac.Windows, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    let .Some(v) = Basic.content(w) else { return false }
+    Tips.clear(v)
+    Tips.set_when_inactive(w, true)
+    let texts: Vec<mac.Obj> = []
+    for t in tips {
+        if !t.usable() { continue }
+        let .Some(text) = mac.ns(t.text) else { continue }
+        let corner = inside(v, t.x, t.y)
+        let low = if Basic.flipped(v) { corner.y } else { corner.y - t.height }
+        let _ = Tips.add(v, objc.CgRect.new(corner.x, low, t.width, t.height), text, 0)
+        texts.push(text)
+    }
+    // macOS does not keep the texts alive. The view does, until the next call.
+    mac.Class.attach(v, sel(c"perchTips"), mac.array_of(texts), 1)
+    true
+}

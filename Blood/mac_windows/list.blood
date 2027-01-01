@@ -1,0 +1,116 @@
+/// Every window on the Mac, as the window server lists them: front to back, in the top-left system.
+/// It works without a permission, but the titles of other apps' windows need Screen Recording.
+namespace mac_windows
+
+pub shareable extern service Lists {
+    fn rows(options: u32, beside: u32) -> Option<mac.Obj> = "CGWindowListCopyWindowInfo"
+    fn level(key: i32) -> i32 = "CGWindowLevelForKey"
+}
+
+/// Which windows to list.
+@derive(Copy, Eq, Show)
+pub enum Which {
+    OnScreen
+    /// Without the desktop and its icons.
+    OnScreenNoDesktop
+    All
+    AllNoDesktop
+}
+
+priv const ON_SCREEN: u32 = 1
+priv const THIS_ONE: u32 = 8
+priv const NO_DESKTOP: u32 = 16
+
+/// One window of the list.
+@derive(Eq, Show)
+pub struct WindowRow {
+    pub id: u32 = 0
+    pub pid: i32 = 0
+    pub owner: str = ""
+    /// Nothing for a window without a title, and for every window without the permission.
+    pub title: str = ""
+    /// 0 for an ordinary window.
+    pub layer: i64 = 0
+    pub frame: Rect = Rect {}
+    /// 1 when macOS does not say.
+    pub alpha: f64 = 1.0
+    pub on_screen: bool = false
+}
+
+/// The windows from front to back. `None` when the window server gave no list, which is not the same
+/// as no windows. Any thread.
+pub fn window_rows(which: Which) -> Option<Vec<WindowRow>> needs { Lists, Shared, mac.Value, mac.Text, mac.Pool } {
+    let options = match which {
+        .OnScreen => ON_SCREEN
+        .OnScreenNoDesktop => ON_SCREEN | NO_DESKTOP
+        .All => 0u32
+        .AllNoDesktop => NO_DESKTOP
+    }
+    rows(options, 0)
+}
+
+/// The one window with this number, or `None` when it is gone. Any thread.
+pub fn window_row(id: u32) -> Option<WindowRow> needs { Lists, Shared, mac.Value, mac.Text, mac.Pool } {
+    if id == 0 { return .None }
+    let .Some(all) = rows(THIS_ONE, id) else { return .None }
+    for w in all { if w.id == id { return .Some(w.clone()) } }
+    .None
+}
+
+/// The layer of the system Dock's own windows.
+pub fn dock_layer() -> i64 needs { Lists } { Lists.level(7).to_i64() }
+/// The layer of the menu bar.
+pub fn menu_bar_layer() -> i64 needs { Lists } { Lists.level(8).to_i64() }
+/// The layer of menus that are open.
+pub fn menu_layer() -> i64 needs { Lists } { Lists.level(11).to_i64() }
+
+/// The names a row is read with. They are made once for a list, which holds hundreds of rows.
+struct RowKeys { id: mac.Obj, pid: mac.Obj, owner: mac.Obj, title: mac.Obj, layer: mac.Obj, bounds: mac.Obj, alpha: mac.Obj, shown: mac.Obj, x: mac.Obj, y: mac.Obj, w: mac.Obj, h: mac.Obj }
+
+priv fn row_keys() -> Option<RowKeys> needs { mac.Text } {
+    .Some(RowKeys {
+        id: mac.ns("kCGWindowNumber")?, pid: mac.ns("kCGWindowOwnerPID")?, owner: mac.ns("kCGWindowOwnerName")?
+        title: mac.ns("kCGWindowName")?, layer: mac.ns("kCGWindowLayer")?, bounds: mac.ns("kCGWindowBounds")?
+        alpha: mac.ns("kCGWindowAlpha")?, shown: mac.ns("kCGWindowIsOnscreen")?
+        x: mac.ns("X")?, y: mac.ns("Y")?, w: mac.ns("Width")?, h: mac.ns("Height")?
+    })
+}
+
+priv fn rows(options: u32, beside: u32) -> Option<Vec<WindowRow>> needs { Lists, Shared, mac.Value, mac.Text, mac.Pool } {
+    mac.pooled() {
+        let .Some(list) = owned(Lists.rows(options, beside)) else { return .None }
+        let .Some(keys) = row_keys() else { return .None }
+        .Some([read_row(item, keys) for item in mac.items_of(.Some(list))])
+    }
+}
+
+priv fn read_row(row: mac.Obj, k: RowKeys) -> WindowRow needs { mac.Value, mac.Text } {
+    WindowRow {
+        id: between(whole_at(row, k.id, 0), 0xFFFFFFFF).to_u32()
+        pid: between(whole_at(row, k.pid, 0), 0x7FFFFFFF).to_i32()
+        owner: text_in(row, k.owner)
+        title: text_in(row, k.title)
+        layer: whole_at(row, k.layer, -1)
+        frame: match mac.Value.get(row, k.bounds) {
+            .Some(b) => Rect { x: real_at(b, k.x, 0.0), y: real_at(b, k.y, 0.0), w: real_at(b, k.w, 0.0), h: real_at(b, k.h, 0.0) }
+            .None => Rect {}
+        }
+        alpha: real_at(row, k.alpha, 1.0)
+        on_screen: whole_at(row, k.shown, 0) != 0
+    }
+}
+
+/// A number macOS gave, made to fit before it is converted.
+priv fn between(v: i64, most: i64) -> i64 { std.num.max(0, std.num.min(v, most)) }
+
+priv fn number_in(table: mac.Obj, key: mac.Obj) -> Option<mac.Obj> needs { mac.Value } { if_kind(mac.Value.get(table, key), mac.Value.number_cls()) }
+
+priv fn whole_at(table: mac.Obj, key: mac.Obj, other: i64) -> i64 needs { mac.Value } {
+    match number_in(table, key) { .Some(o) => mac.Value.i64_of(o), .None => other }
+}
+
+priv fn real_at(table: mac.Obj, key: mac.Obj, other: f64) -> f64 needs { mac.Value } {
+    match number_in(table, key) { .Some(o) => mac.Value.f64_of(o), .None => other }
+}
+
+priv fn text_in(table: mac.Obj, key: mac.Obj) -> str needs { mac.Value, mac.Text } { text_if(mac.Value.get(table, key)) ?? "" }

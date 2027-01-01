@@ -1,0 +1,66 @@
+/// Notifications of macOS itself, for what must reach the user while none of Perch's windows can.
+/// The Swift app shows its own notices in the notch and never used these.
+namespace mac_menus
+
+pub extern service UserNotes {
+    @objc_class("UNUserNotificationCenter") fn cls() -> objc.ObjcClass
+    @objc("currentNotificationCenter") fn center(c: objc.ObjcClass) -> mac.Obj
+    @objc("requestAuthorizationWithOptions:completionHandler:") fn ask(center: mac.Obj, what: u64, done: objc.ObjcBlock<fn(bool, Option<mac.Obj>) -> ()>)
+    @objc_block("repeatable") fn on_answer(f: (bool, Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(bool, Option<mac.Obj>) -> ()>
+    @objc_class("UNMutableNotificationContent") fn words_cls() -> objc.ObjcClass
+    @objc("setTitle:") fn set_title(words: mac.Obj, t: mac.Obj)
+    @objc("setBody:") fn set_body(words: mac.Obj, t: mac.Obj)
+    @objc_class("UNNotificationRequest") fn request_cls() -> objc.ObjcClass
+    @objc("requestWithIdentifier:content:trigger:") fn request(c: objc.ObjcClass, id: mac.Obj, words: mac.Obj, trigger: Option<mac.Obj>) -> mac.Obj
+    @objc("addNotificationRequest:withCompletionHandler:") fn add(center: mac.Obj, request: mac.Obj, done: Option<mac.Obj>)
+    @objc("removeDeliveredNotificationsWithIdentifiers:") fn remove_shown(center: mac.Obj, ids: mac.Obj)
+    @objc("removePendingNotificationRequestsWithIdentifiers:") fn remove_waiting(center: mac.Obj, ids: mac.Obj)
+}
+
+/// What a notification needs of macOS.
+pub layer UserNoteWork = {
+    UserNotes, mac.Apps, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.DarwinBlockRuntime
+}
+
+/// The center, or `None` for a Perch that does not run from its bundle: macOS ends such an app on
+/// the spot when it asks for the center.
+priv fn note_center() -> Option<mac.Obj> needs { UserNotes, mac.Apps, mac.Text } {
+    if mac.own_bundle_id().is_empty() { return .None }
+    .Some(UserNotes.center(UserNotes.cls()))
+}
+
+priv const ALERT: u64 = 4
+
+/// Asks the user, the first time, whether Perch may show notifications. The answer comes as a
+/// `.Job` note with `tag`, `a` 1 for yes. False when Perch does not run from its bundle.
+pub fn ask_to_notify(tag: u32, box: mac.Inbox) -> bool needs { UserNoteWork } {
+    let .Some(c) = note_center() else { return false }
+    let done = UserNotes.on_answer() { yes, _ =>
+        let _ = box.put(mac.Note { kind: .Job, tag, a: if yes { 1 } else { 0 } })
+    }
+    UserNotes.ask(c, ALERT, done)
+    objc.block_release(move done)
+    true
+}
+
+/// Shows a notification. Another one with the same `id` takes its place. macOS says nothing when
+/// the user has turned them off. False when Perch does not run from its bundle.
+pub fn notify(id: str, title: str, text: str) -> bool needs { UserNoteWork } {
+    if id.is_empty() { return false }
+    let .Some(c) = note_center() else { return false }
+    let .Some(name) = mac.ns(id) else { return false }
+    let words = mac.Class.fresh(UserNotes.words_cls())
+    if mac.ns(title) is .Some(t) { UserNotes.set_title(words, t) }
+    if mac.ns(text) is .Some(t) { UserNotes.set_body(words, t) }
+    UserNotes.add(c, UserNotes.request(UserNotes.request_cls(), name, words, .None), .None)
+    mac.Value.release(words)
+    true
+}
+
+/// Takes notifications away again, shown or still to come.
+pub fn take_back(ids: [str]) needs { UserNoteWork } {
+    let .Some(c) = note_center() else { return }
+    let list = text_list(ids)
+    UserNotes.remove_shown(c, list)
+    UserNotes.remove_waiting(c, list)
+}

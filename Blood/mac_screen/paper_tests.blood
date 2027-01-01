@@ -1,0 +1,86 @@
+/// Text on paper, asked of a real Mac.
+namespace mac_screen
+
+const WHITE: Ink = Ink { r: 1.0, g: 1.0, b: 1.0 }
+
+fn words(text: str, side: Side) -> Writ { Writ { runs: [Run { text: text.clone(), look: Lettering { size: 20.0 } }], side } }
+
+/// How many pixels between two columns are darker than paper.
+fn dark(p: Picture, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for y in 0..p.height { for x in from..to { if p.at(x, y).r < 0.5 { n += 1 } } }
+    n
+}
+
+@target(os: "macos")
+test "blocks and pictures lie where they were put" {
+    provide { Work } {
+        let flag = stacked([plain(4, 2, RED), plain(4, 2, Ink { g: 1.0 })]) ?? Picture {}
+        let marks = [Mark.Block(Area { x: 10.0, y: 5.0, width: 20.0, height: 10.0 }, Ink { b: 1.0 }, 0.0), Mark.Image(flag, Area { x: 40.0, y: 20.0, width: 20.0, height: 20.0 })]
+        let .Some(p) = sheet_picture(marks, 100.0, 50.0, 2.0) else { assert false; return }
+        assert p.width == 200 && p.height == 100 && p.at(0, 0).a == 0.0
+        assert p.at(21, 11).b > 0.98 && p.at(58, 28).b > 0.98 && p.at(62, 11).a == 0.0 && p.at(21, 32).a == 0.0
+        assert p.at(100, 45).r > 0.9 && p.at(100, 75).g > 0.9
+        assert sheet_picture([], 0.0, 50.0, 2.0) is .None
+    }
+}
+
+@target(os: "macos")
+test "text stands on its side of the sheet" {
+    provide { Work } {
+        let ground = Mark.Block(Area { width: 200.0, height: 30.0 }, WHITE, 0.0)
+        let at = Area { width: 200.0, height: 30.0 }
+        let left = sheet_picture([ground.clone(), Mark.Words(words("Perch", .Left), at)], 200.0, 30.0, 1.0) ?? Picture {}
+        let right = sheet_picture([ground, Mark.Words(words("Perch", .Right), at)], 200.0, 30.0, 1.0) ?? Picture {}
+        assert dark(left, 0, 100) > 50 && dark(left, 100, 200) == 0
+        assert dark(right, 0, 100) == 0 && dark(right, 100, 200) > 50
+    }
+}
+
+@target(os: "macos")
+test "text is measured as it is drawn" {
+    provide { Work } {
+        let text = words("one two three four five six seven eight nine ten", .Left)
+        let (width, height) = words_size(text)
+        assert width > 200.0 && height > 20.0 && height < 40.0
+        assert words_height(text, width + 10.0) < 40.0 && words_height(text, width / 3.0) > height * 2.5
+        let f = font_facts(Lettering { size: 20.0 })
+        assert f.above > 10.0 && f.below > 2.0 && f.above + f.below < 40.0
+        let loose = Writ { runs: [Run { text: "Perch", look: Lettering { size: 20.0, spacing: 5.0 } }] }
+        let (spaced, _) = words_size(loose)
+        let (tight, _) = words_size(words("Perch", .Left))
+        assert spaced > tight + 15.0
+    }
+}
+
+fn holds(bytes: [u8], text: str) -> bool {
+    let n = text.len()
+    for i in 0..bytes.len() {
+        if i + n > bytes.len() { break }
+        let same = true
+        for k in 0..n { if bytes[i + k] != text.byte(k) { same = false; break } }
+        if same { return true }
+    }
+    false
+}
+
+@target(os: "macos")
+test "pages become a PDF" {
+    provide { Work } {
+        let page: Vec<Mark> = [Mark.Words(words("Perch", .Left), Area { x: 56.0, y: 56.0, width: 300.0 })]
+        let pdf = pdf_of([page.clone(), page], 612.0, 792.0, "A sheet", "Perch")
+        assert holds(pdf[0..std.num.min(pdf.len(), 8u64)], "%PDF") && holds(pdf, "/Title") && holds(pdf, "/Count 2")
+        assert pdf_of([], 0.0, 792.0, "", "").is_empty()
+        // The first page drawn as a picture has its text at the top.
+        let .Some(p) = read_bytes(pdf, 0) else { return }
+        assert p.width > 0 && p.height > p.width
+    }
+}
+
+@target(os: "macos")
+test "the printer's paper has a size" {
+    provide { All } {
+        let (width, height) = paper_size()
+        assert width >= 200.0 && height >= 200.0
+    }
+}

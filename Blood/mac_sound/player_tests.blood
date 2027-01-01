@@ -1,0 +1,97 @@
+/// Reading what the players answer, and the words they are told.
+namespace mac_sound
+
+fn joined(parts: Vec<str>) -> str { std.text.join(parts, "\u{1F}") }
+
+test "what Spotify answers is read" {
+    let r = parse_answer(.Spotify, joined(["Weightless", "Marconi Union", "playing", "https://i.example/1", "131,5", "485000", "true", "Ambient", "64", ""]))
+    assert r == .Some(Reading {
+        now: Now { title: "Weightless", artist: "Marconi Union", playing: true, player: .Spotify, artwork: "https://i.example/1", shuffle: true, duration: 485.0, album: "Ambient", volume: 64.0, liked: .None }
+        position: 131.5
+    })
+}
+
+test "what Music answers is read" {
+    let r = parse_answer(.Music, joined(["Song", "Singer", "paused", "", "3.25", "200,75", "false", "", "130", "true"]))
+    assert r == .Some(Reading {
+        now: Now { title: "Song", artist: "Singer", playing: false, player: .Music, duration: 200.75, volume: 100.0, liked: .Some(true) }
+        position: 3.25
+    })
+    assert parse_answer(.Music, joined(["a", "b", "playing", "", "0", "1", "false", "", "50", "false"])) is .Some(n) && n.now.liked == .Some(false)
+}
+
+test "no track is no answer" {
+    assert parse_answer(.Music, "") is .None
+    assert parse_answer(.Music, joined(["a", "b"])) is .None
+    assert parse_answer(.Music, "a title without anything else") is .None
+}
+
+test "a short answer keeps the usual values" {
+    let .Some(r) = parse_answer(.Spotify, joined(["a", "b", "playing"])) else { assert false; return }
+    assert r == Reading { now: Now { title: "a", artist: "b", playing: true, player: .Spotify }, position: 0.0 }
+}
+
+test "numbers and addresses from a player are not trusted" {
+    let .Some(r) = parse_answer(.Music, joined(["a", "b", "playing", "file:///etc/passwd", "nan", "1e300", "true", "", "-4", ""])) else { assert false; return }
+    assert r.now.artwork == ""
+    assert r.position == 0.0
+    assert r.now.duration == 86400.0
+    assert r.now.volume == 0.0
+    let .Some(s) = parse_answer(.Spotify, joined(["a", "b", "playing", "http://i.example/1", "inf", "missing value"])) else { assert false; return }
+    assert s.now.artwork == "" && s.position == 0.0 && s.now.duration == 0.0
+}
+
+test "a track keeps its key" {
+    let .Some(r) = parse_answer(.Spotify, joined(["a", "b", "playing"])) else { assert false; return }
+    assert r.now.track_key() == "com.spotify.client\ta\tb"
+}
+
+test "each player is asked in its own words" {
+    let s = query_source(.Spotify)
+    assert s.starts_with("if application id \"com.spotify.client\" is not running then return \"\"\ntell application id \"com.spotify.client\"\n    try\n")
+    assert s.contains("        set u to artwork url of current track\n")
+    assert s.contains("set h to (shuffling as text)\n")
+    assert !s.contains("favorited")
+    let m = query_source(.Music)
+    assert m.contains("        set u to \"\"\n")
+    assert m.contains("set h to (shuffle enabled as text)\n")
+    assert m.contains("try\nset f to (favorited of current track as text)\nend try\n")
+    assert m.contains("return t & x & a & x & s & x & u & x & p & x & d & x & h & x & al & x & v & x & f\n")
+    assert m.ends_with("    end try\nend tell") || m.ends_with("    end try\nend tell\n")
+}
+
+test "commands in the players' words" {
+    assert command_source(.Music, .PlayPause) == "if application id \"com.apple.Music\" is running then tell application id \"com.apple.Music\" to playpause"
+    assert statement(.Spotify, .Next) == "next track"
+    assert statement(.Spotify, .Previous) == "previous track"
+    assert statement(.Spotify, .Shuffle) == "set shuffling to not shuffling"
+    assert statement(.Music, .Shuffle) == "set shuffle enabled to not shuffle enabled"
+    assert statement(.Music, .Like { on: false }) == "set favorited of current track to false"
+    assert statement(.Music, .Volume { level: 49.6 }) == "set sound volume to 50"
+    assert statement(.Music, .Volume { level: 400.0 }) == "set sound volume to 100"
+    assert statement(.Music, .Seek { to: 61.9 }) == "set player position to 61"
+    assert statement(.Music, .Seek { to: -4.0 }) == "set player position to 0"
+}
+
+test "players are known by their identifier" {
+    assert player_of("com.apple.Music") == .Some(.Music)
+    assert player_of("com.spotify.client") == .Some(.Spotify)
+    assert player_of("com.apple.TV") is .None
+    assert PLAYERS[0] == .Spotify
+}
+
+test "a text cannot leave its quotes" {
+    assert quoted("plain") == "\"plain\""
+    assert quoted("a\"b\\c") == "\"a\\\"b\\\\c\""
+}
+
+test "macOS's numbers about permissions" {
+    assert consent_of(0) == .Allowed
+    assert consent_of(-1743) == .Denied
+    assert consent_of(-1744) == .NotAsked
+    assert consent_of(-600) == .NotRunning
+    assert permission_of(0) == .NotAsked
+    assert permission_of(1) == .Refused
+    assert permission_of(2) == .Refused
+    assert permission_of(3) == .Allowed
+}

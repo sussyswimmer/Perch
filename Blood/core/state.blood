@@ -15,6 +15,9 @@ pub struct State {
 
 pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State { State { prefs: move p, dock: dock.State.new(move l) } }
 
+/// True while the system Dock has to stay away.
+pub fn State.hides_system_dock(s: State) -> bool { s.prefs.flag(prefs.DOCK_ENABLED) && s.prefs.flag(prefs.HIDE_NATIVE_DOCK) }
+
 @derive(Eq, Show)
 pub enum Msg {
     Dock(dock.Msg)
@@ -25,11 +28,19 @@ pub enum Msg {
     LooksSaved
     /// Time to read the open apps again: one can start to show in the Dock without any notice.
     LookAtApps
+    LookAtPointer
     Quit
 }
 
 @derive(Eq, Show)
 pub enum Ask {
     LookAtApps
+    /// Answered with `.Dock(.Pointer)`.
+    LookAtPointer
+    /// What only the dock asks for. Its menus, its questions and its wish to quit are the ones below.
     Dock(dock.Ask)
+    /// Shows a menu at the pointer, and sends the message of what is chosen.
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    Quit
 }

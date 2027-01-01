@@ -1,0 +1,58 @@
+/// Moving a piece of the bar with the pointer.
+namespace dock
+
+/// How far the pointer moves before a press becomes a drag.
+priv const LIFT: f64 = 4.0
+/// How far a hand slips during a click. A press that went no farther and moved nothing is a click.
+priv const SLIP: f64 = 12.5
+
+/// Apps and gaps can always be moved, every other tile only while the dock is edited.
+pub fn State.can_drag(s: State, id: str) -> bool {
+    s.layout.tiles().any() { t => t.id == id && (s.editing || t.kind.is_app_or_gap()) }
+}
+
+/// How far to the side the piece is drawn from its place.
+pub fn Drag.offset(d: Drag) -> f64 { d.pulled - d.moved }
+
+fn State.pull(mut s: State, p: prefs.Table, dx: f64, dy: f64, mut out: Vec<Ask>) {
+    let .Some(d) = s.drag.clone() else { return }
+    d.far = d.far.max((dx * dx + dy * dy).sqrt())
+    if !d.live {
+        if d.far < LIFT || !s.can_drag(d.id) { s.drag = .Some(d); return }
+        d.live = true
+    }
+    d.pulled = dx
+    let h = s.icon_size(p)
+    // One event can carry the pointer past more than one neighbor.
+    for _ in 0..4 {
+        let step = s.layout.drag(d.id, d.offset(), p.number(prefs.SPACING), h)
+        if step == 0.0 { break }
+        d.moved += step
+        out.push(.SaveLayout)
+    }
+    d.removing = !s.editing && 0.0 - dy > h * 1.5
+    s.drag = .Some(d)
+}
+
+/// Lets go of the piece. A press that stayed a click answers with the message of that click.
+fn State.let_go(mut s: State, mut out: Vec<Ask>) -> Option<Msg> {
+    let .Some(d) = s.drag.clone() else { return .None }
+    s.drag = .None
+    if d.live && d.removing {
+        if s.layout.remove(d.id) { out.push(.SaveLayout) }
+        return .None
+    }
+    if d.live && (d.moved != 0.0 || d.far > SLIP) { return .None }
+    s.click(d.id)
+}
+
+/// What a click on a piece does. Tiles of the dock do nothing while it is edited.
+pub fn State.click(s: State, id: str) -> Option<Msg> {
+    let .Some(t) = s.layout.tile(id) else { return if s.app(id) is .Some(_) { .Some(.Open { path: id.clone() }) } else { .None } }
+    if s.editing { return .None }
+    match t.kind {
+        .App => .Some(if t.path is .Some(p) { .Open { path: p.clone() } } else { .ChooseApp { id: id.clone() } })
+        .Link => .Some(.Follow { id: id.clone() })
+        _ => .None
+    }
+}

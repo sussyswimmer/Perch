@@ -1,0 +1,163 @@
+/// Picture files, icons and looks, asked of a real Mac.
+namespace mac_screen
+
+const RED: Ink = Ink { r: 1.0 }
+const CLEAR_BLUE: Ink = Ink { b: 1.0, a: 0.5 }
+
+/// The same picture with every pixel `times` as large, its edges sharp.
+fn enlarged(p: Picture, times: u64) -> Picture {
+    let out: Vec<u8> = []
+    for y in 0..p.height * times {
+        for x in 0..p.width * times {
+            let i = (y / times * p.width + x / times) * 4
+            for part in 0..4 { out.push(p.rgba[i + part]) }
+        }
+    }
+    Picture { width: p.width * times, height: p.height * times, rgba: out }
+}
+
+@target(os: "macos")
+test "a picture comes back from a file as it was" {
+    provide { Work } {
+        let p = striped(30, 20)
+        assert read_bytes(encode(p, Writing {}), 0) is .Some(back) && back == p
+        assert read_bytes(encode(p, Writing { format: .Tiff }), 0) is .Some(back) && back == p
+        let half = plain(10, 10, CLEAR_BLUE)
+        assert read_bytes(encode(half, Writing {}), 0) is .Some(back) && difference(back, half) < 0.01 && back.at(5, 5).b > 0.98
+        let red = plain(64, 32, RED)
+        assert read_bytes(encode(red, Writing { format: .Jpeg }), 0) is .Some(back) && difference(back, red) < 0.03
+        // Some virtual Macs cannot write HEIC. Then nothing is made.
+        let heic = encode(red, Writing { format: .Heic })
+        if !heic.is_empty() { assert read_bytes(heic, 0) is .Some(back) && difference(back, red) < 0.03 }
+        assert read_bytes([1u8, 2u8, 3u8], 0) is .None && encode(Picture {}, Writing {}).is_empty()
+    }
+}
+
+@target(os: "macos")
+test "a picture at another size" {
+    provide { Work } {
+        let p = stacked([plain(40, 20, RED), plain(40, 20, Ink { g: 1.0 })]) ?? Picture {}
+        // The top stays on top.
+        assert sized(p, 10, 10, .High) is .Some(s) && s.width == 10 && s.height == 10 && s.at(5, 2).r > 0.9 && s.at(5, 7).g > 0.9
+        assert sized(p, 0, 10, .Low) is .None
+        assert read_bytes(encode(p, Writing {}), 10) is .Some(s) && s.width == 10 && s.at(5, 2).r > 0.9
+        let f = facts_of_bytes(encode(p, Writing { scale: 2.0 }))
+        assert f is .Some(x) && x.width == 40 && x.height == 40 && x.count == 1 && x.kind == PNG
+    }
+}
+
+@target(os: "macos")
+test "picture files on the disk" {
+    provide { Work } {
+        let folder = trial_folder("files")
+        defer remove_file(folder)
+        let png = "${folder}/a.png"
+        assert save_picture(plain(400, 200, RED), png, Writing {}) && holds_picture(png) && !holds_picture("/etc/hosts")
+        assert facts_of(png) is .Some(f) && f.width == 400 && f.height == 200
+        assert facts_of("/perch/none.png") is .None && read_picture("/perch/none.png", 0) is .None
+        assert read_picture(png, 100) is .Some(p) && p.width == 100 && p.height == 50
+        assert convert_picture(png, "${folder}/a.jpg", .Jpeg) && facts_of("${folder}/a.jpg") is .Some(f) && f.kind == "public.jpeg"
+        assert make_smaller(png, "${folder}/s.png", "${folder}/s.jpg", 100, 0.6) is .Jpeg
+        assert read_picture("${folder}/s.jpg", 0) is .Some(p) && p.width == 100
+        assert save_picture(plain(50, 50, CLEAR_BLUE), png, Writing {})
+        assert make_smaller(png, "${folder}/s.png", "${folder}/t.jpg", 100, 0.6) is .Png && !mac.is_there("${folder}/t.jpg")
+        assert make_smaller("/etc/hosts", "${folder}/u.png", "${folder}/u.jpg", 100, 0.6) is .NotAPicture
+        assert !save_picture(plain(4, 4, RED), "${folder}/none/a.png", Writing {})
+    }
+}
+
+@target(os: "macos")
+test "what a name says a file holds" {
+    provide { Work } {
+        assert kind_by_name("/a/b.PNG") is .Picture && kind_by_name("b.heic") is .Picture && kind_by_name("b.mov") is .Movie
+        assert kind_by_name("b.mp3") is .Sound && kind_by_name("b.txt") is .Other && kind_by_name("b") is .Other
+    }
+}
+
+@target(os: "macos")
+test "a film written down and read again" {
+    provide { Work } {
+        let folder = trial_folder("film")
+        defer remove_file(folder)
+        let path = "${folder}/a.film.png"
+        let frames = [plain(16, 16, RED), plain(16, 16, Ink { g: 1.0 }), plain(16, 16, CLEAR_BLUE)]
+        assert save_film(frames, [0.1, 0.25, 0.5], path)
+        let .Some(film) = load_film(path) else { assert false; return }
+        assert film.frames.len() == 3 && near(film.times[0], 0.1) && near(film.times[1], 0.25) && near(film.times[2], 0.5)
+        for i in 0..3 { assert difference(film.frames[i], frames[i]) < 0.02 }
+        assert read_film(path, 30.0) is .Ok(read) && read.frames.len() == 3 && !read.trimmed
+        let wide = facts_of_bytes(strip(film.frames))
+        assert wide is .Some(f) && f.width > f.height
+    }
+}
+
+@target(os: "macos")
+test "a folder of numbered pictures plays in the Finder's order" {
+    provide { Work } {
+        let folder = trial_folder("numbered")
+        defer remove_file(folder)
+        assert save_picture(plain(8, 8, Ink { b: 1.0 }), "${folder}/10.png", Writing {})
+        assert save_picture(plain(8, 8, RED), "${folder}/2.png", Writing {})
+        assert read_film(folder, 10.0) is .Ok(film) && film.frames.len() == 2 && film.first.at(4, 4).r > 0.9 && near(film.times[0], 0.1)
+    }
+}
+
+@target(os: "macos")
+test "icons of apps, kinds and folders" {
+    provide { Work } {
+        assert file_icon("/System/Library/CoreServices/Finder.app", 64) is .Some(p) && p.width == 64 && p.height == 64 && p.is_clear() && !p.is_solid()
+        assert kind_icon("public.folder", 32) is .Some(p) && p.width == 32
+        assert named_icon("NSTrashEmpty", 32) is .Some(_) && named_icon("PerchHasNone", 32) is .None
+        let square = as_icon(plain(100, 100, RED), 128, true)
+        assert square is .Some(p) && p.at(0, 0).a == 0.0 && p.at(64, 64).r > 0.98 && p.is_clear()
+        assert !shows_through(plain(100, 100, RED)) && shows_through(plain(100, 100, CLEAR_BLUE))
+        assert apart(plain(10, 10, RED), plain(99, 99, RED)) < 0.01
+    }
+}
+
+@target(os: "macos")
+test "a folder takes a picture of its own and gives it back" {
+    provide { Work } {
+        let folder = trial_folder("own")
+        defer remove_file(folder)
+        assert !has_own_icon(folder)
+        assert set_own_icon(folder, .Some(plain(64, 64, RED))) && has_own_icon(folder)
+        assert set_own_icon(folder, .None) && !has_own_icon(folder)
+    }
+}
+
+@target(os: "macos")
+test "symbols and painted folders" {
+    provide { Work } {
+        assert has_symbol("star.fill") && !has_symbol("perch.no.such.symbol")
+        for name in folder_symbols() { assert has_symbol(name) }
+        let .Some(star) = symbol_picture("star.fill", 40.0, .Bold, RED) else { assert false; return }
+        assert star.is_clear() && star.width >= 30
+        let middle = star.at(star.width / 2, star.height / 2)
+        assert middle.r > 0.98 && middle.g < 0.05 && middle.a > 0.98
+        let usual = folder_picture(FolderStyle { symbol: "", emoji: "" }, 128)
+        let painted = folder_picture(FolderStyle { colour: .Red, symbol: "star.fill", emoji: "" }, 128)
+        assert usual is .Some(a) && painted is .Some(b) && a.width == 128 && apart(a, b) > 0.02
+    }
+}
+
+@target(os: "macos")
+test "colours, blur and squares" {
+    provide { Work } {
+        assert grey(plain(20, 20, RED)) is .Some(p) && std.f64.abs(p.at(9, 9).r - p.at(9, 9).g) < 0.03
+        assert average(plain(20, 20, Ink { r: 0.2, g: 0.4, b: 0.6 })) is .Some(c) && std.f64.abs(c.r - 0.2) < 0.03 && std.f64.abs(c.b - 0.6) < 0.03
+        assert average(Picture {}) is .None
+        assert glow(plain(600, 600, RED)) is .Some(p) && p.width == 160
+        assert backdrop(plain(50, 50, RED), 200, 100) is .Some(p) && p.width == 200 && p.height == 100 && p.is_solid()
+        assert pixelated(striped(60, 24), 12.0) is .Some(p) && p.width == 60 && p.at(1, 1) == p.at(9, 9)
+    }
+}
+
+@target(os: "macos")
+test "a code is made and read again" {
+    provide { Work } {
+        let .Some(code) = qr_code("https://example.com/a?b=1") else { assert false; return }
+        assert read_codes(enlarged(code, 8)) == ["https://example.com/a?b=1"]
+        assert read_codes(plain(80, 80, RED)).is_empty()
+    }
+}

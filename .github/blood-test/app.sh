@@ -1,0 +1,79 @@
+#!/bin/bash
+# Temporary: uses the Blood build of Perch on a throwaway GitHub Mac and says what works.
+# PASS and FAIL lines are the result; the pictures in out/ show the rest.
+set -uo pipefail
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "only for a GitHub Mac"; exit 1; }
+export PATH="$PWD/bin:$PATH"
+mkdir -p out bin; OUT=$PWD/out
+APP="$PWD/Blood/build/Perch.app"; SUP="$HOME/Library/Application Support/Perch"; L="$SUP/layout.json"
+pass() { echo "PASS $*"; }
+fail() { echo "FAIL $*"; }
+check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi; }
+section() { echo; echo "=== $* ($(date +%T))"; }
+shot() { perl -e 'alarm 15; exec @ARGV' screencapture -x "out/$1.png" && sips -Z 1600 "out/$1.png" >/dev/null; }
+pid() { pgrep -x Perch | head -1; }
+start() { open -a "$APP" --stdout out/log.txt --stderr out/err.txt; sleep 5; check "${1:-runs}" pgrep -x Perch; }
+dockkeys() { for k in autohide autohide-delay orientation; do echo "$k=$(defaults read com.apple.dock $k 2>/dev/null || echo unset)"; done | tr '\n' ' '; }
+# until_same SECONDS WHAT: waits until the system Dock has its old values again
+until_same() { local i; for i in $(seq 1 "$1"); do [ "$(dockkeys)" = "$BEFORE" ] && { pass "$2 (after ${i}s)"; return; }; sleep 1; done; fail "$2: $(dockkeys)"; }
+at() { puppet center "$1" --role AXButton; }
+
+section tools
+git fetch -q --depth 1 origin claude/kind-brahmagupta-osi2jq && git show FETCH_HEAD:.github/app-test/puppet.swift > out/puppet.swift
+swiftc -O out/puppet.swift -o bin/puppet 2>&1 | grep -A4 error:; rm -f out/puppet.swift
+puppet mode 1920 1080 || puppet mode 1440 900; sleep 1; puppet screens
+
+section start
+BEFORE=$(dockkeys); echo "before: $BEFORE"
+start; shot first
+echo "while running: $(dockkeys)"
+[ "$(dockkeys)" != "$BEFORE" ] && pass "the system Dock is put away" || fail "the system Dock is untouched"
+head -c 900 "$L"; echo; defaults read dev.perch.Perch || true
+puppet windows Perch; puppet ax dev.perch.Perch 12 | cut -c1-200 | head -60
+
+section pointer
+open -a TextEdit; sleep 3; open -a Finder; sleep 1
+S=$(at Safari || at "Launchpad" || true); echo "Safari at ${S:-nowhere}"
+if [ -n "$S" ]; then
+  read -r X Y <<<"$S"
+  puppet move "$X" "$Y"; sleep 1; shot hover
+  puppet rclick "$X" "$Y"; sleep 1.2; shot menu; puppet key esc; sleep 0.6
+  check "runs after a menu" pgrep -x Perch
+  puppet click "$X" "$Y"; for i in $(seq 1 20); do pgrep -x Safari >/dev/null && break; sleep 0.5; done
+  check "a click opens the app" pgrep -x Safari
+  sleep 3; shot opened; osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1
+  cp "$L" out/before-drag.json; puppet drag "$X" "$Y" $((X+190)) "$Y" 1.2 0.6; sleep 1.5; shot dragged
+  cmp -s "$L" out/before-drag.json && fail "a drag changes the order" || pass "a drag changes the order"
+  puppet key esc; sleep 0.4
+fi
+# Above the bar the dock's window is clear. A click there belongs to what is below.
+W=$(puppet windows Perch | grep 'layer 20' | head -1); echo "window: $W"
+read -r WX WY WW WH <<<"$(sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' <<<"$W")"
+if [ -n "${WH:-}" ]; then
+  open -a TextEdit; sleep 1; osascript -e 'tell application "TextEdit" to make new document' -e 'tell application "TextEdit" to set bounds of window 1 to {100, 60, 1700, 1060}' >/dev/null 2>&1
+  open -a Finder; sleep 1; puppet click $((WX+WW/2)) $((WY+10)); sleep 1; echo "front after a click above the bar: $(puppet front)"
+  [ "$(puppet front)" = TextEdit ] && pass "clicks above the bar go through" || fail "clicks above the bar go through"
+  shot through
+fi
+
+section "hiding itself"
+defaults write dev.perch.Perch autohide -bool true
+osascript -e 'tell application id "dev.perch.Perch" to quit'; sleep 2
+pgrep -x Perch >/dev/null && fail "quits" || pass "quits"
+until_same 6 "a quit puts the system Dock back"
+start "runs again"; puppet move 400 300; sleep 2; puppet windows Perch; shot hidden
+SZ=$(puppet screens | head -1); echo "$SZ"; H=$(sed -E 's/.*frame: ?|.*\(([0-9.]+), ([0-9.]+)\).*/\2/' <<<"$SZ"); H=${H%.*}
+puppet move 960 $((${H:-1080}-1)); sleep 1.5; shot shown; puppet windows Perch
+defaults delete dev.perch.Perch autohide
+
+section "rest and crash"
+ps -o %cpu=,rss= -p "$(pid)"; sleep 15; ps -o %cpu=,rss=,time= -p "$(pid)"
+sample Perch 2 -file out/sample.txt >/dev/null 2>&1; sed -n '/Call graph/,/Total number/p' out/sample.txt | cut -c1-150 | head -40
+kill -9 "$(pid)"; until_same 20 "a crash puts the system Dock back"
+start "runs after a crash"; kill -TERM "$(pid)"; sleep 3
+pgrep -x Perch >/dev/null && fail "ends on SIGTERM" || pass "ends on SIGTERM"
+until_same 6 "SIGTERM puts the system Dock back"
+cat out/log.txt out/err.txt 2>/dev/null | tail -40
+git show FETCH_HEAD:.github/app-test/stack.py > out/stack.py
+for f in "$HOME"/Library/Logs/DiagnosticReports/Perch*.ips; do [ -f "$f" ] && { fail crash; cp "$f" out/; python3 out/stack.py "$f"; }; done
+true

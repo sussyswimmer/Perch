@@ -1,0 +1,210 @@
+/// One app's sound, turned up or down.
+///
+/// Takes the sound of one app before it reaches the speakers (a process tap that mutes the
+/// original), and plays it again at another level on the output device. Only output is opened: a
+/// device that also has a microphone is refused, because a device that joins the route brings its
+/// inputs with it.
+namespace mac_sound
+
+pub shareable extern service Mixer {
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initStereoMixdownOfProcesses:") fn of_processes(fresh: mac.Obj, processes: mac.Obj) -> Option<mac.Obj>
+    @objc("setUUID:") fn set_uuid(how: mac.Obj, id: mac.Obj)
+    @objc("setPrivate:") fn set_private(how: mac.Obj, on: bool)
+    @objc("setPrivateTap:") fn set_private_tap(how: mac.Obj, on: bool)
+    @objc("setMuteBehavior:") fn set_mute(how: mac.Obj, behavior: i64)
+    @objc("setName:") fn set_name(how: mac.Obj, name: mac.Obj)
+    @objc_class("NSUUID") fn uuid_cls() -> objc.ObjcClass
+    @objc("UUID") fn new_uuid(c: objc.ObjcClass) -> mac.Obj
+    @objc("UUIDString") fn uuid_text(id: mac.Obj) -> mac.Obj
+
+    fn make_device(how: mac.Obj, mut device: u32) -> i32 = "AudioHardwareCreateAggregateDevice"
+    fn end_device(device: u32) -> i32 = "AudioHardwareDestroyAggregateDevice"
+    fn make_proc(device: u32, body: std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>, cell: u64, mut proc: u64) -> i32 = "AudioDeviceCreateIOProcID"
+    fn end_proc(device: u32, proc: u64) -> i32 = "AudioDeviceDestroyIOProcID"
+    fn start(device: u32, proc: u64) -> i32 = "AudioDeviceStart"
+    fn stop(device: u32, proc: u64) -> i32 = "AudioDeviceStop"
+    @c_symbol("perch_sound_render") fn rendering() -> std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>
+}
+
+/// The two calls that came with macOS 14.2. They are looked for by name before they are made.
+pub shareable extern service Taps {
+    @indirect fn make(at: u64, how: mac.Obj, mut tap: u32) -> i32
+    @indirect fn end(at: u64, tap: u32) -> i32
+}
+
+priv const TAP_UID: u32 = 0x74756964
+priv const TAP_FORMAT: u32 = 0x74666D74
+priv const PLAIN_SAMPLES: u32 = 0x6C70636D
+priv const IS_FLOAT: u32 = 1
+priv const FORMAT_BYTES: u32 = 40
+priv const CELL_BYTES: u64 = 8
+/// The app is silent at the output for as long as the tap is read, and plays again by itself after.
+priv const MUTED_WHEN_TAPPED: i64 = 2
+priv const MIXER_NAME: str = "Perch mixer"
+
+/// One app's sound on its way through Perch. It plays until `close_route`; macOS ends it with Perch.
+@derive(Eq, Show)
+pub struct Route {
+    pub objects: Vec<u32>
+    pub output_uid: str
+    /// When it was made, in the caller's own seconds.
+    pub made_at: f64
+    priv tap: u32 = 0
+    priv device: u32 = 0
+    priv proc: u64 = 0
+    priv cell: u64 = 0
+}
+
+priv fn core_audio(name: std.ffi.CStr) -> u64 needs { mac.Loader } {
+    mac.symbol(c"/System/Library/Frameworks/CoreAudio.framework/CoreAudio", name)
+}
+
+/// Whether this macOS can give one app's sound away. Any thread.
+pub fn can_mix() -> bool needs { mac.Loader, objc.Runtime } {
+    mac.known_class(c"CATapDescription") is .Some(_)
+        && core_audio(c"AudioHardwareCreateProcessTap") != 0
+        && core_audio(c"AudioHardwareDestroyProcessTap") != 0
+}
+
+/// Whether apps can have levels of their own on this output: there is one, and it has no
+/// microphone. Any thread.
+pub fn can_mix_on(output: u32) -> bool needs { Hal } { output != 0 && stream_count(output, INPUT) == 0 }
+
+/// Puts the app with these audio objects at `gain`, 1 for as loud as it was, on `output`. `None`
+/// when any step fails, and then nothing is left behind. macOS asks for the System Audio Recording
+/// permission the first time; without it the route plays silence, which `has_heard` shows. Takes
+/// up to a few tenths of a second, so it belongs on a worker.
+pub fn open_route(objects: [u32], output: u32, gain: f32, now: f64) -> Option<Route> needs { Hal, Mixer, Taps, Memory, mac.Queue, mac.Loader, mac.Value, mac.Class, mac.Text, objc.Runtime, std.Unsafe } {
+    if !can_mix() { return .None }
+    let .Some(uid) = text_of(output, UID) else { return .None }
+    let r = Route { objects: [o for o in objects], output_uid: uid, made_at: now, cell: room(CELL_BYTES) }
+    if r.cell == 0 { return .None }
+    set_gain(r, gain)
+    if build(mut r) { return .Some(r) }
+    close_route(mut r)
+    .None
+}
+
+/// Changes the level at once. Any thread.
+pub fn set_gain(r: Route, gain: f32) needs { std.Unsafe } {
+    if r.cell != 0 { std.ffi.MutPtr.from_raw<f32>(r.cell).write(gain) }
+}
+
+/// True once a sample came through that was not silence. Any thread.
+pub fn has_heard(r: Route) -> bool needs { std.Unsafe } {
+    r.cell != 0 && std.ffi.Ptr.from_raw<Cell>(r.cell).read().heard != 0
+}
+
+/// Ends the route: with the tap gone the app plays straight to the output again. A second call
+/// does nothing. Takes up to a few tenths of a second, so it belongs on a worker; it may run on
+/// the loop when Perch quits.
+pub fn close_route(mut r: Route) needs { Mixer, Taps, Memory, mac.Queue, mac.Loader, std.Unsafe } {
+    if r.proc != 0 && r.device != 0 {
+        let _ = Mixer.stop(r.device, r.proc)
+        let _ = Mixer.end_proc(r.device, r.proc)
+    }
+    r.proc = 0
+    if r.device != 0 { let _ = Mixer.end_device(r.device) }
+    r.device = 0
+    if r.tap != 0 { end_tap(r.tap) }
+    r.tap = 0
+    free_later(r.cell)
+    r.cell = 0
+}
+
+priv fn end_tap(tap: u32) needs { Taps, mac.Loader, std.Unsafe } {
+    let at = core_audio(c"AudioHardwareDestroyProcessTap")
+    if at != 0 { let _ = Taps.end(at, tap) }
+}
+
+priv fn build(mut r: Route) -> bool needs { Hal, Mixer, Taps, mac.Loader, mac.Value, mac.Class, mac.Text, objc.Runtime, std.Unsafe } {
+    let .Some(tap) = make_tap(r.objects) else { return false }
+    r.tap = tap
+    let .Some(tap_uid) = text_of(tap, TAP_UID) else { return false }
+    if !is_plain(tap) { return false }
+    let .Some(how) = device_plan(r.output_uid, tap_uid) else { return false }
+    let device = 0u32
+    if Mixer.make_device(how, mut device) != 0 { return false }
+    r.device = device
+    // The tap's stream and nothing else may come in: no microphone is ever opened here.
+    if stream_count(device, INPUT) != 1 { return false }
+    let proc: u64 = 0
+    if Mixer.make_proc(device, Mixer.rendering(), r.cell, mut proc) != 0 || proc == 0 { return false }
+    r.proc = proc
+    Mixer.start(device, proc) == 0
+}
+
+/// True when the tap gives samples of the kind `render` reads.
+priv fn is_plain(tap: u32) -> bool needs { Hal } {
+    let size = FORMAT_BYTES
+    let f = Format {}
+    if Hal.get_format(tap, Address { selector: TAP_FORMAT, scope: EVERYWHERE }, 0, .None, mut size, mut f) != 0 { return false }
+    f.id == PLAIN_SAMPLES && f.flags & IS_FLOAT != 0 && f.bits == 32
+}
+
+/// A private tap on these objects, mixed down to two channels.
+priv fn make_tap(objects: [u32]) -> Option<u32> needs { Mixer, Taps, mac.Loader, mac.Value, mac.Class, mac.Text, objc.Runtime, std.Unsafe } {
+    let at = core_audio(c"AudioHardwareCreateProcessTap")
+    if at == 0 { return .None }
+    let .Some(how) = tap_plan(objects) else { return .None }
+    defer mac.Value.release(how)
+    let tap = 0u32
+    if Taps.make(at, how, mut tap) == 0 && tap != 0 { .Some(tap) } else { .None }
+}
+
+/// The description of the tap. Release it.
+priv fn tap_plan(objects: [u32]) -> Option<mac.Obj> needs { Mixer, mac.Value, mac.Class, mac.Text, objc.Runtime } {
+    let .Some(c) = mac.known_class(c"CATapDescription") else { return .None }
+    let .Some(name) = mac.ns(MIXER_NAME) else { return .None }
+    let numbers = mac.array_of([mac.int(o.to_i64()) for o in objects])
+    let .Some(how) = Mixer.of_processes(Mixer.alloc(c), numbers) else { return .None }
+    // A tap that other apps could see is not made.
+    if !make_private(how) {
+        mac.Value.release(how)
+        return .None
+    }
+    Mixer.set_uuid(how, Mixer.new_uuid(Mixer.uuid_cls()))
+    Mixer.set_mute(how, MUTED_WHEN_TAPPED)
+    Mixer.set_name(how, name)
+    .Some(how)
+}
+
+/// Hides the tap from other apps. Macs name this setting in one of two ways.
+priv fn make_private(how: mac.Obj) -> bool needs { Mixer, mac.Class, objc.Runtime } {
+    if mac.Class.responds(how, objc.Runtime.sel_register(c"setPrivate:")) {
+        Mixer.set_private(how, true)
+        return true
+    }
+    if !mac.Class.responds(how, objc.Runtime.sel_register(c"setPrivateTap:")) { return false }
+    Mixer.set_private_tap(how, true)
+    true
+}
+
+/// The description of a private device that plays on `output` and hears nothing but the tap.
+priv fn device_plan(output: str, tap: str) -> Option<mac.Obj> needs { Mixer, mac.Value, mac.Text } {
+    let out = table([
+        ("uid", mac.ns(output))
+    ])?
+    let heard = table([
+        ("drift", .Some(mac.yes_no(true)))
+        ("uid", mac.ns(tap))
+    ])?
+    table([
+        ("name", mac.ns(MIXER_NAME))
+        ("uid", .Some(Mixer.uuid_text(Mixer.new_uuid(Mixer.uuid_cls()))))
+        ("private", .Some(mac.yes_no(true)))
+        ("stacked", .Some(mac.yes_no(false)))
+        ("tapautostart", .Some(mac.yes_no(true)))
+        ("master", mac.ns(output))
+        ("subdevices", .Some(mac.array_of([out])))
+        ("taps", .Some(mac.array_of([heard])))
+    ])
+}
+
+/// A dictionary of these, or `None` when any value is missing.
+priv fn table(entries: [(str, Option<mac.Obj>)]) -> Option<mac.Obj> needs { mac.Value, mac.Text } {
+    let d = mac.Value.new_dict(mac.Value.dict_cls())
+    for (name, value) in entries { mac.Value.put(d, value?, mac.ns(name)?) }
+    .Some(d)
+}

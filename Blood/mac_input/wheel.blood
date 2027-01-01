@@ -1,0 +1,141 @@
+/// The wheel of a mouse: its direction, its steps, the key that turns it sideways, the tilt, and the
+/// glide of smooth scrolling.
+namespace mac_input
+
+@derive(Copy, Eq, Show)
+pub struct WheelRules {
+    /// The wheel the other way round. Trackpads keep their own direction.
+    pub invert: bool = false
+    /// The wheel scrolls sideways while `sideways_flag` is held.
+    pub sideways: bool = false
+    pub sideways_flag: u64 = OPTION
+    pub smooth: bool = false
+    /// Every step of the wheel is the same `lines`, however fast it turns.
+    pub linear: bool = false
+    pub lines: i64 = 3
+    /// What the wheel pushed to the left or the right presses.
+    pub tilt_left: Option<Combo> = .None
+    pub tilt_right: Option<Combo> = .None
+}
+
+/// True when the wheel has to be looked at at all.
+pub fn WheelRules.wanted(r: WheelRules) -> bool {
+    r.invert || r.sideways || r.smooth || r.linear || r.tilt_left is .Some(_) || r.tilt_right is .Some(_)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Wheel {
+    pub rules: WheelRules = WheelRules {}
+    pub glide: Glide = Glide {}
+    priv last_tilt: f64 = -1.0
+}
+
+/// A mouse that tilts its wheel sends a stream of steps. One push is one press.
+priv const TILT_GAP: f64 = 0.3
+
+/// The points one line stands for when Perch sets the lines itself, and when a mouse gives none.
+priv const LINEAR_POINTS: f64 = 30.0
+priv const USUAL_POINTS: f64 = 10.0
+
+priv fn even(lines: i64, each: i64) -> i64 { if lines > 0 { each } else if lines < 0 { -each } else { 0 } }
+
+/// The steps and points of one axis: all steps alike, or the points filled in where there are none.
+priv fn axis(r: WheelRules, lines: i64, points: f64) -> (i64, f64) {
+    if r.linear && lines != 0 {
+        let n = even(lines, r.lines)
+        return (n, n.to_f64() * LINEAR_POINTS)
+    }
+    if !r.linear && points == 0.0 { return (lines, lines.to_f64() * USUAL_POINTS) }
+    (lines, points)
+}
+
+/// One step of the wheel. True keeps it from the app.
+pub fn Wheel.turn(mut w: Wheel, mut e: Event, mut out: Vec<Act>) -> bool {
+    let r = w.rules
+    // A trackpad or a Magic Mouse sends continuous events. Those are left as they are.
+    if !r.wanted() || e.kind != mac.SCROLL || e.gliding { return false }
+    if e.lines_x != 0 && e.lines_y == 0 && (if e.lines_x > 0 { r.tilt_left } else { r.tilt_right }) is .Some(combo) {
+        if e.now - w.last_tilt > TILT_GAP {
+            w.last_tilt = e.now
+            if combo.press() is .Some(press) { out.push(press) }
+        }
+        return true
+    }
+    if e.lines_y == 0 && e.lines_x == 0 { return false }
+    let (down, down_points) = axis(r, e.lines_y, e.points_y)
+    let (across, across_points) = axis(r, e.lines_x, e.points_x)
+    e.lines_y = if r.invert { -down } else { down }
+    e.points_y = if r.invert { -down_points } else { down_points }
+    e.lines_x = across
+    e.points_x = across_points
+    if r.sideways && e.held() == r.sideways_flag && e.lines_x == 0 { sideways(mut e, r.sideways_flag) }
+    if r.smooth {
+        w.glide.add(e.points_x, e.points_y, e.flags)
+        out.push(.Glide)
+        return true
+    }
+    e.turned = true
+    false
+}
+
+priv fn sideways(mut e: Event, flag: u64) {
+    e.lines_x = e.lines_y
+    e.points_x = e.points_y
+    e.lines_y = 0
+    e.points_y = 0.0
+    // The key that turned the wheel is not passed on: with it, the app would zoom or do whatever it
+    // does for that key and the wheel.
+    e.flags = e.flags & ~flag
+}
+
+/// What the wheel asked for and has not been paid out yet, in points. Most of it goes at once and
+/// the rest more slowly.
+@derive(Copy, Eq, Show)
+pub struct Glide {
+    pub left_x: f64 = 0.0
+    pub left_y: f64 = 0.0
+    pub flags: u64 = 0
+}
+
+/// The share of what is left that goes in one step, and the smallest distance worth a step.
+priv const SHARE: f64 = 0.14
+priv const TOO_LITTLE: f64 = 0.5
+
+/// The steps come this many times a second.
+pub const GLIDE_RATE: f64 = 120.0
+
+/// The farthest a glide may have to go, so that a broken event cannot scroll for minutes.
+priv const FARTHEST: f64 = 1000000.0
+
+priv fn joined(left: f64, more: f64) -> f64 {
+    // A turn the other way ends what is left of the turn before it.
+    let from = if left * more < 0.0 { 0.0 } else { left }
+    std.num.clamp(from + more, -FARTHEST, FARTHEST)
+}
+
+pub fn Glide.add(mut g: Glide, x: f64, y: f64, flags: u64) {
+    if !x.is_finite() || !y.is_finite() { return }
+    g.left_x = joined(g.left_x, x)
+    g.left_y = joined(g.left_y, y)
+    g.flags = flags
+}
+
+/// The whole points to move now, and what is left after them.
+priv fn paid(left: f64) -> (i64, f64) {
+    if left.abs() < TOO_LITTLE { return (0, 0.0) }
+    let part = left * SHARE
+    let move_by = if part.abs() >= 1.0 { part } else if left < 0.0 { -1.0 } else { 1.0 }
+    let whole = move_by.trunc()
+    (whole.to_i64(), left - whole)
+}
+
+/// One step of the glide, as points down and points across. Nothing once it is over.
+pub fn Glide.step(mut g: Glide) -> Option<(i64, i64)> {
+    let (y, left_y) = paid(g.left_y)
+    let (x, left_x) = paid(g.left_x)
+    g.left_y = left_y
+    g.left_x = left_x
+    if x == 0 && y == 0 { .None } else { .Some((y, x)) }
+}
+
+pub fn Glide.end(mut g: Glide) { g = Glide {} }

@@ -1,0 +1,56 @@
+/// Being told when something about sound changes.
+///
+/// macOS calls on a thread of its own. The call only puts a note in the inbox: kind `Job`, the
+/// caller's `tag`, `a` the property that changed and `b` the object it belongs to.
+namespace mac_sound
+
+pub shareable extern service Ear {
+    fn add(object: u32, a: Address, body: std.ffi.CFn<fn(u32, u32, u64, u64) -> i32>, context: u64) -> i32 = "AudioObjectAddPropertyListener"
+    fn remove(object: u32, a: Address, body: std.ffi.CFn<fn(u32, u32, u64, u64) -> i32>, context: u64) -> i32 = "AudioObjectRemovePropertyListener"
+    @c_symbol("perch_sound_changed") fn changed() -> std.ffi.CFn<fn(u32, u32, u64, u64) -> i32>
+}
+
+/// One property being listened to. `unwatch` ends it.
+@derive(Copy, Eq, Show)
+pub struct Watch { priv object: u32, priv address: Address, priv context: u64 }
+
+/// An inbox and a mark in one number, which is all a listener can be given.
+priv fn packed(box: mac.Inbox, tag: u32) -> u64 { (tag.to_u64() << 32) | (box.writer.to_u32().to_u64()) }
+
+priv fn box_of(context: u64) -> mac.Inbox { mac.Inbox { reader: -1, writer: (context & 0xFFFFFFFF).to_i32() } }
+
+priv fn tag_of(context: u64) -> u32 { (context >> 32).to_u32() }
+
+@c_fn("perch_sound_changed")
+pub fn sound_changed(object: u32, count: u32, addresses: u64, context: u64) -> i32 {
+    if addresses == 0 { return 0 }
+    provide { std.Unsafe, mac.Pipe } {
+        for i in 0..count.to_u64() {
+            let what = std.ffi.Ptr.from_raw<Address>(addresses).read_at(i).selector
+            let _ = box_of(context).put(mac.Note { kind: .Job, tag: tag_of(context), a: what.to_i64(), b: object.to_i64() })
+        }
+    }
+    0
+}
+
+/// Listens to one property of one object. `None` when macOS refuses, as for a device that is gone. Any thread.
+pub fn watch(object: u32, selector: u32, scope: u32, box: mac.Inbox, tag: u32) -> Option<Watch> needs { Ear } {
+    let w = Watch { object, address: Address { selector, scope }, context: packed(box, tag) }
+    if Ear.add(object, w.address, Ear.changed(), w.context) == 0 { .Some(w) } else { .None }
+}
+
+/// Ends a watch. Any thread.
+pub fn unwatch(w: Watch) needs { Ear } { let _ = Ear.remove(w.object, w.address, Ear.changed(), w.context) }
+
+/// Ends several watches. Any thread.
+pub fn unwatch_all(list: [Watch]) needs { Ear } { for w in list { unwatch(w) } }
+
+/// Listens for devices that come and go and for another default output or input: `a` in the note is
+/// `DEVICES`, `DEFAULT_OUTPUT` or `DEFAULT_INPUT`. Any thread.
+pub fn watch_devices(box: mac.Inbox, tag: u32) -> Vec<Watch> needs { Ear } {
+    let out: Vec<Watch> = []
+    for what in [DEVICES, DEFAULT_OUTPUT, DEFAULT_INPUT] {
+        if watch(SYSTEM, what, EVERYWHERE, box, tag) is .Some(w) { out.push(w) }
+    }
+    out
+}

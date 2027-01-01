@@ -1,0 +1,48 @@
+/// How full the battery of a pair of headphones is.
+namespace mac_sound
+
+priv const BATTERIES: [str; 3] = ["device_batteryLevelLeft", "device_batteryLevelRight", "device_batteryLevelMain"]
+
+/// The battery of the connected device called `name`, 0 to 1, in the report of `system_profiler`.
+/// With one battery in each ear it is the mean. `None` when the report does not say.
+pub fn battery_in(report: str, name: str) -> Option<f64> {
+    let root = std.json.Value.parse(report) catch { _ => return .None }
+    let found: Option<f64> = .None
+    let .Some(sections) = root.get_view("SPBluetoothDataType") else { return .None }
+    for i in 0..sections.len() {
+        let .Some(section) = sections.at_view(i) else { continue }
+        let .Some(devices) = section.get_view("device_connected") else { continue }
+        for k in 0..devices.len() {
+            let .Some(entry) = devices.at_view(k) else { continue }
+            let .Some(facts) = entry.get_view(name) else { continue }
+            if mean_level(facts) is .Some(level) { found = .Some(level) }
+        }
+    }
+    found
+}
+
+/// The mean of the batteries a device names as "85%".
+priv fn mean_level(facts: std.json.Value) -> Option<f64> {
+    let sum = 0.0f64
+    let count = 0.0f64
+    for key in BATTERIES {
+        let .Some(v) = facts.get_view(key) else { continue }
+        let .Some(text) = v.as_str() else { continue }
+        let x = std.num.parse_f64(text.replace("%", "")) catch { _ => continue }
+        if !x.is_finite() { continue }
+        sum = sum + x
+        count = count + 1.0
+    }
+    if count == 0.0 { .None } else { .Some(sum / count / 100.0) }
+}
+
+/// Asks macOS how full the headphones called `name` are, 0 to 1. Takes one or two seconds, so it
+/// belongs on a worker.
+pub fn headphone_battery(name: str) -> Option<f64> needs { std.sys.Process } {
+    let c = std.sys.command("/usr/sbin/system_profiler")
+    c.args = ["SPBluetoothDataType", "-json"]
+    c.stderr = .Null
+    c.timeout_ns = 30000000000
+    let out = std.sys.Process.run(c) catch { _ => return .None }
+    battery_in(out.stdout, name)
+}

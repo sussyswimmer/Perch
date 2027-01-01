@@ -1,0 +1,27 @@
+/// The play keys of the keyboard, for a player that was chosen, and word that someone is typing.
+namespace mac_input
+
+/// What the number of a special key says.
+@derive(Copy, Eq, Show)
+pub struct MediaPress { pub key: i64, pub down: bool, pub again: bool }
+
+/// Reads the number. Nothing for the special keys that are not about playing.
+pub fn media_press(special: i64) -> Option<MediaPress> {
+    let key = special >> 16 & 0xFFFF
+    if key < 16 || key > 20 { return .None }
+    .Some(MediaPress { key, down: (special & 0xFF00) >> 8 == 0xA, again: special & 1 != 0 })
+}
+
+/// True keeps the key from the system: its press, its repeats and its release, or the system would
+/// play too.
+pub fn media_see(on: bool, e: Event, mut out: Vec<Act>) -> bool {
+    if !on || e.kind != mac.SYSTEM_KEY { return false }
+    let .Some(press) = media_press(e.special) else { return false }
+    if press.down && !press.again { tell(.Media { key: press.key }, mut out) }
+    true
+}
+
+/// Typing is keys without ⌘ or ⌃; shortcuts do not count. It always goes on to the app.
+pub fn typing_see(on: bool, e: Event, mut out: Vec<Act>) {
+    if on && e.kind == mac.KEY_DOWN && !e.has(COMMAND) && !e.has(CONTROL) { tell(.KeyTyped, mut out) }
+}

@@ -1,0 +1,208 @@
+/// Monitors: word of keys, clicks and moves that go to other apps, or to Perch's own windows.
+///
+/// A monitor for other apps only looks. One for Perch's own windows can also keep an event from the
+/// window it was going to. Monitors belong to the loop, and so does everything here.
+namespace mac_input
+
+/// What a monitor saw. The numbers of `kind` are the ones of `mac.KEY_DOWN` and the rest.
+@derive(Copy, Eq, Show)
+pub struct Watch {
+    pub kind: u32 = 0
+    /// The key, the mouse button, or the number of a special key (`mac.SYSTEM_KEY`).
+    pub code: u16 = 0
+    /// ⌘, ⌥, ⌃ and ⇧ as they are held.
+    pub held: u64 = 0
+    /// A key held down comes again and again.
+    pub again: bool = false
+    /// A special key went down; false when it came up.
+    pub down: bool = false
+    /// Scrolling in points, from a trackpad or a Magic Mouse. False when `x` and `y` are lines.
+    pub precise: bool = false
+    /// The scrolling direction is the natural one, turned by the system.
+    pub natural: bool = false
+    /// The number of the window it was going to, or 0 when that is another app's.
+    pub window: i64 = 0
+    /// Where the pointer is, counted from the bottom left of the first display; for the wheel, how far
+    /// it went across and down.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+priv const AGAIN: i64 = 0x20
+priv const WENT_DOWN: i64 = 0x40
+priv const PRECISE: i64 = 0x80
+priv const NATURAL: i64 = 0x100
+priv const KIND: i64 = 0x1F
+/// The four modifiers stand from bit 17 on in an event, and from bit 9 on in a note.
+priv const HELD_SHIFT: i64 = 8
+priv const MOST_WINDOW: i64 = 0xFFFFFF
+
+/// The first half of what was seen: the kind and the flags in 16 bits, the key in 16, the window in 24. The
+/// top 8 bits are for the mark of the monitor.
+fn Watch.head(w: Watch) -> i64 {
+    let bits = [(w.again, AGAIN), (w.down, WENT_DOWN), (w.precise, PRECISE), (w.natural, NATURAL)]
+    let out = w.kind.to_i64() & KIND | (w.held & HELD).to_i64() >> HELD_SHIFT | w.code.to_i64() << 16 | w.window << 32
+    for (on, bit) in bits { if on { out |= bit } }
+    out
+}
+
+fn Watch.tail(w: Watch) -> i64 { (w.x.to_f32().to_bits().to_u64() << 32 | w.y.to_f32().to_bits().to_u64()).cast_signed() }
+
+fn Watch.read(head: i64, tail: i64) -> Watch {
+    let place = tail.cast_unsigned()
+    Watch {
+        kind: (head & KIND).to_u32()
+        code: (head >> 16 & 0xFFFF).to_u16()
+        held: (head << HELD_SHIFT).cast_unsigned() & HELD
+        window: head >> 32 & MOST_WINDOW
+        again: head & AGAIN != 0
+        down: head & WENT_DOWN != 0
+        precise: head & PRECISE != 0
+        natural: head & NATURAL != 0
+        x: std.f32.from_bits((place >> 32).to_u32()).to_f64()
+        y: std.f32.from_bits((place & 0xFFFFFFFF).to_u32()).to_f64()
+    }
+}
+
+/// What a monitor for Perch's own windows keeps from the window it was going to.
+@derive(Copy, Eq, Show)
+pub enum Keep {
+    Nothing
+    Everything
+    /// Every key and no click: for a field that records a shortcut.
+    EveryKey
+    /// These keys, as `some_keys` makes them.
+    Keys { low: u64, high: u64 }
+}
+
+/// What to keep, and of which window. 0 stands for all of them.
+@derive(Copy, Eq, Show)
+pub struct Rule { pub keep: Keep = .Nothing, pub window: i64 = 0 }
+
+/// Keeps the keys with these codes.
+pub fn some_keys(codes: [u16]) -> Keep {
+    let (low, high) = (0u64, 0u64)
+    for c in codes {
+        if c < 64 { low |= 1u64 << c.to_u64() } else if c < 128 { high |= 1u64 << (c - 64).to_u64() }
+    }
+    .Keys { low, high }
+}
+
+/// True when the event goes no further.
+pub fn Rule.holds(r: Rule, w: Watch) -> bool {
+    if r.window != 0 && r.window != w.window { return false }
+    let key = w.kind is mac.KEY_DOWN | mac.KEY_UP | mac.FLAGS_CHANGED
+    match r.keep {
+        .Nothing => false
+        .Everything => true
+        .EveryKey => key
+        .Keys { low, high } => {
+            if !key || w.code > 127 { return false }
+            let part = if w.code < 64 { low } else { high }
+            part >> (w.code & 63).to_u64() & 1 != 0
+        }
+    }
+}
+
+pub extern service Monitors {
+    @objc_class("NSEvent") fn cls() -> objc.ObjcClass
+    @objc("addGlobalMonitorForEventsMatchingMask:handler:") fn others(c: objc.ObjcClass, kinds: u64, f: objc.ObjcBlock<fn(mac.Obj) -> ()>) -> Option<mac.Obj>
+    @objc("addLocalMonitorForEventsMatchingMask:handler:") fn own(c: objc.ObjcClass, kinds: u64, f: objc.ObjcBlock<fn(mac.Obj) -> Option<mac.Obj>>) -> Option<mac.Obj>
+    @objc("removeMonitor:") fn end(c: objc.ObjcClass, monitor: mac.Obj)
+    @objc_block("repeatable") fn on_other(f: (mac.Obj) -> ()) -> objc.ObjcBlock<fn(mac.Obj) -> ()>
+    @objc_block("repeatable") fn on_own(f: (mac.Obj) -> Option<mac.Obj>) -> objc.ObjcBlock<fn(mac.Obj) -> Option<mac.Obj>>
+    @objc("mouseLocation") fn pointer(c: objc.ObjcClass) -> objc.CgPoint
+    @objc("type") fn kind(e: mac.Obj) -> u64
+    @objc("modifierFlags") fn flags(e: mac.Obj) -> u64
+    @objc("windowNumber") fn window(e: mac.Obj) -> i64
+    @objc("keyCode") fn code(e: mac.Obj) -> u16
+    @objc("isARepeat") fn again(e: mac.Obj) -> bool
+    @objc("buttonNumber") fn button(e: mac.Obj) -> i64
+    @objc("subtype") fn subtype(e: mac.Obj) -> i16
+    @objc("data1") fn data(e: mac.Obj) -> i64
+    @objc("scrollingDeltaX") fn across(e: mac.Obj) -> f64
+    @objc("scrollingDeltaY") fn down(e: mac.Obj) -> f64
+    @objc("hasPreciseScrollingDeltas") fn precise(e: mac.Obj) -> bool
+    @objc("isDirectionInvertedFromDevice") fn natural(e: mac.Obj) -> bool
+}
+
+/// A monitor that runs. End it with `stop`.
+@derive(Copy, Eq)
+pub struct Monitor { priv watch: mac.Obj, priv rule: u64 }
+
+/// What AppKit tells of an event. Nothing for an event of the system that is no special key. Each kind is
+/// asked only for what it has: AppKit stops the app for a key code of a click.
+priv fn seen(e: mac.Obj, local: bool) -> Option<Watch> needs { Monitors } {
+    let at = Monitors.pointer(Monitors.cls())
+    let w = Watch { kind: (Monitors.kind(e) & 31).to_u32(), held: Monitors.flags(e) & HELD, x: at.x, y: at.y }
+    if local {
+        let window = Monitors.window(e)
+        if window > 0 && window <= MOST_WINDOW { w.window = window }
+    }
+    match w.kind {
+        mac.KEY_DOWN | mac.KEY_UP | mac.FLAGS_CHANGED => {
+            w.code = Monitors.code(e)
+            if w.kind != mac.FLAGS_CHANGED { w.again = Monitors.again(e) }
+        }
+        mac.SYSTEM_KEY => {
+            if Monitors.subtype(e) != SPECIAL_KEYS { return .None }
+            let special = Monitors.data(e)
+            w.code = (special >> 16 & 0xFFFF).to_u16()
+            w.down = (special & 0xFF00) >> 8 == 0xA
+            w.again = special & 1 != 0
+        }
+        mac.SCROLL => {
+            w.x = Monitors.across(e)
+            w.y = Monitors.down(e)
+            w.precise = Monitors.precise(e)
+            w.natural = Monitors.natural(e)
+        }
+        mac.MOVED => {}
+        _ => w.code = (Monitors.button(e) & 31).to_u16()
+    }
+    .Some(w)
+}
+
+/// Word of events that go to other apps, as `Said.Watched` with this mark. Keys need the permission to
+/// watch the keyboard; clicks and moves need none. Nothing when macOS refuses. For the loop only.
+pub fn watch_others(kinds: [u32], mark: u8, inbox: mac.Inbox) -> Option<Monitor> needs { Monitors, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let writer = inbox.writer
+    let block = Monitors.on_other() { e =>
+        if seen(e, false) is .Some(what) { let _ = mac.Inbox { reader: -1, writer }.put(Said.Watched { mark, what }.note()) }
+    }
+    let watch = Monitors.others(Monitors.cls(), mac.mask(kinds), block)
+    // macOS holds its own copy until the monitor is taken back.
+    objc.block_release(move block)
+    let .Some(w) = watch else { return .None }
+    .Some(Monitor { watch: mac.Value.retain(w), rule: 0 })
+}
+
+/// Word of events that go to Perch's own windows, as `Said.Watched` with this mark. What the rule holds
+/// goes no further, and word of it comes all the same. For the loop only.
+pub fn watch_own(kinds: [u32], mark: u8, inbox: mac.Inbox, rule: Rule) -> Option<Monitor> needs { Monitors, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let .Ok(number) = std.hot.try_box_new_shared<Rule>(rule) else { return .None }
+    let writer = inbox.writer
+    let block = Monitors.on_own() { e =>
+        let .Some(what) = seen(e, true) else { return .Some(e) }
+        let _ = mac.Inbox { reader: -1, writer }.put(Said.Watched { mark, what }.note())
+        let held = std.hot.try_with_box_mut<Rule, bool>(number, { mut r => r.holds(what) }) ?? false
+        if held { .None } else { .Some(e) }
+    }
+    let watch = Monitors.own(Monitors.cls(), mac.mask(kinds), block)
+    objc.block_release(move block)
+    let .Some(w) = watch else {
+        let _ = std.hot.try_box_drop<Rule>(number)
+        return .None
+    }
+    .Some(Monitor { watch: mac.Value.retain(w), rule: number })
+}
+
+/// Another rule for a monitor of Perch's own windows, from the next event on.
+pub fn Monitor.hold(m: Monitor, rule: Rule) { let _ = std.hot.try_with_box_mut<Rule, ()>(m.rule, { mut r => r = rule }) }
+
+/// Ends a monitor. Call it once.
+pub fn Monitor.stop(m: Monitor) needs { Monitors, mac.Value } {
+    Monitors.end(Monitors.cls(), m.watch)
+    mac.Value.release(m.watch)
+    if m.rule != 0 { let _ = std.hot.try_box_drop<Rule>(m.rule) }
+}

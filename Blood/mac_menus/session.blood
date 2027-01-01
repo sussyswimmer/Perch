@@ -1,0 +1,75 @@
+/// Who is at the Mac: whether the screen is locked, and how this copy of Perch came to be started.
+namespace mac_menus
+
+pub shareable extern service Session {
+    fn state() -> Option<mac.Obj> = "CGSessionCopyCurrentDictionary"
+    fn rewind() = "setutxent"
+    fn next() -> Option<std.ffi.Ptr<Login>> = "getutxent"
+    fn close() = "endutxent"
+}
+
+/// One record of who logged in where, as macOS keeps it (`struct utmpx`).
+@repr(C) @derive(Copy)
+pub struct Login {
+    pub user: [u8; 256]
+    pub id: [u8; 4]
+    pub line: [u8; 32]
+    pub pid: i32
+    pub kind: i16
+    pub seconds: i64
+    pub micros: i32
+    pub gap: i32
+    pub host: [u8; 256]
+    pub pad: [u32; 16]
+}
+
+/// Whether the screen is locked now.
+pub fn screen_is_locked() -> bool needs { Session, mac.Value, mac.Text } {
+    let .Some(table) = Session.state() else { return false }
+    let locked = mac.entry_bool(.Some(table), "CGSSessionScreenIsLocked")
+    mac.Value.release(table)
+    locked
+}
+
+/// The record of a user at the screen of this Mac, and not of one in a terminal.
+priv const USER_AT_WORK: i16 = 7
+
+fn at_screen(l: Login) -> bool { l.kind == USER_AT_WORK && line_of(l) == "console" }
+
+/// The text up to the first zero.
+fn line_of(l: Login) -> str {
+    let out: Vec<u8> = []
+    for b in l.line {
+        if b == 0 { break }
+        out.push(b)
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+/// When the user last logged in at this Mac's own screen, in seconds since 1970, or `None` when
+/// macOS has no record. Reads a list all threads share, so it belongs on the loop; it is short.
+pub fn last_login() -> Option<i64> needs { Session, std.Unsafe } {
+    let latest: Option<i64> = .None
+    Session.rewind()
+    // A Mac has a few records. The limit is for a list that never ends.
+    for _ in 0..10_000 {
+        let .Some(p) = Session.next() else { break }
+        let l = p.read()
+        if at_screen(l) && l.seconds > (latest ?? 0) { latest = .Some(l.seconds) }
+    }
+    Session.close()
+    latest
+}
+
+/// Within this many seconds of a login, a start without any other reason is one of the apps macOS
+/// opens by itself. A slow Mac takes a minute or more to get to the last of them.
+priv const LOGIN_WINDOW: f64 = 120.0
+
+/// Whether Perch was opened by the login and not by the user. `said` is what the first event of the
+/// app told (`watch_start` in `links`): when it says so, it is so. Otherwise a start soon after the
+/// login counts. `now` is seconds since 1970.
+pub fn opened_at_login(said: bool, login: Option<i64>, now: f64) -> bool {
+    if said { return true }
+    let .Some(at) = login else { return false }
+    now - at.to_f64() < LOGIN_WINDOW
+}

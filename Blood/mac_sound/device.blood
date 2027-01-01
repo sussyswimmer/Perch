@@ -1,0 +1,89 @@
+/// The things that make and take sound, and which of them the Mac uses.
+namespace mac_sound
+
+pub const AGGREGATE: u32 = 0x67727570
+pub const BLUETOOTH: u32 = 0x626C7565
+pub const BLUETOOTH_LOW_ENERGY: u32 = 0x626C6561
+pub const BUILT_IN: u32 = 0x626C746E
+
+@derive(Eq, Show)
+pub struct Device {
+    /// Its number until it is unplugged. The `uid` stays the same after that.
+    pub id: u32
+    pub uid: str
+    pub name: str
+    /// How it is connected, such as `BLUETOOTH`.
+    pub transport: u32
+    pub output: bool
+    pub input: bool
+    pub alive: bool
+}
+
+/// True for a device without a wire.
+pub fn is_wireless(transport: u32) -> bool { transport == BLUETOOTH || transport == BLUETOOTH_LOW_ENERGY }
+
+/// How many streams a device has on one side. Any thread.
+pub fn stream_count(device: u32, scope: u32) -> u64 needs { Hal } { list_of(device, STREAMS, scope).len() }
+
+/// The device the Mac plays on, or 0. Any thread.
+pub fn default_output() -> u32 needs { Hal } { word(SYSTEM, DEFAULT_OUTPUT, EVERYWHERE) ?? 0 }
+
+/// The device the Mac records from, or 0. Any thread.
+pub fn default_input() -> u32 needs { Hal } { word(SYSTEM, DEFAULT_INPUT, EVERYWHERE) ?? 0 }
+
+/// Makes a device the one the Mac plays on. To undo it, give the device `default_output` named before. Any thread.
+pub fn use_output(id: u32) -> bool needs { Hal } { put_word(SYSTEM, DEFAULT_OUTPUT, EVERYWHERE, id) }
+
+/// Makes a device the one the Mac records from. To undo it, give the device `default_input` named before. Any thread.
+pub fn use_input(id: u32) -> bool needs { Hal } { put_word(SYSTEM, DEFAULT_INPUT, EVERYWHERE, id) }
+
+/// The name of a device, or nothing when it is gone. Any thread.
+pub fn device_name(id: u32) -> Option<str> needs { Hal, mac.Value, mac.Text } { text_of(id, NAME) }
+
+/// How a device is connected, or 0. Any thread.
+pub fn transport_of(id: u32) -> u32 needs { Hal } { word(id, TRANSPORT, EVERYWHERE) ?? 0 }
+
+/// What macOS says about one device. `None` when it has no streams or no UID. Any thread.
+pub fn look_at(id: u32) -> Option<Device> needs { Hal, mac.Value, mac.Text } {
+    let output = stream_count(id, OUTPUT) > 0
+    let input = stream_count(id, INPUT) > 0
+    if !output && !input { return .None }
+    let .Some(uid) = text_of(id, UID) else { return .None }
+    .Some(Device { id, uid, name: device_name(id) ?? "Device", transport: transport_of(id), output, input, alive: holds(id, ALIVE, EVERYWHERE) })
+}
+
+/// The devices a person would choose from. Devices made of other devices are left out. Asking
+/// takes a few milliseconds. Any thread.
+pub fn devices() -> Vec<Device> needs { Hal, mac.Value, mac.Text } {
+    let out: Vec<Device> = []
+    for id in list_of(SYSTEM, DEVICES, EVERYWHERE) {
+        if transport_of(id) == AGGREGATE { continue }
+        if look_at(id) is .Some(d) { out.push(d) }
+    }
+    out
+}
+
+/// A device that can play, for a menu.
+@derive(Eq, Show)
+pub struct Choice { pub id: u32, pub name: str }
+
+/// Everything that can play sound, devices made of other devices too. Any thread.
+pub fn outputs() -> Vec<Choice> needs { Hal, mac.Value, mac.Text } {
+    [Choice { id, name: device_name(id) ?? "Output" } for id in list_of(SYSTEM, DEVICES, EVERYWHERE) if stream_count(id, OUTPUT) > 0]
+}
+
+/// The place in `ids` after the one in use, round and round. The first when `now` is not among
+/// them; `None` for an empty list.
+pub fn next_place(ids: [u32], now: u32) -> Option<u64> {
+    if ids.len() == 0 { return .None }
+    for i in 0..ids.len() { if ids[i] == now { return .Some((i + 1) % ids.len()) } }
+    .Some(0)
+}
+
+/// The first name in the person's own order that is connected on that side.
+pub fn preferred(order: [str], list: [Device], output: bool) -> Option<u32> {
+    for name in order {
+        for d in list { if d.name == name && (if output { d.output } else { d.input }) { return .Some(d.id) } }
+    }
+    .None
+}

@@ -1,0 +1,61 @@
+namespace mac_input
+
+priv fn pressed_key(code: u16, flags: u64) -> Event { Event { kind: mac.KEY_DOWN, code, flags, now: 10.0 } }
+
+test "desk: every stage that is off asks for nothing" {
+    let d = Desk {}
+    assert d.events() == 0
+    assert !d.reads_text()
+    assert d.decide(pressed_key(0, COMMAND)).decision == .Pass
+}
+
+test "desk: a stage that goes off forgets the keys it held" {
+    let d = Desk {}
+    d.set_inputs(InputRules { keys: KeyRules { quit_hold: true } })
+    assert d.events() == mac.mask([mac.KEY_DOWN, mac.KEY_UP, mac.FLAGS_CHANGED])
+    assert d.decide(pressed_key(KEY_Q, COMMAND)).decision == .Drop
+    d.set_inputs(InputRules {})
+    assert d.events() == 0
+    // On again later: the release of a key nobody remembers goes to the app.
+    d.set_inputs(InputRules { keys: KeyRules { quit_hold: true } })
+    assert d.decide(Event { kind: mac.KEY_UP, code: KEY_Q, flags: 0, now: 99.0 }).decision == .Pass
+}
+
+test "desk: a take that is off owns no Return" {
+    let d = Desk {}
+    d.set_talk(.Dictation, TalkRules { on: true })
+    d.set_recording(.Dictation, true)
+    assert d.decide(pressed_key(KEY_RETURN, 0)).decision == .Drop
+    d.set_talk(.Dictation, TalkRules {})
+    d.set_talk(.Dictation, TalkRules { on: true })
+    assert d.decide(pressed_key(KEY_RETURN, 0)).decision == .Pass
+}
+
+test "desk: what Perch presses passes every stage but the switcher" {
+    let d = Desk {}
+    d.set_inputs(InputRules { keys: KeyRules { quit_hold: true } })
+    let mine = pressed_key(KEY_Q, COMMAND)
+    mine.ours = true
+    assert d.decide(mine).decision == .Pass
+    d.switcher.set(true)
+    let tab = pressed_key(KEY_TAB, COMMAND)
+    tab.ours = true
+    assert d.decide(tab).decision == .Drop
+}
+
+test "desk: a changed wheel goes on changed" {
+    let d = Desk {}
+    d.set_inputs(InputRules { wheel: WheelRules { invert: true } })
+    assert d.events() == mac.mask([mac.SCROLL])
+    let answer = d.decide(Event { kind: mac.SCROLL, lines_y: 2, points_y: 20.0, now: 1.0 })
+    assert answer.decision == .Change
+    assert answer.event.lines_y == -2
+}
+
+test "desk: keys went by unseen, and the loop is told last" {
+    let d = Desk {}
+    d.set_talk(.Swoop, TalkRules { on: true })
+    let acts = d.missed(0)
+    assert !acts.is_empty()
+    assert acts[acts.len() - 1] == Act.Tell { said: .Missed }
+}

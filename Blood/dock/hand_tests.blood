@@ -1,0 +1,254 @@
+/// The bar under a hand: menus, links, dragging, edit mode, hiding, drops and Spaces.
+namespace dock
+
+priv fn ids(s: State) -> Vec<str> { [t.id.clone() for t in s.layout.tiles()] }
+
+priv fn titles(menu: [film.Entry<Msg>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in menu {
+        out.push(match e { .Line => "-", .Title(t) => "# ${t}", .Item(i) => i.title.clone(), .Sub { title, .. } => "${title} >" })
+    }
+    out
+}
+
+priv fn saves(asks: [Ask]) -> u64 { [a.clone() for a in asks if a == Ask.SaveLayout].len() }
+
+test "the bar's own menu adds things, and offers the open apps it lacks" {
+    let s = with([icon("a", SAFARI)])
+    let p = prefs.Table.new()
+    assert titles(s.menu("", p)) == ["Edit Dock", "Add Widgets…", "Presets…", "-", "Add App…", "Add Spacer", "Add Link…", "Perch Settings…", "-", "Quit Perch"]
+    let _ = told(mut s, .Apps { running: [app(MAIL, "mail")], front: "" })
+    s.editing = true
+    let menu = s.menu("", p)
+    assert titles(menu)[0] == "Done Editing"
+    assert titles(menu)[5] == "Add Open App >"
+}
+
+test "an app's menu depends on whether it runs and has a place" {
+    let s = with([icon("a", SAFARI), layout.Tile { paths: .Some([NOTES.clone()]), ..tile("g", .AppGroup) }])
+    let p = prefs.Table.new()
+    assert titles(s.menu("a", p)) == [
+        "Open", "-", "Add Spacer After >", "Move to Group >", "-", "Customize Icon…", "Show in Finder", "-"
+        "Move Left", "Move Right", "Remove from Dock", "-", "Edit Dock", "Add Widgets…", "Perch Settings…"
+    ]
+    let _ = told(mut s, .Apps { running: [app(MAIL, "mail")], front: "" })
+    assert titles(s.menu(MAIL, p)) == ["Show", "Hide", "Quit", "-", "Keep in Dock", "-", "Customize Icon…", "Show in Finder"]
+    p.set_flag(prefs.ICONS_ENABLED, false)
+    assert titles(s.menu(MAIL, p)) == ["Show", "Hide", "Quit", "-", "Keep in Dock", "-", "Show in Finder"]
+    assert told(mut s, .Hide { path: MAIL.clone() }) == [Ask.Hide { pid: 7 }]
+    assert told(mut s, .Hide { path: SAFARI.clone() }).is_empty()
+}
+
+test "a gap's menu turns its line on and off" {
+    let s = with([tile("g", .Spacer)])
+    assert titles(s.menu("g", prefs.Table.new()))[0] == "With a Line"
+    let _ = told(mut s, .SetLine { id: "g", on: true })
+    assert s.layout.tiles()[0].gap_style() is .Line
+    assert titles(s.menu("g", prefs.Table.new()))[0] == "Without a Line"
+}
+
+test "an address is completed, and one that runs something is refused" {
+    assert address(" example.com/a b ") == .Some("https://example.com/a%20b")
+    assert address("localhost:3000") == .Some("http://localhost:3000")
+    assert address("mailto:me@example.com") == .Some("mailto:me@example.com")
+    assert address("raycast://extensions") == .Some("raycast://extensions")
+    for no in ["", "  ", "file:///etc/passwd", "SSH://host", "javascript://x", "my site.com"] { assert address(no) is .None }
+    assert host("https://me@www.example.com:8080/a?b#c") == "www.example.com"
+    assert host("mailto:me@example.com") == ""
+    assert link_name(layout.Tile { path: .Some("https://www.example.com/x"), ..tile("l", .Link) }) == "example.com"
+    assert link_name(layout.Tile { path: .Some("example.com"), label: .Some("Mine"), ..tile("l", .Link) }) == "Mine"
+}
+
+test "a link tile opens its address, or asks for one" {
+    let s = with([tile("l", .Link)])
+    assert told(mut s, .Follow { id: "l" }) == [Ask.AskLink { id: "l", address: "", name: "" }]
+    assert saves(told(mut s, .Link { id: "l", address: " example.com ", name: " " })) == 1
+    assert s.layout.tiles()[0].path == .Some("example.com")
+    assert s.layout.tiles()[0].label is .None
+    assert told(mut s, .Follow { id: "l" }) == [Ask.OpenAddress { address: "https://example.com" }]
+    // Nothing typed changes nothing.
+    assert told(mut s, .Link { id: "l", address: " ", name: "x" }).is_empty()
+    // Without a tile to fill it is a new one.
+    let _ = told(mut s, .Link { id: "", address: "b.com", name: "B" })
+    assert s.layout.tiles().len() == 2
+}
+
+test "a press that stays near is a click, and a real move is not" {
+    let s = with([icon("a", SAFARI), icon("b", MAIL), icon("c", NOTES)])
+    let _ = told(mut s, .Press { id: "a" })
+    let _ = told(mut s, .Pull { dx: 3.0, dy: 0.0 })
+    assert told(mut s, .LetGo) == [Ask.Open { path: SAFARI.clone(), bundle_id: "" }]
+    // A hand that slips 10 points still clicks.
+    let _ = told(mut s, .Press { id: "a" })
+    let _ = told(mut s, .Pull { dx: 10.0, dy: 0.0 })
+    assert told(mut s, .LetGo).len() == 1
+    let _ = told(mut s, .Press { id: "a" })
+    let _ = told(mut s, .Pull { dx: 20.0, dy: 0.0 })
+    assert told(mut s, .LetGo).is_empty()
+    assert ids(s) == ["a", "b", "c"]
+    assert s.drag is .None
+}
+
+test "an app trades places with the ones it is dragged past" {
+    let s = with([icon("a", SAFARI), icon("b", MAIL), icon("c", NOTES)])
+    let _ = told(mut s, .Press { id: "a" })
+    // A place is 52 + 8 points wide, and 60 % of one is enough.
+    assert told(mut s, .Pull { dx: 30.0, dy: 0.0 }).is_empty()
+    assert saves(told(mut s, .Pull { dx: 37.0, dy: 0.0 })) == 1
+    assert ids(s) == ["b", "a", "c"]
+    assert s.drag is .Some(d) && d.offset() == -23.0
+    // One event may carry it past several.
+    assert saves(told(mut s, .Pull { dx: -100.0, dy: 0.0 })) == 1
+    assert ids(s) == ["a", "b", "c"]
+    assert saves(told(mut s, .Pull { dx: 120.0, dy: 0.0 })) == 2
+    assert ids(s) == ["b", "c", "a"]
+    assert told(mut s, .LetGo).is_empty()
+}
+
+test "an app pulled well above the bar leaves it, but not while the dock is edited" {
+    let s = with([icon("a", SAFARI), icon("b", MAIL)])
+    let _ = told(mut s, .Press { id: "a" })
+    let _ = told(mut s, .Pull { dx: 0.0, dy: -78.0 })
+    assert s.drag is .Some(d) && !d.removing
+    let _ = told(mut s, .Pull { dx: 0.0, dy: -79.0 })
+    assert s.drag is .Some(d) && d.removing
+    assert saves(told(mut s, .LetGo)) == 1
+    assert ids(s) == ["b"]
+    let _ = told(mut s, .Edit(true))
+    let _ = told(mut s, .Press { id: "b" })
+    let _ = told(mut s, .Pull { dx: 0.0, dy: -200.0 })
+    assert told(mut s, .LetGo).is_empty()
+    assert ids(s) == ["b"]
+}
+
+test "widgets move only while the dock is edited, and a lost press leaves no drag" {
+    let s = with([tile("w", .DigitalClock, .Medium), icon("a", SAFARI)])
+    assert !s.can_drag("w")
+    assert s.can_drag("a")
+    // An open app without a tile has no place to move.
+    assert !s.can_drag(MAIL)
+    let _ = told(mut s, .Edit(true))
+    assert s.can_drag("w")
+    let _ = told(mut s, .Press { id: "w" })
+    let _ = told(mut s, .Cancel)
+    assert s.drag is .None
+    // While it is edited an app does not open.
+    let _ = told(mut s, .Press { id: "a" })
+    assert told(mut s, .LetGo).is_empty()
+}
+
+priv fn looked(mut s: State, p: prefs.Table, x: f64, y: f64, now: f64) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    s.watch(p, x, y, now, mut out)
+    out
+}
+
+test "the bar hides after the pointer left it, and comes back at the edge" {
+    let p = prefs.Table.new()
+    p.set_flag(prefs.AUTOHIDE, true)
+    let s = with([icon("a", SAFARI)])
+    assert s.kept_room(p) == 0.0
+    // The first look only starts the clock.
+    assert looked(mut s, p, 720.0, 500.0, 10.0).is_empty()
+    assert looked(mut s, p, 720.0, 500.0, 10.2).is_empty()
+    assert looked(mut s, p, 720.0, 20.0, 10.4).is_empty()
+    assert looked(mut s, p, 720.0, 500.0, 10.6).is_empty()
+    assert looked(mut s, p, 720.0, 500.0, 10.8) == [Ask.Slide { up: false }]
+    assert looked(mut s, p, 720.0, 30.0, 11.0).is_empty()
+    assert looked(mut s, p, 10.0, 1.0, 11.1).is_empty()
+    assert looked(mut s, p, 720.0, 1.0, 11.2) == [Ask.Slide { up: true }]
+    // Something open above the bar holds it.
+    s.held = true
+    assert looked(mut s, p, 720.0, 500.0, 20.0).is_empty()
+    s.held = false
+    assert looked(mut s, p, 720.0, 500.0, 20.31) == [Ask.Slide { up: false }]
+    // Turning it off brings the bar back.
+    p.set_flag(prefs.AUTOHIDE, false)
+    assert s.needs_pointer(p)
+    assert looked(mut s, p, 720.0, 500.0, 21.0) == [Ask.Slide { up: true }]
+    assert !s.needs_pointer(p)
+}
+
+test "what is dropped on the bar finds its place" {
+    let s = with([icon("a", SAFARI), tile("c", .DigitalClock, .Medium)])
+    let over_clock = MARGIN_X.to_f64() + PAD_X.to_f64() + 52.0 + 8.0 + 30.0
+    let low = s.window_size(prefs.Table.new()).h.to_f64() - 30.0
+    let first = MARGIN_X.to_f64() + PAD_X.to_f64() + 20.0
+    assert told(mut s, .Dropped { x: first, y: low, files: ["/tmp/a.html"], folders: [], link: "" }) == [Ask.OpenWith { path: SAFARI.clone(), files: ["/tmp/a.html"] }]
+    assert saves(told(mut s, .Dropped { x: over_clock, y: low, files: [MAIL.clone()], folders: ["/tmp/Work"], link: "https://b.com" })) == 3
+    assert [t.kind for t in s.layout.tiles() if t.kind == layout.Kind.Folder || t.kind == layout.Kind.Link].len() == 2
+    assert s.has_app(MAIL)
+    // The same things again change nothing, and a file has no place without a shelf.
+    let edge = MARGIN_X.to_f64() + 2.0
+    assert told(mut s, .Dropped { x: edge, y: low, files: [MAIL.clone(), "/tmp/a.txt"], folders: ["/tmp/Work"], link: "https://b.com" }).is_empty()
+}
+
+test "Spaces are added, chosen and deleted, and the last one stays" {
+    let s = with([icon("a", SAFARI)])
+    assert titles(s.space_menu(0)) == ["Duplicate Space"]
+    assert saves(told(mut s, .AddSpace { copy: true })) == 1
+    assert s.layout.spaces.len() == 2
+    assert s.layout.current == 1
+    assert s.layout.tiles().len() == 1
+    assert s.layout.tiles()[0].id != "a"
+    let _ = told(mut s, .Select(0))
+    assert ids(s) == ["a"]
+    assert titles(s.space_menu(1)) == ["Duplicate Space", "Delete Space 2…"]
+    let asks = told(mut s, .AskDelete(1))
+    assert asks.len() == 1
+    assert asks[0] is .Question(q) && q.title == "Delete Space 2?"
+    let second = s.layout.spaces[1].id.clone()
+    let _ = told(mut s, .Delete { space: second.clone() })
+    assert s.layout.spaces.len() == 1
+    // The question may be answered after the Space is gone.
+    assert told(mut s, .Delete { space: second }).is_empty()
+}
+
+priv struct Seen { dock: State, asks: Vec<Ask> = [] }
+
+priv fn shown(s: Seen, mut v: ui.View<Msg>) {
+    view(s.dock, prefs.Table.new(), mut v, { move m => m }, { move one, move t, mut v => t.shell(mut v, "tile", 1.0, { mut v => t.label(mut v, "name", one.kind.info().title) }) })
+}
+
+priv fn heard(mut s: Seen, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    for a in told(mut s.dock, move m) { s.asks.push(a.clone()) }
+    c
+}
+
+test "the drawn bar takes presses, drags and right clicks where its icons are" {
+    let s = Seen { dock: with([icon("a", SAFARI), icon("b", MAIL), tile("w", .DigitalClock, .Medium)]) }
+    let size = s.dock.window_size(prefs.Table.new())
+    let w = ui.Scene.open<Msg>(256, size.w, size.h)
+    let sh = ui.FakeShell {}
+    let y = size.h - 40.0
+    let x = MARGIN_X + PAD_X + 26.0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, shown)
+    w.input_with(mut s, .Down { x, y }, shown, heard)
+    w.input_with(mut s, .Up { x, y }, shown, heard)
+    assert s.asks == [Ask.Open { path: SAFARI.clone(), bundle_id: "" }]
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, shown)
+    w.input_with(mut s, .Down { x, y }, shown, heard)
+    w.input_with(mut s, .Move { x: x + 45.0, y }, shown, heard)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, shown)
+    assert ids(s.dock) == ["b", "a", "w"]
+    w.input_with(mut s, .Up { x: x + 45.0, y }, shown, heard)
+    assert s.dock.drag is .None
+}
+
+test "while the dock is edited a tile takes no click, and its button removes it" {
+    let s = Seen { dock: with([icon("a", SAFARI), icon("b", MAIL)]) }
+    s.dock.editing = true
+    let size = s.dock.window_size(prefs.Table.new())
+    let w = ui.Scene.open<Msg>(256, size.w, size.h)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, shown)
+    let top = headroom(prefs.Table.new(), 52.0) + PAD_TOP
+    let second = MARGIN_X + PAD_X + 60.0
+    w.input_with(mut s, .Down { x: second + 26.0, y: top + 26.0 }, shown, heard)
+    w.input_with(mut s, .Up { x: second + 26.0, y: top + 26.0 }, shown, heard)
+    assert s.asks.is_empty()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, shown)
+    w.input_with(mut s, .Down { x: second + 3.0, y: top + 3.0 }, shown, heard)
+    w.input_with(mut s, .Up { x: second + 3.0, y: top + 3.0 }, shown, heard)
+    assert ids(s.dock) == ["a"]
+}

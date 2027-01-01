@@ -1,0 +1,59 @@
+/// Settings that other programs own, and what every other file here needs for values macOS hands over.
+namespace mac_windows
+
+pub shareable extern service Shared {
+    fn later(o: mac.Obj) -> mac.Obj = "CFAutorelease"
+    fn fresh(domain: mac.Obj) -> bool = "CFPreferencesAppSynchronize"
+    fn get(key: mac.Obj, domain: mac.Obj) -> Option<mac.Obj> = "CFPreferencesCopyAppValue"
+    fn put(key: mac.Obj, value: Option<mac.Obj>, domain: mac.Obj) = "CFPreferencesSetAppValue"
+    fn home() -> Option<mac.Obj> = "NSHomeDirectory"
+    /// The number of Perch's own process.
+    fn me() -> i32 = "getpid"
+}
+
+/// Takes a value macOS made for Perch and lets the pool around release it. Every result of a function
+/// with Create or Copy in its name goes through here, so none is forgotten on an early way out.
+pub fn owned(made: Option<mac.Obj>) -> Option<mac.Obj> needs { Shared } {
+    let .Some(o) = made else { return .None }
+    .Some(Shared.later(o))
+}
+
+/// The value itself when it is of that kind. What another program saved can be anything.
+pub fn if_kind(got: Option<mac.Obj>, cls: objc.ObjcClass) -> Option<mac.Obj> needs { mac.Value } {
+    let .Some(o) = got else { return .None }
+    if mac.Value.is_kind(o, cls) { .Some(o) } else { .None }
+}
+
+/// The text of a value that is one.
+pub fn text_if(got: Option<mac.Obj>) -> Option<str> needs { mac.Value, mac.Text } {
+    if if_kind(got, mac.Value.string_cls()) is .Some(o) { .Some(mac.str_of(.Some(o))) } else { .None }
+}
+
+/// The user's own folder, without a slash at its end. Any thread.
+pub fn home_folder() -> str needs { Shared, mac.Text, mac.Pool } { mac.pooled() { mac.str_of(Shared.home()) } }
+
+/// The setting `key` of the program `domain`, read fresh. Lives as long as the pool around. Any thread.
+pub fn setting_of(domain: str, key: str) -> Option<mac.Obj> needs { Shared, mac.Text } {
+    let .Some(d) = mac.ns(domain) else { return .None }
+    let .Some(k) = mac.ns(key) else { return .None }
+    let _ = Shared.fresh(d)
+    owned(Shared.get(k, d))
+}
+
+/// A yes or no of another program. `None` when it is not set or is something else. Any thread.
+pub fn flag_of(domain: str, key: str) -> Option<bool> needs { Shared, mac.Value, mac.Text, mac.Pool } {
+    mac.pooled() {
+        match if_kind(setting_of(domain, key), mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.bool_of(o)), .None => .None }
+    }
+}
+
+/// Sets a yes or no of another program, or removes it with `None`. False when macOS did not save it.
+/// Any thread.
+pub fn set_flag_of(domain: str, key: str, on: Option<bool>) -> bool needs { Shared, mac.Value, mac.Text, mac.Pool } {
+    mac.pooled() {
+        let .Some(d) = mac.ns(domain) else { return false }
+        let .Some(k) = mac.ns(key) else { return false }
+        Shared.put(k, match on { .Some(v) => .Some(mac.yes_no(v)), .None => .None }, d)
+        Shared.fresh(d)
+    }
+}

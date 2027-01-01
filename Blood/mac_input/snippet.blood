@@ -1,0 +1,107 @@
+/// What is typed, watched for the triggers of the snippets. Only as many characters as the longest
+/// trigger has are remembered, and only until the next click, arrow or shortcut.
+namespace mac_input
+
+pub struct Snippets {
+    pub on: bool = false
+    /// The triggers, the longest first, each with its place in the list they came from.
+    priv triggers: Vec<(str, i64)> = []
+    priv longest: u64 = 0
+    /// Counts the lists, so that a hit is never looked up in a list that came later.
+    priv edition: i64 = 0
+    priv recent: str = ""
+    priv taken: std.Set<u16> = std.Set.new()
+}
+
+/// True for a trigger that can work: two characters or more, with no space in it.
+pub fn is_trigger(text: str) -> bool {
+    for c in text.chars() { if std.text.is_whitespace(c) { return false } }
+    std.text.grapheme_count(text) >= 2
+}
+
+/// Takes a new list of triggers, in the order of the snippets, and gives the number of the list. A
+/// snippet without text is passed as an empty trigger, so that the places stay the same.
+pub fn Snippets.load(mut s: Snippets, triggers: [str]) -> i64 {
+    let usable: Vec<(str, i64)> = []
+    let place: i64 = 0
+    for t in triggers {
+        if is_trigger(t) { usable.push((t.clone(), place)) }
+        place += 1
+    }
+    usable.sort_by_key({ one => -std.text.grapheme_count(one.0).to_i64() })
+    s.longest = if usable.is_empty() { 0 } else { std.text.grapheme_count(usable[0].0) }
+    s.triggers = usable
+    s.recent = ""
+    s.edition += 1
+    s.edition
+}
+
+/// True when typing has to be watched.
+pub fn Snippets.wanted(s: Snippets) -> bool { s.on && !s.triggers.is_empty() }
+
+/// Another app in front means another text field: what was typed before does not count.
+pub fn Snippets.forget(mut s: Snippets) { s.recent = "" }
+
+pub fn Snippets.reset(mut s: Snippets) {
+    s.recent = ""
+    s.taken.clear()
+}
+
+/// Keys that move the cursor or leave the field.
+priv fn leaves(code: u16) -> bool {
+    code is KEY_RETURN | KEY_ENTER | KEY_TAB | KEY_ESCAPE | KEY_LEFT | KEY_RIGHT | KEY_UP_ARROW | KEY_DOWN_ARROW | KEY_HOME | KEY_END | KEY_PAGE_UP
+        | KEY_PAGE_DOWN | KEY_FORWARD_DELETE
+}
+
+/// True when a key press completed a trigger and is kept from the app.
+pub fn Snippets.see(mut s: Snippets, e: Event, mut out: Vec<Act>) -> bool {
+    if !s.wanted() { return false }
+    match e.kind {
+        mac.LEFT_DOWN | mac.RIGHT_DOWN => { s.forget(); false }
+        mac.KEY_UP => s.taken.remove(e.code)
+        mac.KEY_DOWN => {
+            if e.has(COMMAND) || e.has(CONTROL) || leaves(e.code) { s.forget(); return false }
+            if e.code == KEY_DELETE {
+                s.recent = without_last(s.recent)
+                return false
+            }
+            s.typed(e, mut out)
+        }
+        _ => false
+    }
+}
+
+priv fn without_last(text: str) -> str {
+    if text.is_empty() { return "" }
+    text[0..std.text.prev_grapheme(text, text.len())].clone()
+}
+
+/// The last `count` characters of a text.
+priv fn last_of(text: str, count: u64) -> str {
+    let at = text.len()
+    let left = count
+    while left > 0 && at > 0 {
+        at = std.text.prev_grapheme(text, at)
+        left -= 1
+    }
+    text[at..text.len()].clone()
+}
+
+priv fn Snippets.typed(mut s: Snippets, e: Event, mut out: Vec<Act>) -> bool {
+    if e.typed.count == 0 || s.longest == 0 { return false }
+    let typed = e.typed.text()
+    s.recent = last_of("${s.recent}$typed", s.longest)
+    for (trigger, index) in s.triggers {
+        if !ends_in(s.recent, trigger) { continue }
+        s.recent = ""
+        s.taken.insert(e.code)
+        // The last character of the trigger never reaches the app, so one less is erased.
+        let erase = std.text.grapheme_count(trigger).to_i64() - std.text.grapheme_count(typed).to_i64()
+        tell(.SnippetHit { index, erase: std.num.max(erase, 0), edition: s.edition }, mut out)
+        return true
+    }
+    false
+}
+
+/// True when whole characters at the end of `text` are `tail`.
+priv fn ends_in(text: str, tail: str) -> bool { last_of(text, std.text.grapheme_count(tail)) == tail }

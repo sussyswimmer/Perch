@@ -1,0 +1,59 @@
+/// Short sounds: a chime at the end of a timer, a system sound, the alert.
+namespace mac_sound
+
+pub extern service Chime {
+    @objc_class("NSSound") fn cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithData:") fn of_data(fresh: mac.Obj, wav: mac.Obj) -> Option<mac.Obj>
+    @objc("soundNamed:") fn named(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("setVolume:") fn set_volume(s: mac.Obj, level: f32)
+    @objc("play") fn play(s: mac.Obj) -> bool
+    @objc("stop") fn stop(s: mac.Obj) -> bool
+    @objc("isPlaying") fn is_playing(s: mac.Obj) -> bool
+    fn beep() = "NSBeep"
+}
+
+/// A sound Perch keeps for as long as it plays. `end_sound` stops it and lets it go.
+@derive(Copy, Eq, Show)
+pub struct Sound { priv handle: i64 = 0 }
+
+/// Before the first sound.
+pub fn Sound.none() -> Sound { Sound {} }
+
+/// Plays the bytes of a sound file once, at a volume from 0 to 1, after ending the sound that was
+/// in `now`: there is one at a time. False when macOS cannot read the bytes or has no output. For
+/// the loop only.
+pub fn play_sound(mut now: Sound, wav: [u8], volume: f64) -> bool needs { Chime, mac.Value } {
+    end_sound(mut now)
+    let .Some(made) = Chime.of_data(Chime.alloc(Chime.cls()), mac.data_of(wav)) else { return false }
+    Chime.set_volume(made, within_one(volume).to_f32())
+    now = Sound { handle: made.number() }
+    if Chime.play(made) { return true }
+    end_sound(mut now)
+    false
+}
+
+/// Whether the sound still plays. For the loop only.
+pub fn is_sounding(now: Sound) -> bool needs { Chime } {
+    let .Some(s) = mac.Obj.of(now.handle) else { return false }
+    Chime.is_playing(s)
+}
+
+/// Stops the sound and frees it. A second call does nothing. For the loop only.
+pub fn end_sound(mut now: Sound) needs { Chime, mac.Value } {
+    let .Some(s) = mac.Obj.of(now.handle) else { return }
+    now = Sound {}
+    let _ = Chime.stop(s)
+    mac.Value.release(s)
+}
+
+/// Plays one of macOS's own sounds, such as "Tink". False when there is none of that name or it
+/// plays already. For the loop only.
+pub fn play_named(name: str) -> bool needs { Chime, mac.Text } {
+    let .Some(n) = mac.ns(name) else { return false }
+    let .Some(s) = Chime.named(Chime.cls(), n) else { return false }
+    Chime.play(s)
+}
+
+/// The alert sound the person chose. For the loop only.
+pub fn beep() needs { Chime } { Chime.beep() }

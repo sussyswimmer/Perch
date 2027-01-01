@@ -1,0 +1,326 @@
+/// Icons that move: a GIF, an animated PNG, WebP or HEIC, a short movie, or a folder of numbered
+/// pictures, read once and written down as two files of Perch's own.
+namespace mac_screen
+
+pub shareable extern service Disk {
+    @objc_class("NSFileManager") fn cls() -> objc.ObjcClass
+    @objc("defaultManager") fn files(c: objc.ObjcClass) -> mac.Obj
+    @objc("contentsOfDirectoryAtPath:error:") fn names(f: mac.Obj, path: mac.Obj, error: u64) -> Option<mac.Obj>
+    @objc("createDirectoryAtPath:withIntermediateDirectories:attributes:error:") fn make_folder(f: mac.Obj, path: mac.Obj, parents: bool, facts: Option<mac.Obj>, mut error: Option<mac.Obj>) -> bool
+    @objc("removeItemAtPath:error:") fn remove(f: mac.Obj, path: mac.Obj, error: u64) -> bool
+    @objc("sortedArrayUsingSelector:") fn sorted(list: mac.Obj, how: objc.ObjcSel) -> mac.Obj
+    @objc("localizedDescription") fn why(error: mac.Obj) -> Option<mac.Obj>
+}
+
+priv const NOT_READ: str = "That file is not a picture or a film Perch can read."
+priv const NOT_USED: str = "That picture cannot be used."
+
+/// The seconds a frame stays, or nothing when the file does not say.
+priv fn delay_of(source: mac.Obj, at: u64) -> Option<f64> needs { Work } {
+    let .Some(all) = ImageIo.facts(source, at, .None) else { return .None }
+    defer Cg.release(all)
+    for kind in ["{GIF}", "{PNG}", "{WebP}", "{HEICS}"] {
+        let part = mac.entry(.Some(all), kind)
+        if part is .None { continue }
+        for name in ["UnclampedDelayTime", "DelayTime"] {
+            let .Some(time) = mac.entry(part, name) else { continue }
+            if mac.Value.is_kind(time, mac.Value.number_cls()) { return .Some(mac.Value.f64_of(time)) }
+            break
+        }
+    }
+    .None
+}
+
+/// The delay of every frame, or none at all when one frame has no delay: an icon file or a scan
+/// also holds several pictures, but only an animation says how long each stays.
+priv fn delays_of(source: mac.Obj) -> Vec<f64> needs { Work } {
+    let out: Vec<f64> = []
+    for i in 0..ImageIo.count(source) {
+        let .Some(delay) = mac.pooled({ => delay_of(source, i) }) else { return [] }
+        out.push(delay)
+    }
+    if out.len() > 1 { out } else { [] }
+}
+
+priv fn kept(image: mac.Obj) -> Option<Picture> needs { Work } {
+    let size = kept_size(Cg.width(image), Cg.height(image))
+    of_image(image, size.width, size.height, .High)
+}
+
+priv fn too_large(width: u64, height: u64) -> Option<str> {
+    if width > 0 && height > 0 && std.num.max(width, height) <= LARGEST_FRAME { return .None }
+    .Some("The picture is ${width} by ${height}. No side may be longer than ${LARGEST_FRAME} pixels.")
+}
+
+priv fn still(image: mac.Obj) -> Result<Film, str> needs { Work } {
+    let .Some(first) = as_it_is(image) else { return .Err(NOT_USED) }
+    let .Some(small) = kept(image) else { return .Err(NOT_USED) }
+    .Ok(Film { first, frames: [small], times: [0.0] })
+}
+
+/// Reads the frames of a plan one after the other, and keeps each of them small. `load` gives a
+/// retained image.
+priv fn sampled(stays: [f64], load: |u64| -> Option<mac.Obj>) -> Result<Film, str> needs { Work } {
+    let plan = plan(stays)
+    let film = Film { trimmed: plan.trimmed }
+    for pick in plan.picks {
+        let problem: Option<str> = mac.pooled() {
+            let .Some(image) = load(pick.index) else { return .Some("Frame ${pick.index + 1} cannot be read.") }
+            defer Cg.release(image)
+            if too_large(Cg.width(image), Cg.height(image)) is .Some(why) { return .Some(why) }
+            if film.frames.is_empty() { film.first = as_it_is(image) ?? Picture {} }
+            let .Some(small) = kept(image) else { return .Some("Frame ${pick.index + 1} cannot be used.") }
+            film.frames.push(small)
+            film.times.push(pick.time)
+            .None
+        }
+        if problem is .Some(why) { return .Err(why) }
+    }
+    if film.frames.is_empty() { .Err("The film has no frames.") } else { .Ok(film) }
+}
+
+/// The names of the pictures in a folder in the order the Finder shows them, without hidden ones.
+priv fn numbered_names(folder: str) -> Vec<str> needs { Work } {
+    let .Some(path) = mac.ns(folder) else { return [] }
+    let .Some(names) = Disk.names(Disk.files(Disk.cls()), path, 0) else { return [] }
+    let sorted = Disk.sorted(names, Names.selector(c"localizedStandardCompare:"))
+    [n.clone() for n in mac.texts_of(.Some(sorted)) if !n.starts_with(".") && kind_by_name(n) is .Picture]
+}
+
+priv fn numbered(folder: str, fps: f64) -> Result<Film, str> needs { Work } {
+    if !(fps >= 1.0 && fps <= 120.0) { return .Err("The pictures of a folder can play at 1 to 120 a second.") }
+    let names = numbered_names(folder)
+    if names.len() < 2 { return .Err("The folder needs at least two pictures, numbered in the order they play, such as frame-001.png.") }
+    sampled([1.0 / fps for _ in names]) { i =>
+        let .Some(source) = open_picture(std.path.join(folder, names[i])) else { return .None }
+        defer Cg.release(source)
+        widest(source)
+    }
+}
+
+/// A film where nothing moves for a while can have no picture for that time: the one before it stays
+/// up. A film can also say that it is longer than its pictures go, and then it ends with the last of them.
+priv fn movie(path: str) -> Result<Film, str> needs { Work } {
+    let unread = "That film cannot be read. Perch plays the MP4, MOV and M4V files that open in QuickTime Player."
+    let .Some(asset) = asset_at(path) else { return .Err(unread) }
+    let .Some(track) = first_track(asset) else { return .Err(unread) }
+    let range = Video.range(track)
+    let length = range.length.seconds() ?? 0.0
+    if !(length > 0.0) { return .Err(unread) }
+    let size = Video.size(track)
+    if too_large(pixels(std.f64.abs(size.width), 0), pixels(std.f64.abs(size.height), 0)) is .Some(why) { return .Err(why) }
+    let beat = beat(length, Video.rate(track).to_f64(), Video.shortest(track).seconds() ?? 0.0)
+    let taker = taker_of(asset, 1024, true)
+    let film = Film {}
+    let waiting = 0.0
+    for i in 0..beat.count {
+        let got = mac.pooled() {
+            let at = Video.sum(range.start, moment(i.to_f64() * beat.step + beat.offset))
+            let .Some(image) = Video.take(taker, at, 0, 0) else { return false }
+            defer Cg.release(image)
+            let .Some(small) = kept(image) else { return false }
+            if i == 0 { film.first = as_it_is(image) ?? Picture {} }
+            film.frames.push(small)
+            true
+        }
+        if !got && i == 0 { return .Err("The frames of that film cannot be read.") }
+        if !got { waiting += beat.step; continue }
+        let n = film.times.len()
+        if n > 0 { film.times[n - 1] += waiting }
+        film.times.push(beat.step)
+        waiting = 0.0
+    }
+    film.trimmed = waiting == 0.0 && length > FILM_LONGEST + 0.05
+    .Ok(film)
+}
+
+/// Reads what an icon can be made from: a picture, a film, or a folder of numbered pictures, which
+/// plays at `fps` pictures a second. A picture that does not move gives one frame. What goes wrong
+/// is said in words for the person. Waits, so it belongs on a worker.
+pub fn read_film(path: str, fps: f64) -> Result<Film, str> needs { Work } {
+    mac.pooled() {
+        let .Some(folder) = is_folder(path) else { return .Err("There is no file at ${path}.") }
+        if folder { return numbered(path, fps) }
+        if kind_by_name(path) is .Movie { return movie(path) }
+        let .Some(source) = open_picture(path) else { return .Err(NOT_READ) }
+        defer Cg.release(source)
+        if ImageIo.count(source) == 0 { return .Err(NOT_READ) }
+        let delays = delays_of(source)
+        if !delays.is_empty() { return sampled(stays_of(delays)) { i => ImageIo.image(source, i, .None) } }
+        let .Some(image) = widest(source) else { return .Err(NOT_READ) }
+        defer Cg.release(image)
+        still(image)
+    }
+}
+
+/// Writes frames as an animated PNG that plays once. False when it could not. Waits, so it belongs on a worker.
+pub fn save_film(frames: [Picture], times: [f64], path: str) -> bool needs { Work } {
+    if frames.len() == 0 || frames.len() != times.len() { return false }
+    mac.pooled() {
+        let .Some(url) = mac.file_url(path) else { return false }
+        let .Some(kind) = mac.ns(Format.Png.type_name()) else { return false }
+        let .Some(writer) = ImageIo.write_url(url, kind, frames.len(), .None) else { return false }
+        defer Cg.release(writer)
+        ImageIo.describe(writer, png_facts("LoopCount", mac.int(1)))
+        for i in 0..frames.len() {
+            let .Some(image) = to_image(frames[i]) else { return false }
+            ImageIo.add(writer, image, .Some(png_facts("DelayTime", mac.real(times[i]))))
+            Cg.release(image)
+        }
+        ImageIo.finish(writer)
+    }
+}
+
+priv fn png_facts(name: str, value: mac.Obj) -> mac.Obj needs { mac.Value, mac.Text } {
+    let inner = table()
+    put(inner, name, value)
+    let outer = table()
+    put(outer, "{PNG}", inner)
+    outer
+}
+
+/// The frames of a film Perch wrote, unpacked and ready to draw. Nothing for any other file. Waits,
+/// so it belongs on a worker.
+pub fn load_film(path: str) -> Option<Film> needs { Work } {
+    mac.pooled() {
+        let .Some(source) = open_picture(path) else { return .None }
+        defer Cg.release(source)
+        let count = ImageIo.count(source)
+        if count < 2 || count > MOST_FRAMES { return .None }
+        let film = Film {}
+        for i in 0..count {
+            let .Some(frame) = mac.pooled({ => small_frame(source, i) }) else { return .None }
+            film.frames.push(frame)
+            film.times.push(delay_of(source, i) ?? 1.0 / FILM_RATE)
+        }
+        film.first = film.frames[0].clone()
+        .Some(film)
+    }
+}
+
+priv fn small_frame(source: mac.Obj, at: u64) -> Option<Picture> needs { Work } {
+    let now = table()
+    put(now, AT_ONCE, mac.yes_no(true))
+    let .Some(image) = ImageIo.image(source, at, .Some(now)) else { return .None }
+    defer Cg.release(image)
+    if Cg.width(image) > FILM_SIDE || Cg.height(image) > FILM_SIDE { return .None }
+    as_it_is(image)
+}
+
+/// An icon written to the icons folder and not yet given to an app or folder.
+@derive(Copy, Eq, Show)
+pub struct MadeIcon {
+    /// How many frames it plays. 1 for a picture that does not move.
+    pub frames: u64
+    /// How long it plays, in seconds.
+    pub length: f64
+    pub trimmed: bool
+    /// The last frame looks like the first, so the icon comes to rest without a jump.
+    pub closes: bool
+}
+
+/// What an icon is made from, and where it goes.
+@derive(Eq, Show)
+pub struct Making {
+    pub from: str = ""
+    /// Pictures a second, for a folder of pictures. Films and GIFs carry their own times.
+    pub fps: f64 = FILM_RATE
+    /// Takes the background away. For a picture that does not move.
+    pub cut_out: bool = false
+    pub folder: str = ""
+    /// The name without an ending. The still picture is `name.png`, the film `name.film.png`.
+    pub name: str = ""
+}
+
+/// Reads a picture, a film or a folder of pictures and writes it down as an icon. What goes wrong is
+/// said in words for the person, and then nothing is left in the folder. Waits, so it belongs on a worker.
+pub fn make_icon(how: Making) -> Result<MadeIcon, str> needs { Work } {
+    mac.pooled() {
+        let film = match read_film(how.from, how.fps) { .Ok(f) => f, .Err(why) => return .Err(why) }
+        if how.cut_out {
+            if film.frames.len() != 1 { return .Err("Only a picture that does not move can have its background taken away. Draw the film on a transparent background instead.") }
+            let .Some(cut) = without_background(film.first, true) else { return .Err("No subject was found in the picture, so its background stays.") }
+            film.first = cut
+            film.frames = [film.first.clone()]
+        }
+        write_icon(film, how)
+    }
+}
+
+priv fn write_icon(film: Film, how: Making) -> Result<MadeIcon, str> needs { Work } {
+    // One film is drawn one way: when any frame can be seen through, every frame keeps its own
+    // outline, else every frame is cut to the rounded square of a Mac app icon.
+    let clear = film.frames.any({ f => shows_through(f) })
+    let .Some(rests) = as_icon(film.first, STILL_SIDE, !clear) else { return .Err(NOT_USED) }
+    let moves = film.frames.len() > 1
+    let drawn: Vec<Picture> = []
+    if moves {
+        for f in film.frames {
+            let .Some(one) = as_icon(f, FILM_SIDE, !clear) else { return .Err("A frame of the film cannot be used.") }
+            drawn.push(one)
+        }
+    }
+    if make_folder(how.folder) is .Some(why) { return .Err("Perch could not make its folder for icons. ${why}") }
+    let picture = std.path.join(how.folder, "${how.name}.png")
+    let reel = std.path.join(how.folder, "${how.name}.film.png")
+    if !save_picture(rests, picture, Writing {}) || (moves && !save_film(drawn, film.times, reel)) {
+        remove_file(picture)
+        remove_file(reel)
+        return .Err("The icon could not be saved.")
+    }
+    let length = 0.0
+    if moves { for t in film.times { length += t } }
+    .Ok(MadeIcon {
+        frames: std.num.max(drawn.len(), 1u64)
+        length
+        trimmed: film.trimmed
+        closes: !moves || apart(drawn[0], drawn[drawn.len() - 1]) < 0.02
+    })
+}
+
+/// Whether the path is a folder, or nothing when there is nothing at it.
+fn is_folder(path: str) -> Option<bool> needs { Work } {
+    let .Some(p) = mac.ns(path) else { return .None }
+    let files = Disk.files(Disk.cls())
+    if !mac.Apps.exists(files, p) { return .None }
+    .Some(Disk.names(files, p, 0) is .Some(_))
+}
+
+/// Makes a folder and those above it. Gives what went wrong.
+fn make_folder(path: str) -> Option<str> needs { Work } {
+    let .Some(p) = mac.ns(path) else { return .Some("") }
+    let error: Option<mac.Obj> = .None
+    if Disk.make_folder(Disk.files(Disk.cls()), p, true, .None, mut error) { return .None }
+    .Some(match error { .Some(e) => mac.str_of(Disk.why(e)), .None => "" })
+}
+
+fn remove_file(path: str) needs { Work } {
+    if mac.ns(path) is .Some(p) { let _ = Disk.remove(Disk.files(Disk.cls()), p, 0) }
+}
+
+/// Up to six frames of an icon side by side, on the grey of the dock, as a PNG for whoever made it
+/// to look at. Waits, so it belongs on a worker.
+pub fn strip(frames: [Picture]) -> Vec<u8> needs { Work } {
+    let shown = strip_picks(frames.len())
+    if shown.len() == 0 { return [] }
+    let edge: u64 = 128
+    let drawn: Option<Picture> = mac.pooled() {
+        drawn(edge * shown.len(), edge, .High) { canvas =>
+            Cg.ink(canvas, 0.16, 0.16, 0.16, 1.0)
+            Cg.fill(canvas, whole(edge * shown.len(), edge))
+            for i in 0..shown.len() {
+                let .Some(image) = to_image(frames[shown[i]]) else { continue }
+                Cg.paint(canvas, objc.CgRect.new((i * edge).to_f64(), 0.0, edge.to_f64(), edge.to_f64()), image)
+                Cg.release(image)
+            }
+        }
+    }
+    match drawn { .Some(p) => encode(p, Writing {}), .None => [] }
+}
+
+/// Which frames a strip shows: the first, the last and those evenly between.
+pub fn strip_picks(frames: u64) -> Vec<u64> {
+    let count = std.num.min(frames, 6u64)
+    if count == 0 { return [] }
+    [i * (frames - 1) / std.num.max(count - 1, 1u64) for i in 0..count]
+}

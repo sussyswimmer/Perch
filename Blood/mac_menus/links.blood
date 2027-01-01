@@ -1,0 +1,104 @@
+/// Links that open Perch (perch://...), and what the first event of the app says about its start.
+namespace mac_menus
+
+pub extern service Links {
+    @objc_class("NSAppleEventManager") fn cls() -> objc.ObjcClass
+    @objc("sharedAppleEventManager") fn manager(c: objc.ObjcClass) -> mac.Obj
+    @objc("setEventHandler:andSelector:forEventClass:andEventID:") fn take(m: mac.Obj, target: mac.Obj, act: objc.ObjcSel, class_code: u32, id: u32)
+    @objc("removeEventHandlerForEventClass:andEventID:") fn forget(m: mac.Obj, class_code: u32, id: u32)
+    @objc("currentAppleEvent") fn current(m: mac.Obj) -> Option<mac.Obj>
+    @objc("eventID") fn id(event: mac.Obj) -> u32
+    @objc("paramDescriptorForKeyword:") fn part(event: mac.Obj, keyword: u32) -> Option<mac.Obj>
+    @objc("stringValue") fn text(part: mac.Obj) -> Option<mac.Obj>
+    @objc("enumCodeValue") fn code(part: mac.Obj) -> u32
+    @objc_block("repeatable") fn on_start(f: (Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>
+    fn add_link(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("perch_menus_link") fn link_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+}
+
+/// What links need of macOS.
+pub layer LinkWork = { Links, mac.Target, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime }
+
+/// Apple events are named with four letters in one number.
+fn four(letters: [u8; 4]) -> u32 {
+    let out: u32 = 0
+    for c in letters { out = out << 8 | c.to_u32() }
+    out
+}
+
+/// The class and the name of the event are the same four letters.
+const GET_LINK: u32 = 0x4755_524C  // GURL
+const DIRECT: u32 = 0x2D2D_2D2D  // ----
+const OPEN_APP: u32 = 0x6F61_7070  // oapp
+const WHY_OPENED: u32 = 0x7072_6474  // prdt
+const AT_LOGIN: u32 = 0x6C67_6974  // lgit
+
+@c_fn("perch_menus_link")
+pub fn link_body(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>, _reply: Option<mac.Obj>) {
+    provide { Links, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+        let .Some(e) = event else { return }
+        let .Some(part) = Links.part(e, DIRECT) else { return }
+        let .Some(text) = Links.text(part) else { return }
+        let box = mac.Inbox { reader: -1, writer: mac.recall(me, c"perchWriter").to_i32() }
+        hand_over(box, mac.recall(me, c"perchMark").to_u32(), 0, .Some(text))
+    }
+}
+
+priv fn link_class() -> Option<objc.ObjcClass> needs { LinkWork } {
+    if mac.known_class(c"PerchLinks") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(mac.Target.root(), c"PerchLinks", 0) else { return .None }
+    let _ = Links.add_link(made, sel(c"opened:with:"), Links.link_body(), c"v@:@@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Perch hears of its links until `LinkDoor.close`.
+@derive(Copy, Eq)
+pub struct LinkDoor { priv target: mac.Obj }
+
+/// Takes the links that open Perch. Each comes as a `.Job` note with `tag`; read it with
+/// `link_of`. Call it before the first window, so that the link that started Perch is not missed.
+/// Only links of the kinds named in Perch's Info.plist arrive. For the loop only.
+pub fn take_links(tag: u32, box: mac.Inbox) -> Option<LinkDoor> needs { LinkWork } {
+    let .Some(cls) = link_class() else { return .None }
+    let target = mac.Class.fresh(cls)
+    mac.remember(target, c"perchWriter", box.writer.to_i64())
+    mac.remember(target, c"perchMark", tag.to_i64())
+    Links.take(Links.manager(Links.cls()), target, sel(c"opened:with:"), GET_LINK, GET_LINK)
+    .Some(LinkDoor { target })
+}
+
+/// Ends it. Do not use the door afterwards.
+pub fn LinkDoor.close(d: LinkDoor) needs { Links, mac.Value } {
+    Links.forget(Links.manager(Links.cls()), GET_LINK, GET_LINK)
+    mac.Value.release(d.target)
+}
+
+/// The link in a note from `take_links`, as it was written. Any web page can open one. Ends what
+/// the note carries, so read it once.
+pub fn link_of(note: mac.Note) -> str needs { mac.Value, mac.Text } { heard(note) }
+
+/// Whether the event being handled says that macOS opened Perch as a login item.
+fn login_mark() -> bool needs { Links } {
+    let .Some(e) = Links.current(Links.manager(Links.cls())) else { return false }
+    if Links.id(e) != OPEN_APP { return false }
+    let .Some(part) = Links.part(e, WHY_OPENED) else { return false }
+    Links.code(part) == AT_LOGIN
+}
+
+/// Tells how Perch was started, as `.Job` notes with `tag` while the app gets ready: `a` is 1 when
+/// macOS says it is a login item. Two notes come, and either may say so. The answer is there only
+/// for that moment, so call this before the first window. For the loop only.
+pub fn watch_start(tag: u32, box: mac.Inbox) -> Watch needs { NoticeWork, Links } {
+    let out = new_watch()
+    let center = center_of(.Here)
+    for name in ["NSApplicationWillFinishLaunchingNotification", "NSApplicationDidFinishLaunchingNotification"] {
+        let .Some(n) = mac.ns(name) else { continue }
+        let told = Links.on_start() { _ =>
+            let _ = box.put(mac.Note { kind: .Job, tag, a: if login_mark() { 1 } else { 0 } })
+        }
+        keep(out, center, mac.Workspace.observe(center, n, .None, .None, told))
+        objc.block_release(move told)
+    }
+    out
+}

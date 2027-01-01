@@ -1,0 +1,145 @@
+/// What Perch types, clicks and moves, and the small decisions of pointer.blood, trackpad.blood,
+/// monitor.blood, remap.blood and layout.blood.
+namespace mac_input
+
+test "a text is typed sixteen units at a time" {
+    assert stretches("").is_empty()
+    assert stretches("short").len() == 1
+    let parts = stretches("0123456789abcdefXYZ")
+    assert parts.len() == 2
+    assert parts[0].len() == 16
+    assert parts[1].len() == 3
+}
+
+test "a character of two units stays whole" {
+    let text = "0123456789abcde😀z"
+    let parts = stretches(text)
+    assert parts.len() == 2
+    assert parts[0].len() == 15
+    assert parts[1].len() == 3
+    let all = ""
+    for p in parts { all.push(std.utf16.utf16_to_utf8_lossy(p)) }
+    assert all == text
+}
+
+test "one short line is typed and the rest is pasted" {
+    assert is_typed("Kind regards")
+    assert !is_typed("a\nb")
+    assert !is_typed("a\u{2028}b")
+    let long = ""
+    for _ in 0..160 { long.push("é") }
+    assert is_typed(long)
+    long.push("x")
+    assert !is_typed(long)
+}
+
+test "keys carry what a real keyboard adds" {
+    assert full_flags(KEY_LEFT, SHIFT) == SHIFT | GLOBE | KEYPAD
+    assert full_flags(KEY_END, 0) == GLOBE
+    assert full_flags(122, COMMAND) == COMMAND | GLOBE
+    assert full_flags(KEY_C, COMMAND) == COMMAND
+    assert full_flags(KEY_F18, 0) == 0
+}
+
+test "the pointer glides in two to fourteen steps" {
+    let start = Place { x: 0.0, y: 0.0 }
+    assert glide_places(start, Place { x: 10.0, y: 0.0 }).len() == 2
+    assert glide_places(start, Place { x: 300.0, y: 400.0 }).len() == 8
+    let far = glide_places(start, Place { x: 3000.0, y: 400.0 })
+    assert far.len() == 14
+    assert far[13] == Place { x: 3000.0, y: 400.0 }
+    // Slow at the start, half way in the middle.
+    assert far[0].x < 3000.0 / 14.0
+    assert (far[6].x - 1500.0).abs() < 0.001
+    assert glide_places(start, Place { x: std.f64.NAN, y: 0.0 }).len() == 2
+}
+
+test "a drag goes through every place" {
+    let start = Place { x: 0.0, y: 0.0 }
+    assert drag_places(start, []).is_empty()
+    let one = drag_places(start, [Place { x: 24.0, y: 0.0 }])
+    assert one.len() == 24
+    assert (one[0].x - 1.0).abs() < 0.001
+    assert one[23] == Place { x: 24.0, y: 0.0 }
+    let many: Vec<Place> = [Place { x: i.to_f64(), y: 5.0 } for i: i64 in 0..12]
+    let path = drag_places(start, many)
+    assert path.len() == 48
+    assert path[3] == many[0]
+    assert path[47] == many[11]
+}
+
+test "the pointer hides when it lies still" {
+    assert pointer_turn(false, 2.9, 3.0) == .Nothing
+    assert pointer_turn(false, 3.0, 3.0) == .Hide
+    assert pointer_turn(false, 0.9, 0.0) == .Nothing
+    assert pointer_turn(false, 1.0, 0.0) == .Hide
+    assert pointer_turn(true, 0.2, 3.0) == .Show
+    assert pointer_turn(true, 0.3, 3.0) == .Nothing
+}
+
+test "a map of keys made by someone else is seen" {
+    assert no_map("")
+    assert no_map("(null)\n")
+    assert no_map("(\n)\n")
+    assert !no_map("(\n        {\n        HIDKeyboardModifierMappingDst = 30064771181;\n        HIDKeyboardModifierMappingSrc = 30064771129;\n    }\n)")
+}
+
+fn hand(ids: [i32], x: f64) -> Vec<Finger> { [Finger { id, x: x + id.to_f64() / 10.0, y: 0.5 } for id in ids] }
+
+test "three fingers that land and lift are a tap" {
+    let t = FingerTap {}
+    assert !t.see(hand([1], 0.1), 10.0, 3)
+    assert !t.see(hand([1, 2, 3], 0.11), 10.02, 3)
+    assert !t.see(hand([2], 0.1), 10.2, 3)
+    assert t.see([], 10.3, 3)
+    // Nothing is left of the last one.
+    assert !t.see([], 10.31, 3)
+}
+
+test "other touches are no tap" {
+    let slow = FingerTap {}
+    assert !slow.see(hand([1, 2, 3], 0.1), 1.0, 3)
+    assert !slow.see([], 1.36, 3)
+    let four = FingerTap {}
+    assert !four.see(hand([1, 2, 3, 4], 0.1), 1.0, 3)
+    assert !four.see([], 1.1, 3)
+    let slid = FingerTap {}
+    assert !slid.see(hand([1, 2, 3], 0.1), 1.0, 3)
+    assert !slid.see(hand([1, 2, 3], 0.14), 1.05, 3)
+    assert !slid.see(hand([1, 2, 3], 0.1), 1.1, 3)
+    assert !slid.see([], 1.15, 3)
+}
+
+test "a tap has three to five fingers" {
+    assert tap_fingers(3.0) == 3
+    assert tap_fingers(1.0) == 3
+    assert tap_fingers(4.9) == 4
+    assert tap_fingers(9.0) == 5
+    assert tap_fingers(std.f64.NAN) == 3
+}
+
+test "a rule holds its keys and nothing else" {
+    let escape = Watch { kind: mac.KEY_DOWN, code: KEY_ESCAPE, window: 7 }
+    let up = Watch { kind: mac.KEY_DOWN, code: KEY_UP_ARROW, window: 7 }
+    let click = Watch { kind: mac.LEFT_DOWN, window: 7 }
+    let some = Rule { keep: some_keys([KEY_ESCAPE, KEY_UP_ARROW, 200]) }
+    assert some.holds(escape)
+    assert some.holds(up)
+    assert !some.holds(Watch { kind: mac.KEY_DOWN, code: KEY_V })
+    assert !some.holds(click)
+    assert !Rule { keep: some_keys([]) }.holds(escape)
+    assert Rule { keep: .EveryKey }.holds(up)
+    assert !Rule { keep: .EveryKey }.holds(click)
+    assert Rule { keep: .Everything }.holds(click)
+    assert !Rule {}.holds(escape)
+    assert Rule { keep: .Everything, window: 7 }.holds(click)
+    assert !Rule { keep: .Everything, window: 8 }.holds(click)
+}
+
+test "signs one cannot see are not the name of a key" {
+    assert visible([0x61]) == "a"
+    assert visible([0x1B]) == ""
+    assert visible([0x7F]) == ""
+    assert visible([0xF1]) == "ñ"
+    assert visible([]) == ""
+}

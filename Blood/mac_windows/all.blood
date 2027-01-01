@@ -1,0 +1,18 @@
+/// Everything the loop or `main` has to provide for this package, in one name.
+///
+/// `OwnApp` and `Screens` belong to the main thread, so a worker cannot be given this layer. It gets
+/// `ForWorkers`, which has all the rest. `std.Unsafe` stands beside either one, because Blood takes it
+/// only where it is written out: `provide { std.Unsafe, mac_windows.All }`.
+namespace mac_windows
+
+pub layer ForWorkers = {
+    Ax, Shared, Running, Lists, Shown, Spaces, Observing, Mouse,
+    mac.Workspace, mac.Apps, mac.Defaults, mac.Loader, mac.Value, mac.Text, mac.Pool
+}
+
+pub layer All = { ForWorkers, OwnApp, Screens }
+
+/// What works with these calls and remembers something between two of them, so there is only one of
+/// each: the system Dock and the glide of windows. `main` also has the files, the processes and the
+/// clock for them.
+pub layer Helpers = { DockDesk.Live, SystemDock.Live, Traveller.Live, Glider.Live }

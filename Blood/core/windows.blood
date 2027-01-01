@@ -6,6 +6,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     let x = (s.dock.screen.w - size.w) / 2.0
     sh.window_with(.Dock, "Perch", ui.app.WindowSpec { kind: .OverlayHud { size, origin: .Some(ui.app.Point.new(x, 0.0)) } })
     sh.every("apps", std.time.seconds(3), .LookAtApps)
+    if s.dock.needs_pointer(s.prefs) { sh.every("pointer", std.time.millis(120), .LookAtPointer) }
     if s.dock.needs_seconds() { sh.every("second", std.time.seconds(1), .Second) }
 }
 

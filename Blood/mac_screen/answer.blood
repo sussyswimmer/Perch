@@ -1,0 +1,31 @@
+/// Answers macOS gives later, on a thread of its own: each becomes one note for the loop.
+///
+/// In every note of this package `tag` is the number the caller gave, `b` the handle of what was made
+/// and `a` the handle of the error, 0 when there is none. Each has to be ended once: by the function
+/// that reads it, or by `let_go`.
+namespace mac_screen
+
+/// Keeps what was made and what went wrong, and tells the loop. Safe on any thread.
+fn answer(box: mac.Inbox, tag: u32, made: Option<mac.Obj>, failed: Option<mac.Obj>) needs { mac.Value, mac.Pipe } {
+    let note = mac.Note { kind: .Job, tag, a: kept_number(failed), b: kept_number(made) }
+    // A full pipe takes no note, so nobody would end them.
+    if !box.put(note) { drop_handles(note) }
+}
+
+priv fn kept_number(o: Option<mac.Obj>) -> i64 needs { mac.Value } {
+    match o { .Some(held) => mac.Value.retain(held).number(), .None => 0 }
+}
+
+priv fn drop_handles(note: mac.Note) needs { mac.Value } {
+    for n in [note.a, note.b] { if mac.Obj.of(n) is .Some(o) { mac.Value.release(o) } }
+}
+
+/// Ends an answer nobody wants any more, such as one that came too late. Only for the notes this
+/// package says to give back. On any thread.
+pub fn let_go(note: mac.Note) needs { mac.Value } { drop_handles(note) }
+
+/// What went wrong, in the words of macOS, or nothing. Ask before the answer is ended. On any thread.
+pub fn why_failed(note: mac.Note) -> Option<str> needs { mac.Apps, mac.Text } {
+    let .Some(error) = mac.Obj.of(note.a) else { return .None }
+    .Some(mac.str_of(mac.Apps.why(error)))
+}

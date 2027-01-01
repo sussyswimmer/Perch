@@ -1,0 +1,160 @@
+/// What to do with the system Dock: decisions only, nothing here touches the Mac.
+///
+/// Perch hides the system Dock with the Dock's own auto-hide and a delay so long that resting the
+/// pointer at the edge never brings it up. macOS can still show a hidden Dock in other ways (a drag
+/// to its edge, the pointer on its edge while it restarts), and a Dock shown at the bottom stays up
+/// for as long as the pointer is on it, which is exactly where Perch is. So the Dock is also moved
+/// to the right edge: if it ever does come up, it is not behind Perch.
+namespace mac_windows
+
+/// The seconds the Dock waits before it slides in. Long enough that it never does.
+pub const HIDDEN_DELAY: f64 = 1000.0
+/// The screen edge the Dock stands at while it is hidden.
+pub const PARKED_EDGE: str = "right"
+
+/// The Dock's own settings. `None` for one that is not set, or that holds something else than it should.
+@derive(Eq, Show)
+pub struct DockState {
+    pub autohide: Option<bool> = Option.None
+    pub delay: Option<f64> = Option.None
+    pub orientation: Option<str> = Option.None
+}
+
+/// Auto-hide with the long delay, whoever set it.
+pub fn DockState.is_delayed(s: DockState) -> bool { s.autohide == .Some(true) && (s.delay ?? 0.0) >= HIDDEN_DELAY }
+
+/// True while the Dock carries every setting Perch uses to hide it.
+pub fn DockState.is_hidden(s: DockState) -> bool { s.is_delayed() && s.orientation == .Some(PARKED_EDGE) }
+
+/// The user's own values, kept in Perch's settings while the Dock is hidden. An empty text means the
+/// value was not set, and goes back by removing it.
+@derive(Eq, Show)
+pub struct DockKept {
+    pub saved: bool = false
+    /// Another dock app had hidden the Dock before Perch did.
+    pub foreign: bool = false
+    /// "1", "0" or nothing.
+    pub autohide: str = ""
+    pub delay: str = ""
+    /// `None` until an edge was noted.
+    pub orientation: Option<str> = Option.None
+}
+
+/// One act on the Dock. Each is one run of a small program of macOS.
+@derive(Eq, Show)
+pub enum DockStep {
+    Autohide { on: bool }
+    /// In the form `defaults` takes: a number in words.
+    Delay { seconds: str }
+    Edge { name: str }
+    /// Removes a setting, so that the Dock uses its own value again.
+    Unset { key: str }
+    /// The Dock reads its settings when it starts.
+    Restart
+}
+
+priv const AUTOHIDE: str = "autohide"
+priv const DELAY: str = "autohide-delay"
+priv const ORIENTATION: str = "orientation"
+pub const DOCK_DOMAIN: str = "com.apple.dock"
+
+/// The program and its words for one act.
+pub fn DockStep.command(step: DockStep) -> (str, Vec<str>) {
+    match step {
+        .Autohide { on } => write_words(AUTOHIDE, "-bool", if on { "true" } else { "false" })
+        .Delay { seconds } => write_words(DELAY, "-float", seconds)
+        .Edge { name } => write_words(ORIENTATION, "-string", name)
+        .Unset { key } => (DEFAULTS.clone(), ["delete", DOCK_DOMAIN.clone(), key.clone()])
+        .Restart => ("/usr/bin/killall", ["Dock"])
+    }
+}
+
+priv const DEFAULTS: str = "/usr/bin/defaults"
+
+priv fn write_words(key: str, kind: str, value: str) -> (str, Vec<str>) {
+    (DEFAULTS.clone(), ["write", DOCK_DOMAIN.clone(), key.clone(), kind.clone(), value.clone()])
+}
+
+/// What Perch keeps of the Dock as it stands. The long delay is never kept as the user's value: it
+/// only ever comes from a dock app.
+priv fn snapshot(state: DockState, foreign: bool, orientation: Option<str>) -> DockKept {
+    let autohide = if foreign { "" } else { match state.autohide { .Some(on) => if on { "1" } else { "0" }, .None => "" } }
+    let delay = match state.delay { .Some(s) if !foreign && s < HIDDEN_DELAY => "${s}", _ => "" }
+    DockKept { saved: true, foreign, autohide: autohide.clone(), delay, orientation: orientation.clone() }
+}
+
+/// What has to be kept before the Dock is hidden, given what was kept before.
+pub fn kept_before_hiding(state: DockState, before: DockKept) -> DockKept {
+    let next = before.clone()
+    if !before.saved {
+        // A Dock that already has the long delay was hidden by another dock app, so its auto-hide
+        // values say nothing about what the user had before.
+        next = snapshot(state, state.is_delayed(), before.orientation)
+    } else if !state.is_delayed() && before.foreign {
+        // The other app has put the Dock back, so these are the user's own values.
+        next = snapshot(state, false, before.orientation)
+    }
+    // Otherwise the earlier values stand: the Dock was shown again after Perch hid it (its own
+    // shortcut, a crash), and what it holds now is partly Perch's own.
+
+    // The edge is kept once, while it is still the user's.
+    if next.orientation is .None { next.orientation = .Some((state.orientation ?? "").clone()) }
+    next
+}
+
+/// Hides the Dock. The auto-hide comes before the delay, and the restart comes last.
+pub fn hiding_steps() -> Vec<DockStep> {
+    [.Autohide { on: true }, .Delay { seconds: "${HIDDEN_DELAY}" }, .Edge { name: PARKED_EDGE.clone() }, .Restart]
+}
+
+/// Puts the user's values back. Each one goes back only if the Dock still holds Perch's value:
+/// anything changed by hand in the meantime stands. Auto-hide that another dock app had set is left
+/// as found when Perch quits; when the user asks for the Dock, it is shown either way.
+pub fn restoring_steps(state: DockState, kept: DockKept, user_asked: bool) -> Vec<DockStep> {
+    let steps: Vec<DockStep> = []
+    let edge = kept.orientation ?? ""
+    if state.orientation == .Some(PARKED_EDGE) && edge != PARKED_EDGE {
+        steps.push(if edge == "" { .Unset { key: ORIENTATION.clone() } } else { .Edge { name: edge.clone() } })
+    }
+    if (state.delay ?? 0.0) >= HIDDEN_DELAY && (user_asked || !kept.foreign) {
+        steps.push(if kept.delay == "" { .Unset { key: DELAY.clone() } } else { .Delay { seconds: kept.delay.clone() } })
+        // Auto-hide goes back only if it is still on. When the user switched it off since (the
+        // Dock's shortcut), that choice stands.
+        if state.autohide == .Some(true) {
+            steps.push(if kept.autohide == "" { .Unset { key: AUTOHIDE.clone() } } else { .Autohide { on: kept.autohide == "1" } })
+        }
+    }
+    if !steps.is_empty() { steps.push(.Restart) }
+    steps
+}
+
+priv const TRIES: u32 = 3
+priv const REST_SECONDS: f64 = 20.0
+
+/// True when the Dock came back and Perch should hide it again. After three times in a row that did
+/// not stick (a managed Mac, say) Perch stops, so the Dock is not restarted for ever.
+pub fn should_hide_again(state: DockState, failures: u32, seconds_since: Option<f64>) -> bool {
+    failures < TRIES && (match seconds_since { .Some(s) => s > REST_SECONDS, .None => true }) && !state.is_hidden()
+}
+
+/// The five lines the helper reads when Perch dies. The last one names the copy that wrote them:
+/// after an update the new copy writes its own, and the helper of the copy it replaced then leaves
+/// the Dock alone.
+pub fn ticket_text(kept: DockKept, pid: u32) -> str {
+    "${kept.orientation ?? ""}\n${kept.autohide}\n${kept.delay}\n${if kept.foreign { "1" } else { "0" }}\n${pid}\n"
+}
+
+/// True when this row of the window list is the Dock covering the main screen. The Dock keeps no
+/// such window on screen while it is hidden, so it is the sign that the Dock is showing.
+pub fn is_dock_over(w: WindowRow, screen: Rect, dock_layer: i64) -> bool {
+    w.owner == "Dock" && w.layer == dock_layer && (w.frame.w - screen.w).abs() < 2.0 && (w.frame.h - screen.h).abs() < 2.0
+}
+
+/// The line for Perch.log when the Dock stays on screen although it should be hidden, with what the
+/// pointer was doing, so that the cause can be found.
+pub fn showing_line(time: str, x: f64, y: f64, buttons: u64, dragging: bool, seconds_since: f64) -> str {
+    "$time system Dock on screen: pointer ${whole(x)},${whole(y)} buttons $buttons dragging ${if dragging { "yes" } else { "no" }} sinceHide ${whole(seconds_since)}s\n"
+}
+
+/// The nearest whole number, for a line people read. Nothing sensible comes out as 0.
+priv fn whole(v: f64) -> i64 { if v.abs() < 1e15 { v.round().to_i64() } else { 0 } }

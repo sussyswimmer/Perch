@@ -1,0 +1,221 @@
+/// Files, links and texts dragged into Perch's windows.
+///
+/// A clear view lies over the window and hears of every drag. Clicks go through it. Each thing that
+/// happens becomes a note, so the loop decides what to show and what to do with what was dropped.
+namespace mac_menus
+
+pub extern service Dropping {
+    fn add_answer(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_hit(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgPoint) -> Option<mac.Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("perch_menus_drag_enter") fn enter_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj) -> u64>
+    @c_symbol("perch_menus_drag_move") fn move_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj) -> u64>
+    @c_symbol("perch_menus_drag_leave") fn leave_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_menus_drag_ready") fn ready_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> bool>
+    @c_symbol("perch_menus_drag_drop") fn drop_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> bool>
+    @c_symbol("perch_menus_drag_hit") fn hit_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgPoint) -> Option<mac.Obj>>
+    @c_symbol("perch_menus_drag_down") fn down_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>
+    @objc("registerForDraggedTypes:") fn take_types(v: mac.Obj, types: mac.Obj)
+    @objc("registeredDraggedTypes") fn types(v: mac.Obj) -> Option<mac.Obj>
+    @objc("unregisterDraggedTypes") fn drop_types(v: mac.Obj)
+    @objc("setAutoresizingMask:") fn set_follows(v: mac.Obj, how: u64)
+    @objc("removeFromSuperview") fn take_off(v: mac.Obj)
+    @objc("draggingLocation") fn place(info: mac.Obj) -> objc.CgPoint
+    @objc("convertPoint:fromView:") fn convert(v: mac.Obj, move at: objc.CgPoint, from: Option<mac.Obj>) -> objc.CgPoint
+    @objc("draggingSourceOperationMask") fn offered(info: mac.Obj) -> u64
+    @objc("draggingSource") fn source(info: mac.Obj) -> Option<mac.Obj>
+    @objc("draggingPasteboard") fn board(info: mac.Obj) -> mac.Obj
+    @objc("pasteboardItems") fn things(board: mac.Obj) -> Option<mac.Obj>
+    @objc("stringForType:") fn form(thing: mac.Obj, kind: mac.Obj) -> Option<mac.Obj>
+}
+
+/// What the bodies below need of macOS.
+pub layer DropWork = {
+    Dropping, Asking, Basic, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime
+}
+
+/// More things than this are told only when they are dropped, so that a drag of ten thousand files
+/// does not stop at the edge of the window.
+priv const TOLD_EARLY: u64 = 50
+
+/// Each form this view asked for that the thing has, by the name of the form.
+priv fn forms(thing: mac.Obj, kinds: [mac.Obj]) -> mac.Obj needs { Dropping, mac.Value } {
+    let out = mac.Value.new_dict(mac.Value.dict_cls())
+    for k in kinds { if Dropping.form(thing, k) is .Some(text) { mac.Value.put(out, text, k) } }
+    out
+}
+
+priv fn read_things(me: mac.Obj, info: mac.Obj, most: u64) -> mac.Obj needs { Dropping, mac.Value } {
+    let kinds = mac.items_of(Dropping.types(me))
+    let things = mac.items_of(Dropping.things(Dropping.board(info)))
+    let out: Vec<mac.Obj> = []
+    for i in 0..std.num.min(things.len(), most) { out.push(forms(things[i], kinds)) }
+    mac.array_of(out)
+}
+
+/// Writes one note about the drag. The loop hears of a move only when the pointer did move: macOS
+/// asks several times a second, also while it rests.
+priv fn tell(me: mac.Obj, info: Option<mac.Obj>, phase: Phase, things: Option<mac.Obj>) needs { DropWork } {
+    let packed = match info {
+        .Some(i) => {
+            let at = Dropping.convert(me, Dropping.place(i), .None)
+            pack_place(drag_mark(phase, Dropping.source(i) is .Some(_)), at.x, at.y)
+        }
+        .None => pack_place(drag_mark(phase, false), 0.0, 0.0)
+    }
+    if phase == .Moved && mac.recall(me, c"perchPlace") == packed { return }
+    mac.remember(me, c"perchPlace", packed)
+    let box = mac.Inbox { reader: -1, writer: mac.recall(me, c"perchWriter").to_i32() }
+    hand_over(box, mac.recall(me, c"perchMark").to_u32(), packed, things)
+}
+
+priv fn reply(me: mac.Obj, info: mac.Obj) -> u64 needs { DropWork } {
+    drop_answer(mac.recall(me, c"perchTakes") != 0, Dropping.offered(info))
+}
+
+@c_fn("perch_menus_drag_enter")
+pub fn enter_body(me: mac.Obj, _cmd: objc.ObjcSel, info: mac.Obj) -> u64 {
+    provide { Dropping, Asking, Basic, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime } {
+        tell(me, .Some(info), .Entered, .Some(read_things(me, info, TOLD_EARLY)))
+        reply(me, info)
+    }
+}
+
+@c_fn("perch_menus_drag_move")
+pub fn move_body(me: mac.Obj, _cmd: objc.ObjcSel, info: mac.Obj) -> u64 {
+    provide { Dropping, Asking, Basic, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime } {
+        tell(me, .Some(info), .Moved, .None)
+        reply(me, info)
+    }
+}
+
+@c_fn("perch_menus_drag_leave")
+pub fn leave_body(me: mac.Obj, _cmd: objc.ObjcSel, info: Option<mac.Obj>) {
+    provide { Dropping, Asking, Basic, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime } {
+        tell(me, info, .Left, .None)
+    }
+}
+
+@c_fn("perch_menus_drag_ready")
+pub fn ready_body(_me: mac.Obj, _cmd: objc.ObjcSel, _info: Option<mac.Obj>) -> bool { true }
+
+@c_fn("perch_menus_drag_drop")
+pub fn drop_body(me: mac.Obj, _cmd: objc.ObjcSel, info: Option<mac.Obj>) -> bool {
+    provide { Dropping, Asking, Basic, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime } {
+        let .Some(i) = info else { return false }
+        if reply(me, i) == 0 { return false }
+        tell(me, info, .Dropped, .Some(read_things(me, i, std.u64.MAX)))
+        true
+    }
+}
+
+/// The view is not there for clicks.
+@c_fn("perch_menus_drag_hit")
+pub fn hit_body(_me: mac.Obj, _cmd: objc.ObjcSel, move _at: objc.CgPoint) -> Option<mac.Obj> { .None }
+
+/// The view counts downwards, as Perch does.
+@c_fn("perch_menus_drag_down")
+pub fn down_body(_me: mac.Obj, _cmd: objc.ObjcSel) -> bool { true }
+
+priv fn drop_class() -> Option<objc.ObjcClass> needs { DropWork } {
+    if mac.known_class(c"PerchDropView") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Asking.view_cls(), c"PerchDropView", 0) else { return .None }
+    let _ = Dropping.add_answer(made, sel(c"draggingEntered:"), Dropping.enter_body(), c"Q@:@")
+    let _ = Dropping.add_answer(made, sel(c"draggingUpdated:"), Dropping.move_body(), c"Q@:@")
+    let _ = mac.Class.add_act(made, sel(c"draggingExited:"), Dropping.leave_body(), c"v@:@")
+    let _ = mac.Class.add_ask(made, sel(c"prepareForDragOperation:"), Dropping.ready_body(), c"B@:@")
+    let _ = mac.Class.add_ask(made, sel(c"performDragOperation:"), Dropping.drop_body(), c"B@:@")
+    let _ = Dropping.add_hit(made, sel(c"hitTest:"), Dropping.hit_body(), c"@@:{CGPoint=dd}")
+    let _ = mac.Class.add_know(made, sel(c"isFlipped"), Dropping.down_body(), c"B@:")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// What a window takes in.
+@derive(Eq, Show)
+pub struct Takes {
+    pub files: bool = true
+    pub links: bool = false
+    pub texts: bool = false
+    /// Forms only Perch knows, by name.
+    pub own: Vec<str> = []
+}
+
+/// The names of the forms, as macOS knows them.
+pub fn Takes.kinds(t: Takes) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in t.own { if !k.is_empty() { out.push(k.clone()) } }
+    if t.files { out.push(FILE_TYPE.clone()) }
+    if t.links { out.push(LINK_TYPE.clone()) }
+    if t.texts { out.push(TEXT_TYPE.clone()) }
+    out
+}
+
+/// The part of a window that hears of drags: all of it. `DropSpot.remove` takes it away.
+@derive(Copy, Eq)
+pub struct DropSpot { priv view: mac.Obj }
+
+/// Lets things be dragged into the window. What happens comes as `.Job` notes with `tag`, read with
+/// `drag_of`. Until `allow` says otherwise, everything in `takes` may be dropped anywhere on the
+/// window. `None` when the window is not there. For the loop only.
+pub fn take_drops(host: u64, takes: Takes, tag: u32, box: mac.Inbox) -> Option<DropSpot> needs { DropWork } {
+    let .Some(w) = mac.Windows.of_host(host) else { return .None }
+    let .Some(under) = Basic.content(w) else { return .None }
+    drops_on(under, takes, tag, box)
+}
+
+fn drops_on(under: mac.Obj, takes: Takes, tag: u32, box: mac.Inbox) -> Option<DropSpot> needs { DropWork } {
+    let .Some(cls) = drop_class() else { return .None }
+    let v = Asking.view(Basic.alloc(cls), Basic.bounds(under))
+    mac.remember(v, c"perchWriter", box.writer.to_i64())
+    mac.remember(v, c"perchMark", tag.to_i64())
+    mac.remember(v, c"perchTakes", 1)
+    // Grows with the window in both directions.
+    Dropping.set_follows(v, 2 | 16)
+    Dropping.take_types(v, text_list(takes.kinds()))
+    Asking.add(under, v)
+    .Some(DropSpot { view: v })
+}
+
+/// Whether a drop would be taken where the pointer is now. Say it after each `Entered` or `Moved`
+/// that changes the answer: macOS asks again several times a second and changes the pointer's sign.
+pub fn DropSpot.allow(me: DropSpot, on: bool) needs { mac.Class, mac.Value, objc.Runtime } {
+    mac.remember(me.view, c"perchTakes", if on { 1 } else { 0 })
+}
+
+/// Ends it. Do not use the spot afterwards. Also right after the window was closed.
+pub fn DropSpot.remove(me: DropSpot) needs { Dropping, mac.Value } {
+    Dropping.drop_types(me.view)
+    Dropping.take_off(me.view)
+    mac.Value.release(me.view)
+}
+
+priv fn load_from(table: mac.Obj) -> Load needs { mac.Value, mac.Text } {
+    let out = Load {}
+    for k in mac.items_of(.Some(mac.Value.keys(table))) {
+        let kind = mac.str_of(.Some(k))
+        let text = mac.str_of(mac.Value.get(table, k))
+        if kind == FILE_TYPE { out.file = path_from(text) }
+        else if kind == LINK_TYPE { out.link = text }
+        else if kind == TEXT_TYPE { out.text = text }
+        else { out.own.push(Form { kind, text }) }
+    }
+    out
+}
+
+/// The path of a file's address. An address can also name a file by its number on the disk, which
+/// macOS turns into the path it has now.
+priv fn path_from(address: str) -> str needs { mac.Value, mac.Text } {
+    let .Some(t) = mac.ns(address) else { return "" }
+    let .Some(u) = mac.Value.web_url(mac.Value.url_cls(), t) else { return "" }
+    mac.str_of(mac.Value.path_of(u))
+}
+
+/// The drag a note from `take_drops` tells of. Ends what the note carries, so read it once.
+pub fn drag_of(note: mac.Note) -> Drag needs { mac.Value, mac.Text } {
+    let (mark, x, y) = unpack_place(note.a)
+    let out = Drag { phase: phase_of(mark), x, y, from_perch: mark >= FROM_PERCH }
+    let .Some(list) = mac.Obj.of(note.b) else { return out }
+    for o in mac.items_of(.Some(list)) { out.items.push(load_from(o)) }
+    mac.Value.release(list)
+    out
+}

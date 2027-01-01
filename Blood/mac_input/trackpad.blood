@@ -1,0 +1,145 @@
+/// A tap of several fingers on the trackpad as the middle button.
+///
+/// The touches come from the system's own multitouch library, which is not a public part of macOS. Its
+/// calls are looked up by name, and a macOS without them has no such tap.
+namespace mac_input
+
+/// One finger, as the library lays it out.
+@repr(C) @derive(Copy)
+pub struct Touch {
+    frame: i32, time: f64, id: i32, state: i32, finger: i32, hand: i32
+    x: f32, y: f32, speed_x: f32, speed_y: f32, size: f32, zero: i32, angle: f32, major: f32, minor: f32
+    far_x: f32, far_y: f32, far_speed_x: f32, far_speed_y: f32, zero_two: i32, zero_three: i32, density: f32
+}
+
+pub shareable extern service Touches {
+    @indirect fn devices(at: u64) -> Option<mac.Obj>
+    @indirect fn hear(at: u64, device: mac.Obj, body: std.ffi.CFn<fn(mac.Obj, Option<std.ffi.Ptr<Touch>>, i32, f64, i32) -> i32>)
+    @indirect fn begin(at: u64, device: mac.Obj, mode: i32) -> i32
+    @indirect fn end(at: u64, device: mac.Obj) -> i32
+    @c_symbol("perch_input_touches") fn body() -> std.ffi.CFn<fn(mac.Obj, Option<std.ffi.Ptr<Touch>>, i32, f64, i32) -> i32>
+}
+
+/// A finger of one frame. The trackpad is 1 wide and 1 high.
+@derive(Copy, Eq, Show)
+pub struct Finger { pub id: i32, pub x: f64, pub y: f64 }
+
+/// How far a finger may slide in a tap, and how long the tap may take.
+priv const SLIDE: f64 = 0.03
+priv const TAP_TIME: f64 = 0.35
+
+/// Finds a tap in the frames of the trackpad: the wanted number of fingers land and lift together,
+/// quickly, without moving.
+pub struct FingerTap {
+    priv start: Option<f64> = .None
+    priv most: u64 = 0
+    priv from: std.Map<i32, Finger> = std.Map.new()
+    priv moved: bool = false
+}
+
+/// One frame. True when a tap of `wanted` fingers has just ended.
+pub fn FingerTap.see(mut t: FingerTap, fingers: [Finger], time: f64, wanted: u64) -> bool {
+    if fingers.is_empty() {
+        let quick = match t.start { .Some(s) => time - s < TAP_TIME, .None => false }
+        let hit = quick && t.most == wanted && !t.moved
+        t = FingerTap {}
+        return hit
+    }
+    if t.start is .None { t.start = .Some(time) }
+    t.most = std.num.max(t.most, fingers.len())
+    for f in fingers {
+        match t.from.get_cloned(f.id) {
+            .Some(from) => if (f.x - from.x).abs() > SLIDE || (f.y - from.y).abs() > SLIDE { t.moved = true }
+            .None => { let _ = t.from.insert(f.id, f) }
+        }
+    }
+    false
+}
+
+/// Three, four or five fingers, whatever the setting says.
+pub fn tap_fingers(setting: f64) -> u64 { if setting.is_finite() { std.num.clamp(setting, 3.0, 5.0).to_u64() } else { 3 } }
+
+struct Pad { tap: FingerTap = FingerTap {}, wanted: u64, writer: i32 }
+
+priv const BOX: std.ffi.CStr = c"perchTouches"
+/// More fingers than two hands have is a mistake of the library.
+priv const MOST_FINGERS: i32 = 20
+
+pub layer TouchReads = { mac.Class, mac.Value, mac.Pipe, objc.Runtime }
+
+/// A frame of a trackpad, on the library's own thread.
+@c_fn("perch_input_touches")
+pub fn on_touches(device: mac.Obj, touches: Option<std.ffi.Ptr<Touch>>, count: i32, time: f64, _frame: i32) -> i32 {
+    provide { std.Unsafe } {
+        let fingers: Vec<Finger> = []
+        if touches is .Some(first) && count <= MOST_FINGERS {
+            for i in 0..count {
+                let t = first.add(i.to_u64()).read()
+                fingers.push(Finger { id: t.id, x: t.x.to_f64(), y: t.y.to_f64() })
+            }
+        }
+        provide { TouchReads } {
+            let pad = mac.recall(device, BOX).cast_unsigned()
+            let hit = std.hot.try_with_box_mut<Pad, i32>(pad, { mut p => if p.tap.see(fingers, time, p.wanted) { p.writer } else { -1 } }) ?? -1
+            if hit >= 0 { let _ = mac.Inbox { reader: -1, writer: hit }.put(Said.FingersTapped.note()) }
+        }
+    }
+    0
+}
+
+priv const MULTITOUCH: std.ffi.CStr = c"/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport"
+
+pub layer TouchWork = { Touches, Threads, mac.Loader, mac.Pool, TouchReads }
+
+/// The trackpads that Perch listens to. End it with `stop`. After the Mac slept the trackpads are new ones:
+/// stop and start again on `DidWake`.
+@derive(Copy, Eq)
+pub struct Trackpads { priv list: mac.Obj, priv box: u64 }
+
+/// Listens for taps of `fingers` fingers. Each comes as `Said.FingersTapped` into `inbox`; the answer to it
+/// is `click_here(.Middle, 0)`. Nothing when this macOS has no such library. For the loop only.
+pub fn Trackpads.start(fingers: u64, inbox: mac.Inbox) -> Option<Trackpads> needs { TouchWork, std.Unsafe } {
+    let listing = mac.symbol(MULTITOUCH, c"MTDeviceCreateList")
+    let hear = mac.symbol(MULTITOUCH, c"MTRegisterContactFrameCallback")
+    let begin = mac.symbol(MULTITOUCH, c"MTDeviceStart")
+    if listing == 0 || hear == 0 || begin == 0 || !can_stop() { return .None }
+    let .Some(list) = Touches.devices(listing) else { return .None }
+    let .Ok(box) = std.hot.try_box_new_shared<Pad>(Pad { wanted: fingers, writer: inbox.writer }) else {
+        mac.Value.release(list)
+        return .None
+    }
+    mac.pooled({ =>
+        for device in mac.items_of(.Some(list)) {
+            // The library passes nothing of ours to the callback, so the trackpad itself carries it.
+            mac.remember(device, BOX, box.cast_signed())
+            Touches.hear(hear, device, Touches.body())
+            let _ = Touches.begin(begin, device, 0)
+        }
+    })
+    .Some(Trackpads { list, box })
+}
+
+/// Nothing is started that could not be stopped.
+priv fn can_stop() -> bool needs { mac.Loader } {
+    mac.symbol(MULTITOUCH, c"MTUnregisterContactFrameCallback") != 0 && mac.symbol(MULTITOUCH, c"MTDeviceStop") != 0
+}
+
+/// Another number of fingers, from the next tap on.
+pub fn Trackpads.want(t: Trackpads, fingers: u64) needs { Threads } { let _ = within<Pad, ()>(t.box, { mut p => p.wanted = fingers }) }
+
+/// Ends the listening. Call it once.
+pub fn Trackpads.stop(t: Trackpads) needs { TouchWork, std.Unsafe } {
+    let unhear = mac.symbol(MULTITOUCH, c"MTUnregisterContactFrameCallback")
+    let end = mac.symbol(MULTITOUCH, c"MTDeviceStop")
+    if unhear != 0 && end != 0 {
+        mac.pooled({ =>
+            for device in mac.items_of(.Some(t.list)) {
+                Touches.hear(unhear, device, Touches.body())
+                let _ = Touches.end(end, device)
+            }
+        })
+    }
+    mac.Value.release(t.list)
+    // A frame that is being looked at right now ends first.
+    while !std.hot.try_box_drop<Pad>(t.box) { if within<Pad, ()>(t.box, { mut p => p.writer = -1 }) is .None { return } }
+}

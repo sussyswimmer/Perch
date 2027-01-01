@@ -1,0 +1,51 @@
+/// The way of the pointer when Perch moves it: places and waits, for whoever walks them. The steps are
+/// not taken here, so that the walker can stop between two of them.
+namespace mac_input
+
+@derive(Copy, Eq, Show)
+pub struct Place { pub x: f64, pub y: f64 }
+
+/// Seconds after each step of a glide, and after the last one: an app has to see the pointer come.
+pub const GLIDE_STEP: f64 = 0.011
+pub const GLIDE_REST: f64 = 0.06
+/// Seconds after the button went down and after it came up.
+pub const CLICK_DOWN: f64 = 0.03
+pub const CLICK_UP: f64 = 0.04
+/// Seconds after the button went down for a drag, after each step, and before it comes up.
+pub const DRAG_DOWN: f64 = 0.12
+pub const DRAG_STEP: f64 = 0.014
+pub const DRAG_REST: f64 = 0.15
+/// Seconds between two turns of the wheel, and the points of one.
+pub const WHEEL_STEP: f64 = 0.016
+pub const WHEEL_POINTS: i32 = 80
+/// Seconds after one press of a key that is pressed several times.
+pub const KEY_STEP: f64 = 0.025
+
+priv fn between(a: Place, b: Place, t: f64) -> Place { Place { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } }
+
+/// The places of a move from `start` to `end`: two to fourteen, slow at both ends.
+pub fn glide_places(start: Place, end: Place) -> Vec<Place> {
+    let (x, y) = (end.x - start.x, end.y - start.y)
+    let far = (x * x + y * y).sqrt()
+    let steps = if far.is_finite() { std.num.clamp(far / 60.0, 2.0, 14.0).to_i64() } else { 2 }
+    let out: Vec<Place> = []
+    for i in 1..steps + 1 {
+        let t = i.to_f64() / steps.to_f64()
+        out.push(between(start, end, t * t * (3.0 - 2.0 * t)))
+    }
+    out
+}
+
+/// The places of a drag from `start` along `path`: slow enough for an app to follow, and no slower for a path
+/// of many places.
+pub fn drag_places(start: Place, path: [Place]) -> Vec<Place> {
+    let out: Vec<Place> = []
+    if path.is_empty() { return out }
+    let steps = std.num.max(24 / path.len(), 4)
+    let last = start
+    for next in path {
+        for i in 1..steps + 1 { out.push(between(last, next, i.to_f64() / steps.to_f64())) }
+        last = next
+    }
+    out
+}

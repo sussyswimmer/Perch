@@ -1,0 +1,35 @@
+/// Whether macOS lets Perch send commands to a player.
+namespace mac_sound
+
+pub shareable extern service Automation {
+    @objc_class("NSAppleEventDescriptor") fn cls() -> objc.ObjcClass
+    @objc("descriptorWithBundleIdentifier:") fn target(c: objc.ObjcClass, id: mac.Obj) -> mac.Obj
+    /// The plain record inside. It lives as long as the object.
+    @objc("aeDesc") fn record(d: mac.Obj) -> u64
+    fn may(target: u64, event_class: u32, event: u32, ask: bool) -> i32 = "AEDeterminePermissionToAutomateTarget"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Consented { Allowed, Denied, NotAsked, NotRunning }
+
+/// "****", every kind of event.
+priv const ANY: u32 = 0x2A2A2A2A
+
+/// What the number of `AEDeterminePermissionToAutomateTarget` means.
+pub fn consent_of(status: i32) -> Consented {
+    match status { 0 => .Allowed, -1743 => .Denied, -1744 => .NotAsked, _ => .NotRunning }
+}
+
+/// Reads the Automation permission for the app with this bundle identifier. With `ask`, macOS
+/// shows its question if the person has not decided yet, and this waits for the answer: then it
+/// belongs on a worker. macOS says nothing about an app that is closed.
+pub fn automation(bundle_id: str, ask: bool) -> Consented needs { Automation, Process, mac.Value, mac.Text } {
+    if !is_running(bundle_id) { return .NotRunning }
+    let .Some(id) = mac.ns(bundle_id) else { return .NotRunning }
+    // The object is kept until the answer is there, because the record is a part of it.
+    let target = mac.Value.retain(Automation.target(Automation.cls(), id))
+    defer mac.Value.release(target)
+    let record = Automation.record(target)
+    if record == 0 { return .NotRunning }
+    consent_of(Automation.may(record, ANY, ANY, ask))
+}

@@ -1,0 +1,114 @@
+/// Which frames of a moving picture an icon keeps, how large, and how long each of them stays.
+namespace mac_screen
+
+/// The pixels of a frame: a tile at its largest, magnified, on a Retina display.
+pub const FILM_SIDE: u64 = 256
+/// The pixels of the still picture beside a film.
+pub const STILL_SIDE: u64 = 512
+/// An icon plays this many seconds at most. The rest of a longer film is left out.
+pub const FILM_LONGEST: f64 = 6.0
+/// The most frames an icon keeps: 4 seconds at 30 a second, or 6 at 20. 31 MB while it plays.
+pub const MOST_FRAMES: u64 = 120
+pub const FILM_RATE: f64 = 30.0
+/// No side of a film's frames may be longer than this. One still picture may be of any size.
+pub const LARGEST_FRAME: u64 = 8192
+
+/// Frames with the seconds each of them stays.
+@derive(Eq)
+pub struct Film {
+    /// The first frame, as large as it came.
+    pub first: Picture = Picture {}
+    /// Every frame that is kept, no larger than it has to be.
+    pub frames: Vec<Picture> = []
+    pub times: Vec<f64> = []
+    /// The source was longer than an icon plays, so its end is left out.
+    pub trimmed: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct Pick { pub index: u64, pub time: f64 }
+
+@derive(Eq, Show)
+pub struct Plan { pub picks: Vec<Pick>, pub trimmed: bool }
+
+priv fn total(xs: [f64]) -> f64 {
+    let sum = 0.0
+    for x in xs { sum += x }
+    sum
+}
+
+/// All frames while they fit, else as many as an icon holds, spread evenly over the time it plays.
+pub fn plan(stays: [f64]) -> Plan {
+    let whole = total(stays)
+    let length = std.f64.min(whole, FILM_LONGEST)
+    let trimmed = whole > FILM_LONGEST + 0.05
+    let picks: Vec<Pick> = []
+    let ends = 0.0
+    for i in 0..stays.len() {
+        if !(ends < length - 0.0005) { break }
+        picks.push(Pick { index: i, time: std.f64.min(stays[i], length - ends) })
+        ends += stays[i]
+    }
+    if picks.len() <= MOST_FRAMES { return Plan { picks, trimmed } }
+    Plan { picks: evenly(stays, length), trimmed }
+}
+
+priv fn evenly(stays: [f64], length: f64) -> Vec<Pick> {
+    let step = length / MOST_FRAMES.to_f64()
+    let out: Vec<Pick> = []
+    let at: u64 = 0
+    let end = stays[0]
+    for slot in 0..MOST_FRAMES {
+        // The first frame always stays: it is the picture the icon rests on.
+        let time = if slot == 0 { 0.0 } else { (slot.to_f64() + 0.5) * step }
+        while end < time && at + 1 < stays.len() {
+            at += 1
+            end += stays[at]
+        }
+        let n = out.len()
+        if n > 0 && out[n - 1].index == at { out[n - 1].time += step } else { out.push(Pick { index: at, time: step }) }
+    }
+    out
+}
+
+/// How long frames stay, from what the file says. A GIF that gives its frames no time plays them at
+/// ten a second, as browsers do.
+pub fn stays_of(delays: [f64]) -> Vec<f64> {
+    [if std.f64.is_finite(d) && d >= 0.011 { d } else { 0.1 } for d in delays]
+}
+
+/// The size a frame is kept in: its shorter side no longer than a frame's, so that a long film
+/// never fills the memory.
+pub fn kept_size(width: u64, height: u64) -> Size {
+    let w = std.num.max(width, 1u64).to_f64()
+    let h = std.num.max(height, 1u64).to_f64()
+    let scale = std.f64.min(std.f64.min(1.0, FILM_SIDE.to_f64() / std.f64.min(w, h)), 1024.0 / std.f64.max(w, h))
+    Size { width: pixels(w * scale, 1), height: pixels(h * scale, 1) }
+}
+
+/// When the frames of a movie are taken.
+@derive(Copy, Eq, Show)
+pub struct Beat { pub count: u64, pub step: f64, pub offset: f64 }
+
+/// `length` is the movie's own, in seconds. `rate` is its average; a screen recording has frames only
+/// where something moves, so `shortest`, its shortest frame in seconds, says how fast it really is.
+pub fn beat(length: f64, rate: f64, shortest: f64) -> Beat {
+    let played = std.f64.min(length, FILM_LONGEST)
+    let own = std.f64.max(rate, if shortest > 0.0 { 1.0 / shortest } else { 0.0 })
+    let native = if own > 0.0 { own } else { FILM_RATE }
+    let fps = std.f64.min(native, FILM_RATE)
+    let count = std.num.clamp(pixels(played * fps, 1), 1u64, MOST_FRAMES)
+    let step = played / count.to_f64()
+    // Half a frame of the film after each step begins, so rounding never lands on the frame beside it.
+    Beat { count, step, offset: std.f64.min(step, 1.0 / native) / 2.0 }
+}
+
+/// Which frame of a film shows `time` seconds after it began. The last one stays.
+pub fn frame_at(times: [f64], time: f64) -> u64 {
+    let end = 0.0
+    for i in 0..times.len() {
+        end += times[i]
+        if time < end { return i }
+    }
+    if times.len() == 0 { 0 } else { times.len() - 1 }
+}

@@ -4,6 +4,12 @@ const SAFARI: str = "/Applications/Safari.app"
 const MAIL: str = "/System/Applications/Mail.app"
 const NOTES: str = "/System/Applications/Notes.app"
 
+/// Ids in order: new-1, new-2.
+layer Ids.Counting: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "new-${count.fetch_add(1, .Relaxed) + 1}" }
+}
+
 priv fn tile(id: str, kind: layout.Kind, size: layout.Size = .Compact) -> layout.Tile { layout.Tile { id: id.clone(), kind, size } }
 
 priv fn icon(id: str, path: str) -> layout.Tile { layout.Tile { path: .Some(path.clone()), ..tile(id, .App) } }
@@ -20,20 +26,24 @@ priv fn app(path: str, id: str) -> Running { Running { pid: 7, name: "An app", b
 priv fn told(mut s: State, move msg: Msg, now: f64 = 0.0) -> Vec<Ask> {
     let out: Vec<Ask> = []
     let p = prefs.Table.new()
-    update(mut s, move msg, mut p, now, mut out)
+    provide { Ids.Counting } { update(mut s, move msg, mut p, now, mut out) }
     out
 }
 
-test "an open app with no place follows the last tile, after a divider" {
+test "an open app with no place follows the last app, after a divider" {
     let p = prefs.Table.new()
     let s = with([icon("a", SAFARI), tile("c", .DigitalClock, .Medium)])
     let asks = told(mut s, .Apps { running: [app(SAFARI, "safari"), app(MAIL, "mail")], front: "mail" })
     // A path not seen before is looked up once.
     assert asks == [Ask.Learn { path: SAFARI.clone() }]
     assert s.loose(false).is_empty()
-    assert [i.id.clone() for i in s.loose(true)] == [MAIL.clone()]
+    assert s.loose(true) == [MAIL.clone()]
     p.set_flag(prefs.SHOW_RUNNING, true)
-    assert [q.id.clone() for q in s.places(p, 50.0)] == ["a", "c", "divider:running", MAIL.clone()]
+    assert [q.id.clone() for q in s.places(p, 50.0)] == ["a", "divider:running", MAIL.clone(), "c"]
+    // With no app in the bar they come last.
+    let _ = s.layout.spaces[0].tiles.remove(0)?
+    s.running = [app(MAIL, "mail")]
+    assert [q.id.clone() for q in s.places(p, 50.0)] == ["c", "divider:running", MAIL.clone()]
 }
 
 test "an app is known by its identifier when its path is a link" {
@@ -57,16 +67,7 @@ test "open apps collect in the Active Apps tile, and the bar keeps its width" {
 test "an app in a group has its place already" {
     let s = with([layout.Tile { paths: .Some([MAIL.clone()]), ..tile("g", .AppGroup) }])
     let _ = told(mut s, .Apps { running: [app(MAIL, "mail"), app(NOTES, "notes")], front: "" })
-    assert [i.path.clone() for i in s.unplaced()] == [NOTES.clone()]
-}
-
-test "the old row keeps its gaps and drops what is listed twice" {
-    let s = with([tile("row", .Apps, .Wide)], [SAFARI.clone(), "spacer:line:1", SAFARI.clone(), "spacer:2"])
-    let row = s.row(false)
-    assert [i.kind for i in row] == [ItemKind.App, ItemKind.Gap, ItemKind.Gap]
-    assert row[1].gap == .Line && row[2].gap == .Medium
-    assert gap_width(.Line, 20.0) == 6.0
-    assert gap_width(.Small, 50.0) == 10.0
+    assert s.unplaced() == [NOTES.clone()]
 }
 
 test "the icon size shrinks in whole points until the bar fits" {

@@ -1,0 +1,128 @@
+/// Which apps play and which record, from the list of audio processes macOS keeps since 14.2. An
+/// older one has no such list, and then no app is named.
+namespace mac_sound
+
+pub shareable extern service Process {
+    fn path(pid: i32, @ptr mut out: [u8], size: u32) -> i32 = "proc_pidpath"
+    fn own_id() -> i32 = "getpid"
+    @objc_class("NSRunningApplication") fn app_cls() -> objc.ObjcClass
+    @objc("runningApplicationWithProcessIdentifier:") fn app(c: objc.ObjcClass, pid: i32) -> Option<mac.Obj>
+    @objc("runningApplicationsWithBundleIdentifier:") fn apps(c: objc.ObjcClass, id: mac.Obj) -> mac.Obj
+    @objc("lastPathComponent") fn last_part(path: mac.Obj) -> mac.Obj
+    @objc("stringByDeletingPathExtension") fn bare(path: mac.Obj) -> mac.Obj
+}
+
+/// An app and where it lies on disk.
+@derive(Eq, Show)
+pub struct Root { pub path: str, pub name: str }
+
+/// An app with audio objects of its own, helpers inside its bundle included.
+@derive(Eq, Show)
+pub struct SoundApp {
+    pub path: str
+    pub name: str
+    pub objects: Vec<u32>
+    /// Any of its processes plays right now.
+    pub playing: bool
+}
+
+priv const PATH_BYTES: u64 = 4096
+priv const PROHIBITED: i64 = 2
+
+/// The process behind an audio object, or `None` when it is gone. Any thread.
+pub fn pid_of(object: u32) -> Option<i32> needs { Hal } {
+    let .Some(raw) = word(object, PROCESS_ID, EVERYWHERE) else { return .None }
+    let pid = raw.to_i32()
+    if pid > 0 { .Some(pid) } else { .None }
+}
+
+/// Where the program of a process lies, or nothing when macOS does not say. Any thread.
+pub fn path_of(pid: i32) -> str needs { Process } {
+    let out: Vec<u8> = [0u8 for _ in 0..PATH_BYTES]
+    let wrote = Process.path(pid, mut out, PATH_BYTES.to_u32())
+    if wrote <= 0 || wrote.to_u64() > PATH_BYTES { return "" }
+    out.truncate(wrote.to_u64())
+    std.bytes.to_str(out) ?? ""
+}
+
+/// The app whose bundle holds the program at `path`. A helper inside an app counts as that app, so
+/// the shortest path wins.
+pub fn owner_of(path: str, roots: [Root]) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..roots.len() {
+        if !path.starts_with("${roots[i].path}/") { continue }
+        if best is .Some(b) && roots[b].path.len() <= roots[i].path.len() { continue }
+        best = .Some(i)
+    }
+    best
+}
+
+/// Every running app with a bundle that can be seen or has a menu, Perch left out. Any thread.
+pub fn sound_roots() -> Vec<Root> needs { Process, mac.Workspace, mac.Value, mac.Text } {
+    let me = Process.own_id()
+    let out: Vec<Root> = []
+    for app in mac.items_of(.Some(mac.Workspace.running(mac.Workspace.shared(mac.Workspace.cls())))) {
+        if mac.Workspace.pid(app) == me || mac.Workspace.policy(app) == PROHIBITED { continue }
+        let .Some(url) = mac.Workspace.bundle_url(app) else { continue }
+        let .Some(path) = mac.Workspace.path(url) else { continue }
+        let name = match mac.Workspace.name(app) { .Some(n) => mac.str_of(.Some(n)), .None => mac.str_of(.Some(Process.bare(Process.last_part(path)))) }
+        out.push(Root { path: mac.str_of(.Some(path)), name })
+    }
+    out
+}
+
+/// The apps that have an audio object now, playing or silent, in no order. Takes a few
+/// milliseconds with many apps open. Any thread.
+pub fn sound_apps() -> Vec<SoundApp> needs { Hal, Process, mac.Workspace, mac.Value, mac.Text } {
+    let me = Process.own_id()
+    let roots = sound_roots()
+    let out: Vec<SoundApp> = []
+    for object in list_of(SYSTEM, PROCESSES, EVERYWHERE) {
+        let .Some(pid) = pid_of(object) else { continue }
+        if pid == me { continue }
+        let .Some(ix) = owner_of(path_of(pid), roots) else { continue }
+        add_object(mut out, roots[ix], object, holds(object, PLAYS, EVERYWHERE))
+    }
+    out
+}
+
+/// Counts one audio object for its app.
+priv fn add_object(mut list: Vec<SoundApp>, root: Root, object: u32, playing: bool) {
+    for i in 0..list.len() {
+        if list[i].path != root.path { continue }
+        list[i].objects.push(object)
+        list[i].playing = list[i].playing || playing
+        return
+    }
+    list.push(SoundApp { path: root.path.clone(), name: root.name.clone(), objects: [object], playing })
+}
+
+/// The processes that record sound right now. Any thread.
+pub fn mic_pids() -> Vec<i32> needs { Hal } {
+    let out: Vec<i32> = []
+    for object in list_of(SYSTEM, PROCESSES, EVERYWHERE) {
+        if !holds(object, RECORDS, EVERYWHERE) { continue }
+        if pid_of(object) is .Some(pid) && !out.contains(pid) { out.push(pid) }
+    }
+    out
+}
+
+/// The names of the apps that record sound right now, each once, Perch left out. Any thread.
+pub fn mic_app_names() -> Vec<str> needs { Hal, Process, mac.Workspace, mac.Text } {
+    let me = Process.own_id()
+    let out: Vec<str> = []
+    for pid in mic_pids() {
+        if pid == me { continue }
+        let .Some(app) = Process.app(Process.app_cls(), pid) else { continue }
+        let .Some(name) = mac.Workspace.name(app) else { continue }
+        let text = mac.str_of(.Some(name))
+        if !out.contains(text) { out.push(text) }
+    }
+    out
+}
+
+/// True when an app with this bundle identifier is open. Any thread.
+pub fn is_running(bundle_id: str) -> bool needs { Process, mac.Value, mac.Text } {
+    let .Some(id) = mac.ns(bundle_id) else { return false }
+    mac.Value.count(Process.apps(Process.app_cls(), id)) > 0
+}

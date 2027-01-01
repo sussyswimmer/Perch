@@ -1,0 +1,81 @@
+/// Changes to the keyboard driver, made with macOS's own `hidutil`: Caps Lock as the super key, and Caps
+/// Lock without its wait. Everything here runs a program to its end, so it belongs on a worker.
+///
+/// The driver forgets both when the Mac restarts. What was changed is written down in Perch's settings
+/// first, so that it is taken back even after Perch ended badly.
+namespace mac_input
+
+priv const HIDUTIL: str = "/usr/bin/hidutil"
+priv const CAPS_CHANGED: str = "keys.capsRemapped"
+priv const DELAY_CHANGED: str = "keys.capsDelaySet"
+/// Said in Settings after the switch went off: the driver has no way back to its own wait.
+pub const DELAY_RESTART: str = "keys.capsDelayRestart"
+/// Caps Lock sends F18, which no keyboard has.
+priv const CAPS_TO_F18: str = "{\"UserKeyMapping\":[{\"HIDKeyboardModifierMappingSrc\":0x700000039,\"HIDKeyboardModifierMappingDst\":0x70000006D}]}"
+priv const NO_CHANGE: str = "{\"UserKeyMapping\":[]}"
+priv const NO_DELAY: str = "{\"CapsLockDelayOverride\":0}"
+/// For Settings, when another tool was there first.
+pub const CAPS_TAKEN: str = "Another tool has already remapped keys on this Mac, and Perch does not overwrite that. Choose a right modifier key instead of Caps Lock."
+
+/// How a change of the driver went.
+@derive(Copy, Eq, Show)
+pub enum Remap {
+    Done
+    /// Another tool has its own map of the keys. Nothing was changed; show `CAPS_TAKEN`.
+    Taken
+    /// `hidutil` did not do it.
+    Failed
+}
+
+/// True when the answer of `hidutil` holds no map of keys.
+pub fn no_map(answer: str) -> bool { answer.contains("(null)") || !answer.contains("HIDKeyboardModifierMappingSrc") }
+
+/// Runs `hidutil`. Its text, or nothing when it failed.
+priv fn hidutil(args: [str]) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(HIDUTIL)
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.stderr = .Null
+    let got = std.sys.run_bytes(cmd, 0) catch { _ => return .None }
+    match got.status {
+        .Code { code } => if code != 0 { return .None }
+        _ => return .None
+    }
+    .Some(std.text.from_utf8(got.stdout) catch { _ => "" })
+}
+
+priv fn marked(key: str) -> bool needs { mac.Defaults, mac.Value, mac.Text, mac.Pool } {
+    mac.pooled({ => match mac.saved(mac.defaults(), key) { .Some(v) => mac.Value.bool_of(v), .None => false } })
+}
+
+priv fn mark(key: str, on: bool) needs { mac.Defaults, mac.Value, mac.Text, mac.Pool } {
+    mac.pooled({ => mac.save(mac.defaults(), key, .Some(mac.yes_no(on))) })
+}
+
+/// Makes Caps Lock send F18, or gives it back. Does nothing when it is so already. Call it with false when
+/// the switch goes off and when Perch quits. Waits, so it belongs on a worker.
+pub fn caps_as_super(on: bool) -> Remap needs { mac.Defaults, mac.Value, mac.Text, mac.Pool, std.sys.Process } {
+    if on == marked(CAPS_CHANGED) { return .Done }
+    if !on {
+        let _ = hidutil(["property", "--set", NO_CHANGE])
+        mark(CAPS_CHANGED, false)
+        return .Done
+    }
+    if !no_map(hidutil(["property", "--get", "UserKeyMapping"]) ?? "") { return .Taken }
+    mark(CAPS_CHANGED, true)
+    if hidutil(["property", "--set", CAPS_TO_F18]) is .Some(_) { return .Done }
+    mark(CAPS_CHANGED, false)
+    .Failed
+}
+
+/// Takes the wait of Caps Lock away. Off changes nothing in the driver, which has no value of its own to go
+/// back to: `caps_wait_needs_restart` is true from then on. Waits, so it belongs on a worker.
+pub fn caps_without_wait(on: bool) -> Remap needs { mac.Defaults, mac.Value, mac.Text, mac.Pool, std.sys.Process } {
+    if on == marked(DELAY_CHANGED) { return .Done }
+    if on && hidutil(["property", "--set", NO_DELAY]) is .None { return .Failed }
+    mark(DELAY_CHANGED, on)
+    mark(DELAY_RESTART, !on)
+    .Done
+}
+
+/// Whether the wait of Caps Lock comes back only with a restart.
+pub fn caps_wait_needs_restart() -> bool needs { mac.Defaults, mac.Value, mac.Text, mac.Pool } { marked(DELAY_RESTART) }

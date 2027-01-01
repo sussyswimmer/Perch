@@ -1,0 +1,69 @@
+/// What the keys of this keyboard type, and the shortcuts that macOS holds itself.
+namespace mac_input
+
+/// The keyboard layouts. macOS answers on the loop only, and stops an app that asks elsewhere.
+pub extern service Layouts {
+    fn current() -> Option<mac.Obj> = "TISCopyCurrentASCIICapableKeyboardLayoutInputSource"
+    fn property(source: mac.Obj, key: mac.Obj) -> Option<mac.Obj> = "TISGetInputSourceProperty"
+    @c_symbol("kTISPropertyUnicodeKeyLayoutData") fn table_key() -> std.ffi.Ptr<mac.Obj>
+    fn start_of(data: mac.Obj) -> u64 = "CFDataGetBytePtr"
+    fn keyboard() -> u8 = "LMGetKbdType"
+    fn translate(table: u64, code: u16, action: u16, mods: u32, keyboard: u32, options: u32, mut dead: u32, most: u64, mut count: u64, @ptr mut units: [u16]) -> i32 = "UCKeyTranslate"
+    fn shortcuts(mut list: Option<mac.Obj>) -> i32 = "CopySymbolicHotKeys"
+}
+
+/// The character a key shows, not the one it would type after an accent.
+priv const DISPLAY: u16 = 3
+priv const NO_DEAD_KEYS: u32 = 1
+priv const KEYS: u64 = 128
+
+/// What each key types by itself in the present layout, by key code from 0 to 127; empty for a key that
+/// types nothing one can see. Empty altogether when macOS gives no layout. Ask again when the layout
+/// changes. For the loop only.
+pub fn typed_keys() -> Vec<str> needs { Layouts, mac.Value, std.Unsafe } {
+    let .Some(source) = Layouts.current() else { return [] }
+    let out: Vec<str> = []
+    // The table belongs to the source, so the source is let go last.
+    if Layouts.property(source, Layouts.table_key().read()) is .Some(data) {
+        let table = Layouts.start_of(data)
+        if table != 0 { for code in 0..KEYS { out.push(typed_key(table, code.to_u16())) } }
+    }
+    mac.Value.release(source)
+    out
+}
+
+priv fn typed_key(table: u64, code: u16) -> str needs { Layouts } {
+    let units: Vec<u16> = [0u16 for _ in 0..4]
+    let dead = 0u32
+    let count = 0u64
+    if Layouts.translate(table, code, DISPLAY, 0, Layouts.keyboard().to_u32(), NO_DEAD_KEYS, mut dead, 4, mut count, mut units) != 0 { return "" }
+    visible([units[i] for i in 0..std.num.min(count, 4)])
+}
+
+/// The text of a key, or nothing when it holds only signs that steer a terminal.
+fn visible(units: [u16]) -> str {
+    for u in units { if u >= 32 && (u < 127 || u > 159) { return std.utf16.utf16_to_utf8_lossy(units) } }
+    ""
+}
+
+/// One entry of the system's own shortcuts, as it stands there.
+@derive(Copy, Eq, Show)
+pub struct SystemShortcut { pub on: bool, pub code: i64, pub mods: i64 }
+
+/// Every shortcut that macOS has for itself (Spotlight, screenshots, Mission Control and the rest), on or
+/// off, as System Settings has them. For the loop only.
+pub fn system_shortcuts() -> Vec<SystemShortcut> needs { Layouts, mac.Value, mac.Text, mac.Pool } {
+    let list: Option<mac.Obj> = .None
+    if Layouts.shortcuts(mut list) != 0 { return [] }
+    let .Some(all) = list else { return [] }
+    let out = mac.pooled({ => [s for i in mac.items_of(.Some(all)) if shortcut(i) is .Some(s)] })
+    mac.Value.release(all)
+    out
+}
+
+priv fn shortcut(item: mac.Obj) -> Option<SystemShortcut> needs { mac.Value, mac.Text } {
+    let o: Option<mac.Obj> = .Some(item)
+    let .Some(code) = mac.entry_int(o, "kHISymbolicHotKeyCode") else { return .None }
+    let .Some(mods) = mac.entry_int(o, "kHISymbolicHotKeyModifiers") else { return .None }
+    .Some(SystemShortcut { on: mac.entry_bool(o, "kHISymbolicHotKeyEnabled"), code, mods })
+}

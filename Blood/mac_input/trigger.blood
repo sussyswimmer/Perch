@@ -1,0 +1,71 @@
+/// The keys that can be held for the window ring, for dictation and for talking to Swoop.
+namespace mac_input
+
+@derive(Copy, Eq, Show)
+pub enum Trigger { RightOption, RightCommand, RightControl, Globe, ControlOption, Hyper }
+
+/// The trigger saved under this name, or `usual` for a name nobody knows.
+pub fn Trigger.named(name: str, usual: Trigger) -> Trigger {
+    match name {
+        "rightOption" => .RightOption
+        "rightCommand" => .RightCommand
+        "rightControl" => .RightControl
+        "function" => .Globe
+        "controlOption" => .ControlOption
+        "hyper" => .Hyper
+        _ => usual
+    }
+}
+
+pub fn Trigger.title(t: Trigger) -> str {
+    match t {
+        .RightOption => "Right Option ⌥"
+        .RightCommand => "Right Command ⌘"
+        .RightControl => "Right Control ⌃"
+        .Globe => "Globe 🌐"
+        .ControlOption => "Control and Option ⌃⌥"
+        .Hyper => "Hyper ⌃⌥⇧⌘"
+    }
+}
+
+/// The name of the key in a heading.
+pub fn Trigger.short(t: Trigger) -> str {
+    match t { .RightOption => "Right ⌥", .RightCommand => "Right ⌘", .RightControl => "Right ⌃", .Globe => "🌐", .ControlOption => "⌃⌥", .Hyper => "Hyper" }
+}
+
+/// What the Globe key does when it is pressed alone, in words: 1 input source, 2 Emoji & Symbols,
+/// 3 Dictation, as `globe_use` reads it.
+pub fn globe_words(use: i64) -> str {
+    match use {
+        1 => "changes the input source"
+        2 => "opens Emoji & Symbols"
+        3 => "starts Dictation"
+        _ => "does something of its own"
+    }
+}
+
+/// True while the trigger is down. The right-hand keys are told apart from the left by the bits of
+/// the single keys.
+pub fn Trigger.down(t: Trigger, flags: u64) -> bool {
+    match t {
+        .RightOption => flags & RIGHT_OPTION_BIT != 0
+        .RightCommand => flags & RIGHT_COMMAND_BIT != 0
+        .RightControl => flags & RIGHT_CONTROL_BIT != 0
+        .Globe => flags & GLOBE != 0
+        .ControlOption => flags & CONTROL != 0 && flags & OPTION != 0
+        .Hyper => flags & HELD == HELD
+    }
+}
+
+/// True when no other modifier is down with the trigger. Shift may be.
+pub fn Trigger.clean(t: Trigger, flags: u64) -> bool {
+    let others = match t {
+        .RightOption => COMMAND | CONTROL
+        .RightCommand => OPTION | CONTROL
+        .RightControl => COMMAND | OPTION
+        .Globe => COMMAND | OPTION | CONTROL
+        .ControlOption => COMMAND
+        .Hyper => 0u64
+    }
+    flags & others == 0
+}

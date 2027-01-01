@@ -1,0 +1,227 @@
+/// A tap with a thread of its own.
+///
+/// While a tap decides, the whole Mac waits for it, so it may not share the loop with the app's drawing.
+/// A `Line` is that tap and its thread together: started, stopped and put back on as one. The stages of
+/// this package run on one line. A package that has to look at other things during a click runs its own.
+namespace mac_input
+
+/// Room for what the system keeps in a `pthread_attr_t`.
+@repr(C) @derive(Copy)
+pub struct ThreadPlan { a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0, e: u64 = 0, f: u64 = 0, g: u64 = 0, h: u64 = 0 }
+
+/// What a timer hands to its callback.
+@repr(C) @derive(Copy)
+pub struct TickContext { version: i64 = 0, info: u64 = 0, retain: u64 = 0, release: u64 = 0, describe: u64 = 0 }
+
+pub shareable extern service Threads {
+    fn plan(mut p: ThreadPlan) -> i32 = "pthread_attr_init"
+    fn plan_over(mut p: ThreadPlan) -> i32 = "pthread_attr_destroy"
+    fn plan_detached(mut p: ThreadPlan, state: i32) -> i32 = "pthread_attr_setdetachstate"
+    fn plan_quality(mut p: ThreadPlan, class: u32, relative: i32) -> i32 = "pthread_attr_set_qos_class_np"
+    fn begin(mut thread: u64, p: ThreadPlan, body: std.ffi.CFn<fn(u64) -> u64>, context: u64) -> i32 = "pthread_create"
+    fn name(@ptr text: [u8]) -> i32 = "pthread_setname_np"
+    fn give_way() -> i32 = "sched_yield"
+    fn rest(microseconds: u32) -> i32 = "usleep"
+    fn clock(which: u32) -> u64 = "clock_gettime_nsec_np"
+    @c_symbol("perch_input_serve") fn serve() -> std.ffi.CFn<fn(u64) -> u64>
+}
+
+pub shareable extern service Ticks {
+    fn make(alloc: Option<mac.Obj>, first: f64, every: f64, flags: u64, order: i64, body: std.ffi.CFn<fn(mac.Obj, u64) -> ()>, context: TickContext) -> Option<mac.Obj> = "CFRunLoopTimerCreate"
+    fn add(run_loop: mac.Obj, t: mac.Obj, mode: mac.Obj) = "CFRunLoopAddTimer"
+    fn next(t: mac.Obj, at: f64) = "CFRunLoopTimerSetNextFireDate"
+    fn leeway(t: mac.Obj, seconds: f64) = "CFRunLoopTimerSetTolerance"
+    fn cancel(t: mac.Obj) = "CFRunLoopTimerInvalidate"
+    fn now() -> f64 = "CFAbsoluteTimeGetCurrent"
+    @c_symbol("perch_input_tick") fn body() -> std.ffi.CFn<fn(mac.Obj, u64) -> ()>
+}
+
+priv const DETACHED: i32 = 2
+/// The quality of a thread whose work the person waits for.
+priv const INTERACTIVE: u32 = 0x21
+/// The clock that stands still while the Mac sleeps.
+priv const UPTIME: u32 = 8
+/// Farther away than any timer waits.
+priv const NEVER: f64 = 3000000000.0
+
+/// Seconds since the Mac started, without the time it slept.
+pub fn uptime() -> f64 needs { Threads } { Threads.clock(UPTIME).to_f64() / 1000000000.0 }
+
+/// Changes what is in a shared box. Another thread may have it for a moment; that is waited for, and
+/// not for longer than a hundredth of a second or so. Nothing when the box is gone.
+fn within<T: std.Storable, R>(number: u64, change: |mut T| -> R) -> Option<R> needs { Threads } {
+    for round in 0u32..232 {
+        match std.hot.try_box_claim<T>(number) {
+            .Claimed { value } => {
+                let held = value
+                let out = change(mut held)
+                let _ = std.hot.try_box_put<T>(number, move held)
+                return .Some(out)
+            }
+            .Invalid => return .None
+            .Busy => {}
+        }
+        let _ = if round < 32 { Threads.give_way() } else { Threads.rest(50) }
+    }
+    .None
+}
+
+/// What the thread and the owner of a line share. The thread and the owner each hold the port, the run
+/// loop and the timer for themselves, so neither can pull them away from the other.
+struct Held {
+    port: i64 = 0
+    run_loop: i64 = 0
+    timer: i64 = 0
+    /// The owner gave the line up, or its thread has ended.
+    over: bool = false
+    gliding: bool = false
+    /// The box of whoever decides.
+    inner: u64
+    name: str
+}
+
+/// A tap and its thread. Copies name the same one.
+@derive(Copy, Eq)
+pub struct Line { priv number: u64 }
+
+/// Starts a tap for `events`. Its callback gets the number of the line with every event; `line_inner`
+/// gives `inner` back for it. Nothing when macOS refuses, which it does without the Accessibility
+/// permission. Safe from any thread.
+pub fn Line.start(events: u64, name: str, body: std.ffi.CFn<fn(u64, u32, mac.Obj, u64) -> Option<mac.Obj>>, inner: u64) -> Option<Line> needs { mac.Tap, mac.Pool, Threads } {
+    let .Ok(number) = std.hot.try_box_new_shared<Held>(Held { inner, name: name.clone() }) else { return .None }
+    // Off until its thread is ready, so no key press waits on a tap nobody serves yet.
+    let .Some(port) = mac.tap(events, body, number) else {
+        let _ = std.hot.try_box_drop<Held>(number)
+        return .None
+    }
+    let _ = mac.Pool.keep(port)
+    let _ = within<Held, ()>(number, { mut h => h.port = port.number() })
+    if begin(number) { return .Some(Line { number }) }
+    mac.Tap.invalidate(port)
+    mac.Pool.let_go(port)
+    mac.Pool.let_go(port)
+    let _ = std.hot.try_box_drop<Held>(number)
+    .None
+}
+
+priv fn begin(number: u64) -> bool needs { Threads } {
+    let plan = ThreadPlan {}
+    if Threads.plan(mut plan) != 0 { return false }
+    let _ = Threads.plan_detached(mut plan, DETACHED)
+    let _ = Threads.plan_quality(mut plan, INTERACTIVE, 0)
+    let thread = 0u64
+    let failed = Threads.begin(mut thread, plan, Threads.serve(), number)
+    let _ = Threads.plan_over(mut plan)
+    failed == 0
+}
+
+/// True until the line is stopped.
+pub fn Line.running(l: Line) -> bool needs { Threads } { within<Held, bool>(l.number, { mut h => !h.over }) ?? false }
+
+/// Takes the tap away and ends its thread. Events pass at once. It may be called twice.
+pub fn Line.stop(l: Line) needs { mac.Tap, mac.Pool, Threads, Ticks } {
+    let parts = within<Held, (i64, i64, i64)>(l.number, { mut h =>
+        if h.over { return (0, 0, 0) }
+        h.over = true
+        (h.port, h.run_loop, h.timer)
+    })
+    let .Some((port, run_loop, timer)) = parts else { return }
+    if mac.Obj.of(port) is .Some(p) {
+        mac.Tap.enable(p, false)
+        mac.Tap.invalidate(p)
+        mac.Pool.let_go(p)
+    }
+    if mac.Obj.of(timer) is .Some(t) {
+        Ticks.cancel(t)
+        mac.Pool.let_go(t)
+    }
+    // A loop that has not begun to run yet finds nothing left to wait for and ends by itself.
+    if mac.Obj.of(run_loop) is .Some(r) {
+        mac.Tap.stop_loop(r)
+        mac.Pool.let_go(r)
+    }
+}
+
+/// For the callback of a line: the number that was given to `Line.start` as `inner`.
+pub fn line_inner(line: u64) -> Option<u64> needs { Threads } { within<Held, u64>(line, { mut h => h.inner }) }
+
+/// For the callback of a line: macOS switched the tap off. While the line is wanted, it goes back on.
+pub fn line_on_again(line: u64) needs { mac.Tap, Threads } {
+    if mac.Obj.of(within<Held, i64>(line, { mut h => if h.over { 0 } else { h.port } }) ?? 0) is .Some(port) { mac.Tap.enable(port, true) }
+}
+
+/// The thread of a line, from its start to its end.
+@c_fn("perch_input_serve")
+pub fn serve_line(line: u64) -> u64 {
+    provide { std.Unsafe } {
+        provide { mac.Tap, mac.Pool, Threads, Ticks } { run_line(line) }
+    }
+    0
+}
+
+priv fn run_line(line: u64) needs { mac.Tap, mac.Pool, Threads, Ticks, std.Unsafe } {
+    let .Some((number, name)) = within<Held, (i64, str)>(line, { mut h => (h.port, h.name.clone()) }) else { return }
+    let .Some(port) = mac.Obj.of(number) else { return }
+    let text: Vec<u8> = std.bytes.of_str(name)
+    text.push(0)
+    let _ = Threads.name(text)
+    let run_loop = mac.Tap.this_loop()
+    let source = mac.Tap.source(.None, port, 0)
+    let timer = Ticks.make(.None, Ticks.now() + NEVER, 1.0 / GLIDE_RATE, 0, 0, Ticks.body(), TickContext { info: line })
+    if timer is .Some(t) { Ticks.leeway(t, 0.001) }
+    if lend(line, run_loop, timer) {
+        // The line may be given up at any moment from here on. The port and the timer are then invalid, a
+        // loop takes neither, and with nothing to wait for it ends at once.
+        let mode = mac.Tap.common_modes().read()
+        if timer is .Some(t) { Ticks.add(run_loop, t, mode) }
+        if source is .Some(s) {
+            mac.Tap.add_source(run_loop, s, mode)
+            mac.Tap.enable(port, true)
+            mac.Tap.run_loop()
+        }
+    }
+    Line { number: line }.stop()
+    if timer is .Some(t) {
+        Ticks.cancel(t)
+        mac.Pool.let_go(t)
+    }
+    if source is .Some(s) { mac.Pool.let_go(s) }
+    mac.Pool.let_go(port)
+    while !std.hot.try_box_drop<Held>(line) {
+        // The owner is asking whether the line runs.
+        if within<Held, ()>(line, { mut h => h.over = true }) is .None { return }
+    }
+}
+
+/// Gives the owner its own hold on the loop and the timer. False when the line was given up already.
+priv fn lend(line: u64, run_loop: mac.Obj, timer: Option<mac.Obj>) -> bool needs { mac.Pool, Threads } {
+    let _ = mac.Pool.keep(run_loop)
+    if timer is .Some(t) { let _ = mac.Pool.keep(t) }
+    let taken = within<Held, bool>(line, { mut h =>
+        if h.over { return false }
+        h.run_loop = run_loop.number()
+        h.timer = match timer { .Some(t) => t.number(), .None => 0 }
+        true
+    }) ?? false
+    if !taken {
+        mac.Pool.let_go(run_loop)
+        if timer is .Some(t) { mac.Pool.let_go(t) }
+    }
+    taken
+}
+
+/// Starts the timer of a line, unless it runs. For the thread of the line.
+fn line_tick(line: u64) needs { Threads, Ticks } {
+    let idle = within<Held, i64>(line, { mut h =>
+        if h.over || h.gliding { return 0 }
+        h.gliding = true
+        h.timer
+    })
+    if mac.Obj.of(idle ?? 0) is .Some(t) { Ticks.next(t, Ticks.now()) }
+}
+
+/// Puts the timer of a line to rest. For the timer's own callback.
+fn line_untick(line: u64, timer: mac.Obj) needs { Threads, Ticks } {
+    Ticks.next(timer, Ticks.now() + NEVER)
+    let _ = within<Held, ()>(line, { mut h => h.gliding = false })
+}

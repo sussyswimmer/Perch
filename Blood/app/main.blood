@@ -7,15 +7,23 @@ const SAVE_DELAY: f64 = 0.4
 /// leaves the old file.
 const MOVE_DELAY: f64 = 3.5
 
+/// How often the system Dock is looked at while it is put away.
+const DOCK_WATCH: f64 = 2.0
+
+/// Who a `.Job` note in the inbox is for. With 0 it only wakes the loop.
+const MARK_MAC: u32 = 1
+const MARK_SIGNAL: u32 = 2
+const MARK_DROP: u32 = 3
+const MARK_SYSTEM_DOCK: u32 = 4
+
 /// What a worker may use.
-pub layer Worker = {
-    mac.Apps, mac.Value, mac.Text, mac.Pipe, mac.Pool, std.sys.Fs
-}
+pub layer Worker = { mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, std.sys.Fs }
 
 /// What the loop may use as well.
-pub layer Loop = {
-    Worker, objc.BlockSys, objc.BlockRuntime, mac.Workspace, mac.Defaults, mac.Kinds, mac.Windows, std.sys.Clock, std.sys.Env, std.tasks.Tasks, layout.Ids, ui.WindowHost
-}
+pub layer Loop = { Worker, mac_menus.All, mac.Kinds, std.sys.Clock, std.sys.Env, std.tasks.Tasks, layout.Ids, ui.WindowHost }
+
+/// The services of macOS, each once.
+pub layer Mac = { mac_menus.All, mac_windows.All, mac_screen.Work, mac.Kinds }
 
 fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1e9 }
 
@@ -31,6 +39,7 @@ fn open_apps() -> core.Msg needs { mac.Workspace, mac.Text } {
 
 /// What the loop keeps for itself.
 struct Desk {
+    box: mac.Inbox
     dir: str
     saved_in: Option<mac.Obj>
     /// The layout file's text before its first change, and the names to keep it under.
@@ -44,27 +53,12 @@ struct Desk {
     /// The apps macOS has been asked to open and has not answered for, by their number.
     opening: std.Map<u32, str> = std.Map.new()
     opened: u32 = 0
-}
-
-/// Hands the features' asks to the workers, and does those the loop must do itself. What fails at
-/// once goes into `heard`.
-fn hand_out(mut s: core.State, mut desk: Desk, box: mac.Inbox, jobs: std.sync.Channel<Job>, mut heard: Vec<core.Msg>) needs { Loop } {
-    let asks = std.mem.replace(mut s.asks, [])
-    for ask in asks {
-        match ask {
-            .LookAtApps => heard.push(open_apps())
-            .Dock(.SaveLayout) => if desk.save_at == 0.0 { desk.save_at = s.now + SAVE_DELAY }
-            .Dock(.Open { path, bundle_id }) => {
-                desk.opened += 1
-                if mac.open_app(path, bundle_id, desk.opened, box) is .Some(detail) {
-                    heard.push(.Dock(.Failed { path: path.clone(), detail }))
-                } else {
-                    desk.opening.insert(desk.opened, path.clone())
-                }
-            }
-            _ => { let _ = jobs.send(.Ask(ask.clone())) }
-        }
-    }
+    drops: Option<mac_menus.DropSpot> = Option.None
+    /// What the system Dock was last told: away, or back.
+    dock_away: Option<bool> = Option.None
+    /// A worker still sees to the system Dock. One at a time, so the last word is the one that counts.
+    dock_busy: bool = false
+    dock_seen: f64 = 0.0
 }
 
 /// Gives the layout to a worker when it is due. `now` writes it whatever the time.
@@ -75,39 +69,106 @@ fn save_layout(s: core.State, mut desk: Desk, jobs: std.sync.Channel<Job>, now: 
     let _ = jobs.send(.SaveLayout { dir: desk.dir.clone(), json: s.dock.layout.to_json(), original: std.mem.replace(mut desk.original, ""), copies: std.mem.replace(mut desk.copies, []), moved: desk.moved })
 }
 
-/// What the loop does after every turn of the windows: reads what macOS and the workers answered,
-/// lets the features take it in, and does what they ask for.
-fn turn(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, box: mac.Inbox, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<core.Msg>) needs { Loop } {
+/// Puts the system Dock away or back as the settings say, and keeps it there.
+fn see_to_system_dock(s: core.State, mut desk: Desk, jobs: std.sync.Channel<Job>) {
+    if desk.dock_busy { return }
+    let away = s.hides_system_dock()
+    let job: Job = if desk.dock_away != .Some(away) { .SystemDock { hide: away, asked: desk.dock_away is .Some(_) } }
+        else if away && s.now - desk.dock_seen >= DOCK_WATCH { .WatchSystemDock { dragging: s.dock.drag is .Some(_) } }
+        else { return }
+    desk.dock_away = .Some(away)
+    desk.dock_seen = s.now
+    desk.dock_busy = jobs.send(move job) is .Ok(_)
+}
+
+/// Reads what macOS and the workers said since the last turn.
+fn listen(mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, answers: std.sync.Channel<core.Msg>) -> Vec<core.Msg> needs { Loop } {
     let heard: Vec<core.Msg> = []
     let apps_changed = false
-    while box.take() is .Some(note) {
+    while desk.box.take() is .Some(note) {
         match note.kind {
             .AppLaunched | .AppQuit | .AppActivated | .AppHidden | .AppShown => apps_changed = true
             .Opened => {
                 let why = mac.why_not(note)
                 if desk.opening.remove(note.tag) is .Some(path) && why is .Some(detail) { heard.push(.Dock(.Failed { path, detail })) }
             }
+            .Job => {
+                if note.tag == MARK_SYSTEM_DOCK { desk.dock_busy = false }
+                if note.tag == MARK_SIGNAL { r.request_quit() }
+                if note.tag == MARK_MAC && mac_menus.event_of(note) == .Some(.ScreensChanged) { if screen_now() is .Some(msg) { heard.push(msg) } }
+                if note.tag == MARK_DROP { if dropped(note) is .Some(msg) { heard.push(msg) } }
+            }
             _ => {}
         }
     }
     if apps_changed { heard.push(open_apps()) }
     while answers.try_recv() is .Ok(msg) { heard.push(move msg) }
-    hand_out(mut s, mut desk, box, jobs, mut heard)
+    heard
+}
+
+fn screen_now() -> Option<core.Msg> needs { mac.Windows, mac.Value } {
+    let .Some((w, h)) = mac.first_screen() else { return .None }
+    .Some(.Dock(.Screen { w: w.to_f32(), h: h.to_f32() }))
+}
+
+/// True for a folder, and for a link to one.
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let there = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return false }
+    there.kind == .Dir
+}
+
+/// What was let go over the bar. An app is a folder to the disk and a file to everyone else.
+fn dropped(note: mac.Note) -> Option<core.Msg> needs { mac.Value, mac.Text, std.sys.Fs } {
+    let drag = mac_menus.drag_of(note)
+    if drag.phase != .Dropped { return .None }
+    let files: Vec<str> = []
+    let folders: Vec<str> = []
+    let link = ""
+    for one in drag.items {
+        if one.file != "" {
+            let folder = is_folder(one.file)
+            if folder && !one.file.ends_with(".app") { folders.push(one.file.clone()) } else { files.push(one.file.clone()) }
+        } else if link == "" { link = one.link.clone() }
+    }
+    .Some(.Dock(.Dropped { x: drag.x, y: drag.y, files: move files, folders: move folders, link }))
+}
+
+/// What the loop does after every turn of the windows: lets the features take in what was heard,
+/// and does what they ask for.
+fn turn(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: Desk, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<core.Msg>) needs { Loop } {
+    let heard = listen(mut r, mut desk, answers)
+    hand_out(mut s, mut r, mut desk, jobs, mut heard)
     while !heard.is_empty() {
         let none = ui.Cmds.new<core.Msg>()
-        for msg in std.mem.replace(mut heard, []) { core.update(mut s, msg.clone(), mut none) }
-        r.invalidate_all()
-        hand_out(mut s, mut desk, box, jobs, mut heard)
+        for msg in std.mem.replace(mut heard, []) {
+            core.update(mut s, msg.clone(), mut none)
+            // Where the pointer is moves the whole window, and changes nothing in it.
+            if !(msg is .Dock(.Pointer { .. })) { r.invalidate_all() }
+        }
+        hand_out(mut s, mut r, mut desk, jobs, mut heard)
     }
     save_layout(s, mut desk, jobs, false)
     mac.save_settings(desk.saved_in, mut s.prefs)
-    if !desk.raised && r.is_open(.Dock) { desk.raised = mac.make_dock(r.window_handle(.Dock)) }
+    see_to_system_dock(s, mut desk, jobs)
+    see_to_dock_window(s, r.window_handle(.Dock), r.is_open(.Dock), mut desk)
+}
+
+/// What the window library cannot do for the dock's window.
+fn see_to_dock_window(s: core.State, host: u64, open: bool, mut desk: Desk) needs { Loop } {
+    if !open { return }
+    if !desk.raised { desk.raised = mac.make_dock(host) }
+    if desk.drops is .None { desk.drops = mac_menus.take_drops(host, mac_menus.Takes { links: true }, MARK_DROP, desk.box) }
+    // A new size puts the window back over the edge, also while it is to stay below.
+    if s.dock.hidden && mac_menus.frame_of(host) is .Some(f) && f.y >= 0.0 && mac_menus.alpha_of(host) == .Some(0.0) {
+        let _ = mac_menus.set_frame(host, mac_menus.Area { y: 0.0 - f.height, ..f })
+    }
 }
 
 /// The app's windows, and what else wakes the loop.
-fn shell(s: core.State, desk: Desk, box: mac.Inbox, mut sh: ui.app.Shell<core.Win, core.Msg>) {
+fn shell(s: core.State, desk: Desk, mut sh: ui.app.Shell<core.Win, core.Msg>) {
     core.shell(s, mut sh)
-    sh.fd(box.reader, .Woken)
+    sh.fd(desk.box.reader, .Woken)
+    if s.hides_system_dock() { sh.every("system dock", std.time.seconds(2), .Woken) }
     if desk.save_at != 0.0 { sh.every("save", std.time.millis(200), .Woken) }
 }
 
@@ -120,10 +181,13 @@ fn run() -> u8 needs { Loop } {
     let found = layout.load(dir, moved, seconds().to_i64(), { name => is_zone(name) }, || first_layout(table))
     let save_at = if found.fresh { seconds() + SAVE_DELAY } else if found.changed { seconds() + MOVE_DELAY } else { 0.0 }
     let s = core.State.new(move table, move found.layout)
-    let desk = Desk { dir: dir.clone(), saved_in: if id == "" { .None } else { mac.defaults() }, original: move found.original, copies: move found.copies, save_at, moved: save_at != 0.0 }
+    let desk = Desk { box, dir: dir.clone(), saved_in: if id == "" { .None } else { mac.defaults() }, original: move found.original, copies: move found.copies, save_at, moved: save_at != 0.0 }
     if mac.first_screen() is .Some((w, h)) { s.dock.screen = ui.Size { w: w.to_f32(), h: h.to_f32() } }
     s.now = seconds()
+    s.dock.still = mac_menus.reduces_motion()
     mac.watch_workspace(box)
+    let _ = mac_menus.watch_mac([.ScreensChanged], MARK_MAC, box)
+    let signals = mac_menus.watch_signals(MARK_SIGNAL, box)
     mac.be_accessory()
 
     let jobs = std.sync.Channel.new<Job>(0)
@@ -136,9 +200,9 @@ fn run() -> u8 needs { Loop } {
         defer r.close()
         let none = ui.Cmds.new<core.Msg>()
         core.update(mut s, open_apps(), mut none)
-        while r.next(mut s, { s, mut sh => shell(s, desk, box, mut sh) }, core.draw, { mut s, move m, mut c => s.now = seconds(); core.update(mut s, move m, mut c) }) {
+        while r.next(mut s, { s, mut sh => shell(s, desk, mut sh) }, core.draw, { mut s, move m, mut c => s.now = seconds(); core.update(mut s, move m, mut c) }) {
             s.now = seconds()
-            mac.pooled() { turn(mut s, mut r, mut desk, box, jobs, answers) }
+            mac.pooled() { turn(mut s, mut r, mut desk, jobs, answers) }
         }
         save_layout(s, mut desk, jobs, true)
         std.sync.Channel.close(jobs)
@@ -146,6 +210,9 @@ fn run() -> u8 needs { Loop } {
         std.tasks.Task.join_ok(move two)
         std.tasks.Task.join_ok(move three)
     }
+    // Nobody else sees to the system Dock now.
+    if s.hides_system_dock() { mac_windows.SystemDock.restore(false) }
+    mac_menus.SignalWatch.stop(move signals)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move answers)
     0
@@ -166,8 +233,8 @@ fn is_zone(name: str) -> bool needs { std.sys.Fs } {
 
 pub fn main() -> u8 {
     provide {
-        mac.Apps, mac.Value, mac.Text, mac.Pipe, mac.Pool, mac.Workspace, mac.Defaults, mac.Kinds, mac.Windows
-        objc.BlockSys, objc.BlockRuntime = objc.DarwinBlockRuntime
-        std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, layout.Ids = layout.Ids.Live, ui.WindowHost
+        std.sys.Host, std.Unsafe, std.tasks.Tasks = std.tasks.PoolTasks
+        Mac, mac_windows.Helpers
+        layout.Ids = layout.Ids.Live, ui.WindowHost
     } { run() }
 }

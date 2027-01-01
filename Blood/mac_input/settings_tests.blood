@@ -1,0 +1,117 @@
+namespace mac_input
+
+test "nothing is wanted of a new Mac" {
+    let t = prefs.Table.new()
+    let r = input_rules(t)
+    assert !r.wanted()
+    assert r.wheel.lines == 3 && r.wheel.sideways_flag == OPTION
+    assert r.keys.super_code == KEY_F18 && r.keys.super_flags == HELD
+    assert r.buttons.gap == 0.04 && r.keys.debounce_gap == 0.03 && r.keys.hold_time == 0.7
+    assert !dictation_rules(t).on && dictation_rules(t).trigger == .RightCommand
+    assert swoop_rules(t).trigger == .ControlOption
+    assert ring_rules(t, [KEY_LEFT]).trigger == .RightOption
+}
+
+test "numbers out of a file are kept within reason" {
+    let t = prefs.Table.new()
+    t.set_number(prefs.MOUSE_LINES, 99.0)
+    t.set_number(prefs.MOUSE_CLICK_GAP, 1.0)
+    t.set_number(prefs.KEYS_DEBOUNCE_GAP, 900.0)
+    t.set_number(prefs.KEYS_HOLD_TIME, std.f64.NAN)
+    let r = input_rules(t)
+    assert r.wheel.lines == 10 && r.buttons.gap == 0.01 && r.keys.debounce_gap == 0.2
+    assert r.keys.hold_time == 0.7
+}
+
+test "a second press and ⇧ are not asked for together" {
+    let t = prefs.Table.new()
+    t.set_flag(prefs.KEYS_SHIFT_GUARD, true)
+    assert input_rules(t).keys.shift_guard
+    t.set_flag(prefs.KEYS_DOUBLE_TAP, true)
+    assert !input_rules(t).keys.shift_guard && input_rules(t).keys.double_tap
+}
+
+test "the buttons and what they press" {
+    let text = "{\"2\":{\"code\":9,\"mods\":256},\"100\":{\"code\":123,\"mods\":4096},\"side\":{\"code\":1,\"mods\":0}}"
+    assert button_map(text).get_cloned(2) == .Some(Combo { code: 9, mods: 256 })
+    assert button_map("not a list").is_empty() && button_map("").is_empty()
+    let t = prefs.Table.new()
+    t.set_json("mouse.buttonMap", text)
+    assert !input_rules(t).wanted()
+    t.set_flag(prefs.MOUSE_BUTTON_KEYS, true)
+    let r = input_rules(t)
+    assert r.wheel.tilt_left == .Some(Combo { code: 123, mods: 4096 }) && r.wheel.tilt_right is .None
+    assert r.buttons.keys.len() == 2
+}
+
+priv fn empty() -> Event { Event { kind: mac.KEY_DOWN } }
+
+test "the desk asks for no more events than its stages need" {
+    let d = Desk {}
+    assert d.events() == 0
+    d.typing = true
+    assert d.events() == mac.mask([mac.KEY_DOWN])
+    d.typing = false
+    d.wheel.rules.invert = true
+    assert d.events() == mac.mask([mac.SCROLL])
+    d.buttons.rules.sides = true
+    assert d.events() == mac.mask([mac.SCROLL, mac.OTHER_DOWN, mac.OTHER_UP])
+    d.media = true
+    assert d.events() & mac.mask([mac.SYSTEM_KEY]) != 0
+    // The switch for snippets asks for nothing while there are no snippets.
+    d.snippets.on = true
+    assert d.events() & mac.mask([mac.KEY_DOWN]) == 0
+    let _ = d.snippets.load([";;"])
+    assert d.events() & mac.mask([mac.KEY_DOWN, mac.LEFT_DOWN]) == mac.mask([mac.KEY_DOWN, mac.LEFT_DOWN])
+}
+
+test "the first stage that keeps an event ends its way" {
+    let d = Desk {}
+    d.hand.rules.on = true
+    d.dictation.rules.on = true
+    d.dictation.recording = true
+    let e = empty()
+    e.code = KEY_ESCAPE
+    let a = d.decide(e)
+    assert a.decision == .Drop
+    // Dictation never hears of the Esc that stopped Swoop.
+    assert a.acts == [.Tell { said: .HandSeen { escape: true } }]
+}
+
+test "a changed event is what the later stages see" {
+    let d = Desk {}
+    d.keys.rules = KeyRules { super_on: true, super_flags: COMMAND }
+    d.switcher.set(true)
+    let caps = empty()
+    caps.code = KEY_F18
+    assert d.decide(caps).decision == .Drop
+    let tab = empty()
+    tab.code = KEY_TAB
+    let a = d.decide(tab)
+    assert a.decision == .Drop
+    assert a.acts == [.Tell { said: .SwitchBegan { session: 1, backwards: false } }]
+    d.switcher.set(false)
+    let b = d.decide(tab)
+    assert b.decision == .Change && b.event.flags == COMMAND
+}
+
+test "what Perch presses itself passes, and can still open the switcher" {
+    let d = Desk {}
+    d.keys.rules = KeyRules { quit_hold: true }
+    d.switcher.set(true)
+    let quit = Event { kind: mac.KEY_DOWN, code: KEY_Q, flags: COMMAND, ours: true }
+    assert d.decide(quit).decision == .Pass
+    let tab = Event { kind: mac.KEY_DOWN, code: KEY_TAB, flags: COMMAND, ours: true }
+    assert d.decide(tab).decision == .Drop
+}
+
+test "after a gap every stage starts afresh, in order" {
+    let d = Desk {}
+    d.keys.rules = KeyRules { quit_hold: true }
+    d.dictation.rules.on = true
+    d.ring.rules.on = true
+    let acts = d.missed(0)
+    assert said(acts) == [.HoldEnded, .Talk { who: .Dictation, what: .Interrupted }, .RingCancelled, .Missed]
+    let idle = Desk {}
+    assert said(idle.missed(0)) == [.Missed]
+}

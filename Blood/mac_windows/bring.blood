@@ -1,0 +1,98 @@
+/// Bringing one window to the front, also from another Space.
+///
+/// An app lists only its windows on the Space in view, so a window elsewhere cannot be raised yet.
+/// Its app comes forward, macOS goes to a Space of that app (about half a second), and once the
+/// window is listed there it is raised over the app's others.
+namespace mac_windows
+
+/// How far it went.
+@derive(Copy, Eq, Show)
+pub enum Brought {
+    /// The window was on this Space and is in front.
+    Raised
+    /// It was on another Space and was raised there.
+    Fetched
+    /// Only its app came forward.
+    App
+}
+
+/// The looks it takes until the window is listed, and the time between two, in milliseconds.
+priv const LOOKS: u32 = 25
+priv const LOOK_MS: i64 = 60
+/// The looks it takes to hold the window in front, and the time between two.
+priv const HOLDS: u32 = 10
+priv const HOLD_MS: i64 = 100
+
+/// What the watch has seen so far.
+@derive(Copy, Eq, Show)
+pub struct Holding { pub held: u32 = 0, pub raises: u32 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum Hold { Wait, Raise, End }
+
+/// The next act of the watch. The change of Space can still be under way when the window is raised,
+/// and macOS can end it with another window or another app in front. So while the window is not in
+/// front it is raised again, five times at most, and two looks in a row with it in front end the watch.
+pub fn Holding.look(mut h: Holding, in_front: bool) -> Hold {
+    if in_front {
+        h.held += 1
+        return if h.held >= 2 { .End } else { .Wait }
+    }
+    h.held = 0
+    if h.raises >= 5 { return .End }
+    h.raises += 1
+    .Raise
+}
+
+/// Raises the window and brings its app forward, in the two ways macOS knows.
+pub fn raise_window(w: Element, pid: i32) needs { Reach, AppReach } {
+    w.raise()
+    bring_to_front(pid)
+    let _ = activate_app(pid, false)
+}
+
+/// Brings a window of an app to the front. `number` is the window server's, `title` and `frame` are
+/// for a macOS that does not give one. `wanted` is asked again and again while it waits; it says
+/// false when the user has chosen something else since. Takes up to two and a half seconds, and the
+/// time the app needs to answer. Waits, so it belongs on a worker.
+pub fn bring_window(pid: i32, number: u32, title: str, frame: Rect, wanted: || -> bool) -> Brought needs { Reach, AppReach, Lists, std.sys.Clock } {
+    if try_raise(pid, number, title, frame) { return .Raised }
+    bring_to_front(pid)
+    let _ = activate_app(pid, false)
+    let found = false
+    for _ in 0..LOOKS {
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+        if !wanted() { return .App }
+        // Raised in the same step: the handle ends with its pool.
+        found = try_raise_only(pid, number, title, frame)
+        if found { break }
+    }
+    if !found { return .App }
+    let h = Holding {}
+    for _ in 0..HOLDS {
+        std.sys.Clock.sleep(std.time.millis(HOLD_MS))
+        if !wanted() { break }
+        let next = h.look(is_in_front(number, pid))
+        if next == .End { break }
+        // A window no longer listed means the Space was left, and that is not undone.
+        if next == .Raise && !try_raise(pid, number, title, frame) { break }
+    }
+    .Fetched
+}
+
+priv fn try_raise(pid: i32, number: u32, title: str, frame: Rect) -> bool needs { Reach, AppReach } {
+    mac.pooled() {
+        let .Some(w) = find_window(pid, number, title, frame) else { return false }
+        raise_window(w, pid)
+        true
+    }
+}
+
+/// Without the app, which was brought forward before.
+priv fn try_raise_only(pid: i32, number: u32, title: str, frame: Rect) -> bool needs { Reach } {
+    mac.pooled() {
+        let .Some(w) = find_window(pid, number, title, frame) else { return false }
+        w.raise()
+        true
+    }
+}

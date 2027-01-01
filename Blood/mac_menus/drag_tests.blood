@@ -1,0 +1,59 @@
+/// How a drag is packed into a note, and what Perch answers it with.
+namespace mac_menus
+
+test "a place and a mark come back as they were packed" {
+    let places: Vec<(f64, f64)> = [(0.0, 0.0), (12.5, 700.25), (-300.0, -1.015625), (99_999.0, -99_999.0)]
+    let marks: Vec<i64> = [0, 1, 19, 255]
+    for (x, y) in places {
+        for mark in marks {
+            let n = pack_place(mark, x, y)
+            assert n >= 0
+            assert unpack_place(n) == (mark, x, y)
+        }
+    }
+}
+
+test "a place out of reach stops at the edge, and one that is no number is 0" {
+    let (_, x, y) = unpack_place(pack_place(3, 1e18, -1e18))
+    assert x > 1_000_000.0 && y < -1_000_000.0
+    assert unpack_place(pack_place(3, std.f64.NAN, std.f64.INFINITY)) == (3, 0.0, 0.0)
+    assert unpack_place(-5) == (0, 0.0, 0.0)
+}
+
+test "the mark tells the phase and whether the drag began in Perch" {
+    for phase in [Phase.Entered, Phase.Moved, Phase.Left, Phase.Dropped] {
+        assert phase_of(drag_mark(phase, false)) == phase && drag_mark(phase, false) < FROM_PERCH
+        assert phase_of(drag_mark(phase, true)) == phase && drag_mark(phase, true) >= FROM_PERCH
+    }
+}
+
+test "Perch asks for a copy, and else for what is offered" {
+    assert drop_answer(true, 1) == 1
+    assert drop_answer(true, 1 | 2 | 16) == 1
+    assert drop_answer(true, 2 | 16) == 2
+    assert drop_answer(true, 16) == 16
+    assert drop_answer(true, std.u64.MAX) == 1
+    assert drop_answer(true, 1 << 63) == 1 << 63
+    assert drop_answer(true, 0) == 0
+    assert drop_answer(false, std.u64.MAX) == 0
+}
+
+test "Perch's own forms are asked for first" {
+    let takes = Takes { links: true, texts: true, own: ["app.perch.item", ""] }
+    assert takes.kinds() == ["app.perch.item", FILE_TYPE.clone(), LINK_TYPE.clone(), TEXT_TYPE.clone()]
+    assert Takes {}.kinds() == [FILE_TYPE.clone()]
+    assert Takes { files: false }.kinds().len() == 0
+}
+
+test "a form of Perch's own is found by its name" {
+    let load = Load { text: "words", own: [Form { kind: "app.perch.item", text: "3" }] }
+    assert load.form("app.perch.item") == .Some("3")
+    assert load.form("another") is .None
+}
+
+test "the forms of a thing go out with Perch's own first" {
+    let load = Load { link: "https://example.com", text: "words", own: [Form { kind: "app.perch.item", text: "3" }] }
+    let names = [f.kind.clone() for f in forms_of(load)]
+    assert names == ["app.perch.item", LINK_TYPE.clone(), TEXT_TYPE.clone()]
+    assert forms_of(Load { file: "/tmp/a.txt" }).len() == 0
+}

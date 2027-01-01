@@ -1,0 +1,34 @@
+/// The services of this package, named together.
+namespace mac_screen
+
+/// The runtime's table of method names, for any thread.
+pub shareable extern service Names {
+    fn selector(name: std.ffi.CStr) -> objc.ObjcSel = "sel_registerName"
+}
+
+pub shareable extern service Memory {
+    fn read(@ptr mut into: [u8], from: u64, count: u64) -> u64 = "memcpy"
+}
+
+/// The text a framework keeps under a name. Nothing when this macOS lacks it.
+fn named(path: std.ffi.CStr, name: std.ffi.CStr) -> Option<mac.Obj> needs { mac.Loader, Memory } {
+    let at = mac.symbol(path, name)
+    if at == 0 { return .None }
+    let bytes: Vec<u8> = [0u8 for _ in 0..8]
+    let _ = Memory.read(mut bytes, at, 8)
+    let number: u64 = 0
+    for i in 0..8 { number = number | bytes[i].to_u64() << (8 * i) }
+    mac.Obj.of(number.to_i64())
+}
+
+/// What works on any thread, so also on a worker.
+pub layer Work = {
+    Cg, ImageIo, Video, Exports, Disk, Icons, Filters, Eyes, Names, Boards, Symbols, Letters, Press, Camera, Sight, Shots, Glance, Tape, Memory
+    mac.Value, mac.Text, mac.Pool, mac.Apps, mac.Class, mac.Loader
+}
+
+/// Everything a program provides on the loop to use this package: `Work`, and what belongs to the loop only.
+pub layer All = {
+    Work, Panel, Desk, Layers, Printer
+    mac.Pipe, mac.Windows, objc.Runtime, objc.BlockSys, objc.DarwinBlockRuntime
+}

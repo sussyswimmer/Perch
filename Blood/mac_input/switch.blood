@@ -1,0 +1,97 @@
+/// ⌘Tab for the window switcher. From ⌘Tab until ⌘ is let go, every key press is the switcher's.
+namespace mac_input
+
+pub struct Switch {
+    pub on: bool = false
+    priv session: bool = false
+    /// Counts the sessions, so that the loop can end the one it means and no other.
+    priv number: i64 = 0
+    /// Keys whose press was kept. Their release is kept too, and no other.
+    priv taken: std.Set<u16> = std.Set.new()
+}
+
+/// True from ⌘Tab until ⌘ is let go.
+pub fn Switch.active(s: Switch) -> bool { s.session }
+
+/// Ends the session with that number, unless a newer one has begun since.
+pub fn Switch.finish(mut s: Switch, session: i64) { if s.number == session { s.session = false } }
+
+/// Turns the switcher on or off. What was going on is over either way.
+pub fn Switch.set(mut s: Switch, on: bool) {
+    if s.on == on { return }
+    s.on = on
+    s.session = false
+    s.taken.clear()
+}
+
+/// True keeps the event from the app. This stage also sees what Perch presses itself, so a mouse button
+/// that is set to ⌘Tab opens the switcher.
+pub fn Switch.see(mut s: Switch, e: Event, mut out: Vec<Act>) -> bool {
+    if !s.on { return false }
+    match e.kind {
+        mac.FLAGS_CHANGED => { if !e.has(COMMAND) { s.end(.SwitchCommitted, mut out) }; false }
+        mac.KEY_UP => s.taken.remove(e.code)
+        mac.KEY_DOWN => if s.session { s.key(e, mut out) } else { s.begin(e, mut out) }
+        _ => false
+    }
+}
+
+/// Ends the session and says how. Nothing when there is none.
+priv fn Switch.end(mut s: Switch, said: Said, mut out: Vec<Act>) {
+    if !s.session { return }
+    s.session = false
+    tell(said, mut out)
+}
+
+priv fn Switch.begin(mut s: Switch, e: Event, mut out: Vec<Act>) -> bool {
+    // Return or Esc held a little too long after it ended the switcher is not for the app that came to
+    // the front, where ⌘ Return may send something.
+    if e.again && s.taken.contains(e.code) { return true }
+    // A new press is no part of that. macOS keeps the release from Perch while a password field has the
+    // keyboard, so the key may still be on the list.
+    if !e.again { s.taken.remove(e.code) }
+    // Tab with ⌘, with or without Shift, and nothing else.
+    if e.code != KEY_TAB || !e.has(COMMAND) || e.has(CONTROL) || e.has(OPTION) { return false }
+    s.session = true
+    s.number += 1
+    s.taken.clear()
+    s.taken.insert(e.code)
+    tell(.SwitchBegan { session: s.number, backwards: e.has(SHIFT) }, mut out)
+    true
+}
+
+priv fn Switch.key(mut s: Switch, e: Event, mut out: Vec<Act>) -> bool {
+    if !e.has(COMMAND) {
+        // ⌘ went up without a word. Hand the keyboard back at once.
+        s.end(.SwitchCommitted, mut out)
+        return false
+    }
+    s.taken.insert(e.code)
+    // The selection may run along with a key that is held, but one press of Q or W ends one app or
+    // window, not every one that slides into its place.
+    if e.again && (e.code is KEY_Q | KEY_W) { return true }
+    match e.code {
+        KEY_TAB => tell(.SwitchStep { by: if e.has(SHIFT) { -1 } else { 1 } }, mut out)
+        KEY_GRAVE | KEY_LEFT => tell(.SwitchStep { by: -1 }, mut out)
+        KEY_RIGHT => tell(.SwitchStep { by: 1 }, mut out)
+        KEY_DOWN_ARROW => tell(.SwitchRow { by: 1 }, mut out)
+        KEY_UP_ARROW => tell(.SwitchRow { by: -1 }, mut out)
+        KEY_RETURN | KEY_ENTER => s.end(.SwitchCommitted, mut out)
+        KEY_ESCAPE => s.end(.SwitchCancelled, mut out)
+        KEY_W => tell(.SwitchCloseWindow, mut out)
+        KEY_Q => tell(.SwitchQuitApp, mut out)
+        KEY_DELETE => tell(.SwitchErase, mut out)
+        // Any other letter or digit narrows the list. W and Q stay Close and Quit.
+        _ => if letter(e.typed) is .Some(typed) { tell(.SwitchTyped { typed }, mut out) }
+    }
+    true
+}
+
+/// One letter, digit or space, or nothing.
+priv fn letter(typed: Typed) -> Option<Typed> {
+    if typed.count == 0 || typed.count > 4 { return .None }
+    let text = typed.text()
+    if std.text.grapheme_count(text) != 1 { return .None }
+    for c in text.chars() { return if c == ' ' || std.text.is_alphanumeric(c) { .Some(typed) } else { .None } }
+    .None
+}

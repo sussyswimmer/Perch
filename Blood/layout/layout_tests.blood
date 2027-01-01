@@ -223,3 +223,33 @@ test "a Space is on one display at a time" {
         assert l.spaces.len() == 1 && l.displays.len() == 0
     }
 }
+
+test "a gap goes after the tile it was asked for, and without one where its kind goes" {
+    provide { Ids.Counting } {
+        let l = first(["/a.app", "/b.app"])
+        let one = l.tiles()[0].id.clone()
+        l.add_after(Tile.gap(.Small), one)
+        assert l.tiles()[1].kind == .Spacer
+        let n = l.tiles().len()
+        l.add_after(Tile.gap(.Small), "gone")
+        assert l.tiles().len() == n + 1
+    }
+}
+
+test "an app moves into a group, and a full group leaves it where it is" {
+    provide { Ids.Counting } {
+        let l = first(["/a.app", "/b.app"])
+        l.group("/a.app", "")
+        let made = l.tiles()[0].clone()
+        assert made.kind == .AppGroup
+        assert made.paths == .Some(["/a.app"])
+        l.group("/b.app", made.id)
+        assert l.tiles()[0].paths == .Some(["/a.app", "/b.app"])
+        assert !l.tiles().any({ t => t.kind == Kind.App })
+        for i in 0..7 { l.group("/${i}.app", made.id) }
+        let _ = l.add(Tile.app("/last.app"))
+        l.group("/last.app", made.id)
+        assert l.tile(made.id) is .Some(t) && (t.paths ?? []).len() == GROUP_ROOM
+        assert l.tiles().any({ t => t.path == .Some("/last.app") })
+    }
+}

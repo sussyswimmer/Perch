@@ -1,0 +1,151 @@
+/// Files and texts dragged out of Perch's windows into other apps.
+namespace mac_menus
+
+pub extern service Carrying {
+    @objc_class("NSPasteboardItem") fn thing_cls() -> objc.ObjcClass
+    @objc("setString:forType:") fn put(thing: mac.Obj, text: mac.Obj, kind: mac.Obj) -> bool
+    @objc_class("NSDraggingItem") fn cls() -> objc.ObjcClass
+    @objc("initWithPasteboardWriter:") fn item(a: mac.Obj, thing: mac.Obj) -> mac.Obj
+    @objc("setDraggingFrame:contents:") fn set_picture(item: mac.Obj, move at: objc.CgRect, picture: Option<mac.Obj>)
+    @objc("beginDraggingSessionWithItems:event:source:") fn begin(v: mac.Obj, items: mac.Obj, press: mac.Obj, source: mac.Obj) -> Option<mac.Obj>
+    @objc("iconForFile:") fn icon(workspace: mac.Obj, path: mac.Obj) -> Option<mac.Obj>
+    @objc("copy") fn copy(image: mac.Obj) -> mac.Obj
+    @objc("autorelease") fn let_go_soon(o: mac.Obj) -> mac.Obj
+    fn add_mask(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj, i64) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_end(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj, move objc.CgPoint, u64) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("perch_menus_out_mask") fn mask_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj, i64) -> u64>
+    @c_symbol("perch_menus_out_end") fn end_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj, move objc.CgPoint, u64) -> ()>
+}
+
+/// What dragging out needs of macOS.
+pub layer CarryWork = {
+    Carrying, Dropping, Own, Basic, mac.Windows, mac.Workspace, mac.Target, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime
+}
+
+/// What leaves the window, and what follows the pointer meanwhile.
+@derive(Eq, Show)
+pub struct Cargo {
+    /// Each thing as the other app gets it. A thing with a file and nothing else goes as Finder
+    /// would give it.
+    pub items: Vec<Load>
+    /// The bytes of a picture file. Without one it is the icon of the file, or a page for a text.
+    pub picture: Vec<u8> = []
+    /// The size of the picture in points.
+    pub width: f64 = 48.0
+    pub height: f64 = 48.0
+}
+
+/// Other apps get a copy. Perch never gives its files away.
+@c_fn("perch_menus_out_mask")
+pub fn mask_body(_me: mac.Obj, _cmd: objc.ObjcSel, _session: mac.Obj, _where_to: i64) -> u64 { COPY }
+
+@c_fn("perch_menus_out_end")
+pub fn end_body(me: mac.Obj, _cmd: objc.ObjcSel, _session: mac.Obj, move _at: objc.CgPoint, done: u64) {
+    provide { Carrying, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+        let tag = mac.recall(me, c"perchMark").to_u32()
+        let box = mac.Inbox { reader: -1, writer: mac.recall(me, c"perchWriter").to_i32() }
+        if tag != 0 { hand_over(box, tag, if done != 0 { 1 } else { 0 }, .None) }
+        // macOS still holds the source while it says this, so it goes a moment later.
+        let _ = Carrying.let_go_soon(me)
+    }
+}
+
+priv fn source_class() -> Option<objc.ObjcClass> needs { CarryWork } {
+    if mac.known_class(c"PerchDragSource") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(mac.Target.root(), c"PerchDragSource", 0) else { return .None }
+    let _ = Carrying.add_mask(made, sel(c"draggingSession:sourceOperationMaskForDraggingContext:"), Carrying.mask_body(), c"Q@:@q")
+    let _ = Carrying.add_end(made, sel(c"draggingSession:endedAtPoint:operation:"), Carrying.end_body(), c"v@:@{CGPoint=dd}Q")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Each form of a thing by its name, the ones only Perch knows first: an app takes the first form
+/// it understands.
+fn forms_of(l: Load) -> Vec<Form> {
+    let out = l.own.clone()
+    if !l.link.is_empty() { out.push(Form { kind: LINK_TYPE.clone(), text: l.link.clone() }) }
+    if !l.text.is_empty() { out.push(Form { kind: TEXT_TYPE.clone(), text: l.text.clone() }) }
+    out
+}
+
+/// The thing for the pasteboard. It belongs to the caller. `None` when there is nothing in it.
+fn thing_of(l: Load) -> Option<mac.Obj> needs { Carrying, mac.Class, mac.Value, mac.Text } {
+    let forms = forms_of(l)
+    let url = if l.file.is_empty() { Option<mac.Obj>.None } else { mac.file_url(l.file) }
+    if url is .Some(u) {
+        // The plain address also carries the older form that some apps still ask for.
+        if forms.len() == 0 { return .Some(mac.Value.retain(u)) }
+        forms.push(Form { kind: FILE_TYPE.clone(), text: mac.str_of(mac.Value.url_text(u)) })
+    }
+    if forms.len() == 0 { return .None }
+    let thing = mac.Class.fresh(Carrying.thing_cls())
+    for f in forms {
+        let .Some(kind) = mac.ns(f.kind) else { continue }
+        if mac.ns(f.text) is .Some(t) { let _ = Carrying.put(thing, t, kind) }
+    }
+    .Some(thing)
+}
+
+/// The picture under the pointer. It belongs to the caller.
+priv fn picture_of(what: Cargo, first: Load) -> Option<mac.Obj> needs { CarryWork } {
+    if image_from(what.picture, what.width, what.height, false) is .Some(made) { return .Some(made) }
+    let found = if first.file.is_empty() { symbol_image("doc.text") } else { icon_of(first.file) }
+    let .Some(image) = found else { return .None }
+    // A copy, because the one macOS gives is shared and its size is about to change.
+    let own = Carrying.copy(image)
+    if !first.file.is_empty() { Basic.set_size(own, objc.CgSize.new(what.width, what.height)) }
+    .Some(own)
+}
+
+priv fn icon_of(path: str) -> Option<mac.Obj> needs { Carrying, mac.Workspace, mac.Text } {
+    let .Some(p) = mac.ns(path) else { return .None }
+    Carrying.icon(mac.Workspace.shared(mac.Workspace.cls()), p)
+}
+
+priv fn usable_size(what: Cargo) -> bool {
+    Area { width: what.width, height: what.height }.usable() && what.width > 0.0 && what.height > 0.0
+}
+
+/// The list of dragging items, the picture on each, with its middle at `at`.
+priv fn pack(what: Cargo, at: objc.CgPoint) -> Vec<mac.Obj> needs { CarryWork } {
+    let out: Vec<mac.Obj> = []
+    for l in what.items {
+        let .Some(thing) = thing_of(l) else { continue }
+        let item = Carrying.item(Basic.alloc(Carrying.cls()), thing)
+        mac.Value.release(thing)
+        let image = picture_of(what, l)
+        let size = match image { .Some(i) => Basic.size(i), .None => objc.CgSize.new(what.width, what.height) }
+        let (width, height) = (size.width, size.height)
+        Carrying.set_picture(item, rect(Area { x: at.x - width / 2.0, y: at.y - height / 2.0, width, height }), image)
+        if image is .Some(i) { mac.Value.release(i) }
+        out.push(item)
+    }
+    out
+}
+
+/// Starts a drag out of the window. Call it while the mouse button is down, best once the pointer
+/// has moved three points. Other apps get a copy. With a `tag` other than 0, a `.Job` note tells
+/// the end: `a` is 1 when somebody took it and 0 when not. False, and no note, when the button is
+/// up or there is nothing to drag. For the loop only.
+pub fn drag_out(host: u64, what: Cargo, tag: u32, box: mac.Inbox) -> bool needs { CarryWork } {
+    if !usable_size(what) { return false }
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    let .Some(v) = Basic.content(w) else { return false }
+    let .Some(press) = press_in(w) else { return false }
+    let .Some(source) = drag_source(tag, box) else { return false }
+    let items = pack(what, Dropping.convert(v, Own.mouse_in(w), .None))
+    let list = mac.array_of(items)
+    for i in items { mac.Value.release(i) }
+    if items.len() > 0 && Carrying.begin(v, list, press, source) is .Some(_) { return true }
+    mac.Value.release(source)
+    false
+}
+
+/// The object macOS asks what may be done with the drag. It lets itself go at the end of the drag.
+fn drag_source(tag: u32, box: mac.Inbox) -> Option<mac.Obj> needs { CarryWork } {
+    let .Some(cls) = source_class() else { return .None }
+    let made = mac.Class.fresh(cls)
+    mac.remember(made, c"perchWriter", box.writer.to_i64())
+    mac.remember(made, c"perchMark", tag.to_i64())
+    .Some(made)
+}

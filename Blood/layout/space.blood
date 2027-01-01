@@ -129,6 +129,36 @@ pub fn Layout.add(mut l: Layout, tile: Tile) -> bool {
     true
 }
 
+/// Puts a tile right after the one with this id in the current Space, or where its kind goes when
+/// the Space has no such tile.
+pub fn Layout.add_after(mut l: Layout, tile: Tile, id: str) {
+    let .Some(i) = index_of(l.spaces[l.current], id) else { let _ = l.add(tile); return }
+    l.spaces[l.current].tiles = inserted(l.spaces[l.current].tiles, i + 1, [tile.clone()])
+}
+
+/// Apps a group can hold.
+pub const GROUP_ROOM: u64 = 9
+
+/// Puts an app into a group and takes its own tile away. A full group takes no more, and the app
+/// keeps its tile. With no group named, a new one stands in the app's place.
+pub fn Layout.group(mut l: Layout, path: str, into: str) needs { Ids } {
+    let here = l.tiles()
+    let own = here.find_index({ t => t.kind == Kind.App && t.path == .Some(path.clone()) })
+    if into == "" {
+        let made = Tile { paths: .Some([path.clone()]), ..Tile.new(.AppGroup) }
+        if own is .Some(i) { l.spaces[l.current].tiles[i] = made } else { l.spaces[l.current].tiles.push(made) }
+        return
+    }
+    let .Some((s, i)) = l.home(into) else { return }
+    let apps = [p.clone() for p in l.spaces[s].tiles[i].paths ?? []]
+    if !apps.contains(path) {
+        if apps.len() >= GROUP_ROOM { return }
+        apps.push(path.clone())
+    }
+    l.spaces[s].tiles[i].paths = .Some(apps)
+    if own is .Some(at) { let _ = l.remove(here[at].id) }
+}
+
 priv fn is_utility(k: Kind) -> bool { k is .ActiveApps | .Downloads | .Shelf | .Shortcuts | .Trash }
 
 /// Adds a widget at the end of any Space.

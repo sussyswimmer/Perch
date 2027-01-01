@@ -1,0 +1,148 @@
+/// The menus of the bar and of everything in it.
+namespace dock
+
+pub fn gap_title(g: layout.Gap) -> str {
+    match g { .Small => "Small", .Medium => "Medium", .Large => "Large", .Line => "Line" }
+}
+
+/// What a group is called: its own name, or those of its first two apps.
+pub fn State.group_name(s: State, t: layout.Tile) -> str {
+    if t.label is .Some(name) { return name.clone() }
+    let paths = t.paths ?? []
+    if paths.is_empty() { return "Empty Group" }
+    let first = s.name(paths[0])
+    if paths.len() == 1 { return first }
+    "${first}, ${s.name(paths[1])}${if paths.len() > 2 { "…" } else { "" }}"
+}
+
+priv fn edit_entry(s: State) -> film.Entry<Msg> { film.item(if s.editing { "Done Editing" } else { "Edit Dock" }, .Edit(!s.editing)) }
+
+/// The menu of the piece with this id, or of the bar when there is none.
+pub fn State.menu(s: State, id: str, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    if id == "" { return s.bar_menu() }
+    let .Some(t) = s.layout.tile(id) else { return s.app_menu(id, .None, p) }
+    if t.kind == .App && t.path is .Some(path) { return s.app_menu(path, .Some(t.clone()), p) }
+    if t.kind == .Link { return s.link_menu(t) }
+    if t.kind != .Spacer { return s.tile_menu(t) }
+    let line = t.gap_style() is .Line
+    let out: Vec<film.Entry<Msg>> = [film.item(if line { "Without a Line" } else { "With a Line" }, .SetLine { id: id.clone(), on: !line }), .Line]
+    joined(mut out, s.tile_menu(t))
+    out
+}
+
+priv fn joined(mut out: Vec<film.Entry<Msg>>, more: [film.Entry<Msg>]) { for e in more { out.push(e.clone()) } }
+
+priv fn State.bar_menu(s: State) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = [
+        edit_entry(s)
+        film.item("Add Widgets…", .Library { presets: false })
+        film.item("Presets…", .Library { presets: true })
+        .Line
+        film.item("Add App…", .Settings { pane: "layout" })
+    ]
+    let open = s.unplaced()
+    if !open.is_empty() {
+        out.push(.Sub { title: "Add Open App", items: [film.item(s.name(path), Msg.Keep { path: path.clone() }) for path in open] })
+    }
+    out.push(film.item("Add Spacer", .AddGap { after: "", style: .Medium }))
+    out.push(film.item("Add Link…", .AskLink { id: "" }))
+    out.push(film.item("Perch Settings…", .Settings { pane: "" }))
+    out.push(.Line)
+    out.push(film.item("Quit Perch", .QuitPerch))
+    out
+}
+
+priv fn gaps_after(id: str) -> Vec<film.Entry<Msg>> {
+    [film.item(gap_title(g), Msg.AddGap { after: id.clone(), style: g }) for g in layout.Gap.values()]
+}
+
+/// The part every tile's menu ends with.
+pub fn State.tile_menu(s: State, t: layout.Tile) -> Vec<film.Entry<Msg>> {
+    let about = t.kind.info()
+    let out: Vec<film.Entry<Msg>> = []
+    if about.sizes.len() > 1 {
+        out.push(.Title("Size"))
+        for size in about.sizes { out.push(film.checked(size.title(), size == t.size, .Resize { id: t.id.clone(), size })) }
+        out.push(.Line)
+    }
+    out.push(film.item("Move Left", .Move { id: t.id.clone(), by: -1 }))
+    out.push(film.item("Move Right", .Move { id: t.id.clone(), by: 1 }))
+    out.push(film.item(if t.kind == .App { "Remove from Dock" } else { "Remove ${about.title}" }, .Remove { id: t.id.clone() }))
+    out.push(.Line)
+    out.push(edit_entry(s))
+    out.push(film.item("Add Widgets…", .Library { presets: false }))
+    out.push(film.item("Perch Settings…", .Settings { pane: "" }))
+    out
+}
+
+/// The menu of an app: one with a tile, or an open one without.
+priv fn State.app_menu(s: State, path: str, own: Option<layout.Tile>, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let runs = s.app(path) is .Some(_)
+    let out: Vec<film.Entry<Msg>> = [film.item(if runs { "Show" } else { "Open" }, .Open { path: path.clone() })]
+    if runs {
+        out.push(film.item("Hide", .Hide { path: path.clone() }))
+        out.push(film.item("Quit", .Quit { path: path.clone() }))
+    }
+    out.push(.Line)
+    match own {
+        .Some(t) => if s.layout.tiles().any({ one => one.id == t.id }) {
+            out.push(.Sub { title: "Add Spacer After", items: gaps_after(t.id) })
+            let groups: Vec<film.Entry<Msg>> = [film.item("New Group", .Group { path: path.clone(), into: "" })]
+            for g in s.layout.tiles() {
+                if g.kind == .AppGroup { groups.push(film.item(s.group_name(g), .Group { path: path.clone(), into: g.id.clone() })) }
+            }
+            out.push(.Sub { title: "Move to Group", items: groups })
+            out.push(.Line)
+        }
+        .None => {
+            out.push(film.item("Keep in Dock", .Keep { path: path.clone() }))
+            out.push(.Line)
+        }
+    }
+    if p.flag(prefs.ICONS_ENABLED) {
+        out.push(film.item("Customize Icon…", .CustomizeIcon { path: path.clone() }))
+        if p.pairs(prefs.CUSTOM_ICONS).any({ one => one.0 == path }) { out.push(film.item("Reset Icon", .ResetIcon { path: path.clone() })) }
+    }
+    out.push(film.item("Show in Finder", .Reveal { path: path.clone() }))
+    if own is .Some(t) {
+        out.push(.Line)
+        joined(mut out, s.tile_menu(t))
+    }
+    out
+}
+
+priv fn State.link_menu(s: State, t: layout.Tile) -> Vec<film.Entry<Msg>> {
+    let to = address(t.path ?? "")
+    let out: Vec<film.Entry<Msg>> = [
+        .Item(film.Item { title: "Open", msg: .Follow { id: t.id.clone() }, enabled: to is .Some(_) })
+        film.item("Edit Link…", .AskLink { id: t.id.clone() })
+    ]
+    if to is .Some(a) { out.push(film.item("Copy Address", .Copy { text: a.clone() })) }
+    out.push(.Line)
+    joined(mut out, s.tile_menu(t))
+    out
+}
+
+/// The menu of one of the numbered Spaces.
+pub fn State.space_menu(s: State, i: u64) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = [film.item("Duplicate Space", .CopySpace(i))]
+    if s.layout.spaces.len() > 1 {
+        out.push(.Item(film.Item { title: "Delete Space ${i + 1}…", msg: .AskDelete(i), danger: true }))
+    }
+    out
+}
+
+pub fn spaces_menu() -> Vec<film.Entry<Msg>> {
+    [film.item("New Space", .AddSpace { copy: false }), film.item("Duplicate This Space", .AddSpace { copy: true })]
+}
+
+fn delete_question(l: layout.Layout, i: u64) -> film.Question<Msg> {
+    film.Question {
+        title: "Delete Space ${i + 1}?"
+        detail: "Its tiles, apps and colors are removed. This cannot be undone."
+        answers: [
+            film.Answer { title: "Delete Space", msg: .Some(.Delete { space: l.spaces[i].id.clone() }), danger: true }
+            film.Answer { title: "Cancel" }
+        ]
+    }
+}
