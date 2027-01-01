@@ -43,7 +43,7 @@ extern service Pointer { fn warp(move to: objc.CgPoint) -> i32 = "CGWarpMouseCur
 
 /// True once the window lets clicks through, or no longer does. macOS needs a moment to know where a
 /// pointer is that was put somewhere.
-priv fn turns(p: Passage, w: mac.Obj, away: bool) -> bool needs { mac.Windows, Passing, Own, Basic, mac.Value, mac.Queue, objc.Runtime, std.Unsafe } {
+priv fn turns(p: Passage, w: mac.Obj, away: bool) -> bool needs { Hands } {
     for _ in 0..50 {
         look(p.list)
         if Passing.turned_away(w) == away { return true }
@@ -52,63 +52,75 @@ priv fn turns(p: Passage, w: mac.Obj, away: bool) -> bool needs { mac.Windows, P
     false
 }
 
-@target(os: "macos")
-test "a window turns away from the pointer over its clear part, and back to it over the bar" {
-    provide { Child, Pointer, All, std.Unsafe } {
-        let _ = the_app()
-        let .Some(p) = follow_pointer() else { assert false; return }
-        let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(200.0, 0.0, 300.0, 120.0), 0, 2, false)
-        Child.set_ends_closed(w, false)
-        let .Some((_, h)) = mac.first_screen() else { assert false; return }
-        let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 100.0 })
-        p.give(5, w, Shape { solid: [Area { x: 0.0, y: 60.0, width: 300.0, height: 60.0 }] })
-        assert turns(p, w, true)
-        for _ in 0..3 {
-            let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 30.0 })
-            if !turns(p, w, false) {
-                let (at, f) = (Basic.mouse(Basic.event_cls()), area(mac.Windows.frame(w)))
-                std.test.fail_msg("pointer ${at.x} ${at.y}, window ${f.x} ${f.y} ${f.width} ${f.height}, screen $h")
-            }
-            let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 100.0 })
-            assert turns(p, w, true)
-        }
-        p.stop()
-        assert !Passing.turned_away(w)
-        mac.Value.release(w)
-    }
+priv fn tell_where(what: str, w: mac.Obj, h: f64) needs { Hands, std.test.Asserts } {
+    let (at, f) = (Basic.mouse(Basic.event_cls()), area(mac.Windows.frame(w)))
+    std.test.fail_msg("$what: pointer ${at.x} ${at.y}, window ${f.x} ${f.y} ${f.width} ${f.height}, screen $h")
 }
 
 extern service Queue {
     @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(app: mac.Obj, kinds: u64, until: Option<mac.Obj>, mode: mac.Obj, take: bool) -> Option<mac.Obj>
 }
 
+priv layer Hands = { Child, Pointer, Queue, Kin, NetWork, mac.Queue, mac.Text, std.Unsafe }
+
+/// There is one pointer, and the tests of a package run side by side: whatever moves it belongs in this test.
 @target(os: "macos")
-test "a window that turns to the pointer hears where it is, and the moves that go to its net" {
+test "a window turns to the pointer and away from it, and hears where it is" {
     provide { Child, Pointer, Queue, Kin, All, std.Unsafe } {
-        let app = the_app()
-        let .Some(p) = follow_pointer() else { assert false; return }
-        let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(200.0, 0.0, 300.0, 120.0), 0, 2, false)
-        Child.set_ends_closed(w, false)
+        let _ = the_app()
         let .Some((_, h)) = mac.first_screen() else { assert false; return }
-        let .Some(mode) = mac.ns("kCFRunLoopDefaultMode") else { assert false; return }
-        let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 100.0 })
-        p.give(5, w, Shape { solid: [Area { x: 0.0, y: 60.0, width: 300.0, height: 60.0 }], drops: Takes { links: true }.kinds() })
-        assert turns(p, w, true)
-        for _ in 0..50 { if Queue.next(app, 1 << 5, .None, mode, true) is .None { break } }
-        let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 30.0 })
-        assert turns(p, w, false)
-        let .Some(first) = Queue.next(app, 1 << 5, .None, mode, true) else { std.test.fail_msg("no move after turning to the pointer"); return }
-        assert Own.number(first) == Own.number(w)
-        // What the net hears is passed on; what the window hears itself is not sent again.
-        let nets = mac.items_of(Kin.children(w))
-        assert nets.len() == 1
-        pass_on(p.list, Own.number(w))
-        pass_on(p.list, Own.number(nets[0]))
-        let .Some(second) = Queue.next(app, 1 << 5, .None, mode, true) else { std.test.fail_msg("the move of the net was not passed on"); return }
-        assert Own.number(second) == Own.number(w)
-        p.stop()
-        mac.Value.release(w)
+        turns_both_ways(h)
+        hears_the_moves(h)
     }
+}
+
+priv fn a_window() -> mac.Obj needs { Hands } {
+    let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(200.0, 0.0, 300.0, 120.0), 0, 2, false)
+    Child.set_ends_closed(w, false)
+    w
+}
+
+/// Away over its clear part, and back to it over the bar.
+priv fn turns_both_ways(h: f64) needs { Hands, std.test.Asserts, mac.Class, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(p) = follow_pointer() else { assert false; return }
+    let w = a_window()
+    let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 100.0 })
+    p.give(5, w, Shape { solid: [Area { x: 0.0, y: 60.0, width: 300.0, height: 60.0 }] })
+    assert turns(p, w, true)
+    for _ in 0..3 {
+        let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 30.0 })
+        if !turns(p, w, false) { tell_where("not turned to the pointer", w, h) }
+        let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 100.0 })
+        assert turns(p, w, true)
+    }
+    p.stop()
+    assert !Passing.turned_away(w)
+    mac.Value.release(w)
+}
+
+/// Where the pointer is when the window turns to it, and the moves that go to its net.
+priv fn hears_the_moves(h: f64) needs { Hands, std.test.Asserts, mac.Class, objc.BlockSys, objc.BlockRuntime } {
+    let app = the_app()
+    let .Some(p) = follow_pointer() else { assert false; return }
+    let w = a_window()
+    let .Some(mode) = mac.ns("kCFRunLoopDefaultMode") else { assert false; return }
+    let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 100.0 })
+    p.give(5, w, Shape { solid: [Area { x: 0.0, y: 60.0, width: 300.0, height: 60.0 }], drops: Takes { links: true }.kinds() })
+    assert turns(p, w, true)
+    for _ in 0..50 { if Queue.next(app, 1 << 5, .None, mode, true) is .None { break } }
+    let _ = Pointer.warp(objc.CgPoint { x: 250.0, y: h - 30.0 })
+    assert turns(p, w, false)
+    let .Some(first) = Queue.next(app, 1 << 5, .None, mode, true) else { tell_where("no move after turning to the pointer", w, h); return }
+    assert Own.number(first) == Own.number(w)
+    // What the net hears is passed on; what the window hears itself is not sent again.
+    let nets = mac.items_of(Kin.children(w))
+    assert nets.len() == 1
+    pass_on(p.list, Own.number(w))
+    pass_on(p.list, Own.number(nets[0]))
+    let .Some(second) = Queue.next(app, 1 << 5, .None, mode, true) else { tell_where("the move of the net was not passed on", w, h); return }
+    assert Own.number(second) == Own.number(w)
+    p.stop()
+    mac.Value.release(w)
 }
 
 extern service Kin { @objc("childWindows") fn children(w: mac.Obj) -> Option<mac.Obj> }
