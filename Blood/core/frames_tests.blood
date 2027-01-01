@@ -21,7 +21,7 @@ priv fn playing() -> State needs { layout.Ids } {
     s
 }
 
-test "what a feature tells is a notice at the top of the display, and nothing with the notch off" {
+test "what a feature tells is a notice at the top of the display, and waits its time with the notch off" {
     provide { Counting } {
         let s = with_tiles([])
         s.wish(world.tell("timer", "timer", "Time is up", "Tea"))
@@ -29,7 +29,33 @@ test "what a feature tells is a notice at the top of the display, and nothing wi
         s.notch.notice = .None
         s.say(.Set(prefs.turn(prefs.NOTCH_ENABLED, false)))
         s.wish(world.tell("timer", "timer", "Time is up", "Tea"))
-        assert s.notch.notice is .None
+        assert s.told() == "Time is up" && notch.panels(s.prefs, s.world).is_empty()
+        s.say(.Set(prefs.turn(prefs.NOTCH_ENABLED, true)))
+        assert s.reads(.Notch(.Panel(1)), 1440.0, 348.0, "Time is up")
+    }
+}
+
+test "a save that failed reaches the notices of the notch, also while it is off" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Set(prefs.turn(prefs.NOTCH_ENABLED, false)))
+        s.say(.Notes(.Loaded([])))
+        s.say(.Notes(.Saved { well: false }))
+        assert s.told() == "Your notes could not be saved"
+        s.notch.notice = .None
+        s.say(.Notch(.Saved { well: false }))
+        assert s.told() == "Your widgets could not be saved"
+    }
+}
+
+test "the clipboard in its own window stays open while the notch is off" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Set(prefs.turn(prefs.NOTCH_ENABLED, false)))
+        s.say(.Run("clipboard"))
+        s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, true)))
+        s.say(.News(.Displays))
+        assert s.notch.detached && s.reads(.Notch(.Loose), notch.LOOSE.w, notch.LOOSE.h, "Clipboard")
     }
 }
 
@@ -119,6 +145,9 @@ test "the full-screen player hides the notch and gives it back" {
     provide { Counting } {
         let s = playing()
         s.say(.Run("player"))
+        // The Mac says where the pointer is.
+        assert s.asks.any({ a => a is .Players(.FindPointer) })
+        s.say(.Players(.OpenAt(s.world.pointer)))
         assert s.players.fills() && s.notch.hidden
         s.say(.Players(.Close))
         assert !s.notch.hidden

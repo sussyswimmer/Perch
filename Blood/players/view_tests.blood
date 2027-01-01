@@ -108,6 +108,24 @@ test "the keys of the full screen player" {
     ]
 }
 
+test "its keys stay the same whatever was clicked last" {
+    let s = seen()
+    let w = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, big)
+    let keys: [ui.KeyIn; 3] = [.Left, .Right, .Space]
+    // A click leaves a button with the keys, as the tab key does. Once round all of them, with the bar of the track.
+    let reached: Vec<ui.Id> = []
+    for _ in 0..20 {
+        w.input_with(mut s, .Key { key: .Tab }, big, hears)
+        reached.push(w.eph.focus)
+        s.heard = []
+        for key in keys { w.input_with(mut s, .Key { key }, big, hears) }
+        assert s.heard == [Msg.Act { at: .Player, act: .Player(.Back) }, .Act { at: .Player, act: .Player(.Next) }, .Act { at: .Player, act: .Player(.Toggle) }]
+    }
+    assert !reached.any({ id => id == ui.Id.none() }) && reached[0] != reached[1]
+}
+
 test "the floating player is carried by its ground, and its buttons stay buttons" {
     let s = seen()
     let w = ui.Scene.open<Msg>(1024, 240.0, 368.0)

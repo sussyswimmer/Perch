@@ -85,8 +85,8 @@ fn those(all: [mac_sound.Device], output: bool) -> Vec<players.Device> {
 
 pub fn work(job: Job, _door: mac.Door, tell: |move players.Msg|) needs { Work, std.Unsafe } {
     match job {
-        .Read { taken, voices } => {
-            if with_taken(taken, { mut t => [one.path.clone() for one in t.routes if mac_sound.has_heard(one.route)] }) is .Some(heard) { tell(.Heard(reading(voices, heard))) }
+        .Read { taken, voices, choose } => {
+            if with_taken(taken, { mut t => [one.path.clone() for one in t.routes if mac_sound.has_heard(one.route)] }) is .Some(heard) { tell(.Heard(players.Reading { choose, ..reading(voices, heard) })) }
         }
         // The loop does these, see `do_step`.
         .Steps { .. } => {}

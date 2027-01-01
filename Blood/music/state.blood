@@ -6,6 +6,9 @@ pub struct State {
     pub media: world.Media = world.Media {}
     /// The player, the title and the artist: another one is another track.
     pub key: str = ""
+    /// The title from before, and how many there were while music stood on the cards.
+    before: str = ""
+    turn: u32 = 0
     pub shuffle: bool = false
     pub liked: Option<bool> = Option.None
     pub volume: f64 = 50.0
@@ -27,6 +30,8 @@ pub struct State {
     next_volume: Option<f64> = Option.None
     /// Where the lyrics are shown: the id of a tile, "card", or the name of a watcher.
     lyrics_at: Vec<str> = []
+    /// The floating player was put away while it showed lyrics. It comes back with them, unless no track was known meanwhile.
+    float_lyrics: bool = false
     pub lyrics: tracks.Lyrics = tracks.Lyrics {}
     lyrics_key: str = ""
     /// The lyrics that were found since the start, by the key of their track.
@@ -197,6 +202,7 @@ pub fn State.now(s: State, w: world.World) -> tracks.Now {
     tracks.Now {
         media: s.media.clone(), shuffle: s.shuffle, liked: s.liked, volume: s.volume, lyrics: s.lyrics.clone()
         queue: s.spotify.connected && s.media.app == tracks.SPOTIFY, sleeping: w.live.any({ l => l.source == SLEEP_TIMER }), glow: s.glow.clone()
+        before: s.before.clone(), turn: s.turn
     }
 }
 
@@ -223,6 +229,8 @@ pub const QUEUE: str = "music.queue"
 pub const SOUNDS_PANEL: str = "music.sounds"
 /// The place of the hover card in `Act` and `State.lyrics_in`.
 pub const CARD: str = "card"
+/// The place of the floating player there, which is also its name as a watcher.
+const FLOAT: str = "float"
 
 /// True while a popover may have to hang at the pointer, so that someone has to keep its place.
 pub fn needs_pointer(s: State, w: world.World) -> bool {

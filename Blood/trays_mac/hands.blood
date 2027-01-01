@@ -93,6 +93,7 @@ pub fn keep(mut h: Hands, _s: trays.State, _p: prefs.Table, w: world.World, door
 pub fn take(mut h: Hands, ask: trays.Ask, _s: trays.State, _p: prefs.Table, w: world.World, door: mac.Door, panel: Panel, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
     match ask {
         .ReadSessions => h.read(w, mut out)
+        .LookAtHooks => out.jobs.push(.LookAtHooks { home: w.home.clone() })
         .SetHooks(on) => out.jobs.push(.SetHooks { home: w.home.clone(), dir: w.dir.clone(), on })
         .BringForward(ids) => bring_forward(ids)
         .LookAtInputs => out.jobs.push(.LookAtInputs)

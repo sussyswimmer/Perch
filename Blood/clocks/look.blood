@@ -22,6 +22,7 @@ pub fn State.next_look(s: State, p: prefs.Table, w: world.World) -> Option<f64> 
         let step = if seen && shows_pomodoro(p, w) { one.remaining - (one.remaining.ceil() - 1.0) + 0.003 } else { std.f64.min(one.remaining, 4.0) }
         times.push(s.counted + std.f64.max(step, 0.05))
     }
+    if s.track.again != 0.0 { times.push(s.track.again) }
     let first: Option<f64> = .None
     for t in times { if first is .Some(f) && f <= t { continue } else { first = .Some(t) } }
     first

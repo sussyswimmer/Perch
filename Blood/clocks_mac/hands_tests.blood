@@ -19,6 +19,8 @@ test "the file for shortcuts is written over, and the folder is made for it" {
         std.sys.Fs.remove_tree("/tmp/perch-clocks-test") catch { _ => () }
         assert write_file(dir, "{\"active\":false}") && write_file(dir, "{\"active\":true}")
         assert (std.sys.Fs.read_text("$dir/daylight.json") catch { _ => "" }) == "{\"active\":true}"
+        // No folder can be made where a file stands.
+        assert !write_file("$dir/daylight.json/x", "{}")
         std.sys.Fs.remove_tree("/tmp/perch-clocks-test") catch { _ => () }
     }
 }

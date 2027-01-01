@@ -1,0 +1,187 @@
+/// The one way a text gets into the app in front: the text behind a trigger that was typed, and what a
+/// shortcut or the launcher asks for. Settings sends its snippets here too.
+namespace clips_mac
+
+/// A text on its way. `key` is the one with the V of ⌘V.
+struct Placing { text: str, here: almanac.Here, key: u16, from: From }
+
+enum From {
+    /// The text takes the place of its trigger, which the app has but for the last character.
+    Typed { hits: mac_input.Hits, hit: i64, erase: i64, trigger: str }
+    /// The text goes where the cursor is.
+    Asked { snippet: bool }
+}
+
+/// The texts that were asked for. One goes in at a time, in order: the keys of two would mix, and the second
+/// would keep the text of the first as the person's clipboard. They lie in a box that the loop shares with the
+/// worker, which takes one after the other by itself. Word to the loop after each of them could get lost, as
+/// notes do when the loop is busy, and then none would go in ever again.
+struct Line {
+    waiting: Vec<Placing> = []
+    /// A worker is at it. It also takes what is added now.
+    busy: bool = false
+    /// Keys are going out, or the clipboard has the text and not what the person copied.
+    under_way: bool = false
+    /// Perch ends. Nothing more goes in.
+    closed: bool = false
+}
+
+/// How often the box is asked for while the other side has it, and the microseconds between. Both sides
+/// have it for an instant only.
+priv const TRIES: u32 = 2000
+priv const TRY_REST: u32 = 1000
+/// How often, 20 ms apart, the end looks whether the clipboard is back. Pasting takes half a second.
+priv const LAST_LOOKS: u32 = 100
+priv const LAST_LOOK: u32 = 20_000
+/// Between taking a trigger back and the text.
+priv const AFTER_ERASE: u32 = 12_000
+
+fn new_line() -> u64 { std.hot.try_box_new_shared<Line>(Line {}) catch { _ => 0u64 } }
+
+fn with_line<R>(number: u64, change: |mut Line| -> R) -> Option<R> needs { mac_input.Threads } {
+    for _ in 0..TRIES {
+        match std.hot.try_box_claim<Line>(number) {
+            .Claimed { value } => {
+                let held = value
+                let out = change(mut held)
+                let _ = std.hot.try_box_put<Line>(number, move held)
+                return .Some(out)
+            }
+            .Invalid => return .None
+            .Busy => { let _ = mac_input.Threads.rest(TRY_REST) }
+        }
+    }
+    .None
+}
+
+/// Puts one at the end of the line. True when no worker is at it, and one has to be sent.
+fn stand_in_line(line: u64, one: Placing) -> bool needs { mac_input.Threads } {
+    with_line(line) { mut l =>
+        let first = !l.busy && !l.closed
+        if !l.closed { l.waiting.push(one.clone()); l.busy = true }
+        first
+    } ?? false
+}
+
+/// The next one for the worker. With nothing it may go: whoever comes later sends another.
+fn next_in_line(line: u64) -> Option<Placing> needs { mac_input.Threads } {
+    with_line(line) { mut l =>
+        let next: Option<Placing> = if l.closed { .None } else { try { l.waiting.remove(0)? } }
+        l.busy = next is .Some(_)
+        next
+    } ?? .None
+}
+
+/// Before the first key and before the clipboard is touched. False when Perch ends: then leave both alone.
+fn set_out(line: u64) -> bool needs { mac_input.Threads } {
+    with_line(line, { mut l => l.under_way = !l.closed; l.under_way }) ?? false
+}
+
+/// The keys are out and the clipboard is the person's again.
+fn arrive(line: u64) needs { mac_input.Threads } { let _ = with_line(line, { mut l => l.under_way = false }) }
+
+/// Lets nothing more in, and waits for the one that is under way: Perch may end before the worker does, and
+/// then the person's clipboard would be gone.
+fn close_line(line: u64) needs { mac_input.Threads } {
+    let _ = with_line(line, { mut l => l.closed = true; l.waiting.clear() })
+    for _ in 0..LAST_LOOKS {
+        if !(with_line(line, { mut l => l.under_way }) ?? false) { return }
+        let _ = mac_input.Threads.rest(LAST_LOOK)
+    }
+}
+
+/// What to do with a text for the app in front.
+enum Way {
+    Nothing
+    Type
+    /// With what is on the clipboard now, to put back after.
+    Paste { items: Vec<mac_screen.BoardItem> }
+    /// The clipboard could not be put back. Typed, each new line would be a Return, which sends a
+    /// message in many apps.
+    Leave
+}
+
+/// `held` reads the clipboard, and has nothing when that is too much to hold.
+fn way_for(text: str, held: || -> Option<Vec<mac_screen.BoardItem>>) -> Way {
+    if text == "" { return .Nothing }
+    if mac_input.is_typed(text) { return .Type }
+    match move held() { .Some(items) => .Paste { items: move items }, .None => .Leave }
+}
+
+/// How often the clipboard is read again when the person copies meanwhile.
+priv const READ_AGAIN: u32 = 5
+
+/// What `read` finds on the clipboard, with its count the same before and after. What was copied while it
+/// was read would otherwise be lost, as the older content is put back later.
+fn steady<T>(count: || -> i64, read: || -> Option<Vec<T>>) -> Option<Vec<T>> {
+    let before = count()
+    let held = read()
+    for _ in 0..READ_AGAIN {
+        let now = count()
+        if now == before { return move held }
+        before = now
+        held = read()
+    }
+    move held
+}
+
+/// What one that stood in line has to say for itself. Most have nothing.
+fn put_in(one: Placing, line: u64) -> Option<clips.Msg> needs { Work } {
+    let snippet = true
+    if one.from is .Asked { snippet: of_list } {
+        snippet = of_list
+        if !mac_windows.is_trusted() {
+            // Perch may not type, so the person pastes it.
+            let count = mac_screen.put_text(.Clipboard, written(one.text, one.here), mac_screen.Putting { marks: [] })?
+            return .Some(.NotInserted { count, snippet })
+        }
+        // A shortcut's own keys would turn the typing into commands.
+        mac_input.wait_for_free_keys()
+    }
+    let full = written(one.text, one.here)
+    if !set_out(line) { return .None }
+    let well = put_over(one.from, full, one.key)
+    arrive(line)
+    if well { .None } else { .Some(.NotPutIn { snippet }) }
+}
+
+/// False when the text was left out. A trigger then stands there as it was typed.
+priv fn put_over(from: From, full: str, key: u16) -> bool needs { Work } {
+    let (trigger, since) = match from {
+        .Typed { hits, hit, erase, trigger } => {
+            // The cursor went elsewhere: the characters before it are others.
+            let .Some(typed) = hits.take_back(hit, erase) else { return true }
+            (trigger.clone(), typed)
+        }
+        .Asked { .. } => ("", "")
+    }
+    let _ = mac_input.Threads.rest(AFTER_ERASE)
+    let well = put_now(full, since, key)
+    if !well { mac_input.type_text("$trigger$since") }
+    well
+}
+
+/// Short text of one line is typed. Longer text is pasted, and what was on the clipboard is put back. `since`
+/// is what the person typed meanwhile, and comes right behind it. False when nothing was put in.
+priv fn put_now(full: str, since: str, key: u16) -> bool needs { Work } {
+    // Nothing waits between this look at the clipboard and the change of it.
+    let items = match move way_for(full, { || steady({ || mac_screen.board_count(.Clipboard) }, { || mac_screen.board_items(.Clipboard, launcher.LARGEST_KEPT) }) }) {
+        .Nothing => { mac_input.type_text(since); return true }
+        .Type => { mac_input.type_text("$full$since"); return true }
+        .Leave => return false
+        .Paste { items } => move items
+    }
+    // For this Mac only, and marked, so that no history keeps it.
+    let marks: Vec<str> = [launcher.TRANSIENT.clone()]
+    let .Some(ours) = mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: marks.clone(), only_here: true }) else {
+        // The clipboard may be empty already.
+        let _ = mac_screen.put_back(.Clipboard, items, marks, mac_screen.board_count(.Clipboard))
+        return false
+    }
+    mac_input.press(key, mac_input.COMMAND)
+    mac_input.type_text(since)
+    let _ = mac_input.Threads.rest(launcher.PASTE_WAIT.to_u32())
+    // Not when something else was copied meanwhile: that stays.
+    let _ = mac_screen.put_back(.Clipboard, items, marks, ours)
+    true
+}

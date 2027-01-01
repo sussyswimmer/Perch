@@ -1,0 +1,21 @@
+/// What the events of the Mac change, as far as it can be tried without one.
+namespace perch
+
+test "a lock that macOS did not tell of is news when the user is back, and only then" {
+    let w = world.World.new(1_000.0)
+    assert relocked(mut w, false) is .None
+    assert relocked(mut w, true) == .Some(world.News.Locked) && w.locked
+    assert relocked(mut w, true) is .None && w.locked
+    assert relocked(mut w, false) == .Some(world.News.Unlocked) && !w.locked
+}
+
+test "displays that wake tell whether the Mac is locked by now" {
+    let w = world.World.new(1_000.0)
+    w.asleep = true
+    assert woke(mut w, true) == .Some(world.News.ScreensOn) && w.locked && !w.asleep
+    assert woke(mut w, false) == .Some(world.News.ScreensOn) && !w.locked
+}
+
+test "the app hears of the user who comes back" {
+    for event in [mac_menus.Event.SessionBack, .ScreensWoke, .ScreenLocked, .ScreenUnlocked] { assert EVENTS.any({ e => e == event }) }
+}

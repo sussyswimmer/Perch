@@ -17,7 +17,8 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .Dressed(win) => if !s.is_dressed(win) { s.dressed.push(win) }
         .Tick => s.tick(w)
         .Turn => if s.big is .Some(b) { s.big = .Some(Big { turn: !b.turn, turned_at: w.now(), ..b.clone() }) }
-        .Open => s.open(w, mut out)
+        .Open => if !s.fills() { out.push(.FindPointer) }
+        .OpenAt(at) => s.open(at, w, mut out)
         .Close => s.close(w, mut out)
         .Beside(side) => if s.big is .Some(b) {
             let same = b.side is .Some(now) && now == side
@@ -55,14 +56,13 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         }
         .Heard(reading) => s.heard(reading, p, w, mut out)
         .Devices { list } => if !w.demo {
-            if list { s.mix.choose = true }
-            out.push(.Read { voices: p.flag(prefs.SOUND_MIXER) && (is_watched(w) || !s.mix.routes.is_empty()) })
+            out.push(.Read { voices: p.flag(prefs.SOUND_MIXER) && (is_watched(w) || !s.mix.routes.is_empty()), choose: list })
         }
         .Level { path, level } => s.set_level(path, level, p, w, mut out)
         .Mute { path } => s.mute(path, p, w, mut out)
         .Opened { path, done } => s.opened(path, done, p, w, mut out)
-        .UseOutput(id) => s.turn_to(true, id, mut out)
-        .UseInput(id) => s.turn_to(false, id, mut out)
+        .UseOutput(id) => s.turn_to(true, id, true, mut out)
+        .UseInput(id) => s.turn_to(false, id, true, mut out)
         .Used { output, id, done } => s.used(output, id, done, mut out)
         .NextOutput => s.next_output(mut out)
         .Mic => out.push(.Mic)
@@ -99,8 +99,7 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
             s.mix.was_on = p.flag(prefs.SOUND_MIXER)
             s.mix.was_choosing = p.flag(prefs.SOUND_PRIORITY)
             s.mix.music = w.runs(MUSIC)
-            s.mix.choose = true
-            if !w.demo { out.push(.Read { voices: s.mix.was_on }) }
+            if !w.demo { out.push(.Read { voices: s.mix.was_on, choose: true }) }
         }
         .Settings => {
             s.load(p)
@@ -143,8 +142,8 @@ priv fn State.heard(mut s: State, move reading: Reading, p: prefs.Table, w: worl
         if reading.heard.any({ one => one == path }) { s.mix.routes[i].heard = true }
     }
     if reading.voices is .Some(voices) { s.mix.voices = voices.clone() }
-    s.mix.sound = Reading { voices: .None, ..reading.clone() }
-    if s.mix.choose { s.mix.choose = false; s.choose(p, mut out) }
+    s.mix.sound = Reading { voices: .None, choose: false, ..reading.clone() }
+    if reading.choose { s.choose(p, mut out) }
     s.tidy(p, w, mut out)
 }
 
@@ -172,7 +171,7 @@ priv fn State.order(mut s: State, mut out: Vec<Ask>, p: prefs.Table, edit: |mut 
     let list = prefs.split_lines(p.word(OUTPUT_ORDER))
     edit(mut list)
     out.push(.Shared(.Set(prefs.word(OUTPUT_ORDER, std.text.join(list, "\n")))))
-    if p.flag(prefs.SOUND_PRIORITY) && preferred(list, s.mix.sound.outputs) is .Some(id) && id != s.mix.sound.output { s.turn_to(true, id, mut out) }
+    if p.flag(prefs.SOUND_PRIORITY) && preferred(list, s.mix.sound.outputs) is .Some(id) && id != s.mix.sound.output { s.turn_to(true, id, false, mut out) }
 }
 
 /// The outputs that are not in the list yet.
@@ -181,9 +180,9 @@ pub fn State.missing(s: State, p: prefs.Table) -> Vec<Device> {
     [d.clone() for d in s.mix.sound.outputs if !list.any({ one => one == d.uid || one == d.name })]
 }
 
-priv fn State.open(mut s: State, w: world.World, mut out: Vec<Ask>) {
+priv fn State.open(mut s: State, at: place.Point, w: world.World, mut out: Vec<Ask>) {
     if s.fills() { return }
-    let d = w.display_at_pointer()
+    let d = place.display_at(w.displays, at.x, at.y) ?? w.first_display()
     s.forget(.Player)
     s.big = .Some(Big { display: d.id, frame: d.frame })
     out.push(.Watch { who: PLAYER, on: true })
@@ -221,7 +220,10 @@ priv fn State.forget(mut s: State, win: Win) { s.dressed.retain({ one => one != 
 /// of a player works there.
 priv fn State.act(mut s: State, at: Win, act: tracks.Act, w: world.World, mut out: Vec<Ask>) {
     if at == .Lock && !allowed_locked(act) { return }
-    if act == .FullScreen { s.open(w, mut out); return }
+    if act == .FullScreen {
+        if !s.fills() { out.push(.FindPointer) }
+        return
+    }
     out.push(.Act { at: match at { .Player => PLAYER, .Float => FLOAT, .Lock => LOCK }, act })
 }
 

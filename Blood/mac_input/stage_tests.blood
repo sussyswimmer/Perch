@@ -570,25 +570,54 @@ test "switcher: Q and W are where the keyboard has them" {
     assert said(acts) == [.SwitchBegan { session: 1, backwards: false }, .SwitchTyped { typed: Typed.of("a") }, .SwitchQuitApp, .SwitchCloseWindow]
 }
 
-test "snippets: a hit stands until something is typed or clicked after it" {
+test "snippets: a hit keeps what is typed after it, until its text comes" {
+    let acts: Vec<Act> = []
+    let s = Snippets { on: true }
+    let _ = s.load(["(c)", ";;"])
+    assert s.take_up(0) is .None && s.take_up(1) is .None
+    assert type_all(mut s, "(c)", mut acts) == "nny"
+    // The modifiers and the release of the last key leave the text as it is.
+    let _ = s.see(mods(56, SHIFT), mut acts)
+    // The person goes on. Another trigger right after it waits behind it, and its last character is in neither.
+    assert type_all(mut s, " a;;b", mut acts) == "nnnyn"
+    assert said(acts) == [.SnippetHit { index: 0, erase: 2, edition: 1, hit: 1 }, .SnippetHit { index: 1, erase: 1, edition: 1, hit: 2 }]
+    assert !s.see(press_at(KEY_DELETE, 0, 1.0), mut acts)
+    assert type_all(mut s, "né", mut acts) == "nn"
+    assert s.take_up(1) == .Some(" a;né") && s.take_up(2) == .Some("né")
+    // Once only.
+    assert s.take_up(1) is .None && s.take_up(2) is .None
+}
+
+test "snippets: a hit is over once the cursor is elsewhere" {
     let acts: Vec<Act> = []
     let s = Snippets { on: true }
     let _ = s.load([";;"])
-    assert !s.still(0)
-    let _ = type_all(mut s, ";;", mut acts)
-    // The release of the last key, and the modifiers, leave the text as it is.
-    let _ = s.see(mods(56, SHIFT), mut acts)
-    assert s.still(1)
-    for after in [typed("x", 7), press_at(KEY_DELETE, 0, 1.0), press_at(KEY_LEFT, 0, 1.0), press_at(KEY_C, COMMAND, 1.0), Event { kind: mac.LEFT_DOWN }] {
+    let hits = 0i64
+    // Nobody took it up, and what is typed is not kept for ever.
+    let _ = type_all(mut s, ";;${std.text.repeat("x", 201)}", mut acts)
+    hits += 1
+    assert s.take_up(hits) is .None
+    for after in [Event { kind: mac.KEY_DOWN, code: 7 }, press_at(KEY_LEFT, 0, 1.0), press_at(KEY_RETURN, 0, 1.0), press_at(KEY_C, COMMAND, 1.0), Event { kind: mac.LEFT_DOWN }] {
+        let _ = type_all(mut s, ";;x", mut acts)
+        hits += 1
+        assert !s.see(after, mut acts)
+        assert s.take_up(hits) is .None
         s.forget()
-        let _ = type_all(mut s, ";;", mut acts)
-        let n = said(acts).len().to_i64()
-        assert s.still(n) && !s.still(n - 1)
-        let _ = s.see(after, mut acts)
-        assert !s.still(n)
     }
-    s.forget()
     let _ = type_all(mut s, ";;", mut acts)
     let _ = s.load([";;"])
-    assert !s.still(said(acts).len().to_i64())
+    assert s.take_up(hits + 1) is .None
+}
+
+test "snippets: Delete right behind a trigger takes its last character back" {
+    let acts: Vec<Act> = []
+    let s = Snippets { on: true }
+    let _ = s.load(["(c)"])
+    let _ = type_all(mut s, "(c)", mut acts)
+    // The app never got the last character, so it does not get the Delete either, nor its release.
+    let run = [press_at(KEY_DELETE, 0, 1.0), lift_at(KEY_DELETE, 0, 1.1), press_at(KEY_DELETE, 0, 1.2)]
+    assert answers([run[0], run[1]], { e => s.see(e, mut acts) }) == "yy"
+    assert s.take_up(1) is .None
+    assert type_all(mut s, ")", mut acts) == "y" && s.take_up(2) == .Some("")
+    assert !s.see(run[2], mut acts)
 }

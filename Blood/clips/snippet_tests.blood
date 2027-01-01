@@ -30,6 +30,14 @@ test "only snippets that can expand are watched, and only while they are switche
         assert d.s.watched(d.p, d.w).is_empty()
         d.p.set_flag(prefs.SNIPPETS_ENABLED, true)
         assert [n.id.clone() for n in d.s.watched(d.p, d.w)] == ["a"]
+        // Nobody types on a Mac that is locked or asleep.
+        d.w.locked = true
+        assert d.s.watched(d.p, d.w).is_empty()
+        d.w.locked = false
+        d.w.asleep = true
+        assert d.s.watched(d.p, d.w).is_empty()
+        d.w.asleep = false
+        assert d.s.watched(d.p, d.w).len() == 1
     }
 }
 
@@ -41,6 +49,16 @@ test "a snippet that is gone is named, and one that cannot be typed is copied" {
         assert said(d.hear(.Expand { trigger: ";b" })) == .Some(("No snippet ;b", "It was removed or renamed"))
         let asks = d.hear(.NotInserted { count: 20, snippet: true })
         assert said(asks) == .Some(("Copied the snippet", "Press ⌘V. Typing it needs Accessibility")) && d.s.last == .Some(20)
+    }
+}
+
+test "the person hears that a full clipboard kept a text out, and the history looks on" {
+    provide { Counted } {
+        let d = running()
+        let asks = d.hear(.NotPutIn { snippet: true })
+        assert said(asks) == .Some(("The clipboard is too large to put back,", "so the snippet was not inserted")) && asks.len() == 1
+        assert said(d.hear(.NotPutIn { snippet: false })) == .Some(("The clipboard is too large to put back,", "so the text was not inserted"))
+        assert d.s.last == .Some(10)
     }
 }
 
@@ -58,10 +76,10 @@ test "what came of an import and an export is said" {
 
 test "the snippets' file is read again as it was written, and one that cannot be read is set aside" {
     provide { std.sys.MemFs } {
-        assert load_snippets("/perch", T0).is_empty()
+        assert load_snippets("/perch", T0) == .SnippetsLoaded([])
         let one = launcher.Snippet { id: "0B0E9A5C-4C2B-4B0E-9E38-5B6D1A3E2F10", text: "a\n“b”", trigger: ";me" }
-        assert save_snippets("/perch", launcher.snippets_text([one.clone()])) && load_snippets("/perch", T0) == [one.clone()]
-        assert save_snippets("/perch", "{ broken") && load_snippets("/perch", T0).is_empty()
+        assert save_snippets("/perch", launcher.snippets_text([one.clone()])) == .SnippetsSaved { well: true } && load_snippets("/perch", T0) == .SnippetsLoaded([one.clone()])
+        assert save_snippets("/perch", "{ broken") == .SnippetsSaved { well: true } && load_snippets("/perch", T0) == .SnippetsLoaded([])
         assert std.sys.Fs.exists("/perch/snippets-unreadable-1767961800.json") catch { _ => false }
         assert !(std.sys.Fs.exists("/perch/snippets.json") catch { _ => true })
     }

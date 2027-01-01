@@ -6,7 +6,8 @@ pub layer Work = { mac_system.FileReading, mac_system.Watching, mac.Queue, mac.P
 
 /// A `number` comes back in the note that says the job is over.
 pub enum Job {
-    Load { dir: str }
+    /// `now` names a file that has to be moved aside.
+    Load { dir: str, now: i64 }
     Save { dir: str, text: str, before: str }
     /// Begins to watch the folder, and tells what is in it.
     Watch { number: u32, folder: str }
@@ -19,8 +20,8 @@ pub enum Job {
 
 pub fn work(job: Job, door: mac.Door, tell: |move notch.Msg|) needs { Work } {
     match job {
-        .Load { dir } => tell(notch.load(dir, { name => is_zone(name) }))
-        .Save { dir, text, before } => { let _ = notch.save(dir, text, before) }
+        .Load { dir, now } => tell(notch.load(dir, now, { name => is_zone(name) }))
+        .Save { dir, text, before } => tell(notch.save(dir, text, before))
         .Watch { number, folder } => {
             let one = mac_system.watch_folder(folder, door.box, door.tag(CHANGED))
             let held = boxed(one)

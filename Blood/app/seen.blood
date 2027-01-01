@@ -2,8 +2,8 @@
 namespace perch
 
 /// What is asked for to be told of. Apps, Spaces and sleep come on their own.
-const EVENTS: [mac_menus.Event; 9] = [
-    .ScreensChanged, .ScreensSlept, .ScreensWoke, .ScreenLocked, .ScreenUnlocked, .AppearanceChanged, .ClockChanged, .ZoneChanged, .DayChanged
+const EVENTS: [mac_menus.Event; 10] = [
+    .ScreensChanged, .ScreensSlept, .ScreensWoke, .ScreenLocked, .ScreenUnlocked, .SessionBack, .AppearanceChanged, .ClockChanged, .ZoneChanged, .DayChanged
 ]
 
 /// Fills in everything once.
@@ -54,11 +54,27 @@ fn take_in(event: mac_menus.Event, mut w: world.World) -> Option<world.News> nee
     match event {
         .ScreensChanged => { see_screens(mut w); .Some(.Displays) }
         .ScreensSlept => { w.asleep = true; .Some(.ScreensOff) }
-        .ScreensWoke => { w.asleep = false; .Some(.ScreensOn) }
+        .ScreensWoke => woke(mut w, mac_menus.screen_is_locked())
+        .SessionBack => relocked(mut w, mac_menus.screen_is_locked())
         .ScreenLocked => { w.locked = true; .Some(.Locked) }
         .ScreenUnlocked => { w.locked = false; .Some(.Unlocked) }
         .AppearanceChanged => { w.dark = mac_menus.is_dark(); .Some(.Dark) }
         .ClockChanged | .ZoneChanged | .DayChanged => { see_region(mut w); .Some(.Day) }
         _ => .None
     }
+}
+
+/// The displays are back. The Mac can have been locked or unlocked without a word while they slept, or
+/// while another user had it, so that is read again.
+fn woke(mut w: world.World, locked: bool) -> Option<world.News> {
+    w.asleep = false
+    w.locked = locked
+    .Some(.ScreensOn)
+}
+
+/// The user is back. Nothing when it was known whether the Mac is locked.
+fn relocked(mut w: world.World, now: bool) -> Option<world.News> {
+    if now == w.locked { return .None }
+    w.locked = now
+    .Some(if now { .Locked } else { .Unlocked })
 }

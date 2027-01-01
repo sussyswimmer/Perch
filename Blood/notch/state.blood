@@ -8,10 +8,8 @@ pub const TIMER_WAIT: f64 = 0.55
 
 pub struct State {
     pub tab: Tab = .Home
-    /// The display whose panel is open, or none. Only one is ever open.
-    pub open: Option<u32> = Option.None
-    /// The open panel was opened from the keyboard, and stays until the pointer was on it once.
-    by_key: bool = false
+    /// The displays whose panel is open, in the order they were opened. Each closes on its own.
+    pub open: Vec<Opened> = []
     /// The panel floats as a window of its own.
     pub detached: bool = false
     /// The tiles can be dragged, resized, swapped and removed.
@@ -20,11 +18,14 @@ pub struct State {
     pub near: Option<u32> = Option.None
     /// The pointer is on the closed pill of that display.
     pub hovering: bool = false
-    /// Since when the pointer is there, or away from the open panel. 0 for neither.
+    /// Since when the pointer is there, or 0.
     over_since: f64 = 0.0
-    away_since: f64 = 0.0
     /// The pointer was looked at since it came to the pill.
     fresh: bool = false
+    /// Where each closed panel takes the pointer, as it was after the last message. When that changes, a
+    /// pointer that rests can be on a pill without having moved, and someone looks once where it is.
+    zones: Vec<(u32, place.Rect)> = []
+    unsure: bool = false
     /// Something else has the screen, such as the full screen player: no panel is shown.
     pub hidden: bool = false
     /// What keeps the panel open, by name: the folder sheet, a question.
@@ -34,8 +35,9 @@ pub struct State {
     pub tiles: Vec<layout.Tile> = []
     /// The file of the tiles has been read.
     pub loaded: bool = false
-    /// The file as it was, until the first change is written.
+    /// The file as it was, until a change is written.
     original: str = ""
+    track: layout.Track = layout.Track {}
     /// How far the row of tiles is scrolled to the left.
     pub slid: f64 = 0.0
     /// The tile that is dragged.
@@ -55,6 +57,16 @@ pub struct State {
     told: Option<str> = Option.None
 }
 
+/// An open panel.
+@derive(Copy, Eq, Show)
+pub struct Opened {
+    pub id: u32
+    /// It was opened from the keyboard, and stays until the pointer was on it once.
+    by_key: bool = false
+    /// Since when the pointer is away from it, or 0.
+    away_since: f64 = 0.0
+}
+
 /// A tile on its way to another place: how far the pointer has gone, and how far the tile's own place
 /// has followed.
 @derive(Eq, Show)
@@ -71,7 +83,7 @@ pub enum Msg {
     Due
     /// A second has gone by while a clock is shown.
     Second
-    /// The key for the panel: opens it on the display with the pointer, or closes the open one.
+    /// The key for the panel: opens it on the display with the pointer, or closes the first open one.
     Key
     /// Shows a tab of the open panel.
     Show(Tab)
@@ -124,6 +136,10 @@ pub enum Msg {
     Drop
     /// The tiles of the file. `text` is the file when reading changed it, else empty.
     Loaded { tiles: Vec<layout.Tile>, text: str }
+    /// The disk did not give out the file of the tiles.
+    Stuck
+    /// How a save of the tiles went.
+    Saved { well: bool }
     /// Another feature changed the list, such as the files of a folder.
     Tiles(Vec<layout.Tile>)
     /// A notice of another feature, the answer to `world.Ask.Tell`.
@@ -158,7 +174,10 @@ pub enum Ask {
     /// The menu of a tile in the panel. The app puts the entries of its feature above these.
     TileMenu { id: str, rest: Vec<film.Entry<Msg>> }
     Question(film.Question<Msg>)
+    /// The answer is `Msg.Saved`.
     Save { text: str, before: str }
+    /// Reads the file of the tiles again. The answer is `Msg.Loaded` or `Msg.Stuck`.
+    Load
     /// Lets the person choose folders or apps for new tiles, or type an address.
     Choose { kind: layout.Kind }
     /// How large this new file is. The answer is `Msg.Download`.
@@ -167,9 +186,9 @@ pub enum Ask {
     LowPower
     /// The hot key of the panel, or none: `KEY_ID`, called `KEY_TITLE`. Takes the place of the one before.
     HotKey { combo: Option<launcher.Combo> }
-    /// Gives the keys to the panel of this display, or takes them from every panel.
+    /// Gives the keys to the panel of this display, or takes them from it.
     TakeKeys { display: u32 }
-    LeaveKeys
+    LeaveKeys { display: u32 }
     /// Moves the floating panel with the pointer until the button is let go.
     Carry
 }
@@ -185,8 +204,13 @@ pub fn hears(p: prefs.Table, w: world.World) -> Hears {
 
 /// The demo's panel: made-up tiles, open on the first display.
 pub fn State.demo(w: world.World) -> State needs { layout.Ids } {
-    State { tiles: presets()[0].make(), loaded: true, open: .Some(w.first_display().id) }
+    State { tiles: presets()[0].make(), loaded: true, open: [Opened { id: w.first_display().id }] }
 }
+
+/// The displays whose panel is open, in the order they were opened.
+pub fn State.opened(s: State) -> Vec<u32> { [one.id for one in s.open] }
+
+pub fn State.is_open(s: State, display: u32) -> bool { s.open.any({ one => one.id == display }) }
 
 pub fn State.tile(s: State, id: str) -> Option<layout.Tile> { s.tiles.find({ t => t.id == id }) }
 
@@ -225,7 +249,7 @@ pub fn timer_of(w: world.World) -> Option<str> {
 
 /// How the panel of a display shows itself.
 pub fn State.showing(s: State, display: u32) -> Showing {
-    if s.open == .Some(display) { return .Open }
+    if s.is_open(display) { return .Open }
     if s.notice is .Some(n) { return .Notice { slim: n.said.is_meter() } }
     .Closed
 }
@@ -250,19 +274,27 @@ const ROUND_ABOUT: (f64, f64) = (1.0, 3.0)
 
 /// True while Escape closes the panel of this display. What is in front of the panel, such as the
 /// folder sheet, closes first.
-pub fn State.takes_escape(s: State, display: u32) -> bool { s.open == .Some(display) && s.holds.is_empty() }
+pub fn State.takes_escape(s: State, display: u32) -> bool { s.is_open(display) && s.holds.is_empty() }
 
 /// True while the panel can be seen open, on a display or as a window.
-pub fn State.is_up(s: State) -> bool { !s.hidden && s.open is .Some(_) || s.detached }
+pub fn State.is_up(s: State) -> bool { !s.hidden && !s.open.is_empty() || s.detached }
 
-/// How wide the row of tiles can be: the open panel without its margins.
-pub fn State.room(s: State, p: prefs.Table, w: world.World) -> f64 {
-    let wide = if s.open is .Some(id) && display_of(id, p, w) is .Some(d) { geometry(d, p).open().0 } else { WIDEST }
+/// How wide the row of tiles can be in a window: the open panel without its margins.
+pub fn room(win: Win, p: prefs.Table, w: world.World) -> f64 {
+    let wide = if win is .Panel(id) && display_of(id, p, w) is .Some(d) { geometry(d, p).open().0 } else { WIDEST }
     wide - INSET * 2.0
+}
+
+/// The smallest room of all that are open, where the row has to scroll the furthest.
+fn State.least_room(s: State, p: prefs.Table, w: world.World) -> f64 {
+    let least = room(.Loose, p, w)
+    for id in s.opened() { least = least.min(room(.Panel(id), p, w)) }
+    least
 }
 
 /// The tab other features may show something for, or none.
 pub fn State.shown(s: State, p: prefs.Table) -> Option<Tab> { if s.is_up() { .Some(s.tab.or_first(p)) } else { .None } }
 
-/// The pointer is looked at while it is near a pill, and while the panel is open.
-pub fn needs_pointer(s: State, _w: world.World) -> bool { !s.hidden && (s.near is .Some(_) || s.open is .Some(_)) }
+/// The pointer is looked at while it is near a pill, while a panel is open, and once after a pill took
+/// another place or another size.
+pub fn needs_pointer(s: State, _w: world.World) -> bool { !s.hidden && (s.near is .Some(_) || !s.open.is_empty() || s.unsure) }

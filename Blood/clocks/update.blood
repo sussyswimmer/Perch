@@ -82,6 +82,10 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             out.push(.Menu([film.checked(x.label(), x.name == chosen, .PomodoroSettings(daylight.PomodoroSettings { sound: x.name.clone(), ..one.settings.clone() })) for x in daylight.sounds()]))
         }
         .OpenPane => out.push(.Shared(.Settings { pane: "daylight" }))
+        // Daylight itself asks again only when the progress is another one.
+        .Written { well } => if s.track.heard(well, w.now()) {
+            out.push(.Shared(world.tell("daylight", "exclamationmark.triangle", "Daylight's file could not be saved", "Perch tries again")))
+        }
         .Chime => { if s.pomodoro is .Some(one) { out.push(.Play { sound: one.settings.sound.clone(), volume: one.settings.volume }) } }
         .PomodoroPanel(by) => out.push(.Shared(if w.shows(POMODORO_PANEL) { .ClosePopover { name: POMODORO_PANEL } } else { .Popover { name: POMODORO_PANEL, by, w: PANEL_WIDTH, h: PANEL_HEIGHT } }))
         more => s.daylight(move more, p, w, mut out)
@@ -103,7 +107,7 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
             }
             one.start(clock, mut asks)
             s.watch = .Some(one)
-            pass_on(asks, mut out)
+            s.pass_on(asks, mut out)
             s.pomodoro = .Some(daylight.Pomodoro.open(
                 daylight.read_pomodoro_settings(p.json(daylight.POMODORO_SETTINGS_KEY) ?? ""), daylight.read_pomodoro_day(p.json(daylight.POMODORO_DAY_KEY) ?? ""), clock.zone, clock.t
             ))
@@ -116,7 +120,7 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
                 one.apply(clock, mut asks)
                 s.watch = .Some(one)
             }
-            pass_on(asks, mut out)
+            s.pass_on(asks, mut out)
             s.count(p, w, mut out)
         }
         .Settings => {
@@ -130,7 +134,10 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
                 if saved != one.settings { s.change_pomodoro(saved, mut out) }
             }
         }
-        .Quitting => s.end_time(p, w, mut out)
+        .Quitting => {
+            s.end_time(p, w, mut out)
+            if s.track.is_open() { s.write_file(mut out) }
+        }
         // macOS tells nobody when the way of scrolling is turned around, so it is asked before the
         // wheel can move a converter or the globe.
         .Hover => if !w.demo && w.bar.under() is .Some(spot) && spot.kind == layout.Kind.TimeConverter { out.push(.LookAround) }
@@ -149,8 +156,14 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
 
 fn last_ended(p: prefs.Table) -> str { if p.saved(daylight.LAST_ENDED_KEY) is .Some(.Word { text }) { text.clone() } else { "" } }
 
+/// Writes the progress for other apps once more, or for the first time.
+priv fn State.write_file(mut s: State, mut out: Vec<Ask>) {
+    s.track.sent()
+    out.push(.WriteFile(s.file.clone()))
+}
+
 /// What Daylight asks for, in the words of this package.
-fn pass_on(asks: [daylight.Ask], mut out: Vec<Ask>) {
+fn State.pass_on(mut s: State, asks: [daylight.Ask], mut out: Vec<Ask>) {
     for ask in asks {
         match ask {
             .SaveSettings { json } => out.push(.Shared(.Set(prefs.json(daylight.SETTINGS_KEY, json))))
@@ -161,7 +174,7 @@ fn pass_on(asks: [daylight.Ask], mut out: Vec<Ask>) {
                 source: "daylight", symbol: daylight.NOTICE_SYMBOL, title: title.clone(), detail: detail.clone(), seconds: daylight.NOTICE_SECONDS.to_f64()
             }))
             .RunShortcut { name } => out.push(.RunShortcut(name.clone()))
-            .WriteFile { json } => out.push(.WriteFile(json.clone()))
+            .WriteFile { json } => { s.file = json.clone(); s.write_file(mut out) }
             // The Mac half compares what the item shows after every message.
             .DrawMenuBar => {}
         }
@@ -169,6 +182,7 @@ fn pass_on(asks: [daylight.Ask], mut out: Vec<Ask>) {
 }
 
 priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.track.is_due(w.now()) { s.write_file(mut out) }
     let clock = clock_now(p, w)
     let asks: Vec<daylight.Ask> = []
     if s.watch is .Some(seen) {
@@ -178,7 +192,7 @@ priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<As
         if one.end_alarm is .Some(a) && a.at.ns <= clock.t.ns { one.ring(a.ring, clock, awake, mut asks) }
         s.watch = .Some(one)
     }
-    pass_on(asks, mut out)
+    s.pass_on(asks, mut out)
     s.count(p, w, mut out)
 }
 
@@ -234,7 +248,7 @@ fn State.change_daylight(mut s: State, new: daylight.Settings, p: prefs.Table, w
         one.change(new, clock_now(p, w), mut asks)
         s.watch = .Some(one)
     }
-    pass_on(asks, mut out)
+    s.pass_on(asks, mut out)
 }
 
 /// The world is read once, the first time something shows a place.

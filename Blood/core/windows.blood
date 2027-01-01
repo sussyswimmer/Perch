@@ -53,7 +53,7 @@ pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
         )
         .Notch(w) => notch.draw(
             w, s.notch, s.prefs, s.world, pics, mut v, { move m => .Notch(move m) }
-            { one, t, mut v => live_tile(s, one, t, pics, mut v) }, { name, mut v => notch_tab(s, name, pics, mut v) }, { source, left, mut v => notch_side(s, w, source, left, pics, mut v) }
+            { one, t, mut v => live_tile(s, one, t, pics, mut v) }, { name, mut v => notch_tab(s, w, name, pics, mut v) }, { source, left, mut v => notch_side(s, w, source, left, pics, mut v) }
         )
         .Clips(w) => clips.draw(w, s.clips, s.prefs, s.world, pics, mut v, { move m => .Clips(move m) })
         .Players(w) => {

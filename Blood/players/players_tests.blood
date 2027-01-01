@@ -11,14 +11,20 @@ fn desk() -> world.World {
     w
 }
 
-priv struct Play { s: State, p: prefs.Table, w: world.World }
+/// `mouse` is where the pointer really is, when the app has not followed it there.
+priv struct Play { s: State, p: prefs.Table, w: world.World, mouse: Option<place.Point> = Option.None }
 
 fn play() -> Play { Play { s: State.new(), p: prefs.Table.new(), w: desk() } }
 
-/// Sends a message and writes every setting it changes into the table, as the app does.
+/// Sends a message and writes every setting it changes into the table, as the app does. Where the pointer
+/// is, is answered at once, as the Mac does.
 fn Play.tell(mut t: Play, move msg: Msg) -> Vec<Ask> {
     let out: Vec<Ask> = []
     update(mut t.s, move msg, t.p, t.w, mut out)
+    if out.any({ a => a == .FindPointer }) {
+        out.retain({ a => a != .FindPointer })
+        update(mut t.s, .OpenAt(t.mouse ?? t.w.pointer), t.p, t.w, mut out)
+    }
     for one in out { if one is .Shared(.Set(change)) { t.p.apply(change.clone()) } }
     out
 }
@@ -39,6 +45,23 @@ test "the full screen player fills the display under the pointer" {
     assert t.s.fills()
     assert t.s.big is .Some(b) && b.display == 2 && b.frame.x == 1440.0
     assert t.tell(.Open).is_empty()
+}
+
+test "it opens where the pointer is, not where the app saw it last" {
+    let t = play()
+    t.w.pointer = place.Point { x: 100.0, y: 500.0 }
+    t.mouse = .Some(place.Point { x: 2_000.0, y: 500.0 })
+    let asks: Vec<Ask> = []
+    update(mut t.s, .Open, t.p, t.w, mut asks)
+    assert asks == [Ask.FindPointer] && t.s.big is .None
+    let _ = t.tell(.Open)
+    assert t.s.big is .Some(b) && b.display == 2
+    // Used on the floating player it is the same.
+    let other = play()
+    other.w.pointer = place.Point { x: 2_000.0, y: 500.0 }
+    other.mouse = .Some(place.Point { x: 100.0, y: 500.0 })
+    let _ = other.tell(.Act { at: .Float, act: .FullScreen })
+    assert other.s.big is .Some(c) && c.display == 1
 }
 
 test "it fades before its window goes, and comes back while it does" {

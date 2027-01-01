@@ -3,7 +3,7 @@ namespace notch
 
 pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
     let before = s.face()
-    let was = s.open
+    let was = s.opened()
     match msg {
         .News(.Pointer) => s.look(true, p, w)
         .News(.Settings) | .News(.Displays) | .News(.Started) => {
@@ -12,16 +12,21 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             // What arrives while nobody watches is not news later.
             if !hears(p, w).downloads { s.downloads = .None }
         }
+        // What is not certain to be on the disk is written once more.
+        .News(.Quitting) => if s.loaded && s.track.is_open() { s.save(mut out) }
         .News(_) => {}
-        .Due => s.look(false, p, w)
+        .Due => {
+            s.look(false, p, w)
+            if s.track.is_due(w.now()) { if s.loaded { s.save(mut out) } else { s.track.again = 0.0; out.push(.Load) } }
+        }
         .Second => {}
-        .Key => if s.open is .Some(_) { s.shut() } else {
+        .Key => if s.first_open(p, w) is .Some(id) { s.shut(id) } else {
             let at = if place.display_at(w.displays, w.pointer.x, w.pointer.y) is .Some(d) { d.id } else { w.key_display().id }
             let all = panels(p, w)
             if !s.hidden && !all.is_empty() {
                 let to = if all.any({ d => d.id == at }) { at } else { all[0].id }
                 s.raise(to, .None)
-                s.by_key = true
+                for i in 0..s.open.len() { if s.open[i].id == to { s.open[i].by_key = true } }
                 out.push(.TakeKeys { display: to })
             }
         }
@@ -32,26 +37,26 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             if all.find({ d => d.id == at }) is .Some(d) { s.raise(d.id, tab) } else if !all.is_empty() { s.raise(all[0].id, tab) }
         }
         .Press { display } => s.raise(display, .Some(pressed_tab(w) ?? s.tab))
-        .Over { display } => if s.open != .Some(display) {
+        .Over { display } => if !s.is_open(display) {
             if s.near != .Some(display) { s.over_since = w.now() }
             s.near = .Some(display)
             s.hovering = true
             s.fresh = false
             s.look(false, p, w)
         }
-        .Close => s.shut()
-        .Escape { display } => if s.takes_escape(display) { s.shut() }
+        .Close => s.shut_all()
+        .Escape { display } => if s.takes_escape(display) { s.shut(display) }
         .Hold { by, on } => {
             s.holds.retain({ one => one != by })
             if on { s.holds.push(move by) }
         }
         .Files(on) => { s.files = on; if on { s.look(false, p, w) } }
         .Hide(on) => { s.hidden = on; if on { s.near = .None; s.over_since = 0.0; s.hovering = false; s.dressed = [] } }
-        .Search => { s.shut(); out.push(.Shared(.Launcher { page: "", text: "" })) }
-        .Settings => { s.shut(); out.push(.Shared(.Settings { pane: "notch" })) }
-        .Detach => { s.shut(); s.detached = true }
+        .Search => { s.shut_all(); out.push(.Shared(.Launcher { page: "", text: "" })) }
+        .Settings => { s.shut_all(); out.push(.Shared(.Settings { pane: "notch" })) }
+        .Detach => { s.shut_all(); s.detached = true }
         .Attach => s.detached = false
-        .Float(tab) => if s.detached && s.tab == tab { s.detached = false } else { s.shut(); s.tab = tab; s.detached = true }
+        .Float(tab) => if s.detached && s.tab == tab { s.detached = false } else { s.shut_all(); s.tab = tab; s.detached = true }
         .Carry => out.push(.Carry)
         .Edit => s.editing = !s.editing
         .AddMenu => out.push(.Menu(add_menu()))
@@ -60,7 +65,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .Add { kind } => match kind {
             .Folder | .App => out.push(.Choose { kind })
             // The question stands where the panel is.
-            .Link => { s.shut(); out.push(.Choose { kind }) }
+            .Link => { s.shut_all(); out.push(.Choose { kind }) }
             _ => { s.tiles.push(layout.Tile.new(kind)); s.save(mut out) }
         }
         .AddPlace { kind, path, label } => {
@@ -74,11 +79,24 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .Move { id, by } => { shift(mut s.tiles, id, by); s.save(mut out) }
         .Remove { id } => { s.tiles.retain({ t => t.id != id }); s.save(mut out) }
         .Swap { id, kind } => s.change(id, { mut t => { t.kind = kind; t.size = kind.default_size(); t.path = .None; t.paths = .None; t.label = .None } }, mut out)
-        .Slide { by } => s.slid = (s.slid + by).clamp(0.0, slack(s.tiles, s.room(p, w)))
+        .Slide { by } => s.slid = (s.slid + by).clamp(0.0, slack(s.tiles, s.least_room(p, w)))
         .Grab { id } => if s.editing { s.drag = .Some(Drag { id: move id }) }
         .Pull { id, by } => s.pull(id, by, mut out)
         .Drop => s.drag = .None
-        .Loaded { tiles, text } => { s.tiles = move tiles; s.original = move text; s.loaded = true }
+        .Loaded { tiles, text } => if !s.loaded {
+            // What the person added while the disk did not answer comes behind what was there.
+            let added = std.mem.replace(mut s.tiles, move tiles)
+            s.original = move text
+            s.loaded = true
+            s.track = layout.Track {}
+            for one in added { s.tiles.push(one.clone()) }
+            if !added.is_empty() { s.save(mut out) }
+        }
+        .Stuck => if s.track.heard(false, w.now()) { out.push(trouble("Your widgets could not be read")) }
+        .Saved { well } => {
+            if well { s.original = "" }
+            if s.track.heard(well, w.now()) { out.push(trouble("Your widgets could not be saved")) }
+        }
         .Tiles(all) => if all != s.tiles { s.tiles = move all; s.save(mut out) }
         .Tell { source, symbol, title, detail, seconds } => s.tell(Said.of(source, symbol, title, detail, w.now()), seconds, w, source)
         .Retell { source, detail } => s.retell(source, detail)
@@ -113,7 +131,8 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
     }
     if s.notice is .Some(n) && n.until <= w.now() { s.notice = .None }
     if !s.detached { s.loose_dressed = false }
-    if was is .Some(_) && s.open is .None { out.push(.LeaveKeys) }
+    for id in was { if !s.is_open(id) { out.push(.LeaveKeys { display: id }) } }
+    s.note_zones(p, w)
     s.publish(p, mut out)
     s.set_alarm(p, w)
     // The pointer is looked at many times a second, and mostly nothing comes of it.
@@ -128,54 +147,74 @@ fn pressed_tab(w: world.World) -> Option<Tab> {
     .None
 }
 
-/// Opens the panel of a display on a tab, or on the one it had. An open one only changes its tab.
+/// The open panel the key closes: the first one in the order of the displays.
+priv fn State.first_open(s: State, p: prefs.Table, w: world.World) -> Option<u32> {
+    for d in panels(p, w) { if s.is_open(d.id) { return .Some(d.id) } }
+    if s.open.is_empty() { .None } else { .Some(s.open[0].id) }
+}
+
+/// Opens the panel of a display on a tab, or on the one it had. An open one only changes its tab, and
+/// those of other displays stay as they are.
 priv fn State.raise(mut s: State, display: u32, tab: Option<Tab>) {
     if tab is .Some(t) { s.tab = t }
-    if s.open == .Some(display) { return }
-    s.open = .Some(display)
-    s.by_key = false
+    if s.is_open(display) { return }
+    s.open.push(Opened { id: display })
     s.slid = 0.0
-    s.rest()
+    if s.near == .Some(display) { s.rest() }
 }
 
-priv fn State.shut(mut s: State) {
-    s.open = .None
-    s.by_key = false
+priv fn State.shut(mut s: State, display: u32) {
+    s.open.retain({ one => one.id != display })
     s.editing = false
     s.drag = .None
-    s.rest()
 }
 
-/// Starts watching the pointer anew.
+priv fn State.shut_all(mut s: State) { for id in s.opened() { s.shut(id) } }
+
+/// The pointer is on no pill.
 priv fn State.rest(mut s: State) {
     s.over_since = 0.0
-    s.away_since = 0.0
     s.hovering = false
     s.near = .None
+}
+
+/// Has the pointer looked for when a closed panel takes it elsewhere than before, such as one that grew
+/// for a notice. One that was only opened or closed is no reason: a panel the person closes with a key
+/// stays closed under a pointer that rests on it.
+priv fn State.note_zones(mut s: State, p: prefs.Table, w: world.World) {
+    let now: Vec<(u32, place.Rect)> = []
+    if !s.hidden && !w.demo {
+        let what: Showing = if s.notice is .Some(n) { .Notice { slim: n.said.is_meter() } } else { .Closed }
+        for d in panels(p, w) { now.push((d.id, geometry(d, p).zone(d.frame, what, activity(w)))) }
+    }
+    if now == s.zones { return }
+    s.unsure = !now.is_empty()
+    s.zones = move now
 }
 
 /// Drops what the settings or the displays no longer have room for.
 priv fn State.fit(mut s: State, p: prefs.Table, w: world.World) {
     let all = panels(p, w)
     s.dressed.retain({ id => all.any({ d => d.id == id }) })
-    if s.open is .Some(id) && !all.any({ d => d.id == id }) { s.shut() }
+    for id in s.opened() { if !all.any({ d => d.id == id }) { s.shut(id) } }
     if s.near is .Some(id) && !all.any({ d => d.id == id }) { s.rest() }
-    if !p.flag(prefs.NOTCH_ENABLED) { s.detached = false; s.notice = .None }
+    // The panel as a window of its own stays: it can be had without the one in the notch.
 }
 
 /// Decides what the place of the pointer means. `seen` says that `w.pointer` is from now.
 priv fn State.look(mut s: State, seen: bool, p: prefs.Table, w: world.World) {
-    if seen { s.fresh = true }
+    if seen { s.fresh = true; s.unsure = false }
     if s.hidden || w.demo { return }
     let now = w.now()
-    if s.open is .Some(id) {
-        let .Some(d) = display_of(id, p, w) else { s.shut(); return }
+    for id in s.opened() {
+        let .Some(d) = display_of(id, p, w) else { s.shut(id); continue }
+        let .Some(i) = s.open.find_index({ one => one.id == id }) else { continue }
         let inside = geometry(d, p).zone(d.frame, .Open, Activity {}).holds(w.pointer.x, w.pointer.y)
         // Once the pointer comes to a panel the key opened, the pointer is in charge of it.
-        if inside { s.by_key = false }
-        if inside || s.holds_open(w) { s.away_since = 0.0 }
-        else if s.away_since == 0.0 { s.away_since = now }
-        else if now >= s.away_since + CLOSE_AFTER { s.shut() }
+        if inside { s.open[i].by_key = false }
+        if inside || s.open[i].by_key || s.holds_open(w) { s.open[i].away_since = 0.0 }
+        else if s.open[i].away_since == 0.0 { s.open[i].away_since = now }
+        else if now >= s.open[i].away_since + CLOSE_AFTER { s.shut(id) }
     }
     let .Some(d) = s.under(p, w) else {
         s.near = .None
@@ -201,24 +240,28 @@ fn wait(p: prefs.Table, w: world.World) -> f64 { if activity(w).timer { TIMER_WA
 priv fn State.under(s: State, p: prefs.Table, w: world.World) -> Option<place.Display> {
     // Where the pointer was at the last look says nothing about now.
     if !s.fresh { return display_of(s.near?, p, w) }
-    panels(p, w).find({ d => s.open != .Some(d.id) && geometry(d, p).zone(d.frame, s.showing(d.id), activity(w)).holds(w.pointer.x, w.pointer.y) })
+    panels(p, w).find({ d => !s.is_open(d.id) && geometry(d, p).zone(d.frame, s.showing(d.id), activity(w)).holds(w.pointer.x, w.pointer.y) })
 }
 
-/// What keeps an open panel open while the pointer is elsewhere.
-fn State.holds_open(s: State, w: world.World) -> bool { s.by_key || w.popover is .Some(_) || w.pressed || !s.holds.is_empty() }
+/// What keeps every open panel open while the pointer is elsewhere.
+fn State.holds_open(s: State, w: world.World) -> bool { w.popover is .Some(_) || w.pressed || !s.holds.is_empty() }
 
-/// Shows a notice, unless a picture is taken or nothing would show it.
+/// Shows a notice, unless a picture is taken. With the panel off it has its time all the same, and is
+/// seen when the panel comes back before that is over.
 priv fn State.tell(mut s: State, move said: Said, seconds: f64, w: world.World, source: str = "") {
     if w.demo { return }
     s.say(move said, seconds, w.now(), source)
 }
 
 /// Writes the tiles. Before the file has been read nothing is written, or the tiles in it would be lost.
+/// The old file goes with every save until one went well.
 priv fn State.save(mut s: State, mut out: Vec<Ask>) {
     if !s.loaded { return }
+    s.track.sent()
     out.push(.Save { text: write(s.tiles), before: s.original.clone() })
-    s.original = ""
 }
+
+priv fn trouble(title: str) -> Ask { .Shared(world.tell("notch", "exclamationmark.triangle", title, "Perch tries again")) }
 
 priv fn State.change(mut s: State, id: str, how: |mut layout.Tile| -> (), mut out: Vec<Ask>) {
     let .Some(i) = place_of(s.tiles, id) else { return }
@@ -268,8 +311,9 @@ priv fn State.publish(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
 
 priv fn State.set_alarm(mut s: State, p: prefs.Table, w: world.World) {
     let at: Vec<f64> = []
-    if s.over_since != 0.0 && s.open != s.near && p.flag(prefs.NOTCH_OPEN_ON_HOVER) && !w.pressed { at.push(s.over_since + wait(p, w)) }
-    if s.away_since != 0.0 { at.push(s.away_since + CLOSE_AFTER) }
+    if s.over_since != 0.0 && !(s.near is .Some(id) && s.is_open(id)) && p.flag(prefs.NOTCH_OPEN_ON_HOVER) && !w.pressed { at.push(s.over_since + wait(p, w)) }
+    for one in s.open { if one.away_since != 0.0 { at.push(one.away_since + CLOSE_AFTER) } }
+    if s.track.again != 0.0 { at.push(s.track.again) }
     if s.notice is .Some(n) { at.push(n.until) }
     let next: f64 = 0.0
     for one in at { if next == 0.0 || one < next { next = one } }
@@ -279,11 +323,11 @@ priv fn State.set_alarm(mut s: State, p: prefs.Table, w: world.World) {
 
 /// What a picture of the panel depends on.
 @derive(Eq)
-struct Face { tab: Tab, open: Option<u32>, detached: bool, near: Option<u32>, hovering: bool, notice: Option<(u64, f64)>, alarm: u64 }
+struct Face { tab: Tab, open: Vec<u32>, detached: bool, near: Option<u32>, hovering: bool, notice: Option<(u64, f64)>, alarm: u64 }
 
 priv fn State.face(s: State) -> Face {
     Face {
-        tab: s.tab, open: s.open, detached: s.detached, near: s.near, hovering: s.hovering, alarm: s.alarm.number
+        tab: s.tab, open: s.opened(), detached: s.detached, near: s.near, hovering: s.hovering, alarm: s.alarm.number
         notice: if s.notice is .Some(n) { .Some((n.number, n.until)) } else { .None }
     }
 }

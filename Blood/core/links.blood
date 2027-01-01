@@ -146,7 +146,7 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
         news = true
         if s.told.pane == "daylight" { s.to_clocks(.EndTime) }
         s.told.pane = pane.clone()
-        match pane { "daylight" => s.to_clocks(.PaneShown), "launcher" => s.to_assistant(.AnswersShown), "icons" => s.to_assistant(.LinksShown), _ => {} }
+        match pane { "daylight" => s.to_clocks(.PaneShown), "launcher" => s.to_assistant(.AnswersShown), "icons" => s.to_assistant(.LinksShown), "notch" => s.to_trays(.HooksShown), _ => {} }
         s.to_clips(.Sight(clips.Sight { clipboard: pane == "clipboard", snippets: pane == "snippets" }))
     }
     let typing = s.hover.typing

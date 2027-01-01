@@ -15,6 +15,7 @@ pub enum Job {
     /// The first look at the sessions' folder, and the watch over it.
     Begin { home: str, dir: str, now: f64 }
     ReadSessions { dir: str, now: f64 }
+    LookAtHooks { home: str }
     SetHooks { home: str, dir: str, on: bool }
     LookAtInputs
     Mute(bool)
@@ -29,7 +30,7 @@ pub enum Job {
 pub fn work(job: Job, door: mac.Door, tell: |move trays.Msg|) needs { Work } {
     match job {
         .Begin { home, dir, now } => {
-            tell(.Hooks(trays.Hooked { on: trays.hooks_installed(home) }))
+            tell(.HooksFound(trays.hooks_installed(home)))
             let folder = trays.sessions_folder(dir)
             std.sys.Fs.make_dir_all(folder) catch { _ => {} }
             if mac_system.watch_tree([folder], door.box, door.tag(CHANGED)) is .Some(one) {
@@ -42,6 +43,7 @@ pub fn work(job: Job, door: mac.Door, tell: |move trays.Msg|) needs { Work } {
             tell(.Sessions(trays.read_sessions(dir, now)))
             let _ = door.knock(READ)
         }
+        .LookAtHooks { home } => tell(.HooksFound(trays.hooks_installed(home)))
         .SetHooks { home, dir, on } => tell(.Hooks(trays.set_hooks(home, dir, on)))
         .LookAtInputs => {
             let mic = mac_sound.mic_in_use()

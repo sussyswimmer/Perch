@@ -70,7 +70,8 @@ test "what the dock asks of others goes their way" {
         s.asks = []
         s.say(.Dock(.Copy { text: "https://www.example.com" }))
         s.say(.Dock(.QuitPerch))
-        assert s.asks == [Ask.Shared(.Copy("https://www.example.com")), .Quit]
+        // Nobody says that this copy is Perch's own, so the history may keep it.
+        assert s.asks == [Ask.Clips(.CopyText { text: "https://www.example.com", own: false }), .Quit]
     }
 }
 
@@ -147,6 +148,49 @@ test "a look at the pointer draws nothing again by itself" {
         s.point(5.0, 500.0, 1)
         assert !s.redraw
         s.say(.Dock(.Over { id: "clock" }))
+        assert s.redraw
+    }
+}
+
+test "the looks of a Mac at rest draw nothing again, and what they find does" {
+    provide { Counting } {
+        let s = with_clock()
+        s.prefs.set_flag(prefs.CLIPS_ENABLED, true)
+        s.say(.Woken)
+        s.say(.Clips(.Began { count: 10, me: "me", path: "" }))
+        s.say(.Clips(.Loaded(clips.Stored {})))
+        s.say(.Clips(.Trusted(true)))
+        s.say(.LookAtApps)
+        s.say(.Players(.Heard(players.Reading { output: 3 })))
+        s.redraw = false
+        let turns = s.turns
+        for _ in 0..3 {
+            s.world.here.now = s.world.now() + 0.5
+            s.say(.Woken)
+            s.say(.LookAtApps)
+            s.say(.Settings(.LookAtKeys))
+            s.say(.Clips(.Tick))
+            s.say(.Clips(.Looked(clips.Look { count: 10 })))
+            s.say(.Clips(.Trusted(true)))
+            s.say(.Players(.Look))
+            s.say(.Players(.Heard(players.Reading { output: 3 })))
+        }
+        assert !s.redraw && s.turns == turns
+        // The clocks and the ages in the windows go by the minute.
+        s.world.here.now = s.world.now() + 60.0
+        s.say(.LookAtApps)
+        assert s.redraw && s.turns == turns + 1
+        s.redraw = false
+        s.say(.Players(.Heard(players.Reading { output: 4 })))
+        assert s.redraw
+        s.redraw = false
+        s.say(.Clips(.Tick))
+        assert !s.redraw
+        s.say(.Clips(.Looked(clips.Look { count: 11, clip: .Some(clips.Clip { id: "a", kind: .Text, text: .Some("one"), date: 1.0 }) })))
+        assert s.redraw
+        // What one feature wants of another is seen there, whatever led to it.
+        s.redraw = false
+        s.wish(world.tell("sound", "mic", "Microphone on", ""))
         assert s.redraw
     }
 }

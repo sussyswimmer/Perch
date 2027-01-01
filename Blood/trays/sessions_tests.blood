@@ -76,11 +76,29 @@ test "a session brings its terminal to the front" {
     assert d.hear(.Focus { id: "gone" }).is_empty()
 }
 
+test "hooks that somebody else put in or took out are seen where Perch speaks of them" {
+    let d = desk()
+    let _ = d.hear(.Hooks(Hooked { on: true, note: .Some("Hooks added. New sessions only.") }))
+    for _ in 0..2 {
+        d.w.tab = .Some("live")
+        assert d.hear(.News(.Facts)).contains(.LookAtHooks)
+        // Once for each time the tab is opened.
+        assert !d.wait(7.0).contains(.LookAtHooks)
+        d.w.tab = .None
+        assert d.hear(.News(.Facts)).is_empty()
+    }
+    assert d.hear(.HooksFound(false)).is_empty()
+    assert d.s.hooks == Hooked { on: false, note: .Some("Hooks added. New sessions only.") }
+    assert d.hear(.HooksShown) == [.LookAtHooks]
+    d.w.demo = true
+    assert d.hear(.HooksShown).is_empty()
+}
+
 test "the camera and the microphone are looked at only while the tab is open" {
     let d = desk()
     assert d.hear(.News(.Facts)).is_empty() && d.s.next_look(d.p, d.w) is .None
     d.w.tab = .Some("live")
-    assert d.hear(.News(.Facts)) == [.LookAtInputs]
+    assert d.hear(.News(.Facts)) == [.LookAtHooks, .LookAtInputs]
     assert d.hear(.News(.Facts)).is_empty()
     assert d.wait(7.0) == [.LookAtInputs, .LookAtInputs, .LookAtInputs]
     let _ = d.hear(.Inputs { camera: true, mic: true, muted: false, listeners: ["Zoom"] })

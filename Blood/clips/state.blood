@@ -64,12 +64,16 @@ pub struct State {
     pub loaded: bool = false
     /// It was asked for.
     pub reading: bool = false
+    /// How its file fares on the disk.
+    pub track: layout.Track = layout.Track {}
     pub waiting: Vec<Msg> = []
     pub clips: Vec<Clip> = []
     pub folders: Vec<str> = []
     pub filter: Filter = .Of(.Recent)
     /// The clipboard's count at the last look. What was there before the start is no history.
     pub last: Option<i64> = .None
+    /// The count of a copy of Perch's own that `last` has taken in already.
+    own_seen: i64 = 0
     pub looking: bool = false
     /// The Mac slept or was locked since the last look. What was copied meanwhile is no history.
     pub away: bool = false
@@ -103,6 +107,7 @@ pub struct State {
     pub more_apps: bool = false
     pub snippets: Vec<launcher.Snippet> = []
     pub snippets_loaded: bool = false
+    pub snippet_track: layout.Track = layout.Track {}
     /// What came of the last import or export.
     pub note: Option<str> = .None
     /// Perch may see the keys and type. None until somebody looked.
@@ -120,6 +125,9 @@ pub enum Msg {
     /// The history starts now: the clipboard's count at this moment, and who Perch itself is.
     Began { count: i64, me: str, path: str }
     Loaded(Stored)
+    /// The disk does not give out the index.
+    IndexStuck
+    Saved { well: bool }
     Tick
     Looked(Look)
     /// The file of a long text with the same rest, if there is one.
@@ -176,7 +184,9 @@ pub enum Msg {
     Shots(Vec<Shot>)
     /// A screenshot of Perch's own lies in the folder of the clips under this name.
     Shot { name: str }
-    /// None: it is a film or cannot be read, and the clipboard is as it was.
+    /// The picture of a new screenshot, as a PNG for the clipboard.
+    ShotRead { png: Vec<u8> }
+    /// None: macOS did not take it.
     ShotCopied { count: Option<i64> }
     Sight(Sight)
     AppsNamed(Vec<Named>)
@@ -186,6 +196,8 @@ pub enum Msg {
     RemoveApp { id: str }
     RestoreApps
     SnippetsLoaded(Vec<launcher.Snippet>)
+    SnippetsStuck
+    SnippetsSaved { well: bool }
     Trusted(bool)
     /// Lets macOS ask for the Accessibility permission.
     Allow
@@ -203,6 +215,8 @@ pub enum Msg {
     Expand { trigger: str }
     /// Perch may not type: the text is on the clipboard instead.
     NotInserted { count: i64, snippet: bool }
+    /// What is on the clipboard could not have been put back, so the text was left out.
+    NotPutIn { snippet: bool }
     /// A box over the screen. With a tag what is in it goes back to whoever asked.
     Grab { tag: str, hint: str, codes: bool }
     /// Where the pointer is, in AppKit's system. None: Perch may not see the screen.
@@ -256,7 +270,9 @@ pub enum Ask {
     NameFolder
     /// Looks into the folder of the screenshots. `again`: one more look may follow.
     Scan { again: bool }
+    /// Reads a new screenshot, told by `ShotRead`. A film or a file that cannot be read is not told.
     CopyShot { path: str }
+    PutShot { png: Vec<u8> }
     /// Finds the names and icons of apps.
     NameApps(Vec<str>)
     PickApp
@@ -284,9 +300,10 @@ pub fn wants_shots(p: prefs.Table, w: world.World) -> bool {
     !w.demo && ((is_on(p) && p.flag(prefs.CLIPS_SCREENSHOTS)) || p.flag(prefs.CLIPS_COPY_SCREENSHOTS))
 }
 
-/// The triggers to watch for now, or none while nobody wants them.
+/// The triggers to watch for now, or none while nobody wants them or can type them: a timer goes with
+/// the watch, which would wake a Mac that sleeps or is locked for nothing.
 pub fn State.watched(s: State, p: prefs.Table, w: world.World) -> Vec<launcher.Snippet> {
-    if w.demo || !p.flag(prefs.SNIPPETS_ENABLED) { return [] }
+    if w.demo || w.asleep || w.locked || !p.flag(prefs.SNIPPETS_ENABLED) { return [] }
     [n.clone() for n in s.snippets if launcher.count(n.trigger) >= 2 && n.text != "" && !has_blank(n.trigger)]
 }
 
@@ -301,7 +318,7 @@ pub fn State.listed(s: State, w: world.World) -> Vec<launcher.Clip> { let dir = 
 /// When something of this part is due that no other message brings.
 pub fn State.next_at(s: State) -> Option<f64> {
     let out: Option<f64> = .None
-    for at in [s.save_at, s.scratch_at, s.shots.look_at, s.shots.again_at, if s.copied is .Some(c) { c.1 } else { 0.0 }] {
+    for at in [s.save_at, s.track.again, s.snippet_track.again, s.scratch_at, s.shots.look_at, s.shots.again_at, if s.copied is .Some(c) { c.1 } else { 0.0 }] {
         if at != 0.0 && (if out is .Some(o) { at < o } else { true }) { out = .Some(at) }
     }
     out

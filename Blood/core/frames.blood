@@ -3,8 +3,8 @@
 namespace core
 
 /// A tab of the open notch, `wide` points wide and 112 high. The one with the tiles is the notch's own.
-fn notch_tab(s: State, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
-    let wide = s.notch.room(s.prefs, s.world).to_f32()
+fn notch_tab(s: State, win: notch.Win, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let wide = notch.room(win, s.prefs, s.world).to_f32()
     match name {
         "calendar" => outside.tab(name, s.outside, s.prefs, s.world, mut v, { move m => .Outside(move m) }, wide)
         "clips" => clips.tab(name, s.clips, s.prefs, s.world, pics, mut v, { move m => .Clips(move m) }, wide)
@@ -32,8 +32,8 @@ fn notch_side(s: State, win: notch.Win, source: str, left: bool, pics: film.Pict
 /// The pictures of a window of the notch: its own, those of the tab it shows, and those beside the pill.
 fn State.notch_wants(s: State, win: notch.Win) -> Vec<film.Want> {
     let wants = notch.pictures(win, s.notch, s.prefs, s.world)
-    let wide = s.notch.room(s.prefs, s.world).to_f32()
-    let open = s.notch.detached && win == .Loose || win is .Panel(id) && s.notch.open == .Some(id)
+    let wide = notch.room(win, s.prefs, s.world).to_f32()
+    let open = s.notch.detached && win == .Loose || win is .Panel(id) && s.notch.is_open(id)
     if open && s.notch.shown(s.prefs) is .Some(tab) {
         if tab == .Home { for one in s.notch.tiles { s.want_tile(one, notch.face(), mut wants) } }
         for want in trays.tab_pictures(tab.id(), s.trays, s.prefs, wide) { wants.push(want.clone()) }

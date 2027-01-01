@@ -34,9 +34,10 @@ pub fn face() -> film.Tile {
 /// The tiles of the file, and whether reading changed one.
 pub struct Found { pub tiles: Vec<layout.Tile> = [], pub changed: bool = false }
 
-pub fn read(text: str, is_zone: |str| -> bool) -> Found {
-    let saved = layout.parse_tiles(text) catch { _ => return Found { changed: !text.trim().is_empty() } }
-    Found { tiles: layout.read_tiles(saved, { z => is_zone(z) }), changed: saved.any({ t => t.changes() }) }
+/// None for a text that is no list of tiles.
+pub fn read(text: str, is_zone: |str| -> bool) -> Option<Found> {
+    let saved = layout.parse_tiles(text) catch { _ => return .None }
+    .Some(Found { tiles: layout.read_tiles(saved, { z => is_zone(z) }), changed: saved.any({ t => t.changes() }) })
 }
 
 pub fn write(tiles: [layout.Tile]) -> str { std.json.encode_pretty([t.to_saved() for t in tiles]) }

@@ -15,7 +15,6 @@ priv const PULLED: u32 = 1
 const WATCHED: u32 = 2
 const CHANGED: u32 = 3
 priv const SPOTTED: u32 = 4
-const TYPED: u32 = 5
 const WRITTEN: u32 = 6
 const PAUSED: u32 = 7
 const PICTURE: u32 = 8
@@ -62,9 +61,8 @@ pub struct Hands {
     /// When to look again whether the keys may be watched, and the app that was in front then.
     look_at: f64 = 0.0
     front: i32 = 0
-    /// One text at a time goes into the app in front. These wait for it.
-    typing: bool = false
-    texts: Vec<Job> = []
+    /// The number of the line of texts for the app in front.
+    line: u64
     /// New screenshots are looked for: the number of this watch, its folder's box, the folder, when it
     /// began, and macOS's own word about new ones.
     shots: u32 = 0
@@ -88,12 +86,12 @@ pub struct Hands {
     scratch: str = ""
 }
 
-fn Hands.new(door: mac.Door) -> Hands { Hands { taps: mac_input.Taps.open(door.box), door } }
+fn Hands.new(door: mac.Door) -> Hands { Hands { taps: mac_input.Taps.open(door.box), door, line: new_line() } }
 
 fn Hands.number(mut h: Hands) -> u32 { h.last = h.last % ROUND + 1; h.last }
 
 pub fn start(_p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<clips.Msg, Job>) -> Hands needs { Loop } {
-    if w.demo { out.jobs.push(.Demo) }
+    if w.demo { send(.Demo, mut out) }
     Hands.new(door)
 }
 
@@ -136,7 +134,7 @@ priv fn Hands.keep_shots(mut h: Hands, wanted: bool, door: mac.Door, mut out: ma
     if !wanted { h.end_shots(); out.heard.push(.ShotFolder { closed: .None }); return }
     h.shots = h.number()
     h.spotlight = mac_system.watch_screenshots(door.box, door.tag(SPOTTED))
-    out.jobs.push(.WatchShots { number: h.shots })
+    send(.WatchShots { number: h.shots }, mut out)
 }
 
 priv fn Hands.end_shots(mut h: Hands) needs { Loop } {
@@ -172,36 +170,37 @@ priv fn Hands.keep_sheet(mut h: Hands, s: clips.State, host: u64, mut out: mac.O
 }
 
 /// Does one thing that was asked. `panel` is the window of the notch, or 0.
-pub fn take(mut h: Hands, ask: clips.Ask, _s: clips.State, _p: prefs.Table, w: world.World, door: mac.Door, panel: u64, mut out: mac.Out<clips.Msg, Job>) needs { Loop, std.Unsafe } {
+pub fn take(mut h: Hands, ask: clips.Ask, s: clips.State, p: prefs.Table, w: world.World, door: mac.Door, panel: u64, mut out: mac.Out<clips.Msg, Job>) needs { Loop, std.Unsafe } {
     let dir = clips.clips_dir(w.dir)
     match ask {
         .Begin { read } => {
             out.heard.push(.Began { count: mac_screen.board_count(.Clipboard), me: mac.own_bundle_id(), path: own_path() })
-            if read { out.jobs.push(.Load { dir, now: w.now() }) }
+            if read { send(.Load { dir, now: w.now() }, mut out) }
         }
-        .Save { json } => out.jobs.push(.Save { dir, json: json.clone() })
+        .Save { json } => send(.Save { dir, json: json.clone() }, mut out)
         .Glance { path } => h.glance(path, door)
         .LetGo(held) => h.let_go(held.number)
         // Most looks end here: the count is a small question, and a job for it is not worth it.
         .Look(rule) => {
             let count = mac_screen.board_count(.Clipboard)
-            if count == rule.last { out.heard.push(.Looked(clips.Look { count })) } else { out.jobs.push(.Look(rule.clone())) }
+            if count == rule.last { out.heard.push(.Looked(clips.Look { count })) } else { send(.Look(s.about(rule, count, p, w)), mut out) }
         }
-        .Compare { clip, files } => out.jobs.push(.Compare { dir, clip: clip.clone(), files: files.clone() })
-        .Remove(names) => out.jobs.push(.Remove { dir, names: names.clone() })
-        .Copy { clip, then } => out.jobs.push(.Copy { dir, clip: clip.clone(), then, key: paste_key() })
-        .CopyText { text, own } => out.jobs.push(.CopyText { text: text.clone(), own })
-        .Preview { id, address } => out.long.push(.Preview { id: id.clone(), address: address.clone() })
-        .KeepPicture { id, name, bytes } => out.jobs.push(.KeepPicture { dir, id: id.clone(), name: name.clone(), bytes: bytes.clone() })
+        .Compare { clip, files } => send(.Compare { dir, clip: clip.clone(), files: files.clone() }, mut out)
+        .Remove(names) => send(.Remove { dir, names: names.clone() }, mut out)
+        .Copy { clip, then } => send(.Copy { dir, clip: clip.clone(), then, key: paste_key() }, mut out)
+        .CopyText { text, own } => send(.CopyText { text: text.clone(), own }, mut out)
+        .Preview { id, address } => send(.Preview { id: id.clone(), address: address.clone() }, mut out)
+        .KeepPicture { id, name, bytes } => send(.KeepPicture { dir, id: id.clone(), name: name.clone(), bytes: bytes.clone() }, mut out)
         .LookAt { clip } => h.look_at_clip(clip, dir, mut out)
         // Also one that is left from a Perch that did not end in order.
         .RemoveScratch => h.remove_scratch(scratch_path())
-        .ReadPictures { paths } => out.long.push(.ReadPictures(paths.clone()))
+        .ReadPictures { paths } => send(.ReadPictures(paths.clone()), mut out)
         .Drag { clip } => h.drag(clip, dir, panel, door)
         .NameFolder => name_folder(mut out)
-        .Scan { again } => if h.folder != 0 { out.jobs.push(.Scan { folder: h.shot_folder.clone(), since: h.since, now: w.now(), again }) }
-        .CopyShot { path } => out.jobs.push(.CopyShot(path.clone()))
-        .NameApps(ids) => out.jobs.push(.NameApps(ids.clone()))
+        .Scan { again } => if h.folder != 0 { send(.Scan { folder: h.shot_folder.clone(), since: h.since, now: w.now(), again }, mut out) }
+        .CopyShot { path } => send(.CopyShot(path.clone()), mut out)
+        .PutShot { png } => send(.PutShot(png.clone()), mut out)
+        .NameApps(ids) => send(.NameApps(ids.clone()), mut out)
         .PickApp => if h.choosing is .None {
             h.choosing = .Some(.Apps)
             mac_menus.choose_files_later(0, mac_menus.Opening { kinds: [mac_menus.KIND_APP], start: "/Applications", prompt: "Exclude" }, door.tag(PICKED_APPS), door.box)
@@ -211,8 +210,8 @@ pub fn take(mut h: Hands, ask: clips.Ask, _s: clips.State, _p: prefs.Table, w: w
             let _ = mac_windows.ask_for_trust()
             out.heard.push(.Trusted(mac_windows.is_trusted()))
         }
-        .ReadSnippets => out.jobs.push(.ReadSnippets { dir: w.dir.clone(), now: w.now() })
-        .SaveSnippets { json } => out.jobs.push(.SaveSnippets { dir: w.dir.clone(), json: json.clone() })
+        .ReadSnippets => send(.ReadSnippets { dir: w.dir.clone(), now: w.now() }, mut out)
+        .SaveSnippets { json } => send(.SaveSnippets { dir: w.dir.clone(), json: json.clone() }, mut out)
         .Import => if h.choosing is .None {
             h.choosing = .Some(.Import)
             mac_menus.choose_files_later(0, mac_menus.Opening { kinds: [mac_menus.KIND_JSON] }, door.tag(PICKED_FILE), door.box)
@@ -221,7 +220,7 @@ pub fn take(mut h: Hands, ask: clips.Ask, _s: clips.State, _p: prefs.Table, w: w
             h.choosing = .Some(.Export { json: json.clone(), count })
             mac_menus.choose_place_later(0, mac_menus.Saving { name: "Perch snippets.json", kinds: [mac_menus.KIND_JSON] }, door.tag(PICKED_PLACE), door.box)
         }
-        .Insert { text, snippet } => h.queue(.Insert { text: text.clone(), snippet, here: w.here.clone(), key: paste_key() }, mut out)
+        .Insert { text, snippet } => h.line_up(text, .Asked { snippet }, w, mut out)
         .MayGrab => {
             let given = mac_screen.may_see()
             if !given { let _ = mac_screen.ask_to_see() }
@@ -230,7 +229,7 @@ pub fn take(mut h: Hands, ask: clips.Ask, _s: clips.State, _p: prefs.Table, w: w
         .Shoot { display, area, scale, tag, codes } => {
             let number = h.number()
             h.wanted.push(Wanted { number, display, area, scale, tag: tag.clone(), codes })
-            out.long.push(.Pause { number })
+            send(.Pause { number }, mut out)
         }
         // The app does these.
         .Shared(_) | .Menu(_) | .Question(_) | .CloseNotch | .Turn { .. } | .Snippets(_) | .Grabbed { .. } => {}
@@ -242,13 +241,12 @@ pub fn note(mut h: Hands, n: mac.Note, _s: clips.State, w: world.World, door: ma
     if n.kind != .Job || n.area() != door.area { return }
     match n.mark() {
         PULLED => { let_go_of_button(h.pulled_from); h.pulled_from = 0 }
-        WATCHED => h.watching(n.a.to_u32(), n.b.to_u64(), w, mut out)
+        WATCHED => h.watching(n.a.to_u32(), n.b.to_u64(), w)
         CHANGED => if h.folder != 0 { out.heard.push(.ShotsMoved) }
         SPOTTED => if h.spotlight is .Some(one) {
             let paths = one.take()
-            if !paths.is_empty() { out.jobs.push(.KeyShots(paths)) }
+            if !paths.is_empty() { send(.KeyShots(paths), mut out) }
         }
-        TYPED => h.typed(mut out)
         WRITTEN => h.show(h.scratch)
         PAUSED => {
             let number = n.a.to_u32()
@@ -267,13 +265,17 @@ priv fn Hands.numbered(mut h: Hands, n: mac.Note, door: mac.Door, mut out: mac.O
     else if mark >= PICTURES {
         // Copying the pixels is work for a worker.
         let number = mark - PICTURES
-        if h.asked.any({ one => one.number == number }) { out.jobs.push(.Keep { number, note: n }) } else { mac_screen.let_go(n) }
+        if h.asked.any({ one => one.number == number }) { send(.Keep { number, note: n }, mut out) } else { mac_screen.let_go(n) }
     }
 }
 
-/// Ends the tap and the watches and lets go of every picture. The pointer is an arrow again, and the
-/// file of a text that was shown is taken away. Nothing else outside Perch was changed.
+/// Ends the tap and the watches, waits for a text that is just going in, and lets go of every picture. The
+/// pointer is an arrow again, and the file of a text that was shown is taken away. Nothing else outside
+/// Perch was changed.
 pub fn end(mut h: Hands, _s: clips.State) needs { Loop } {
+    // A trigger that is completed from now on is not kept from the app any more.
+    h.taps.stop()
+    close_line(h.line)
     h.taps.close()
     h.end_shots()
     if h.sheet != 0 { plain_pointer() }
@@ -290,7 +292,7 @@ priv fn Hands.said(mut h: Hands, said: mac_input.Said, w: world.World, mut out: 
     match said {
         .SnippetHit { index, erase, edition, hit } => {
             let .Some(one) = h.hit(index, edition) else { return }
-            h.queue(.Replace { hits: h.taps.hits(), hit, erase, text: one.text.clone(), here: w.here.clone(), key: paste_key() }, mut out)
+            h.line_up(one.text, .Typed { hits: h.taps.hits(), hit, erase, trigger: one.trigger.clone() }, w, mut out)
         }
         // macOS ended the tap, or the permission was taken back.
         .Missed => if !h.watched.is_empty() { h.follow(w) }
@@ -303,19 +305,14 @@ fn Hands.hit(h: Hands, index: i64, edition: i64) -> Option<launcher.Snippet> {
     if edition != h.edition || index < 0 || index.to_u64() >= h.watched.len() { .None } else { .Some(h.watched[index.to_u64()].clone()) }
 }
 
-/// Two texts at once would mix their letters.
-fn Hands.queue(mut h: Hands, move job: Job, mut out: mac.Out<clips.Msg, Job>) {
-    if h.typing { h.texts.push(move job); return }
-    h.typing = true
-    out.long.push(move job)
+/// Puts a text in the line, and sends a worker when none is at it. Not with the other jobs of this part,
+/// where one that takes long could hold it up until another app is in front.
+priv fn Hands.line_up(mut h: Hands, text: str, from: From, w: world.World, mut out: mac.Out<clips.Msg, Job>) needs { Loop, std.Unsafe } {
+    if stand_in_line(h.line, Placing { text: text.clone(), here: w.here.clone(), key: paste_key(), from: from.clone() }) { send(.PutIn { line: h.line }, mut out) }
 }
 
-fn Hands.typed(mut h: Hands, mut out: mac.Out<clips.Msg, Job>) {
-    h.typing = false
-    if h.texts.is_empty() { return }
-    let next = h.texts.remove(0) catch { _ => return }
-    h.queue(move next, mut out)
-}
+/// A job that can take long goes to the workers for those. The others are done in their order.
+fn send(move job: Job, mut out: mac.Out<clips.Msg, Job>) { if job.waits() { out.long.push(move job) } else { out.jobs.push(move job) } }
 
 /// The key with the V of ⌘V. Keyboards without one have it where it is on the US keyboard.
 priv fn paste_key() -> u16 needs { Loop, std.Unsafe } { mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V }
@@ -347,7 +344,7 @@ priv fn Hands.show(mut h: Hands, path: str) needs { Loop } { if path != "" && ma
 priv fn Hands.look_at_clip(mut h: Hands, clip: clips.Clip, dir: str, mut out: mac.Out<clips.Msg, Job>) needs { Loop } {
     if clip.file(dir) is .Some(path) { h.show(path); return }
     h.scratch = scratch_path()
-    out.jobs.push(.WriteScratch { dir: dir.clone(), clip: clip.clone(), path: h.scratch.clone() })
+    send(.WriteScratch { dir: dir.clone(), clip: clip.clone(), path: h.scratch.clone() }, mut out)
 }
 
 priv fn scratch_path() -> str needs { Loop } { "${mac_system.temporary_folder()}/${SCRATCH}" }
@@ -383,22 +380,21 @@ fn Hands.chose(mut h: Hands, paths: [str], mut out: mac.Out<clips.Msg, Job>) {
     if paths.is_empty() { return }
     let path = paths[0].clone()
     match what {
-        .Some(.Apps) => out.jobs.push(.AddApp(path))
-        .Some(.Import) => out.jobs.push(.ReadImport(path))
-        .Some(.Export { json, count }) => out.jobs.push(.WriteExport { path, json, count })
+        .Some(.Apps) => send(.AddApp(path), mut out)
+        .Some(.Import) => send(.ReadImport(path), mut out)
+        .Some(.Export { json, count }) => send(.WriteExport { path, json, count }, mut out)
         .None => {}
     }
 }
 
-/// The watch over the folder began. `box` is 0 when the folder cannot be watched, and the clips were
-/// told why. A watch that came too late is ended.
-priv fn Hands.watching(mut h: Hands, number: u32, box: u64, w: world.World, mut out: mac.Out<clips.Msg, Job>) needs { Loop } {
+/// The watch over the folder began. `box` is 0 when the folder cannot be watched. The worker told the clips
+/// whether Perch may look into it. A watch that came too late is ended.
+priv fn Hands.watching(mut h: Hands, number: u32, box: u64, w: world.World) needs { Loop } {
     if number != h.shots || h.shots == 0 { end_folder(box); return }
     end_folder(h.folder)
     h.folder = box
     h.shot_folder = folder_in(box)
     h.since = w.now()
-    if box != 0 { out.heard.push(.ShotFolder { closed: .None }) }
 }
 
 /// The displays are known. The box is taken from its own, at the pixels it has there.
@@ -421,7 +417,7 @@ fn Wanted.size(one: Wanted) -> mac_screen.Size { mac_screen.Size { width: (one.a
 /// The picture is there. Reading it can take seconds.
 fn Hands.shot(mut h: Hands, number: u32, n: mac.Note, mut out: mac.Out<clips.Msg, Job>) needs { Loop } {
     let .Some(one) = h.wanted.find({ one => one.number == number }) else { mac_screen.let_go(n); return }
-    out.long.push(.ReadShot { note: n, tag: one.tag.clone(), codes: one.codes })
+    send(.ReadShot { note: n, tag: one.tag.clone(), codes: one.codes }, mut out)
     h.wanted.retain({ one => one.number != number })
 }
 

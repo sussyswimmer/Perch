@@ -46,7 +46,7 @@ pub enum Said {
     SwitchTyped { typed: Typed }
     /// A snippet's trigger is complete: erase `erase` characters, then put in the text of the snippet
     /// at `index` of the list that was given as `edition`. `Hits.take_back` erases, and knows by the number
-    /// `hit` whether it still may.
+    /// `hit` whether it still may and what was typed since.
     SnippetHit { index: i64, erase: i64, edition: i64, hit: i64 }
     /// A play key for the chosen player: 16 play or pause, 17 and 19 next, 18 and 20 previous.
     Media { key: i64 }

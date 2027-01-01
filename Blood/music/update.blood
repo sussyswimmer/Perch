@@ -82,8 +82,12 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .Act { at, act } => s.act(at, act, p, w, mut out)
         .Watch { who, on } => {
             s.watchers.retain({ a => a != who })
+            // The floating player is only put away, so it comes back as it was. The other windows are built anew.
+            let back = on && who == FLOAT && s.float_lyrics
+            if who == FLOAT { s.float_lyrics = !on && (s.float_lyrics || s.lyrics_in(FLOAT)) }
             if on { s.watchers.push(who) } else { s.lyrics_at.retain({ a => a != who }) }
             s.attend(p, w, mut out)
+            if back { s.lyrics_at.push(FLOAT.clone()); s.want_lyrics(mut out) }
         }
         .OpenPlayer => s.open_player(mut out)
         .Float => out.push(.Shared(.Run("player.float")))
@@ -211,6 +215,10 @@ priv fn State.read_again(mut s: State, w: world.World, mut out: Vec<Ask>) { if s
 
 priv fn State.publish(mut s: State, m: world.Media, mut out: Vec<Ask>) {
     if s.media == m { return }
+    if s.media.loaded && m.loaded && s.media.title != m.title {
+        s.before = s.media.title.clone()
+        s.turn += 1
+    }
     s.media = m.clone()
     out.push(.Shared(.Publish(.Media(m.clone()))))
 }
@@ -255,6 +263,9 @@ priv fn State.clear(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<A
     s.key = ""
     s.held = .None
     s.glow = .None
+    // Without a track the floating player shows other words, and its lyrics are closed after that.
+    s.float_lyrics = false
+    s.lyrics_at.retain({ a => a != FLOAT })
     s.cover_look = .None
     s.spotify.sought = ""
     s.spotify.step_at = 0.0

@@ -26,6 +26,9 @@ pub struct State {
     pub natural: bool = true
     /// Today in the calendar of this Mac. None on a picture, and before macOS has answered.
     pub page: Option<Page> = Option.None
+    /// What `daylight.json` is to hold, and how far it is on the way to the disk.
+    file: str = ""
+    track: layout.Track = layout.Track {}
 }
 
 @derive(Eq, Show)
@@ -124,6 +127,8 @@ pub enum Msg {
     /// The curve of the day goes back to now.
     ResetCurve
 
+    /// How the last `WriteFile` went.
+    Written { well: bool }
     /// A `perch://daylight/…` address.
     Link(str)
     Daylight(daylight.Settings)
@@ -169,7 +174,7 @@ pub enum Ask {
     LoadAtlas
     ListShortcuts
     RunShortcut(str)
-    /// The progress for other apps, in `daylight.json`.
+    /// The progress for other apps, in `daylight.json`. Answered with `Written`.
     WriteFile(str)
     /// A distributed notification.
     TellEnded { name: str, id: str }

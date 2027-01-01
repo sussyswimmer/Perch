@@ -47,6 +47,8 @@ linear struct Lanes {
     /// For the sound alone: what it is asked has to be done in its order, and must not wait for a file.
     sound: std.sync.Sink<Job>
     long: std.sync.Sink<Job>
+    /// For texts that are typed into other apps, one after the other.
+    typing: std.sync.Sink<Job>
 }
 
 /// Puts a job of the feature with this number behind its others. 0 is the app itself.
@@ -60,8 +62,16 @@ fn Lanes.send(l: Lanes, area: u32, move job: Job) {
     }
 }
 
+/// Whether a job types a text into another app. It must not stand behind a film or a question of macOS: the
+/// person would long be in another window when it comes. Two at once would mix their keys, and the second
+/// would take the text of the first for what was on the clipboard.
+fn types(job: Job) -> bool { job is .Clips(.PutIn { .. }) || job is .Settings(.PutIn { .. }) }
+
 /// False when nobody takes jobs any more.
-fn Lanes.send_long(l: Lanes, move job: Job) -> bool { l.long.send(move job) is .Ok(_) }
+fn Lanes.send_long(l: Lanes, move job: Job) -> bool {
+    if types(job) { return l.typing.send(move job) is .Ok(_) }
+    l.long.send(move job) is .Ok(_)
+}
 
 /// No job comes after this. The workers end when they have done what is waiting.
 ///
@@ -70,14 +80,38 @@ fn Lanes.send_long(l: Lanes, move job: Job) -> bool { l.long.send(move job) is .
 /// settings are saved by now. What a worker still has to do for the Dock does nothing after this.
 /// `hiding`: whether the settings want it hidden.
 fn Lanes.close(move l: Lanes, hiding: bool) needs { mac_windows.SystemDock } {
-    let Lanes { one, two, three, four, sound, long } = move l
+    Lanes.release(move l)
+    mac_windows.SystemDock.end(hiding)
+}
+
+fn Lanes.release(move l: Lanes) {
+    let Lanes { one, two, three, four, sound, long, typing } = move l
     std.sync.Sink.release(move one)
     std.sync.Sink.release(move two)
     std.sync.Sink.release(move three)
     std.sync.Sink.release(move four)
     std.sync.Sink.release(move sound)
     std.sync.Sink.release(move long)
-    mac_windows.SystemDock.end(hiding)
+    std.sync.Sink.release(move typing)
+}
+
+/// Six workers for one channel: each takes the next job when it is free. They have their own scope, as the
+/// compiler does not take a dozen of them in the one of the loop.
+fn crew(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker, std.tasks.Tasks, std.Unsafe } {
+    scope {
+        let one = fork { work(jobs, answers, box) }
+        let two = fork { work(jobs, answers, box) }
+        let three = fork { work(jobs, answers, box) }
+        let four = fork { work(jobs, answers, box) }
+        let five = fork { work(jobs, answers, box) }
+        let six = fork { work(jobs, answers, box) }
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+        std.tasks.Task.join_ok(move four)
+        std.tasks.Task.join_ok(move five)
+        std.tasks.Task.join_ok(move six)
+    }
 }
 
 /// Takes jobs until there are no more. Each answer goes back to the loop, and a note wakes it.

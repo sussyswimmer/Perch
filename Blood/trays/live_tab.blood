@@ -42,15 +42,14 @@ priv fn session_row<M: std.Storable>(one: Session, wide: f32, mut v: ui.View<M>,
 fn State.capture_pane<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     let now = s.sound.clone()
     let room = CAPTURE - 24.0
-    v.col("capture", ui.Box { w: pt(CAPTURE), h: .Fill, gap: 6.0, style: v.style(film.pane_style(ON, card_corner(), ui.Insets.all(12.0))) }) { mut v =>
-        film.label(mut v, "label", "Camera and microphone", ON)
-        if s.film.note != "" {
-            // There is no room for it below the buttons, and why nothing is recorded matters more.
-            v.text_box("note", s.film.note, .Fill, .Hug, v.style(ui.Style { color: .Some(ON.white(film.SECONDARY)), font: film.type_of(10.0, .Regular) }))
-        } else {
-            use_line(mut v, "camera", now.camera, if now.camera { "Camera in use" } else { "Camera off" }, room)
-            use_line(mut v, "mic", now.mic, if !now.mic { "Microphone off" } else if now.listeners.is_empty() { "Microphone in use" } else { "Mic: ${std.text.join(now.listeners, ", ")}" }, room)
-        }
+    // What the recorder has to say stands above the buttons, in the room of the label: below them it would be cut
+    // off at the edge of the card.
+    let noted = s.film.note != ""
+    v.col("capture", ui.Box { w: pt(CAPTURE), h: .Fill, gap: if noted { 3.0 } else { 6.0 }, style: v.style(film.pane_style(ON, card_corner(), ui.Insets.all(12.0))) }) { mut v =>
+        if !noted { film.label(mut v, "label", "Camera and microphone", ON) }
+        use_line(mut v, "camera", now.camera, if now.camera { "Camera in use" } else { "Camera off" }, room)
+        use_line(mut v, "mic", now.mic, if !now.mic { "Microphone off" } else if now.listeners.is_empty() { "Microphone in use" } else { "Mic: ${std.text.join(now.listeners, ", ")}" }, room)
+        if noted { v.text_box("note", s.film.note, .Fill, .Hug, v.style(ui.Style { color: .Some(ON.white(film.SECONDARY)), font: film.type_of(10.0, .Regular) })) }
         v.rect("space", ui.Box { w: .Fill, h: .Fill })
         v.decorative()
         v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>

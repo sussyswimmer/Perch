@@ -38,7 +38,7 @@ pub fn work(job: Job, _door: mac.Door, tell: |move clocks.Msg|) needs { Work } {
         .LoadAtlas => tell(.Atlas(clocks.load_atlas()))
         .ListShortcuts => tell(.Shortcuts(in_order(names_in(mac_system.run_within(SHORTCUTS, ["list"], LIST_LIMIT).out))))
         .RunShortcut(name) => { let _ = mac_system.run(SHORTCUTS, ["run", name.clone()]) }
-        .WriteFile { dir, json } => { let _ = write_file(dir, json) }
+        .WriteFile { dir, json } => tell(.Written { well: write_file(dir, json) })
     }
 }
 
@@ -84,11 +84,5 @@ fn in_order(names: [str]) -> Vec<str> needs { mac_system.Work, Order } {
     } })
 }
 
-/// In one step, so that nobody reads half of it.
-fn write_file(dir: str, json: str) -> bool needs { std.sys.Fs } {
-    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
-    let file = std.sys.AtomicFile.create("${dir}/${FILE}", 0o644u32) catch { _ => return false }
-    file.write_all(std.bytes.of_str(json)) catch { _ => { std.sys.AtomicFile.abort(move file); return false } }
-    std.sys.AtomicFile.commit(move file) catch { _ => return false }
-    true
-}
+/// Other apps read the file.
+fn write_file(dir: str, json: str) -> bool needs { std.sys.Fs } { layout.write_file("${dir}/${FILE}", json, 0o644) is .None }

@@ -9,6 +9,7 @@ Package {
         Dep { name: "mac_menus", allow_ffi: true }
         Dep { name: "mac_screen", allow_ffi: true, caps: [.Fs] }
         Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_windows", allow_ffi: true }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "place" }
         Dep { name: "players", caps: [.Fs] }

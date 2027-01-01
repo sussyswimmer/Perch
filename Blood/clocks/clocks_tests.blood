@@ -86,6 +86,30 @@ test "the end of a phase plays the chosen sound and is saved" {
     }
 }
 
+/// What is to stand in the file for shortcuts.
+fn files(asks: [Ask]) -> Vec<str> { [json.clone() for a in asks if a is .WriteFile(json)] }
+
+test "the file for shortcuts is written again after a failure, which is told once" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        let (s, w, first) = started(p)
+        let wanted = files(first)
+        assert wanted.len() == 1 && wanted[0].contains("active")
+        let told = say(mut s, .Written { well: false }, p, w)
+        assert told.len() == 1 && told[0] is .Shared(.Tell { title, .. }) && title == "Daylight's file could not be saved"
+        // Nobody asks the disk before the time has come, and it is waited for.
+        assert files(say(mut s, .Tick, p, w)).is_empty() && s.next_look(p, w) == .Some(w.now() + layout.AGAIN)
+        w.here.now += layout.AGAIN
+        assert files(say(mut s, .Tick, p, w)) == wanted
+        assert say(mut s, .Written { well: false }, p, w).is_empty()
+        // The last chance is when Perch quits, also while nobody has answered yet.
+        assert files(say(mut s, .News(.Quitting), p, w)) == wanted
+        assert say(mut s, .Written { well: true }, p, w).is_empty()
+        assert files(say(mut s, .News(.Quitting), p, w)).is_empty()
+        assert say(mut s, .Written { well: false }, p, w).len() == 1
+    }
+}
+
 test "what runs beside the notch is told once" {
     provide { Counting } {
         let p = prefs.Table.new()

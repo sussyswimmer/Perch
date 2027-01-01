@@ -99,3 +99,41 @@ test "a long line of lyrics gets smaller before it is cut, also one without spac
         assert rows == "今夜月明人尽望不\n知秋思落誰家" && whole == 20.0
     })
 }
+
+priv struct Turning { now: Now, still: bool = false }
+
+priv fn turning(s: Turning, mut v: ui.View<Act>) {
+    card(mut v, "card", film.Pictures {}, "card", s.now, 1000.0, Card { style: .FullArt, w: 260.0, h: 112.0, ground: film.GROUND, still: s.still }, { move a => move a })
+}
+
+priv fn goes_on(mut _s: Turning, move _a: Act, move c: ui.Cmds<Act>) -> ui.Cmds<Act> { c }
+
+test "a new title comes up from below and pushes the old one out" {
+    let second: u64 = 1_000_000_000
+    for still in [false, true] {
+        let s = Turning { now: playing(), still }
+        let w = ui.Scene.open<Act>(256, 260.0, 112.0)
+        let sh = ui.FakeShell {}
+        let place = ui.key("card").child("over").child("title")
+        let (old, new) = (place.child("band").child("old"), place.child("band").child("new"))
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, turning)
+        w.input_with(mut s, .Tick { now_ns: second }, turning, goes_on)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, turning)
+        let frame = w.rect_of(place) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        assert frame.h >= 16.0 && w.rect_of(new) is .Some(at) && at.y == frame.y && w.rect_of(old) is .None
+        s.now = Now { media: world.Media { title: "The next one", ..s.now.media.clone() }, before: s.now.media.title.clone(), turn: 1, ..s.now.clone() }
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, turning)
+        let seen: Vec<f32> = []
+        for i in 1..60 {
+            w.input_with(mut s, .Tick { now_ns: second + i * 20_000_000 }, turning, goes_on)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, turning)
+            let y = (w.rect_of(new) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)).y - frame.y
+            seen.push(y)
+            // The old one stands right above it until it is gone.
+            if y > 0.0 { assert w.rect_of(old) is .Some(r) && (r.y + r.h - frame.y - y).abs() < 0.1 } else { assert w.rect_of(old) is .None }
+        }
+        assert seen[seen.len() - 1] == 0.0
+        if still { assert seen.all({ y => y == 0.0 }) } else { assert seen[0] > frame.h * 0.3 && seen[0] <= frame.h && seen.any({ y => y > 0.5 && y < frame.h * 0.5 }) }
+    }
+}

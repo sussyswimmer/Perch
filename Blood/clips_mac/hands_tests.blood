@@ -7,20 +7,69 @@ priv fn none_out() -> mac.Out<clips.Msg, Job> { mac.Out.new<clips.Msg, Job>() }
 
 priv fn here() -> almanac.Here { world.World.new(1767961800.5).here }
 
-priv fn typed_text(j: Job) -> str { match j { .Insert { text, .. } => text.clone(), _ => "" } }
+priv fn placing(text: str) -> Placing { Placing { text: text.clone(), here: here(), key: 9, from: .Asked { snippet: true } } }
+
+priv fn next_text(line: u64) -> str needs { mac_input.Threads } { if next_in_line(line) is .Some(one) { one.text.clone() } else { "" } }
 
 test "one text at a time goes into the app in front, in the order they were asked for" {
-    let h = hands()
+    provide { mac_input.Threads } {
+        let h = hands()
+        assert h.line != 0 && stand_in_line(h.line, placing("one"))
+        // The worker that was sent for the first takes these as well. No word has to come back for it.
+        assert !stand_in_line(h.line, placing("two")) && !stand_in_line(h.line, placing("three"))
+        assert next_text(h.line) == "one" && next_text(h.line) == "two"
+        assert !stand_in_line(h.line, placing("four"))
+        assert next_text(h.line) == "three" && next_text(h.line) == "four" && next_text(h.line) == ""
+        // It went, so the next one needs another.
+        assert stand_in_line(h.line, placing("five")) && next_text(h.line) == "five"
+    }
+}
+
+test "once Perch ends nothing more goes in, and nobody is sent" {
+    provide { mac_input.Threads } {
+        let line = new_line()
+        assert stand_in_line(line, placing("one")) && !stand_in_line(line, placing("two"))
+        assert next_text(line) == "one"
+        close_line(line)
+        // The worker is about to touch the clipboard, and is told not to.
+        assert !set_out(line) && next_text(line) == "" && !stand_in_line(line, placing("three"))
+    }
+}
+
+test "the end waits until the clipboard is the person's again" {
+    provide { mac_input.Threads, std.tasks.PoolTasks } {
+        let line = new_line()
+        assert set_out(line)
+        scope {
+            let worker = fork { let _ = mac_input.Threads.rest(200_000); arrive(line) }
+            close_line(line)
+            assert with_line(line, { mut l => l.under_way }) == .Some(false)
+            std.tasks.Task.join_ok(move worker)
+        }
+    }
+}
+
+test "several lines are never typed: without room for the clipboard they are left out" {
+    let lines = "one\ntwo"
+    assert way_for(lines, { || .None }) is .Leave
+    assert way_for(lines, { || .Some([]) }) is .Paste { .. }
+    // A short line leaves the clipboard alone, however much is on it.
+    assert way_for("one", { || .None }) is .Type && way_for("", { || .None }) is .Nothing
+}
+
+test "what is copied while the clipboard is read is what comes back" {
+    let (looks, reads) = (0i64, 0i64)
+    // The second copy comes in the middle of the first look.
+    let held = steady({ || { looks += 1; if looks == 1 { 7 } else { 8 } } }, { || { reads += 1; let read: Vec<i64> = [reads]; .Some(move read) } })
+    assert held == .Some([2])
+}
+
+test "what can wait on a question of macOS does not hold up a copy or the saving" {
     let out = none_out()
-    for text in ["one", "two", "three"] { h.queue(.Insert { text: text.clone(), snippet: false, here: here(), key: 9 }, mut out) }
-    assert [typed_text(j) for j in out.long] == ["one"] && h.texts.len() == 2
-    h.typed(mut out)
-    assert [typed_text(j) for j in out.long] == ["one", "two"]
-    h.typed(mut out)
-    h.typed(mut out)
-    assert [typed_text(j) for j in out.long] == ["one", "two", "three"] && !h.typing && h.texts.is_empty()
-    h.queue(.Insert { text: "four", snippet: false, here: here(), key: 9 }, mut out)
-    assert out.long.len() == 4 && h.typing
+    for job in [Job.WatchShots { number: 1 }, .Scan { folder: "/a", since: 0.0, now: 1.0, again: true }, .KeyShots(["/a/b.png"]), .CopyShot("/a/b.png")] { send(job.clone(), mut out) }
+    assert out.long.len() == 4 && out.jobs.is_empty()
+    for job in [Job.Save { dir: "/p", json: "[]" }, .CopyText { text: "a", own: true }, .PutShot([1])] { send(job.clone(), mut out) }
+    assert out.long.len() == 4 && out.jobs.len() == 3
 }
 
 test "a trigger that was typed before the list changed puts nothing in" {

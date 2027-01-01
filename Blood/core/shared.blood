@@ -3,6 +3,9 @@ namespace core
 
 /// Does a wish that another feature answers, and leaves the rest to the app.
 fn State.wish(mut s: State, move ask: world.Ask) needs { layout.Ids } {
+    // What one feature wants of another is seen there, also when a look at the Mac led to it. A fact that
+    // is known already changes nothing.
+    if !(ask is .Publish(_)) { s.redraw = true }
     match move ask {
         .Set(change) => s.prefs.apply(move change)
         .Run(id) => s.run(id)
@@ -15,14 +18,18 @@ fn State.wish(mut s: State, move ask: world.Ask) needs { layout.Ids } {
         .Popover { name, by, w, h } => s.toggle_popover(name, by, w, h)
         .SizePopover { name, w, h } => if s.world.popover.clone() is .Some(p) && p.name == name { s.put_popover(name, p.by, w, h) }
         .ClosePopover { name } => if name == "" || s.world.shows(name) { s.close_popover() }
-        .Publish(fact) => if s.world.learn(fact) { s.hear(.Facts) }
+        .Publish(fact) => if s.world.learn(fact) { s.redraw = true; s.hear(.Facts) }
         .Redraw => s.redraw = true
         .Quit => s.asks.push(.Quit)
         // The player covers the whole display, and a card over the dock would stay on top of it.
         .Player => { s.to_hover(.CloseCard); s.to_players(.Open) }
-        // The notch says what there is to say. A person who switched it off is told nothing.
-        .Tell { source, symbol, title, detail, seconds } => if s.prefs.flag(prefs.NOTCH_ENABLED) { s.to_notch(.Tell { source: move source, symbol: move symbol, title: move title, detail: move detail, seconds }) }
-        .Retell { source, detail } => if s.prefs.flag(prefs.NOTCH_ENABLED) { s.to_notch(.Retell { source: move source, detail: move detail }) }
+        // The notch says what there is to say. Where it is switched off nobody sees it, unless it is
+        // switched on again before the notice has had its time.
+        .Tell { source, symbol, title, detail, seconds } => s.to_notch(.Tell { source: move source, symbol: move symbol, title: move title, detail: move detail, seconds })
+        .Retell { source, detail } => s.to_notch(.Retell { source: move source, detail: move detail })
+        // Who puts text on the clipboard this way means it as a copy the person made, so the history keeps it
+        // like any other: a colour that was picked, the path of a file, the address of a tile.
+        .Copy(text) => s.to_clips(.CopyText { text: move text, own: false })
         .Capture { what } => if what == "text" { s.to_clips(clips.grab_text()) } else { s.asks.push(.Shared(.Capture { what: move what })) }
         other => s.asks.push(.Shared(move other))
     }

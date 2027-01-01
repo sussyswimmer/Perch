@@ -19,6 +19,9 @@ pub struct Now {
     pub sleeping: bool = false
     /// The cover blurred and with stronger colours, for a backdrop.
     pub glow: Option<world.Held> = Option.None
+    /// The title from before this one, and how many titles there were: a new one pushes the old one out.
+    pub before: str = ""
+    pub turn: u32 = 0
 }
 
 /// The name of a player, or empty.

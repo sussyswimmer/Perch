@@ -1,0 +1,51 @@
+/// How Perch ends, and what goes to which worker, as far as it can be tried without a Mac.
+namespace perch
+
+priv fn notes(json: str) -> Job { .Notes(.Save { dir: "/perch", json: json.clone() }) }
+
+test "the wait for a worker that never ends has an end itself" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let p = Patience { looks: 5 }
+        let waits: u64 = 0
+        while p.holds() { waits += 1 }
+        assert waits == 5 && !p.holds() && p.looks == 0
+        assert FILE_LOOKS * 20 <= 5_000
+    }
+}
+
+test "what saves something is done also when it stands behind a job that never ends, in its order" {
+    let jobs = std.sync.Channel.new<Job>(0)
+    let all = [
+        Job.SystemDock { hide: true, asked: false }, notes("1"), .Clips(.Remove { dir: "/perch", names: ["a.png"] })
+        .Clips(.ReadImport("/b.json")), .Clips(.Save { dir: "/perch", json: "2" }), notes("3")
+    ]
+    for job in move all { let _ = std.sync.Channel.send(jobs, move job) }
+    let done: Vec<str> = []
+    write_rest(jobs, { job => done.push(match job { .Notes(.Save { json, .. }) => json.clone(), .Clips(.Save { json, .. }) => json.clone(), .Clips(.Remove { .. }) => "gone", _ => "other" }) })
+    assert done == ["1", "gone", "2", "3"] && std.sync.Channel.len(jobs) == 0
+    std.sync.Channel.release(move jobs)
+}
+
+test "a text for another app does not stand behind what takes long" {
+    let (files, slow, texts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
+    let lanes = Lanes { one: files.sink(), two: files.sink(), three: files.sink(), four: files.sink(), sound: files.sink(), long: slow.sink(), typing: texts.sink() }
+    // More than there are workers: nobody waits to hand one over either.
+    for _ in 0..20 { assert lanes.send_long(.Clips(.ReadPictures(["/a.png"]))) }
+    assert lanes.send_long(.Clips(.PutIn { line: 1 })) && lanes.send_long(.Settings(.PutIn { line: 2 }))
+    assert std.sync.Channel.len(slow) == 20 && std.sync.Channel.len(texts) == 2
+    Lanes.release(move lanes)
+    std.sync.Channel.release(move files)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move texts)
+}
+
+test "the pictures are seen to when a window or a picture came, also without a message" {
+    let g = Gallery {}
+    assert g.is_due(1, []) && !g.is_due(1, [])
+    // The window of the message before is there now, and then it is another one.
+    assert g.is_due(1, [(core.Win.Dock, 7)]) && !g.is_due(1, [(core.Win.Dock, 7)]) && g.is_due(1, [(core.Win.Dock, 8)])
+    g.changed = true
+    assert g.is_due(1, [(core.Win.Dock, 8)])
+    g.changed = false
+    assert !g.is_due(1, [(core.Win.Dock, 8)]) && g.is_due(2, [(core.Win.Dock, 8)])
+}

@@ -138,7 +138,12 @@ test "the camera and the microphone are looked at without a question, and a fold
         assert heard.len() == 1 && heard[0] is .Inputs { .. }
         heard = []
         work(.Begin { home: dir.clone(), dir: dir.clone(), now: 1767961800.0 }, door, { move m => heard.push(move m) })
-        assert heard == [trays.Msg.Hooks(trays.Hooked {}), trays.Msg.Sessions([])]
+        assert heard == [trays.Msg.HooksFound(false), trays.Msg.Sessions([])]
+        // Somebody else puts them in, which is seen with the next look.
+        let _ = trays.set_hooks(dir, dir, true)
+        heard = []
+        work(.LookAtHooks { home: dir.clone() }, door, { move m => heard.push(move m) })
+        assert heard == [trays.Msg.HooksFound(true)]
         assert std.sys.Fs.exists("$dir/Claude")?
         let .Some(n) = box.take() else { assert false; return }
         assert n.mark() == WATCHED && n.b != 0

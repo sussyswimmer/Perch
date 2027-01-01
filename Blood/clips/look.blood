@@ -20,6 +20,8 @@ pub service Board {
 pub struct Rule {
     /// The count at the last look.
     pub last: i64
+    /// The count now, as the loop saw it. The rest of the rule is about this copy and no later one.
+    pub count: i64
     /// The Mac is awake and somebody is there.
     pub awake: bool = true
     /// An app of the list is in front, or was a moment ago.
@@ -41,9 +43,12 @@ pub struct Look { pub count: i64, pub clip: Option<Clip> = .None }
 /// Looks once. Nothing is read of a copy that is marked as a secret or was made in an app of the list;
 /// a text that looks like a key is thrown away here and never leaves this function.
 pub fn look(r: Rule) -> Look needs { Board } {
-    let count = Board.count()
+    let count = r.count
     let none = Look { count }
     if count == r.last || !r.awake { return none }
+    // A worker can be late. What was copied since may come from an app of the list: the next look has a
+    // rule for it.
+    if Board.count() != count { return none }
     if is_marked_secret(Board.types()) || r.left_out || r.own { return none }
     let found = read(r)
     // Something else was copied while this was read, and its marks were not seen: that counts as not

@@ -5,7 +5,7 @@
 namespace players_mac
 
 /// `std.Unsafe` stands beside it, for the taps and for the space above the lock screen.
-pub layer Loop = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Desk, std.sys.Fs, KeyCalls }
+pub layer Loop = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Desk, mac_windows.Mouse, std.sys.Fs, KeyCalls }
 
 /// The marks of the notes.
 const FADED: u32 = 1
@@ -47,7 +47,7 @@ pub struct Hands {
 }
 
 pub enum Job {
-    Read { taken: u64, voices: bool }
+    Read { taken: u64, voices: bool, choose: bool }
     Steps { taken: u64, steps: Vec<players.Step> }
     Use { taken: u64, output: bool, id: u32 }
     Mic { taken: u64 }
@@ -86,6 +86,10 @@ pub fn take(mut h: Hands, ask: players.Ask, _s: players.State, _p: prefs.Table, 
 /// Everything but the taps of the apps, which reach what only a Mac has.
 fn take_other(mut h: Hands, ask: players.Ask, w: world.World, mut out: mac.Out<players.Msg, Job>) needs { Loop, std.Unsafe } {
     match ask {
+        .FindPointer => {
+            let m = mac_windows.mouse_now()
+            out.heard.push(.OpenAt(place.Point { x: m.x, y: m.y }))
+        }
         .Carry => h.small.carried = h.small.host != 0 && mac_menus.carry_window(h.small.host)
         .DrawWallpaper { display, cover, w: wide, h: high, file } => {
             let now: Option<str> = if mac_screen.wallpaper_of(display) is .Some(one) { .Some(one.path) } else { .None }
@@ -111,7 +115,7 @@ fn job_of(ask: players.Ask, taken: u64, demo: bool) -> Option<Job> {
     if ask is .ShutMusic { pid } { return .Some(.ShutMusic { pid }) }
     if taken == 0 { return .None }
     match ask {
-        .Read { voices } => .Some(.Read { taken, voices })
+        .Read { voices, choose } => .Some(.Read { taken, voices, choose })
         .Steps(steps) => .Some(.Steps { taken, steps: steps.clone() })
         .Use { output, id } => .Some(.Use { taken, output, id })
         .Mic => .Some(.Mic { taken })
@@ -213,10 +217,14 @@ priv fn Hands.keep_small(mut h: Hands, s: players.State, w: world.World, host: u
     let first = h.small.sent == 0
     if f.sent != h.small.sent {
         h.small.sent = f.sent
-        let kept: Option<place.Rect> = Option.None
-        if !first || mac_menus.recall_frame(host, FRAME) { if mac_menus.frame_of(host) is .Some(a) { kept = .Some(rect(a)) } }
-        let _ = mac_menus.set_frame(host, area(players.float_frame(f.spot, kept, w.key_display(), w.displays)))
-        let _ = if first { mac_menus.remember_frame(host, FRAME) } else { mac_menus.bring_front(host) }
+        let window = host
+        put_down(
+            mut window
+            { mut to => if !first || mac_menus.recall_frame(to, FRAME) { mac_menus.frame_of(to) } else { .None } }
+            { mut to => if first { let _ = mac_menus.remember_frame(to, FRAME) } }
+            { mut to, move kept => let _ = mac_menus.set_frame(to, area(players.float_frame(f.spot, if kept is .Some(a) { .Some(rect(a)) } else { .None }, w.key_display(), w.displays))) }
+        )
+        if !first { let _ = mac_menus.bring_front(host) }
     }
     if !s.is_dressed(.Float) { out.heard.push(.Dressed(.Float)) }
     if h.small.carried {
@@ -228,6 +236,16 @@ priv fn Hands.keep_small(mut h: Hands, s: players.State, w: world.World, host: u
             if to != a { let _ = mac_menus.set_frame(host, to) }
         }
     }
+}
+
+/// Gives the floating player its place. A window that gets a name goes to the place that is saved under
+/// it, so the name comes before the place and never undoes a correction. Whether a place was saved has to
+/// be known before that.
+@inline
+fn put_down<T>(mut window: T, saved: |mut T| -> Option<mac_menus.Area>, name: |mut T| -> (), to: |mut T, move Option<mac_menus.Area>| -> ()) {
+    let kept = saved(mut window)
+    name(mut window)
+    to(mut window, kept)
 }
 
 /// The card: in a space above the lock screen, or over the desktop for a look at it. Perch gives it no

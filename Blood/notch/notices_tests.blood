@@ -142,7 +142,7 @@ test "a file counts as arrived when it is new and complete" {
 }
 
 test "the open panel hides a notice, and the other displays show it" {
-    let s = State { open: .Some(1u32), notice: .Some(Notice { said: .Done { title: "Timer" }, until: 9.0 }) }
+    let s = State { open: [Opened { id: 1 }], notice: .Some(Notice { said: .Done { title: "Timer" }, until: 9.0 }) }
     assert s.showing(1) == .Open
     assert s.showing(2) == .Notice { slim: false }
 }

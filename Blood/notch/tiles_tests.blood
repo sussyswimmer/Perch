@@ -9,25 +9,25 @@ const SAVED: str = r##"[
 priv fn no_zone(_z: str) -> bool { false }
 
 test "the file of the Swift app reads, and reads the same after it is written" {
-    let f = read(SAVED, { z => no_zone(z) })
+    let f = read(SAVED, { z => no_zone(z) }) ?? Found {}
     assert !f.changed
     assert [t.id.clone() for t in f.tiles] == ["a", "b", "c"]
     assert f.tiles[0].label == .Some("Oslo") && f.tiles[0].size == .Wide && f.tiles[1].path == .Some("/Users/a/Work")
-    let again = read(write(f.tiles), { z => no_zone(z) })
+    let again = read(write(f.tiles), { z => no_zone(z) }) ?? Found {}
     assert again.tiles == f.tiles && !again.changed
     // The keys stand in the order the Swift app writes them in.
     assert write([f.tiles[2].clone()]).contains("\"id\"")
 }
 
 test "a tile of a kind that is gone says that the file changed" {
-    let f = read(r##"[{"id": "a", "kind": "weather", "size": "wide"}, {"id": "b", "kind": "noSuchKind", "size": "compact"}]"##, { z => no_zone(z) })
+    let f = read(r##"[{"id": "a", "kind": "weather", "size": "wide"}, {"id": "b", "kind": "noSuchKind", "size": "compact"}]"##, { z => no_zone(z) }) ?? Found {}
     assert f.changed && f.tiles.len() == 1
 }
 
-test "a file that cannot be read is an empty panel" {
-    assert read("", { z => no_zone(z) }).tiles.is_empty()
-    assert read("{", { z => no_zone(z) }).tiles.is_empty()
-    assert read("null", { z => no_zone(z) }).tiles.is_empty()
+test "what is no list of tiles is not taken for an empty one" {
+    assert read("", { z => no_zone(z) }) is .None
+    assert read("{", { z => no_zone(z) }) is .None
+    for none in ["null", "[]"] { assert read(none, { z => no_zone(z) }) is .Some(f) && f.tiles.is_empty() && !f.changed }
 }
 
 test "the row of apps and the dock's own utilities are not for the panel" {
@@ -54,13 +54,13 @@ test "the row scrolls until its last tile is clear of the fade" {
         assert !overflows(all, room) && slack(all, room) == 0.0
         while !overflows(all, room) { all.push(wide.clone()) }
         assert slack(all, room) == row_width(all) + 36.0 - room
-        let s = State { tiles: all.clone(), open: .Some(1u32) }
+        let s = State { tiles: all.clone(), open: [Opened { id: 1 }] }
         let (out, w): (Vec<Ask>, world.World) = ([], world.World.new(1.0))
         let p = prefs.Table.new()
         update(mut s, .Slide { by: 50.0 }, p, w, mut out)
         assert s.slid == 50.0
         update(mut s, .Slide { by: 5000.0 }, p, w, mut out)
-        assert s.slid == slack(all, s.room(p, w))
+        assert s.slid == slack(all, 756.0)
         update(mut s, .Slide { by: -9000.0 }, p, w, mut out)
         assert s.slid == 0.0
     }

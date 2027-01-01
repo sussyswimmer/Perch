@@ -132,7 +132,7 @@ test "the full-screen player closes the card it was opened from" {
         s.say(.Hover(.Due))
         assert s.hover.is_up() && s.world.card == .Some("music")
         s.say(.Music(.Act { at: music.CARD, act: .FullScreen }))
-        assert !s.hover.is_up() && s.players.fills()
+        assert !s.hover.is_up() && s.asks.any({ a => a is .Players(.FindPointer) })
     }
 }
 
@@ -153,6 +153,20 @@ test "the settings show the dock as it is, and what is changed there reaches it"
         s.asks = []
         s.say(.Settings(.Edit { on: true }))
         assert s.dock.editing && s.settings.editing && s.library.around.editing
+    }
+}
+
+test "the page of the notch looks again whether Claude Code has the hooks" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Dock(.Settings { pane: "widgets" }))
+        assert !s.asks.any({ a => a is .Trays(.LookAtHooks) })
+        for _ in 0..2 {
+            s.asks = []
+            s.say(.Dock(.Settings { pane: "notch" }))
+            assert [1u32 for a in s.asks if a is .Trays(.LookAtHooks)].len() == 1
+            s.say(.Dock(.Settings { pane: "widgets" }))
+        }
     }
 }
 
@@ -429,4 +443,62 @@ test "what is clicked in a menu of the panel does not close the panel" {
         s.say(.Pointer { x: 700.0, y: 380.0, pressed: false, clicks: 7 })
         assert !s.library.panel.open
     }
+}
+
+priv const MAIL: str = "/Applications/Mail.app"
+
+test "an assistant waits for the new list of apps when the one of before is old" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.prefs.set_flag(prefs.ICONS_ENABLED, true)
+        s.prefs.set_flag(assistant.ASSISTANTS, true)
+        assert s.knocks().0 && s.asks.contains(.Library(.ListApps))
+        // Still being read: it waits, and the folders are not read a second time.
+        assert s.knocks().0 && !s.asks.contains(.Library(.ListApps))
+        s.say(.Library(.Apps([library.Known { path: SAFARI.clone(), name: "Safari" }])))
+        assert s.knocks() == (false, ["Safari"]) && !s.asks.contains(.Library(.ListApps))
+        s.world.here.now = s.world.now() + 61.0
+        assert s.knocks().0 && s.asks.contains(.Library(.ListApps)) && s.knocks().0
+        s.say(.Library(.Apps([library.Known { path: MAIL.clone(), name: "Mail" }, library.Known { path: SAFARI.clone(), name: "Safari" }])))
+        assert s.knocks() == (false, ["Mail", "Safari"])
+    }
+}
+
+/// An assistant asks for the apps: whether it has to wait, and the apps it may hear of.
+priv fn State.knocks(mut s: State) -> (bool, Vec<str>) needs { layout.Ids } {
+    s.asks = []
+    s.say(.Assistant(.Knock { asked: "{\"do\":\"apps\"}" }))
+    for one in s.asks.clone() { if one is .Assistant(.Answer { around, .. }) { return (around.loading, [a.name.clone() for a in around.apps]) } }
+    (true, ["no answer"])
+}
+
+test "a model that opens an app has the apps read, and is told to try again until they are" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Assistant(.Opened))
+        s.say(.Assistant(.Ask { text: "open it", commands: [] }))
+        let reading = "The list of apps is still being read. Try again in a moment."
+        let id = s.assistant.chat.turns[0].id
+        assert s.opens(id, "Safari").contains(reading) && s.asks.contains(.Library(.ListApps))
+        s.say(.Library(.Apps([library.Known { path: SAFARI.clone(), name: "Safari" }])))
+        assert s.opens(id, "Safari").contains("Opened Safari.") && s.asks.contains(.Shared(.OpenPath(SAFARI.clone())))
+        assert s.opens(id, "Mail").contains("No app named") && !s.asks.contains(.Library(.ListApps))
+        // Mail was installed since. What is on the old list opens at once all the same.
+        s.world.here.now = s.world.now() + 61.0
+        assert s.opens(id, "Mail").contains(reading) && s.asks.contains(.Library(.ListApps))
+        assert s.opens(id, "Safari").contains("Opened Safari.")
+        s.say(.Library(.Apps([library.Known { path: MAIL.clone(), name: "Mail" }, library.Known { path: SAFARI.clone(), name: "Safari" }])))
+        assert s.opens(id, "Mail").contains("Opened Mail.") && s.asks.contains(.Shared(.OpenPath(MAIL.clone())))
+    }
+}
+
+/// The model asks to open an app. What it is told goes out with the next request, after all it was told before.
+priv fn State.opens(mut s: State, id: u64, name: str) -> str needs { layout.Ids } {
+    s.asks = []
+    s.say(.Assistant(.Replied { id, answer: assistant.Answer { message: "{\"role\":\"assistant\",\"content\":[]}", calls: [assistant.Call { id: "t1", name: "open_app", input: .Some("{\"name\":\"${name}\"}") }] } }))
+    for one in s.asks { if one is .Assistant(.Send { request, .. }) {
+        let parts = [part.clone() for part in request.body.split("tool_result")]
+        return parts[parts.len() - 1].clone()
+    } }
+    ""
 }

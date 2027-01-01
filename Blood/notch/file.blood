@@ -1,18 +1,24 @@
 /// The tiles on disk: `notch.json` in Perch's folder in Application Support.
 namespace notch
 
-/// Reads the tiles. Without a file the panel has none, and shows its add button.
-pub fn load(dir: str, is_zone: |str| -> bool) -> Msg needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text("$dir/$FILE") catch { _ => "" }
-    let found = read(text, { z => is_zone(z) })
-    .Loaded { tiles: move found.tiles, text: if found.changed { text } else { "" } }
+/// Reads the tiles. Without a file the panel has none, and shows its add button. A file this version
+/// cannot read is moved aside, never written over, and one the disk does not give out is no empty one.
+pub fn load(dir: str, now: i64, is_zone: |str| -> bool) -> Msg needs { std.sys.Fs } {
+    match layout.open_file("$dir/$FILE", now, { text => tiles_in(text, { z => is_zone(z) }) }) {
+        .Read(found) => .Loaded { tiles: found.0.clone(), text: found.1.clone() }
+        .New => .Loaded { tiles: [], text: "" }
+        .Stuck => .Stuck
+    }
+}
+
+/// The tiles, and the text they came from when reading it changed something.
+priv fn tiles_in(text: str, is_zone: |str| -> bool) -> Option<(Vec<layout.Tile>, str)> {
+    let found = read(text, { z => is_zone(z) })?
+    .Some((found.tiles.clone(), if found.changed { text.clone() } else { "" }))
 }
 
 /// Writes the tiles in one step. `before` is the file as it was when reading it changed something, or
-/// nothing: it is kept beside the new one.
-pub fn save(dir: str, text: str, before: str) -> bool needs { std.sys.Fs } {
-    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
-    if before != "" { layout.keep(dir, before, [COPY]) }
-    std.sys.Fs.write_atomic("$dir/$FILE", std.bytes.of_str(text)) catch { _ => return false }
-    true
+/// nothing: it is kept beside the new one, and nothing is written before it is.
+pub fn save(dir: str, text: str, before: str) -> Msg needs { std.sys.Fs } {
+    .Saved { well: (before == "" || layout.keep(dir, before, [COPY])) && layout.write_file("$dir/$FILE", text, 0o644) is .None }
 }

@@ -73,12 +73,16 @@ pub struct State {
     menu_at: f64 = 0.0
     /// Counts the messages that changed something to see, so the app sees whether anything can have changed.
     pub turns: u64 = 0
+    /// The minute the clocks and ages in the windows were drawn for last.
+    minute: f64 = 0.0
     /// The state of the settings the features have been told of.
     heard: u64
     /// What the features were told of each other last.
     told: Told = Told {}
     /// The features have not been told yet that the world is another one.
     stale: bool = false
+    /// The folders with the apps are being read. The list of before lacks what was installed since.
+    apps_awaited: bool = false
 }
 
 pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State {

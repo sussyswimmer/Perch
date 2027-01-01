@@ -40,7 +40,7 @@ priv fn seen(on: OnBoard, r: Rule) -> Seen {
 
 priv fn clip_of(s: Seen) -> Clip { s.look.clip.clone() ?? Clip { id: "none", kind: .File, date: 0.0 } }
 
-priv fn rule() -> Rule { Rule { last: 6, app: .Some("/Applications/Notes.app"), now: 1000.0, id: "C1", file: "F1", dir: "/clips" } }
+priv fn rule() -> Rule { Rule { last: 6, count: 7, app: .Some("/Applications/Notes.app"), now: 1000.0, id: "C1", file: "F1", dir: "/clips" } }
 priv fn text(t: str) -> OnBoard { OnBoard { text: .Some(t.clone()) } }
 
 /// `n` times `c`. No key stands in a test, not even a made-up one.
@@ -84,6 +84,12 @@ test "what Perch copies itself and what comes while nobody is there is not read"
         let s = seen(text("hello there"), r)
         assert s.look == Look { count: 7 } && s.reads == 0
     }
+}
+
+test "a copy that is newer than the rule is not read, and the next look gets a rule of its own" {
+    // The worker was busy, and meanwhile the person copied in an app of the list. The rule is older.
+    let s = seen(OnBoard { count: 8, after: 8, text: .Some("swordfish") }, rule())
+    assert s.look == Look { count: 7 } && s.reads == 0 && s.kept.is_empty()
 }
 
 test "nothing new, nothing read" {

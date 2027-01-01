@@ -30,7 +30,7 @@ fn notched() -> core.State needs { layout.Ids } {
 fn notches(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
     let good = true
     let shut = notched()
-    shut.notch.open = .None
+    shut.notch.open = []
     good = draw(.Notch(.Panel(1)), "${dir}/notch_closed.png", mut shut) && good
     for (name, said) in [
         ("info", notch.Said.Info { symbol: "timer", title: "Time is up", detail: "Tea" })
@@ -46,7 +46,7 @@ fn notches(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
         good = draw(.Notch(.Panel(1)), "${dir}/notch_${tab.id()}.png", mut s) && good
     }
     let s = notched()
-    s.notch.open = .None
+    s.notch.open = []
     tell(mut s, .Notch(.Float(.Clips)))
     draw(.Notch(.Loose), "${dir}/notch_loose.png", mut s) && good
 }

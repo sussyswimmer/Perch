@@ -79,6 +79,10 @@ pub enum Msg {
     Sessions(Vec<Session>)
     Focus { id: str }
     Hooks(Hooked)
+    /// Whether the hooks are in the settings now. Another program, or a person, can change that.
+    HooksFound(bool)
+    /// The part of the settings about them comes into sight.
+    HooksShown
     /// Adds the hooks, or takes them out.
     SetHooks(bool)
 
@@ -144,6 +148,8 @@ pub enum Ask {
     ReadVolume { fade: i64 }
 
     ReadSessions
+    /// Answered with `Msg.HooksFound`.
+    LookAtHooks
     SetHooks(bool)
     /// The app of a session, by its bundle ids in the order of what is wanted. Only one that runs.
     BringForward(Vec<str>)

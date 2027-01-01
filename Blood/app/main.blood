@@ -17,8 +17,6 @@ const MARK_SIGNAL: u32 = 2
 const MARK_DROP: u32 = 3
 const MARK_SYSTEM_DOCK: u32 = 4
 const MARK_LINK: u32 = 5
-/// How often the jobs that take long are looked at before Perch ends without them, 20 ms apart.
-const LAST_LOOKS: u64 = 25
 
 /// What a worker may use.
 pub layer Worker = {
@@ -80,9 +78,8 @@ struct Desk {
     dock_seen: f64 = 0.0
     /// Someone waits for a window, so the loop comes round again at once.
     again: bool = false
-    /// The messages handled up to the last turn, and up to the last look at the pictures.
+    /// The messages handled up to the last turn.
     turns: u64 = 0
-    hung: u64 = 0
     gallery: Gallery = Gallery {}
     /// When the pointer was looked at last.
     looked: f64 = 0.0
@@ -244,7 +241,7 @@ fn turn(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: D
     hands.keep(s, r, desk.box, desk.passage, lanes, mut round)
     settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
     desk.again = round.again
-    if s.turns != desk.hung { desk.hung = s.turns; desk.gallery.see(mut s, mut r, lanes) }
+    if desk.gallery.is_due(s.turns, [(win, handle_of(r, win)) for win in r.shown()]) { desk.gallery.see(mut s, mut r, lanes) }
     save_layout(s, mut desk, lanes, false)
     mac.save_settings(desk.saved_in, mut s.prefs)
     see_to_system_dock(s, mut desk, lanes)
@@ -390,6 +387,7 @@ fn run() -> u8 needs { Loop } {
     let fourth = std.sync.Channel.new<Job>(0)
     let fifth = std.sync.Channel.new<Job>(0)
     let slow = std.sync.Channel.new<Job>(0)
+    let texts = std.sync.Channel.new<Job>(0)
     let answers = std.sync.Channel.new<Answer>(0)
     scope {
         let one = fork { work(first, answers, box) }
@@ -397,15 +395,10 @@ fn run() -> u8 needs { Loop } {
         let three = fork { work(third, answers, box) }
         let four = fork { work(fourth, answers, box) }
         let five = fork { work(fifth, answers, box) }
-        let long1 = fork { work(slow, answers, box) }
-        let long2 = fork { work(slow, answers, box) }
-        let long3 = fork { work(slow, answers, box) }
-        let long4 = fork { work(slow, answers, box) }
-        let long5 = fork { work(slow, answers, box) }
-        let long6 = fork { work(slow, answers, box) }
+        let typist = fork { work(texts, answers, box) }
+        let long = fork { crew(slow, answers, box) }
         let r = runner.Runner.open<core.Win, core.Msg>()
-        defer r.close()
-        let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink() }
+        let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink(), typing: texts.sink() }
         let round = Round {}
         let hands = Hands.start(s, box, lanes, mut round)
         round.heard.push(.News(.Started))
@@ -419,32 +412,37 @@ fn run() -> u8 needs { Loop } {
         // The last words: what is not saved yet goes to the workers before they end.
         round.heard.push(.News(.Quitting))
         settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
-        hands.end(s)
-        if desk.passage is .Some(p) { p.stop() }
         save_layout(s, mut desk, lanes, true)
         mac.save_settings(desk.saved_in, mut s.prefs)
+        hands.end(s)
+        if desk.passage is .Some(p) { p.stop() }
+        // Nobody answers the windows any more.
+        r.close()
         Lanes.close(move lanes, s.hides_system_dock())
-        std.tasks.Task.join_ok(move one)
+        let patience = Patience { looks: FILE_LOOKS }
+        while !(one.is_finished() && two.is_finished() && three.is_finished() && four.is_finished() && five.is_finished() && typist.is_finished()) && patience.holds() {}
+        let well = patience.looks != 0
+        if !well {
+            // The one for the sound saves nothing.
+            save_rest(first, box)
+            save_rest(second, box)
+            save_rest(third, box)
+            save_rest(fourth, box)
+        }
         end_saving(mut s, mut desk, answers)
+        // Nobody else sees to the system Dock now.
+        if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
+        patience.looks = if well { LAST_LOOKS } else { 0 }
+        while !long.is_finished() && patience.holds() {}
+        // What still goes on does so by itself, or has to end with Perch.
+        if patience.looks == 0 { std.sys.Process.exit(0) }
+        std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)
         std.tasks.Task.join_ok(move three)
         std.tasks.Task.join_ok(move four)
         std.tasks.Task.join_ok(move five)
-        // Nobody else sees to the system Dock now.
-        if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
-        // A shortcut or a script of the person's own can take for ever. It goes on by itself; Perch ends.
-        let tries: u64 = 0
-        while !(long1.is_finished() && long2.is_finished() && long3.is_finished() && long4.is_finished() && long5.is_finished() && long6.is_finished()) {
-            if tries == LAST_LOOKS { std.sys.Process.exit(0) }
-            tries += 1
-            std.tasks.sleep(std.time.millis(20)) catch { _ => {} }
-        }
-        std.tasks.Task.join_ok(move long1)
-        std.tasks.Task.join_ok(move long2)
-        std.tasks.Task.join_ok(move long3)
-        std.tasks.Task.join_ok(move long4)
-        std.tasks.Task.join_ok(move long5)
-        std.tasks.Task.join_ok(move long6)
+        std.tasks.Task.join_ok(move typist)
+        std.tasks.Task.join_ok(move long)
     }
     if links is .Some(door) { door.close() }
     mac_menus.SignalWatch.stop(move signals)
@@ -454,6 +452,7 @@ fn run() -> u8 needs { Loop } {
     std.sync.Channel.release(move fourth)
     std.sync.Channel.release(move fifth)
     std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move texts)
     std.sync.Channel.release(move answers)
     0
 }

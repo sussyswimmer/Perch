@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "clocks", caps: [.Fs] }
         Dep { name: "daylight", caps: [.Fs] }
+        Dep { name: "layout" }
         Dep { name: "mac", allow_ffi: true }
         Dep { name: "mac_menus", allow_ffi: true }
         Dep { name: "mac_sound", allow_ffi: true }

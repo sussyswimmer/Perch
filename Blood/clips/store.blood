@@ -88,15 +88,13 @@ priv fn is_long_text(name: str) -> bool {
 }
 
 /// Reads the history in `dir`, without what is too old, and deletes the files of what went out. A file
-/// that this version cannot read is moved aside, never written over.
-pub fn load(dir: str, now: f64) -> Stored needs { std.sys.Fs } {
-    let path = "${dir}/${INDEX}"
-    let there = std.sys.Fs.exists(path) catch { _ => false }
-    if !there { return Stored {} }
-    let json = std.sys.Fs.read_text(path) catch { _ => "" }
-    let .Some(stored) = read_index(json) else {
-        std.sys.Fs.rename(path, "${dir}/index-unreadable-${now.to_i64()}.json") catch { _ => {} }
-        return Stored {}
+/// that this version cannot read is moved aside, never written over. One that the disk does not give out
+/// stays, and so does everything beside it.
+pub fn load(dir: str, now: f64) -> Msg needs { std.sys.Fs } {
+    let stored = match layout.open_file("${dir}/${INDEX}", now.to_i64(), { text => read_index(text) }) {
+        .Read(found) => found.clone()
+        .New => return .Loaded(Stored {})
+        .Stuck => return .IndexStuck
     }
     let before = stored.clips.len()
     let gone = trim(mut stored.clips, now)
@@ -107,11 +105,11 @@ pub fn load(dir: str, now: f64) -> Stored needs { std.sys.Fs } {
     for e in std.sys.Fs.list(dir) catch { _ => [] } {
         if is_long_text(e.name) && !stored.clips.any({ c => c.full is .Some(f) && f == e.name }) { remove(dir, [e.name.clone()]) }
     }
-    stored
+    .Loaded(move stored)
 }
 
 /// Writes the index in one step. The file is for this person alone from its first byte on.
-pub fn save(dir: str, json: str) -> bool needs { std.sys.Fs } { keep_file(dir, INDEX, std.bytes.of_str(json)) }
+pub fn save(dir: str, json: str) -> Msg needs { std.sys.Fs } { .Saved { well: layout.write_file("${dir}/${INDEX}", json, 0o600) is .None } }
 
 /// Writes a file that only this person may read.
 pub fn keep_file(dir: str, name: str, bytes: [u8]) -> bool needs { std.sys.Fs } {

@@ -108,6 +108,9 @@ pub struct Reading {
     pub muted: bool = false
     /// The apps whose taken sound was heard at least once.
     pub heard: Vec<str> = []
+    /// A device came or went before this look, so the preferred ones are looked for among these. It comes
+    /// with the look, since an older one that arrives late does not know the new device yet.
+    pub choose: bool = false
 }
 
 @derive(Eq, Show)
@@ -162,8 +165,6 @@ pub struct Mixer {
     pub note: str = ""
     /// The tab was read since it came into sight.
     pub seen: bool = false
-    /// The preferred devices are looked for after the next look.
-    pub choose: bool = false
     /// What the switches were the last time, to notice one that was turned.
     pub was_on: bool = false
     pub was_choosing: bool = false
@@ -194,7 +195,9 @@ pub enum Msg {
     Tick
     /// What drifts on the full screen player turns round.
     Turn
+    /// Opens the full screen player where the pointer is. `OpenAt` follows with the place.
     Open
+    OpenAt(place.Point)
     Close
     /// Opens this panel beside the player, or closes it.
     Beside(Side)
@@ -271,7 +274,10 @@ pub enum Ask {
     DrawWallpaper { display: u32, cover: world.Held, w: f64, h: f64, file: str }
     SetWallpaper { display: u32, file: str }
     RestoreWallpaper { file: str }
-    Read { voices: bool }
+    /// Asks where the pointer is now. The app follows it only while something of Perch is open.
+    FindPointer
+    /// Looks at the sound. `choose` goes into the `Reading` as it is.
+    Read { voices: bool, choose: bool = false }
     Steps(Vec<Step>)
     Use { output: bool, id: u32 }
     /// Turns the microphone off when it is on, and on when it is off.

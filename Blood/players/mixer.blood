@@ -175,18 +175,21 @@ pub fn back(swap: Option<Swap>, now: str, all: [Device]) -> Option<u32> {
 /// Whether the microphone is to be turned on again as Perch ends: only the one that Perch muted.
 pub fn unmutes(undo: Undo, input: str, muted: bool) -> bool { muted && undo.mic is .Some(mine) && input != "" && mine == input }
 
-/// Puts an output or an input to use, and remembers the way back first.
-fn State.turn_to(mut s: State, output: bool, id: u32, mut out: Vec<Ask>) {
+/// Puts an output or an input to use. What Perch chose by itself is put back as it ends, so the way back
+/// is remembered first. What the person chose stays for good, and there is no way back from it.
+fn State.turn_to(mut s: State, output: bool, id: u32, by_hand: bool, mut out: Vec<Ask>) {
     let all = if output { s.mix.sound.outputs.clone() } else { s.mix.sound.inputs.clone() }
     let now = name_of(all, if output { s.mix.sound.output } else { s.mix.sound.input })
     let next = name_of(all, id)
     if next == "" || next == now { return }
+    let old = if output { s.mix.undo.output.clone() } else { s.mix.undo.input.clone() }
+    let way: Option<Swap> = if by_hand { .None } else { swapped(old.clone(), now, next) }
     if output {
-        s.mix.undo.output_was = s.mix.undo.output.clone()
-        s.mix.undo.output = swapped(s.mix.undo.output.clone(), now, next)
+        s.mix.undo.output_was = old
+        s.mix.undo.output = way
     } else {
-        s.mix.undo.input_was = s.mix.undo.input.clone()
-        s.mix.undo.input = swapped(s.mix.undo.input.clone(), now, next)
+        s.mix.undo.input_was = old
+        s.mix.undo.input = way
     }
     out.push(.Use { output, id })
 }
@@ -194,8 +197,8 @@ fn State.turn_to(mut s: State, output: bool, id: u32, mut out: Vec<Ask>) {
 /// Makes the first preferred device that is connected the one in use.
 fn State.choose(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
     if !p.flag(prefs.SOUND_PRIORITY) { return }
-    if preferred(prefs.split_lines(p.word(OUTPUT_ORDER)), s.mix.sound.outputs) is .Some(id) && id != s.mix.sound.output { s.turn_to(true, id, mut out) }
-    if preferred(prefs.split_lines(p.word(INPUT_ORDER)), s.mix.sound.inputs) is .Some(id) && id != s.mix.sound.input { s.turn_to(false, id, mut out) }
+    if preferred(prefs.split_lines(p.word(OUTPUT_ORDER)), s.mix.sound.outputs) is .Some(id) && id != s.mix.sound.output { s.turn_to(true, id, false, mut out) }
+    if preferred(prefs.split_lines(p.word(INPUT_ORDER)), s.mix.sound.inputs) is .Some(id) && id != s.mix.sound.input { s.turn_to(false, id, false, mut out) }
 }
 
 /// The next output of the list, round and round.
@@ -206,6 +209,6 @@ fn State.next_output(mut s: State, mut out: Vec<Ask>) {
         return
     }
     let next = all[if all.find_index({ d => d.id == s.mix.sound.output }) is .Some(i) { (i + 1) % all.len() } else { 0 }].clone()
-    s.turn_to(true, next.id, mut out)
+    s.turn_to(true, next.id, true, mut out)
     out.push(.Shared(world.tell("sound", "speaker.wave.2.fill", next.name, "Sound output")))
 }

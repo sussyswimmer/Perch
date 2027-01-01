@@ -63,16 +63,16 @@ priv fn click_tip(mut t: Seen, text: str) -> bool {
 priv fn has(t: Seen, text: str) -> bool { tip_place(screen_of(t).w, text) is .Some(_) }
 
 priv fn open_with(tiles: [layout.Kind]) -> State {
-    provide { Counted } { State { open: .Some(1u32), loaded: true, tiles: [layout.Tile.new(k) for k in tiles] } }
+    provide { Counted } { State { open: [Opened { id: 1 }], loaded: true, tiles: [layout.Tile.new(k) for k in tiles] } }
 }
 
 test "a click on the pill opens the panel, beside it nothing happens" {
     let t = desk(State {})
     let c = screen_of(t)
     c.click(mut t, 300.0, 15.0)
-    assert t.s.open == .None
+    assert t.s.open.is_empty()
     c.click(mut t, WIDE / 2.0, 15.0)
-    assert t.s.open == .Some(1u32)
+    assert t.s.opened() == [1u32]
 }
 
 test "a click on a notice answers it" {
@@ -80,7 +80,7 @@ test "a click on a notice answers it" {
     let c = screen_of(t)
     c.click(mut t, WIDE / 2.0, 30.0)
     assert t.asked.contains(.LowPower)
-    assert t.s.notice == .None && t.s.open == .None
+    assert t.s.notice == .None && t.s.open.is_empty()
 }
 
 test "the tools at the top" {
@@ -118,7 +118,7 @@ test "the button for a new tile asks for the list" {
 
 test "the floating panel can be closed by its cross, and its tiles work" {
     let t = desk(open_with([.Weather]))
-    t.s.open = .None
+    t.s.open = []
     t.s.detached = true
     t.win = .Loose
     let c = screen_of(t)

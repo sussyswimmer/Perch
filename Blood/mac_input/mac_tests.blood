@@ -99,7 +99,7 @@ test "a tap starts and stops, or is refused" {
             taps.stop()
         }
         // Nothing was typed, so there is nothing to take back.
-        assert !taps.hits().take_back(1, 3)
+        assert taps.hits().take_back(1, 3) is .None
         taps.close()
         taps.close()
         assert taps.desk({ mut d => d.writer }) is .None

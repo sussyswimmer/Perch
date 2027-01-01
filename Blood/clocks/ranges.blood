@@ -18,7 +18,7 @@ fn State.daylight(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, m
             let it = one.clone()
             it.follow(link, layout.Ids.next(), clock_now(p, w), mut asks)
             s.watch = .Some(it)
-            pass_on(asks, mut out)
+            s.pass_on(asks, mut out)
         }
         .Daylight(new) => s.change_daylight(new, p, w, mut out)
         .ToggleReadout => {

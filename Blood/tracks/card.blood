@@ -126,9 +126,26 @@ priv fn square<M>(mut v: ui.View<M>, pics: film.Pictures, name: str, now: Now, a
     v.describe_label("${if now.media.playing { "Pause" } else { "Play" }} ${now.media.title}")
 }
 
-/// The title. A new one comes up from below.
+/// How a new title takes the place of the old one.
+priv const PUSH: motion.Token = motion.Token { enter: motion.Spring { duration: 0.4, bounce: 0.0 }, exit: motion.Spring { duration: 0.4, bounce: 0.0 } }
+
+/// The title. A new one comes up from below and pushes the old one up and out.
 priv fn heading<M>(mut v: ui.View<M>, now: Now, c: Card, look: Look, s: f32, room: f32) {
-    title(mut v, "title", Title { text: now.media.title.clone(), size: 16.0 * s, weight: .Bold, color: look.color(1.0), run: if c.still { .None } else { c.run } }, room)
+    let t = Title { text: now.media.title.clone(), size: 16.0 * s, weight: .Bold, color: look.color(1.0), run: if c.still { .None } else { c.run } }
+    let high = (t.size * 1.25).ceil()
+    v.stack("title", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: high }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        // What is still to go, of the height of the line.
+        let rest = if c.still { 0.0 } else { (now.turn.to_f32() - v.spring("turn", now.turn.to_f32(), PUSH)).clamp(0.0, 1.0) }
+        let line = ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: high }, align: .Center }
+        // The lines hang on the lower edge of a box that shrinks, which moves them up.
+        v.col("band", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: high * (1.0 + rest) }, justify: .End }) { mut v =>
+            if rest > 0.0 {
+                v.row("old", ui.Box { style: v.style(ui.Style { opacity: rest }), ..line }) { mut v => title(mut v, "words", Title { text: now.before.clone(), run: .None, ..t }, room) }
+                v.decorative()
+            }
+            v.row("new", ui.Box { style: v.style(ui.Style { opacity: 1.0 - rest }), ..line }) { mut v => title(mut v, "words", t, room) }
+        }
+    }
 }
 
 priv fn artist<M>(mut v: ui.View<M>, now: Now, look: Look, size: f32, room: f32) {

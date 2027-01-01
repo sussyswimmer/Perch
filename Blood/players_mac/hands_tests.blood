@@ -7,7 +7,7 @@ pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
 
 extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
 
-priv layer Both = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Work, mac_screen.Desk, KeyCalls, NoWindows, std.sys.SystemFs }
+priv layer Both = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Work, mac_screen.Desk, mac_windows.Mouse, KeyCalls, NoWindows, std.sys.SystemFs }
 
 priv fn door() -> mac.Door { mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 20 } }
 
@@ -16,7 +16,7 @@ priv fn nobody(_win: players.Win) -> u64 { 0 }
 /// Every job that reads or changes the sound of this Mac.
 priv fn sound_jobs(taken: u64) -> Vec<Job> {
     [
-        Job.Read { taken, voices: true }, .Use { taken, output: true, id: 7 }, .Use { taken, output: false, id: 8 }, .Mic { taken }
+        Job.Read { taken, voices: true, choose: false }, .Use { taken, output: true, id: 7 }, .Use { taken, output: false, id: 8 }, .Mic { taken }
         .Steps { taken, steps: [players.Step.Close { path: "/a" }, .Gain { path: "/a", gain: 0.5 }, .Open { path: "/a", objects: [1u32], gain: 0.5 }] }
     ]
 }
@@ -55,7 +55,7 @@ test "the demo touches neither the sound nor another app" {
 }
 
 test "each wish becomes its job" {
-    assert job_of(.Read { voices: false }, 5, false) is .Some(.Read { taken, voices }) && taken == 5 && !voices
+    assert job_of(.Read { voices: false, choose: true }, 5, false) is .Some(.Read { taken, voices, choose }) && taken == 5 && !voices && choose
     assert job_of(.Steps([players.Step.Close { path: "/a" }]), 5, false) is .Some(.Steps { steps, .. }) && steps == [players.Step.Close { path: "/a" }]
     assert job_of(.Use { output: false, id: 7 }, 5, false) is .Some(.Use { output, id, .. }) && !output && id == 7
     assert job_of(.Mic, 5, false) is .Some(.Mic { .. })
@@ -167,7 +167,7 @@ test "a window that was made ready is told of until the players know it, also wh
         let _ = NoWindows.body()
         let h = Hands {}
         let asks: Vec<players.Ask> = []
-        players.update(mut s, .Open, p, w, mut asks)
+        players.update(mut s, .OpenAt(w.pointer), p, w, mut asks)
         players.update(mut s, .Float, p, w, mut asks)
         for _ in 0..2 {
             let out = mac.Out.new<players.Msg, Job>()
@@ -179,7 +179,7 @@ test "a window that was made ready is told of until the players know it, also wh
             assert quiet.heard.is_empty()
             // Closed and opened again before its window went.
             players.update(mut s, .Close, p, w, mut asks)
-            players.update(mut s, .Open, p, w, mut asks)
+            players.update(mut s, .OpenAt(w.pointer), p, w, mut asks)
             players.update(mut s, .Away, p, w, mut asks)
             players.update(mut s, .Float, p, w, mut asks)
         }
@@ -204,6 +204,15 @@ test "the demo watches nothing and leaves the desktop alone" {
     }
 }
 
+test "the floating player gets its name before its place" {
+    // Stands in for macOS: a window that gets a name goes to the place that is saved under it.
+    let saved = mac_menus.Area { x: 9_000.0, y: 300.0, width: 240.0, height: 300.0 }
+    let right = mac_menus.Area { x: 600.0, y: 293.5, width: 240.0, height: 368.0 }
+    let at = mac_menus.Area { x: 0.0, y: 0.0, width: 240.0, height: 368.0 }
+    put_down(mut at, { mut _w => .Some(saved) }, { mut w => w = saved }, { mut w, move kept => if kept == .Some(saved) { w = right } })
+    assert at == right
+}
+
 test "a picture that is gone is not set" {
     let w = world.World.new(1000.0)
     provide { std.Unsafe, Both } {
@@ -222,8 +231,8 @@ test "a Mac tells its sound and draws a cover as large as its display" {
         let _ = NoWindows.body()
         let taken = new_box()
         let told: Vec<players.Msg> = []
-        work(.Read { taken, voices: true }, door(), { move m => told.push(move m) })
-        assert told[0] is .Heard(r) && r.voices is .Some(_) && r.heard.is_empty() && (r.output == 0 || r.outputs.any({ d => d.id == r.output }))
+        work(.Read { taken, voices: true, choose: true }, door(), { move m => told.push(move m) })
+        assert told[0] is .Heard(r) && r.choose && r.voices is .Some(_) && r.heard.is_empty() && (r.output == 0 || r.outputs.any({ d => d.id == r.output }))
         let art = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture { width: 2, height: 2, rgba: [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255] }) catch { _ => 0u64 }
         let file = "/tmp/perch-players-draw/perch-7.png"
         work(.Draw { display: 1, cover: world.Held { number: art, serial: 1 }, w: 320.0, h: 200.0, file: file.clone(), now: .Some("/old.png") }, door(), { move m => told.push(move m) })

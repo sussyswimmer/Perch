@@ -56,3 +56,19 @@ test "power and sound are heard without a question, and let go again" {
         box.close()
     }
 }
+
+@target(os: "macos")
+test "how a save and a read of the tiles went is told" {
+    provide { Desk } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-notch")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        let heard: Vec<notch.Msg> = []
+        let door = mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 }
+        work(.Save { dir: dir.clone(), text: "[]", before: "" }, door, { move m => heard.push(move m) })
+        work(.Load { dir: dir.clone(), now: 5 }, door, { move m => heard.push(move m) })
+        // A folder that cannot be made: a file stands in its place.
+        work(.Save { dir: "$dir/${notch.FILE}/x", text: "[]", before: "" }, door, { move m => heard.push(move m) })
+        assert heard == [notch.Msg.Saved { well: true }, .Loaded { tiles: [], text: "" }, .Saved { well: false }]
+    }
+}

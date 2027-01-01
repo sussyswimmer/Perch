@@ -4,7 +4,7 @@ namespace clips
 
 fn is_snippets(m: Msg) -> bool {
     match m {
-        .SnippetsLoaded(_) | .Trusted(_) | .AddSnippet | .Trigger { .. } | .Text { .. } | .RemoveSnippet { .. } | .Import | .Imported { .. } | .Export | .Exported { .. } | .Insert { .. } | .Expand { .. } | .NotInserted { .. } => true
+        .SnippetsLoaded(_) | .SnippetsStuck | .SnippetsSaved { .. } | .Trusted(_) | .AddSnippet | .Trigger { .. } | .Text { .. } | .RemoveSnippet { .. } | .Import | .Imported { .. } | .Export | .Exported { .. } | .Insert { .. } | .Expand { .. } | .NotInserted { .. } | .NotPutIn { .. } => true
         _ => false
     }
 }
@@ -13,9 +13,12 @@ fn State.snippet(mut s: State, move msg: Msg, w: world.World, mut out: Vec<Ask>)
     match move msg {
         .SnippetsLoaded(list) => if !s.snippets_loaded {
             s.snippets_loaded = true
+            s.snippet_track = layout.Track {}
             s.snippets = list.clone()
             out.push(.Snippets(move list))
         }
+        .SnippetsStuck => if s.snippet_track.heard(false, w.now()) { out.push(trouble(SNIPPETS, "Your snippets could not be read")) }
+        .SnippetsSaved { well } => if s.snippet_track.heard(well, w.now()) { out.push(trouble(SNIPPETS, "Your snippets could not be saved")) }
         .Trusted(yes) => s.trusted = .Some(yes)
         .Insert { text, snippet } => out.push(.Insert { text: move text, snippet })
         .Expand { trigger } => if text_for(s.snippets, trigger) is .Some(text) { out.push(.Insert { text: text.clone(), snippet: true }) } else {
@@ -26,6 +29,8 @@ fn State.snippet(mut s: State, move msg: Msg, w: world.World, mut out: Vec<Ask>)
             if snippet { out.push(.Shared(world.tell(SNIPPETS, "doc.on.clipboard", "Copied the snippet", "Press ⌘V. Typing it needs Accessibility"))) }
             else { say(launcher.paste_notice(), 3.0, mut out) }
         }
+        // One sentence on the two lines of a notice.
+        .NotPutIn { snippet } => out.push(.Shared(world.tell(SNIPPETS, "doc.on.clipboard", "The clipboard is too large to put back,", "so the ${if snippet { "snippet" } else { "text" }} was not inserted")))
         // Nothing may be written before the file was read, or what it holds would be lost.
         other => if s.snippets_loaded && !w.demo { s.edit(move other, mut out) }
     }
@@ -46,6 +51,11 @@ priv fn State.edit(mut s: State, move msg: Msg, mut out: Vec<Ask>) needs { layou
         .Exported { count, problem } => { s.note = .Some(if problem is .Some(why) { launcher.not_exported_note(why) } else { launcher.exported_note(count) }); return }
         _ => return
     }
-    out.push(.SaveSnippets { json: launcher.snippets_text(s.snippets) })
+    s.save_snippets(mut out)
     out.push(.Snippets(s.snippets.clone()))
+}
+
+fn State.save_snippets(mut s: State, mut out: Vec<Ask>) {
+    s.snippet_track.sent()
+    out.push(.SaveSnippets { json: launcher.snippets_text(s.snippets) })
 }

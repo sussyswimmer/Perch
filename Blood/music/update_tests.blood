@@ -139,6 +139,58 @@ test "a card that closes forgets its lyrics" {
     }
 }
 
+test "the floating player comes back with its lyrics, unless no track was known meanwhile" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.w.notch_tiles = [.Music]
+        b.tell(.News(.Started))
+        b.tell(.Watch { who: "float", on: true })
+        b.tell(.Read(.Some(reading("One", 10.0))))
+        b.tell(.Act { at: "float", act: .Lyrics(true) })
+        b.tell(.Watch { who: "float", on: false })
+        // While it is away nobody looks lyrics up for it.
+        assert !b.s.lyrics_in("float")
+        b.tell(.Read(.Some(reading("Two", 0.0))))
+        assert !b.out.any({ a => a is .Lyrics { .. } })
+        b.tell(.Watch { who: "float", on: true })
+        assert b.s.lyrics_in("float") && b.out.any({ a => a is .Lyrics { .. } })
+        // Closed by hand they stay closed.
+        b.tell(.Act { at: "float", act: .Lyrics(false) })
+        b.tell(.Watch { who: "float", on: false })
+        b.tell(.Watch { who: "float", on: true })
+        assert !b.s.lyrics_in("float")
+        b.tell(.Act { at: "float", act: .Lyrics(true) })
+        b.tell(.Watch { who: "float", on: false })
+        b.tell(.Read(.None))
+        b.tell(.Read(.Some(reading("Three", 0.0))))
+        b.tell(.Watch { who: "float", on: true })
+        assert !b.s.lyrics_in("float")
+        // The other windows are built anew.
+        b.tell(.Watch { who: "player", on: true })
+        b.tell(.Act { at: "player", act: .Lyrics(true) })
+        b.tell(.Watch { who: "player", on: false })
+        b.tell(.Watch { who: "player", on: true })
+        assert !b.s.lyrics_in("player")
+    }
+}
+
+test "a new title knows the one it pushes out" {
+    provide { Ids.Counting } {
+        let b = bench()
+        b.w.notch_tiles = [.Music]
+        b.tell(.News(.Started))
+        b.tell(.Read(.Some(reading("One", 10.0))))
+        assert b.s.now(b.w).turn == 0
+        b.tell(.Read(.Some(reading("Two", 0.0))))
+        assert b.s.now(b.w).turn == 1 && b.s.now(b.w).before == "One"
+        // The same title goes on, and after a silence nothing is there to push out.
+        b.tell(.Read(.Some(reading("Two", 90.0))))
+        b.tell(.Read(.None))
+        b.tell(.Read(.Some(reading("Three", 0.0))))
+        assert b.s.now(b.w).turn == 1 && b.s.now(b.w).before == "One"
+    }
+}
+
 test "a popover of a card in the notch opens at its button" {
     provide { Ids.Counting } {
         let b = bench()

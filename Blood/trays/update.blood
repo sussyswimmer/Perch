@@ -24,6 +24,9 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             }
         }
         .Hooks(hooks) => s.hooks = move hooks
+        // What Perch said about its own change stays.
+        .HooksFound(on) => s.hooks.on = on
+        .HooksShown => if !w.demo { out.push(.LookAtHooks) }
         .SetHooks(on) => if !w.demo { out.push(.SetHooks(on)) }
 
         .Inputs { camera, mic, muted, listeners } => s.sound = Inputs { camera, mic, muted, listeners: move listeners, looked_at: s.sound.looked_at }
@@ -110,6 +113,8 @@ fn sees_inputs(w: world.World) -> bool { w.tab == .Some("live") && !w.asleep && 
 priv fn State.look_at_inputs(mut s: State, w: world.World, mut out: Vec<Ask>) {
     if !sees_inputs(w) { s.sound.looked_at = 0.0; return }
     if w.now() - s.sound.looked_at < LOOK_EVERY { return }
+    // The tab has just been opened, and it says whether there are hooks.
+    if s.sound.looked_at == 0.0 { out.push(.LookAtHooks) }
     s.sound.looked_at = w.now()
     out.push(.LookAtInputs)
 }

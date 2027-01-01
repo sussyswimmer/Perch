@@ -1,21 +1,20 @@
 /// The person's own snippets: `snippets.json` in Perch's folder, and the changes the settings make.
 namespace clips
 
-/// A file that cannot be read is set aside before anything is written in its place.
-const UNREADABLE: str = "snippets-unreadable-"
-
-pub fn load_snippets(perch: str, now: f64) -> Vec<launcher.Snippet> needs { std.sys.Fs } {
-    let path = "${perch}/${launcher.SNIPPETS_FILE}"
-    let there = std.sys.Fs.exists(path) catch { _ => false }
-    if !there { return [] }
-    let text = std.sys.Fs.read_text(path) catch { _ => "" }
-    if launcher.read_snippets(std.bytes.of_str(text)) is .Some(list) { return list.clone() }
-    std.sys.Fs.rename(path, "${perch}/${UNREADABLE}${now.to_i64()}.json") catch { _ => {} }
-    []
+/// Reads the snippets in Perch's folder. A file that this version cannot read is moved aside, never
+/// written over.
+pub fn load_snippets(perch: str, now: f64) -> Msg needs { std.sys.Fs } {
+    match layout.open_file("${perch}/${launcher.SNIPPETS_FILE}", now.to_i64(), { text => launcher.read_snippets(std.bytes.of_str(text)) }) {
+        .Read(list) => .SnippetsLoaded(move list)
+        .New => .SnippetsLoaded([])
+        .Stuck => .SnippetsStuck
+    }
 }
 
 /// The snippets as the file has them. Only this person may read it.
-pub fn save_snippets(perch: str, json: str) -> bool needs { std.sys.Fs } { keep_file(perch, launcher.SNIPPETS_FILE, std.bytes.of_str(json)) }
+pub fn save_snippets(perch: str, json: str) -> Msg needs { std.sys.Fs } {
+    .SnippetsSaved { well: layout.write_file("${perch}/${launcher.SNIPPETS_FILE}", json, 0o600) is .None }
+}
 
 /// What the expansion looks for while the person types: a trigger of two characters or more without a
 /// blank, and something to put in its place.

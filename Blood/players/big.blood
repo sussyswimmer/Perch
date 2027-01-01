@@ -153,7 +153,7 @@ priv fn bar<M: std.Storable>(mut v: ui.View<M>, b: Big, p: prefs.Table, w: world
                 film.words(mut v, "title", film.fitted(mut v, media.title, 13.0, .Semibold, 190.0), 13.0, BAR_ON, 1.0, .Semibold)
                 film.words(mut v, "artist", film.fitted(mut v, media.artist, 11.0, .Medium, 190.0), 11.0, BAR_ON, film.SECONDARY, .Medium)
             }
-            tracks.progress(mut v, "progress", media, w.now(), tracks.Bar { look: tracks.Look { on: BAR_ON }, stacked: false, held: play.held }, 250.0, { move act => wrap(.Act { at: .Player, act: move act }) })
+            tracks.progress(mut v, "progress", media, w.now(), tracks.Bar { look: tracks.Look { on: BAR_ON }, stacked: false, held: play.held, arrows: false }, 250.0, { move act => wrap(.Act { at: .Player, act: move act }) })
             control(mut v, "quote.bubble", if play.lyrics { "Hide Lyrics" } else { "Show Lyrics" }, 13.0, .Some(play.lyrics), wrap(.Act { at: .Player, act: .Lyrics(!play.lyrics) }))
         }
         control(mut v, "circle.hexagongrid.fill", "Style", 13.0, .None, wrap(.Choices(.PlayerStyle)))

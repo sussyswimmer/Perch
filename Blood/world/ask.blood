@@ -16,6 +16,8 @@ pub enum Ask {
     /// Opens an app, or brings it to the front. With an empty path the bundle id decides.
     OpenApp { path: str, bundle_id: str }
     Reveal(Vec<str>)
+    /// Puts a text on the clipboard as if the person had copied it. What the history is to leave out does not
+    /// go this way: its feature puts it there by itself and publishes `OwnCopy`.
     Copy(str)
     /// Plays one of the system's sounds, such as "Tink".
     Sound(str)

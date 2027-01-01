@@ -227,8 +227,11 @@ test "the preferred output is chosen when a device comes, by its lasting name or
     // Another default alone changes nothing: the person chose it.
     let _ = t.tell(.Devices { list: false })
     assert !t.tell(.Heard(reading([]))).any({ a => a is .Use { .. } })
-    let _ = t.tell(.Devices { list: true })
-    assert asks(t.tell(.Heard(reading([]))), .Use { output: true, id: 11 })
+    // A look from before the device came may still be on its way.
+    assert asks(t.tell(.Devices { list: true }), .Read { voices: false, choose: true })
+    assert !t.tell(.Heard(reading([]))).any({ a => a is .Use { .. } })
+    assert asks(t.tell(.Heard(Reading { choose: true, ..reading([]) })), .Use { output: true, id: 11 })
+    assert !t.tell(.Heard(Reading { output: 11, ..reading([]) })).any({ a => a is .Use { .. } })
     assert preferred(["Studio Display"], PHONES) == .Some(12u32)
     assert preferred(["gone"], PHONES) is .None
 }
@@ -267,16 +270,48 @@ test "nothing is put back that was changed elsewhere or is gone" {
     assert back(.None, "AirPods", PHONES) is .None
 }
 
+/// Perch chooses the output with this lasting name by itself, and macOS does as it is told.
+fn prefer(mut t: Play, uid: str, id: u32) {
+    t.p.set_flag(prefs.SOUND_PRIORITY, true)
+    t.p.set_word(OUTPUT_ORDER, uid)
+    let _ = t.tell(.Devices { list: true })
+    let now = t.s.mix.sound.output
+    assert asks(t.tell(.Heard(Reading { output: now, choose: true, ..reading([]) })), .Use { output: true, id })
+}
+
 test "a device that macOS refused leaves the way back as it was" {
     let t = mixed()
-    let _ = t.tell(.UseOutput(11))
+    prefer(mut t, "AirPods", 11)
     let _ = t.tell(.Used { output: true, id: 11, done: true })
-    let _ = t.tell(.UseOutput(12))
+    prefer(mut t, "Studio", 12)
     let _ = t.tell(.Used { output: true, id: 12, done: false })
     assert t.s.mix.undo.output == .Some(Swap { before: "BuiltIn", ours: "AirPods" })
     assert t.s.mix.sound.output == 11
+    // Neither does a choice of the person that came to nothing.
+    let _ = t.tell(.UseOutput(12))
+    let _ = t.tell(.Used { output: true, id: 12, done: false })
+    assert t.s.mix.undo.output == .Some(Swap { before: "BuiltIn", ours: "AirPods" })
     assert t.tell(.UseOutput(11)).is_empty()
     assert t.tell(.UseOutput(99)).is_empty()
+}
+
+test "what the person chose stays after Perch has ended" {
+    let t = mixed()
+    for (say, id) in [(Msg.UseOutput(11), 11u32), (.NextOutput, 12u32)] {
+        assert asks(t.tell(say.clone()), .Use { output: true, id })
+        let _ = t.tell(.Used { output: true, id, done: true })
+        assert t.s.mix.undo.output is .None
+    }
+    let other = t.s.mix.sound.inputs.find({ d => d.id != t.s.mix.sound.input })
+    assert other is .Some(mic) && asks(t.tell(.UseInput(mic.id)), .Use { output: false, id: mic.id })
+    assert t.s.mix.undo.input is .None
+    // Also when Perch had chosen another one before.
+    prefer(mut t, "AirPods", 11)
+    let _ = t.tell(.Used { output: true, id: 11, done: true })
+    assert t.s.mix.undo.output is .Some(_)
+    let _ = t.tell(.UseOutput(12))
+    let _ = t.tell(.Used { output: true, id: 12, done: true })
+    assert t.s.mix.undo.output is .None
 }
 
 test "only the microphone that Perch muted is turned on again" {

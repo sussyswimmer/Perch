@@ -4,7 +4,8 @@ namespace core
 priv const ROUNDS: i64 = 4
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layout.Ids } {
-    if !(msg is .Pointer { .. }) { s.redraw = true }
+    if !s.is_quiet(msg) { s.redraw = true }
+    let mixer: Option<players.Mixer> = if msg is .Players(.Look) || msg is .Players(.Heard(_)) { .Some(s.players.mix.clone()) } else { .None }
     match move msg {
         .Dock(m) => s.to_dock(move m)
         .Notes(m) => s.to_notes(move m)
@@ -27,7 +28,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
         .Link(address) => if music.is_spotify_link(address) { s.to_music(.Link { address: move address }) } else { s.to_clocks(.Link(move address)) }
         .Second => s.to_dock(.Second)
         .Woken => {}
-        .LookAtApps => s.asks.push(.LookAtApps)
+        .LookAtApps => {
+            s.asks.push(.LookAtApps)
+            let now = (s.world.now() / 60.0).floor()
+            if now != s.minute { s.minute = now; s.redraw = true }
+        }
         .Pointer { x, y, pressed, clicks } => s.look_at_pointer(x, y, pressed, clicks)
         .LooksSaved => { s.prefs.set_flag(prefs.FILM_MOVED, true); s.prefs.set_flag(prefs.SOFT_MOVED, true) }
         .Quit => cmds.quit()
@@ -37,9 +42,22 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
         if set { s.heard = s.prefs.version; s.hear(.Settings) }
         let told = s.tell()
         let moved = s.see_bar()
+        if set || told || moved || s.stale { s.redraw = true }
         if s.stale { s.stale = false; s.hear(.Facts) } else if !set && !told && !moved { break }
     }
+    if mixer is .Some(was) && was != s.players.mix { s.redraw = true }
     if s.redraw { s.turns += 1 }
+}
+
+/// The looks that come again and again, also while every window is closed. They ask the Mac something and
+/// mostly leave all as it was, and a Mac at rest must not draw its windows again for that. What one of them
+/// does change says so by itself.
+fn State.is_quiet(s: State, msg: Msg) -> bool {
+    match msg {
+        .Pointer { .. } | .Woken | .LookAtApps | .Settings(.LookAtKeys) | .Players(.Look) | .Players(.Heard(_)) => true
+        .Clips(m) => s.clips.is_quiet(m, s.world)
+        _ => false
+    }
 }
 
 /// Tells every feature what is new.

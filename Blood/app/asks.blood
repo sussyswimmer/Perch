@@ -14,6 +14,8 @@ fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut des
             .LookAtApps => {
                 let still = mac_menus.reduces_motion()
                 if still != s.world.still { s.world.still = still; round.heard.push(.News(.Still)) }
+                // A window on another display can have taken the keys without a word.
+                s.world.keys_on = mac_windows.key_display()
                 hear_apps(mut s.world, mut round)
             }
             .Menu(entries) => if choose(entries, { items => mac_menus.menu_at_pointer(items) }) is .Some(msg) { round.heard.push(msg) }

@@ -33,7 +33,7 @@ fn Desk.hear(mut d: Desk, move msg: Msg) -> Vec<Ask> needs { layout.Ids } {
     out
 }
 
-priv fn Desk.wait(mut d: Desk, seconds: f64) { d.w.here.now = d.w.here.now + seconds }
+fn Desk.wait(mut d: Desk, seconds: f64) { d.w.here.now = d.w.here.now + seconds }
 
 /// The history is on, was read, and the clipboard stands at 10.
 fn running() -> Desk needs { layout.Ids } {
@@ -98,7 +98,7 @@ test "what was on the clipboard before the start is no history" {
         let _ = d.hear(.Began { count: 10, me: "me", path: "" })
         assert d.hear(.Tick) == []
         let _ = d.hear(.Loaded(Stored {}))
-        assert (looked_by(d.hear(.Tick)) ?? Rule { last: 0, now: 0.0, id: "", file: "", dir: "" }).last == 10
+        assert (looked_by(d.hear(.Tick)) ?? Rule { last: 0, count: 0, now: 0.0, id: "", file: "", dir: "" }).last == 10
         // Off and on again: what was copied meanwhile stays out.
         let _ = d.hear(.Looked(Look { count: 10 }))
         d.p.set_flag(prefs.CLIPS_ENABLED, false)
@@ -107,7 +107,7 @@ test "what was on the clipboard before the start is no history" {
         assert d.hear(.News(.Settings)) == [Ask.RemoveScratch, Ask.Begin { read: false }]
         assert d.hear(.Tick) == []
         let _ = d.hear(.Began { count: 14, me: "me", path: "" })
-        assert (looked_by(d.hear(.Tick)) ?? Rule { last: 0, now: 0.0, id: "", file: "", dir: "" }).last == 14
+        assert (looked_by(d.hear(.Tick)) ?? Rule { last: 0, count: 0, now: 0.0, id: "", file: "", dir: "" }).last == 14
     }
 }
 
@@ -126,6 +126,23 @@ test "an app of the list keeps its copies out, and for a moment after it was lef
         let _ = d.hear(.Looked(Look { count: 10 }))
         d.wait(0.2)
         assert (looked_by(d.hear(.Tick)) is .Some(r)) && !r.left_out && r.app == .Some("/Applications/Pages.app")
+    }
+}
+
+test "the rule of a look goes by the app that is in front when the copy is seen" {
+    provide { Counted } {
+        let d = running()
+        let .Some(asked) = looked_by(d.hear(.Tick)) else { assert false; return }
+        assert !asked.left_out && asked.app == .Some("/Applications/Pages.app")
+        // macOS tells of the other app after the tick and before the clipboard is looked at.
+        d.w.front = 8
+        let r = d.s.about(asked, 11, d.p, d.w)
+        assert r.count == 11 && r.last == 10 && r.left_out && r.app == .Some("/Applications/Keys.app")
+        d.w.front = 9
+        assert d.s.about(asked, 11, d.p, d.w).own
+        // A copy that came while the worker was busy is not lost: the next look is for it.
+        let _ = d.hear(.Looked(Look { count: 11 }))
+        assert (looked_by(d.hear(.Tick)) is .Some(next)) && next.last == 11
     }
 }
 
@@ -152,6 +169,39 @@ test "Perch in front, a Mac nobody sits at and a copy of Perch's own are told to
         let _ = d.w.learn(.OwnCopy(13))
         assert removed(d.hear(.Looked(Look { count: 13, clip: .Some(Clip { id: "x", kind: .Image, image: .Some("x.png"), date: T0 }) }))) == ["x.png"]
         assert d.s.clips.is_empty() && d.s.last == .Some(13)
+    }
+}
+
+test "a clipboard that counts from nothing again is read once, and not with every look" {
+    provide { Counted } {
+        let d = running()
+        let _ = d.w.learn(.OwnCopy(500))
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 500
+        let _ = d.hear(.Looked(Look { count: 500 }))
+        // macOS began its count again, and the person copied something.
+        let _ = d.copied(3, words_clip("a", "one"))
+        assert names(d.s) == ["a"] && (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 3
+        let _ = d.hear(.Looked(Look { count: 3 }))
+        // The next copy of Perch's own counts as before.
+        let _ = d.w.learn(.OwnCopy(4))
+        assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 4
+    }
+}
+
+test "a look that finds nothing changes nothing that is drawn" {
+    provide { Counted } {
+        let d = running()
+        assert d.s.is_quiet(.Tick, d.w) && d.s.is_quiet(.Looked(Look { count: 10 }), d.w)
+        assert !d.s.is_quiet(.Looked(Look { count: 11, clip: .Some(words_clip("a", "one")) }), d.w)
+        assert !d.s.is_quiet(.Trusted(false), d.w) && !d.s.is_quiet(.Clear, d.w)
+        let _ = d.hear(.Trusted(false))
+        assert d.s.is_quiet(.Trusted(false), d.w) && !d.s.is_quiet(.Trusted(true), d.w)
+        // The card that says "Copied" has to go in time.
+        let _ = d.copied(11, words_clip("a", "one"))
+        let _ = d.hear(.Copied { id: "a", then: .Card, count: .Some(12) })
+        assert d.s.is_quiet(.Tick, d.w)
+        d.wait(COPIED_TIME)
+        assert !d.s.is_quiet(.Tick, d.w)
     }
 }
 
@@ -268,12 +318,16 @@ test "a new screenshot counts once, whoever tells of it" {
         // On the clipboard too, and then the look leaves that copy out.
         d.p.set_flag(prefs.CLIPS_COPY_SCREENSHOTS, true)
         let asks = d.hear(.Shots([Shot { path: "/two.png", key: "/two.png" }]))
-        assert asks == [Ask.CopyShot { path: "/two.png" }] && looked_by(d.hear(.Tick)) is .None
+        // Reading the file can wait for an answer to macOS, and the history looks on meanwhile.
+        assert asks == [Ask.CopyShot { path: "/two.png" }] && looked_by(d.hear(.Tick)) is .Some(_)
+        let _ = d.hear(.Looked(Look { count: 10 }))
+        assert d.hear(.ShotRead { png: [1] }) == [Ask.PutShot { png: [1] }] && looked_by(d.hear(.Tick)) is .None
         assert said(d.hear(.ShotCopied { count: .Some(15) })) == .Some(("Screenshot copied", "Paste it anywhere."))
         assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 15
-        // A film of the screen is not copied, says nothing, and does not hold up the history.
+        let _ = d.hear(.Looked(Look { count: 15 }))
         let _ = d.hear(.Shots([Shot { path: "/film.mov", key: "/film.mov" }]))
-        assert looked_by(d.hear(.Looked(Look { count: 15 }))) is .None && looked_by(d.hear(.Tick)) is .None
+        // One that macOS did not take says nothing, and does not hold up the history.
+        let _ = d.hear(.ShotRead { png: [1] })
         assert d.hear(.ShotCopied { count: .None }) == [] && d.s.own == 0
         assert (looked_by(d.hear(.Tick)) is .Some(r)) && r.last == 15
         // Without the history the copy alone is made.
@@ -281,6 +335,9 @@ test "a new screenshot counts once, whoever tells of it" {
         let _ = d.hear(.News(.Settings))
         let _ = d.hear(.Shots([Shot { path: "/three.png", key: "/three.png" }]))
         assert d.s.clips.len() == 3
+        // It was switched off while the file was read.
+        d.p.set_flag(prefs.CLIPS_COPY_SCREENSHOTS, false)
+        assert d.hear(.ShotRead { png: [1] }) == [] && d.s.own == 0
     }
 }
 
@@ -299,6 +356,9 @@ test "the folder of the screenshots is looked into a moment later, and once more
         assert d.s.shots.problem == .Some(shot_problem("Desktop"))
         d.p.set_flag(prefs.CLIPS_SCREENSHOTS, false)
         let _ = d.hear(.News(.Settings))
+        assert d.s.shots.problem is .None
+        // The person said no to macOS only after that.
+        let _ = d.hear(.ShotFolder { closed: .Some("Desktop") })
         assert d.s.shots.problem is .None
     }
 }

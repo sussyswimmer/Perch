@@ -232,12 +232,12 @@ pub struct Hits { priv desk: u64 }
 pub fn Taps.hits(t: Taps) -> Hits { Hits { desk: t.desk } }
 
 /// Erases what the app in front has of a trigger: `hit` and `erase` are those of `Said.SnippetHit`. The word of
-/// the hit went over the loop, which may have been busy, and the person goes on typing meanwhile. Then the
-/// characters before the cursor are others, nothing is erased and the answer is false: put no text in.
-/// Waits for the modifiers to be let go, so it belongs on a worker.
-pub fn Hits.take_back(h: Hits, hit: i64, erase_count: i64) -> bool needs { Posts, Reads, mac.Tap, mac.Pool, Threads } {
-    wait_for_free_keys()
-    if !(surely<Desk, bool>(h.desk, { mut d => d.snippets.still(hit) }) ?? false) { return false }
-    erase(erase_count)
-    true
+/// the hit went over the loop, which may have been busy, and the person goes on typing meanwhile. That is erased
+/// too, and is the answer: type it again behind the text. Nothing is erased, and the answer is nothing, when the
+/// cursor went elsewhere: put no text in then. It does not wait for the modifiers, because the presses carry none
+/// and the person types on meanwhile. Rests between the presses, so it belongs on a worker.
+pub fn Hits.take_back(h: Hits, hit: i64, erase_count: i64) -> Option<str> needs { Posts, mac.Tap, mac.Pool, Threads } {
+    let since = (surely<Desk, Option<str>>(h.desk, { mut d => d.snippets.take_up(hit) }) ?? .None)?
+    erase(erase_count + std.text.grapheme_count(since).to_i64())
+    .Some(since)
 }

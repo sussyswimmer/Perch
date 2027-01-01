@@ -67,6 +67,7 @@ fn State.to_hover(mut s: State, move m: hover.Msg) needs { layout.Ids } {
 }
 
 fn State.to_library(mut s: State, move m: library.Msg) needs { layout.Ids } {
+    if m is .Apps(_) { s.apps_awaited = false }
     let out: Vec<library.Ask> = []
     library.update(mut s.library, move m, s.prefs, s.world, mut out)
     for ask in move out {
@@ -76,6 +77,7 @@ fn State.to_library(mut s: State, move m: library.Msg) needs { layout.Ids } {
             .UsePreset(name) => s.to_dock(.UsePreset(move name))
             .UndoPreset => s.to_dock(.UndoPreset)
             .Edit(on) => s.to_dock(.Edit(on))
+            .ListApps => { s.apps_awaited = true; s.asks.push(.Library(.ListApps)) }
             other => s.asks.push(.Library(move other))
         }
     }
@@ -257,7 +259,11 @@ fn State.to_assistant(mut s: State, move m: assistant.Msg) needs { layout.Ids } 
             .Shared(wish) => s.wish(move wish)
             .Menu(entries) => s.menu(move entries, { move m => .Assistant(move m) })
             .OpenApp { id, name } => {
-                let outcome = match launcher.named_app([launcher.App { path: one.path.clone(), name: one.name.clone() } for one in s.library.apps], name) {
+                s.to_library(.NeedApps)
+                let found = launcher.named_app([launcher.App { path: one.path.clone(), name: one.name.clone() } for one in s.library.apps], name)
+                // An app that is not on an old list may be on the one that comes, so the model is told to try again.
+                if found is .Refused(_) && s.apps_awaited { found = launcher.named_app([], name) }
+                let outcome = match found {
                     .Run(app) => { s.wish(.OpenPath(app.path.clone())); app.opened() }
                     .Refused(why) => why
                 }
@@ -285,6 +291,6 @@ fn State.to_assistant(mut s: State, move m: assistant.Msg) needs { layout.Ids } 
 priv fn State.around_assistant(s: State) -> assistant.Around {
     let around = assistant.Around.of(s.dock.layout.tiles(), [], s.dock.unplaced(), s.prefs.flag(prefs.SHOW_RUNNING), s.world.home, { path => s.library.name(path) })
     around.apps = [assistant.Named { name: one.name.clone(), path: one.path.clone() } for one in s.library.apps]
-    around.loading = s.library.apps_at == 0.0
+    around.loading = s.apps_awaited
     around
 }

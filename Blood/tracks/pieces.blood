@@ -119,6 +119,9 @@ pub struct Bar {
     pub left: bool = true
     /// The times stand over the bar instead of under it.
     pub above: bool = false
+    /// The left and right arrows move the playhead once the bar was clicked. Not in a window where they
+    /// go to another track.
+    pub arrows: bool = true
 }
 
 /// The space between the times and the bar beside them.
@@ -180,8 +183,10 @@ priv fn bar<M: std.Storable>(mut v: ui.View<M>, m: world.Media, part: f32, l: Ba
                 _ => .Scrub(.Some(to))
             }))
         })
-        v.on_key(.Left, ui.Mods {}, wrap(.Player(.Seek((here - STEP).max(0.0)))))
-        v.on_key(.Right, ui.Mods {}, wrap(.Player(.Seek((here + STEP).min(length)))))
+        if l.arrows {
+            v.on_key(.Left, ui.Mods {}, wrap(.Player(.Seek((here - STEP).max(0.0)))))
+            v.on_key(.Right, ui.Mods {}, wrap(.Player(.Seek((here + STEP).min(length)))))
+        }
     }
 }
 

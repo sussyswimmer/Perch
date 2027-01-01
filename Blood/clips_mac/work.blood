@@ -28,25 +28,30 @@ pub enum Job {
     Scan { folder: str, since: f64, now: f64, again: bool }
     KeyShots(Vec<str>)
     CopyShot(str)
+    PutShot(Vec<u8>)
     NameApps(Vec<str>)
     AddApp(str)
     ReadSnippets { dir: str, now: f64 }
     SaveSnippets { dir: str, json: str }
     ReadImport(str)
     WriteExport { path: str, json: str, count: u64 }
-    /// Puts the text of a snippet in the place of its trigger.
-    Replace { hits: mac_input.Hits, hit: i64, erase: i64, text: str, here: almanac.Here, key: u16 }
-    Insert { text: str, snippet: bool, here: almanac.Here, key: u16 }
+    /// Puts in what stands in the line, one text after the other.
+    PutIn { line: u64 }
     /// Waits until the sheet has left the screen.
     Pause { number: u32 }
     ReadShot { note: mac.Note, tag: str, codes: bool }
 }
 
+/// True for what can take long or wait for an answer: the web, the keys of the person, reading a picture, and the
+/// first look into the folder of the screenshots, which macOS asks about. None of that may hold up the saving
+/// of the history, a copy, or the end of Perch.
+fn Job.waits(job: Job) -> bool {
+    job is .WatchShots { .. } | .Scan { .. } | .KeyShots(_) | .CopyShot(_) | .Preview { .. } | .ReadPictures(_) | .PutIn { .. } | .Pause { .. } | .ReadShot { .. }
+}
+
 /// An app that was just copied for needs a moment before the keys come, and the sheet one to go.
 priv const BEFORE_PASTE: u32 = 150_000
 priv const BEFORE_SHOT: u32 = 120_000
-/// Between taking a trigger back and the text.
-priv const AFTER_ERASE: u32 = 12_000
 /// A screenshot is new for so long, in seconds.
 const FRESH: f64 = 120.0
 /// A file of snippets is far smaller, and a screenshot is too.
@@ -62,9 +67,9 @@ pub fn work(job: Job, door: mac.Door, tell: |move clips.Msg|) needs { Work } {
             std.sys.Fs.make_dir_all(dir) catch { _ => {} }
             let _ = mac_system.set_mode(dir, PRIVATE)
             let _ = mac_system.keep_out_of_backups(dir)
-            tell(.Loaded(clips.load(dir, now)))
+            tell(clips.load(dir, now))
         }
-        .Save { dir, json } => { let _ = clips.save(dir, json) }
+        .Save { dir, json } => tell(clips.save(dir, json))
         .Look(rule) => tell(.Looked(seen(rule)))
         .Compare { dir, clip, files } => {
             let same: Option<str> = if clip.full is .Some(mine) { clips.same_file(dir, mine, files) } else { .None }
@@ -92,25 +97,22 @@ pub fn work(job: Job, door: mac.Door, tell: |move clips.Msg|) needs { Work } {
         .WatchShots { number } => watch_shots(number, door, tell)
         .Scan { folder, since, now, again } => scan(folder, since, now, again, tell)
         .KeyShots(paths) => tell(.Shots([shot(path) for path in paths]))
-        .CopyShot(path) => tell(.ShotCopied { count: copy_shot(path) })
+        .CopyShot(path) => if shot_png(path) is .Some(png) { tell(.ShotRead { png: move png }) }
+        .PutShot(png) => tell(.ShotCopied { count: mac_screen.put_forms(.Clipboard, [mac_screen.Form { kind: PNG, bytes: png.clone() }], mac_screen.Putting { marks: [] }) })
         .NameApps(ids) => tell(.AppsNamed([named(id) for id in ids]))
         .AddApp(path) => {
             let id = mac.bundle_id_of(path)
             if id != "" { tell(.AddApp { id }) }
         }
-        .ReadSnippets { dir, now } => tell(.SnippetsLoaded(clips.load_snippets(dir, now)))
-        .SaveSnippets { dir, json } => { let _ = clips.save_snippets(dir, json) }
+        .ReadSnippets { dir, now } => tell(clips.load_snippets(dir, now))
+        .SaveSnippets { dir, json } => tell(clips.save_snippets(dir, json))
         .ReadImport(path) => tell(.Imported { bytes: file_bytes(path, IMPORT_LIMIT - 1) })
         .WriteExport { path, json, count } => {
             let problem: Option<str> = .None
             std.sys.Fs.write_atomic(path, std.bytes.of_str(json)) catch { _ => problem = .Some("The file could not be written.") }
             tell(.Exported { count, problem })
         }
-        .Replace { hits, hit, erase, text, here, key } => {
-            if hits.take_back(hit, erase) { put_in(written(text, here), key) }
-            let _ = door.knock(TYPED)
-        }
-        .Insert { text, snippet, here, key } => { insert(text, snippet, here, key, tell); let _ = door.knock(TYPED) }
+        .PutIn { line } => while next_in_line(line) is .Some(one) { if put_in(one, line) is .Some(word) { tell(word.clone()) } }
         .Pause { number } => { rest(BEFORE_SHOT); let _ = door.knock(PAUSED, number.to_i64()) }
         .ReadShot { note, tag, codes } => read_shot(note, tag, codes, tell)
     }
@@ -170,15 +172,14 @@ priv fn preview(id: str, address: str, tell: |move clips.Msg|) needs { Work } {
 }
 
 /// Begins the watch over the folder where macOS saves screenshots. A folder that macOS keeps from
-/// Perch is named, so that the settings can say what to do.
+/// Perch is named as the Finder does, so that the settings can say what to do. It is watched all the same when it
+/// can be opened: once the person allows it, new screenshots are found.
 priv fn watch_shots(number: u32, door: mac.Door, tell: |move clips.Msg|) needs { Work } {
     let path = mac_system.screenshot_folder()
-    let begun: Option<mac_system.FolderWatch> = if mac_system.folder_paths(path) is .Some(_) { mac_system.watch_folder(path, door.box, door.tag(CHANGED)) } else { .None }
-    let .Some(watch) = begun else {
-        tell(.ShotFolder { closed: .Some(parted(path).1) })
-        let _ = door.knock(WATCHED, number.to_i64(), 0)
-        return
-    }
+    let begun = mac_system.watch_folder(path, door.box, door.tag(CHANGED))
+    let open = mac_system.folder_paths(path) is .Some(_)
+    tell(.ShotFolder { closed: if open && begun is .Some(_) { .None } else { .Some(mac.shown_name(path)) } })
+    let .Some(watch) = begun else { let _ = door.knock(WATCHED, number.to_i64(), 0); return }
     let box = match std.hot.try_box_new_shared<ShotFolder>(ShotFolder { watch, path }) { .Ok(n) => n, .Err(_) => 0u64 }
     if box == 0 { watch.end(); return }
     if !door.knock(WATCHED, number.to_i64(), box.to_i64()) { end_folder(box) }
@@ -206,7 +207,7 @@ priv fn shot(path: str) -> clips.Shot needs { std.sys.Fs } {
 
 /// A new screenshot goes on the clipboard as a picture. A film of the screen and a PDF stay where
 /// they are.
-priv fn copy_shot(path: str) -> Option<i64> needs { Work } {
+priv fn shot_png(path: str) -> Option<Vec<u8>> needs { Work } {
     let ending = ending_of(path)
     if !mac_system.ending_fits(ending, mac_system.IMAGES) { return .None }
     let bytes = file_bytes(path, SHOT_LIMIT - 1)
@@ -214,8 +215,7 @@ priv fn copy_shot(path: str) -> Option<i64> needs { Work } {
         let .Some(picture) = mac_screen.read_bytes(bytes, 0) else { return .None }
         bytes = mac_screen.encode(picture, mac_screen.Writing {})
     }
-    if bytes.is_empty() { return .None }
-    mac_screen.put_forms(.Clipboard, [mac_screen.Form { kind: PNG, bytes }], mac_screen.Putting { marks: [] })
+    if bytes.is_empty() { .None } else { .Some(move bytes) }
 }
 
 /// In small letters. Nothing for a name without one.
@@ -231,33 +231,7 @@ priv fn named(id: str) -> clips.Named needs { Work } {
 }
 
 /// The text of a snippet with its places filled.
-priv fn written(text: str, here: almanac.Here) -> str needs { Work } { filled(text, here, layout.Ids.next()) }
-
-priv fn insert(text: str, snippet: bool, here: almanac.Here, key: u16, tell: |move clips.Msg|) needs { Work } {
-    if !mac_windows.is_trusted() {
-        // Perch may not type, so the person pastes it.
-        if mac_screen.put_text(.Clipboard, written(text, here), mac_screen.Putting { marks: [] }) is .Some(count) { tell(.NotInserted { count, snippet }) }
-        return
-    }
-    mac_input.wait_for_free_keys()
-    put_in(written(text, here), key)
-}
-
-/// Short text of one line is typed. Longer text is pasted, and what was on the clipboard is put back.
-priv fn put_in(text: str, key: u16) needs { Work } {
-    if text == "" { return }
-    rest(AFTER_ERASE)
-    if mac_input.is_typed(text) { mac_input.type_text(text); return }
-    // Too much on the clipboard to hold and put back: it is left alone.
-    let .Some(before) = mac_screen.board_items(.Clipboard, launcher.LARGEST_KEPT) else { mac_input.type_text(text); return }
-    // For this Mac only, and marked, so that no history keeps it.
-    let marks: Vec<str> = [launcher.TRANSIENT.clone()]
-    let .Some(ours) = mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks: marks.clone(), only_here: true }) else { mac_input.type_text(text); return }
-    mac_input.press(key, mac_input.COMMAND)
-    rest(launcher.PASTE_WAIT.to_u32())
-    // Not when something else was copied meanwhile: that stays.
-    let _ = mac_screen.put_back(.Clipboard, before, marks, ours)
-}
+fn written(text: str, here: almanac.Here) -> str needs { Work } { filled(text, here, layout.Ids.next()) }
 
 priv fn read_shot(note: mac.Note, tag: str, codes: bool, tell: |move clips.Msg|) needs { Work } {
     let .Some(picture) = mac_screen.grabbed(note) else { tell(.NoPicture { screen: true }); return }
