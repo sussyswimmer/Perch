@@ -1,4 +1,4 @@
-# Temporary: one question to the window server. Removed before merge.
+# Temporary: finds out who loses the clicks on the dock. Removed before merge.
 name: Clear windows and the mouse
 on:
   push:
@@ -8,14 +8,18 @@ permissions:
   contents: read
 jobs:
   hit:
-    strategy:
-      fail-fast: false
-      matrix: { os: [macos-15, macos-26] }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      - name: Blood 0.0.30
+        run: |
+          set -e
+          curl -sSfL -o "$RUNNER_TEMP/blood.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz
+          echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $RUNNER_TEMP/blood.tgz" | shasum -a 256 -c
+          mkdir -p "$RUNNER_TEMP/tc" && tar xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/tc"
+          dirname "$(find "$RUNNER_TEMP/tc" -name blood -type f -perm +111 | head -1)" >> "$GITHUB_PATH"
       - run: |
-          clang -fobjc-arc -O1 .github/blood-hit/hit.m -framework AppKit -framework Metal -framework QuartzCore -o hit
-          perl -e 'alarm 120; exec @ARGV' ./hit
+          bash Blood/build.sh 2>&1 | tail -5
+          bash .github/blood-hit/spy.sh
