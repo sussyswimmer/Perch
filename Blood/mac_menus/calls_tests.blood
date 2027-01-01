@@ -9,7 +9,7 @@ extern service Roll {
 
 /// The calls of an object of each class. Calls of a protocol, such as those of a drag, have no class
 /// to ask and are tried in the other tests.
-const OBJECT_CALLS: [(str, str); 52] = [
+const OBJECT_CALLS: [(str, str); 53] = [
     ("NSApplication", "currentEvent activateIgnoringOtherApps: mainMenu setMainMenu: sendAction:to:from:")
     ("NSApplication", "activationPolicy isActive deactivate terminate: effectiveAppearance")
     ("NSAppearance", "bestMatchFromAppearancesWithNames:")
@@ -22,6 +22,7 @@ const OBJECT_CALLS: [(str, str); 52] = [
     ("NSWindow", "setFrameUsingName: setTitlebarAppearsTransparent: setTitleVisibility: standardWindowButton: setFrameAutosaveName: setContentMinSize: setContentMaxSize: center mouseLocationOutsideOfEventStream")
     ("NSWindow", "setAllowsToolTipsWhenApplicationIsInactive: animator frame level setLevel: setCollectionBehavior:")
     ("NSPanel", "setBecomesKeyOnlyIfNeeded:")
+    ("NSPanel", "setOpaque: setBackgroundColor: setContentView: collectionBehavior setAccessibilityElement: addChildWindow:ordered: removeChildWindow:")
     ("NSView", "initWithFrame: addSubview: setFrame: bounds isFlipped layer setWantsLayer: window")
     ("NSView", "registerForDraggedTypes: registeredDraggedTypes unregisterDraggedTypes setAutoresizingMask: removeFromSuperview")
     ("NSView", "convertPoint:fromView: beginDraggingSessionWithItems:event:source: addToolTipRect:owner:userData: removeAllToolTips")
@@ -77,7 +78,7 @@ const CLASS_CALLS: [(str, str); 27] = [
     ("NSSavePanel", "savePanel")
     ("UTType", "typeWithIdentifier: typeWithFilenameExtension:")
     ("NSColorSpace", "sRGBColorSpace")
-    ("NSColor", "colorWithSRGBRed:green:blue:alpha: systemRedColor")
+    ("NSColor", "colorWithSRGBRed:green:blue:alpha: systemRedColor clearColor")
     ("NSColorPanel", "sharedColorPanel sharedColorPanelExists")
     ("NSProcessInfo", "processInfo")
     ("NSRunningApplication", "runningApplicationsWithBundleIdentifier:")

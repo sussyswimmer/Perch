@@ -136,6 +136,18 @@ test "a rule holds its keys and nothing else" {
     assert !Rule { keep: .Everything, window: 8 }.holds(click)
 }
 
+test "a rule for a key with modifiers leaves the same key without them alone" {
+    let r = Rule { keep: .Chord { code: KEY_N, held: COMMAND } }
+    let n = Watch { kind: mac.KEY_DOWN, code: KEY_N }
+    assert r.holds(Watch { held: COMMAND, ..n })
+    assert r.holds(Watch { held: COMMAND, kind: mac.KEY_UP, ..n })
+    // Caps Lock is no modifier of a command.
+    assert r.holds(Watch { held: COMMAND | 0x10000, ..n })
+    assert !r.holds(n)
+    assert !r.holds(Watch { held: COMMAND | 0x20000, ..n })
+    assert !r.holds(Watch { held: COMMAND, code: KEY_V, ..n })
+}
+
 test "signs one cannot see are not the name of a key" {
     assert visible([0x61]) == "a"
     assert visible([0x1B]) == ""

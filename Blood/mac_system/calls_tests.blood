@@ -128,7 +128,7 @@ test "the objects macOS gives have the calls this package makes" {
             assert missing(.Some(locale), "localizedStringForCountryCode: localizedStringForCurrencyCode:") == []
             let calendar = Region.calendar(Region.calendars())
             assert missing(.Some(calendar), "firstWeekday weekdaySymbols shortWeekdaySymbols veryShortWeekdaySymbols veryShortStandaloneWeekdaySymbols") == []
-            assert missing(.Some(calendar), "monthSymbols shortMonthSymbols AMSymbol PMSymbol") == []
+            assert missing(.Some(calendar), "monthSymbols shortMonthSymbols AMSymbol PMSymbol standaloneMonthSymbols standaloneWeekdaySymbols") == []
             assert missing(.Some(Region.here(Region.zones())), "name secondsFromGMTForDate: nextDaylightSavingTimeTransitionAfterDate:") == []
             let info = Facts.info(Facts.cls())
             assert missing(.Some(info), "environment systemUptime operatingSystemVersion thermalState isLowPowerModeEnabled") == []
@@ -152,11 +152,11 @@ priv fn made_lacks(c: objc.ObjcClass, calls: str) -> Vec<str> needs { Optional, 
 test "the objects this package makes have the calls it makes" {
     provide { Work, std.Unsafe } {
         mac.pooled({ || {
-            assert made_lacks(Region.writers(), "setLocale: setTimeZone: setDateStyle: setTimeStyle: setDateFormat: setLocalizedDateFormatFromTemplate: stringFromDate: dateFromString:") == []
+            assert made_lacks(Region.writers(), "setLocale: setTimeZone: setDateStyle: setTimeStyle: setDateFormat: setLocalizedDateFormatFromTemplate: stringFromDate: dateFromString: dateFormat") == []
             assert made_lacks(Writers.iso_cls(), "setTimeZone: setFormatOptions: stringFromDate: dateFromString:") == []
             assert made_lacks(Writers.ago_cls(), "setUnitsStyle: setDateTimeStyle: localizedStringForDate:relativeToDate:") == []
             assert made_lacks(Writers.span_cls(), "setAllowedUnits: setUnitsStyle: stringFromTimeInterval:") == []
-            assert made_lacks(Writers.number_cls(), "setNumberStyle: setMaximumFractionDigits: setUsesGroupingSeparator: stringFromNumber:") == []
+            assert made_lacks(Writers.number_cls(), "setNumberStyle: setMaximumFractionDigits: setUsesGroupingSeparator: stringFromNumber: minusSign") == []
             assert made_lacks(Tasks.cls(), "setExecutableURL: setArguments: setEnvironment: setCurrentDirectoryURL: setStandardInput: setStandardOutput: setStandardError:") == []
             assert made_lacks(Tasks.cls(), "launchAndReturnError: processIdentifier isRunning terminationStatus terminate") == []
             assert made_lacks(Tasks.pipe_cls(), "fileHandleForReading fileHandleForWriting") == []

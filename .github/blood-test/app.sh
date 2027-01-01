@@ -40,7 +40,9 @@ if [ -n "$S" ]; then
   # The window turns away from the mouse above the bar, and must still hear that the pointer left.
   for d in 30 60 120 300; do puppet move "$X" $((Y-d)); sleep 0.1; done; sleep 0.6; shot left
   puppet move "$X" "$Y"; sleep 0.5
-  puppet rclick "$X" "$Y"; sleep 1.2; shot menu; puppet key esc; sleep 0.6
+  puppet rclick "$X" "$Y"; sleep 1.2; puppet windows Perch > out/menu.txt; shot menu; puppet key esc; sleep 0.6
+  # An open menu is a window of the app it belongs to, on the level of menus.
+  grep -q 'layer 101' out/menu.txt && pass "a right click opens Perch's menu" || { fail "a right click opens Perch's menu"; cat out/menu.txt; }
   check "runs after a menu" pgrep -x Perch
   puppet click "$X" "$Y"; for i in $(seq 1 20); do pgrep -x Safari >/dev/null && break; sleep 0.5; done
   check "a click opens the app" pgrep -x Safari
@@ -61,6 +63,8 @@ if [ -n "$S" ]; then
   mkdir -p "$HOME/probe/Box"; open "$HOME/probe"; sleep 2; puppet windows Finder
   B=$(AXAPP=com.apple.finder puppet center Box --exact || true); echo "folder at ${B:-nowhere}"; cp "$L" out/before-drop.json
   if [ -n "$B" ]; then puppet drag $B $((X+30)) "$Y" 1.5 0.8; sleep 2; shot dropped; fi
+  puppet click "$X" "$Y"; sleep 1; puppet move 400 300; sleep 0.5
+  echo "after the drop: $(puppet front)"; puppet windows Perch
   grep -q 'probe' "$L" && pass "a folder from Finder drops on the dock" || { fail "a folder from Finder drops on the dock"; head -c 1500 "$L"; }
 fi
 section "hiding itself"

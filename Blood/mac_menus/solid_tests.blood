@@ -38,7 +38,7 @@ extern service Pointer { fn warp(move to: objc.CgPoint) -> i32 = "CGWarpMouseCur
 /// pointer is that was put somewhere.
 priv fn turns(p: Passage, w: mac.Obj, away: bool) -> bool needs { mac.Windows, Passing, Own, Basic, mac.Value, mac.Queue, objc.Runtime, std.Unsafe } {
     for _ in 0..50 {
-        look(p.list, true)
+        look(p.list)
         if Passing.turned_away(w) == away { return true }
         mac.let_run(0.02)
     }
@@ -67,6 +67,40 @@ test "a window turns away from the pointer over its clear part, and back to it o
         }
         p.stop()
         assert !Passing.turned_away(w)
+        mac.Value.release(w)
+    }
+}
+
+extern service Kin { @objc("childWindows") fn children(w: mac.Obj) -> Option<mac.Obj> }
+
+@target(os: "macos")
+test "a net lies under each solid part, and is taken in again" {
+    provide { Child, Kin, All } {
+        let _ = the_app()
+        let .Some(p) = follow_pointer() else { assert false; return }
+        let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(200.0, 100.0, 300.0, 120.0), 0, 2, false)
+        Child.set_ends_closed(w, false)
+        mac.Windows.set_level(w, LEVEL_DOCK)
+        let kinds = Takes { links: true }.kinds()
+        p.give(5, w, Shape { solid: [Area { x: 10.0, y: 60.0, width: 280.0, height: 50.0 }], drops: kinds.clone() })
+        let nets = mac.items_of(Kin.children(w))
+        assert nets.len() == 1
+        assert area(mac.Windows.frame(nets[0])) == Area { x: 210.0, y: 110.0, width: 280.0, height: 50.0 }
+        assert mac.Windows.level(nets[0]) == LEVEL_DOCK && !Passing.turned_away(nets[0])
+        // The window grows upwards and moves: the net stays under its part.
+        Own.set_frame(w, objc.CgRect.new(220.0, 90.0, 300.0, 160.0), false)
+        p.give(5, w, Shape { solid: [Area { x: 10.0, y: 100.0, width: 280.0, height: 50.0 }], drops: kinds.clone() })
+        assert area(mac.Windows.frame(mac.items_of(Kin.children(w))[0])) == Area { x: 230.0, y: 100.0, width: 280.0, height: 50.0 }
+        p.give(5, w, Shape { drops: kinds.clone() })
+        assert mac.items_of(Kin.children(w)).is_empty()
+        p.give(5, w, Shape { solid: [Area { width: 20.0, height: 20.0 }, Area { x: 40.0, width: 20.0, height: 20.0 }], drops: kinds.clone() })
+        assert mac.items_of(Kin.children(w)).len() == 2
+        p.drop(5)
+        assert mac.items_of(Kin.children(w)).is_empty()
+        // Without forms to take there is nothing to lay out.
+        p.give(5, w, Shape { solid: [Area { width: 20.0, height: 20.0 }] })
+        assert mac.items_of(Kin.children(w)).is_empty()
+        p.stop()
         mac.Value.release(w)
     }
 }

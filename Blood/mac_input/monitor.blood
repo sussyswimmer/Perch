@@ -73,6 +73,8 @@ pub enum Keep {
     EveryKey
     /// These keys, as `some_keys` makes them.
     Keys { low: u64, high: u64 }
+    /// One key with exactly these modifiers, such as ⌘N: the same key without them goes on as typing.
+    Chord { code: u16, held: u64 }
 }
 
 /// What to keep, and of which window. 0 stands for all of them.
@@ -101,6 +103,7 @@ pub fn Rule.holds(r: Rule, w: Watch) -> bool {
             let part = if w.code < 64 { low } else { high }
             part >> (w.code & 63).to_u64() & 1 != 0
         }
+        .Chord { code, held } => w.kind is mac.KEY_DOWN | mac.KEY_UP && w.code == code && w.held & HELD == held & HELD
     }
 }
 

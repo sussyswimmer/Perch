@@ -28,6 +28,7 @@ pub const KEY_W: u16 = 13
 pub const KEY_RIGHT_BRACKET: u16 = 30
 pub const KEY_LEFT_BRACKET: u16 = 33
 pub const KEY_RETURN: u16 = 36
+pub const KEY_N: u16 = 45
 pub const KEY_TAB: u16 = 48
 pub const KEY_GRAVE: u16 = 50
 pub const KEY_DELETE: u16 = 51

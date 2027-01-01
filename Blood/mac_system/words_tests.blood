@@ -22,6 +22,33 @@ test "the habits of the region are whole" {
     }
 }
 
+test "a list of another length leaves the usual names" {
+    let usual = almanac.DateStyle.en_us()
+    assert twelve([], usual.months) == usual.months
+    assert seven(["a", "b", "c", "d", "e", "f", "g"], usual.days)[6] == "g"
+}
+
+@target(os: "macos")
+test "a date written by Perch reads like one written by macOS" {
+    provide { Styling, std.Unsafe } {
+        let style = date_style()
+        let zone = time.TimeZone.utc()
+        for at in [1_750_430_400.0f64, 1_767_999_960.0, 0.0] {
+            let pairs = [
+                (style.time.clone(), DateLook.Parts { template: TIME_SHORT }), (style.day.clone(), DateLook.Parts { template: DAY_ABBREVIATED })
+                (style.both.clone(), DateLook.Style { day: 2, time: 1 }), (style.brief.clone(), DateLook.Parts { template: "EEEMMMd" })
+                (style.named.clone(), DateLook.Parts { template: "EEEEMMMMd" }), (style.full.clone(), DateLook.Parts { template: "EEEEMMMMdy" })
+            ]
+            for (form, look) in pairs {
+                let own = almanac.date_text(at, zone, style, form)
+                let theirs = date_text(at, look, "GMT")
+                if own != theirs { std.test.fail_msg("${form}: ${own}, macOS says ${theirs}") }
+            }
+        }
+        assert number_style().decimal != "" && number_style().minus != ""
+    }
+}
+
 @target(os: "macos")
 test "dates go to text and back" {
     provide { Writing } {

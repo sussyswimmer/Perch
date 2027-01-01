@@ -3,8 +3,10 @@ Package {
     name: "mac_system"
     version: "0.1.0"
     deps: [
+        Dep { name: "almanac", caps: [.Fs] }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "mac", allow_ffi: true }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
     ]
     ffi: Ffi {
         symbols: [
@@ -47,6 +49,7 @@ Package {
             "objectForKey:", "localizedStringForCountryCode:", "localizedStringForCurrencyCode:", "ISOCountryCodes", "commonISOCurrencyCodes",
             "NSCalendar", "currentCalendar", "firstWeekday", "weekdaySymbols", "shortWeekdaySymbols", "veryShortWeekdaySymbols",
             "veryShortStandaloneWeekdaySymbols", "monthSymbols", "shortMonthSymbols", "AMSymbol", "PMSymbol", "NSDateFormatter",
+            "dateFormat", "standaloneMonthSymbols", "standaloneWeekdaySymbols", "minusSign",
             "dateFormatFromTemplate:options:locale:", "NSTimeZone", "resetSystemTimeZone", "localTimeZone", "timeZoneWithName:",
             "knownTimeZoneNames", "secondsFromGMTForDate:", "nextDaylightSavingTimeTransitionAfterDate:",
             "getrusage", "systemUptime", "operatingSystemVersion",

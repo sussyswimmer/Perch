@@ -88,9 +88,9 @@ pub fn habits() -> Habits needs { Talking } {
     } })
 }
 
-priv fn or_else(move text: str, other: str) -> str { if text == "" { other.clone() } else { text } }
+fn or_else(move text: str, other: str) -> str { if text == "" { other.clone() } else { text } }
 
-priv fn shape_of(template: str, locale: mac.Obj) -> str needs { Region, mac.Text } {
+fn shape_of(template: str, locale: mac.Obj) -> str needs { Region, mac.Text } {
     match mac.ns(template) { .Some(t) => mac.str_of(Region.shape(Region.writers(), t, 0, locale)), .None => "" }
 }
 

@@ -7,7 +7,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "@indirect", "isHidden", "addGlobalMonitorForEventsMatchingMask:handler:", "setFrameUsingName:", "setTitlebarAppearsTransparent:", "setTitleVisibility:", "standardWindowButton:", "setHidden:", "addLocalMonitorForEventsMatchingMask:handler:", "removeMonitor:", "NSResponder", "NSTrackingArea", "removeTrackingArea:", "addTrackingArea:", "initWithRect:options:owner:userInfo:", "mouseExited:", "ignoresMouseEvents", "subviews", 
+            "@indirect", "isHidden", "NSPanel", "addChildWindow:ordered:", "removeChildWindow:", "childWindows", "clearColor", "collectionBehavior", "perch_menus_net_touched", "setAccessibilityElement:", "setBackgroundColor:", "setContentView:", "setOpaque:", "setFrameUsingName:", "setTitlebarAppearsTransparent:", "setTitleVisibility:", "standardWindowButton:", "setHidden:", "addLocalMonitorForEventsMatchingMask:handler:", "removeMonitor:", "NSResponder", "NSTrackingArea", "removeTrackingArea:", "addTrackingArea:", "initWithRect:options:owner:userInfo:", "mouseExited:", "ignoresMouseEvents", "subviews", 
             "CAMediaTimingFunction", "CGWarpMouseCursorPosition", "memcpy", "CGSessionCopyCurrentDictionary",
             "NSAccessibilityPostNotificationWithUserInfo", "NSAlert", "NSAnimationContext", "NSAppearance",
             "NSAppleEventDescriptor", "NSAppleEventManager", "NSAttributedString", "NSColor", "NSColorPanel",

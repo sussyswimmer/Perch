@@ -157,14 +157,17 @@ fn turn(mut s: core.State, mut r: ui.app.Runner<core.Win, core.Msg>, mut desk: D
 
 fn area(r: ui.Rect) -> mac_menus.Area { mac_menus.Area { x: r.x.to_f64(), y: r.y.to_f64(), width: r.w.to_f64(), height: r.h.to_f64() } }
 
+/// What may be dropped on the dock.
+fn takes() -> mac_menus.Takes { mac_menus.Takes { links: true } }
+
 /// What the window library cannot do for the dock's window.
 fn see_to_dock_window(s: core.State, host: u64, open: bool, mut desk: Desk) needs { Loop } {
     if !open { return }
     if !desk.raised { desk.raised = mac.make_dock(host) }
-    if desk.drops is .None { desk.drops = mac_menus.take_drops(host, mac_menus.Takes { links: true }, MARK_DROP, desk.box) }
+    if desk.drops is .None { desk.drops = mac_menus.take_drops(host, takes(), MARK_DROP, desk.box) }
     if desk.passage is .Some(p) {
         let (always, kept) = s.dock.solid(s.prefs)
-        let _ = p.set(host, mac_menus.Shape { solid: [area(always)], kept: [area(kept)] })
+        let _ = p.set(host, mac_menus.Shape { solid: [area(always)], kept: [area(kept)], drops: takes().kinds() })
     }
     // A new size puts the window back over the edge, also while it is to stay below.
     if s.dock.hidden && mac_menus.frame_of(host) is .Some(f) && f.y >= 0.0 && mac_menus.alpha_of(host) == .Some(0.0) {
