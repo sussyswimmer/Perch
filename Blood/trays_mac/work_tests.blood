@@ -139,8 +139,9 @@ test "the camera and the microphone are looked at without a question, and a fold
         heard = []
         work(.Begin { home: dir.clone(), dir: dir.clone(), now: 1767961800.0 }, door, { move m => heard.push(move m) })
         assert heard == [trays.Msg.HooksFound(false), trays.Msg.Sessions([])]
-        // Somebody else puts them in, which is seen with the next look.
-        let _ = trays.set_hooks(dir, dir, true)
+        // Somebody else puts them in, which is seen with the next look. A hook is known as Perch's by
+        // its folder's name.
+        assert trays.set_hooks(dir, "$dir/Perch", true).on
         heard = []
         work(.LookAtHooks { home: dir.clone() }, door, { move m => heard.push(move m) })
         assert heard == [trays.Msg.HooksFound(true)]
