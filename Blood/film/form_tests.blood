@@ -1,0 +1,79 @@
+namespace film
+
+test "a scale keeps a value inside its ends and on its steps" {
+    let s = Scale { min: 24.0, max: 96.0, step: 1.0 }
+    assert s.snap(56.4) == 56.0
+    assert s.snap(10.0) == 24.0
+    assert s.snap(200.0) == 96.0
+    assert s.moved(95.0, 3.0) == 96.0
+    assert s.ratio(60.0) == 0.5
+    let five = Scale { min: 5.0, max: 480.0, step: 5.0 }
+    assert five.snap(13.0) == 15.0
+    assert Scale { min: 2.0, max: 2.0 }.ratio(2.0) == 0.0
+    assert (Scale {}.moved(0.5, 1.0) - 0.55).abs() < 0.000001
+}
+
+@derive(Eq, Show) enum Edit { Size { to: f64 }, Name { text: str }, Find, Keep }
+
+struct Page { pub size: f64 = 56.0, pub name: str = "", pub found: u64 = 0, pub keep: bool = false }
+
+fn page(s: Page, mut v: ui.View<Edit>) {
+    form(mut v, "form") { mut v =>
+        card(mut v, "card", "Dock", { mut v =>
+            slider_row(mut v, "size", "Size", "", s.size, "", Scale { min: 24.0, max: 96.0, step: 1.0 }, { x => .Size { to: x } })
+            plain_row(mut v, "name", { mut v => field(mut v, "field", "Name", "Untitled", s.name, FieldSpec {}, { move t => .Name { text: t } }) })
+            plain_row(mut v, "keep", { mut v => check(mut v, "check", "Keep", s.keep, RAISED, .Keep) })
+        })
+        search_field(mut v, "find", "Search", s.name, { move t => .Name { text: t } }, .Find)
+    }
+}
+
+fn edit(mut s: Page, move m: Edit, move cmds: ui.Cmds<Edit>) -> ui.Cmds<Edit> {
+    match move m {
+        .Size { to } => s.size = to
+        .Name { text } => s.name = text
+        .Find => s.found += 1
+        .Keep => s.keep = !s.keep
+    }
+    move cmds
+}
+
+fn press(mut w: ui.Scene<Edit>, mut sh: ui.FakeShell, mut s: Page, id: ui.Id, from: f32, to: f32) {
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, page)
+    let r = w.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w > 0.0
+    w.input_with(mut s, .Down { x: r.x + r.w * from, y: r.y + r.h * 0.5 }, page, edit)
+    if to != from { w.input_with(mut s, .Move { x: r.x + r.w * to, y: r.y + r.h * 0.5 }, page, edit) }
+    w.input_with(mut s, .Up { x: r.x + r.w * to, y: r.y + r.h * 0.5 }, page, edit)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, page)
+}
+
+test "a slider follows the pointer and the arrow keys, a field takes typing, a box takes a click" {
+    let w = ui.Scene.open<Edit>(128, 600.0, 400.0)
+    let sh = ui.FakeShell {}
+    let s = Page {}
+    let card_id = ui.key("form").child("card").child("rows")
+    let slide = card_id.child("size").child("controls").child("slider").child("hold")
+    press(mut w, mut sh, mut s, slide, 0.5, 0.5)
+    assert s.size == 60.0
+    press(mut w, mut sh, mut s, slide, 0.5, 1.0)
+    assert s.size == 96.0
+    w.input_with(mut s, .Key { key: .Left }, page, edit)
+    assert s.size == 95.0
+    press(mut w, mut sh, mut s, card_id.child("keep").child("check"), 0.2, 0.2)
+    assert s.keep
+    press(mut w, mut sh, mut s, card_id.child("name").child("field"), 0.5, 0.5)
+    w.input_with(mut s, .Commit { text: "Maxi" }, page, edit)
+    assert s.name == "Maxi"
+}
+
+test "Return in the search field starts the search and Escape empties it" {
+    let w = ui.Scene.open<Edit>(128, 600.0, 400.0)
+    let sh = ui.FakeShell {}
+    let s = Page { name: "dock" }
+    press(mut w, mut sh, mut s, ui.key("form").child("find").child("text"), 0.5, 0.5)
+    w.input_with(mut s, .Key { key: .Enter }, page, edit)
+    assert s.found == 1
+    w.input_with(mut s, .Key { key: .Escape }, page, edit)
+    assert s.name == ""
+}

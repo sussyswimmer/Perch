@@ -71,3 +71,6 @@ pub fn type_centered(size: f32, weight: Weight = .Regular) -> ui.Font { ui.Font.
 pub fn ease(reduce_motion: bool = false) -> ui.Transition {
     if reduce_motion { .Snap } else { .Curve(motion.Spring { duration: 0.16, bounce: 0.0 }) }
 }
+
+/// The light that slides along an edge.
+pub fn sweep() -> ui.Transition { .Curve(motion.Spring { duration: 0.7, bounce: 0.0 }) }

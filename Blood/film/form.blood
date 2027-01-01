@@ -1,0 +1,147 @@
+/// The pages of a settings window: a scrolling form of cards, each a group of rows with a hairline
+/// between them, a small label above and a note below.
+namespace film
+
+pub const FORM_MARGIN: f32 = 28.0
+const INSET: f32 = 16.0
+
+/// An SF Symbol in white at `strength`.
+pub fn symbol<Msg>(mut v: ui.View<Msg>, key: str, name: str, size: f32, on: Ground, strength: f64 = 1.0, weight: u8 = 1u8) {
+    let color = if strength >= 1.0 { paint(INK) } else { on.white(strength) }
+    let side = (size * 1.3).round()
+    v.icon_styled(key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    v.decorative()
+}
+
+/// Figures that do not move as they count.
+pub fn number<Msg>(mut v: ui.View<Msg>, key: str, text: str, size: f32, on: Ground, strength: f64 = 1.0) {
+    let color = if strength >= 1.0 { paint(INK) } else { on.white(strength) }
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: ui.Font { tabular_digits: true, ..type_of(size, .Regular) } }))
+}
+
+/// The page itself. What `body` puts there stands 26 points apart.
+pub fn form<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets { left: FORM_MARGIN, top: 2.0, right: FORM_MARGIN, bottom: 36.0 }
+    v.scroll(key, ui.Box { w: .Fill, h: .Fill, gap: 26.0, pad }) { mut v => body(mut v) }
+}
+
+/// A group of rows on a pane. An empty `header` or `note` leaves no gap.
+pub fn card<Msg>(mut v: ui.View<Msg>, key: str, header: str, body: |mut ui.View<Msg>| -> (), note: str = "") {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        if !header.is_empty() {
+            v.row("header", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(INSET, 0.0) }) { mut v => label(mut v, "text", header, GROUND) }
+        }
+        // The pane cuts its content inside its edge, so the rule over the first row does not show.
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, style: v.style(pane_style(RAISED)) }) { mut v => body(mut v) }
+        if !note.is_empty() {
+            v.row("note", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(INSET, 0.0) }) { mut v => words(mut v, "text", note, 11.5, GROUND, SECONDARY) }
+        }
+    }
+}
+
+/// Opens a row under the rule that parts it from the row above. Close it with `v.end`.
+pub fn open_row<Msg>(mut v: ui.View<Msg>, key: str) -> ui.Group {
+    v.row("${key}-rule", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        v.rect("line", ui.Box { h: .Fixed { pt: 0.5 }, style: v.style(ui.Style { bg: .Some(RAISED.white(0.09)) }) })
+        v.decorative()
+    }
+    v.open_row(key, ui.Box { w: .Fill, h: .Hug, min_h: 49.5, gap: INSET, align: .Center, pad: ui.Insets.xy(INSET, 9.0) })
+}
+
+/// The title of a row with its caption below, filling what the controls leave.
+pub fn row_label<Msg>(mut v: ui.View<Msg>, key: str, title: str, caption: str = "", enabled: bool = true) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        words(mut v, "title", title, 13.5, RAISED, if enabled { 1.0 } else { 0.4 })
+        if !caption.is_empty() { words(mut v, "caption", caption, 11.5, RAISED, if enabled { SECONDARY } else { 0.4 * SECONDARY }) }
+    }
+}
+
+/// A row with content of its own.
+pub fn plain_row<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    let g = open_row(mut v, key)
+    body(mut v)
+    v.end(move g)
+}
+
+/// A title on the left and controls, 8 points apart, on the right.
+pub fn row<Msg>(mut v: ui.View<Msg>, key: str, title: str, caption: str, controls: |mut ui.View<Msg>| -> ()) {
+    let g = open_row(mut v, key)
+    row_label(mut v, "label", title, caption)
+    v.row("controls", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v => controls(mut v) }
+    v.end(move g)
+}
+
+pub fn toggle_row<Msg>(mut v: ui.View<Msg>, key: str, title: str, caption: str, is_on: bool, move msg: Msg, enabled: bool = true) {
+    let g = open_row(mut v, key)
+    row_label(mut v, "label", title, caption, enabled)
+    switch(mut v, "switch", title, is_on, RAISED, move msg, enabled)
+    v.end(move g)
+}
+
+/// A slider with its value beside it, in figures that keep their place.
+pub fn slider_row<Msg>(mut v: ui.View<Msg>, key: str, title: str, caption: str, value: f64, text: str, scale: Scale, send: |f64| -> Msg) {
+    let g = open_row(mut v, key)
+    row_label(mut v, "label", title, caption, scale.enabled)
+    v.row("controls", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+        slider(mut v, "slider", title, value, RAISED, scale, { x => send(x) })
+        v.row("value", ui.Box { w: .Fixed { pt: 52.0 }, h: .Hug, justify: .End }) { mut v => number(mut v, "text", text, 13.0, RAISED, if scale.enabled { SECONDARY } else { 0.4 * SECONDARY }) }
+    }
+    v.end(move g)
+}
+
+/// A pop-up menu that shows what is chosen. The app opens the menu itself when `msg` arrives.
+pub fn choice_row<Msg>(mut v: ui.View<Msg>, key: str, title: str, caption: str, chosen: str, move msg: Msg, enabled: bool = true) {
+    let g = open_row(mut v, key)
+    row_label(mut v, "label", title, caption, enabled)
+    menu_box(mut v, "menu", title, chosen, RAISED, move msg, Fit { enabled })
+    v.end(move g)
+}
+
+/// A choice between a few things, side by side.
+pub fn segment_row<Msg>(mut v: ui.View<Msg>, key: str, title: str, caption: str, options: [str], chosen: u64, pick: |u64| -> Msg, enabled: bool = true) {
+    let g = open_row(mut v, key)
+    row_label(mut v, "label", title, caption, enabled)
+    segments(mut v, "segments", title, options, chosen, RAISED, { i => pick(i) }, Fit { enabled })
+    v.end(move g)
+}
+
+/// A button that does one thing.
+pub fn action_row<Msg>(mut v: ui.View<Msg>, key: str, title: str, caption: str, action: str, move msg: Msg, enabled: bool = true) {
+    let g = open_row(mut v, key)
+    row_label(mut v, "label", title, caption, enabled)
+    button(mut v, "button", action, RAISED, ButtonSpec { enabled }, move msg)
+    v.end(move g)
+}
+
+/// How something stands: a symbol and a sentence, in the quieter white.
+pub fn status_line<Msg>(mut v: ui.View<Msg>, key: str, name: str, text: str, on: Ground = RAISED) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        symbol(mut v, "symbol", name, 12.5, on, SECONDARY)
+        words(mut v, "text", text, 12.5, on, SECONDARY)
+    }
+}
+
+/// The small square with a symbol that stands for a page or a tool.
+pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, name: str, side: f32, on: Ground, strength: f64 = 1.0) {
+    let look = ui.Style { radius: corner(side), squircle: true, bg: .Some(on.white(CONTROL)), border_w: 1.0, border: .Some(on.white(HAIRLINE)) }
+    v.row(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        symbol(mut v, "symbol", name, side * 0.46, on.under(WHITE, CONTROL), strength)
+    }
+    v.decorative()
+}
+
+/// The name that floats over an icon while the pointer is on it.
+pub fn name_bubble<Msg>(mut v: ui.View<Msg>, key: str, text: str) {
+    let look = ui.Style { fade_enter: true, transition: ease(), ..pane_style(LIFTED, RADIUS_S, ui.Insets.xy(9.0, 4.0)) }
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: v.style(look) }) { mut v => words(mut v, "text", text, 12.0, LIFTED, 1.0, .Medium) }
+}
+
+/// A short hard-edged light that slides once along the top edge of something `width` points wide.
+pub fn edge_light<Msg>(mut v: ui.View<Msg>, key: str, is_on: bool, width: f32) {
+    let light = v.style(ui.Style { bg: .Some(paint(INK)), opacity: if is_on { 1.0 } else { 0.0 }, animate: true, transition: if is_on { sweep() } else { ease() } })
+    let pad = ui.Insets { left: if is_on { width * 0.68 } else { 0.0 }, top: 0.0, right: 0.0, bottom: 0.0 }
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 1.0 }, pad }) { mut v =>
+        v.rect("light", ui.Box { w: .Fixed { pt: width * 0.32 }, h: .Fixed { pt: 1.0 }, style: light })
+    }
+    v.decorative()
+}
