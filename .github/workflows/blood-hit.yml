@@ -1,0 +1,21 @@
+# Temporary: one question to the window server. Removed before merge.
+name: Clear windows and the mouse
+on:
+  push:
+    branches: [claude/nifty-goodall-6ubort]
+    paths: ['.github/workflows/blood-hit.yml', '.github/blood-hit/**']
+permissions:
+  contents: read
+jobs:
+  hit:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, macos-26] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          clang -fobjc-arc -O1 .github/blood-hit/hit.m -framework AppKit -framework Metal -framework QuartzCore -o hit
+          perl -e 'alarm 120; exec @ARGV' ./hit
