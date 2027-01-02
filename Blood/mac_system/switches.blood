@@ -115,6 +115,12 @@ pub fn flush_names() -> bool needs { Scripts, Basic } {
 
 priv const BLUETOOTH: std.ffi.CStr = c"/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth"
 
+/// Whether this macOS has the calls for Bluetooth. It calls neither of them: the first call brings up the
+/// question of macOS whether Perch may use Bluetooth, and waits until somebody answers it.
+pub fn has_bluetooth() -> bool needs { mac.Loader } {
+    mac.symbol(BLUETOOTH, c"IOBluetoothPreferenceGetControllerPowerState") != 0 && mac.symbol(BLUETOOTH, c"IOBluetoothPreferenceSetControllerPowerState") != 0
+}
+
 /// Whether Bluetooth is on. None when this macOS does not let apps ask.
 pub fn bluetooth() -> Option<bool> needs { std.Unsafe, Private } {
     let at = mac.symbol(BLUETOOTH, c"IOBluetoothPreferenceGetControllerPowerState")

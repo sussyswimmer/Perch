@@ -25,6 +25,7 @@ test "every switch can be read on any Mac" {
         let _ = (night_shift(), true_tone(), grayscale())
         let _ = (menu_bar_hides(), function_keys(), desktop_widgets(), desktop_icons(), hidden_files(), dark_mode())
         let _ = (bluetooth(), wifi(), hot_corners())
+        assert has_bluetooth()
         assert !set_brightness(screen, 0.0 / 0.0)
     }
 }

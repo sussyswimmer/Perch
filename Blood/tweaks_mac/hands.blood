@@ -115,7 +115,7 @@ pub fn take(mut h: Hands, ask: tweaks.Ask, _s: tweaks.State, _p: prefs.Table, w:
         }
         .HidePointer => h.hide_pointer(true)
         .Choose(what) => h.choose(what, door)
-        .SeeBluetooth => out.heard.push(.Bluetooth(mac_system.bluetooth() is .Some(_)))
+        .SeeBluetooth => out.heard.push(.Bluetooth(mac_system.has_bluetooth()))
         .Do(what) => h.order(what, w, mut out)
     }
 }
