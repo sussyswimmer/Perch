@@ -217,7 +217,12 @@ test "a Mac answers, nothing listens while everything is off, and the end lets g
         for j in out.jobs { work(j, door, { move m => told.push(move m) }) }
         for j in out.long { work(j, door, { move m => told.push(move m) }) }
         assert told.any({ m => m is .InUse { .. } }) && told.any({ m => m is .Caps(_) })
-        assert told.any({ m => m is .Names(all) && all.len() == 1 && all[0].id == "com.apple.finder" && all[0].name != "" })
+        // An app that is not on this Mac keeps its id for a name, as a rule about it stays in the list.
+        let all: Vec<tweaks.Named> = []
+        for m in told { if m is .Names(found) { all = found.clone() } }
+        assert all.len() == 2
+        assert all[0].id == "com.apple.finder" && all[0].name != "" && all[0].name != all[0].id && all[0].path != ""
+        assert all[1].id == "com.example.gone" && all[1].name == all[1].id && all[1].path == ""
         assert !told.any({ m => m is .Users { serial, .. } && serial == 3 }) && told.any({ m => m is .Users { serial, .. } && serial == 4 })
         end(mut h, s)
         assert h.line is .None && h.watch is .None
