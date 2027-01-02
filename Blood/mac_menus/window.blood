@@ -42,6 +42,8 @@ pub extern service Own {
     @objc("setIgnoresMouseEvents:") fn set_ignores_mouse(w: mac.Obj, on: bool)
     @objc("setSharingType:") fn set_sharing(w: mac.Obj, kind: u64)
     @objc("styleMask") fn style(w: mac.Obj) -> u64
+    @objc("isMiniaturized") fn in_system_dock(w: mac.Obj) -> bool
+    @objc("deminiaturize:") fn bring_back(w: mac.Obj, from: Option<mac.Obj>)
     @objc("setStyleMask:") fn set_style(w: mac.Obj, bits: u64)
     @objc("setAllowsKey:") fn set_allows_key(w: mac.Obj, on: bool)
     @objc("setBecomesKeyOnlyIfNeeded:") fn set_key_if_needed(w: mac.Obj, on: bool)
@@ -169,6 +171,16 @@ pub fn set_keys_if_needed(host: u64, on: bool) -> bool needs { mac.Windows, Own,
     Own.set_key_if_needed(w, on)
     true
 }
+
+/// Whether the window lies in the system Dock, where its yellow button puts it. It does not show there,
+/// so whoever waits for it to show has to call `bring_back` first.
+pub fn is_in_system_dock(host: u64) -> bool needs { mac.Windows, Own } {
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    Own.in_system_dock(w)
+}
+
+/// Brings the window back from the system Dock.
+pub fn bring_back(host: u64) -> bool needs { mac.Windows, Own } { with_window(host) { w => Own.bring_back(w, .None) } }
 
 /// Brings the window to the front and gives it the keyboard.
 pub fn front_with_keys(host: u64) -> bool needs { mac.Windows, Own } {

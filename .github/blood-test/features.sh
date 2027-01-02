@@ -93,6 +93,19 @@ P=$(puppet ax dev.perch.Perch 4 | sed -nE 's/.*AXMenuExtra desc="Perch" \[([0-9]
 if [ -n "$P" ]; then
   A=$(count_windows); puppet click $P; sleep 1.5; puppet windows Perch; shot panel; tree 220
   [ "$(count_windows)" -gt "$A" ] && pass "the menu bar icon opens the panel" || fail "the menu bar icon opens the panel"
+  # The settings have the three buttons of every window. The yellow one lays them into the system Dock, and whoever asks
+  # for them again gets them back.
+  on_screen() { listed '"Perch Settings" layer 0 '; }
+  bar_button() { box "$(puppet ax $D 6 | grep -m1 "AXButton/AX$1")" | awk 'NF == 4 { print int($1 + $3 / 2), int($2 + $4 / 2) }'; }
+  puppet clickon Settings --exact --role AXButton; sleep 2; shot settings-buttons
+  on_screen && pass "the panel opens the settings" || { fail "the panel opens the settings"; puppet windows Perch; }
+  B=$(puppet ax $D 6 | grep -cE 'AXButton/AX(Close|Minimize|Zoom|FullScreen)Button'); [ "$B" -ge 3 ] && pass "they have three buttons" || { fail "they have three buttons: $B"; puppet ax $D 3; }
+  Y=$(bar_button MinimizeButton); if [ -n "$Y" ]; then
+    puppet click $Y; sleep 2; on_screen && fail "the yellow one puts them away" || pass "the yellow one puts them away"
+    puppet click $P; sleep 1.5; puppet clickon Settings --exact --role AXButton; sleep 2; shot settings-again
+    on_screen && pass "and the panel brings them back" || { fail "and the panel brings them back"; puppet windows Perch; }
+  else fail "there is a yellow button"; fi
+  puppet key cmd+w; sleep 1; on_screen && fail "Command-W closes them again" || pass "Command-W closes them again"
   puppet click 400 500; sleep 1
 else fail "Perch has an icon in the menu bar"; fi
 V=$(defaults read $D daylight.settings 2>/dev/null); open "perch://daylight/off?range=Day"; sleep 2.5

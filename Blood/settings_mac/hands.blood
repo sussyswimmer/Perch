@@ -64,7 +64,9 @@ pub fn keep(mut h: Hands, s: settings.State, _p: prefs.Table, w: world.World, _d
     if h.host != 0 && s.dressed && mac_menus.frame_of(h.host) is .Some(at) { h.at = .Some(at) }
     if h.host == 0 { out.again = s.open; return }
     if !h.wants_keys { return }
-    if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
+    if !s.dressed { out.again = true; return }
+    // A window that lies in the system Dock never shows by itself, so it comes back first.
+    if mac_menus.is_in_system_dock(h.host) { let _ = mac_menus.bring_back(h.host) } else if !mac_menus.is_showing(h.host) { out.again = true; return }
     h.wants_keys = false
     mac_menus.activate_perch()
     let _ = mac_menus.front_with_keys(h.host)
@@ -76,11 +78,10 @@ priv fn Hands.see_to_keys(mut h: Hands, s: settings.State, w: world.World, mut o
     if h.keys.refresh(w.now(), s.open) is .Some(use_now) { out.heard.push(.Keys(move use_now)) }
 }
 
-/// The window has no title and fills its frame. It opens in the middle of the screen the first time,
+/// The window library gives the window its clear bar with the three buttons; the rest is said here. It opens in the middle of the screen the first time,
 /// and then where it was closed, as high as it was.
 priv fn Hands.dress(h: Hands, host: u64) needs { Loop } {
     let (size, least) = (settings.SIZE, settings.LEAST)
-    let _ = mac_menus.give_close_button(host)
     let _ = mac_menus.set_size_limits(host, (least.w.to_f64(), least.h.to_f64()), (size.w.to_f64(), TALLEST))
     if h.at is .Some(at) { let _ = mac_menus.set_frame(host, at) } else { let _ = mac_menus.center_window(host) }
 }

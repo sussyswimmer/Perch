@@ -62,6 +62,7 @@ test "a panel gets a close button and keeps its frame, and a place is kept under
         assert Own.style(w) & (TITLED | CLOSABLE | RESIZABLE | UNDER_BAR) == TITLED | CLOSABLE | RESIZABLE | UNDER_BAR
         let hidden = [if Own.bar_button(w, which) is .Some(b) { Child.hidden(b) } else { true } for which in [0u64, 1, 2]]
         assert hidden == [false, true, true]
+        assert !Own.in_system_dock(w)
         // A window that never had a place under a name stays where it is.
         assert !Own.recall_frame(w, mac.ns("PerchNeverThere") ?? w) && area(mac.Windows.frame(w)) == was
         mac.Value.release(w)

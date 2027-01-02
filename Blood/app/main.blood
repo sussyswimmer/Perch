@@ -47,7 +47,7 @@ pub layer Mac = {
     palette_mac.Bars, palette_mac.Dice, palette_mac.OnMac, palette_mac.OnSystem
     dictate_mac.Bundle, carrier_mac.Scenery, carrier_mac.Panels, carrier_mac.Kinds, carrier_mac.Chips, carrier_mac.Strokes, carrier_mac.Aside, carrier_mac.Pantry.Mac
     shots_mac.Pointer, shots_mac.Steps, shots_mac.Pins, paper_mac.Naming
-    windowing_mac.Body, shots_mac.Taking, hand_mac.Mine, hand_mac.Secrets, tweaks_mac.Body, sweeper_mac.Bits, sweeper_mac.Dock
+    windowing_mac.Body, shots_mac.Taking, hand_mac.Mine, hand_mac.Secrets, tweaks_mac.Body, sweeper_mac.Bits
     welcome_mac.Places, welcome_mac.OwnRule, welcome_mac.OnThisDisk, welcome.OnScreen, berth_mac.Loop
 }
 

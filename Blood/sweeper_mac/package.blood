@@ -20,7 +20,7 @@ Package {
         Dep { name: "world", caps: [.Fs] }
     ]
     ffi: Ffi {
-        symbols: ["@indirect", "blood_mac_nswindow", "NSHomeDirectoryForUser", "isExecutableFileAtPath:", "executableURL", "bundlePath", "isMiniaturized", "deminiaturize:"]
+        symbols: ["@indirect", "blood_mac_nswindow", "NSHomeDirectoryForUser", "isExecutableFileAtPath:", "executableURL", "bundlePath"]
         macos: Link { frameworks: ["AppKit", "Foundation"] }
     }
 }

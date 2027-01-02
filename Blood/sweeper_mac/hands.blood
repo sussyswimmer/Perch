@@ -1,13 +1,7 @@
 /// What the window of the cleaner does through macOS. `Hands` is kept by the loop.
 namespace sweeper_mac
 
-pub layer Loop = { mac_menus.All, Dock }
-
-/// What a window in the system Dock needs to come back.
-pub extern service Dock {
-    @objc("isMiniaturized") fn is_away(w: mac.Obj) -> bool
-    @objc("deminiaturize:") fn bring_back(w: mac.Obj, from: Option<mac.Obj>)
-}
+pub layer Loop = { mac_menus.All }
 
 /// The note of something that is dragged over the window.
 const DROP: u32 = 2
@@ -106,8 +100,8 @@ priv fn Hands.end_drops(mut h: Hands) needs { Loop } {
 /// back first: it does not show before that, and the wait for it would have no end.
 fn to_front(host: u64, open: bool, dressed: bool, mut out: mac.Out<sweeper.Msg, Job>) -> bool needs { Loop } {
     if !open { return true }
-    if host != 0 && dressed && mac.Windows.of_host(host) is .Some(w) && Dock.is_away(w) {
-        Dock.bring_back(w, .None)
+    if host != 0 && dressed && mac_menus.is_in_system_dock(host) {
+        let _ = mac_menus.bring_back(host)
         let _ = mac_menus.front_with_keys(host)
         return true
     }

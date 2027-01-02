@@ -9,13 +9,14 @@ extern service Roll {
 
 /// The calls of an object of each class. Calls of a protocol, such as those of a drag, have no class
 /// to ask and are tried in the other tests.
-const OBJECT_CALLS: [(str, str); 53] = [
+const OBJECT_CALLS: [(str, str); 54] = [
     ("NSApplication", "currentEvent activateIgnoringOtherApps: mainMenu setMainMenu: sendAction:to:from:")
     ("NSApplication", "activationPolicy isActive deactivate terminate: effectiveAppearance postEvent:atStart: windowWithWindowNumber:")
     ("NSAppearance", "bestMatchFromAppearancesWithNames:")
     ("NSWorkspace", "isVoiceOverEnabled accessibilityDisplayShouldReduceMotion iconForFile:")
     ("NSEvent", "type modifierFlags charactersIgnoringModifiers")
     ("NSWindow", "contentView isVisible setInitialFirstResponder: setIgnoresMouseEvents: setSharingType: styleMask setStyleMask:")
+    ("NSWindow", "isMiniaturized deminiaturize:")
     ("NSWindow", "setHidesOnDeactivate: setAnimationBehavior: setHasShadow: invalidateShadow setMovable: setMovableByWindowBackground:")
     ("NSWindow", "setCanBecomeVisibleWithoutLogin: setFrame:display: setAlphaValue: alphaValue orderFrontRegardless orderOut:")
     ("NSWindow", "orderWindow:relativeTo: makeKeyAndOrderFront: isKeyWindow windowNumber performWindowDragWithEvent: setAppearance:")
