@@ -199,6 +199,15 @@ priv const OTHER: str = "/System/Applications/Calculator.app"
 priv const PERCH: str = "identifier \"dev.perch.Perch\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\""
 priv const APPLE: str = "identifier \"com.apple.calculator\" and anchor apple"
 
+/// What a small app made for a test says of itself.
+priv const ABOUT: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>Perch</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIdentifier</key><string>dev.perch.Perch</string><key>CFBundleShortVersionString</key><string>0.5.0</string></dict></plist>"
+
+/// Runs a program that has to succeed.
+priv fn does(program: str, args: [str]) needs { std.sys.Process, std.test.Asserts } {
+    let ran = mac_system.run(program, args)
+    if ran.status != 0 { std.test.fail_msg("$program ended with ${ran.status} ${ran.why}") }
+}
+
 /// Each refusal has its own words. A test that only asks for some refusal passes for the wrong reason.
 priv fn refused(found: Option<str>, words: [str]) needs { std.test.Asserts } {
     let got = found ?? "nothing was wrong"
@@ -235,7 +244,7 @@ test "an install ends at the first trouble, and the app that was there stays" {
             for one in [app.clone(), other.clone()] { std.sys.Fs.make_dir_all("$one/Contents") catch { _ => {} } }
             put("$app/Contents/name", "old")
             put("$other/Contents/name", "new")
-            put("$other/Contents/Info.plist", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>dev.perch.Perch</string><key>CFBundleShortVersionString</key><string>0.5.0</string></dict></plist>")
+            put("$other/Contents/Info.plist", ABOUT)
             assert mac_system.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", other.clone(), "$root/Perch.zip"]).status == 0
             let own = updates.Own { id: "dev.perch.Perch", version: "0.4.0", requirement: .Some(PERCH) }
             let release = updates.Release { version: "0.5.0", download: .Some("file://$root/Perch.zip") }
@@ -250,21 +259,29 @@ test "an install ends at the first trouble, and the app that was there stays" {
 }
 
 @target(os: "macos")
-test "an app of the right maker takes the place of the one that was there" {
+test "an app of the right maker takes the place of the one that was there, and a changed one does not" {
     provide { Everything, std.Unsafe } {
         let _ = NoWindows.body()
-        provide { Signed(APPLE), OnThisMac } {
+        // No certificate here to sign with. What is signed is whole all the same, and the rule asks for the name.
+        provide { Signed("identifier \"dev.perch.Perch\""), OnThisMac } {
             let root = folder_for("replaced")
             let (app, other) = ("$root/Perch.app", "$root/other/Perch.app")
-            std.sys.Fs.make_dir_all("$app/Contents") catch { _ => {} }
+            for one in ["$app/Contents", "$other/Contents/MacOS", "$other/Contents/Resources"] { std.sys.Fs.make_dir_all(one) catch { _ => {} } }
             put("$app/Contents/name", "old")
-            // Apple signed this one, so a real signature is checked, before the trade and after it.
-            assert mac_system.run("/usr/bin/ditto", ["--norsrc", "--noextattr", OTHER.clone(), other.clone()]).status == 0
-            assert mac_system.run("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", other.clone(), "$root/Perch.zip"]).status == 0
-            let own = updates.Own { id: "com.apple.calculator", version: "0.0.1", requirement: .Some(PERCH) }
-            let release = updates.Release { version: "0.0.2", download: .Some("file://$root/Perch.zip") }
+            put("$other/Contents/Info.plist", ABOUT)
+            put("$other/Contents/Resources/name", "new")
+            does("/bin/cp", ["/usr/bin/true", "$other/Contents/MacOS/Perch"])
+            does("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", "dev.perch.Perch", other.clone()])
+            does("/usr/bin/ditto", ["-c", "-k", "--keepParent", other.clone(), "$root/Perch.zip"])
+            let own = updates.Own { id: "dev.perch.Perch", version: "0.4.0", requirement: .Some(PERCH) }
+            let release = updates.Release { version: "0.5.0", download: .Some("file://$root/Perch.zip") }
             refused(replace(release, app, own), ["nothing was wrong"])
-            assert facts_in("$app/Contents/Info.plist").id == .Some("com.apple.calculator") && text_of("$app/Contents/name") == ""
+            assert text_of("$app/Contents/Resources/name") == "new" && text_of("$app/Contents/name") == ""
+            // One letter of it is another one after the signature.
+            put("$other/Contents/Resources/name", "New")
+            does("/usr/bin/ditto", ["-c", "-k", "--keepParent", other.clone(), "$root/changed.zip"])
+            refused(replace(updates.Release { download: .Some("file://$root/changed.zip"), ..release.clone() }, app, own), ["not signed by the maker"])
+            assert text_of("$app/Contents/Resources/name") == "new"
             std.sys.Fs.remove_tree(root) catch { _ => {} }
         }
     }
