@@ -20,6 +20,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 blood build app/ --release -o "$APP/Contents/MacOS/Perch"
 cp ../Resources/Info.plist "$APP/Contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string 15.0 "$APP/Contents/Info.plist"
+# Blood starts as many threads as the Mac has processors. Perch has more workers than that, and most of
+# them wait inside macOS: for a helper, a phone, another app. Once all threads wait, each further job
+# starts 0.2 to 0.4 s late. Threads are made only when they are needed.
+plutil -insert LSEnvironment -json '{"BLOOD_THREADS":"48"}' "$APP/Contents/Info.plist"
 icon; cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
 for one in Carrier WhatsNew Intro Cleaner Licenses; do
   if [ -e "../Resources/$one" ]; then cp -R "../Resources/$one" "$APP/Contents/Resources/$one"; fi

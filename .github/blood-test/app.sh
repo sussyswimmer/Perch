@@ -155,6 +155,9 @@ read -r -d '' NEW OLD <<<"$(swift out/icon.swift "$APP" out/Before.app)"; echo "
 [ "${NEW:-1}" = 0 ] && pass "the icon is black and white at every size" || fail "the icon is black and white at every size"
 
 section "rest and crash"
+# Blood takes the number of its threads from the environment, which macOS fills from Info.plist.
+[ "$(ps eww -o command= -p "$(pid)" | grep -o 'BLOOD_THREADS=[0-9]*')" = BLOOD_THREADS=48 ] && pass "has threads for all its workers" || fail "has threads for all its workers"
+echo "threads at rest: $(($(ps -M -p "$(pid)" | wc -l) - 1))"
 ps -o %cpu=,rss= -p "$(pid)"; sleep 15; ps -o %cpu=,rss=,time= -p "$(pid)"
 sample Perch 2 -file out/sample.txt >/dev/null 2>&1; sed -n '/Call graph/,/Total number/p' out/sample.txt | cut -c1-150 | head -40
 kill -9 "$(pid)"; until_same 20 "a crash puts the system Dock back"
