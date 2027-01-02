@@ -17,7 +17,7 @@ Package {
         Dep { name: "world", caps: [.Fs] }
     ]
     ffi: Ffi {
-        symbols: ["NSEvent", "doubleClickInterval", "NSApplication", "sharedApplication", "postEvent:atStart:"]
+        symbols: ["NSEvent", "doubleClickInterval"]
         macos: Link { frameworks: ["AppKit"] }
     }
 }

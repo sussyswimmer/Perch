@@ -147,7 +147,7 @@ fn paint_glass(e: mac.Obj, s: Glassy, m: Moment, area: Scissor) needs { Metals }
 
 /// One moment as a picture of the whole stage: its width and height in pixels, then rows from the
 /// top, four bytes a pixel in the order blue, green, red, alpha, multiplied by alpha. For settings
-/// that show it stopped, and for looking at it. Waits, so it belongs on a worker.
+/// that show it stopped, and for looking at it. It waits for the card, and only the loop may call it.
 pub fn glass_picture(s: Stage, p: Picture, g: Gpu, t: f64, scale: f64) -> Option<(u64, u64, Vec<u8>)> needs { Metals, Pixels, Layers, mac.Value, mac.Text, mac.Pool } {
     if !g.has_glass() || !s.sound() || !scale.is_finite() || scale <= 0.0 { return .None }
     let (width, height) = ((s.width * scale).to_u64(), (s.height * scale).to_u64())

@@ -54,8 +54,8 @@ pub fn clay_end(me: mac.Obj, _cmd: objc.ObjcSel) {
 
 /// Makes the clay's grain and light, and draws one small arrival off the screen so SceneKit has
 /// made its shaders before a real one plays; made while an arrival plays, they hold it still for a
-/// second or more. Nothing on a Mac without SceneKit. Waits, so it belongs on a worker; call it
-/// once and keep the answer.
+/// second or more. Nothing on a Mac without SceneKit. It waits that long itself, and only the loop
+/// may call it: call it once, while nothing plays, and keep the answer.
 pub fn clay_kit(g: Gpu) -> Option<ClayKit> needs { Clays, ClayViews, Drawing, Metals, Pixels, Memory, Layers, mac.Loader, mac.Value, mac.Text, mac.Pool, objc.Runtime } {
     mac.pooled() {
         let .Some(k) = clay_kinds() else { return .None }

@@ -10,7 +10,6 @@ pub layer Loop = {
 
 /// The marks of the notes.
 priv const DROPS: u32 = 1
-priv const PULLED: u32 = 2
 priv const CONTENT: u32 = 3
 priv const BEGAN: u32 = 4
 priv const STOPPED: u32 = 5
@@ -50,8 +49,6 @@ pub struct Hands {
     drops: Option<mac_menus.DropSpot> = Option.None
     /// What files are held over, as it was told last.
     over: Option<trays.Spot> = Option.None
-    /// The window a file was pulled out of.
-    pulled_from: u64 = 0
     last: u32 = 0
     /// Small pictures that were asked for and are still wanted, and the boxes of those that came.
     asked: Vec<Asked> = []
@@ -107,9 +104,8 @@ pub fn take(mut h: Hands, ask: trays.Ask, _s: trays.State, _p: prefs.Table, w: w
         // Opened right after, so it has to be there by then.
         .MakeFolder(path) => std.sys.Fs.make_dir_all(path) catch { _ => {} }
         .Pull { path } => {
-            h.pulled_from = panel.host
             let cargo = mac_menus.Cargo { items: [mac_menus.Load { file: path.clone() }] }
-            if !mac_menus.drag_out(h.pulled_from, cargo, door.tag(PULLED), door.box) { h.pulled_from = 0 }
+            let _ = mac_menus.drag_out(panel.host, cargo, 0, door.box)
         }
         .QuickLook(path) => h.looks = mac_screen.show_file(path)
         .Draw { paths } => h.draw(paths, finest(w), door)
@@ -133,7 +129,6 @@ pub fn note(mut h: Hands, n: mac.Note, _s: trays.State, w: world.World, door: ma
     if n.kind != .Job { return }
     match n.mark() {
         DROPS => h.dragged(mac_menus.drag_of(n), mut out)
-        PULLED => { let_go_of_button(h.pulled_from); h.pulled_from = 0 }
         CONTENT => h.listed(n, w, door, mut out)
         BEGAN => h.began(mac_screen.ended(n), mut out)
         STOPPED => {

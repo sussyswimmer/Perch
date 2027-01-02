@@ -11,7 +11,6 @@ pub layer Loop = {
 
 /// The marks of the notes.
 priv const DROPS: u32 = 1
-priv const PULLED: u32 = 2
 priv const THROWN: u32 = 3
 const READ: u32 = 4
 const LOOKED: u32 = 5
@@ -43,8 +42,6 @@ pub struct Hands {
     wants_front: bool = false
     drops: Option<mac_menus.DropSpot> = Option.None
     takes: bool = false
-    /// The window a file was pulled out of.
-    pulled_from: u64 = 0
     /// The last number given to a reading, a picture or a watch.
     last: u32 = 0
     /// Folders being read. A folder that changes meanwhile is read once more, not once for each change.
@@ -100,9 +97,8 @@ pub fn take(mut h: Hands, ask: folders.Ask, _s: folders.State, _p: prefs.Table, 
         .Read { path, newest_first } => h.read(path, newest_first, mut out)
         .Draw { paths } => if paths.is_empty() { h.drop_pictures() } else { h.draw(paths, scale_of(w, h.over), door) }
         .Pull { path, shelf } => {
-            h.pulled_from = if shelf { popover } else { h.host }
             let cargo = mac_menus.Cargo { items: [mac_menus.Load { file: path.clone() }] }
-            if !mac_menus.drag_out(h.pulled_from, cargo, door.tag(PULLED), door.box) { h.pulled_from = 0 }
+            let _ = mac_menus.drag_out(if shelf { popover } else { h.host }, cargo, 0, door.box)
         }
         .QuickLook { path } => { let _ = mac_screen.show_file(path) }
         .CopyFile { path } => { let _ = mac_screen.put_files(.Clipboard, [path.clone()]) }
@@ -122,7 +118,6 @@ pub fn note(mut h: Hands, n: mac.Note, _s: folders.State, w: world.World, _door:
     if n.kind != .Job { return }
     match n.mark() {
         DROPS => dragged(mac_menus.drag_of(n), mut out)
-        PULLED => { let_go_of_button(h.pulled_from); h.pulled_from = 0 }
         THROWN => out.heard.push(.Thrown)
         READ => h.was_read(n.a.to_u32(), mut out)
         LOOKED => {

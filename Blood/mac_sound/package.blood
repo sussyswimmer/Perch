@@ -16,7 +16,7 @@ Package {
             "executeAndReturnError:", "descriptorWithBundleIdentifier:", "aeDesc", "UUID", "UUIDString",
             "soundNamed:", "errorWithDomain:code:userInfo:", "authorizationStatusForMediaType:",
             "requestAccessForMediaType:completionHandler:", "runningApplicationWithProcessIdentifier:",
-            "runningApplicationsWithBundleIdentifier:", "addGlobalMonitorForEventsMatchingMask:handler:", "removeMonitor:",
+            "runningApplicationsWithBundleIdentifier:",
             "removeObserver:", "eventWithCGEvent:", "subtype", "data1", "userInfo", "type", "isPlaying", "lastPathComponent",
             "stringByDeletingPathExtension",
             // Only the tests ask these.
