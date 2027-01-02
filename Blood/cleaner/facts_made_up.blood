@@ -1,0 +1,52 @@
+/// A made-up Mac for tests: it answers from a list and runs nothing.
+namespace cleaner
+
+pub struct Answers {
+    pub home: str = "/Users/you"
+    pub user: u32 = 501
+    /// The other users, by short name.
+    pub homes: std.Map<str, str> = std.Map.new()
+    pub running: Vec<Running> = []
+    /// Bundle identifiers and where the Mac knows an app with them to be. The first is the one it opens.
+    pub apps: Vec<(str, str)> = []
+    pub signers: std.Map<str, Signer> = std.Map.new()
+    pub last_used: std.Map<str, std.time.Timestamp> = std.Map.new()
+    pub made: std.Map<str, std.time.Timestamp> = std.Map.new()
+    /// The names the Finder hides, for each folder.
+    pub hidden: std.Map<str, Vec<str>> = std.Map.new()
+    pub space: Option<Space> = Option.None
+    pub programs: Vec<str> = []
+    /// What a command prints, by its whole line: "/usr/bin/pgrep -x cloudd". One that is not here
+    /// cannot start.
+    pub output: std.Map<str, Ran> = std.Map.new()
+}
+
+/// The room of a file goes up to whole blocks of 4096 bytes, as on a Mac's disk.
+pub layer Mac.Test(answers: Answers): Mac {
+    fn home() -> str { answers.home.clone() }
+    fn home_of(name: str) -> Option<str> { answers.homes.get_cloned(name) }
+    fn user() -> u32 { answers.user }
+    fn running() -> Vec<Running> { answers.running.clone() }
+    fn app_for(id: str) -> Option<str> {
+        for (known, path) in answers.apps { if key(known) == key(id) { return .Some(path.clone()) } }
+        .None
+    }
+    fn apps_for(id: str) -> Vec<str> { [path.clone() for (known, path) in answers.apps if key(known) == key(id)] }
+    fn signer(path: str) -> Signer { answers.signers.get_cloned(path) ?? Signer {} }
+    fn last_used(path: str) -> Option<std.time.Timestamp> { answers.last_used.get_cloned(path) }
+    fn room(path: str, len: i64) -> i64 { (len + 4095) / 4096 * 4096 }
+    fn made(path: str) -> Option<std.time.Timestamp> { answers.made.get_cloned(path) }
+    fn hidden(folder: str) -> Vec<str> { answers.hidden.get_cloned(folder) ?? [] }
+    fn space(path: str) -> Option<Space> { answers.space.clone() }
+    fn can_run(path: str) -> bool { answers.programs.any({ p => p == path }) }
+    fn run(program: str, args: Vec<str>) -> Ran {
+        let line = program.clone()
+        for arg in args { line.push(" $arg") }
+        answers.output.get_cloned(line) ?? Ran { status: -1, output: "" }
+    }
+    fn order(a: str, b: str) -> std.Ordering { (list_key(a)).cmp(list_key(b)) }
+    fn day(at: std.time.Timestamp) -> str {
+        let d = std.time.utc(at).date
+        "${std.time.month_short(d.month)} ${d.day.to_i64()}, ${d.year}"
+    }
+}

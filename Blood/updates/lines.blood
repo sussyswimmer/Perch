@@ -1,0 +1,110 @@
+/// The checks from the command line: what they print, and the releases they show.
+///
+/// --update-check                asks GitHub for the newest release and prints what this copy would do
+/// --update-verify <app>         checks a Perch.app the way a download is checked (version left out)
+/// --update-test <release.json>  installs over this copy from a release in GitHub's JSON whose Perch.zip
+///                               is a file:// link, and does not reopen
+/// --relaunch-test <file>        opens a second copy the way an update does, and quits
+/// --update-shot <dir>           pictures of the update window
+/// --whats-new-shot <dir>        pictures of every page about what is new
+namespace updates
+
+@derive(Eq, Show)
+pub enum Command {
+    Check
+    Verify { app: str }
+    Install { release: str }
+    /// Opens a second copy the way an update does, and quits. Both write to `file` when.
+    Relaunch { file: str }
+    Pictures { folder: str }
+}
+
+/// The word after a flag on the command line.
+priv fn behind(args: [str], flag: str) -> Option<str> {
+    let at = args.find_index({ a => a == flag })?
+    if at + 1 < args.len() { .Some(args[at + 1].clone()) } else { .None }
+}
+
+/// The check the command line asks for.
+pub fn command(args: [str]) -> Option<Command> {
+    if args.any({ a => a == "--update-check" }) { return .Some(.Check) }
+    if behind(args, "--update-verify") is .Some(app) { return .Some(.Verify { app: app.clone() }) }
+    if behind(args, "--update-test") is .Some(release) { return .Some(.Install { release: release.clone() }) }
+    if behind(args, "--relaunch-test") is .Some(file) { return .Some(.Relaunch { file: file.clone() }) }
+    if behind(args, "--update-shot") is .Some(folder) { return .Some(.Pictures { folder: folder.clone() }) }
+    .None
+}
+
+/// The folder for --whats-new-shot.
+pub fn pages_command(args: [str]) -> Option<str> { behind(args, "--whats-new-shot") }
+
+/// The file of the copy that --relaunch-test opened: once it has taken over it notes so and quits.
+pub fn probe_command(args: [str]) -> Option<str> { behind(args, "--relaunch-probe") }
+
+/// What --update-check prints. `refusal` is the answer of `cannot_install_here`.
+pub fn check_lines(current: str, path: str, answer: Answer, refusal: Option<str>) -> Vec<str> {
+    [
+        "this copy: ${current} at ${path}"
+        match answer {
+            .Nothing => "no release on GitHub"
+            .Failed { text } => "check failed: ${text}"
+            .Newest { release } => {
+                let verdict = if is_newer(release.version, current) { "newer: it would be offered" } else { "not newer: up to date" }
+                "newest release: ${release.version}, ${release.download ?? "no ${ASSET}"}, ${release.size} bytes, ${verdict}"
+            }
+        }
+        cannot_line(refusal)
+    ]
+}
+
+priv fn cannot_line(refusal: Option<str>) -> str { if refusal is .Some(text) { "cannot install here: ${text}" } else { "can install in place" } }
+
+/// What --update-verify prints about an app. It exits with 0 either way.
+pub fn verify_line(problem: Option<str>) -> str {
+    (problem ?? "passes: valid signature, same signer, same bundle identifier").clone()
+}
+
+/// What --update-test starts with: the release, or the line to print before it exits with 1. `data` is the
+/// file at `path`.
+pub fn test_release(data: [u8], path: str, refusal: Option<str>) -> Result<Release, str> {
+    let .Some(release) = read_release(data, true) else { return .Err("no release with a ${ASSET} link in ${path}") }
+    if release.download.is_none() { return .Err("no release with a ${ASSET} link in ${path}") }
+    if refusal.is_some() { return .Err(cannot_line(refusal)) }
+    .Ok(release)
+}
+
+/// What --update-test prints at its end. It exits with 0 only without a problem.
+pub fn test_line(release: Release, problem: Option<str>, path: str) -> str {
+    if problem is .Some(text) { "not installed: ${text}" } else { "installed ${release.version} at ${path}" }
+}
+
+/// The pictures of --update-shot: the name of each file and what the window shows in it.
+pub fn demo_phases() -> Vec<(str, Phase)> {
+    let release = Release {
+        version: "0.5.0"
+        notes: "## New\n- The dock remembers each display\n- **Faster** notch panel\n\n## Fixed\n- Clipboard history kept duplicates"
+        page: PAGE, download: .Some(PAGE), size: 84_000_000
+    }
+    [
+        ("update-available", Phase.Available { release: release.clone() })
+        ("update-downloading", Phase.Downloading { release: release.clone(), received: 31_000_000, total: 84_000_000 })
+        ("update-failed", Phase.Failed { text: "Perch cannot write to Applications, the folder it is in.", release: .Some(release) })
+        ("update-current", Phase.UpToDate)
+    ]
+}
+
+/// What --whats-new-shot prints without a page, for each page and at its end.
+pub fn no_pages_line(folder: Option<str>) -> str { "no pages in ${folder ?? "the app"}" }
+
+pub fn page_line(a: Article, width: i64, height: i64) -> str { "${a.version}: ${width}x${height}" }
+
+pub fn pages_line(count: u64, folder: str) -> str { "wrote ${count} pages to ${folder}" }
+
+/// One line of --updates-check for an app that is behind.
+pub fn AppUpdate.line(u: AppUpdate) -> str { "${u.name}\t${u.installed}\t${u.latest}\t${u.source.title()}" }
+
+/// The last line of --updates-check.
+pub fn updates_line(probes: [Probe], found: u64, seconds: f64) -> str {
+    let asked = probes.count({ p => p.ask() is .Store { .. } | .Feed { .. } })
+    "${probes.len()} apps, ${asked} asked over the network, ${found} updates, ${std.text.fmt_f64_fixed_ties_even(seconds, 1)} s"
+}

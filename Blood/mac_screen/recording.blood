@@ -1,0 +1,87 @@
+/// Recording a display to a movie, as macOS 15 and later can.
+namespace mac_screen
+
+pub shareable extern service Tape {
+    @objc("new") fn fresh(c: objc.ObjcClass) -> mac.Obj
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc_class("NSObject") fn plain_cls() -> objc.ObjcClass
+    @objc("setCapturesAudio:") fn set_sound(setup: mac.Obj, on: bool)
+    @objc_class("SCStream") fn stream_cls() -> objc.ObjcClass
+    @objc("initWithFilter:configuration:delegate:") fn stream(o: mac.Obj, filter: mac.Obj, setup: mac.Obj, delegate: Option<mac.Obj>) -> mac.Obj
+    @objc("setOutputURL:") fn set_target(plan: mac.Obj, url: mac.Obj)
+    @objc("initWithConfiguration:delegate:") fn output(o: mac.Obj, plan: mac.Obj, delegate: mac.Obj) -> mac.Obj
+    @objc("addRecordingOutput:error:") fn add(stream: mac.Obj, output: mac.Obj, mut error: Option<mac.Obj>) -> bool
+    @objc("startCaptureWithCompletionHandler:") fn start(stream: mac.Obj, done: objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>)
+    @objc("stopCaptureWithCompletionHandler:") fn stop(stream: mac.Obj, done: objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>)
+    @objc_block("repeatable") fn on_end(f: (Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>
+}
+
+/// True when this macOS can record to a file by itself.
+pub fn can_record() -> bool needs { objc.Runtime } {
+    mac.known_class(c"SCRecordingOutput") is .Some(_) && mac.known_class(c"SCRecordingOutputConfiguration") is .Some(_)
+}
+
+/// A recording Perch made. Copies name the same one.
+@derive(Copy, Eq)
+pub struct Recording { stream: mac.Obj, listener: mac.Obj }
+
+priv fn recording_output(path: str, listener: mac.Obj) -> Option<mac.Obj> needs { Tape, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(plan_cls) = mac.known_class(c"SCRecordingOutputConfiguration") else { return .None }
+    let .Some(output_cls) = mac.known_class(c"SCRecordingOutput") else { return .None }
+    let .Some(url) = mac.file_url(path) else { return .None }
+    let plan = Tape.fresh(plan_cls)
+    Tape.set_target(plan, url)
+    let output = Tape.output(Tape.alloc(output_cls), plan, listener)
+    mac.Value.release(plan)
+    .Some(output)
+}
+
+/// Starts to record a display of the list with its sound and the pointer, `width` by `height` pixels,
+/// to a `.mov` file at `path`, where nothing may be yet. A note with `tag` says for `ended` whether it
+/// began. Gives the recording, or what stands in the way at once. For the loop only.
+pub fn start_recording(c: Content, display: u32, size: Size, path: str, tag: u32, box: mac.Inbox) -> Result<Recording, str> needs { Tape, Shots, mac.Apps, mac.Value, mac.Text, mac.Pipe, objc.Runtime, objc.BlockSys, objc.BlockRuntime } {
+    if !can_record() { return .Err("Recording needs macOS 15 or later.") }
+    if !can_hold(size.width, size.height) { return .Err("The display has no size.") }
+    for d in mac.items_of(Shots.displays(c.held)) {
+        if Shots.display_id(d) != display { continue }
+        let listener = Tape.fresh(Tape.plain_cls())
+        let .Some(output) = recording_output(path, listener) else { mac.Value.release(listener); return .Err("The movie cannot be written there.") }
+        defer mac.Value.release(output)
+        let filter = Shots.of_display(Shots.alloc(Shots.filter_cls()), d, mac.array_of([]))
+        defer mac.Value.release(filter)
+        let setup = setup_of(Shot { size, pointer: true, hiding: [] })
+        defer mac.Value.release(setup)
+        Tape.set_sound(setup, true)
+        let made = Recording { stream: Tape.stream(Tape.alloc(Tape.stream_cls()), filter, setup, .None), listener }
+        let error: Option<mac.Obj> = .None
+        if !Tape.add(made.stream, output, mut error) {
+            made.end()
+            return .Err(match error { .Some(e) => mac.str_of(mac.Apps.why(e)), .None => "The movie cannot be written there." })
+        }
+        let done = Tape.on_end() { failed => answer(box, tag, .None, failed) }
+        Tape.start(made.stream, done)
+        objc.block_release(move done)
+        return .Ok(made)
+    }
+    .Err("That display is not connected.")
+}
+
+/// Ends the recording and closes the file. A note with `tag` says for `ended` when the file is whole.
+/// For the loop only.
+pub fn Recording.stop(r: Recording, tag: u32, box: mac.Inbox) needs { Tape, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let done = Tape.on_end() { failed => answer(box, tag, .None, failed) }
+    Tape.stop(r.stream, done)
+    objc.block_release(move done)
+}
+
+/// Lets the recording go: once, after its last note, or after the first when it did not begin. On any thread.
+pub fn Recording.end(r: Recording) needs { mac.Value } {
+    mac.Value.release(r.stream)
+    mac.Value.release(r.listener)
+}
+
+/// What a note of `start_recording` or `stop` says went wrong, or nothing. Ends the note. On any thread.
+pub fn ended(note: mac.Note) -> Option<str> needs { mac.Apps, mac.Value, mac.Text } {
+    defer let_go(note)
+    why_failed(note)
+}

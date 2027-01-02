@@ -1,0 +1,92 @@
+namespace tweaks
+
+test "only what comes after the first look is new, and never what a browser still writes" {
+    let d = Downloads {}
+    assert d.listed(["a.zip", "b.ics"]).is_empty()
+    assert d.listed(["a.zip", "b.ics", "c.pdf", ".hidden", "d.zip.crdownload", "e.Download", "f.part"]) == ["c.pdf"]
+    assert d.listed(["a.zip"]).is_empty()
+    assert d.listed(["a.zip", "c.pdf"]) == ["c.pdf"]
+    d.forget()
+    assert d.listed(["x"]).is_empty()
+}
+
+test "Finder goes back when it came for a delivery, in either order, and once" {
+    let r = DropRules { keep_finder: true }
+    let d = Downloads {}
+    assert d.finder_came(7, 100.0) == 0
+    assert d.delivered(r, 103.0) == 7
+    assert d.delivered(r, 103.5) == 0
+    let other = Downloads {}
+    assert other.delivered(r, 100.0) == 0
+    assert other.finder_came(9, 103.9) == 9
+    assert other.finder_came(9, 104.0) == 0
+}
+
+test "Finder stays when the person opened it long before, or the switch is off" {
+    let d = Downloads {}
+    let _ = d.finder_came(7, 100.0)
+    assert d.delivered(DropRules { keep_finder: true }, 104.0) == 0
+    let e = Downloads {}
+    let _ = e.finder_came(7, 100.0)
+    assert e.delivered(DropRules { move_airdrop: true }, 101.0) == 0
+}
+
+test "only a delivery moves, only with a folder, and only an invitation is opened" {
+    let all = DropRules { move_airdrop: true, keep_finder: true, open_invites: true }
+    assert landing("a.png", true, all, "/Users/x/In") == .Into("/Users/x/In")
+    assert landing("a.png", true, all, "") == .Nothing
+    assert landing("a.png", false, all, "/Users/x/In") == .Nothing
+    assert landing("a.ics", true, DropRules { open_invites: true }, "/Users/x/In") == .Nothing
+    assert landing("A.ICS", false, all, "") == .Invite
+    assert landing("a.ics", false, DropRules { move_airdrop: true }, "") == .Nothing
+}
+
+test "an invitation loses its alarms and nothing else" {
+    let text = "BEGIN:VEVENT\r\nSUMMARY:Tea\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\n"
+    assert without_alarms(text) == "BEGIN:VEVENT\r\nSUMMARY:Tea\r\nEND:VEVENT\r\n"
+    assert without_alarms("a\n begin:valarm \nb\nend:VALARM\nc") == "a\nc"
+    assert without_alarms("plain") == "plain"
+}
+
+test "old downloads are looked for once in twenty hours and only when switched on" {
+    let p = prefs.Table.new()
+    assert !sweep_is_due(p, 1000000.0)
+    p.set_flag(prefs.FILES_DOWNLOADS_ARCHIVE, true)
+    assert sweep_is_due(p, 1000000.0)
+    p.set_number(SWEPT, 1000000.0)
+    assert !sweep_is_due(p, 1072000.0) && sweep_is_due(p, 1072001.0)
+}
+
+test "what is young, hidden, unfinished, undated or the folder itself stays" {
+    let now = 10000000.0
+    let old: Option<f64> = .Some(now - 31.0 * 86400.0)
+    let all = [Item { name: "a.zip", added: old }, Item { name: "b.zip", added: .Some(now - 86400.0) }, Item { name: "c.zip" }, Item { name: ".d", added: old }, Item { name: OLDER.clone(), added: old }, Item { name: "e.crdownload", added: old }, Item { name: "f.Download", added: old }]
+    assert old_ones(all, 30.0, now) == ["a.zip"]
+    // Less than a day is a day.
+    assert old_ones(all, 0.0, now) == ["a.zip"]
+}
+
+test "the device is pressed once in a window, and again when the window comes back" {
+    let k = Picks {}
+    assert k.open([4, 5]) == [4, 5]
+    k.press(4)
+    assert k.open([4, 5]) == [5]
+    assert k.open([5]) == [5]
+    assert k.open([4, 5]) == [4, 5]
+    assert is_airdrop_window("sharingd", "") && is_airdrop_window("Finder", "My AirDrop") && !is_airdrop_window("Finder", "Downloads")
+}
+
+test "no device is looked for without a name, a switch or the permission" {
+    let p = prefs.Table.new()
+    p.set_flag(prefs.FILES_AIRDROP_TARGET, true)
+    assert airdrop_device(p, true) == ""
+    p.set_word(prefs.FILES_AIRDROP_DEVICE, "  Ann's Phone ")
+    assert airdrop_device(p, true) == "ann's phone" && airdrop_device(p, false) == ""
+    p.set_flag(prefs.FILES_AIRDROP_TARGET, false)
+    assert airdrop_device(p, true) == ""
+}
+
+test "the sign of the home folder is written out only at the front" {
+    assert in_full("~/Pictures", "/Users/x") == "/Users/x/Pictures" && in_full("~", "/Users/x") == "/Users/x"
+    assert in_full("/a/~/b", "/Users/x") == "/a/~/b" && in_full("", "/Users/x") == "" && in_full("~other/a", "/Users/x") == "~other/a"
+}

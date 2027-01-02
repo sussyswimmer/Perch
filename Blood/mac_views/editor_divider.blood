@@ -1,0 +1,128 @@
+/// The strip over the line between the text and the answers. It makes the answers wider or
+/// narrower; a double click gives them their usual width.
+namespace mac_views
+
+pub extern service Dividers {
+    @objc_class("NSCursor") fn cls() -> objc.ObjcClass
+    @objc("resizeLeftRightCursor") fn sideways(c: objc.ObjcClass) -> mac.Obj
+    @objc("set") fn use_cursor(c: mac.Obj)
+    @objc("addCursorRect:cursor:") fn add_cursor(v: mac.Obj, move r: objc.CgRect, c: mac.Obj)
+    @objc("scrollWheel:") fn scroll(v: mac.Obj, event: mac.Obj)
+    @c_symbol("perch_strip_cursor") fn cursor() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_strip_shape") fn shape() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_strip_over") fn over() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_strip_away") fn away() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_strip_down") fn down() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_strip_dragged") fn dragged() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_strip_up") fn up() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_strip_wheel") fn wheel() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+@c_fn("perch_strip_cursor")
+pub fn strip_cursor(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { Dividers, Views } { Dividers.add_cursor(me, Views.bounds(me), Dividers.sideways(Dividers.cls())) }
+}
+
+/// The text view under the strip sets its own pointer each time it moves, so this sets it back.
+@c_fn("perch_strip_shape")
+pub fn strip_shape(_me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) {
+    provide { Dividers } { Dividers.use_cursor(Dividers.sideways(Dividers.cls())) }
+}
+
+@c_fn("perch_strip_over")
+pub fn strip_over(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) { provide { EditorWork } { light_rule(me, FAINT) } }
+
+@c_fn("perch_strip_away")
+pub fn strip_away(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) { provide { EditorWork } { light_rule(me, RULE) } }
+
+priv fn light_rule(me: mac.Obj, ink: Ink) needs { EditorWork } {
+    let .Some(home) = home_of(me) else { return }
+    let .Some(d) = desk_of(home) else { return }
+    if Views.layer(d.rule) is .Some(l) { Layers.set_ground(l, .Some(flat(ink))) }
+}
+
+@c_fn("perch_strip_down")
+pub fn strip_down(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let (.Some(e), .Some(home)) = (event, home_of(me)) else { return }
+        let twice = Touches.clicks(e) == 2
+        let _ = in_sheet<()>(home) { mut s =>
+            s.reset = twice
+            if twice { s.columns.answers = s.columns.usual }
+        }
+        if !twice { return }
+        Typing.set_loose(home, true)
+        line_of(home).say(.Divided, 0)
+    }
+}
+
+@c_fn("perch_strip_dragged")
+pub fn strip_dragged(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let (.Some(e), .Some(home)) = (event, home_of(me)) else { return }
+        let (x, _) = place_in(home, e)
+        let width = Views.bounds(home).size.width
+        let now = in_sheet<f64>(home) { mut s =>
+            s.reset = false
+            s.columns.answers = s.columns.pulled(width, x)
+            s.columns.answers
+        }
+        let .Some(answers) = now else { return }
+        Typing.set_loose(home, true)
+        line_of(home).say(.Dividing, hundredths(answers))
+    }
+}
+
+/// The width is kept when the button is let go, unless a double click just put it back.
+@c_fn("perch_strip_up")
+pub fn strip_up(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let .Some(home) = home_of(me) else { return }
+        let now = in_sheet<Option<f64>>(home) { mut s =>
+            let was = s.reset
+            s.reset = false
+            if was { Option.None } else { Option.Some(s.columns.answers) }
+        } ?? .None
+        if now is .Some(answers) { line_of(home).say(.Divided, hundredths(answers)) }
+    }
+}
+
+priv fn hundredths(v: f64) -> i64 { (v * 100.0).round().to_i64() }
+
+/// The strip lies over the text; the wheel still scrolls it.
+@c_fn("perch_strip_wheel")
+pub fn strip_wheel(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let (.Some(e), .Some(home)) = (event, home_of(me)) else { return }
+        if desk_of(home) is .Some(d) { Dividers.scroll(d.scroll, e) }
+    }
+}
+
+priv fn strip_class() -> Option<objc.ObjcClass> needs { Dividers, Kinds, Views, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchDivider") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchDivider") else { return .None }
+    let _ = Kinds.add_plain(made, sel(c"resetCursorRects"), Dividers.cursor(), c"v@:")
+    let _ = Kinds.add_with(made, sel(c"cursorUpdate:"), Dividers.shape(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseEntered:"), Dividers.over(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseExited:"), Dividers.away(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseDown:"), Dividers.down(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseDragged:"), Dividers.dragged(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseUp:"), Dividers.up(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"scrollWheel:"), Dividers.wheel(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// The strip, owned by the caller. Without its class the answers keep their width and a plain view
+/// stands in its place.
+fn new_handle() -> mac.Obj needs { Dividers, Hovers, Kinds, Views, Rows, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let v = Views.init(Views.alloc(strip_class() ?? Views.cls()), objc.CgRect.zero())
+    Rows.set_read(v, true)
+    Rows.set_role(v, word("AXSplitter"))
+    Views.set_label(v, .Some(word("Width of the answers")))
+    // Entering, leaving and the shape of the pointer, always, over whatever part shows.
+    let area = Hovers.init(Views.alloc(Hovers.cls()), objc.CgRect.zero(), 0x01 | 0x04 | 0x80 | 0x200, v, .None)
+    Hovers.add(v, area)
+    mac.Value.release(area)
+    v
+}

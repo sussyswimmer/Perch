@@ -1,0 +1,113 @@
+/// The windows of the screenshots, and what is drawn in each.
+namespace shots
+
+/// A picture of the screen lies under what is drawn. Over the live screen it is `film.over_screen`.
+const SCREEN: film.Ground = film.Ground { color: layout.Rgb { r: 0.5, g: 0.5, b: 0.5 }, solid: false }
+
+fn pt(n: f64) -> ui.Sizing { .Fixed { pt: n.to_f32() } }
+fn sized(w: f64, h: f64) -> ui.Box { ui.Box { w: pt(w), h: pt(h) } }
+fn insets(x: f64, y: f64) -> ui.Insets { ui.Insets { left: x.to_f32(), top: y.to_f32(), specified: true } }
+
+/// Puts something at a point of the stack around it.
+fn lay<M: std.Storable>(mut v: ui.View<M>, key: str, x: f64, y: f64, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: insets(x, y) }) { mut v => body(mut v) }
+}
+
+priv fn hud_kind(r: place.Rect, visible: bool, ignores_mouse: bool) -> runner.WindowKind {
+    runner.WindowKind.OverlayHud { size: ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, origin: .Some(runner.Point.new(r.x.to_f32(), r.y.to_f32())), visible, ignores_mouse }
+}
+
+/// A window shows once the Mac half gave it its level and its look.
+pub fn windows<W: std.Copy + std.Eq, M: std.Storable>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.choice is .Some(_) {
+        for d in w.displays {
+            let one = Win.Cover { id: d.id }
+            sh.window_with(win(one), "Perch", runner.WindowSpec { kind: hud_kind(d.frame, s.is_dressed(one) || w.demo, false), theme: .Dark, capacity: 64 })
+            sh.on_close(wrap(.Cancel))
+        }
+    }
+    if s.picker is .Some(at) {
+        sh.window_with(win(.Picker), "Perch", runner.WindowSpec { kind: hud_kind(at, s.is_dressed(.Picker) || w.demo, false), theme: .Dark, capacity: 64 })
+        sh.on_close(wrap(.HidePicker))
+    }
+    if s.hud is .Some(h) {
+        sh.window_with(win(.Hud), "Perch", runner.WindowSpec { kind: hud_kind(h.at, s.is_dressed(.Hud) || w.demo, false), theme: .Dark, capacity: 64 })
+    }
+    if s.scroll is .Some(c) && !c.over {
+        sh.window_with(win(.Outline), "Perch", runner.WindowSpec { kind: hud_kind(c.at.grown(4.0), s.is_dressed(.Outline) || w.demo, true), theme: .Dark, capacity: 64 })
+        sh.window_with(win(.Bar), "Perch", runner.WindowSpec { kind: hud_kind(bar_place(c.at, c.display), s.is_dressed(.Bar) || w.demo, false), theme: .Dark, capacity: 64 })
+        sh.on_close(wrap(.ScrollCancel))
+    }
+    for e in s.editors {
+        let kind = runner.WindowKind.Standard {
+            initial_size: ui.Size { w: e.at.w.to_f32(), h: e.at.h.to_f32() }
+            initial_origin: .Some(runner.Point.new(e.at.x.to_f32(), e.at.y.to_f32()))
+            min: .Some(ui.Size { w: EDITOR_LEAST_WIDTH.to_f32(), h: EDITOR_LEAST_HEIGHT.to_f32() })
+            visible: s.is_dressed(.Editor { id: e.id }) || w.demo
+        }
+        sh.window_with(win(.Editor { id: e.id }), "Annotate Screenshot", runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.CloseEditor { id: e.id }))
+    }
+    timers(s, w, mut sh, { move m => wrap(move m) })
+}
+
+priv fn timers<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    if w.demo { return }
+    if s.scroll is .Some(c) && !c.over { sh.every("shots scroll", std.time.millis(220), wrap(.ScrollTick)) }
+    if s.pane && !w.asleep { sh.every("shots pane", std.time.seconds(2), wrap(.News(.Facts))) }
+    if s.next_at() is .Some(at) {
+        let left = ((at - w.now()) * 1000.0).ceil().clamp(1.0, 3600000.0)
+        sh.every("shots due ${at}", std.time.millis(left.to_i64()), wrap(.Tick))
+    }
+}
+
+/// The pointer is not asked for: the covers hear it themselves.
+pub fn needs_pointer(_s: State, _w: world.World) -> bool { false }
+
+pub fn draw<M: std.Storable>(win: Win, s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("shots", { move m => wrap(move m) }, { mut v =>
+        match win {
+            .Cover { id } => cover_view(id, s, w, pics, mut v)
+            .Picker => picker_view(s.keyboard, mut v)
+            .Hud => hud_view(s, w, pics, mut v)
+            .Outline => outline_view(mut v)
+            .Bar => bar_view(s, mut v)
+            .Editor { id } => for e in s.editors { if e.id == id { editor_view(e, pics, mut v) } }
+        }
+    })
+}
+
+/// The pictures a window needs. All of them lie in boxes of the Mac half.
+pub fn pictures(win: Win, s: State, w: world.World) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    match win {
+        .Cover { id } => if s.cover(id) is .Some(one) {
+            if place.display_with(w.displays, id) is .Some(d) { out.push(wanted("still", one.picture, d.frame.w, d.frame.h, .Fill)) }
+        }
+        .Hud => if s.hud is .Some(h) {
+            let r = fitted(h.shot.w.to_f64(), h.shot.h.to_f64(), HUD_PICTURE_WIDTH, HUD_PICTURE_HEIGHT)
+            out.push(wanted("shot", h.shot.picture, r.w, r.h, .Fill))
+        }
+        .Editor { id } => for e in s.editors { if e.id == id {
+            // The window is as large as the person makes it. The picture is made for the largest it was
+            // opened with and stretched from there.
+            let r = fitted(e.sheet.w, e.sheet.h, (e.at.w - 2.0 * MARGIN).max(e.shot.wide()), (e.at.h - TOOLBAR - 2.0 * MARGIN).max(e.shot.high()))
+            out.push(wanted("shot", e.shot.picture, r.w, r.h, .Fill))
+            if e.mosaic is .Some(one) { out.push(wanted("squares", one, r.w, r.h, .Fill)) }
+        } }
+        _ => {}
+    }
+    out
+}
+
+priv fn wanted(name: str, h: world.Held, w: f64, high: f64, fit: film.Filling) -> film.Want {
+    film.Want { name: name.clone(), source: .Held { number: h.number, serial: h.serial }, w, h: high, fit }
+}
+
+/// Draws a picture as large as it is asked for, whatever size it was made for.
+fn stretched<M: std.Storable>(mut v: ui.View<M>, key: str, pics: film.Pictures, name: str, w: f64, h: f64, style: ui.Style = ui.Style {}) -> bool {
+    let .Some(one) = pics.find(name) else { return false }
+    let look = v.style(style)
+    v.image_styled(key, ui.Size { w: w.to_f32(), h: h.to_f32() }, one.id, look)
+    true
+}

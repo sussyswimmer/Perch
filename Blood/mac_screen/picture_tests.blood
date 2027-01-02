@@ -1,0 +1,80 @@
+/// Pictures as plain numbers.
+namespace mac_screen
+
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 }
+
+/// Columns are red, green and blue in turn, and every row is a little darker than the one above.
+fn striped(width: u64, height: u64) -> Picture {
+    let out: Vec<u8> = []
+    for y in 0..height {
+        for x in 0..width {
+            let light = (255 - y * 10).to_u8()
+            for part in 0..3 { out.push(if x % 3 == part { light } else { 0u8 }) }
+            out.push(255u8)
+        }
+    }
+    Picture { width, height, rgba: out }
+}
+
+test "sizes a picture can have" {
+    assert can_hold(1, 1) && can_hold(6016, 3384) && !can_hold(0, 10) && !can_hold(10, 0)
+    assert !can_hold(100_001, 1) && !can_hold(100_000, 100_000)
+    assert plain(0, 4, Ink {}) == Picture {} && !Picture {}.is_sound()
+}
+
+test "a length as whole pixels" {
+    assert pixels(10.4, 0) == 10 && pixels(10.5, 0) == 11 && pixels(-3.0, 2) == 2
+    assert pixels(0.0 / 0.0, 5) == 0 && pixels(1.0e300, 5) == 0
+}
+
+test "one pixel" {
+    let p = striped(4, 3)
+    assert p.at(0, 0) == Ink { r: 1.0 } && p.at(1, 0) == Ink { g: 1.0 } && near(p.at(2, 2).b, 235.0 / 255.0)
+    assert p.at(4, 0).a == 0.0 && p.at(0, 3).a == 0.0
+}
+
+test "cutting keeps to the picture" {
+    let p = striped(5, 4)
+    assert p.cut(1, 1, 2, 2) is .Some(c) && c.width == 2 && c.height == 2 && c.at(0, 0) == p.at(1, 1) && c.at(1, 1) == p.at(2, 2)
+    assert p.cut(3, 3, 100, 100) is .Some(c) && c.width == 2 && c.height == 1
+    assert p.cut(5, 0, 1, 1) is .None && p.cut(0, 0, 0, 1) is .None
+    assert Picture { width: 4, height: 4, rgba: [1u8] }.cut(0, 0, 1, 1) is .None
+}
+
+test "pictures under each other" {
+    let tall = stacked([plain(2, 1, Ink { r: 1.0 }), plain(3, 9, Ink {}), plain(2, 2, Ink { b: 1.0 })])
+    assert tall is .Some(p) && p.width == 2 && p.height == 3 && p.at(0, 0).r == 1.0 && p.at(1, 2).b == 1.0
+    assert stacked([]) is .None && stacked([Picture {}]) is .None
+}
+
+test "what shows through" {
+    assert !plain(8, 8, Ink {}).is_clear() && plain(8, 8, Ink {}).is_solid()
+    let half = plain(8, 8, Ink { r: 1.0, a: 0.5 })
+    assert half.is_clear() && !half.is_solid()
+    let laid = half.over(Ink { r: 1.0, g: 1.0, b: 1.0 })
+    assert laid.is_solid() && laid.at(3, 3).r == 1.0 && std.f64.abs(laid.at(3, 3).g - 0.5) < 0.01
+    assert !plain(1, 3, Ink { a: 0.0 }).is_clear()
+}
+
+test "how far two pictures are apart" {
+    let black = plain(4, 4, Ink {})
+    assert difference(black, black.clone()) == 0.0 && difference(black, plain(4, 5, Ink {})) == 1.0
+    assert near(difference(black, plain(4, 4, Ink { r: 1.0, g: 1.0, b: 1.0 })), 0.75)
+    // What cannot be seen makes no difference.
+    assert difference(plain(4, 4, Ink { r: 1.0, a: 0.0 }), plain(4, 4, Ink { b: 1.0, a: 0.0 })) == 0.0
+}
+
+test "alpha taken out of the colours again" {
+    let bytes: Vec<u8> = [64u8, 128u8, 0u8, 128u8, 7u8, 8u8, 9u8, 255u8, 0u8, 0u8, 0u8, 0u8]
+    freed(mut bytes)
+    assert bytes == [128u8, 255u8, 0u8, 128u8, 7u8, 8u8, 9u8, 255u8, 0u8, 0u8, 0u8, 0u8]
+}
+
+test "one thing in the middle of another" {
+    assert inside(200.0, 100.0, 50.0, 50.0) == Area { x: 0.0, y: 12.5, width: 50.0, height: 25.0 }
+    assert covering(200.0, 100.0, 50.0, 50.0) == Area { x: -25.0, y: 0.0, width: 100.0, height: 50.0 }
+}
+
+test "the squares that hide a text" {
+    assert cell_of(100, 50) == 12.0 && cell_of(3200, 100) == 40.0
+}

@@ -1,0 +1,102 @@
+/// Movies: what they say about themselves, pictures out of them, and smaller copies.
+namespace mac_screen
+
+/// One second of a film made for this test: 128 by 64 pixels, four red pictures and then four blue ones.
+fn test_movie() -> Vec<u8> {
+    let lines = [
+        "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMjbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEA",
+        "AAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAnJ0cmFrAAAAXHRraGQAAAADAAAAAAAA",
+        "AAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAIAAAABAAAAAAAAkZWR0cwAAABxl",
+        "bHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHqbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAA",
+        "AAAAAAAAAABWaWRlb0hhbmRsZXIAAAABlW1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAA",
+        "AVVzdGJsAAAAuXN0c2QAAAAAAAAAAQAAAKlhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAIAAQABIAAAASAAAAAAAAAABDExhdmMgbGlieDI2NAAA",
+        "AAAAAAAAAAAAAAAAAAAAAAAAGP//AAAAL2F2Y0MBQsAK/+EAF2dCwArZAgmwEQAAAwABAAADABAPEiZIAQAFaMuDyyAAAAAQcGFzcAAAAAEAAAABAAAA",
+        "FGJ0cnQAAAAAAAAYiAAAGIgAAAAYc3R0cwAAAAAAAAABAAAACAAACAAAAAAYc3RzcwAAAAAAAAACAAAAAQAAAAUAAAAcc3RzYwAAAAAAAAABAAAAAQAA",
+        "AAgAAAABAAAANHN0c3oAAAAAAAAAAAAAAAgAAAKiAAAACgAAAAsAAAAKAAAAMQAAAAoAAAALAAAACgAAABRzdGNvAAAAAAAAAAEAAANTAAAAPXVkdGEA",
+        "AAA1bWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAIaWxzdAAAAAhmcmVlAAADGW1kYXQAAAJtBgX//2ncRem95tlIt5Ys",
+        "2CDZI+7veDI2NCAtIGNvcmUgMTY0IHIzMTA4IDMxZTE5ZjkgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDIzIC0gaHR0",
+        "cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MCByZWY9MyBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MTEx",
+        "IG1lPWhleCBzdWJtZT03IHBzeT0xIHBzeV9yZD0xLjAwOjAuMDAgbWl4ZWRfcmVmPTEgbWVfcmFuZ2U9MTYgY2hyb21hX21lPTEgdHJlbGxpcz0xIDh4",
+        "OGRjdD0wIGNxbT0wIGRlYWR6b25lPTIxLDExIGZhc3RfcHNraXA9MSBjaHJvbWFfcXBfb2Zmc2V0PS0yIHRocmVhZHM9MiBsb29rYWhlYWRfdGhyZWFk",
+        "cz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBi",
+        "ZnJhbWVzPTAgd2VpZ2h0cD0wIGtleWludD04IGtleWludF9taW49MSBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTggcmM9",
+        "Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAA",
+        "LWWIhAQ8RigAChLHAAEfWOAALCEnJycnJycnXXXXXXXXXXXXXXXXXXXXXXXXgAAAAAZBmjgf4IYAAAAHQZpUB/ghgAAAAAZBmmA7wQwAAAAtZYiCAS8R",
+        "igADMTHAAF9aOAAIkMnJycnJycnXXXXXXXXXXXXXXXXXXXXXXXXgAAAABkGaOB/ghgAAAAdBmlQH+CGAAAAABkGaYDvBDA==",
+    ]
+    let all = ""
+    for l in lines { all = "${all}${l}" }
+    std.enc.base64_decode_vec(std.bytes.of_str(all), .Standard) ?? []
+}
+
+test "the film for the tests is whole" {
+    assert test_movie().len() == 1636
+}
+
+fn write_bytes(bytes: [u8], path: str) -> bool needs { mac.Value, mac.Text, Trial } {
+    let .Some(p) = mac.ns(path) else { return false }
+    Trial.write(mac.data_of(bytes), p, true)
+}
+
+@target(os: "macos")
+test "a movie, its pictures and its icon" {
+    provide { Work, Trial } {
+        let folder = trial_folder("movie")
+        defer remove_file(folder)
+        let movie = "${folder}/a.mp4"
+        assert write_bytes(test_movie(), movie)
+        let .Some(facts) = movie_facts(movie) else { assert false; return }
+        assert facts.width == 128 && facts.height == 64 && near(facts.length, 1.0) && near(facts.rate, 8.0)
+        assert play_length(movie) is .Some(s) && near(s, 1.0)
+        assert movie_picture(movie, 0.1, 64) is .Some(p) && p.width == 64 && p.at(30, 15).r > 0.8 && p.at(30, 15).b < 0.3
+        assert movie_picture(movie, 0.9, 0) is .Some(p) && p.width == 128 && p.at(60, 30).b > 0.8 && p.at(60, 30).r < 0.3
+        let made = make_icon(Making { from: movie.clone(), folder: folder.clone(), name: "one" })
+        assert made is .Ok(icon) && icon.frames == 8 && near(icon.length, 1.0) && !icon.trimmed && !icon.closes
+        assert load_film("${folder}/one.film.png") is .Some(film) && film.frames.len() == 8 && near(film.times[3], 0.125)
+        assert read_picture("${folder}/one.png", 0) is .Some(p) && p.width == STILL_SIDE && p.is_clear()
+    }
+}
+
+@target(os: "macos")
+test "files that are no movies" {
+    provide { Work } {
+        assert movie_facts("/etc/hosts") is .None && movie_facts("/perch/none.mov") is .None && play_length("/perch/none.mov") is .None
+        assert movie_picture("/etc/hosts", 0.0, 10) is .None
+        assert play_length("/System/Library/Sounds/Glass.aiff") is .Some(s) && s > 0.5 && s < 10.0
+        assert read_film("/perch/none.mov", 30.0) is .Err(_) && read_film("/etc/hosts", 30.0) is .Err(_)
+    }
+}
+
+@target(os: "macos")
+test "a smaller copy of a movie" {
+    provide { All, Trial, mac.Queue, std.Unsafe } {
+        let folder = trial_folder("export")
+        defer remove_file(folder)
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let from = "${folder}/a.mp4"
+        let to = "${folder}/b.mp4"
+        assert write_bytes(test_movie(), from)
+        let .Some(copy) = smaller_movie(from, to, .Small) else { assert false; return }
+        copy.start(7, box)
+        let .Some(note) = wait_for(box) else { assert false; return }
+        assert note.tag == 7 && exported(note) is .None
+        assert movie_facts(to) is .Some(f) && f.width == 128 && std.f64.abs(f.length - 1.0) < 0.1
+    }
+}
+
+@target(os: "macos")
+test "a copy that cannot be written says why" {
+    provide { All, Trial, mac.Queue, std.Unsafe } {
+        let folder = trial_folder("refused")
+        defer remove_file(folder)
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let from = "${folder}/a.mp4"
+        assert write_bytes(test_movie(), from)
+        let .Some(copy) = smaller_movie(from, "${folder}/none/b.mp4", .Small) else { assert false; return }
+        copy.start(1, box)
+        let .Some(note) = wait_for(box) else { assert false; return }
+        assert exported(note) is .Some(why) && why != ""
+    }
+}

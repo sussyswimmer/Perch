@@ -1,0 +1,20 @@
+/// Made-up content for pictures of the app. Nothing of it is looked up or saved.
+namespace trays
+
+/// A countdown in the middle of its time, two sessions, and two finished files.
+pub fn State.demo(now: f64) -> State {
+    State {
+        countdown: Countdown { active: true, running: true, length: 1500.0, ends_at: now + 1164.0 }
+        sessions: [
+            Session { id: "one", doing: .Permission, place: "/Users/you/Projects/Perch", terminal: "ghostty", at: now - 20.0 }
+            Session { id: "two", doing: .Working, place: "/Users/you/Projects/Website", terminal: "Apple_Terminal", at: now - 60.0 }
+        ]
+        hooks: Hooked { on: true }
+        media: Media {
+            results: [
+                Smaller { name: "Screen Recording.mov", before: 184_000_000, after: 21_400_000, path: .Some("/Users/you/Movies/Screen Recording small.mp4") }
+                Smaller { name: "Team photo.png", before: 8_200_000, after: 940_000, path: .Some("/Users/you/Pictures/Team photo small.jpg") }
+            ]
+        }
+    }
+}

@@ -1,0 +1,203 @@
+/// What the window of the cleaner does through macOS. `Hands` is kept by the loop.
+namespace sweeper_mac
+
+pub layer Loop = { mac_menus.All }
+
+/// The note of something that is dragged over the window.
+const DROP: u32 = 2
+
+/// So many icons are made in one go, so that other work of the cleaner gets its turn in between.
+const ICONS_AT_ONCE: u64 = 24
+
+/// More than any screen has: the window may be as large as the person wants it.
+const NO_MOST: f64 = 100_000.0
+
+/// A picture that was made. Its box is freed when the window has let go of it.
+@derive(Eq, Show)
+struct Box { name: str, held: world.Held }
+
+pub struct Hands {
+    /// The open window, or 0. A window that was closed and opened again is another one.
+    host: u64 = 0
+    /// The window wants the front and the keys as soon as it shows.
+    waits: bool = false
+    /// Where the window stood when it was closed.
+    at: Option<mac_menus.Area> = Option.None
+    drops: Option<mac_menus.DropSpot> = Option.None
+    /// The flags of the scan under way, one for each of its jobs.
+    halts: Vec<mac.Halt> = []
+    /// Those of the last look at the apps, and of the moves. Only the end of Perch raises them.
+    reads: Vec<mac.Halt> = []
+    moves: Vec<mac.Halt> = []
+    /// The pictures that are being made, those that are there, and those that could not be made.
+    asked: Vec<Wanted> = []
+    boxes: Vec<Box> = []
+    missing: Vec<str> = []
+    number: u64 = 0
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<sweeper.Msg, Job>) -> Hands { Hands {} }
+
+/// Brings what macOS shows in line with what the window says. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: sweeper.State, _p: prefs.Table, w: world.World, door: mac.Door, host: |sweeper.Win| -> u64, mut out: mac.Out<sweeper.Msg, Job>) needs { Loop } {
+    let shown = if s.open { host(.Cleaner) } else { 0 }
+    if shown != h.host {
+        h.end_drops()
+        h.host = shown
+        if shown != 0 { h.dress(door); out.heard.push(.Dressed) }
+    }
+    if h.host != 0 && s.dressed && mac_menus.frame_of(h.host) is .Some(at) { h.at = .Some(at) }
+    h.keep_pictures(sweeper.plates(s, w), s.held, s.is_quiet(), mut out)
+    if h.waits { h.waits = !to_front(h.host, s.open, s.dressed, mut out) }
+    out.again = out.again || (s.open && h.host == 0)
+}
+
+/// Does what the window asks for. Menus and questions are the app's to show.
+pub fn take(mut h: Hands, ask: sweeper.Ask, _s: sweeper.State, _p: prefs.Table, _w: world.World, _door: mac.Door, _host: |sweeper.Win| -> u64, mut out: mac.Out<sweeper.Msg, Job>) needs { Loop } {
+    match ask {
+        .Shared(_) | .Menu(_) | .Question(_) => {}
+        .Do(order) => out.jobs.push(.Errand { order: order.clone(), halt: h.flag_for(order.errand) })
+        .Long(order) => out.long.push(.Errand { order: order.clone(), halt: h.flag_for(order.errand) })
+        .Halt => stop(mut h.halts)
+        .Front => { mac_menus.activate_perch(); h.waits = true }
+        .Carry => { let _ = mac_menus.carry_window(h.host) }
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, s: sweeper.State, _w: world.World, _door: mac.Door, mut out: mac.Out<sweeper.Msg, Job>) needs { Loop } {
+    match n.mark() {
+        PLATE => h.take_picture(n.a.to_u64(), n.b.to_u64(), mut out)
+        DROP => h.hear_drag(mac_menus.drag_of(n), s, mut out)
+        _ => {}
+    }
+}
+
+pub fn end(mut h: Hands, _s: sweeper.State) needs { Loop } {
+    stop(mut h.halts)
+    stop(mut h.reads)
+    stop(mut h.moves)
+    h.end_drops()
+}
+
+// --- The window ----------------------------------------------------------------------------------
+
+/// The window library gives the window its clear bar with the three buttons; the rest is said here.
+priv fn Hands.dress(mut h: Hands, door: mac.Door) needs { Loop } {
+    let _ = mac_menus.set_look(h.host, .Dark)
+    let _ = mac_menus.set_size_limits(h.host, (sweeper.LEAST.w.to_f64(), sweeper.LEAST.h.to_f64()), (NO_MOST, NO_MOST))
+    let placed = if h.at is .Some(at) { mac_menus.set_frame(h.host, at) } else { false }
+    if !placed { let _ = mac_menus.center_window(h.host) }
+    h.drops = mac_menus.take_drops(h.host, mac_menus.Takes { files: true }, door.tag(DROP), door.box)
+    if h.drops is .Some(spot) { spot.allow(false) }
+}
+
+priv fn Hands.end_drops(mut h: Hands) needs { Loop } {
+    if h.drops is .Some(spot) { spot.remove() }
+    h.drops = .None
+}
+
+/// True once the window has the keys, or is not wanted any more. One that lies in the system Dock comes
+/// back first: it does not show before that, and the wait for it would have no end.
+fn to_front(host: u64, open: bool, dressed: bool, mut out: mac.Out<sweeper.Msg, Job>) -> bool needs { Loop } {
+    if !open { return true }
+    if host != 0 && dressed && mac_menus.is_in_system_dock(host) {
+        let _ = mac_menus.bring_back(host)
+        let _ = mac_menus.front_with_keys(host)
+        return true
+    }
+    if host == 0 || !dressed || !mac_menus.is_showing(host) { out.again = true; return false }
+    let _ = mac_menus.front_with_keys(host)
+    true
+}
+
+// --- An app over the window ----------------------------------------------------------------------
+
+/// The first app among the things in a drag.
+fn app_in(items: [mac_menus.Load]) -> Option<str> {
+    for one in items {
+        let path = std.text.strip_suffix(one.file, "/") catch { _ => one.file.clone() }
+        if path.ends_with(".app") { return .Some(path) }
+    }
+    .None
+}
+
+/// Only an app may be let go here. What is in a drag is told when it comes in, and when it is let go.
+priv fn Hands.hear_drag(mut h: Hands, d: mac_menus.Drag, s: sweeper.State, mut out: mac.Out<sweeper.Msg, Job>) needs { Loop } {
+    let .Some(spot) = h.drops else { return }
+    match d.phase {
+        .Entered => spot.allow(s.open && app_in(d.items).is_some())
+        .Moved => {}
+        .Left => spot.allow(false)
+        .Dropped => {
+            spot.allow(false)
+            if s.open && app_in(d.items) is .Some(path) { out.heard.push(.Drop { path }) }
+        }
+    }
+}
+
+// --- The scan -------------------------------------------------------------------------------------
+
+/// A flag for a job that can take long. A new scan begins with the list of the apps, and no job of an older
+/// one is waited for then. Those of the moves are too few to be given back before the end.
+fn Hands.flag_for(mut h: Hands, errand: sweeper.Errand) -> Option<mac.Halt> {
+    let flag = mac.Halt.new()
+    // One that could not be made reads as raised, and the job would never begin.
+    if flag.is_raised() { return .None }
+    match errand {
+        .Index { .. } => { stop(mut h.halts); h.halts.push(flag) }
+        .Rule { .. } => h.halts.push(flag)
+        .Apps { .. } => { stop(mut h.reads); h.reads.push(flag) }
+        .Orphans { .. } | .Sizes { .. } => h.reads.push(flag)
+        .Move { .. } | .MoveApp { .. } | .MoveOrphans { .. } | .Act { .. } | .Zap { .. } | .Upgrade { .. } => h.moves.push(flag)
+        _ => { flag.raise(); return .None }
+    }
+    .Some(flag)
+}
+
+/// Raises the flags of these jobs. Of those that are over it only frees them.
+fn stop(mut flags: Vec<mac.Halt>) {
+    for flag in flags { flag.raise() }
+    flags = []
+}
+
+// --- Pictures ------------------------------------------------------------------------------------
+
+/// Asks for the pictures that are wanted and not there, and frees those the window has let go of.
+fn Hands.keep_pictures(mut h: Hands, wanted: [str], held: [sweeper.Plate], quiet: bool, mut out: mac.Out<sweeper.Msg, Job>) {
+    let gone: Vec<u64> = []
+    let kept: Vec<Box> = []
+    for one in h.boxes { if held.any({ p => p.held == one.held }) { kept.push(one.clone()) } else { gone.push(one.held.number) } }
+    if !gone.is_empty() {
+        h.boxes = kept
+        out.jobs.push(.Forget(gone))
+    }
+    if quiet { h.missing = []; return }
+    let here: std.Set<str> = std.Set.new()
+    for p in held { let _ = here.insert(p.name.clone()) }
+    for one in h.asked { let _ = here.insert(one.name.clone()) }
+    for name in h.missing { let _ = here.insert(name.clone()) }
+    let batch: Vec<Wanted> = []
+    for name in wanted {
+        if here.contains(name) { continue }
+        h.number += 1
+        let one = Wanted { number: h.number, name: name.clone() }
+        h.asked.push(one.clone())
+        batch.push(one)
+        if batch.len() >= ICONS_AT_ONCE { out.jobs.push(.Plates(std.mem.replace(mut batch, []))) }
+    }
+    if !batch.is_empty() { out.jobs.push(.Plates(batch)) }
+}
+
+/// A picture is there. The number tells it from one that had the same box before.
+fn Hands.take_picture(mut h: Hands, number: u64, box: u64, mut out: mac.Out<sweeper.Msg, Job>) {
+    let .Some(one) = h.asked.find({ a => a.number == number }) else {
+        if box != 0 { out.jobs.push(.Forget([box])) }
+        return
+    }
+    let name = one.name.clone()
+    h.asked.retain({ a => a.number != number })
+    if box == 0 { h.missing.push(name); return }
+    let held = world.Held { number: box, serial: number }
+    h.boxes.push(Box { name: name.clone(), held })
+    out.heard.push(.Held(sweeper.Plate { name, held }))
+}

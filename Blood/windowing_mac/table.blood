@@ -1,0 +1,104 @@
+/// The windows of other apps that Perch knows by a number. The state only has the numbers; the handles of
+/// macOS stay here. Workers, the tap and the loop share the table.
+namespace windowing_mac
+
+struct Entry {
+    key: u64
+    /// The handle, which the table holds.
+    handle: i64
+    /// How many looks in a row nobody needed it.
+    spare: u8 = 0
+    /// The newest move somebody asked for.
+    wanted: u64 = 0
+}
+
+struct Known {
+    entries: Vec<Entry> = []
+    next: u64 = 1
+}
+
+/// Copies name the same table.
+@derive(Copy, Eq)
+pub struct Table { priv number: u64 }
+
+/// What a table needs, on any thread.
+pub layer TableWork = { mac_input.Threads, mac.Value }
+
+fn Table.new() -> Table { Table { number: match std.hot.try_box_new_shared<Known>(Known {}) { .Ok(n) => n, .Err(_) => 0 } } }
+
+/// The number of this window. The same window has the same one for as long as anybody needs it.
+fn Table.remember(t: Table, w: mac_windows.Element) -> Option<u64> needs { TableWork } {
+    surely<Known, u64>(t.number, { mut k =>
+        for e in mut k.entries {
+            if mac.Obj.of(e.handle) is .Some(obj) && (mac_windows.Element { obj }).is(w) {
+                e.spare = 0
+                return e.key
+            }
+        }
+        let key = k.next
+        k.next += 1
+        k.entries.push(Entry { key, handle: w.keep().obj.number() })
+        key
+    })
+}
+
+/// The window with this number, or None once nobody needed it any more. The caller ends it with `let_go`.
+fn Table.find(t: Table, key: u64) -> Option<mac_windows.Element> needs { TableWork } {
+    let found = surely<Known, Option<mac_windows.Element>>(t.number, { mut k =>
+        let e = k.entries.find({ e => e.key == key })?
+        let obj = mac.Obj.of(e.handle)?
+        .Some((mac_windows.Element { obj }).keep())
+    })
+    found ?? .None
+}
+
+/// A move was asked for. Gives its serial, and every earlier one of this window is over.
+fn Table.want(t: Table, key: u64) -> u64 needs { mac_input.Threads } {
+    surely<Known, u64>(t.number, { mut k =>
+        for e in mut k.entries {
+            if e.key == key {
+                e.wanted += 1
+                return e.wanted
+            }
+        }
+        0
+    }) ?? 0
+}
+
+fn Table.is_wanted(t: Table, key: u64, serial: u64) -> bool needs { mac_input.Threads } {
+    surely<Known, bool>(t.number, { mut k => k.entries.any({ e => e.key == key && e.wanted == serial }) }) ?? false
+}
+
+/// Lets go of the windows nobody needed at the last look either. A window a worker has just put down is not
+/// in the state yet, so once is not enough.
+fn Table.sweep(t: Table, needed: [u64]) needs { TableWork } {
+    let gone = surely<Known, Vec<i64>>(t.number, { mut k =>
+        let out: Vec<i64> = []
+        for e in mut k.entries {
+            if needed.any({ n => n == e.key }) { e.spare = 0 } else { e.spare += 1 }
+            if e.spare >= 2 { out.push(e.handle) }
+        }
+        k.entries.retain({ e => e.spare < 2 })
+        out
+    }) ?? []
+    for handle in gone { if mac.Obj.of(handle) is .Some(obj) { mac.Value.release(obj) } }
+}
+
+/// Lets go of all of them and of the table.
+fn Table.close(t: Table) needs { TableWork } {
+    let all = surely<Known, Vec<i64>>(t.number, { mut k =>
+        let out = [e.handle for e in k.entries]
+        k.entries = []
+        out
+    }) ?? []
+    for handle in all { if mac.Obj.of(handle) is .Some(obj) { mac.Value.release(obj) } }
+    let _ = std.hot.try_box_drop<Known>(t.number)
+}
+
+/// A window as the state knows it, or None when it does not say where it is.
+fn Table.meet(t: Table, w: mac_windows.Element, pid: i32) -> Option<windowing.Window> needs { mac_input.Threads, mac_windows.Reach } {
+    let frame = w.frame()?
+    let full = w.is_full_screen()
+    let key = t.remember(w)?
+    .Some(windowing.Window { key, pid, frame, full })
+}

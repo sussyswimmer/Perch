@@ -1,0 +1,90 @@
+/// The windows of the other apps for the page Switch Windows, and bringing one of them to the front.
+namespace palette_mac
+
+/// So many windows at most, and so many rows with the apps that have none.
+priv const MOST_WINDOWS: u64 = 40
+priv const MOST_ROWS: u64 = 48
+/// Smaller ones are no windows a person opened.
+priv const NARROWEST: f64 = 120.0
+priv const LOWEST: f64 = 80.0
+
+/// The windows on the screen first, then those elsewhere, then the apps without one.
+///
+/// A window that is not on the screen is real when a Space holds it: the tabs of a window that are not
+/// in view and what an app keeps in memory are on none. When macOS does not say, its title decides, and
+/// one that lies exactly where another does is taken for a tab of it. `titles` says whether macOS lets
+/// Perch read titles at all; then one without a title is a menu or a bubble.
+fn listed(front: [mac_windows.WindowRow], all: [mac_windows.WindowRow], apps: [mac_windows.OpenApp], titles: bool, spaces: |u32| -> Option<u64>) -> Vec<launcher.Window> {
+    let rows: Vec<mac_windows.WindowRow> = [w.clone() for w in front if is_real(w, apps)]
+    let ids = [w.id for w in rows]
+    let places = [spot(w) for w in rows]
+    for w in all {
+        if !is_real(w, apps) || ids.any({ one => one == w.id }) || (titles && w.title == "") { continue }
+        let held = spaces(w.id)
+        let here = spot(w)
+        if (held is .None || !titles) && places.any({ one => one == here }) { continue }
+        let real = match held { .Some(n) => n > 0, .None => w.title != "" }
+        if !real { continue }
+        places.push(here)
+        ids.push(w.id)
+        rows.push(w.clone())
+    }
+    let out: Vec<launcher.Window> = []
+    for w in rows {
+        if out.len() >= MOST_WINDOWS { break }
+        out.push(launcher.Window { id: "w${w.id}", pid: w.pid, app: app_name(apps, w.pid), title: w.title.clone(), is_window: true })
+    }
+    let bare = [(a.pid, a.name.clone()) for a in apps if !out.any({ w => w.pid == a.pid })]
+    bare.sort_by({ a, b => a.1.cmp(b.1) })
+    for (pid, name) in bare {
+        if out.len() >= MOST_ROWS { break }
+        out.push(launcher.Window { id: "a${pid}", pid, app: named(name), title: "", is_window: false })
+    }
+    out
+}
+
+priv fn is_real(w: mac_windows.WindowRow, apps: [mac_windows.OpenApp]) -> bool {
+    w.layer == 0 && w.alpha > 0.01 && w.frame.w >= NARROWEST && w.frame.h >= LOWEST && apps.any({ a => a.pid == w.pid })
+}
+
+/// Where a window lies, in whole points.
+priv fn spot(w: mac_windows.WindowRow) -> str { "${w.pid}:${w.frame.x.to_i64()}:${w.frame.y.to_i64()}:${w.frame.w.to_i64()}:${w.frame.h.to_i64()}" }
+
+priv fn app_name(apps: [mac_windows.OpenApp], pid: i32) -> str { if apps.find({ a => a.pid == pid }) is .Some(a) { named(a.name) } else { "App" } }
+
+priv fn named(name: str) -> str { if name == "" { "App" } else { name.clone() } }
+
+fn read_windows() -> Vec<launcher.Window> needs { Work } {
+    let me = mac_system.own_pid()
+    let apps = [a.clone() for a in mac_windows.all_apps() if a.kind == .Regular && a.pid != me]
+    let front = mac_windows.window_rows(.OnScreenNoDesktop) ?? []
+    let all = mac_windows.window_rows(.AllNoDesktop) ?? []
+    listed(front, all, apps, mac_screen.may_see(), { id => mac_windows.space_count(id) })
+}
+
+/// The number in the id of a row, or nothing for the row of an app without a window.
+fn window_in(w: launcher.Window) -> Option<u32> {
+    if !w.is_window { return .None }
+    let digits = std.text.strip_prefix(w.id, "w") catch { _ => return .None }
+    let n = std.text.parse_u64(digits) catch { _ => return .None }
+    if n <= 0xFFFF_FFFF { .Some(n.to_u32()) } else { .None }
+}
+
+/// Brings the window to the front, out of another Space if it has to. `halt` is raised when a newer one
+/// was chosen, and then this one no longer pulls at the screen.
+fn activate(w: launcher.Window, halt: mac.Halt) needs { Work } {
+    let .Some(app) = mac_windows.app_with(w.pid) else { return }
+    if app.hidden { let _ = mac_windows.hide_app(w.pid, false) }
+    if window_in(w) is .Some(number) {
+        // Its name and place as they are now: both are how the app's own list of windows is searched.
+        let now = mac_windows.window_row(number)
+        let title = if now is .Some(row) && row.title != "" { row.title.clone() } else { w.title.clone() }
+        let frame = if now is .Some(row) { row.frame } else { place.Rect {} }
+        let _ = mac_windows.bring_window(w.pid, number, title, frame, { || !halt.is_raised() })
+        return
+    }
+    // The way the Dock does it: an app without a window makes a new one when it is opened again.
+    if app.path != "" { let _ = mac_windows.open_path(app.path); return }
+    mac_windows.bring_to_front(w.pid)
+    let _ = mac_windows.activate_app(w.pid, false)
+}

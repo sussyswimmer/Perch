@@ -1,0 +1,235 @@
+/// The talk with Perch Listen, the program that turns speech into text. It reads one request per line and
+/// answers each with one line, both JSON:
+///
+///     {"id":1,"op":"load","models":"/…/Speech/parakeet-ultra-1"}   ->  {"id":1,"ok":true,"ms":840}
+///     {"id":2,"op":"text","audio":"/…/take.f32"}                   ->  {"id":2,"ok":true,"text":"…","ms":120}
+///
+/// What is here is only what to say, what came back and how long to wait. It starts nothing itself.
+namespace dictate
+
+/// The first load makes the model ready for this Mac, which takes its time.
+pub const LOAD_TIME: f64 = 240.0
+pub const TEXT_TIME: f64 = 90.0
+/// With nothing to do for this long the helper goes, and the memory of the model with it.
+pub const REST_TIME: f64 = 600.0
+
+pub const HELPER_MISSING: str = "Perch Listen is missing from this copy of Perch."
+pub const HELPER_STOPPED: str = "Perch Listen stopped."
+pub const HELPER_LATE: str = "Perch Listen did not answer in time."
+pub const HELPER_DEAF: str = "Perch Listen could not be reached."
+
+/// Why the helper did not start, in words.
+pub fn not_started(reason: str) -> str { if reason == "" { "Perch Listen did not start." } else { "Perch Listen did not start. ${reason}" } }
+
+@derive(Eq, Show, std.Json)
+pub struct Answer {
+    pub id: i64
+    pub ok: bool
+    pub text: Option<str> = Option.None
+    pub error: Option<str> = Option.None
+    pub ms: Option<i64> = Option.None
+}
+
+fn Answer.failure(text: str) -> Answer { Answer { id: 0, ok: false, error: .Some(text.clone()) } }
+
+priv const LINE_END: u8 = 0x0A
+
+/// Puts the pieces a pipe hands over together again. Each whole line is one answer. A line that is none is
+/// passed over.
+@derive(Eq, Show)
+pub struct Framer { pending: Vec<u8> = [] }
+
+pub fn Framer.feed(mut f: Framer, bytes: [u8]) -> Vec<Answer> {
+    let out: Vec<Answer> = []
+    for b in bytes {
+        if b != LINE_END { f.pending.push(b); continue }
+        let line = std.mem.replace(mut f.pending, [])
+        let answer = std.json.decode_bytes<Answer>(line) catch { _ => continue }
+        out.push(move answer)
+    }
+    out
+}
+
+@derive(std.Json)
+priv struct LoadLine { id: i64, op: str, models: str }
+@derive(std.Json)
+priv struct TextLine { id: i64, op: str, audio: str }
+
+/// A whole request with the end of its line.
+fn load_line(id: i64, models: str) -> str { "${std.json.encode(LoadLine { id, op: "load", models: models.clone() })}\n" }
+fn text_line(id: i64, audio: str) -> str { "${std.json.encode(TextLine { id, op: "text", audio: audio.clone() })}\n" }
+
+/// Who waits for an answer.
+@derive(Eq, Show)
+pub enum Asker {
+    /// Nobody: the model is loaded while the person speaks.
+    Nobody
+    /// The model was just put in place and is tried for the first time.
+    Fetched { run: u64 }
+    Take { take: u64 }
+    /// Another feature, by the name it gave.
+    Other { name: str }
+}
+
+/// What is to be done with the helper. Each start of it has its own number.
+@derive(Eq, Show)
+pub enum Step {
+    Start { child: u64 }
+    Send { child: u64, line: str }
+    Stop { child: u64 }
+    Answered { asker: Asker, answer: Answer }
+}
+
+@derive(Copy)
+priv enum Stage { Loading, Reading }
+
+priv struct Waiting {
+    id: i64
+    child: u64
+    asker: Asker
+    stage: Stage
+    /// The recording that is read once the model is loaded, or "".
+    audio: str
+    models: str
+    until: f64
+    /// It was asked before, of a helper that had ended unseen.
+    again: bool
+}
+
+pub struct Listener {
+    /// The number of the helper that runs, or 0.
+    child: u64 = 0
+    children: u64 = 0
+    ids: i64 = 0
+    /// The folder of the model the helper has loaded, or "".
+    loaded: str = ""
+    framer: Framer = Framer {}
+    waiting: Vec<Waiting> = []
+    /// When the helper goes for want of work, or 0.
+    rest_at: f64 = 0.0
+}
+
+pub fn Listener.runs(l: Listener) -> bool { l.child != 0 }
+/// The helper that runs, or 0.
+pub fn Listener.running(l: Listener) -> u64 { l.child }
+pub fn Listener.waits(l: Listener) -> bool { !l.waiting.is_empty() }
+
+/// When something has to happen without word from the helper, or 0.
+pub fn Listener.due(l: Listener) -> f64 {
+    let first = l.rest_at
+    for one in l.waiting { if first == 0.0 || one.until < first { first = one.until } }
+    first
+}
+
+/// Loads the model, unless the running helper has it. The helper starts when it does not run.
+pub fn Listener.load(mut l: Listener, asker: Asker, models: str, now: f64, mut out: Vec<Step>) { l.ask(asker, models, "", false, now, mut out) }
+
+/// The words of the recording in `audio`. The model is loaded before, when it is not yet.
+pub fn Listener.read(mut l: Listener, asker: Asker, models: str, audio: str, now: f64, mut out: Vec<Step>) { l.ask(asker, models, audio, false, now, mut out) }
+
+priv fn Listener.ask(mut l: Listener, asker: Asker, models: str, audio: str, again: bool, now: f64, mut out: Vec<Step>) {
+    if l.child == 0 {
+        l.children += 1
+        l.child = l.children
+        l.loaded = ""
+        l.framer = Framer {}
+        out.push(.Start { child: l.child })
+    }
+    let is_loaded = l.loaded == models && models != ""
+    if is_loaded && audio == "" {
+        out.push(.Answered { asker: asker.clone(), answer: Answer { id: 0, ok: true } })
+        return
+    }
+    l.send(asker, models, audio, if is_loaded { Stage.Reading } else { Stage.Loading }, again, now, mut out)
+}
+
+priv fn Listener.send(mut l: Listener, asker: Asker, models: str, audio: str, stage: Stage, again: bool, now: f64, mut out: Vec<Step>) {
+    l.ids += 1
+    // Whatever asks keeps the helper from going to rest.
+    l.rest_at = 0.0
+    let (line, time) = match stage {
+        .Loading => (load_line(l.ids, models), LOAD_TIME)
+        .Reading => (text_line(l.ids, audio), TEXT_TIME)
+    }
+    l.waiting.push(Waiting { id: l.ids, child: l.child, asker: asker.clone(), stage, audio: audio.clone(), models: models.clone(), until: now + time, again })
+    out.push(.Send { child: l.child, line })
+}
+
+/// Bytes from the helper. What an earlier one still says is nobody's answer any more.
+pub fn Listener.heard(mut l: Listener, child: u64, bytes: [u8], now: f64, mut out: Vec<Step>) {
+    if child != l.child { return }
+    for answer in l.framer.feed(bytes) { l.answered(answer, now, mut out) }
+}
+
+priv fn Listener.answered(mut l: Listener, answer: Answer, now: f64, mut out: Vec<Step>) {
+    let .Some(at) = l.waiting.find_index({ one => one.id == answer.id }) else { return }
+    let one = l.waiting.remove(at) catch { _ => return }
+    if one.stage is .Loading && answer.ok {
+        l.loaded = one.models.clone()
+        if one.audio != "" {
+            l.send(one.asker, one.models, one.audio, .Reading, one.again, now, mut out)
+            return
+        }
+    }
+    if l.waiting.is_empty() { l.rest_at = now + REST_TIME }
+    out.push(.Answered { asker: one.asker.clone(), answer: answer.clone() })
+}
+
+/// The helper did not start, or cannot be written to any more. Those who wait for this one are told why. One
+/// that took its place keeps its own.
+pub fn Listener.broken(mut l: Listener, child: u64, why: str, mut out: Vec<Step>) {
+    if l.child == child { l.forget_child(); out.push(.Stop { child }) }
+    l.fail(child, why, mut out)
+}
+
+/// The helper ended.
+pub fn Listener.gone(mut l: Listener, child: u64, mut out: Vec<Step>) {
+    if l.child == child { l.forget_child() }
+    l.fail(child, HELPER_STOPPED, mut out)
+}
+
+/// The helper had ended by itself before the last request reached it, which shows only when it is written to.
+/// What was asked of it is asked again of a new one. Once: a helper that ends each time it starts would
+/// never stop starting.
+pub fn Listener.was_gone(mut l: Listener, child: u64, now: f64, mut out: Vec<Step>) {
+    if l.child == child { l.forget_child() }
+    for one in std.mem.replace(mut l.waiting, []) {
+        if one.child != child { l.waiting.push(one.clone()) }
+        else if one.again { out.push(.Answered { asker: one.asker.clone(), answer: Answer.failure(HELPER_STOPPED) }) }
+        else { l.ask(one.asker, one.models, one.audio, true, now, mut out) }
+    }
+}
+
+/// Ends the helper. Whoever still waits is told that it stopped.
+pub fn Listener.stop(mut l: Listener, mut out: Vec<Step>) {
+    let child = l.child
+    if child == 0 { return }
+    l.forget_child()
+    out.push(.Stop { child })
+    l.fail(child, HELPER_STOPPED, mut out)
+}
+
+priv fn Listener.forget_child(mut l: Listener) {
+    l.child = 0
+    l.loaded = ""
+    l.rest_at = 0.0
+    l.framer = Framer {}
+}
+
+priv fn Listener.fail(mut l: Listener, child: u64, why: str, mut out: Vec<Step>) {
+    for one in std.mem.replace(mut l.waiting, []) {
+        if one.child == child { out.push(.Answered { asker: one.asker.clone(), answer: Answer.failure(why) }) } else { l.waiting.push(one.clone()) }
+    }
+}
+
+/// Looks at the clock. A helper that does not answer is stuck: it goes, and the next request starts
+/// another. One with nothing to do goes too.
+pub fn Listener.look(mut l: Listener, now: f64, mut out: Vec<Step>) {
+    if l.waiting.find_index({ one => now >= one.until }) is .Some(at) {
+        let one = l.waiting.remove(at) catch { _ => return }
+        out.push(.Answered { asker: one.asker.clone(), answer: Answer.failure(HELPER_LATE) })
+        l.stop(mut out)
+        return
+    }
+    if l.rest_at != 0.0 && now >= l.rest_at && l.waiting.is_empty() { l.stop(mut out) }
+}

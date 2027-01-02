@@ -1,0 +1,145 @@
+/// The tiles of the next events, of the switches and of the screen time.
+namespace outside
+
+/// A date of the calendar by a form of letters, in the language of this Mac.
+fn day_text(day: i64, form: str, here: almanac.Here) -> str { almanac.date_text(almanac.instant(here.zone, day, 43200).to_f64(), here.zone, here.dates, form) }
+
+// The next events.
+
+fn events_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    t.shell(mut v, "events", one.size.units()) { mut v =>
+        let wide = one.size == .Wide
+        let u = t.u()
+        v.row("row", ui.Box { w: .Fill, gap: 8.0 * u, align: .Center, pad: ui.Insets.xy(9.0 * u, 0.0) }) { mut v =>
+            if wide {
+                v.col("day", ui.Box { w: pt(34.0 * u), gap: -2.0 * u, align: .Center }) { mut v =>
+                    let color = if t.look.is_vivid() { film.paint(t.accent()) } else { t.fg() }
+                    figures(t, mut v, "week", almanac.date_text(w.now(), w.here.zone, w.here.dates, "EEE").upper(), 8.5, color, .Bold)
+                    figures(t, mut v, "number", almanac.date_text(w.now(), w.here.zone, w.here.dates, "d"), 22.0, t.fg(), .Bold)
+                }
+            }
+            let room = (t.h * one.size.units()).round().to_f32() - (if wide { 60.0 } else { 18.0 }) * u
+            v.col("list", ui.Box { w: .Fill, gap: 3.0 * u }) { mut v =>
+                match s.agenda.access {
+                    .NotAsked => advice(t, mut v, "Calendar is off", "Click to let Perch read your events")
+                    .Denied => advice(t, mut v, "No calendar access", "Click to open Privacy settings")
+                    .Granted => {
+                        if s.agenda.items.is_empty() { advice(t, mut v, "Nothing coming up", "No events in the next 7 days") }
+                        for i in 0..s.agenda.items.len() { coming(s.agenda.items[i], i, t, w, room, mut v) }
+                    }
+                }
+            }
+        }
+    }
+    v.on_click(wrap(.OpenCalendar))
+}
+
+priv fn advice<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, title: str, detail: str) {
+    v.col("advice", ui.Box { w: .Fill, gap: 2.0 * t.u() }) { mut v =>
+        t.text(mut v, "title", title, 10.5, t.fg(), .Semibold)
+        lines(mut v, "detail", detail, t.type_of(8.5), t.dim(), .Fill)
+    }
+}
+
+/// An event in the ink, not in its calendar's color.
+priv fn coming<M: std.Storable>(e: Event, i: u64, t: film.Tile, w: world.World, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    v.row_ix(i, ui.Box { w: .Fill, gap: 5.0 * u, align: .Center }) { mut v =>
+        v.rect("mark", ui.Box { w: pt(2.0 * u), h: pt(11.0 * u), style: v.style(ui.Style { corners: .Capsule, bg: .Some(t.dim()) }) })
+        let at = when(e, w.here)
+        let left = room - 12.0 * u - 2.0 - v.measure_text(at, even(t.type_of(8.0)))
+        v.row("title", ui.Box { w: .Fill }) { mut v => line(t, mut v, "text", e.title, 10.0, t.fg(), .Semibold, left) }
+        figures(t, mut v, "when", at, 8.0, t.dim(), .Medium)
+    }
+}
+
+// The switches.
+
+fn toggles_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    t.shell(mut v, "toggles", one.size.units()) { mut v =>
+        v.row("row", ui.Box { w: .Hug, gap: 5.0 * t.u(), align: .Center }) { mut v =>
+            for id in shown_switches(one) {
+                if switch_of(id) is .Some(it) { toggle(it, it.sort != .Once && s.is_on(id, p, w), t, mut v, wrap(.Press { id: id.clone() })) }
+            }
+        }
+    }
+}
+
+/// On is a solid rounded block in the tile's ink; off is a hairline box.
+priv fn toggle<M: std.Storable>(it: Switch, on: bool, t: film.Tile, mut v: ui.View<M>, move msg: M) {
+    let u = t.u()
+    let ink = if !on { t.fg() } else if t.is_light() { film.paint(film.WHITE) } else { film.paint(film.BLACK) }
+    let look = ui.Style {
+        radius: film.RADIUS_M * u, squircle: true, border_w: 1.0, border: .Some(if on { t.fg() } else { t.shade(0.14) })
+        bg: .Some(if on { t.fg() } else { ui.Color.clear() }), ..pressable()
+    }
+    v.row(it.id, ui.Box { w: pt(34.0 * u), h: pt(34.0 * u), align: .Center, justify: .Center, style: v.style(look) }) { mut v => glyph(mut v, "symbol", it.symbol, 13.0 * u, ink, 3u8) }
+    v.on_click(move msg)
+    if it.sort != .Once { v.describe_switch(on) }
+    v.describe_label(it.title)
+    film.tip(mut v, if it.sort == .Once { it.title } else { "${it.title}: ${if on { "on" } else { "off" }}" })
+}
+
+// The screen time.
+
+/// The name of an app from its path, without asking the Mac.
+priv fn name_in(path: str) -> str {
+    let parts = path.split("/")
+    let last = ""
+    for part in parts { last = part.clone() }
+    last.strip_suffix(".app") ?? last
+}
+
+fn usage_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    t.shell(mut v, "usage", one.size.units()) { mut v =>
+        let u = t.u()
+        let top = s.usage.top(3, w.here)
+        v.row("row", ui.Box { w: .Fill, gap: 7.0 * u, align: .Center, pad: ui.Insets.xy(8.0 * u, 0.0) }) { mut v =>
+            v.col("today", ui.Box { w: pt(38.0 * u), gap: u }) { mut v =>
+                t.label(mut v, "label", "Today")
+                let total = span(s.usage.total(0, w.here))
+                let font = fitting(mut v, total, 13.0 * u, .Bold, 38.0 * u, 0.7)
+                v.text("total", total, v.style(ui.Style { color: .Some(t.fg()), font: even(font) }))
+            }
+            let room = (t.h * one.size.units()).round().to_f32() - 61.0 * u - (if one.size == .Wide { 77.0 } else { 0.0 }) * u
+            v.col("apps", ui.Box { w: .Fill, gap: 2.0 * u }) { mut v =>
+                if top.is_empty() { t.text(mut v, "none", if p.flag(prefs.SCREEN_TIME_ENABLED) { "Nothing counted yet" } else { "The count is off" }, 8.5, t.dim()) }
+                let most = if top.is_empty() { 1.0 } else { top[0].1.max(1.0) }
+                for i in 0..top.len() {
+                    let (path, seconds) = (top[i].0.clone(), top[i].1)
+                    v.row_ix(i, ui.Box { w: .Fill, h: pt(11.0 * u), gap: 3.0 * u, align: .Center }) { mut v =>
+                        v.icon_styled("icon", path, ui.Size { w: 11.0 * u, h: 11.0 * u }, ui.IconSpec { kind: .File }, v.style(ui.Style {}))
+                        v.decorative()
+                        let said = span(seconds)
+                        let long = room - 17.0 * u - v.measure_text(said, even(t.type_of(7.0, .Semibold)))
+                        v.row("track", ui.Box { w: .Fill, h: pt(5.0 * u) }) { mut v =>
+                            v.rect("bar", ui.Box { w: pt((long * (seconds / most).to_f32()).max(3.0)), h: .Fill, style: v.style(ui.Style { corners: .Capsule, bg: .Some(t.shade(0.72)) }) })
+                        }
+                        figures(t, mut v, "time", said, 7.0, t.dim(), .Semibold)
+                    }
+                    v.describe_label("${name_in(path)} ${span(seconds)}")
+                    film.tip(mut v, name_in(path))
+                }
+            }
+            if one.size == .Wide { week(s, t, w, mut v) }
+        }
+    }
+    v.describe_label("Screen time today ${span(s.usage.total(0, w.here))}")
+}
+
+/// Seven bars: the total of each of the last seven days, today last.
+priv fn week<M: std.Storable>(s: State, t: film.Tile, w: world.World, mut v: ui.View<M>) {
+    let u = t.u()
+    let totals: Vec<f64> = [s.usage.total(6 - i, w.here) for i in 0..7i64]
+    let most: f64 = 1.0
+    for x in totals { most = most.max(x) }
+    v.col("week", ui.Box { w: pt(70.0 * u), gap: 2.0 * u, align: .Center }) { mut v =>
+        v.row("bars", ui.Box { w: .Fill, h: pt(30.0 * u), gap: 2.0 * u, align: .End }) { mut v =>
+            for i in 0..totals.len() {
+                let look = ui.Style { radius: 1.5, bg: .Some(if i == 6 { t.fg() } else { t.shade(0.35) }) }
+                v.rect("bar-${i}", ui.Box { w: .Fill, h: pt((30.0 * u * (totals[i] / most).to_f32()).max(2.0)), style: v.style(look) })
+            }
+        }
+        t.label(mut v, "label", "7 days")
+    }
+}

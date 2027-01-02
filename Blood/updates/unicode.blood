@@ -1,0 +1,151 @@
+/// Turning the bytes of an answer into text.
+namespace updates
+
+/// How many bytes one unit of a wide encoding takes, and which byte of it comes first.
+@derive(Copy, Eq)
+priv struct Wide { size: u64, big: bool }
+
+/// Text in UTF-16 or UTF-32, or none when a unit stands for no character. Bytes left over at the end
+/// are dropped.
+priv fn from_wide(data: [u8], wide: Wide) -> Option<str> {
+    let out: str = ""
+    let high: u32 = 0
+    for at in 0..data.len() / wide.size {
+        let unit: u32 = 0
+        for i in 0..wide.size {
+            let from = if wide.big { i } else { wide.size - 1 - i }
+            unit = unit % 0x100_0000 * 256 + data[at * wide.size + from].to_u32()
+        }
+        let first = unit >= 0xd800 && unit <= 0xdbff
+        let second = unit >= 0xdc00 && unit <= 0xdfff
+        if unit > 0x10_ffff || second != (high != 0) || wide.size == 4 && first { return .None }
+        if first {
+            high = unit
+            continue
+        }
+        std.text.push_scalar(mut out, if second { 0x1_0000 + (high - 0xd800) * 0x400 + (unit - 0xdc00) } else { unit })
+        high = 0
+    }
+    if high == 0 { .Some(out) } else { .None }
+}
+
+priv fn from_utf8(data: [u8]) -> Option<str> { try std.text.from_utf8_slice(data) }
+
+/// What the mark at the start of a file says about the rest, and how long the mark is.
+priv fn marked(data: [u8]) -> Option<(Wide, u64)> {
+    let marks: [([u8], Wide); 5] = [
+        ([0, 0, 0xfe, 0xff], Wide { size: 4, big: true })
+        ([0xff, 0xfe, 0, 0], Wide { size: 4, big: false })
+        ([0xef, 0xbb, 0xbf], Wide { size: 1, big: false })
+        ([0xfe, 0xff], Wide { size: 2, big: true })
+        ([0xff, 0xfe], Wide { size: 2, big: false })
+    ]
+    for (mark, wide) in marks {
+        if data.len() >= mark.len() && data[0..mark.len()] == mark { return .Some((wide, mark.len())) }
+    }
+    .None
+}
+
+/// The text of a JSON file. Without a mark, the zero bytes of its first character tell the encoding.
+priv fn json_text(data: [u8]) -> Option<str> {
+    if marked(data) is .Some((wide, skip)) {
+        let rest = data[skip..data.len()]
+        return if wide.size == 1 { from_utf8(rest) } else { from_wide(rest, wide) }
+    }
+    let zero: Vec<bool> = [b == 0 for b in data[0..std.num.min(data.len(), 4)]]
+    if zero.len() == 4 {
+        if zero[0] && zero[1] && zero[2] { return from_wide(data, Wide { size: 4, big: true }) }
+        if zero[1] && zero[2] && zero[3] { return from_wide(data, Wide { size: 4, big: false }) }
+        if zero[0] && zero[2] { return from_wide(data, Wide { size: 2, big: true }) }
+        if zero[1] && zero[3] { return from_wide(data, Wide { size: 2, big: false }) }
+    } else if zero.len() > 1 {
+        if zero[0] { return from_wide(data, Wide { size: 2, big: true }) }
+        if zero[1] { return from_wide(data, Wide { size: 2, big: false }) }
+    }
+    from_utf8(data)
+}
+
+/// What bytes 0x80 to 0x9f stand for in windows-1252.
+const WINDOWS: [u32; 32] = [
+    0x20ac, 0x81, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8d, 0x017d, 0x8f,
+    0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x9d, 0x017e, 0x0178,
+]
+
+/// Text with one byte for each character.
+priv fn from_bytes(data: [u8], name: str) -> Option<str> {
+    let windows = name.starts_with("windows") || name.starts_with("cp")
+    let out: str = ""
+    for b in data {
+        let code = b.to_u32()
+        if code >= 0x80 && name.contains("ascii") { return .None }
+        if windows && code >= 0x80 && code < 0xa0 {
+            code = WINDOWS[(code - 0x80).to_u64()]
+            // Five places of the table are empty.
+            if code < 0x100 { return .None }
+        }
+        std.text.push_scalar(mut out, code)
+    }
+    .Some(out)
+}
+
+/// What the first line of an XML file says: `<?xml version="1.0" encoding="utf-8"?>`. The name of the
+/// encoding in small letters, "" when there is none, and none when the line is not as it should be.
+priv fn declared(line: str) -> Option<str> {
+    let rest = line.clone()
+    let encoding = ""
+    let order = ["version", "encoding", "standalone"]
+    let next: u64 = 0
+    while true {
+        let name = std.text.trim_start(rest)
+        if name.is_empty() { break }
+        // A part follows the one before it after a blank.
+        if name.len() == rest.len() { return .None }
+        let at = name.find("=") ?? 0
+        let key = std.text.trim_end(name[0..at].clone())
+        while next < 3 && order[next] != key {
+            if next == 0 { return .None }
+            next += 1
+        }
+        if at == 0 || next == 3 { return .None }
+        next += 1
+        let value = std.text.trim_start(name[at + 1..name.len()].clone())
+        if value.len() < 2 || value[0..1] != "\"" && value[0..1] != "'" { return .None }
+        let end = value[1..value.len()].find(value[0..1]) ?? std.u64.MAX
+        if end == std.u64.MAX { return .None }
+        let word = value[1..1 + end].clone()
+        rest = value[end + 2..value.len()].clone()
+        let good = match key {
+            "version" => word.starts_with("1.") && std.bytes.of_str(word[2..word.len()]).all({ b => b >= '0' && b <= '9' })
+            "standalone" => word == "yes" || word == "no"
+            _ => !word.is_empty()
+        }
+        if !good { return .None }
+        if key == "encoding" { encoding = std.text.ascii_lower_str(word) }
+    }
+    if next == 0 { .None } else { .Some(encoding) }
+}
+
+/// The text of an XML file, in the encoding its mark or its first line names.
+priv fn xml_text(data: [u8]) -> Option<str> {
+    let start: u64 = 0
+    let wide = Wide { size: 1, big: false }
+    if marked(data) is .Some((found, skip)) && found.size < 4 {
+        wide = found
+        start = skip
+    } else if data.len() >= 4 {
+        if data[0..4] == [0x3c, 0, 0x3f, 0] { wide = Wide { size: 2, big: false } }
+        if data[0..4] == [0, 0x3c, 0, 0x3f] { wide = Wide { size: 2, big: true } }
+    }
+    let rest = data[start..data.len()]
+    let head = if wide.size == 2 { from_wide(rest, wide)? } else { from_bytes(rest[0..std.num.min(rest.len(), 1000)], "iso-8859-1")? }
+    let name = ""
+    if head.starts_with("<?xml") && head.len() > 5 && " \t\r\n".contains(head[5..6]) {
+        name = declared(head[5..head.find("?>") ?? 5].clone())?
+    }
+    match name {
+        "" | "utf-8" | "utf8" => if wide.size == 2 { .Some(head) } else { from_utf8(rest) }
+        "utf-16" => if wide.size == 2 { .Some(head) } else { .None }
+        "iso-8859-1" | "iso-latin-1" | "latin1" | "us-ascii" | "ascii" | "windows-1252" | "cp1252" => if wide.size == 2 { .None } else { from_bytes(rest, name) }
+        _ => .None
+    }
+}

@@ -1,0 +1,83 @@
+namespace switcher
+
+priv struct Desk { s: State, sent: Vec<Msg> = [] }
+
+priv fn shown_panel(d: Desk, mut v: ui.View<Msg>) { draw(.Panel, d.s, world.World.new(0.0), film.Pictures {}, mut v, { move m => m }) }
+
+priv fn keep(mut d: Desk, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { d.sent.push(move m); c }
+
+test "a press on a card picks it, and the pointer is told only when it comes to another" {
+    let d = Desk { s: demo(true) }
+    let w = ui.Scene.open<Msg>(4096, d.s.plan.w.to_f32(), d.s.plan.h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, shown_panel)
+    for i in 0..d.s.entries.len() {
+        let c = d.s.plan.cards[i]
+        let (x, y) = ((c.x + 10.0).to_f32(), (c.y + c.h - 12.0).to_f32())
+        d.sent = []
+        d.s.over = ""
+        w.input_with(mut d, .Move { x, y }, shown_panel, keep)
+        assert d.sent.len() == 1 && d.sent[0] is .Over { id } && id == d.s.entries[i].id
+        d.s.over = d.s.entries[i].id.clone()
+        d.sent = []
+        w.input_with(mut d, .Move { x: x + 2.0, y }, shown_panel, keep)
+        assert d.sent.is_empty()
+        w.input_with(mut d, .Down { x, y }, shown_panel, keep)
+        let _ = w.step_with(d, mut sh, ui.OutlineText {}, shown_panel)
+        w.input_with(mut d, .Up { x, y }, shown_panel, keep)
+        assert d.sent.len() == 1 && d.sent[0] is .Pick { id } && id == d.s.entries[i].id
+    }
+    // Between the cards there is nothing.
+    d.sent = []
+    w.input_with(mut d, .Move { x: 4.0, y: 4.0 }, shown_panel, keep)
+    assert d.sent.len() == 1 && d.sent[0] is .Over { id } && id == ""
+}
+
+test "a long title loses its middle" {
+    let text = "Übergröße.txt"
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    assert without_middle(text, cuts, 1) == "Ü\u{2026}" && without_middle(text, cuts, 6) == "Übe\u{2026}txt" && without_middle(text, cuts, 7) == "Über\u{2026}txt"
+}
+
+test "the pictures a window wants" {
+    let s = demo(true)
+    s.entries[0].picture = .Some(world.Held { number: 4, serial: 2 })
+    s.entries[2].path = ""
+    let all = pictures(.Panel, s)
+    assert all[0] == film.Want { name: "w0", source: .Held { number: 4, serial: 2 }, w: picture_width(s.entries[0], s.plan.picture), h: s.plan.picture, fit: .Inside }
+    assert all.len() == 1 + 2 * 6 + 1
+    assert all[1].name == "big /System/Applications/Notes.app" && all[1].w == 99.0 && all[2].name == "small /System/Applications/Notes.app" && all[2].w == 28.0
+    let twins = pictures(.Panel, demo(true, true))
+    assert twins.len() == 2 * 3 + 1
+    // They stay painted after it went, and go with the pictures.
+    let w = world.World.new(10.0)
+    let out: Vec<Ask> = []
+    update(mut s, .Key(.Cancel), prefs.Table.new(), w, mut out)
+    assert pictures(.Panel, s) == all
+    w.here.now = 101.0
+    update(mut s, .Due, prefs.Table.new(), w, mut out)
+    assert pictures(.Panel, s).is_empty()
+}
+
+test "the report says what is listed and no title" {
+    let s = demo(true, true)
+    let scan = Scan { entries: [s.entries[1].clone(), s.entries[4].clone()], on_screen: 3, off_screen: 9, kept: 2, bare: 1 }
+    let out = scan.report(Facts { trusted: true, see: false, spaces_known: true, screen_w: 1280.0, screen_h: 800.0, here: [2u32] })
+    assert out == [
+        "accessibility allowed, screen recording not allowed", "spaces lookup found", "on screen 3, off screen kept 2 of 9, apps without a window 1"
+        "w1 Safari pid 2 at 0,0 1440x900 title 9 chars, on this Space", "a99 Finder, no window", "panel 584x276, 1 rows, pictures 176 pt high"
+    ]
+}
+
+test "the look at the permissions rests while the page is out of sight and while the screens sleep" {
+    let (p, w, s) = (prefs.Table.new(), world.World.new(0.0), State {})
+    p.set_flag(prefs.SWITCHER, true)
+    for (seen, asleep, timers) in [(false, false, 0u64), (true, false, 1), (true, true, 0)] {
+        let sh = runner.Shell.new<u8, u8>()
+        s.in_sight = seen
+        w.asleep = asleep
+        pane_timer(s, p, w, mut sh, { move _m => 0u8 })
+        assert sh.everies.len() == timers
+    }
+}

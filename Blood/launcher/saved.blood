@@ -1,0 +1,192 @@
+/// JSON as the lists the app saves are read: snippets, quicklinks and hot keys. This forgives more
+/// than `tidy_json` does: what no field asks for is only stepped over, so a fault in it costs nothing.
+namespace launcher
+
+enum Saved {
+    Null
+    Flag
+    /// As it stands in the file.
+    Number(Vec<u8>)
+    /// With its quotes and its escapes.
+    Text(Vec<u8>)
+    List(Vec<Saved>)
+    Table(Vec<Member>)
+}
+
+struct Member { name: Vec<u8>, value: Saved }
+
+/// The fields of one table as they stand in the file, their names read.
+struct Fields { all: Vec<(str, Saved)> }
+
+priv struct Walker { bytes: Vec<u8>, at: u64 = 0 }
+
+/// The one value of a file, in any of the encodings JSON may have.
+fn read_saved(file: [u8]) -> Option<Saved> {
+    let w = Walker { bytes: as_utf8(file)? }
+    let value = w.value(0)?
+    w.skip()
+    if w.at < w.bytes.len() { .None } else { .Some(value) }
+}
+
+/// The byte at the place of the walker. Nothing at the end.
+priv fn Walker.now(w: Walker) -> Option<u8> { if w.at < w.bytes.len() { .Some(w.bytes[w.at]) } else { .None } }
+
+priv fn Walker.is_at(w: Walker, b: u8) -> bool { w.at < w.bytes.len() && w.bytes[w.at] == b }
+
+priv fn Walker.skip(mut w: Walker) {
+    while w.is_at(' ') || w.is_at('\n') || w.is_at('\r') || w.is_at('\t') { w.at += 1 }
+}
+
+priv fn Walker.takes(mut w: Walker, b: u8) -> bool {
+    if !w.is_at(b) { return false }
+    w.at += 1
+    true
+}
+
+priv fn Walker.word(mut w: Walker, word: str, value: Saved) -> Option<Saved> {
+    for i in 0..word.len() { if !w.takes(word.byte(i)) { return .None } }
+    .Some(value.clone())
+}
+
+priv fn Walker.value(mut w: Walker, depth: u64) -> Option<Saved> {
+    w.skip()
+    match w.now()? {
+        '{' => if depth >= DEEPEST { .None } else { w.table(depth + 1) }
+        '[' => if depth >= DEEPEST { .None } else { w.list(depth + 1) }
+        '"' => .Some(.Text(w.quoted()?))
+        't' => w.word("true", .Flag)
+        'f' => w.word("false", .Flag)
+        'n' => w.word("null", .Null)
+        b => if b == '-' || (b >= '0' && b <= '9') { .Some(.Number(w.number())) } else { .None }
+    }
+}
+
+/// A list may end in a comma.
+priv fn Walker.list(mut w: Walker, depth: u64) -> Option<Saved> {
+    w.at += 1
+    let out: Vec<Saved> = []
+    loop {
+        w.skip()
+        if w.takes(']') { return .Some(.List(out)) }
+        out.push(w.value(depth)?)
+        w.skip()
+        if w.takes(',') { continue }
+        return if w.takes(']') { .Some(.List(out)) } else { .None }
+    }
+}
+
+/// A table may end in a comma.
+priv fn Walker.table(mut w: Walker, depth: u64) -> Option<Saved> {
+    w.at += 1
+    let out: Vec<Member> = []
+    loop {
+        w.skip()
+        if w.takes('}') { return .Some(.Table(out)) }
+        if !w.is_at('"') { return .None }
+        let name = w.quoted()?
+        w.skip()
+        if !w.takes(':') { return .None }
+        let value = w.value(depth)?
+        out.push(Member { name, value })
+        w.skip()
+        if w.takes(',') { continue }
+        return if w.takes('}') { .Some(.Table(out)) } else { .None }
+    }
+}
+
+/// A digit or a minus sign, and all that may stand in a number.
+priv fn Walker.number(mut w: Walker) -> Vec<u8> {
+    let from = w.at
+    w.at += 1
+    while w.at < w.bytes.len() && in_number(w.bytes[w.at]) { w.at += 1 }
+    w.bytes[from..w.at].to_vec()
+}
+
+priv fn in_number(b: u8) -> bool { (b >= '0' && b <= '9') || b == '.' || b == 'e' || b == 'E' || b == '+' || b == '-' }
+
+/// The four letters after `\u` are passed over unread, a quote among them too.
+priv fn Walker.quoted(mut w: Walker) -> Option<Vec<u8>> {
+    let from = w.at
+    w.at += 1
+    loop {
+        let b = w.now()?
+        w.at += 1
+        if b == '"' { return .Some(w.bytes[from..w.at].to_vec()) }
+        if b != '\\' { continue }
+        let mark = w.now()?
+        w.at += 1
+        if mark != 'u' { continue }
+        w.at += 4
+    }
+}
+
+/// The text of a value. Nothing for a value of another kind and for a fault in the text.
+fn Saved.text(s: Saved) -> Option<str> {
+    let .Text(raw) = s else { return .None }
+    unquoted(raw)
+}
+
+/// Nothing for another kind, a fraction, and a number that does not fit.
+fn Saved.number(s: Saved) -> Option<u32> {
+    let .Number(raw) = s else { return .None }
+    let value = json_number(std.text.from_utf8(raw.clone()) catch { _ => return .None })?
+    if value != value.floor() || value < 0.0 || value >= 4294967296.0 { .None } else { .Some(value.to_u32()) }
+}
+
+fn Saved.fields(s: Saved) -> Option<Fields> {
+    let .Table(members) = s else { return .None }
+    let all: Vec<(str, Saved)> = []
+    for m in members { all.push((unquoted(m.name)?, m.value.clone())) }
+    .Some(Fields { all })
+}
+
+/// Of two fields with one name the first counts.
+fn Fields.get(f: Fields, name: str) -> Option<Saved> {
+    for (n, value) in f.all { if n == name { return .Some(value.clone()) } }
+    .None
+}
+
+/// A text every value must have.
+fn Fields.text(f: Fields, name: str) -> Option<str> { f.get(name)?.text() }
+
+/// The bytes as UTF-8, whichever of the encodings of Unicode they are in. A mark of the encoding at
+/// the start tells, and without one the zeros do. Bytes that are no text are left as they are.
+fn as_utf8(file: [u8]) -> Option<Vec<u8>> {
+    if file.len() >= 4 {
+        match (file[0], file[1], file[2], file[3]) {
+            (0, 0, 0xFE, 0xFF) => return from_wide(file[4..], 4, true)
+            (0, 0, 0, _) => return from_wide(file, 4, true)
+            (_, 0, 0, 0) => return from_wide(file, 4, false)
+            _ => {}
+        }
+    }
+    if file.len() >= 2 {
+        match (file[0], file[1]) {
+            (0xFE, 0xFF) => return from_wide(file[2..], 2, true)
+            (0xFF, 0xFE) => return from_wide(file[2..], 2, false)
+            (0, _) => return from_wide(file, 2, true)
+            (_, 0) => return from_wide(file, 2, false)
+            _ => {}
+        }
+    }
+    let marked = file.len() >= 3 && file[0] == 0xEF && file[1] == 0xBB && file[2] == 0xBF
+    .Some(if marked { file[3..].to_vec() } else { file.to_vec() })
+}
+
+/// Text in units of two or four bytes, without a last one that is cut off. Nothing when a unit is no
+/// character.
+priv fn from_wide(file: [u8], size: u64, big: bool) -> Option<Vec<u8>> {
+    let out = ""
+    let high: u32 = 0
+    for i in 0..file.len() / size {
+        let unit: u32 = 0
+        for k in 0..size { unit = unit * 256 + file[i * size + if big { k } else { size - 1 - k }].to_u32() }
+        let is_low = unit >= 0xDC00 && unit < 0xE000
+        if size == 4 && (unit > 0x10FFFF || (unit >= 0xD800 && unit < 0xE000)) { return .None }
+        if (high != 0) != is_low { return .None }
+        if high != 0 { out.push_char(std.text.Char(0x10000 + (high - 0xD800) * 1024 + unit - 0xDC00)); high = 0; continue }
+        if unit >= 0xD800 && unit < 0xDC00 { high = unit; continue }
+        out.push_char(std.text.Char(unit))
+    }
+    if high != 0 { .None } else { .Some(std.bytes.of_str(out)) }
+}

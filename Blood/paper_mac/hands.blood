@@ -1,0 +1,372 @@
+/// What the Calculator does through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+namespace paper_mac
+
+pub layer Loop = { mac_menus.All, mac_views.All, mac_input.All, mac_screen.Printer, mac_windows.AppReach, Naming, std.sys.Fs, std.Unsafe }
+
+/// The names the places of the two forms are kept under, as in the Swift app, and the one of the old Scratchpad.
+const FRAME: str = "PerchTally"
+const FRAME_COMPACT: str = "PerchTallyCompact"
+const FRAME_OLD: str = "PerchScratchpad"
+/// A window may be as large as a person likes.
+priv const LARGEST: (f64, f64) = (10_000.0, 10_000.0)
+
+// The marks of the notes. What waits for an answer has one of its own from `FIRST_WAIT` on.
+const EDITOR: u32 = 1
+const LAYOUT: u32 = 2
+const KEYS: u32 = 3
+const FIRST_WAIT: u32 = 16
+priv const LAYOUT_CHANGED: str = "com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"
+
+/// What goes on once a sheet on the window has its answer.
+enum Later {
+    /// Where the file goes.
+    File { form: paper.Form, reading: paper.Reading, total: bool }
+    Question(film.Question<paper.Msg>)
+}
+
+struct Waiting { mark: u32, later: Later }
+
+pub struct Hands {
+    /// The file was asked for.
+    read: bool = false
+    /// The habits of the place that were asked for.
+    dates: Option<almanac.DateStyle> = Option.None
+    numbers: Option<almanac.NumberStyle> = Option.None
+    /// The open window, or 0. A window that was closed and opened again is another one.
+    host: u64 = 0
+    /// The window wants the front and the keys as soon as it shows.
+    wants_keys: bool = false
+    /// The next key goes into the text.
+    wants_focus: bool = false
+    /// The form and the height the window has.
+    compact: Option<bool> = Option.None
+    floats: Option<bool> = Option.None
+    editor: Option<mac_views.Native> = Option.None
+    /// The sheet in the editor, and its text as the editor had it last.
+    sheet: str = ""
+    text: str = ""
+    /// The page whose answers stand beside the text.
+    stamp: Option<u64> = Option.None
+    gaps: Option<paper.Gaps> = Option.None
+    columns: Option<mac_views.Columns> = Option.None
+    /// Whether the total shows, which the editor's menu depends on.
+    total: Option<bool> = Option.None
+    keys: Option<Keys> = Option.None
+    /// Hears when the person takes another keyboard layout.
+    layouts: Option<mac_menus.Watch> = Option.None
+    waiting: Vec<Waiting> = []
+    next: u32 = FIRST_WAIT
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<paper.Msg, Job>) -> Hands { Hands {} }
+
+/// Brings what macOS shows in line with what the Calculator says. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: paper.State, p: prefs.Table, w: world.World, door: mac.Door, host: |paper.Win| -> u64, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    if paper.is_on(p) {
+        h.ask_habits(w, mut out)
+        if !s.loaded && !h.read {
+            h.read = true
+            out.jobs.push(.Read { dir: w.dir.clone(), now: w.now() })
+        }
+    }
+    let now = if s.open { host(.Desk) } else { 0 }
+    if now != h.host {
+        h.strip(mut out)
+        h.host = now
+        if now != 0 { h.dress(s, w, door); out.heard.push(.Dressed) }
+    }
+    if h.host == 0 { out.again = s.open; return }
+    h.shape(s, p, w)
+    h.fill(s, p, w, mut out)
+    if !h.wants_keys && !h.wants_focus { return }
+    if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
+    if h.wants_keys { bring(h.host) }
+    if h.editor is .Some(v) { let _ = mac_views.focus_editor(v) }
+    h.wants_keys = false
+    h.wants_focus = false
+}
+
+pub fn take(mut h: Hands, ask: paper.Ask, _s: paper.State, _p: prefs.Table, w: world.World, door: mac.Door, _host: |paper.Win| -> u64, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    match ask {
+        .Read => { h.read = false; out.again = true }
+        .Save { json } => out.jobs.push(.Save { dir: w.dir.clone(), json: json.clone() })
+        .SaveBeside { sheets, handed } => out.jobs.push(.SaveBeside { dir: w.dir.clone(), sheets: [one.clone() for one in sheets], handed: handed.clone(), now: w.now() })
+        .Adopt { sheets } => out.jobs.push(.Adopt { dir: w.dir.clone(), sheets: [one.clone() for one in sheets], now: w.now() })
+        .Clocks(ids) => out.jobs.push(.Clocks([id.clone() for id in ids]))
+        .Rates => out.long.push(.Rates)
+        .Picture { reading, lines, total } => out.jobs.push(.Picture { reading: reading.clone(), lines, total })
+        .Front => h.wants_keys = true
+        .Focus => h.wants_focus = true
+        .CloseIfInFront => if h.host != 0 && mac_menus.is_showing(h.host) && mac_menus.has_keys(h.host) { out.heard.push(.Close) } else { h.wants_keys = true }
+        .Carry => { let _ = mac_menus.carry_window(h.host) }
+        .ShowFile => show_file(w.dir)
+        .Chosen { id, picture } => out.heard.push(.Copy { id: id.clone(), picture, lines: h.chosen() })
+        .Edit(edit) => if h.editor is .Some(v) {
+            match edit {
+                .CopyAnswer { line } => mac_views.copy_answer(v, line)
+                .Insert { line } => { let _ = mac_views.insert_chip(v, line) }
+                .Unlink { line } => mac_views.unlink_line(v, line)
+            }
+        }
+        .Export { form, reading, total, name } => {
+            let mark = h.wait(.File { form, reading: reading.clone(), total })
+            let saving = mac_menus.Saving { name: name.clone(), kinds: [".${form.ending()}"], new_folders: true }
+            mac_menus.choose_place_later(h.host, saving, door.tag(mark), door.box)
+        }
+        .Question(q) => h.ask(q, door, mut out)
+        // The app shows every menu and every notice.
+        .Menu(_) | .Shared(_) => {}
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, s: paper.State, _w: world.World, door: mac.Door, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    if n.kind == .Job {
+        if n.tag == door.tag(LAYOUT) {
+            // Only that it came counts, but its text has to be let go.
+            let _ = mac_menus.heard(n)
+            h.listen(s.compact, door)
+        } else if n.tag == door.tag(KEYS) { h.press(n.a, s, mut out) } else { h.answered(n, mut out) }
+        return
+    }
+    if mac_views.heard(n) is .Some(one) && one.mark == door.tag(EDITOR) { h.hear(one, s, mut out) }
+}
+
+/// Puts everything back. What is left to save was asked for before.
+pub fn end(mut h: Hands, _s: paper.State) needs { Loop } {
+    let last: mac.Out<paper.Msg, Job> = mac.Out.new()
+    h.strip(mut last)
+    h.host = 0
+}
+
+/// The digits of the place and the zones it knows, at the start and when the person changed the region.
+fn Hands.ask_habits(mut h: Hands, w: world.World, mut out: mac.Out<paper.Msg, Job>) {
+    if h.dates is .Some(d) && h.numbers is .Some(n) && d == w.here.dates && n == w.here.numbers { return }
+    h.dates = .Some(w.here.dates.clone())
+    h.numbers = .Some(w.here.numbers.clone())
+    out.jobs.push(.Habits)
+}
+
+// The window.
+
+/// Puts the window in front of all others and gives it the keyboard, while another app stays the active one. AppKit's one
+/// call for both must not come after it: as Perch is not the active app, it puts the window behind the one with the keys.
+priv fn bring(host: u64) needs { Loop } {
+    if mac.Windows.of_host(host) is .Some(w) { mac_views.Films.take_keys(w) }
+    let _ = mac_menus.bring_front(host)
+}
+
+/// Gives the new window its look, its editor and its keys.
+priv fn Hands.dress(mut h: Hands, s: paper.State, w: world.World, door: mac.Door) needs { Loop } {
+    let _ = mac_menus.give_close_button(h.host)
+    let _ = mac_menus.set_spaces(h.host, mac_menus.ON_ALL_SPACES | mac_menus.WITH_FULL_SCREEN)
+    // The pictures have a sheet that is drawn.
+    if !w.demo { h.editor = mac_views.editor(mac_views.EditorSpec { columns: columns_of(if s.compact { paper.USUAL_COMPACT } else { paper.USUAL }, s.compact) }, door.box, door.tag(EDITOR)) }
+    h.listen(s.compact, door)
+    h.layouts = .Some(mac_menus.listen(LAYOUT_CHANGED, door.tag(LAYOUT), door.box))
+}
+
+/// Each form keeps its own place and size. The small one always floats, the full one when it is asked to.
+priv fn Hands.shape(mut h: Hands, s: paper.State, p: prefs.Table, w: world.World) needs { Loop } {
+    if h.compact != .Some(s.compact) {
+        h.compact = .Some(s.compact)
+        // First the old name goes, or the new place would be kept as the one of the other form.
+        let _ = mac_menus.remember_frame(h.host, "")
+        let least = if s.compact { paper.COMPACT_LEAST } else { paper.FULL_LEAST }
+        let _ = mac_menus.set_size_limits(h.host, (least.w.to_f64(), least.h.to_f64()), LARGEST)
+        if w.demo || !recall(h.host, s.compact) { let _ = mac_menus.set_frame(h.host, first_place(w, s.compact)) }
+        if !w.demo { let _ = mac_menus.remember_frame(h.host, if s.compact { FRAME_COMPACT } else { FRAME }) }
+        name_window(h.host, if s.compact { "Calculator Scratchpad" } else { "Calculator" })
+        if h.keys is .Some(k) { k.turn(s.compact) }
+    }
+    let floats = s.compact || p.flag(prefs.TALLY_FLOATING)
+    if h.floats == .Some(floats) { return }
+    h.floats = .Some(floats)
+    let _ = mac_menus.set_level(h.host, if floats { mac_menus.LEVEL_FLOATING } else { mac_menus.LEVEL_NORMAL })
+}
+
+/// Puts the window where its form stood last. The small form first opens where the old Scratchpad did.
+priv fn recall(host: u64, compact: bool) -> bool needs { Loop } {
+    if !compact { return mac_menus.recall_frame(host, FRAME) }
+    mac_menus.recall_frame(host, FRAME_COMPACT) || mac_menus.recall_frame(host, FRAME_OLD)
+}
+
+/// In the middle of the screen with the keys, or for the small form near its upper right corner.
+fn first_place(w: world.World, compact: bool) -> mac_menus.Area {
+    let room = w.key_display().visible
+    let size = if compact { paper.COMPACT } else { paper.FULL }
+    let (wide, high) = (size.w.to_f64(), size.h.to_f64())
+    if compact { return mac_menus.Area { x: room.right() - wide - 28.0, y: room.far() - high - 40.0, width: wide, height: high } }
+    // On half a point macOS would make the window a point larger where a point is one pixel.
+    mac_menus.Area { x: (room.x + (room.w - wide) / 2.0).round(), y: (room.y + (room.h - high) / 2.0).round(), width: wide, height: high }
+}
+
+/// Listens for the window's keys where the layout has them now.
+priv fn Hands.listen(mut h: Hands, compact: bool, door: mac.Door) needs { Loop } {
+    if h.keys is .Some(k) { k.stop(); h.keys = .None }
+    let .Some(window) = mac_menus.window_number(h.host) else { return }
+    h.keys = listen_for(Listening { window, compact, chords: chords(mac_input.command_keys()) }, door, KEYS)
+}
+
+/// Takes back what `dress` gave. What was typed last and not heard of yet is told first.
+priv fn Hands.strip(mut h: Hands, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    h.hand_in(mut out)
+    if h.keys is .Some(k) { k.stop() }
+    if h.layouts is .Some(l) { l.stop() }
+    if h.editor is .Some(v) { mac_views.remove(v) }
+    h.keys = .None
+    h.layouts = .None
+    h.editor = .None
+    h.compact = .None
+    h.floats = .None
+    h.gaps = .None
+    h.columns = .None
+    h.total = .None
+    h.stamp = .None
+    h.sheet = ""
+    h.text = ""
+}
+
+// The editor.
+
+/// Brings the editor to the sheet in the window, and the answers beside its text.
+priv fn Hands.fill(mut h: Hands, s: paper.State, p: prefs.Table, w: world.World, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    let .Some(v) = h.editor else { return }
+    let gaps = s.gaps(p)
+    if h.gaps != .Some(gaps) {
+        h.gaps = .Some(gaps)
+        let _ = mac_views.put_between(h.host, v, mac_views.Gaps { left: gaps.left, top: gaps.top, right: gaps.right, bottom: gaps.bottom }, .Over)
+    }
+    // While the edge is dragged the editor is ahead of what it told.
+    let columns = columns_of(s.answers(p, w), s.compact)
+    if s.dragged is .None && h.columns != .Some(columns) { h.columns = .Some(columns); mac_views.set_columns(v, columns) }
+    let total = p.flag(prefs.TALLY_TOTAL)
+    if h.total != .Some(total) { h.total = .Some(total); mac_views.set_commands(v, commands(total)) }
+    let .Some(sheet) = s.shown() else { return }
+    if h.sheet != sheet.id {
+        h.hand_in(mut out)
+        h.sheet = sheet.id.clone()
+        h.text = sheet.text()
+        h.stamp = .None
+        mac_views.load_sheet(v, h.text)
+    }
+    if s.work_at != 0.0 { return }
+    let .Some(page) = s.page else { return }
+    if h.stamp == .Some(page.stamp) { return }
+    let .Some(lines) = sheet_lines(sheet, page) else { return }
+    let .Some(now) = mac_views.sheet_text(v) else { return }
+    // Another text than the one that was worked out: word of it is under way.
+    if paper.clean(now.text) != sheet.text() || !mac_views.set_sheet_lines(v, now.version, lines) { return }
+    h.stamp = .Some(page.stamp)
+    mac_views.set_words(v, page.names)
+}
+
+/// Tells the text of the sheet in the editor when it is another one than was told last.
+priv fn Hands.hand_in(mut h: Hands, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    if h.sheet == "" { return }
+    let .Some(v) = h.editor else { return }
+    let .Some(now) = mac_views.sheet_text(v) else { return }
+    if now.text == h.text { return }
+    h.text = now.text.clone()
+    out.heard.push(.Type { id: h.sheet.clone(), text: now.text.clone() })
+}
+
+priv fn Hands.chosen(h: Hands) -> Option<paper.Lines> needs { Loop } {
+    let .Some(v) = h.editor else { return .None }
+    let .Some((from, to)) = mac_views.chosen_lines(v) else { return .None }
+    .Some(paper.Lines { from, to })
+}
+
+priv fn Hands.hear(mut h: Hands, one: mac_views.Heard, s: paper.State, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    match one.said {
+        .Changed => h.hand_in(mut out)
+        .AnswerAsked => if one.detail >= 0 { out.heard.push(.AnswerMenu { line: one.detail.to_u64() }) }
+        .Dividing => out.heard.push(.Dragged { width: one.detail.to_f64() / 100.0 })
+        .Divided => out.heard.push(.Width { width: one.detail.to_f64() / 100.0 })
+        .Chose => h.choose(one.detail, s, mut out)
+        _ => {}
+    }
+}
+
+/// A row of the editor's own menu.
+priv fn Hands.choose(h: Hands, number: i64, s: paper.State, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    let .Some(v) = h.editor else { return }
+    if number == UNLINK { mac_views.unlink_asked(v) }
+    else if number == SUBTOTAL { mac_views.add_subtotal(v) }
+    else if number == ABOVE { let _ = mac_views.insert_chip_above(v) }
+    else if told_by(number, s.current) is .Some(msg) { out.heard.push(move msg) }
+}
+
+/// What the rows of the menu that are not about the text itself stand for.
+fn told_by(number: i64, sheet: str) -> Option<paper.Msg> {
+    if number == SHOW_TOTAL { .Some(.ShowTotal { on: true }) }
+    else if number == COPY_TEXT { .Some(.CopyText { id: sheet.clone() }) }
+    else if number == COPY_PICTURE { .Some(.CopyPicture { id: sheet.clone() }) }
+    else { .None }
+}
+
+/// One of the window's keys.
+priv fn Hands.press(h: Hands, act: i64, s: paper.State, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    if act >= 0 && act < SHEETS { out.heard.push(.ChooseNumber { index: act.to_u64() }); return }
+    if act == NEW_SHEET { out.heard.push(.ShowNew); return }
+    if act == COPY_ANSWERS { out.heard.push(.CopyText { id: s.current.clone() }); return }
+    let .Some(v) = h.editor else { return }
+    if act == ADD_SUBTOTAL { mac_views.add_subtotal(v) } else if act == LINE_ABOVE { let _ = mac_views.insert_chip_above(v) }
+}
+
+// What is asked on the window.
+
+/// A mark of its own for something that waits for its answer.
+fn Hands.wait(mut h: Hands, move later: Later) -> u32 {
+    let mark = h.next
+    h.next = if mark >= 0xFFFFFF { FIRST_WAIT } else { mark + 1 }
+    h.waiting.push(Waiting { mark, later: move later })
+    mark
+}
+
+/// What waited under this mark, once.
+fn Hands.waited(mut h: Hands, mark: u32) -> Option<Later> {
+    let .Some(i) = h.waiting.find_index({ one => one.mark == mark }) else { return .None }
+    let one = h.waiting.remove(i) catch { _ => return .None }
+    .Some(move one.later)
+}
+
+/// Asks on the window, which waits while the rest of Perch goes on, or alone when the window is not there.
+priv fn Hands.ask(mut h: Hands, q: film.Question<paper.Msg>, door: mac.Door, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    let asked = question_of(q)
+    let mark = h.wait(.Question(q.clone()))
+    if mac_menus.ask_on(h.host, asked, door.tag(mark), door.box) { return }
+    let _ = h.waited(mark)
+    if answer_to(q, mac_menus.ask(asked).button) is .Some(msg) { out.heard.push(move msg) }
+}
+
+fn question_of(q: film.Question<paper.Msg>) -> mac_menus.Question {
+    mac_menus.Question {
+        title: q.title.clone(), detail: q.detail.clone(), calm: q.calm
+        buttons: [mac_menus.Button { title: a.title.clone(), danger: a.danger } for a in q.answers]
+    }
+}
+
+/// What the pressed button stands for. A question that ended without one stands for nothing.
+fn answer_to(q: film.Question<paper.Msg>, button: Option<u64>) -> Option<paper.Msg> {
+    let .Some(i) = button else { return .None }
+    if i < q.answers.len() { q.answers[i].msg.clone() } else { .None }
+}
+
+priv fn Hands.answered(mut h: Hands, n: mac.Note, mut out: mac.Out<paper.Msg, Job>) needs { Loop } {
+    match h.waited(n.mark()) {
+        .Some(.Question(q)) => if answer_to(q, mac_menus.answer_of(n).button) is .Some(msg) { out.heard.push(move msg) }
+        .Some(.File { form, reading, total }) => {
+            let paths = mac_menus.chosen(n)
+            if paths.is_empty() { return }
+            out.long.push(.Write { path: paths[0].clone(), form, reading: move reading, total, page: mac_screen.paper_size() })
+        }
+        .None => {}
+    }
+}
+
+/// The file of the sheets in the Finder, or the folder of Perch while there is none.
+priv fn show_file(dir: str) needs { Loop } {
+    let file = "$dir/${paper.FILE}"
+    let there = std.sys.Fs.exists(file) catch { _ => false }
+    let _ = mac_windows.reveal([if there { file } else { dir.clone() }])
+}

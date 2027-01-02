@@ -1,0 +1,222 @@
+/// Weather from Open-Meteo, which needs no account or key. The only thing sent is the place: the
+/// city name once, to look up its coordinates, then the coordinates for each forecast. The caller
+/// asks the addresses made here and hands the answers back.
+namespace globe
+
+@derive(Copy, Eq, Show)
+pub struct Hour {
+    /// Seconds since 1970, as every time here.
+    pub time: i64
+    pub temp: f64
+    pub code: i64
+    pub day: bool
+}
+
+@derive(Eq, Show)
+pub struct Report {
+    pub city: str
+    pub temp: f64
+    pub feels: f64
+    pub wind: f64
+    pub code: i64
+    pub day: bool
+    pub high: f64
+    pub low: f64
+    pub sunrise: Option<i64>
+    pub sunset: Option<i64>
+    /// Up to seven, all still to come.
+    pub hours: Vec<Hour>
+    /// The place's own time, in seconds east of Greenwich.
+    pub offset: i64
+    pub imperial: bool
+    /// Percent. `None` where the forecast does not say, as for the three below it.
+    pub humidity: Option<f64>
+    /// The direction the wind comes from, in degrees from north.
+    pub wind_from: Option<f64>
+    /// The chance of rain this hour, in percent.
+    pub rain: Option<f64>
+    pub uv: Option<f64>
+}
+
+/// A place to ask the weather of. `query` is what the user typed for it. Saved under "weather.place",
+/// so that a city is looked up once.
+@derive(Eq, Show, std.Json)
+pub struct Spotted {
+    pub query: str
+    pub name: str
+    pub latitude: f64
+    pub longitude: f64
+}
+
+pub const SAVED_PLACE: str = "weather.place"
+
+/// Seconds a request may take.
+pub const ANSWER_WITHIN: f64 = 12.0
+
+/// Why there is no answer: words for the tile, or nothing that came back could be read at all.
+@derive(Eq, Show)
+pub enum Problem {
+    Named(str)
+    Unreadable
+}
+
+pub const NO_DATA: str = "No weather data"
+pub const NOT_FOUND: str = "City not found"
+/// For a query with nothing in it, which is never asked.
+pub const NO_CITY: str = "Set a city in Settings"
+pub const NO_CONNECTION: str = "No connection"
+
+/// The address to ask for a city by name.
+pub fn city_address(query: str) -> str {
+    "https://geocoding-api.open-meteo.com/v1/search?name=${escape(query)}&count=1"
+}
+
+/// What the forecast is asked for.
+priv const READINGS: str = "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,relative_humidity_2m,is_day"
+priv const HOURLY: str = "&hourly=temperature_2m,weather_code,is_day,precipitation_probability,uv_index"
+priv const DAILY: str = "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=2"
+
+/// The address to ask for the weather of a place.
+pub fn weather_address(p: Spotted, imperial: bool) -> str {
+    let at = "latitude=${decimals(p.latitude, 3)}&longitude=${decimals(p.longitude, 3)}"
+    let units = if imperial { "&temperature_unit=fahrenheit&wind_speed_unit=mph" } else { "&temperature_unit=celsius&wind_speed_unit=kmh" }
+    "https://api.open-meteo.com/v1/forecast?${at}${READINGS}${HOURLY}${DAILY}${units}"
+}
+
+/// The characters, other than letters and digits, that stand for themselves in the value of a query.
+priv const PLAIN: str = "-._~!$'()*+,/:;?@"
+
+priv fn escape(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let digit = c >= '0' && c <= '9'
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        if digit || letter || std.bytes.of_str(PLAIN)[0..].any({ b => b.to_u32() == c }) { out.push_char(c); continue }
+        let one = ""
+        one.push_char(c)
+        std.url.encode_component(mut out, one)
+    }
+    out
+}
+
+/// The object an answer is.
+priv fn read_object(answer: [u8]) -> std.json.Doc fails { Problem } {
+    let marked = answer.len() >= 3 && answer[0] == 0xEF && answer[1] == 0xBB && answer[2] == 0xBF
+    let doc = std.json.Doc.parse_bytes(if marked { answer[3..] } else { answer }) catch { _ => fail Problem.Unreadable }
+    if doc.root().is_array() { fail Problem.Named(NO_DATA) }
+    if !doc.root().is_object() { fail Problem.Unreadable }
+    doc
+}
+
+/// The place in the answer to `city_address(query)`.
+pub fn read_city(query: str, answer: [u8]) -> Spotted fails { Problem } {
+    let doc = read_object(answer)?
+    let .Some(results) = list(doc.root(), "results") else { fail Problem.Named(NOT_FOUND) }
+    for i in 0..results.len() {
+        if results.at(i) is .Some(x) { if !x.is_object() { fail Problem.Named(NOT_FOUND) } }
+    }
+    let .Some(first) = results.at(0) else { fail Problem.Named(NOT_FOUND) }
+    let .Some(latitude) = number_at(first, "latitude") else { fail Problem.Named(NOT_FOUND) }
+    let .Some(longitude) = number_at(first, "longitude") else { fail Problem.Named(NOT_FOUND) }
+    let name = if first.get("name") is .Some(n) { n.as_str() ?? query } else { query }
+    Spotted { query: query.clone(), name, latitude, longitude }
+}
+
+/// The report in the answer to `weather_address`. `home` is this Mac's offset, for an answer with no
+/// sane one of its own.
+pub fn read_weather(city: str, imperial: bool, answer: [u8], now: i64, home: i64) -> Report fails { Problem } {
+    let doc = read_object(answer)?
+    let root = doc.root()
+    let .Some(current) = object(root, "current") else { fail Problem.Named(NO_DATA) }
+    let .Some(temp) = number_at(current, "temperature_2m") else { fail Problem.Named(NO_DATA) }
+    let said = whole(number_at(root, "utc_offset_seconds"))
+    let offset = if said.abs() <= 18 * 3600 { said } else { home }
+    // Times are read in whole minutes from Greenwich.
+    let minutes = (offset.to_f64() / 60.0).round().to_i64() * 60
+    let hourly = object(root, "hourly")
+    let times = [read_time(text, minutes) for text in texts(hourly, "time")]
+    let hours: Vec<Hour> = []
+    for i in 0..times.len() {
+        if hours.len() == 7 { break }
+        let .Some(time) = times[i] else { continue }
+        if time <= now { continue }
+        let .Some(value) = nth(hourly, "temperature_2m", i) else { continue }
+        hours.push(Hour { time, temp: value, code: whole(nth(hourly, "weather_code", i)), day: nth(hourly, "is_day", i) != Option.Some(0.0) })
+    }
+    // The chance of rain and the UV index are given for the hour that ends at their time, so the hour
+    // going on now is in the first entry still to come.
+    let present = times.find_index({ t => (t ?? now) > now })
+    let daily = object(root, "daily")
+    Report {
+        city: city.clone(), temp
+        feels: number_at(current, "apparent_temperature") ?? temp
+        wind: number_at(current, "wind_speed_10m") ?? 0.0
+        code: whole(number_at(current, "weather_code"))
+        day: number_at(current, "is_day") != Option.Some(0.0)
+        high: nth(daily, "temperature_2m_max", 0) ?? temp
+        low: nth(daily, "temperature_2m_min", 0) ?? temp
+        sunrise: first_time(daily, "sunrise", minutes)
+        sunset: first_time(daily, "sunset", minutes)
+        hours, offset, imperial
+        humidity: number_at(current, "relative_humidity_2m")
+        wind_from: number_at(current, "wind_direction_10m")
+        rain: if present is .Some(i) { nth(hourly, "precipitation_probability", i) } else { Option.None }
+        uv: if present is .Some(i) { nth(hourly, "uv_index", i) } else { Option.None }
+    }
+}
+
+/// The object under a key, or `None`.
+priv fn object(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n } {
+    let .Some(found) = n.get(key) else { return .None }
+    if found.is_object() { Option.Some(found) } else { .None }
+}
+
+/// The list under a key, or `None`.
+priv fn list(n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n } {
+    let .Some(found) = n.get(key) else { return .None }
+    if found.is_array() { Option.Some(found) } else { .None }
+}
+
+/// The number a value is. Yes and no count as 1 and 0.
+priv fn number_of(n: std.json.DocNode) -> Option<f64> {
+    if n.as_bool() is .Some(yes) { return .Some(if yes { 1.0 } else { 0.0 }) }
+    n.as_f64()
+}
+
+priv fn number_at(n: std.json.DocNode, key: str) -> Option<f64> {
+    let .Some(found) = n.get(key) else { return .None }
+    number_of(found)
+}
+
+/// A number of a list under a key.
+priv fn nth(n: Option<std.json.DocNode>, key: str, index: u64) -> Option<f64> {
+    let .Some(node) = n else { return .None }
+    let .Some(values) = list(node, key) else { return .None }
+    let .Some(value) = values.at(index) else { return .None }
+    number_of(value)
+}
+
+/// The texts of a list under a key, or none at all when one of them is no text.
+priv fn texts(n: Option<std.json.DocNode>, key: str) -> Vec<str> {
+    let .Some(node) = n else { return [] }
+    let .Some(values) = list(node, key) else { return [] }
+    let out: Vec<str> = []
+    for i in 0..values.len() {
+        let .Some(value) = values.at(i) else { return [] }
+        let .Some(text) = value.as_str() else { return [] }
+        out.push(text)
+    }
+    out
+}
+
+priv fn first_time(daily: Option<std.json.DocNode>, key: str, offset: i64) -> Option<i64> {
+    let found = texts(daily, key)
+    if found.len() == 0 { return .None }
+    read_time(found[0], offset)
+}
+
+/// A whole number from the answer. A value that is not a sane number counts as zero.
+priv fn whole(value: Option<f64>) -> i64 {
+    let number = value ?? 0.0
+    if number.abs() < 1000000.0 { number.to_i64() } else { 0 }
+}

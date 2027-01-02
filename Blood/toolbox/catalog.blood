@@ -1,0 +1,116 @@
+/// The tools, in the order in which the panel and the launcher show them.
+namespace toolbox
+
+/// Who runs a tool. The core hands each to the feature that owns it, so a tool that is added here and
+/// has no owner there does not compile.
+@derive(Copy, Eq, Show)
+pub enum Order {
+    /// The page of the panel that has the id of the tool.
+    Page
+    /// The choice between the ways to take a picture of the screen.
+    Screenshot
+    GrabText
+    PickColor
+    /// Ends the recording that runs, or begins one.
+    Record
+    Mirror
+    /// The small window of the calculator, or the word that it is switched off.
+    Scratchpad
+    Clipboard
+    PastePlain
+    /// The page of the settings with the same id.
+    Settings
+    CleanLink
+    Launcher
+    Cleanup
+    Uninstall
+    Updates
+    Awake
+    Microphone
+    Output
+    /// The calculator in its large window. It has a key and no row.
+    Calculator
+    /// Return in the Finder, which begins to rename what is selected. Also a key alone.
+    Rename
+    /// One of the keys of the tweaks, by its id.
+    Tweak
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Capture, Write, Windows, CleanUp, Running }
+
+pub fn kinds() -> [Kind; 5] { [Kind.Capture, .Write, .Windows, .CleanUp, .Running] }
+
+pub fn Kind.title(k: Kind) -> str {
+    match k { .Capture => "Capture", .Write => "Write and Paste", .Windows => "Windows", .CleanUp => "Clean Up", .Running => "Running" }
+}
+
+/// Id, title, symbol, where it stands, who runs it, and the words the launcher also finds it by.
+priv const TOOLS: [(str, str, str, Kind, Order, str); 23] = [
+    ("shot", "Screenshot", "camera.viewfinder", .Capture, .Screenshot, "capture snap")
+    ("grab", "Copy Text from Screen", "text.viewfinder", .Capture, .GrabText, "ocr text qr")
+    ("color", "Pick a Color", "eyedropper.halffull", .Capture, .PickColor, "color hex eyedropper")
+    ("colors", "Colors", "paintpalette.fill", .Capture, .Page, "color palette")
+    ("record", "Record the Screen", "record.circle", .Capture, .Record, "record video")
+    ("camera", "Camera Mirror", "web.camera.fill", .Capture, .Mirror, "camera mirror webcam")
+    ("media", "Compress Media", "arrow.down.right.and.arrow.up.left", .Capture, .Page, "compress video image smaller")
+
+    ("scratch", "Scratchpad", "note.text", .Write, .Scratchpad, "note pad tally sheet calculator")
+    ("clipboard", "Clipboard History", "doc.on.clipboard.fill", .Write, .Clipboard, "clipboard paste")
+    ("pastePlain", "Paste as Plain Text", "doc.plaintext.fill", .Write, .PastePlain, "paste plain")
+    ("dictation", "Dictation", "mic.fill", .Write, .Settings, "dictate dictation speech speak voice talk transcribe microphone parakeet")
+    ("cleanURL", "Clean the Copied Link", "link", .Write, .CleanLink, "url link tracking utm")
+
+    ("layout", "Window Layout", "rectangle.split.2x1.fill", .Windows, .Page, "tile window layout")
+    ("launcher", "Command Bar", "magnifyingglass", .Windows, .Launcher, "launcher search command")
+
+    ("cleanup", "Perch Cleaner", "internaldrive.fill", .CleanUp, .Cleanup, "clean cleanup cleaner junk cache space disk storage free scan")
+    ("uninstaller", "Uninstall an App", "trash.square.fill", .CleanUp, .Uninstall, "uninstall uninstaller remove app applications leftovers")
+    ("appUpdates", "App Updates", "arrow.down.app.fill", .CleanUp, .Updates, "update updates apps outdated version brew homebrew")
+    ("images", "Disk Images", "shippingbox.fill", .CleanUp, .Page, "dmg install image")
+
+    ("processes", "Processes", "list.bullet.rectangle.fill", .Running, .Page, "kill process quit force")
+    ("ports", "Ports", "point.3.connected.trianglepath.dotted", .Running, .Page, "port listen server")
+    ("awake", "Keep Awake", "cup.and.saucer.fill", .Running, .Awake, "awake caffeine sleep")
+    ("mic", "Mute the Microphone", "mic.slash.fill", .Running, .Microphone, "mic mute")
+    ("output", "Next Sound Output", "hifispeaker.2.fill", .Running, .Output, "output speaker headphones")
+]
+
+@derive(Eq, Show)
+pub struct Tool {
+    pub id: str
+    pub title: str
+    pub symbol: str
+    pub kind: Kind
+    pub order: Order
+    pub words: Vec<str>
+}
+
+pub fn Tool.is_page(t: Tool) -> bool { t.order == .Page }
+
+pub fn all() -> Vec<Tool> {
+    [Tool { id: id.clone(), title: title.clone(), symbol: symbol.clone(), kind, order, words: [w.clone() for w in words.split(" ")] } for (id, title, symbol, kind, order, words) in TOOLS]
+}
+
+pub fn named(id: str) -> Option<Tool> { all().find({ t => t.id == id }) }
+
+/// Who runs what stands under this id, without its head: a tool, or a key that has no tool of its own.
+pub fn order_of(id: str) -> Option<Order> {
+    for (name, _, _, _, order, _) in TOOLS { if name == id { return .Some(order) } }
+    for (_, name, _, _, order) in KEYS { if name == id { return .Some(order) } }
+    .None
+}
+
+/// The head of a tool's id where others list it too: in the launcher, and among the hot keys.
+pub const HEAD: str = "tool."
+
+/// The tools for the launcher.
+pub fn features() -> Vec<launcher.Feature> {
+    [launcher.Feature { id: "$HEAD${t.id}", title: t.title.clone(), symbol: t.symbol.clone(), keywords: t.words.clone() } for t in all()]
+}
+
+/// The switches and features of the translation. macOS offers its translation to windows written with
+/// SwiftUI alone, so nothing here can start it, and what would only promise it stays out of sight.
+pub const MISSING: [str; 2] = ["tool.translateKey", "tweak.translate"]
+
+pub fn is_missing(id: str) -> bool { MISSING.any({ one => one == id }) }

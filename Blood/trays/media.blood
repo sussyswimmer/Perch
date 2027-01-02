@@ -1,0 +1,78 @@
+/// Pictures and films made smaller. The result goes beside the original, which stays as it is.
+namespace trays
+
+@derive(Copy, Eq, Show)
+pub enum Quality { Small, Medium, High }
+
+const QUALITIES: [Quality; 3] = [.Small, .Medium, .High]
+
+pub fn Quality.title(q: Quality) -> str { match q { .Small => "Smallest", .Medium => "Balanced", .High => "Best quality" } }
+/// How much of a picture JPEG keeps, and the longest side it may have.
+pub fn Quality.jpeg(q: Quality) -> f64 { match q { .Small => 0.45, .Medium => 0.65, .High => 0.82 } }
+pub fn Quality.longest(q: Quality) -> u64 { match q { .Small => 1600, .Medium => 2400, .High => 4096 } }
+
+@derive(Eq, Show)
+pub struct Smaller {
+    pub name: str
+    pub before: i64 = 0
+    pub after: i64 = 0
+    /// Where the result is. None when there is a problem.
+    pub path: Option<str> = Option.None
+    pub problem: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Media {
+    pub quality: Quality = .Medium
+    /// Newest first.
+    pub results: Vec<Smaller> = []
+    pub queue: Vec<str> = []
+    /// The path of the one at work.
+    pub working: Option<str> = Option.None
+}
+
+/// What became of a smaller copy that lies under a hidden name: it gets a name beside the original, such
+/// as "Trip small.mp4", or goes again when nothing was won. The original is never touched.
+pub fn smaller_made(from: str, made: str, ending: str, refused: str) -> Smaller needs { std.sys.Fs } {
+    let r = Smaller { name: last_of(from), before: bytes_in(from), after: bytes_in(made) }
+    if r.after >= r.before && r.before > 0 {
+        drop_file(made)
+        return Smaller { after: r.before, problem: "It is already as small as this setting makes it.", ..r }
+    }
+    let path = settle(made, folder_of(from), "${stem_of(from)} small", ending)
+    if path is .None { drop_file(made); return Smaller { after: 0, problem: refused.clone(), ..r } }
+    Smaller { path, ..r }
+}
+
+/// The answer when there is no copy.
+pub fn not_smaller(from: str, problem: str) -> Smaller needs { std.sys.Fs } { Smaller { name: last_of(from), before: bytes_in(from), problem: problem.clone() } }
+
+/// Removes a file of our own making, if it is there.
+pub fn drop_file(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) catch { _ => {} } }
+
+priv fn bytes_in(path: str) -> i64 needs { std.sys.Fs } { let facts = std.sys.Fs.stat(path) catch { _ => return 0 }; facts.len.to_i64() }
+
+/// So many results are kept.
+const KEPT: u64 = 12
+
+fn Smaller.summary(r: Smaller, style: almanac.NumberStyle) -> str {
+    if r.problem != "" { return r.problem.clone() }
+    let saved = 1.0 - r.after.to_f64() / std.num.max(r.before, 1).to_f64()
+    "${size_text(r.before, style)} → ${size_text(r.after, style)}, ${(saved * 100.0).round().to_i64()}% smaller"
+}
+
+/// One after the other.
+fn State.next_smaller(mut s: State, mut out: Vec<Ask>) {
+    if s.media.working is .Some(_) || s.media.queue.is_empty() { return }
+    let path = s.media.queue.remove(0) catch { _ => return }
+    s.media.working = .Some(path.clone())
+    out.push(.MakeSmaller { path, quality: s.media.quality })
+}
+
+fn State.smaller(mut s: State, move r: Smaller, mut out: Vec<Ask>) {
+    s.media.working = .None
+    let list: Vec<Smaller> = [move r]
+    for old in s.media.results { if list.len() < KEPT { list.push(old.clone()) } }
+    s.media.results = list
+    s.next_smaller(mut out)
+}

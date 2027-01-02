@@ -1,0 +1,73 @@
+/// JSON as the services and the assistants send it: read into a tree, asked for a field, and written
+/// down again in one line.
+namespace assistant
+
+/// A value read from text, or nothing when the text is not JSON.
+pub fn read(text: str) -> Option<std.json.Value> { .Some(std.json.Value.parse(text) catch { _ => return .None }) }
+
+/// Like `read`, for what must be a table or a list.
+pub fn read_message(text: str) -> Option<std.json.Value> {
+    let value = read(text)?
+    if value.is_object() || value.is_array() { .Some(value) } else { .None }
+}
+
+pub fn field(v: std.json.Value, name: str) -> Option<std.json.Value> { .Some(v.get(name) catch { _ => return .None }) }
+
+pub fn text_in(v: std.json.Value, name: str) -> Option<str> { field(v, name)?.as_str() }
+
+/// The table in a field, or an empty one.
+pub fn table_in(v: std.json.Value, name: str) -> std.json.Value {
+    match field(v, name) { .Some(t) => if t.is_object() { t } else { table([]) }, .None => table([]) }
+}
+
+pub fn list_in(v: std.json.Value, name: str) -> Vec<std.json.Value> {
+    match field(v, name) { .Some(.List { items }) => [items[i].clone() for i in 0..items.len()], _ => [] }
+}
+
+/// A number without a fraction.
+pub fn whole_in(v: std.json.Value, name: str) -> Option<i64> { field(v, name)?.as_i64() }
+
+pub fn is_true(v: std.json.Value, name: str) -> bool { (field(v, name) ?? .Null).as_bool() ?? false }
+
+pub fn text(s: str) -> std.json.Value { .Str { value: s.clone() } }
+pub fn whole(n: i64) -> std.json.Value { std.json.Value.from_i64(n) }
+pub fn yes(b: bool) -> std.json.Value { .Bool { value: b } }
+
+pub fn list(items: [std.json.Value]) -> std.json.Value {
+    let all = std.buf.new<std.json.Value>()
+    for one in items { all.push(one.clone()) }
+    .List { items: all }
+}
+
+pub fn texts(items: [str]) -> std.json.Value { list([text(one) for one in items]) }
+
+pub fn table(pairs: [(str, std.json.Value)]) -> std.json.Value {
+    let made = std.json.object()
+    for p in pairs { made.push(p.0, p.1) }
+    made.finish()
+}
+
+/// The table with more fields behind its own.
+pub fn joined(v: std.json.Value, more: [(str, std.json.Value)]) -> std.json.Value {
+    let made = std.json.object()
+    if v is .Object { keys, values } { for i in 0..keys.len() { made.push(keys[i], values[i]) } }
+    for p in more { made.push(p.0, p.1) }
+    made.finish()
+}
+
+/// Where a part begins in a text.
+fn index(s: str, part: str) -> Option<u64> { std.text.find_sub_in(s, 0, s.len(), part) }
+
+/// The table with one field put in place of its own.
+fn with_field(v: std.json.Value, name: str, value: std.json.Value) -> std.json.Value {
+    let made = std.json.object()
+    if v is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != name { made.push(keys[i], values[i]) } } }
+    made.push(name, value)
+    made.finish()
+}
+
+fn without_field(v: std.json.Value, name: str) -> std.json.Value {
+    let made = std.json.object()
+    if v is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != name { made.push(keys[i], values[i]) } } }
+    made.finish()
+}

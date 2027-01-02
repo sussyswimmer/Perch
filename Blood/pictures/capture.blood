@@ -1,0 +1,78 @@
+/// Taking and marking up a picture of the screen, the colors in the panel, the Calculator with its tile,
+/// and the pages of both in the settings.
+namespace pictures
+
+/// The made-up screen, and the same in squares as it shows where something was made unreadable.
+priv const SCREEN: u64 = 1
+priv const SQUARES: u64 = 2
+priv const CELL: u64 = 20
+
+priv fn screen() -> Art { Art { rgba: shots.demo_pixels(), wide: shots.DEMO_WIDE, high: shots.DEMO_HIGH } }
+
+/// Each square has the color of its middle.
+priv fn in_squares() -> Art {
+    let of = shots.demo_pixels()
+    let px: Vec<u8> = []
+    for y in 0..shots.DEMO_HIGH { for x in 0..shots.DEMO_WIDE {
+        let i = ((y / CELL * CELL + CELL / 2) * shots.DEMO_WIDE + x / CELL * CELL + CELL / 2) * 4
+        for c in 0..4u64 { px.push(of[i + c]) }
+    } }
+    Art { rgba: move px, wide: shots.DEMO_WIDE, high: shots.DEMO_HIGH }
+}
+
+priv fn held(number: u64) -> world.Held { world.Held { number, serial: 1 } }
+
+priv fn capture(win: shots.Win, path: str, mut s: core.State) -> bool needs { ui.WindowHost, layout.Ids } {
+    draw_with(.Shots(win), path, mut s, { want =>
+        match want.source { .Held { number: SCREEN, .. } => .Some(screen()), .Held { number: SQUARES, .. } => .Some(in_squares()), _ => .None }
+    })
+}
+
+fn captures(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    let s = demo()
+    let wide = place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { w: 1440.0, h: 870.0 } }
+    s.world.displays = [wide.clone()]
+    s.prefs.set_flag(prefs.SHOTS_ENABLED, true)
+    s.shots = shots.demo(s.world, held(SCREEN), .Some(held(SQUARES)))
+    for (name, win) in [("picker", shots.Win.Picker), ("hud", .Hud), ("editor", .Editor { id: 1 })] { good = capture(win, "${dir}/shot_${name}.png", mut s) && good }
+    // The demo never lays anything over the whole display.
+    s.world.demo = false
+    s.shots = shots.State { on: true }
+    let still = shots.Still { display: 1, picture: held(SCREEN), w: shots.DEMO_WIDE, h: shots.DEMO_HIGH }
+    s.shots.choice = .Some(shots.Choice { turn: 1, stills: [still.clone()], on: 1, from: .Some(place.Point { x: 300.0, y: 240.0 }), to: place.Point { x: 820.0, y: 560.0 } })
+    good = capture(.Cover { id: 1 }, "${dir}/shot_area.png", mut s) && good
+    s.shots.choice = .Some(shots.Choice { turn: 2, mode: .Window, stills: [still], windows: [shots.Seen { id: 5, at: place.Rect { x: 200.0, y: 120.0, w: 1040.0, h: 650.0 } }], on: 1, to: place.Point { x: 600.0, y: 400.0 } })
+    good = capture(.Cover { id: 1 }, "${dir}/shot_window.png", mut s) && good
+    s.shots.choice = .None
+    let part = place.Rect { x: 300.0, y: 200.0, w: 520.0, h: 420.0 }
+    s.shots.scroll = .Some(shots.Scroll { turn: 3, display: wide, area: part, at: place.Rect { x: 300.0, y: 280.0, w: 520.0, h: 420.0 }, pixels: 2400 })
+    for (name, win) in [("outline", shots.Win.Outline), ("bar", .Bar)] { good = capture(win, "${dir}/shot_${name}.png", mut s) && good }
+    good
+}
+
+fn sums(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    let s = filled([.Tally, .Tally, .Tally])
+    s.paper = paper.demo(s.world, s.prefs)
+    for (i, size) in [(0u64, layout.Size.Compact), (1, .Medium), (2, .Wide)] { s.dock.layout.spaces[0].tiles[i].size = size }
+    good = draw(.Dock, "${dir}/dock_calculator.png", mut s) && good
+    good = draw(.Paper(.Desk), "${dir}/calculator.png", mut s) && good
+    s.paper.compact = true
+    good = draw(.Paper(.Desk), "${dir}/calculator_small.png", mut s) && good
+    s.paper.open = false
+    for hex in ["#FF8800", "#3366CC", "#1F2433"] { tell(mut s, .Shots(.Picked { hex: .Some(hex.clone()) })) }
+    s.library = library.State.demo()
+    s.prefs.apply(prefs.word(prefs.PANEL_TAB, "tools"))
+    s.library.panel.page = .Some(.Colors)
+    good = draw(.Library(.Panel), "${dir}/panel_colors.png", mut s) && good
+    s.library = library.State {}
+    s.prefs.set_flag(prefs.SHOTS_ENABLED, true)
+    s.shots.facts = shots.Facts { folder: "${s.world.home}/Desktop" }
+    s.settings = settings.State.demo()
+    for id in ["screenshots", "tally"] {
+        s.settings.router.go(id)
+        good = draw(.Settings(.Window), "${dir}/settings_${id}.png", mut s) && good
+    }
+    good
+}

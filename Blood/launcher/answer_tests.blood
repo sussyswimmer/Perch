@@ -1,0 +1,149 @@
+/// Answers beside the rows: the time somewhere else, dates, meanings and sums. The expected texts are
+/// those of the Swift app.
+namespace launcher
+
+/// No sums here: the calculator is another package.
+priv fn no_sum(typed: str) -> Option<Sum> { .None }
+
+/// A sum in a currency with no rate.
+priv fn waiting(typed: str) -> Option<Sum> { .Some(Sum { uses_rates: true, waits_for_rates: true }) }
+
+priv const DATES: [(str, f64); 7] = [
+    ("june 20", 1781971200.0), ("20th", 1774000000.0), ("friday", 1773417600.0), ("next friday", 1774022400.0), ("march", 1773043200.0), ("xmas", 1772640000.0)
+    ("monday", 1773043200.0)
+]
+
+/// A few dates in words, as the system finds them in text.
+priv fn dates_found(text: str) -> Option<FoundDate> {
+    for (words, at) in DATES {
+        if text == words || text == "${words}!" || text == "${words}!!" { return .Some(FoundDate { at, length: words.len() }) }
+    }
+    .None
+}
+
+priv fn ask(typed: str, here: almanac.Here) -> Option<Answer> {
+    let rates = Rates.new()
+    answer_for(typed, here, sample_places(), mut rates, { t => no_sum(t) }, { t => no_sum(t) }, { id => sample_zone(id) }, { t => dates_found(t) }, { w => if w == "zzz" { .None } else { .Some("${w}:\n${"x".repeat(70)}") } })
+}
+
+priv fn said(typed: str) -> str {
+    if ask(typed, sample_here()) is .Some(a) { plain("${a.text} | ${a.detail}") } else { "nothing" }
+}
+
+test "the time in another place" {
+    let tokyo = "5:00 PM | Tokyo, Mon, Mar 9, +13 h from here"
+    for typed in ["time in tokyo", "tokyo time", "what's the time in tokyo", "time tokyo", "  Time In TOKYO  ", "time in japan"] { assert said(typed) == tokyo }
+    assert said("time in nyc") == "4:00 AM | New York, Mon, Mar 9, same time as here"
+    assert said("pst time") == "1:00 AM | Los Angeles, Mon, Mar 9, −3 h from here"
+    assert said("time in kathmandu") == "1:45 PM | Kathmandu, Mon, Mar 9, +9.75 h from here"
+    assert said("time in utc") == "8:00 AM | GMT, Mon, Mar 9, +4 h from here"
+    for typed in ["what is the time in tokyo?", "time in nowhere", "tim", "time in são paulo"] { assert said(typed) == "nothing" }
+}
+
+test "a time in one place is told in another" {
+    assert said("5pm london in sf") == "10:00 AM | 5:00 PM in London is this in Los Angeles, Mon, Mar 9, −3 h from here"
+    assert said("5pm in london to tokyo") == "2:00 AM | 5:00 PM in London is this in Tokyo, Tue, Mar 10, +13 h from here"
+    assert said("17:30 tokyo in ny") == "4:30 AM | 5:30 PM in Tokyo is this in New York, Mon, Mar 9, same time as here"
+    assert said("12am sf to london") == "7:00 AM | 12:00 AM in Los Angeles is this in London, Mon, Mar 9, +4 h from here"
+    assert said("12pm sf in london") == "7:00 PM | 12:00 PM in Los Angeles is this in London, Mon, Mar 9, +4 h from here"
+    assert said("13pm london to tokyo") == "10:00 PM | 1:00 PM in London is this in Tokyo, Mon, Mar 9, +13 h from here"
+    for typed in ["25:00 tokyo in ny", "5:60 london to tokyo"] { assert said(typed) == "nothing" }
+}
+
+test "days to a date, and days from one" {
+    assert said("in 3 weeks") == "Monday, March 30, 2026 | In 21 days"
+    assert said("3 days from now") == "Thursday, March 12, 2026 | In 3 days"
+    assert said("10 days from today") == "Thursday, March 19, 2026 | In 10 days"
+    assert said("2 weeks ago") == "Monday, February 23, 2026 | 14 days ago"
+    assert said("100 days ago") == "Saturday, November 29, 2025 | 100 days ago"
+    assert said("in 0 days") == "Monday, March 9, 2026 | Today"
+    assert said("in 99999 days") == "nothing"
+    assert said("days until june 20") == "103 days | Until Saturday, June 20, 2026"
+    assert said("until xmas") == "5 days ago | Until Wednesday, March 4, 2026"
+    assert said("june 20 in 1 week") == "Saturday, June 27, 2026 | In 110 days"
+}
+
+test "a month with fewer days ends on its last" {
+    let january = here_at(1769886000.0, "America/New_York")
+    for (typed, text) in [("in 1 month", "Saturday, February 28, 2026"), ("in 1 year", "Sunday, January 31, 2027"), ("4 years ago", "Monday, January 31, 2022"), ("in 9999 years", "Friday, January 31, 12025")] {
+        let .Some(a) = ask(typed, january) else { assert false; return }
+        assert a.text == text
+        assert a.copy == text
+    }
+}
+
+test "a day that a place skipped is not counted" {
+    let before = here_at(1325152800.0, "Pacific/Apia")
+    let after = here_at(1325239200.0, "Pacific/Apia")
+    for (here, typed, text, detail) in [
+        (before.clone(), "in 1 day", "Saturday, December 31, 2011", "In 1 day"), (before.clone(), "in 2 days", "Sunday, January 1, 2012", "In 2 days")
+        (before.clone(), "1 week from now", "Friday, January 6, 2012", "In 7 days"), (before, "in 1 month", "Sunday, January 29, 2012", "In 30 days")
+        (after.clone(), "1 day ago", "Thursday, December 29, 2011", "1 day ago"), (after, "in 1 year", "Monday, December 31, 2012", "In 366 days")
+    ] {
+        let .Some(a) = ask(typed, here) else { assert false; return }
+        assert a.text == text
+        assert a.detail == detail
+    }
+}
+
+test "a date by itself is named, and a bare month is left to the apps" {
+    assert said("next friday") == "Friday, March 20, 2026 | In 11 days"
+    assert said("june 20") == "Saturday, June 20, 2026 | In 103 days"
+    assert said("20th") == "Friday, March 20, 2026 | In 11 days"
+    assert said("march") == "nothing"
+    assert said("friday") == "nothing"
+}
+
+test "a date must take up the whole text, or all but one mark of it" {
+    assert said("june 20!") == "Saturday, June 20, 2026 | In 103 days"
+    assert said("june 20!!") == "nothing"
+}
+
+test "the meaning of a word is one line, cut for the row and whole in the copy" {
+    let .Some(a) = ask("define ostrich", sample_here()) else { assert false; return }
+    assert a.detail == "Dictionary, ostrich"
+    assert a.text == "ostrich: ${"x".repeat(55)}…"
+    assert a.copy == "ostrich: ${"x".repeat(70)}"
+    assert said("meaning of ostrich") == "${a.text} | ${a.detail}"
+    for typed in ["define zzz", "define ", "ostrich meaning"] { assert said(typed) == "nothing" }
+}
+
+test "only a line of 4 to 79 letters is a question" {
+    assert said("x time") == "nothing"
+    assert said("define ${"a".repeat(72)}") != "nothing"
+    assert said("define ${"a".repeat(73)}") == "nothing"
+}
+
+test "a sum answers first, and copies without the marks between thousands" {
+    let rates = Rates.new()
+    let .Some(a) = sum_answer("1000*1.2", sample_here(), mut rates, { _ => .Some(Sum { answer: .Some("1,200"), copy: .Some("1200") }) }) else { assert false; return }
+    assert a == Answer { text: "1,200", detail: "1000*1.2 =", copy: "1200" }
+    assert !rates.take_request()
+    let .Some(b) = dated_sum_answer("june 20 + 3 weeks", { _ => .Some(Sum { answer: .Some("July 11") }) }) else { assert false; return }
+    assert b == Answer { text: "July 11", detail: "june 20 + 3 weeks =", copy: "July 11" }
+    assert dated_sum_answer("x", { _ => .Some(Sum {}) }) is .None
+}
+
+test "a sum with money waits for the rates, and asks for them once" {
+    let here = sample_here()
+    let rates = Rates.new()
+    let .Some(a) = sum_answer("5 eur", here, mut rates, { t => waiting(t) }) else { assert false; return }
+    assert a == Answer { text: "Loading rates…", detail: "Type again in a moment", copy: "" }
+    assert rates.take_request()
+    assert !rates.take_request()
+    rates.failed()
+    let .Some(b) = sum_answer("5 eur", here, mut rates, { t => waiting(t) }) else { assert false; return }
+    assert b == Answer { text: "No exchange rate yet", detail: "Type again in a minute", copy: "" }
+    assert !rates.take_request()
+    // With rates in hand a currency that has none gets no answer.
+    rates.values.insert("EUR", 0.9)
+    assert sum_answer("5 xyz", here, mut rates, { t => waiting(t) }) is .None
+}
+
+test "a sum with money says how old its rate is" {
+    let rates = Rates.new()
+    rates.values.insert("EUR", 0.9)
+    rates.time = MONDAY - 5000.0
+    let .Some(a) = sum_answer("5 eur", sample_here(), mut rates, { _ => .Some(Sum { answer: .Some("$5.56"), uses_rates: true }) }) else { assert false; return }
+    assert plain(a.detail) == "5 eur, rate as of Mar 9, 2026 at 2:36 AM"
+}

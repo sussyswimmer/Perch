@@ -1,0 +1,73 @@
+/// How much faster the pointer goes when the hand does.
+///
+/// The change counts until the Mac restarts or someone moves the slider in System Settings. What it was is
+/// written down in Perch's settings first.
+namespace mac_input
+
+pub shareable extern service Speeds {
+    fn open() -> u32 = "NXOpenEventStatus"
+    fn close(driver: u32) = "NXCloseEventStatus"
+    fn read(driver: u32, which: mac.Obj, mut value: f64) -> i32 = "IOHIDGetAccelerationWithKey"
+    fn write(driver: u32, which: mac.Obj, value: f64) -> i32 = "IOHIDSetAccelerationWithKey"
+}
+
+pub layer SpeedWork = { Speeds, mac.Defaults, mac.Value, mac.Text, mac.Pool }
+
+@derive(Copy, Eq, Show)
+pub enum Pointing { Mouse, Trackpad }
+
+priv fn Pointing.key(p: Pointing) -> str { match p { .Mouse => "HIDMouseAcceleration", .Trackpad => "HIDTrackpadAcceleration" } }
+priv fn Pointing.before(p: Pointing) -> str { match p { .Mouse => "mouse.speedBefore", .Trackpad => "mouse.trackpadSpeedBefore" } }
+
+/// Opens the driver for one call and closes it again.
+priv fn with_driver(p: Pointing, work: |u32, mac.Obj| -> Option<f64>) -> Option<f64> needs { Speeds, mac.Text, mac.Pool } {
+    let name = p.key()
+    mac.pooled({ =>
+        let .Some(key) = mac.ns(name) else { return .None }
+        let driver = Speeds.open()
+        if driver == 0 { return .None }
+        let out = work(driver, key)
+        Speeds.close(driver)
+        out
+    })
+}
+
+/// The speed now, from 0 on; less than 0 when the pointer keeps the pace of the hand. Nothing when macOS
+/// does not say. Safe from any thread.
+pub fn pointer_speed(p: Pointing) -> Option<f64> needs { Speeds, mac.Text, mac.Pool } {
+    with_driver(p, { driver, key =>
+        let value = 0.0
+        if Speeds.read(driver, key, mut value) == 0 && value.is_finite() { .Some(value) } else { .None }
+    })
+}
+
+priv fn write_speed(p: Pointing, value: f64) -> bool needs { Speeds, mac.Text, mac.Pool } {
+    with_driver(p, { driver, key => if Speeds.write(driver, key, value) == 0 { .Some(value) } else { .None } }) is .Some(_)
+}
+
+/// Sets the speed, -1 for none. What it was before the first change is kept for `undo_pointer_speed`. False,
+/// with nothing changed, when macOS does not say what it was. Safe from any thread.
+pub fn set_pointer_speed(p: Pointing, value: f64) -> bool needs { SpeedWork } {
+    if !value.is_finite() || value < -1.0 || value > 20.0 { return false }
+    let .Some(now) = pointer_speed(p) else { return false }
+    mac.pooled({ =>
+        let own = mac.defaults()
+        if mac.saved(own, p.before()) is .None { mac.save(own, p.before(), .Some(mac.real(now))) }
+    })
+    write_speed(p, value)
+}
+
+priv fn speed_before(p: Pointing) -> Option<f64> needs { SpeedWork } {
+    mac.pooled({ =>
+        let .Some(v) = mac.saved(mac.defaults(), p.before()) else { return .None }
+        .Some(mac.Value.f64_of(v))
+    })
+}
+
+/// Gives the speed back that was there before Perch. True when there is nothing left to give back.
+pub fn undo_pointer_speed(p: Pointing) -> bool needs { SpeedWork } {
+    let .Some(value) = speed_before(p) else { return true }
+    if !write_speed(p, value) { return false }
+    mac.pooled({ => mac.save(mac.defaults(), p.before(), .None) })
+    true
+}

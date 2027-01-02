@@ -1,0 +1,27 @@
+/// The key that opens and closes the panel, so that it does not need the pointer.
+namespace notch
+
+pub const KEY_ID: str = "notch.toggle"
+pub const KEY_TITLE: str = "Open the notch panel"
+pub const KEY_TAKEN: str = "macOS uses this key for a shortcut of its own."
+/// Control, Option and N.
+pub const USUAL_KEY: launcher.Combo = launcher.Combo { code: 45, mods: launcher.CONTROL | launcher.OPTION }
+
+const KEY: str = "notch.key"
+const KEY_OFF: prefs.Flag = prefs.Flag { key: "notch.keyOff", fallback: false }
+
+/// The key as it is set, or none when the person took it away.
+pub fn saved_key(p: prefs.Table) -> Option<launcher.Combo> {
+    let file: Option<Vec<u8>> = if p.json(KEY) is .Some(text) { .Some(std.bytes.of_str(text)) } else { .None }
+    launcher.Combo.saved(file, p.flag(KEY_OFF), USUAL_KEY)
+}
+
+fn written(c: launcher.Combo) -> str { "{\"code\":${c.code},\"mods\":${c.mods}}" }
+
+/// The key belongs to the panel: with the panel switched off it goes back to every app.
+fn State.ask_for_key(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    let combo: Option<launcher.Combo> = if p.flag(prefs.NOTCH_ENABLED) { saved_key(p) } else { .None }
+    if combo == s.keys { return }
+    s.keys = combo
+    out.push(.HotKey { combo })
+}

@@ -1,0 +1,301 @@
+/// The layers of an arrival. `carrier` says what there is and what changes when; here it becomes layers
+/// and animations of the system, which the window server plays while Perch sleeps. For the loop only.
+namespace carrier_mac
+
+/// What `mac_views` has no name for: lines, light, copies, sparks, words, and animations that keep
+/// what they end with.
+pub extern service Scenery {
+    @objc("setAnchorPoint:") fn set_anchor(l: mac.Obj, move p: objc.CgPoint)
+    @objc("setSublayerTransform:") fn set_depth(l: mac.Obj, move t: mac_views.Turn)
+    @objc("setContentsRect:") fn set_part(l: mac.Obj, move r: objc.CgRect)
+
+    @objc_class("CAShapeLayer") fn lines() -> objc.ObjcClass
+    @objc("setPath:") fn set_path(l: mac.Obj, path: mac.Obj)
+    @objc("setFillColor:") fn set_inside(l: mac.Obj, color: Option<mac.Obj>)
+    @objc("setStrokeColor:") fn set_ink(l: mac.Obj, color: mac.Obj)
+    @objc("setLineWidth:") fn set_wide(l: mac.Obj, v: f64)
+    @objc("setLineCap:") fn set_ends(l: mac.Obj, name: mac.Obj)
+    @objc("setLineDashPattern:") fn set_dash(l: mac.Obj, list: mac.Obj)
+    @objc("setStrokeEnd:") fn set_drawn(l: mac.Obj, share: f64)
+
+    @objc_class("CAGradientLayer") fn light() -> objc.ObjcClass
+    @objc("setType:") fn set_light(l: mac.Obj, name: mac.Obj)
+    @objc("setColors:") fn set_inks(l: mac.Obj, list: mac.Obj)
+    @objc("setLocations:") fn set_stops(l: mac.Obj, list: mac.Obj)
+    @objc("setStartPoint:") fn set_from(l: mac.Obj, move p: objc.CgPoint)
+    @objc("setEndPoint:") fn set_to(l: mac.Obj, move p: objc.CgPoint)
+
+    @objc_class("CAReplicatorLayer") fn copies() -> objc.ObjcClass
+    @objc("setInstanceCount:") fn set_count(l: mac.Obj, n: i64)
+    @objc("setInstanceDelay:") fn set_delay(l: mac.Obj, seconds: f64)
+    @objc("setInstanceTransform:") fn set_step(l: mac.Obj, move t: mac_views.Turn)
+
+    @objc_class("CAEmitterLayer") fn source() -> objc.ObjcClass
+    @objc("setEmitterPosition:") fn set_source(l: mac.Obj, move p: objc.CgPoint)
+    @objc("setEmitterSize:") fn set_source_size(l: mac.Obj, move s: objc.CgSize)
+    @objc("setEmitterShape:") fn set_source_shape(l: mac.Obj, name: mac.Obj)
+    @objc("setEmitterCells:") fn set_bits(l: mac.Obj, list: mac.Obj)
+    @objc("setSeed:") fn set_seed(l: mac.Obj, n: u32)
+    @objc("setRenderMode:") fn set_mixing(l: mac.Obj, name: mac.Obj)
+    /// Of the source and of one of its kinds of sparks.
+    @objc("setBirthRate:") fn set_rate(o: mac.Obj, v: f32)
+    @objc_class("CAEmitterCell") fn bits() -> objc.ObjcClass
+    @objc("emitterCell") fn bit(c: objc.ObjcClass) -> mac.Obj
+    @objc("setColor:") fn set_bit_ink(b: mac.Obj, color: mac.Obj)
+    @objc("setLifetime:") fn set_life(b: mac.Obj, v: f32)
+    @objc("setLifetimeRange:") fn set_life_range(b: mac.Obj, v: f32)
+    @objc("setVelocity:") fn set_speed(b: mac.Obj, v: f64)
+    @objc("setVelocityRange:") fn set_speed_range(b: mac.Obj, v: f64)
+    @objc("setEmissionLongitude:") fn set_toward(b: mac.Obj, v: f64)
+    @objc("setEmissionRange:") fn set_spread(b: mac.Obj, v: f64)
+    @objc("setScale:") fn set_size(b: mac.Obj, v: f64)
+    @objc("setScaleRange:") fn set_size_range(b: mac.Obj, v: f64)
+    @objc("setScaleSpeed:") fn set_growth(b: mac.Obj, v: f64)
+    @objc("setAlphaSpeed:") fn set_fading(b: mac.Obj, v: f32)
+    @objc("setYAcceleration:") fn set_pull(b: mac.Obj, v: f64)
+    @objc("setSpin:") fn set_spin(b: mac.Obj, v: f64)
+    @objc("setSpinRange:") fn set_spin_range(b: mac.Obj, v: f64)
+
+    @objc_class("CATextLayer") fn words() -> objc.ObjcClass
+    @objc("setString:") fn set_words(l: mac.Obj, text: mac.Obj)
+    @objc("setAlignmentMode:") fn set_side(l: mac.Obj, name: mac.Obj)
+    @objc_class("NSAttributedString") fn styled() -> objc.ObjcClass
+    @objc("initWithString:attributes:") fn style(o: mac.Obj, text: mac.Obj, how: mac.Obj) -> mac.Obj
+    @objc_class("NSFont") fn fonts() -> objc.ObjcClass
+    @objc("monospacedSystemFontOfSize:weight:") fn mono(c: objc.ObjcClass, size: f64, weight: f64) -> mac.Obj
+
+    @objc("setFillMode:") fn set_holds(a: mac.Obj, name: mac.Obj)
+    @objc("setRemovedOnCompletion:") fn set_gone_after(a: mac.Obj, on: bool)
+    @objc("setAdditive:") fn set_adds(a: mac.Obj, on: bool)
+    @objc_class("NSValue") fn values() -> objc.ObjcClass
+    @objc("valueWithPoint:") fn place_value(c: objc.ObjcClass, move p: objc.CgPoint) -> mac.Obj
+}
+
+/// The weight of the words, as AppKit counts weights.
+priv const MEDIUM: f64 = 0.23
+/// The scatter of the sparks is the same every time, so an arrival looks placed and not random.
+priv const SEED: u32 = 11
+
+fn named(text: str) -> mac.Obj needs { mac.Text, mac.Value } { mac.ns(text) ?? mac.int(0) }
+
+fn color(k: carrier.Ink) -> mac.Obj needs { mac_views.Layers } {
+    mac_views.Layers.flat_color(mac_views.Layers.color(mac_views.Layers.color_cls(), k.red(), k.green(), k.blue(), k.alpha))
+}
+
+fn point(p: place.Point) -> objc.CgPoint { objc.CgPoint { x: p.x, y: p.y } }
+
+/// Turned in the plane.
+fn turned(by: f64) -> mac_views.Turn {
+    let (c, s) = (by.cos(), by.sin())
+    mac_views.Turn { m: [c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+/// From one copy to the next.
+fn step_of(dx: f64, dy: f64, turn: f64) -> mac_views.Turn {
+    let (c, s) = (turn.cos(), turn.sin())
+    mac_views.Turn { m: [c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, dx, dy, 0.0, 1.0] }
+}
+
+/// As an eye sees it that is `far` away.
+fn seen_from(far: f64) -> mac_views.Turn {
+    mac_views.Turn { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, -1.0 / far, 0.0, 0.0, 0.0, 1.0] }
+}
+
+/// What is needed to build layers.
+pub layer Painting = { Scenery, mac_views.Layers, mac_views.Motions, mac_views.Drawing, mac_screen.Cg, mac.Value, mac.Text }
+
+/// The layer of one piece, as it is before anything moves.
+fn layer_of(p: carrier.Piece, pictures: Pictures, scale: f64) -> mac.Obj needs { Painting } {
+    let l = shaped(p, pictures, scale)
+    mac_views.Layers.set_bounds(l, objc.CgRect.new(0.0, 0.0, p.w, p.h))
+    Scenery.set_anchor(l, objc.CgPoint { x: p.ax, y: p.ay })
+    mac_views.Layers.set_middle(l, objc.CgPoint { x: p.x, y: p.y })
+    if p.fill is .Some(k) { mac_views.Layers.set_ground(l, .Some(color(k))) }
+    if p.edge is .Some(k) {
+        mac_views.Layers.set_edge(l, 1.0)
+        mac_views.Layers.set_edge_ink(l, .Some(color(k)))
+    }
+    if p.corner > 0.0 { mac_views.Layers.set_corner(l, p.corner) }
+    if p.clips { mac_views.Layers.set_clips(l, true) }
+    if p.opacity != 1.0 { mac_views.Layers.set_opacity(l, p.opacity.to_f32()) }
+    if p.turn != 0.0 { mac_views.Layers.set_turn(l, turned(p.turn)) }
+    if p.eye > 0.0 { Scenery.set_depth(l, seen_from(p.eye)) }
+    l
+}
+
+priv fn new_of(c: objc.ObjcClass) -> mac.Obj needs { mac_views.Layers } { mac_views.Layers.make(c) }
+
+priv fn shaped(p: carrier.Piece, pictures: Pictures, scale: f64) -> mac.Obj needs { Painting } {
+    match p.shape {
+        .Plain | .Guest => new_of(mac_views.Layers.cls())
+        .Picture { art, part, whole } => {
+            let l = new_of(mac_views.Layers.cls())
+            mac_views.Layers.set_picture(l, mac.Obj.of(pictures.of(art)))
+            if whole {
+                mac_views.Layers.set_fit(l, named("resizeAspectFill"))
+                mac_views.Layers.set_clips(l, true)
+            } else { Scenery.set_part(l, objc.CgRect.new(part.x, part.y, part.w, part.h)) }
+            l
+        }
+        .Lines { runs, wide, ink, round, dash } => {
+            let path = mac_views.Drawing.blank()
+            for run in runs { draw_run(path, run) }
+            let l = stroked(path, wide, ink)
+            if round { Scenery.set_ends(l, named("round")) }
+            if !dash.is_empty() { Scenery.set_dash(l, mac.array_of([mac.real(d) for d in dash])) }
+            if p.drawn != 1.0 { Scenery.set_drawn(l, p.drawn) }
+            l
+        }
+        .Ring { inset, wide, ink } => stroked(mac_views.Drawing.oval(objc.CgRect.new(inset, inset, p.w - 2.0 * inset, p.h - 2.0 * inset), AS_IT_IS), wide, ink)
+        .Glow { inner, mid, outer, middle } => {
+            let l = new_of(Scenery.light())
+            Scenery.set_light(l, named("radial"))
+            Scenery.set_inks(l, mac.array_of([color(inner), color(mid), color(outer)]))
+            Scenery.set_stops(l, mac.array_of([mac.real(0.0), mac.real(middle), mac.real(1.0)]))
+            Scenery.set_from(l, objc.CgPoint { x: 0.5, y: 0.5 })
+            Scenery.set_to(l, objc.CgPoint { x: 1.0, y: 1.0 })
+            l
+        }
+        .Slope { inks, across } => {
+            let l = new_of(Scenery.light())
+            Scenery.set_inks(l, mac.array_of([color(k) for k in inks]))
+            Scenery.set_from(l, if across { objc.CgPoint { x: 0.0, y: 0.5 } } else { objc.CgPoint { x: 0.5, y: 0.0 } })
+            Scenery.set_to(l, if across { objc.CgPoint { x: 1.0, y: 0.5 } } else { objc.CgPoint { x: 0.5, y: 1.0 } })
+            l
+        }
+        .Copies { count, dx, dy, turn, delay } => {
+            let l = new_of(Scenery.copies())
+            Scenery.set_count(l, count)
+            Scenery.set_delay(l, delay)
+            Scenery.set_step(l, step_of(dx, dy, turn))
+            l
+        }
+        .Sparks { bits, x, y, over, adds } => {
+            let l = new_of(Scenery.source())
+            Scenery.set_source(l, objc.CgPoint { x, y })
+            if over { Scenery.set_source_size(l, objc.CgSize.new(p.w, p.h)) }
+            Scenery.set_source_shape(l, named(if over { "rectangle" } else { "point" }))
+            Scenery.set_bits(l, mac.array_of([bit_of(b, pictures) for b in bits]))
+            // None are made until a track raises the rate.
+            Scenery.set_rate(l, 0.0f32)
+            Scenery.set_seed(l, SEED)
+            Scenery.set_mixing(l, named(if adds { "additive" } else { "unordered" }))
+            l
+        }
+        .Words { text, size } => {
+            let l = new_of(Scenery.words())
+            let how = mac.Value.new_dict(mac.Value.dict_cls())
+            mac.Value.put(how, Scenery.mono(Scenery.fonts(), size, MEDIUM), named("NSFont"))
+            mac.Value.put(how, mac_views.Layers.color(mac_views.Layers.color_cls(), 1.0, 1.0, 1.0, 1.0), named("NSColor"))
+            // 1.2 of the 15 units the words are high.
+            mac.Value.put(how, mac.real(size * 0.08), named("NSKern"))
+            let styled = Scenery.style(mac_views.Layers.alloc(Scenery.styled()), named(text), how)
+            Scenery.set_words(l, styled)
+            mac.Value.release(styled)
+            Scenery.set_side(l, named("center"))
+            mac_views.Layers.set_sharpness(l, scale)
+            l
+        }
+    }
+}
+
+/// A point stays where it is.
+priv const AS_IT_IS: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+
+priv fn draw_run(path: mac.Obj, run: [place.Point]) needs { mac_views.Drawing } {
+    for i in 0..run.len() {
+        let p = run[i]
+        if i == 0 { mac_views.Drawing.go(path, AS_IT_IS, p.x, p.y) } else { mac_views.Drawing.line(path, AS_IT_IS, p.x, p.y) }
+    }
+}
+
+/// The layer keeps the path itself, so it is let go of here.
+priv fn stroked(path: mac.Obj, wide: f64, ink: carrier.Ink) -> mac.Obj needs { Painting } {
+    let l = new_of(Scenery.lines())
+    Scenery.set_path(l, path)
+    mac_screen.Cg.release(path)
+    Scenery.set_inside(l, .None)
+    Scenery.set_ink(l, color(ink))
+    Scenery.set_wide(l, wide)
+    l
+}
+
+priv fn bit_of(b: carrier.Bit, pictures: Pictures) -> mac.Obj needs { Painting } {
+    let o = Scenery.bit(Scenery.bits())
+    mac_views.Layers.set_picture(o, mac.Obj.of(pictures.of(b.art)))
+    Scenery.set_bit_ink(o, color(b.ink))
+    Scenery.set_rate(o, b.rate.to_f32())
+    Scenery.set_life(o, b.life.to_f32())
+    Scenery.set_life_range(o, b.life_range.to_f32())
+    Scenery.set_speed(o, b.speed)
+    Scenery.set_speed_range(o, b.speed_range)
+    Scenery.set_toward(o, b.toward)
+    Scenery.set_spread(o, b.spread)
+    Scenery.set_size(o, b.size)
+    Scenery.set_size_range(o, b.size_range)
+    Scenery.set_growth(o, b.growth)
+    Scenery.set_fading(o, (-b.fade).to_f32())
+    Scenery.set_pull(o, -b.pull)
+    Scenery.set_spin(o, b.spin)
+    Scenery.set_spin_range(o, b.spin)
+    o
+}
+
+/// What the system calls a value that changes.
+pub fn key_path(p: carrier.Path) -> str {
+    match p {
+        .Opacity => "opacity", .Place => "position", .X => "position.x", .Y => "position.y"
+        .Scale => "transform.scale", .ScaleX => "transform.scale.x", .Turn => "transform.rotation.z", .TurnY => "transform.rotation.y"
+        .ShiftX => "transform.translation.x", .ShiftY => "transform.translation.y"
+        .Wide => "lineWidth", .Drawn => "strokeEnd", .Birth => "birthRate", .Source => "emitterPosition"
+    }
+}
+
+pub fn ease_name(e: carrier.Ease) -> str { match e { .Out => "easeOut", .In => "easeIn", .Both => "easeInEaseOut", .Even => "linear" } }
+
+/// Gives a layer all that changes on it. `start` is when the arrival begins, in the time of its layers.
+/// A track that begins later takes over from an earlier one of the same value, as it does in `carrier`.
+fn move_layer(l: mac.Obj, p: carrier.Piece, pictures: Pictures, start: f64) needs { Painting } {
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
+        let name = key_path(t.path)
+        let a = mac_views.Motions.make(mac_views.Motions.steps_cls(), named(name))
+        let places = t.path == .Place || t.path == .Source
+        mac_views.Motions.set_values(a, mac.array_of([if places { Scenery.place_value(Scenery.values(), point(v)) } else { mac.real(v.x) } for v in t.values]))
+        if !t.times.is_empty() { mac_views.Motions.set_times(a, mac.array_of([mac.real(v) for v in t.times])) }
+        mac_views.Layers.set_begin(a, start + t.at)
+        mac_views.Motions.set_seconds(a, t.length)
+        mac_views.Motions.set_timing(a, mac_views.Motions.timing(mac_views.Motions.timing_cls(), named(ease_name(t.ease))))
+        if t.hold != .Never {
+            Scenery.set_holds(a, named(if t.hold == .Both { "both" } else { "forwards" }))
+            Scenery.set_gone_after(a, false)
+        }
+        if t.adds { Scenery.set_adds(a, true) }
+        mac_views.Layers.animate(l, a, named("${name}@${i}"))
+    }
+    match p.beats {
+        .None => {}
+        .Twinkle => {
+            let a = mac_views.Motions.make(mac_views.Motions.basic_cls(), named("opacity"))
+            mac_views.Motions.set_from(a, mac.real(1.0))
+            mac_views.Motions.set_to(a, mac.real(0.25))
+            mac_views.Motions.set_seconds(a, carrier.TWINKLE)
+            mac_views.Motions.set_back_and_forth(a, true)
+            for_ever(l, a, "twinkle")
+        }
+        .Flap => {
+            let wings = [o for o in [mac.Obj.of(n) for n in pictures.birds] if o.is_some()]
+            if wings.len() < 2 { return }
+            let a = mac_views.Motions.make(mac_views.Motions.steps_cls(), named("contents"))
+            mac_views.Motions.set_values(a, mac.array_of([o ?? a for o in wings]))
+            mac_views.Motions.set_mode(a, named("discrete"))
+            mac_views.Motions.set_seconds(a, carrier.FLAP)
+            for_ever(l, a, "flap")
+        }
+    }
+}
+
+priv fn for_ever(l: mac.Obj, a: mac.Obj, name: str) needs { Painting } {
+    mac_views.Motions.set_times_over(a, std.f32.INFINITY)
+    mac_views.Layers.animate(l, a, named(name))
+}

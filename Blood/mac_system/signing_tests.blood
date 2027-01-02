@@ -1,0 +1,39 @@
+namespace mac_system
+
+test "a team is ten capitals and digits" {
+    assert is_team("ABCDE12345")
+    assert !is_team("abcde12345")
+    assert !is_team("ABCDE1234")
+    assert !is_team("ABCDE-2345")
+}
+
+test "the team is the signature's, else that of the first app group" {
+    assert team_in(Signature { team: "AAAAA11111", groups: ["BBBBB22222.x"] }) == "AAAAA11111"
+    assert team_in(Signature { groups: ["BBBBB22222.com.example.shared"] }) == "BBBBB22222"
+    assert team_in(Signature { groups: ["group.com.example", "BBBBB22222.x"] }) == ""
+    assert team_in(Signature {}) == ""
+}
+
+test "only a rule with a certificate names a maker" {
+    assert names_a_maker("identifier \"a.b\" and anchor apple generic and certificate leaf[subject.OU] = ABCDE12345")
+    assert !names_a_maker("cdhash H\"00\"")
+    assert !names_a_maker("")
+}
+
+@target(os: "macos")
+test "an app of macOS is signed, by Apple and not by another" {
+    provide { Basic, Signatures } {
+        let app = "/System/Applications/Calculator.app"
+        let .Some(s) = signature_of(app) else { assert false
+            return }
+        assert s.identifier == "com.apple.calculator"
+        assert check_signature(app, s.rule) == .Right
+        assert check_signature(app, "") == .Right
+        assert check_signature(app, "identifier \"dev.perch.Perch\" and anchor apple generic") is .Wrong { .. }
+        assert check_signature(app, "no rule at all ((") is .Wrong { .. }
+        assert check_signature("/nowhere.app", s.rule) == .Unreadable
+        assert signature_of("/nowhere.app") is .None
+        // Whatever the answer for a test, asking does no harm.
+        let _ = own_rule()
+    }
+}

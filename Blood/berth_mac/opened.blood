@@ -1,0 +1,51 @@
+/// Perch opened again while it runs, from the Finder or Spotlight. macOS brings the running copy to the
+/// front and tells it with an event, for which the app shows its settings.
+namespace berth_mac
+
+pub extern service Openings {
+    @c_symbol("perch_berth_opened") fn body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+}
+
+layer OpeningWork = { Openings, mac_menus.Links, mac.Target, mac.Class, mac.Value, mac.Pipe, objc.Runtime }
+
+/// Both are four letters in one number.
+const OF_APPS: u32 = 0x6165_7674  // aevt
+const AGAIN: u32 = 0x7261_7070  // rapp
+
+@c_fn("perch_berth_opened")
+pub fn opened_body(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>, _reply: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, mac.Pipe } {
+        let box = mac.Inbox { reader: -1, writer: mac.recall(me, c"perchWriter").to_i32() }
+        let _ = box.put(mac.Note { kind: .Job, tag: mac.recall(me, c"perchMark").to_u32() })
+    }
+}
+
+/// The object macOS tells, until `Ear.close`.
+@derive(Copy, Eq)
+struct Ear { target: mac.Obj }
+
+fn new_ear(door: mac.Door, mark: u32) -> Option<Ear> needs { OpeningWork } {
+    let made = mac.known_class(c"PerchOpened")
+    if made is .None {
+        let .Some(c) = mac.Class.pair(mac.Target.root(), c"PerchOpened", 0) else { return .None }
+        let _ = mac_menus.Links.add_link(c, mac.Class.selector(c"opened:with:"), Openings.body(), c"v@:@@")
+        mac.Class.register(c)
+        made = .Some(c)
+    }
+    let .Some(c) = made else { return .None }
+    let target = mac.Class.fresh(c)
+    mac.remember(target, c"perchWriter", door.box.writer.to_i64())
+    mac.remember(target, c"perchMark", door.tag(mark).to_i64())
+    .Some(Ear { target })
+}
+
+/// Takes the event. AppKit takes it for itself when it has finished launching, so ask again then.
+fn Ear.listen(e: Ear) needs { OpeningWork } {
+    mac_menus.Links.take(mac_menus.Links.manager(mac_menus.Links.cls()), e.target, mac.Class.selector(c"opened:with:"), OF_APPS, AGAIN)
+}
+
+/// Do not use it afterwards.
+fn Ear.close(e: Ear) needs { OpeningWork } {
+    mac_menus.Links.forget(mac_menus.Links.manager(mac_menus.Links.cls()), OF_APPS, AGAIN)
+    mac.Value.release(e.target)
+}

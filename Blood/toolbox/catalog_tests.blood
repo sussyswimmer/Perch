@@ -1,0 +1,34 @@
+namespace toolbox
+
+test "every tool has a place, a symbol and a name of its own" {
+    let seen: Vec<str> = []
+    for t in all() {
+        assert !seen.any({ id => id == t.id })
+        assert t.title != "" && t.symbol != "" && kinds().any({ k => k == t.kind })
+        assert order_of(t.id) == .Some(t.order)
+        assert named(t.id) is .Some(same) && same.title == t.title
+        seen.push(t.id.clone())
+    }
+    assert seen.len() == 23
+    assert named("translate") is .None && order_of("translate") is .None
+    assert named("nobody") is .None && order_of("nobody") is .None && order_of("") is .None
+}
+
+test "the keys of tweaks run what has no row in the panel" {
+    assert order_of("finderVisor") == .Some(.Tweak)
+    assert order_of("rename") == .Some(.Rename)
+    assert order_of("color") == .Some(.PickColor)
+    assert order_of("mic") == .Some(.Microphone)
+    for (_, id, title, _, _) in KEYS { assert title != "" && order_of(id) is .Some(_) }
+}
+
+test "the launcher finds the tools by what people call them" {
+    let list = features()
+    assert list.len() == 23
+    assert list.any({ f => f.id == "tool.color" && f.title == "Pick a Color" })
+    for f in list { assert f.id.starts_with(HEAD) && named(f.id[HEAD.len()..f.id.len()]) is .Some(_) }
+}
+
+test "six tools are a page of the panel" {
+    assert [t.id.clone() for t in all() if t.is_page()] == ["colors", "media", "layout", "images", "processes", "ports"]
+}

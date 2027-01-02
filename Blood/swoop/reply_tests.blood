@@ -1,0 +1,47 @@
+/// Answers of the three services. Every reading here is the one of the Swift original.
+namespace swoop
+
+const CLICK_AND_TYPE: str = r#"{"id":"m1","stop_reason":"tool_use","content":[{"type":"thinking","thinking":"Opening it.\nMore."},{"type":"text","text":"Now."},{"type":"tool_use","id":"t1","name":"left_click","toolset_name":"computer","input":{"coordinate":[1,2]}},{"type":"tool_use","id":"t2","name":"type","toolset_name":"computer","input":{"text":"x"}}]}"#
+
+/// A batch the service wants looked at, and a call of a tool.
+const BATCH_AND_CALL: str = r#"{"id":"r1","status":"completed","output":[{"type":"reasoning","id":"rs","encrypted_content":"abc"},{"type":"computer_call","call_id":"c1","actions":[{"type":"click","button":"left","x":1,"y":2}],"pending_safety_checks":[{"id":"s1","code":"m","message":"Look."}]},{"type":"function_call","call_id":"c2","name":"open_app","arguments":"{\"name\":\"Notes\"}"}]}"#
+
+fn came(text: str, service: Service) -> Reply { Reply.read(bytes(text), service) ?? Reply { id: "", stop: "unread", content: "", calls: [], text: "", note: "" } }
+
+test "calls of two services" {
+    for service in [Service.Claude, .Deepseek] {
+        let reply = came(CLICK_AND_TYPE, service)
+        assert (reply.id, reply.stop, reply.text) == ("m1", "tool_use", "Now.")
+        assert reply.calls.len() == 2
+        assert reply.calls[0] == Call { id: "t1", name: "left_click", toolset: .Some("computer"), input: read_json(bytes(r#"{"coordinate":[1,2]}"#)) ?? .Null }
+        assert write_json(reply.calls[1].input) == r#"{"text":"x"}"#
+        // It goes back exactly as it came.
+        assert std.text.ends_with(CLICK_AND_TYPE, "${reply.content}}")
+    }
+}
+
+test "what it is at is the first thing it thinks" {
+    assert came(CLICK_AND_TYPE, .Claude).note == "Opening it.\nMore."
+}
+
+test "calls of the third service" {
+    let reply = came(BATCH_AND_CALL, .Openai)
+    assert (reply.id, reply.stop, reply.text, reply.note) == ("r1", "tool_use", "", "")
+    assert [call.id.clone() for call in reply.calls] == ["c1", "c2"]
+    assert [call.batch is .Some(_) for call in reply.calls] == [true, false]
+    assert write_json(list(reply.calls[0].checks)) == r#"[{"code":"m","id":"s1","message":"Look."}]"#
+    assert (reply.calls[1].name.clone(), write_json(reply.calls[1].input)) == ("open_app", r#"{"name":"Notes"}"#)
+    // What it thought is sealed, and goes back with the rest.
+    assert std.text.starts_with(reply.content, r#"{"type":"reasoning","id":"rs","encrypted_content":"abc"},"#)
+}
+
+test "how an answer ends" {
+    let done = came(r#"{"id":"m","stop_reason":"end_turn","content":[{"type":"text","text":" All done. "},{"type":"text","text":"Bye."}]}"#, .Claude)
+    assert (done.stop, done.text) == ("end_turn", "All done.\nBye.")
+    for (text, service, stop) in [
+        (r#"{"id":"m","stop_reason":"refusal","content":[]}"#, Service.Claude, "refusal")
+        (r#"{"id":"r","status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"No."}]}]}"#, .Openai, "refusal")
+        (r#"{"id":"r","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}"#, .Openai, "max_tokens")
+        (r#"{"id":"r","status":"failed","output":[]}"#, .Openai, "failed"), (r#"{"error":{}}"#, .Claude, "unread"), ("oops", .Deepseek, "unread")
+    ] { assert came(text, service).stop == stop }
+}

@@ -1,0 +1,185 @@
+/// What may wait, done by a worker.
+namespace players_mac
+
+/// `std.Unsafe` stands beside it, for the taps.
+pub layer Work = { Sound, mac_screen.Work, mac_input.Threads, std.sys.Fs }
+
+/// `mac_sound.Worker` without `objc.Runtime`, which no worker may use.
+layer Sound = {
+    mac_sound.Hal, mac_sound.Ear, mac_sound.Process, mac_sound.Camera, mac_sound.Memory, mac_sound.Mixer, mac_sound.Taps, mac_sound.Microphone
+    mac_sound.SoundFile, mac_sound.Problem, mac_sound.Script, mac_sound.Automation, mac_sound.KeyEvent
+    mac.Value, mac.Text, mac.Pipe, mac.Pool, mac.Queue, mac.Loader, mac.Class, mac.Workspace
+}
+
+/// An app's sound on its way through Perch.
+struct Held { path: str, route: mac_sound.Route }
+
+/// What Perch holds of this Mac's sound. The worker has it while it changes something; as Perch ends the
+/// loop takes it and closes it for good.
+struct Taken {
+    closed: bool = false
+    routes: Vec<Held> = []
+    /// The microphone that Perch muted, or nothing.
+    mic: str = ""
+}
+
+/// How often the box is asked for while another thread has it, and the microseconds between: about two
+/// seconds in all. Ending a tap takes some tenths of one.
+priv const ROUNDS: u32 = 2000
+priv const ROUND: u32 = 1000
+
+fn new_box() -> u64 { std.hot.try_box_new_shared<Taken>(Taken {}) catch { _ => 0u64 } }
+
+/// Runs `change` on what Perch holds. Nothing once it was closed, so a job that comes too late changes
+/// nothing any more.
+fn with_taken<R>(number: u64, change: |mut Taken| -> R) -> Option<R> needs { mac_input.Threads } {
+    for _ in 0..ROUNDS {
+        match std.hot.try_box_claim<Taken>(number) {
+            .Claimed { value } => {
+                let held = value
+                let out: Option<R> = if held.closed { .None } else { .Some(change(mut held)) }
+                let _ = std.hot.try_box_put<Taken>(number, move held)
+                return out
+            }
+            .Invalid => return .None
+            .Busy => { let _ = mac_input.Threads.rest(ROUND) }
+        }
+    }
+    .None
+}
+
+/// Gives every app its sound back and lets nothing be taken any more. `let_go` ends one route. The microphone that Perch muted, ""
+/// for none, or nothing when the box could not be had. Then macOS ends the taps together with Perch.
+fn give_back(number: u64, let_go: |mut mac_sound.Route| -> ()) -> Option<str> needs { mac_input.Threads } {
+    with_taken(number) { mut t =>
+        t.closed = true
+        for i in 0..t.routes.len() { let_go(mut t.routes[i].route) }
+        t.routes.clear()
+        t.mic.clone()
+    }
+}
+
+/// The microphone and the devices as they were before Perch changed them. What a person changed
+/// elsewhere since then stays.
+fn restore(undo: players.Undo) needs { Sound } {
+    if undo.mic is .None && undo.output is .None && undo.input is .None { return }
+    let all = mac_sound.devices()
+    let (outputs, inputs) = (those(all, true), those(all, false))
+    unmute(undo, inputs)
+    if players.back(undo.output.clone(), players.name_of(outputs, mac_sound.default_output()), outputs) is .Some(id) { let _ = mac_sound.use_output(id) }
+    if players.back(undo.input.clone(), players.name_of(inputs, mac_sound.default_input()), inputs) is .Some(id) {
+        let _ = mac_sound.use_input(id)
+        // The muted one may be the one that just came back.
+        unmute(undo, inputs)
+    }
+}
+
+priv fn unmute(undo: players.Undo, inputs: [players.Device]) needs { Sound } {
+    if players.unmutes(undo, players.name_of(inputs, mac_sound.default_input()), mac_sound.mic_muted()) { let _ = mac_sound.set_mic_muted(false) }
+}
+
+/// The devices that play, or the ones that record.
+fn those(all: [mac_sound.Device], output: bool) -> Vec<players.Device> {
+    [players.Device { id: d.id, uid: d.uid.clone(), name: d.name.clone() } for d in all if d.alive && (if output { d.output } else { d.input })]
+}
+
+pub fn work(job: Job, _door: mac.Door, tell: |move players.Msg|) needs { Work, std.Unsafe } {
+    match job {
+        .Read { taken, voices, choose } => {
+            if with_taken(taken, { mut t => [one.path.clone() for one in t.routes if mac_sound.has_heard(one.route)] }) is .Some(heard) { tell(.Heard(players.Reading { choose, ..reading(voices, heard) })) }
+        }
+        // The loop does these, see `do_step`.
+        .Steps { .. } => {}
+        .Use { taken, output, id } => {
+            let done = with_taken(taken) { mut _t => if output { mac_sound.use_output(id) } else { mac_sound.use_input(id) } }
+            if done is .Some(yes) { tell(.Used { output, id, done: yes }) }
+        }
+        .Mic { taken } => {
+            let set = with_taken(taken) { mut t =>
+                let on = !mac_sound.mic_muted()
+                let done = mac_sound.set_mic_muted(on)
+                if done { t.mic = if on { players.name_of(those(mac_sound.devices(), false), mac_sound.default_input()) } else { "" } }
+                (on, done)
+            }
+            if set is .Some(both) { tell(.MicSet { on: both.0, done: both.1 }) }
+        }
+        .Draw { display, cover, w, h, file, now } => tell(.Drawn { display, file: if drew(cover.number, w, h, file) { Option.Some(file.clone()) } else { Option.None }, now: now.clone() })
+        .Prune { folder, file } => prune(folder, file)
+        .ShutMusic { pid } => { let _ = mac_sound.shut_music(pid) }
+    }
+}
+
+/// Opens, changes or ends the tap of one app. Only the loop may: a name is looked up through
+/// `objc.Runtime` on the way. The Swift app does it on its main thread too. It takes some tenths of a second.
+fn do_step(taken: u64, step: players.Step, tell: |move players.Msg|) needs { Sound, mac_input.Threads, objc.Runtime, std.Unsafe } {
+    match step {
+        .Close { path } => {
+            let _ = with_taken(taken) { mut t => t.close({ one => one.path == path }) }
+        }
+        .Gain { path, gain } => {
+            let _ = with_taken(taken) { mut t => for one in t.routes { if one.path == path { mac_sound.set_gain(one.route, gain.to_f32()) } } }
+        }
+        .Open { path, objects, gain } => {
+            // Two taps on one app would take its sound twice.
+            if with_taken(taken, { mut t => t.close({ one => one.path == path }) }) is .None { return }
+            // macOS may ask for the permission now, so nobody waits for the box meanwhile.
+            let output = mac_sound.default_output()
+            let made: Option<mac_sound.Route> = if mac_sound.can_mix_on(output) { mac_sound.open_route(objects, output, gain.to_f32(), 0.0) } else { .None }
+            let .Some(route) = made else { tell(.Opened { path: path.clone(), done: false }); return }
+            let spare: Option<Held> = .Some(Held { path: path.clone(), route: move route })
+            let kept = with_taken(taken) { mut t => if std.mem.replace(mut spare, .None) is .Some(one) { t.routes.push(move one) } }
+            if kept is .Some(_) { tell(.Opened { path: path.clone(), done: true }); return }
+            // Perch ended meanwhile.
+            if move spare is .Some(one) {
+                let late = one.route
+                mac_sound.close_route(mut late)
+            }
+        }
+    }
+}
+
+/// Gives these apps their sound back.
+priv fn Taken.close(mut t: Taken, which: |Held| -> bool) needs { Sound, std.Unsafe } {
+    for i in 0..t.routes.len() { if which(t.routes[i]) { mac_sound.close_route(mut t.routes[i].route) } }
+    t.routes.retain({ one => !which(one) })
+}
+
+/// One look at the sound of this Mac. The apps cost the most, so they are read only when they are asked for.
+fn reading(voices: bool, heard: [str]) -> players.Reading needs { Sound } {
+    let all = mac_sound.devices()
+    let (output, input) = (mac_sound.default_output(), mac_sound.default_input())
+    players.Reading {
+        voices: if voices { Option.Some([voice(a) for a in mac_sound.sound_apps()]) } else { Option.None }
+        outputs: those(all, true), inputs: those(all, false), output, input
+        with_mic: output != 0 && mac_sound.stream_count(output, mac_sound.INPUT) != 0
+        muted: mac_sound.mic_muted(), heard: [one.clone() for one in heard]
+    }
+}
+
+/// The numbers in one order, so that the same processes always compare as the same.
+fn voice(a: mac_sound.SoundApp) -> players.Voice {
+    let objects = a.objects.clone()
+    objects.sort()
+    players.Voice { path: a.path.clone(), name: a.name.clone(), objects, playing: a.playing }
+}
+
+/// A size that comes from a display that is there. NaN is none.
+fn can_be_drawn(w: f64, h: f64) -> bool { w >= 1.0 && h >= 1.0 && w <= 20000.0 && h <= 20000.0 }
+
+/// Draws the cover as large as a display and writes it. False when the cover is gone by now or any step failed.
+fn drew(cover: u64, w: f64, h: f64, file: str) -> bool needs { mac_screen.Work, mac_input.Threads, std.sys.Fs } {
+    if !can_be_drawn(w, h) { return false }
+    // A worker that draws the same cover for a window may have it for a moment.
+    let .Some(art) = mac_input.surely<mac_screen.Picture, mac_screen.Picture>(cover, { mut p => p.clone() }) else { return false }
+    let .Some(made) = mac_screen.backdrop(art, w.to_u64(), h.to_u64()) else { return false }
+    std.sys.Fs.make_dir_all(file[..file.rfind("/") ?? 0]) catch { _ => return false }
+    mac_screen.save_picture(made, file, mac_screen.Writing {})
+}
+
+/// Removes the older pictures that Perch made. Nothing else in the folder is touched, and never the picture
+/// that was just set.
+fn prune(folder: str, file: str) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(folder) catch { _ => return }
+    let names = [e.name.clone() for e in entries if e.kind == .File]
+    for name in players.old_walls(names, file[(file.rfind("/") ?? 0) + 1..]) { std.sys.Fs.remove("${folder}/${name}") catch { _ => {} } }
+}

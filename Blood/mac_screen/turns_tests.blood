@@ -1,0 +1,71 @@
+/// Who is pictured next, and how large.
+namespace mac_screen
+
+test "four at a time and in order" {
+    let t = turns(7)
+    t.begin([10, 11, 12, 13, 14, 15])
+    let under_way: Vec<Turn> = []
+    for _ in 0..9 { if t.next(1.0) is .Some(turn) { under_way.push(turn) } }
+    assert under_way.len() == 4 && under_way[0].key == 10 && under_way[3].key == 13
+    assert under_way[0].tag >> 24 == 7 && under_way[0].tag != under_way[1].tag
+    assert t.done(under_way[2].tag) == .Some(12)
+    assert t.next(1.0) is .Some(turn) && turn.key == 14
+    assert t.next(1.0) is .None
+}
+
+test "one that takes too long is given up" {
+    let t = turns(1)
+    t.begin([5, 6])
+    let first = t.next(0.0)
+    let second = t.next(3.0)
+    assert first is .Some(a) && second is .Some(b)
+    assert t.overdue(4.0).is_empty() && t.overdue(4.1) == [5u32] && t.overdue(4.2).is_empty()
+    // Its answer comes after all: nobody waits for it.
+    if first is .Some(a) { assert t.done(a.tag) is .None }
+    if second is .Some(b) { assert t.done(b.tag) == .Some(6) }
+    assert t.is_idle()
+}
+
+test "a new list forgets the old one" {
+    let t = turns(1)
+    t.begin([1, 2])
+    let old = t.next(0.0)
+    t.begin([3])
+    if old is .Some(a) { assert t.done(a.tag) is .None }
+    assert t.next(0.0) is .Some(turn) && turn.key == 3
+}
+
+test "the chosen one first, then its neighbours" {
+    assert nearest_first(5, 2) == [2u64, 1, 3, 0, 4] && nearest_first(3, 0) == [0u64, 1, 2]
+    assert nearest_first(3, 9).len() == 3 && nearest_first(0, 0).is_empty()
+}
+
+test "pixels of a picture" {
+    assert shot_size(800.0, 600.0, 2.0) == Size { width: 1600, height: 1200 }
+    assert shot_size(0.2, 0.2, 1.0) == Size { width: 2, height: 2 }
+    assert preview_size(Area { width: 880.0, height: 280.0 }) == .Some(Size { width: 440, height: 140 })
+    assert preview_size(Area { width: 100.0, height: 80.0 }) == .Some(Size { width: 100, height: 80 })
+    assert preview_size(Area { width: 0.0, height: 80.0 }) is .None
+    assert card_size(Area { width: 1000.0, height: 500.0 }, 250.0) == .Some(Size { width: 475, height: 237 })
+    assert card_size(Area { width: 1.0, height: 500.0 }, 250.0) is .None
+}
+
+fn window(id: u32, pid: i32, title: str, on_screen: bool, width: f64) -> ShownWindow {
+    ShownWindow { id, pid, title: title.clone(), on_screen, at: Area { width, height: 100.0 } }
+}
+
+test "windows worth a preview" {
+    let all = [
+        window(1, 9, "a", true, 500.0), window(2, 8, "b", true, 500.0), window(3, 9, "", false, 500.0),
+        window(4, 9, "", true, 500.0), window(5, 9, "c", false, 500.0), window(6, 9, "d", true, 119.0),
+    ]
+    assert [w.id for w in windows_to_preview(all, 9)] == [1u32, 4, 5]
+    assert windows_to_preview([window(i.to_u32(), 9, "a", true, 500.0) for i in 0..20], 9).len() == 8
+}
+
+test "a part of a display's picture" {
+    let still = striped(20, 10)
+    assert cut_still(still, Area { x: 1.0, y: 1.0, width: 3.0, height: 2.0 }, 10.0) is .Some(p) && p.width == 6 && p.height == 4 && p.at(0, 0) == still.at(2, 2)
+    assert cut_still(still, Area { x: 8.0, y: 0.0, width: 9.0, height: 90.0 }, 10.0) is .Some(p) && p.width == 4 && p.height == 10
+    assert cut_still(still, Area { x: 30.0, width: 3.0, height: 2.0 }, 10.0) is .None
+}

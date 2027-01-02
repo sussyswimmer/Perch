@@ -1,0 +1,57 @@
+/// Places inside a window, and the sums that put a native view there.
+namespace mac_views
+
+/// A rectangle measured from the top left corner of the window's content, in points.
+@derive(Copy, Eq, Show)
+pub struct Spot {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+}
+
+/// A rectangle macOS can take: every number is a number and no side is negative.
+pub fn Spot.sound(at: Spot) -> bool {
+    at.x.is_finite() && at.y.is_finite() && at.width.is_finite() && at.height.is_finite() && at.width >= 0.0 && at.height >= 0.0
+}
+
+/// The same place in a window drawn `scale` times as large, as `ui` does with its own zoom.
+pub fn Spot.scaled(at: Spot, scale: f64) -> Spot {
+    Spot { x: at.x * scale, y: at.y * scale, width: at.width * scale, height: at.height * scale }
+}
+
+/// AppKit counts up from the bottom; Perch counts down from the top. `tall` is the height of what
+/// the rectangle lies in. Turning it twice gives the first one back.
+pub fn Spot.turned(at: Spot, tall: f64) -> Spot {
+    Spot { x: at.x, y: tall - at.y - at.height, width: at.width, height: at.height }
+}
+
+/// `at` made smaller by `by` on every side, and never less than nothing.
+pub fn Spot.inset(at: Spot, by: f64) -> Spot {
+    Spot { x: at.x + by, y: at.y + by, width: (at.width - 2.0 * by).max(0.0), height: (at.height - 2.0 * by).max(0.0) }
+}
+
+/// True when the point lies inside. The right and bottom edges are outside.
+pub fn Spot.holds(at: Spot, x: f64, y: f64) -> bool {
+    x >= at.x && y >= at.y && x < at.x + at.width && y < at.y + at.height
+}
+
+fn Spot.rect(at: Spot) -> objc.CgRect { objc.CgRect.new(at.x, at.y, at.width, at.height) }
+
+fn spot_of(r: objc.CgRect) -> Spot { Spot { x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height } }
+
+/// Names a color as red, green and blue in one number, the way the design files write it.
+@derive(Copy, Eq, Show)
+pub struct Ink {
+    pub rgb: u32 = 0xFFFFFF
+    pub alpha: f64 = 1.0
+}
+
+/// Red, green, blue and alpha, each from 0 to 1.
+pub fn Ink.parts(ink: Ink) -> (f64, f64, f64, f64) {
+    let part: fn(u32) -> f64 = { v => (v % 256).to_f64() / 255.0 }
+    (part(ink.rgb / 65536), part(ink.rgb / 256), part(ink.rgb), clamp01(ink.alpha))
+}
+
+/// A share held between 0 and 1. What is not a number counts as 0.
+pub fn clamp01(v: f64) -> f64 { if v.is_nan() { 0.0 } else { v.max(0.0).min(1.0) } }

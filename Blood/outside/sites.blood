@@ -1,0 +1,65 @@
+/// The sites that are kept away: whether an address in the browser is one of the list.
+namespace outside
+
+@derive(Eq, Show)
+struct Address { site: str, path: str }
+
+/// True when an entry of the list is this page. The site is matched by whole parts, so "x.com" is x.com
+/// and mobile.x.com but not netflix.com, and "youtube" is youtube.com and youtube.co.uk. An entry can be
+/// an address copied from a browser. One that goes on after the site, such as "youtube.com/shorts", is
+/// only the pages below that.
+pub fn is_same_site(entry: str, page: str) -> bool {
+    let wanted = taken_apart(entry)
+    let found = taken_apart(page)
+    if wanted.site == "" || !".${found.site}.".contains(".${wanted.site}.") { return false }
+    wanted.path == "" || "${found.path}/".starts_with("${wanted.path}/")
+}
+
+/// The site without www and its port, and the path after it.
+priv fn taken_apart(address: str) -> Address {
+    let text = cut(cut(address.trim(), "?"), "#")
+    let scheme = text.find("://") ?? text.len()
+    if scheme < text.len() { text = text[scheme + 3..text.len()].clone() }
+    let slash = text.find("/") ?? text.len()
+    let whole = text[0..slash].clone()
+    let path = text[slash..text.len()].clone()
+    // A name and a password can stand before the site.
+    let parts = whole.split("@")
+    let host = cut(parts[parts.len() - 1], ":")
+    // Browsers hand over a letter such as ü in its coded form.
+    let plain = is_ascii(text)
+    if !plain { host = std.url.domain_to_ascii(host) catch { _ => host.clone() } }
+    let site = stripped(host.lower(), ".*")
+    if site.starts_with("www.") { site = site[4..site.len()].clone() }
+    Address { site, path: stripped(if plain { path.lower() } else { escaped_path(path).lower() }, "/*") }
+}
+
+priv fn cut(text: str, at: str) -> str { let end = text.find(at) ?? text.len(); text[0..end].clone() }
+
+priv fn is_ascii(text: str) -> bool { std.bytes.of_str(text).all({ b => b < 128u8 }) }
+
+priv fn stripped(text: str, marks: str) -> str {
+    let from: u64 = 0
+    let to = text.len()
+    while from < to && marks.contains(text[from..from + 1]) { from = from + 1 }
+    while to > from && marks.contains(text[to - 1..to]) { to = to - 1 }
+    text[from..to].clone()
+}
+
+/// A path the way a browser writes it: what is not plain is coded byte by byte.
+priv fn escaped_path(path: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(path) {
+        if b >= 128u8 || b == 32u8 { out.push("%${hex(b / 16u8)}${hex(b % 16u8)}") } else { out.push_char(std.text.Char(b.to_u32())) }
+    }
+    out
+}
+
+/// The entries of the field in the settings: parted by commas or spaces, in small letters.
+pub fn read_sites(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.replace("\n", ",").replace("\t", ",").replace(" ", ",").split(",") {
+        if part.trim() != "" { out.push(part.trim().lower()) }
+    }
+    out
+}

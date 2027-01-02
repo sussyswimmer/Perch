@@ -1,0 +1,26 @@
+/// Perch Cleaner on a Mac: what the rules ask macOS, the Trash, the servers, the drawings and the grey
+/// icons, and the window.
+Package {
+    name: "sweeper_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "cleaner", caps: [.Fs] }
+        Dep { name: "film" }
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "prefs" }
+        Dep { name: "sweeper", caps: [.Fs] }
+        Dep { name: "updates" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["@indirect", "blood_mac_nswindow", "NSHomeDirectoryForUser", "isExecutableFileAtPath:", "executableURL", "bundlePath"]
+        macos: Link { frameworks: ["AppKit", "Foundation"] }
+    }
+}

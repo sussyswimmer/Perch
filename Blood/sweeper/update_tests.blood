@@ -1,0 +1,411 @@
+/// The window from a click to what moves. The errands are done by the made-up Mac, one after another.
+namespace sweeper
+
+struct Desk {
+    s: State, p: prefs.Table, w: world.World, mac: cleaner.Answers
+    /// What the made-up tools did, what the rest of Perch was asked, the last question and menu, and the
+    /// errands that were given.
+    lines: Vec<str>, shared: Vec<world.Ask>, asked: Option<film.Question<Msg>>, menu: Vec<film.Entry<Msg>>, given: Vec<Errand>, halts: i64
+}
+
+fn desk() -> Desk {
+    let w = world.World.new(TODAY)
+    w.home = HOME
+    Desk { s: State.new(), p: prefs.Table.new(), w, mac: made_mac(), lines: [], shared: [], asked: .None, menu: [], given: [], halts: 0 }
+}
+
+/// Hears a message and gives the work it asks for, without doing it.
+fn Desk.hear(mut d: Desk, move msg: Msg) -> Vec<Order> {
+    let out: Vec<Ask> = []
+    update(mut d.s, move msg, d.p, d.w, mut out)
+    let work: Vec<Order> = []
+    for ask in out {
+        match ask {
+            .Shared(one) => {
+                if one is .Set(change) { d.p.apply(change.clone()) }
+                d.shared.push(one.clone())
+            }
+            .Menu(lines) => d.menu = lines.clone()
+            .Question(q) => d.asked = .Some(q.clone())
+            .Do(o) | .Long(o) => {
+                d.given.push(o.errand.clone())
+                work.push(o.clone())
+            }
+            .Halt => d.halts += 1
+            .Front | .Carry => {}
+        }
+    }
+    work
+}
+
+/// Hears a message and does all the work that follows from it, each answer heard in turn.
+fn Desk.tell(mut d: Desk, move msg: Msg) needs { std.sys.Fs } {
+    let waiting = d.hear(move msg)
+    let limit: i64 = 400
+    while !waiting.is_empty() && limit > 0 {
+        limit -= 1
+        let o = waiting.remove(0) catch { _ => break }
+        let done = work_with(o.errand, o.ignored, d.mac)
+        for line in done.lines { d.lines.push(line.clone()) }
+        for answer in done.heard { for next in d.hear(answer.clone()) { waiting.push(next.clone()) } }
+    }
+    assert limit > 0
+}
+
+fn moves(e: Errand) -> bool { e is .Move { .. } || e is .MoveApp { .. } || e is .MoveOrphans { .. } || e is .Zap { .. } || e is .Act { .. } || e is .Upgrade { .. } }
+
+fn Desk.moved(d: Desk) -> bool { d.given.any({ e => moves(e) }) || !d.lines.is_empty() }
+
+/// The answer of the last question of macOS that is not "Cancel".
+fn Desk.agreed(d: Desk) -> Option<Msg> { if d.asked is .Some(q) { q.answers[0].msg.clone() } else { .None } }
+
+fn scanned() -> Desk needs { std.sys.Fs } fails { std.sys.IoError } {
+    fill()?
+    let d = desk()
+    d.tell(.Show(.None))
+    d.tell(.Scan)
+    d
+}
+
+test "a scan runs every rule once, at most four at a time" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let d = desk()
+        let _ = d.hear(.Show(.None))
+        let first = d.hear(.Scan)
+        assert first.len() == 1 && first[0].errand is .Index { .. }
+        let ticket = d.s.hunt.ticket
+        let started = d.hear(.Indexed { ticket, index: cleaner.AppIndex {} })
+        assert started.len() == LANES && d.s.cleanup.scan.scanning
+        let after = d.hear(.Found { ticket, category: cleaner.RULES[0].id, rows: .None })
+        assert after.len() == 1 && d.s.hunt.running == LANES
+        let whole = desk()
+        whole.tell(.Show(.None))
+        whole.tell(.Scan)
+        assert !whole.s.cleanup.scan.scanning && whole.s.cleanup.scan.scanned_at == .Some(stamp(TODAY))
+        assert whole.given.filter({ e => e is .Rule { .. } }).len() == cleaner.RULES.len()
+    }
+}
+
+test "what a stopped scan still finds is not taken" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let d = desk()
+        let _ = d.hear(.Show(.None))
+        let _ = d.hear(.Scan)
+        let old = d.s.hunt.ticket
+        let _ = d.hear(.Indexed { ticket: old, index: cleaner.AppIndex {} })
+        let _ = d.hear(.Stop)
+        assert d.halts == 1 && !d.s.cleanup.scan.scanning
+        let late = d.hear(.Found { ticket: old, category: .AppLogs, rows: .Some([row(.AppLogs, "$LIB/Logs/Tool/log.txt")]) })
+        assert late.is_empty() && d.s.cleanup.scan.items.is_empty()
+        // Neither does it count for the next one.
+        let _ = d.hear(.Scan)
+        assert d.hear(.Indexed { ticket: old, index: cleaner.AppIndex {} }).is_empty() && d.s.hunt.running == 0
+    }
+}
+
+test "nothing moves before the yes, and the yes moves what the question listed" {
+    provide { std.sys.MemFs } {
+        let d = scanned()?
+        let total = cleaner.total(cleaner.picked(d.s.cleanup.scan.items))
+        d.tell(.AskMove)
+        let sheet = d.s.sheet.clone()
+        assert sheet.is_some() && !d.moved()
+        // Everything else the window can be told while the question is open.
+        for msg in [Msg.Review, .Back, .Pick(.Applications), .Pick(.Cleanup), .AskMove, .Tick, .DiskTick, .Dressed, .Fold(Fold { category: .AppLogs, open: true }), .News(.Apps), .News(.Front), .Reveal { path: LIB }, .Tab(.Leftovers), .Query("x")] {
+            d.tell(msg.clone())
+            assert !d.moved() && d.s.sheet == sheet
+        }
+        d.tell(.No)
+        assert d.s.sheet.is_none() && !d.moved()
+        // A yes without a question is nothing.
+        d.tell(.Yes)
+        assert !d.moved()
+        d.tell(.AskMove)
+        let rows = cleaner.picked(d.s.cleanup.scan.items)
+        d.tell(.Yes)
+        assert !d.lines.is_empty() && d.s.sheet.is_none()
+        assert d.given.filter({ e => e is .Move { .. } }).len() == 1
+        for e in d.given { if e is .Move { rows: went } { assert went == rows } }
+        assert (d.s.cleanup.note ?? "").contains(cleaner.size_text(total, cleaner.Marks {}))
+        // And everything is measured again.
+        assert d.given.filter({ e => e is .Rule { .. } }).len() == 2 * cleaner.RULES.len() && !d.s.cleanup.is_busy()
+    }
+}
+
+test "closing the window drops its question" {
+    provide { std.sys.MemFs } {
+        let d = scanned()?
+        d.tell(.AskMove)
+        d.tell(.Close)
+        d.tell(.Yes)
+        assert !d.moved() && d.s.sheet.is_none()
+        // One that gets ready after the window closed does not wait for the next time.
+        d.tell(.Show(.None))
+        let work = d.hear(.AskMove)
+        let _ = d.hear(.Close)
+        for o in work { for m in work_with(o.errand, "", d.mac).heard { let _ = d.hear(m.clone()) } }
+        assert d.s.sheet.is_none() && !d.s.asking
+    }
+}
+
+test "a row that loses its tick while the question is made is not in it" {
+    provide { std.sys.MemFs } {
+        let d = scanned()?
+        let first = cleaner.picked(d.s.cleanup.scan.items)[0].clone()
+        let id = first.id()
+        for m in [Msg.TickRows { ids: [id.clone()], on: false }, .Skip { path: first.path.clone() }] {
+            let work = d.hear(.AskMove)
+            let _ = d.hear(m.clone())
+            for o in work { for answer in work_with(o.errand, o.ignored, d.mac).heard { d.tell(answer.clone()) } }
+            assert !(d.s.sheet.clone().get()?).rows.any({ r => r.id() == id })
+            // The same when the list changes under the open question: then the yes moves nothing.
+            let other = cleaner.picked(d.s.cleanup.scan.items)[0].id()
+            d.tell(.TickRows { ids: [other.clone()], on: false })
+            d.tell(.Yes)
+            assert !d.moved() && d.s.sheet.is_none()
+            d.tell(.TickRows { ids: [id.clone(), other], on: true })
+        }
+    }
+}
+
+test "a row that was unticked before the question is not in it" {
+    provide { std.sys.MemFs } {
+        let d = scanned()?
+        let id = cleaner.picked(d.s.cleanup.scan.items)[0].id()
+        d.tell(.TickRows { ids: [id.clone()], on: false })
+        d.tell(.AskMove)
+        assert !(d.s.sheet.clone().get()?).rows.any({ r => r.id() == id })
+        d.tell(.Yes)
+        assert !d.given.any({ e => if e is .Move { rows } { rows.any({ r => r.id() == id }) } else { false } })
+    }
+}
+
+test "a button asks first, and only its own answer starts it" {
+    provide { std.sys.MemFs } {
+        blob("$HOME/.Trash/thrown away", 9_000)?
+        let d = scanned()?
+        let one = (d.s.cleanup.scan.items.find({ r => r.action == .Some(.EmptyTrash) }).get()?).clone()
+        d.tell(.Act { id: one.id() })
+        assert !d.moved() && d.asked.is_some()
+        let yes = d.agreed().get()?
+        assert yes is .ActYes(_) && (d.asked.clone().get()?).answers[1].msg.is_none()
+        d.tell(move yes)
+        assert d.lines == ["script tell application \"Finder\" to empty trash"] && d.s.cleanup.note == .Some("Emptied the Trash.")
+        // A row that is not listed starts nothing.
+        let stray = row(.Trash, "/elsewhere")
+        stray.action = .Some(.EmptyTrash)
+        d.lines = []
+        d.tell(.ActYes(stray))
+        assert d.lines.is_empty()
+    }
+}
+
+test "what is skipped leaves the list, and the setting gets its path" {
+    provide { std.sys.MemFs } {
+        let d = scanned()?
+        let one = (d.s.cleanup.scan.items.find({ r => r.category == .AppLogs }).get()?).clone()
+        d.tell(.RowMenu { path: one.path.clone(), skip: true })
+        assert d.menu.len() == 3
+        d.tell(.Skip { path: one.path.clone() })
+        assert d.p.word(prefs.CLEANUP_IGNORE) == "~/Library/Logs/Tool"
+        assert !d.s.cleanup.scan.items.any({ r => r.path == one.path })
+        // The settings changed the list while the path was worked out. Neither is lost.
+        let work = d.hear(.Skip { path: "$HOME/Downloads/old.dmg" })
+        let _ = d.hear(.Places { text: "~/Music" })
+        for o in work { for m in work_with(o.errand, o.ignored, d.mac).heard { for next in d.hear(m.clone()) { for n in work_with(next.errand, next.ignored, d.mac).heard { let _ = d.hear(n.clone()) } } } }
+        assert d.p.word(prefs.CLEANUP_IGNORE) == "~/Music\n~/Downloads/old.dmg"
+    }
+}
+
+fn with_tool() -> Desk needs { std.sys.Fs } fails { std.sys.IoError } {
+    fill()?
+    let d = desk()
+    d.tell(.ShowApps)
+    d.tell(.Choose { path: TOOL })
+    d
+}
+
+test "the list of apps is read, measured and its leftovers found" {
+    provide { std.sys.MemFs } {
+        let d = with_tool()?
+        assert d.s.module == .Applications && d.s.center.reviewing && !d.s.center.scanning
+        assert [a.name.clone() for a in d.s.center.apps] == ["Tool"] && d.s.center.apps[0].bytes.is_some()
+        assert d.s.center.parts.any({ r => r.path == TOOL }) && !d.s.center.orphans.is_empty()
+        // Only once.
+        d.tell(.ShowApps)
+        assert d.given.filter({ e => e is .Apps { .. } }).len() == 1
+    }
+}
+
+test "an app goes after the yes, and the list forgets it" {
+    provide { std.sys.MemFs } {
+        let d = with_tool()?
+        d.tell(.Uninstall { reset: false })
+        assert d.s.sheet.is_some() && !d.moved()
+        d.tell(.Yes)
+        assert d.lines[0] == "trash $TOOL" && d.s.center.apps.is_empty() && d.s.center.selected.is_none() && !d.s.center.busy
+    }
+}
+
+test "a question about an app that is no longer the chosen one does not come up" {
+    provide { std.sys.MemFs } {
+        let d = with_tool()?
+        let work = d.hear(.Uninstall { reset: false })
+        d.s.center.choose(.None)
+        for o in work { for m in work_with(o.errand, "", d.mac).heard { let _ = d.hear(m.clone()) } }
+        assert d.s.sheet.is_none() && !d.s.asking
+        // And one that is up does nothing once the app is not chosen any more.
+        d.tell(.Choose { path: TOOL })
+        d.tell(.Uninstall { reset: false })
+        d.s.center.choose(.None)
+        d.tell(.Yes)
+        assert !d.moved()
+    }
+}
+
+test "an app that was opened after the question stays" {
+    provide { std.sys.MemFs } {
+        let d = with_tool()?
+        d.tell(.Uninstall { reset: false })
+        d.mac.running = open_tool().running.clone()
+        d.tell(.Yes)
+        assert d.lines.is_empty() && d.s.center.note == .Some("Quit Tool first.") && !d.s.center.busy
+        assert d.s.center.is_open(tool())
+        d.tell(.Quit)
+        assert d.lines == ["quit org.made.tool"]
+    }
+}
+
+test "Homebrew asks, and refuses a name that reads as an option" {
+    provide { std.sys.MemFs } {
+        let d = with_tool()?
+        d.s.brew = .Some("/opt/homebrew/bin/brew")
+        for name in ["--force", "-f", ""] {
+            d.s.center.apps[0].cask = .Some(name.clone())
+            d.s.center.choose(.Some(d.s.center.apps[0].clone()))
+            d.tell(.Brew)
+            assert d.asked.is_none()
+        }
+        d.s.center.choose(.Some(cleaner.AppEntry { cask: .Some("tool"), ..tool() }))
+        d.tell(.Brew)
+        assert !d.moved() && (d.asked.clone().get()?).title == "Uninstall Tool with Homebrew?"
+        let yes = d.agreed().get()?
+        let .BrewYes { command, .. } = yes else { std.test.fail_msg("another answer"); return }
+        assert command.args == ["uninstall", "--cask", "--zap", "tool"]
+        // Opened since.
+        d.s.center.running = ["org.made.tool"]
+        d.tell(yes.clone())
+        assert !d.moved() && d.s.center.note == .Some("Quit Tool first.")
+        d.s.center.running = []
+        d.tell(yes.clone())
+        assert d.given.any({ e => e is .Zap { .. } }) && !d.s.center.busy
+    }
+}
+
+test "leftovers go after their own question" {
+    provide { std.sys.MemFs } {
+        let d = with_tool()?
+        let ids = [o.id() for o in d.s.center.orphans]
+        d.tell(.AskOrphans)
+        assert d.s.sheet.is_none()
+        d.tell(.TickOrphans { ids: ids.clone(), on: true })
+        d.tell(.AskOrphans)
+        assert d.s.sheet.is_some() && !d.moved()
+        d.tell(.Yes)
+        assert d.s.center.orphans.is_empty() && d.lines.len() == ids.len() && !d.s.center.busy
+    }
+}
+
+test "a dropped app is chosen, and nothing else is taken" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let d = desk()
+        d.tell(.Show(.None))
+        d.tell(.Drop { path: "$HOME/Documents/letter.txt" })
+        assert d.s.module == .Cleanup
+        d.tell(.Drop { path: TOOL })
+        assert d.s.module == .Applications && (d.s.center.selected.clone().get()?).path == TOOL && !d.s.center.parts.is_empty() && !d.moved()
+    }
+}
+
+fn with_updates() -> Desk {
+    let d = desk()
+    let _ = d.hear(.ShowUpdates)
+    d.s.brew = .Some("/opt/homebrew/bin/brew")
+    d.s.updater.updates = [
+        updates.AppUpdate { path: "/Applications/A.app", name: "A", installed: "1", latest: "2", source: .Homebrew, cask: .Some("a") }
+        updates.AppUpdate { path: "/Applications/B.app", name: "B", installed: "1", latest: "2", source: .Homebrew, cask: .Some("b") }
+        updates.AppUpdate { path: "/Applications/C.app", name: "C", installed: "1", latest: "2", source: .Sparkle }
+        updates.AppUpdate { path: "/Applications/D.app", name: "D", installed: "1", latest: "2", source: .AppStore, store_id: .Some(77) }
+    ]
+    d
+}
+
+test "updates: an app is opened, a store page shown, and Homebrew asks" {
+    let d = with_updates()
+    let _ = d.hear(.Update { path: "/Applications/C.app" })
+    let _ = d.hear(.Update { path: "/Applications/D.app" })
+    assert d.shared == [world.Ask.OpenApp { path: "/Applications/C.app", bundle_id: "" }, .OpenAddress("macappstore://apps.apple.com/app/id77")]
+    assert d.asked.is_none() && !d.moved()
+    let _ = d.hear(.Update { path: "/Applications/A.app" })
+    assert (d.asked.clone().get()?).detail == "brew upgrade --cask a"
+    let _ = d.hear(.UpdateAll)
+    assert (d.asked.clone().get()?).detail == "brew upgrade --cask a b" && !d.moved()
+    let yes = d.agreed().get()?
+    let work = d.hear(yes.clone())
+    assert work.len() == 1 && d.s.updater.busy
+    let .Upgrade { asked, brew } = work[0].errand else { std.test.fail_msg("other work"); return }
+    assert asked.arguments == ["upgrade", "--cask", "a", "b"] && brew == "/opt/homebrew/bin/brew"
+    // Not twice at a time.
+    assert d.hear(move yes).is_empty()
+    let _ = d.hear(.Upgraded { asked: asked.clone(), status: 1 })
+    assert !d.s.updater.busy && d.s.updater.updates.len() == 4
+    // A name that Homebrew would read as an option is never passed on.
+    d.s.updater.updates[0].cask = .Some("--force")
+    d.asked = .None
+    let _ = d.hear(.UpdateAll)
+    assert d.asked.is_none()
+}
+
+test "once a week the Mac is asked, and only with the switch on" {
+    let d = desk()
+    let _ = d.hear(.News(.Started))
+    assert !d.s.weekly && !d.s.weekly_soon && d.hear(.WeeklyTick).is_empty()
+    d.p.apply(prefs.turn(WEEKLY_UPDATES, true))
+    let _ = d.hear(.News(.Settings))
+    assert d.s.weekly && d.s.weekly_soon
+    let read = d.hear(.WeeklyTick)
+    assert read.len() == 1 && read[0].errand is .ReadWeekly && !d.s.weekly_soon
+    // Yesterday is too soon.
+    assert d.hear(.WeeklyRead { last: .Some(TODAY - 86_400.0) }).is_empty()
+    let work = d.hear(.WeeklyRead { last: .Some(TODAY - 8.0 * 86_400.0) })
+    assert work.len() == 2 && work[0].errand is .KeepWeekly && work[1].errand is .Check { .. }
+    let .Check { ticket, .. } = work[1].errand else { return }
+    let _ = d.hear(.Checked { ticket, found: with_updates().s.updater.updates.clone() })
+    let .Tell { symbol, .. } = d.shared[0] else { std.test.fail_msg("no note"); return }
+    assert symbol == "arrow.down.app.fill"
+    d.p.apply(prefs.turn(WEEKLY_UPDATES, false))
+    let _ = d.hear(.News(.Settings))
+    assert !d.s.weekly
+}
+
+test "a folder that macOS keeps shut is explained" {
+    let d = desk()
+    let _ = d.hear(.Show(.None))
+    assert d.hear(.Allow(.Backups)).len() == 1
+    let _ = d.hear(.Access { category: .Some(.Backups), granted: false })
+    assert (d.asked.clone().get()?).title == "Perch needs Full Disk Access for this" && d.agreed() is .Some(.OpenAccess)
+    let _ = d.hear(.OpenAccess)
+    assert d.shared == [world.Ask.OpenAddress(cleaner.FULL_DISK_ACCESS_SETTINGS)]
+    // With the access that group alone is looked at again.
+    let work = d.hear(.Access { category: .Some(.Backups), granted: true })
+    assert work.len() == 1 && d.s.hunt.waiting == [cleaner.Category.Backups]
+}
+
+test "a closed window asks for nothing" {
+    let d = desk()
+    for msg in [Msg.DiskTick, .News(.Apps), .News(.Front), .Tick, .WeeklyTick] { assert d.hear(msg.clone()).is_empty() }
+    assert d.s.is_quiet()
+}

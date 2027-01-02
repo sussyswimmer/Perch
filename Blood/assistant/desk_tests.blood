@@ -1,0 +1,103 @@
+namespace assistant
+
+/// A Perch that answers from a list, and a Mac that draws nothing. `seen` is what was asked of them.
+priv layer Beyond.Made(answers: Vec<Knocked>, drawn: std.Result<Drawn, str>, seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Beyond {
+    fn knock(asked: str) -> Knocked {
+        let n: u64 = 0
+        seen.with_mutex { mut all => { all.push(asked.clone()); n = all.len() } }
+        answers[std.num.min(n, answers.len()) - 1].clone()
+    }
+    fn pause() {}
+    fn draw(path: str, fps: Option<f64>, cut: bool) -> std.Result<Drawn, str> {
+        seen.with_mutex { mut all => all.push("draw ${path}") }
+        drawn.clone()
+    }
+    fn forget(file: str) { seen.with_mutex { mut all => all.push("forget ${file}") } }
+    fn reel(path: str) -> Option<Reel> { if path == "/film" { .Some(Reel { frames: 12, length: 1.25, strip: [7] }) } else { .None } }
+    fn home() -> str { "/Users/a" }
+}
+
+/// What the assistant reads, and what was asked meanwhile.
+priv fn served(tool: str, given: str, answers: Vec<Knocked>, drawn: std.Result<Drawn, str>) -> (Reply, Vec<str>) {
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+    let reply = provide { Beyond.Made(answers, drawn, seen) } { serve(tool, read(given) ?? .Null) }
+    let all: Vec<str> = seen.with_mutex { mut one => one.clone() }
+    std.sync.Shared.release_mutex(move seen)
+    (reply, all)
+}
+
+priv fn no_icon() -> std.Result<Drawn, str> { .Err("not asked for") }
+
+test "the list as the assistant reads it" {
+    let (reply, asked) = served("list_apps", "{}", [.Said("{\"dock\":[{\"name\":\"Safari\",\"path\":\"/S.app\",\"icon\":\"its own\"}],\"others\":[\"Notes\",\"Mail\"]}")], no_icon())
+    assert reply == Reply { text: "In the dock:\n- Safari (icon: its own), /S.app\n\nOther apps on this Mac:\nNotes, Mail" } && asked == ["{\"do\":\"apps\"}"]
+    let (none, _) = served("list_apps", "{}", [.Said("{\"dock\":[],\"others\":[]}")], no_icon())
+    assert none.text == "In the dock:\nnothing\n\nOther apps on this Mac:\n"
+}
+
+test "it says why nobody answers" {
+    let (shut, _) = served("list_apps", "{}", [.Closed], no_icon())
+    assert shut.failed && shut.text.starts_with("Perch does not answer. Either it is not open, or assistants are not let in")
+    let (silent, _) = served("list_apps", "{}", [.Silent], no_icon())
+    assert silent == failure("Perch is open but did not answer. Try again in a moment.")
+    let (busy, asked) = served("list_apps", "{}", [.Said("{\"wait\":true}")], no_icon())
+    assert busy == failure("Perch is still reading the Applications folder. Try again in a moment.") && asked.len() == 40
+    let (then, _) = served("list_apps", "{}", [.Said("{\"wait\":true}"), .Said("{\"error\":\"No.\"}")], no_icon())
+    assert then == failure("No.")
+    let (other, never) = served("dance", "{}", [.Closed], no_icon())
+    assert other == failure("Perch has no such tool.") && never.is_empty()
+}
+
+test "a call that lacks something asks nothing of Perch" {
+    for (given, why) in [
+        ("{}", "Say which app: app is missing.")
+        ("{\"app\":\"Safari\"}", "Say which file: file is missing.")
+        ("{\"app\":\"Safari\",\"file\":\"icon.png\"}", "Give the full path of the file, from / on.")
+    ] {
+        let (reply, asked) = served("set_app_icon", given, [.Closed], no_icon())
+        assert reply == failure(why) && asked.is_empty()
+    }
+}
+
+test "a still icon" {
+    let (reply, asked) = served("set_app_icon", "{\"app\":\"Safari\",\"file\":\"file:///Users/a/my%20icon.png\"}", [
+        .Said("{\"name\":\"Safari\",\"path\":\"/S.app\"}"), .Closed, .Said("{\"name\":\"Safari\",\"inDock\":true}")
+    ], .Ok(Drawn { file: "x.png", strip: [1] }))
+    assert reply == Reply { text: "Safari has the new icon in Perch.", picture: [1] }
+    assert asked.len() == 3 && asked[1] == "draw /Users/a/my icon.png" && text_in(read(asked[2]) ?? .Null, "made") == .Some("x.png") && text_in(read(asked[2]) ?? .Null, "app") == .Some("/S.app")
+}
+
+test "a moving icon and all there is to say about it" {
+    let drawn = Drawn { file: "x.png", frames: 30, length: 2.96, trimmed: true, closes: false }
+    let (reply, _) = served("set_app_icon", "{\"app\":\"Safari\",\"file\":\"~/a.gif\"}", [
+        .Said("{\"name\":\"Safari\",\"path\":\"/S.app\"}"), .Closed, .Said("{\"name\":\"Safari\",\"inGroup\":true,\"still\":\"why\"}")
+    ], .Ok(drawn))
+    assert reply.text == "Safari has the new icon in Perch. It is not in the dock now, so the icon shows once it is. It plays 30 frames in 3.0 seconds when the pointer comes to it in the opened group. On the group's tile it rests. The file is longer than an icon plays, so its end was left out. Its last frame does not look like its first, so it jumps when it comes to rest. Lead the end back to the first frame if that is not meant. For now it stays on its first frame: why. Its frames, first to last:"
+}
+
+test "a wrong name is told before the file is read, and an icon nobody took is thrown away" {
+    let (wrong_name, asked) = served("set_app_icon", "{\"app\":\"Zzz\",\"file\":\"/a.png\"}", [.Said("{\"error\":\"No such app.\"}")], .Ok(Drawn { file: "x.png" }))
+    assert wrong_name == failure("No such app.") && asked.len() == 1
+    let (refused, then) = served("set_app_icon", "{\"app\":\"Safari\",\"file\":\"/a.png\"}", [.Said("{\"path\":\"/S.app\"}"), .Closed, .Silent], .Ok(Drawn { file: "x.png" }))
+    assert refused.failed && then[then.len() - 1] == "forget x.png"
+}
+
+test "looking at an icon" {
+    let (moving, _) = served("get_app_icon", "{\"app\":\"Safari\"}", [.Said("{\"name\":\"Safari\",\"film\":\"/film\"}")], no_icon())
+    assert moving == Reply { text: "Safari has an animated icon: 12 frames in 1.2 seconds. Some of its frames, first to last:", picture: [7] }
+    let (gone, _) = served("get_app_icon", "{\"app\":\"Safari\"}", [.Said("{\"name\":\"Safari\",\"film\":\"/gone\"}")], no_icon())
+    assert gone == failure("The icon of Safari cannot be read.")
+    let (still, _) = served("get_app_icon", "{\"app\":\"Safari\"}", [.Said("{\"name\":\"Safari\",\"icon\":\"new, still\",\"png\":\"AQID\"}")], no_icon())
+    assert still == Reply { text: "Safari shows this icon (new, still).", picture: [1, 2, 3] }
+}
+
+test "giving the own icon back" {
+    for (said_back, reads) in [
+        ("{\"name\":\"A\",\"changed\":true,\"stays\":false}", "A has its own icon back.")
+        ("{\"name\":\"A\",\"changed\":false}", "A had its own icon already.")
+        ("{\"name\":\"A\",\"changed\":true,\"stays\":true}", "A still has the icon an earlier Perch gave it in Finder. macOS did not let Perch take it off.")
+    ] {
+        let (reply, _) = served("reset_app_icon", "{\"app\":\"A\"}", [.Said(said_back.clone())], no_icon())
+        assert reply.text == reads && reply.failed == reads.starts_with("A still")
+    }
+}

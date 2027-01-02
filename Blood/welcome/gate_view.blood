@@ -1,0 +1,96 @@
+/// What the license window shows.
+namespace welcome
+
+@derive(Copy, Eq, Show)
+pub enum GateWin { Window }
+
+pub const GATE_WIDTH: f64 = 460.0
+
+const GATE_SIDE: f32 = 28.0
+/// The room its texts have.
+const GATE_ROOM: f32 = 404.0
+/// The warning triangle in front of a message and the gap behind it.
+const SIGN_ROOM: f32 = 20.0
+
+/// A text of the license window that can take more than one line, with its size and its room: what the
+/// height of the window hangs on.
+@derive(Eq, Show)
+pub struct Wrapped { pub text: str, pub size: f64, pub room: f64 }
+
+/// The texts whose heights `gate_height` takes, in its order.
+pub fn Gate.wrapped(g: Gate) -> (Wrapped, Wrapped) {
+    (Wrapped { text: g.message.clone(), size: 12.0, room: (GATE_ROOM - SIGN_ROOM).to_f64() }, Wrapped { text: license.WHAT_IS_SENT, size: 11.0, room: GATE_ROOM.to_f64() })
+}
+
+/// The height of the window, for the heights of its two longer texts. The message is not there when
+/// it is empty.
+pub fn Gate.height(g: Gate, message: f64, sent: f64) -> f64 {
+    TITLE_BAR.to_f64() + 34.0 + 64.0 + 14.0 + 24.0 + 18.0 + 32.0 + (if g.message.is_empty() { 0.0 } else { 10.0 + message }) + 20.0 + 32.0 + 18.0 + 0.5 + 12.0 + sent + 24.0
+}
+
+fn gate_row() -> ui.Id { ui.key("gate").child("column").child("entry") }
+
+/// The field the keyboard goes to.
+pub fn gate_field() -> ui.Id { gate_row().child("key") }
+
+pub fn Gate.windows(g: Gate, mut sh: runner.Shell<GateWin, GateMsg>, height: f64) {
+    if g.over { return }
+    let kind = runner.WindowKind.Standard { initial_size: ui.Size { w: GATE_WIDTH.to_f32(), h: height.to_f32() }, visible: g.dressed }
+    sh.window_with(.Window, license.WINDOW, runner.WindowSpec { kind, theme: .Dark })
+    sh.on_close(.Quit)
+}
+
+priv fn key_field(g: Gate, mut v: ui.View<GateMsg>) {
+    let font = ui.Font.sized(14.0, ui.FACE_MONO)
+    let on = film.WELL
+    let look = ui.Style {
+        radius: film.RADIUS_M, squircle: true, pad: ui.Insets.xy(9.0, 0.0), font, caret_ink: .Some(film.paint(film.INK))
+        color: .Some(if g.busy { on.white(film.DISABLED.to_f64()) } else if g.field.is_empty() { on.white(film.LABEL) } else { film.paint(film.INK) })
+        bg: .Some(on.fill()), border_w: 1.0, border: .Some(on.white(film.HAIRLINE)), transition: film.ease()
+    }
+    if g.busy {
+        v.row("key", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, style: v.style(look) }) { mut v => v.text("text", g.field, v.style(ui.Style { color: look.color, font })) }
+        v.describe(ui.DISABLED, "")
+    } else {
+        let style = v.style(ui.Style { hover_border: .Some(on.white(film.STRONG)), ..look })
+        v.field("key", license.EXAMPLE, g.field, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style }, { move text => .Type { text: move text } })
+        v.on_key(.Enter, ui.Mods {}, .Activate)
+    }
+    v.describe_label(license.FIELD)
+}
+
+pub fn Gate.draw(g: Gate, mut v: ui.View<GateMsg>) {
+    if license.can_activate(g.field, g.busy) { v.key(.Enter, ui.Mods {}, .Activate) }
+    v.stack("gate", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+        v.rect("grip", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_BAR } })
+        v.on_drag({ ev => if ev.kind == .Start { .Some(.Carry) } else { .None } })
+        v.decorative()
+        v.col("column", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: GATE_SIDE, top: TITLE_BAR + 34.0, right: GATE_SIDE, bottom: 24.0 } }) { mut v =>
+            app_icon(mut v, g.app)
+            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, align: .End }) { mut v => film.heading(mut v, "text", license.HEADING, 20.0) }
+            v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 } })
+            v.decorative()
+            v.row("entry", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+                key_field(g, mut v)
+                film.button(mut v, "paste", license.PASTE, film.GROUND, film.ButtonSpec { height: 32.0, enabled: !g.busy }, .Paste)
+            }
+            if !g.message.is_empty() {
+                v.row("message", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 10.0 } }) { mut v =>
+                    warning(mut v, "line", g.message, 12.0, film.GROUND, 1.0, "exclamationmark.triangle.fill")
+                }
+                v.describe_live_polite()
+            }
+            v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets { top: 20.0 } }) { mut v =>
+                film.button(mut v, "quit", license.QUIT, film.GROUND, film.ButtonSpec { kind: .Quiet, height: 32.0 }, .Quit)
+                v.spacer("space", .Fill, .Hug)
+                if g.busy { ui.kit.spinner(mut v, "wait", 16.0, film.GROUND.white(film.SECONDARY)); v.describe_label(license.ACTIVATING) }
+                let spec = film.ButtonSpec { kind: .Primary, height: 32.0, enabled: license.can_activate(g.field, g.busy) }
+                film.button(mut v, "activate", license.ACTIVATE, film.GROUND, spec, .Activate)
+            }
+            v.row("line", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 18.0 } }) { mut v => film.rule(mut v, "rule", film.GROUND) }
+            v.row("sent", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 12.0 } }) { mut v =>
+                v.text_box("text", license.WHAT_IS_SENT, .Fill, .Hug, v.style(ui.Style { color: .Some(film.GROUND.white(film.SECONDARY)), font: film.type_of(11.0) }))
+            }
+        }
+    }
+}

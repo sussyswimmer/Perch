@@ -1,0 +1,201 @@
+/// One element of another app: the app itself, a window, a button, a menu item.
+///
+/// An element lives as long as the pool around it, so a piece of work with elements runs inside
+/// `mac.pooled()`. `keep` makes one last longer. Every call here waits for the other app and belongs
+/// on a worker.
+namespace mac_windows
+
+@derive(Copy, Eq)
+pub struct Element { pub obj: mac.Obj }
+
+/// Keeps an element when its pool ends. Each `keep` is ended by one `let_go`.
+pub fn Element.keep(e: Element) -> Element needs { mac.Value } { Element { obj: mac.Value.retain(e.obj) } }
+pub fn Element.let_go(e: Element) needs { mac.Value } { mac.Value.release(e.obj) }
+
+/// True for two handles of one window or button, which macOS gives out anew each time.
+pub fn Element.is(a: Element, b: Element) -> bool needs { mac.Value } { mac.Value.same(a.obj, .Some(b.obj)) }
+
+/// An open app. `limit` is how many seconds it may take to answer; 0 leaves macOS's own six.
+pub fn app_element(pid: i32, limit: f64) -> Option<Element> needs { Ax, Shared } {
+    if pid <= 0 { return .None }
+    let .Some(o) = owned(Ax.app(pid)) else { return .None }
+    with_limit(Element { obj: o }, limit)
+}
+
+/// The whole Mac, for what is under a point or has the keys.
+pub fn everything(limit: f64) -> Option<Element> needs { Ax, Shared } {
+    let .Some(o) = owned(Ax.everything()) else { return .None }
+    with_limit(Element { obj: o }, limit)
+}
+
+priv fn with_limit(e: Element, limit: f64) -> Option<Element> needs { Ax } {
+    if limit > 0.0 { e.set_limit(limit) }
+    .Some(e)
+}
+
+/// How many seconds this element may take to answer from now on; 0 is macOS's own limit. The limit is
+/// the element's own: a window does not take over the one of its app.
+pub fn Element.set_limit(e: Element, seconds: f64) needs { Ax } { let _ = Ax.limit(e.obj, seconds.max(0.0).to_f32()) }
+
+/// One attribute and how the app took the question. The value is given only when the app said `Done`.
+pub fn Element.ask(e: Element, name: str) -> (Said, Option<mac.Obj>) needs { Ax, Shared, mac.Text } {
+    let .Some(key) = mac.ns(name) else { return (.Refused { code: 0 }, .None) }
+    let got: Option<mac.Obj> = .None
+    let answer = said(Ax.get(e.obj, key, mut got))
+    let value = owned(got)
+    (answer, if answer == .Done { value } else { .None })
+}
+
+pub fn Element.value_at(e: Element, name: str) -> Option<mac.Obj> needs { Ax, Shared, mac.Text } {
+    let (_, value) = e.ask(name)
+    value
+}
+
+pub fn Element.text_at(e: Element, name: str) -> Option<str> needs { Ax, Shared, mac.Value, mac.Text } { text_if(e.value_at(name)) }
+
+pub fn Element.flag_at(e: Element, name: str) -> Option<bool> needs { Ax, Shared, mac.Value, mac.Text } {
+    match if_kind(e.value_at(name), mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.bool_of(o)), .None => .None }
+}
+
+pub fn Element.whole_at(e: Element, name: str) -> Option<i64> needs { Ax, Shared, mac.Value, mac.Text } {
+    match if_kind(e.value_at(name), mac.Value.number_cls()) { .Some(o) => .Some(mac.Value.i64_of(o)), .None => .None }
+}
+
+/// What macOS gave, when it is an element. An app can answer with anything.
+pub fn as_element(got: Option<mac.Obj>) -> Option<Element> needs { Ax } {
+    let .Some(o) = got else { return .None }
+    if Ax.type_of(o) == Ax.element_type() { .Some(Element { obj: o }) } else { .None }
+}
+
+/// The elements of a list, without anything else in it.
+pub fn as_elements(list: Option<mac.Obj>) -> Vec<Element> needs { Ax, mac.Value } {
+    let out: Vec<Element> = []
+    for o in mac.items_of(if_kind(list, mac.Value.list_cls())) { if as_element(.Some(o)) is .Some(e) { out.push(e) } }
+    out
+}
+
+/// Another element this one names, such as its window or its close button.
+pub fn Element.one_at(e: Element, name: str) -> Option<Element> needs { Ax, Shared, mac.Text } { as_element(e.value_at(name)) }
+
+/// The elements this one names, such as its children or its windows.
+pub fn Element.all_at(e: Element, name: str) -> Vec<Element> needs { Ax, Shared, mac.Value, mac.Text } { as_elements(e.value_at(name)) }
+
+priv fn pair_in(got: Option<mac.Obj>, kind: u32) -> Option<Pair> needs { Ax } {
+    let .Some(o) = got else { return .None }
+    if Ax.type_of(o) != Ax.value_type() { return .None }
+    let out = Pair {}
+    if Ax.pair(o, kind, mut out) { .Some(out) } else { .None }
+}
+
+/// Where its top left corner is, in the top-left system.
+pub fn Element.place(e: Element) -> Option<(f64, f64)> needs { Ax, Shared, mac.Text } {
+    let p = pair_in(e.value_at("AXPosition"), POINT)?
+    .Some((p.a, p.b))
+}
+
+/// Its frame in the top-left system. `None` when it has none, or one that makes no sense.
+pub fn Element.frame(e: Element) -> Option<place.Rect> needs { Ax, Shared, mac.Text } {
+    let p = pair_in(e.value_at("AXPosition"), POINT)?
+    let s = pair_in(e.value_at("AXSize"), SIZE)?
+    let r = place.Rect { x: p.a, y: p.b, w: s.a, h: s.b }
+    if r.is_sane() { .Some(r) } else { .None }
+}
+
+/// A part of a text, such as what is selected.
+pub fn Element.span_at(e: Element, name: str) -> Option<Span> needs { Ax, Shared, mac.Text } {
+    let o = e.value_at(name)?
+    if Ax.type_of(o) != Ax.value_type() { return .None }
+    let out = Span {}
+    if Ax.span(o, RANGE, mut out) { .Some(out) } else { .None }
+}
+
+/// Several attributes with one question, in the order asked. `None` when the app gave no full answer.
+/// What it does not have comes as a value of another kind than the one expected.
+pub fn Element.many(e: Element, names: mac.Obj) -> Option<Vec<mac.Obj>> needs { Ax, Shared, mac.Value } {
+    let got: Option<mac.Obj> = .None
+    let answer = Ax.get_many(e.obj, names, 0, mut got)
+    let list = owned(got)
+    let items = mac.items_of(if_kind(list, mac.Value.list_cls()))
+    if answer == 0 && items.len() == mac.Value.count(names) { .Some(items) } else { .None }
+}
+
+/// True when the element lets others change it.
+pub fn Element.can_set(e: Element, name: str) -> bool needs { Ax, mac.Text } {
+    let .Some(key) = mac.ns(name) else { return false }
+    let out = 0u8
+    Ax.can_set(e.obj, key, mut out) == 0 && out != 0
+}
+
+pub fn Element.set(e: Element, name: str, value: mac.Obj) -> Said needs { Ax, mac.Text } {
+    let .Some(key) = mac.ns(name) else { return .Refused { code: 0 } }
+    said(Ax.set(e.obj, key, value))
+}
+
+pub fn Element.set_flag(e: Element, name: str, on: bool) -> Said needs { Ax, mac.Value, mac.Text } { e.set(name, mac.yes_no(on)) }
+
+/// What macOS calls a plain failure. It stands for a value that could not be made.
+priv const FAILED: i32 = -25200
+
+priv fn set_pair(e: Element, name: str, kind: u32, p: Pair) -> Said needs { Ax, Shared, mac.Text } {
+    let .Some(v) = owned(Ax.of_pair(kind, p)) else { return said(FAILED) }
+    e.set(name, v)
+}
+
+/// Moves it, in the top-left system.
+pub fn Element.set_place(e: Element, x: f64, y: f64) -> Said needs { Ax, Shared, mac.Text } { set_pair(e, "AXPosition", POINT, Pair { a: x, b: y }) }
+pub fn Element.set_size(e: Element, w: f64, h: f64) -> Said needs { Ax, Shared, mac.Text } { set_pair(e, "AXSize", SIZE, Pair { a: w, b: h }) }
+
+/// Moves and sizes a window. The size is set before and after the move: on the way to another display
+/// a window can only grow once it is there.
+pub fn Element.set_frame(e: Element, to: place.Rect) needs { Ax, Shared, mac.Text } {
+    let _ = e.set_size(to.w, to.h)
+    let _ = e.set_place(to.x, to.y)
+    let _ = e.set_size(to.w, to.h)
+}
+
+/// The names of what can be done with it. Some apps put a text for people into a name.
+pub fn Element.actions(e: Element) -> Vec<str> needs { Ax, Shared, mac.Value, mac.Text } {
+    let got: Option<mac.Obj> = .None
+    let answer = Ax.actions(e.obj, mut got)
+    let list = owned(got)
+    if answer == 0 { mac.texts_of(if_kind(list, mac.Value.list_cls())) } else { [] }
+}
+
+pub fn Element.act(e: Element, name: str) -> Said needs { Ax, mac.Text } {
+    let .Some(key) = mac.ns(name) else { return .Refused { code: 0 } }
+    said(Ax.act(e.obj, key))
+}
+
+/// Presses a button or chooses a menu item.
+pub fn Element.press(e: Element) -> Said needs { Ax, mac.Text } { e.act("AXPress") }
+
+/// The app it belongs to, or 0.
+pub fn Element.pid(e: Element) -> i32 needs { Ax } {
+    let pid = 0i32
+    if Ax.pid(e.obj, mut pid) == 0 { pid } else { 0 }
+}
+
+/// What is under a point of the top-left system: in the whole Mac when asked of `everything`, or in
+/// one app.
+pub fn Element.under(e: Element, x: f64, y: f64) -> Option<Element> needs { Ax, Shared } {
+    let got: Option<mac.Obj> = .None
+    let answer = Ax.at(e.obj, x.to_f32(), y.to_f32(), mut got)
+    let found = owned(got)
+    if answer == 0 { as_element(found) } else { .None }
+}
+
+/// Looks for an element through the children, nearest first within each branch. `deep` is how many
+/// levels down it goes, `most` how many elements it asks.
+pub fn Element.find_role(e: Element, role: str, deep: u32, most: u32) -> Option<Element> needs { Ax, Shared, mac.Value, mac.Text } {
+    let left = most
+    find_in(e, role, deep, mut left)
+}
+
+priv fn find_in(e: Element, role: str, deep: u32, mut left: u32) -> Option<Element> needs { Ax, Shared, mac.Value, mac.Text } {
+    if left == 0 { return .None }
+    left -= 1
+    if (e.text_at("AXRole") ?? "") == role { return .Some(e) }
+    if deep == 0 { return .None }
+    for child in e.all_at("AXChildren") { if find_in(child, role, deep - 1, mut left) is .Some(found) { return .Some(found) } }
+    .None
+}

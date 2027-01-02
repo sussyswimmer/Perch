@@ -1,0 +1,129 @@
+/// What the readings and the staying awake know, what can happen to them, and what they ask for.
+namespace gauges
+
+/// The tiles that show a reading.
+pub const TILES: [layout.Kind; 8] = [.Monitor, .Cpu, .Ram, .Network, .Disk, .Battery, .TopMemory, .TopCpu]
+
+/// The tabs of the menu bar panel whose inside is drawn here.
+pub const TABS: [str; 5] = ["awake", "system", "network", "disks", "power"]
+
+/// One of the readings of the card, which can be shown large when it has a past.
+@derive(Copy, Eq, Show)
+pub enum Gauge { Cpu, Gpu, Memory, Temperature, Fan, Disk, Download, Upload, Battery }
+
+pub struct State {
+    pub now: Reading = Reading {}
+    pub past: Past = Past {}
+    /// Someone looks, so there is a reading every two seconds.
+    pub running: bool = false
+    pub ticks: u64 = 0
+    /// A reading is under way.
+    pub busy: bool = false
+    /// The large one of the card. None until the person picks one.
+    pub picked: Option<Gauge> = Option.None
+    /// The one the card starts with: it depends on the tile it opened from.
+    pub first: Gauge = .Cpu
+    pub card: bool = false
+    /// The open tab of the menu bar panel.
+    pub tab: Option<str> = Option.None
+    pub facts: Facts = Facts {}
+    /// The facts are being looked up.
+    pub looking: bool = false
+    pub screens: Vec<Screen> = []
+    /// Bits a second down and up, once measured.
+    pub speed: Option<(f64, f64)> = Option.None
+    pub testing: bool = false
+    pub test_failed: bool = false
+    /// The text beside the menu bar icon, or "" without one.
+    pub readings: str = ""
+    /// How many readings in a row had the processor busy.
+    pub hot: u64 = 0
+    /// When each alert was last given.
+    pub told: Vec<Given> = []
+    pub awake: Awake = Awake {}
+    pub sleeping: bool = false
+    /// Bluetooth is off because the Mac sleeps, and has to come back.
+    pub bluetooth_off: bool = false
+}
+
+/// An alert that was given.
+@derive(Eq, Show)
+pub struct Given { pub kind: str, pub at: f64 }
+
+/// The Mac is kept from sleeping.
+@derive(Copy, Eq, Show)
+pub struct Awake {
+    pub on: bool = false
+    /// The display is kept on too.
+    pub display: bool = true
+    /// The minutes that were asked for. None: until someone ends it.
+    pub length: Option<i64> = Option.None
+    /// 0 without an end.
+    pub until: f64 = 0.0
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    Tick
+    Read(Reading)
+    Looked(Facts)
+    /// Shows one of the card's readings large.
+    Pick(Gauge)
+    /// The menu bar panel shows this tab now, or has closed.
+    Tab(Option<str>)
+    /// The readings beside the menu bar icon were clicked. `at` is where they stand.
+    Clicked { at: place.Rect }
+    MeasureSpeed
+    Measured(Option<(f64, f64)>)
+    Eject { path: str }
+    /// It could not be ejected.
+    InUse { name: str }
+    LowPower
+    LowPowerSet(LowPower)
+    /// On until someone ends it, or off.
+    ToggleAwake
+    /// For some minutes, or until someone ends it.
+    KeepAwake { minutes: Option<i64> }
+    LetSleep
+    /// A stop of the slider, see `STOPS`.
+    AwakeStop(f64)
+    /// The time it was set for is over.
+    AwakeOver
+    /// macOS did not let Perch keep the Mac awake.
+    AwakeRefused
+    Screens(Vec<Screen>)
+    Brightness { screen: u32, level: f64 }
+    SleepDisplays
+    BluetoothCut(bool)
+    /// Asked for as it is, such as a settings pane.
+    Wish(world.Ask)
+}
+
+/// What became of turning Low Power Mode on.
+@derive(Copy, Eq, Show)
+pub enum LowPower { Already, On, Refused }
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// A reading. `apps` are names and paths of the apps to weigh; when it is empty the apps stay as
+    /// they were.
+    Read { apps: Vec<(str, str)> }
+    /// What the menu bar panel shows besides.
+    Look
+    /// The displays and their brightness.
+    LookAtScreens
+    MeasureSpeed
+    Eject { path: str, name: str }
+    LowPower
+    /// Keeps the Mac awake, with its display or without.
+    KeepAwake { display: bool }
+    LetSleep
+    Brightness { screen: u32, level: f64 }
+    SleepDisplays
+    /// Switches Bluetooth off for the sleep of the Mac when it is on, or on again.
+    CutBluetooth(bool)
+    /// Opens the menu bar panel below `at`, or closes it. It belongs to another feature.
+    Panel { at: place.Rect }
+}

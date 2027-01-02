@@ -1,0 +1,106 @@
+/// Picking a color: from anywhere on the screen with the loupe, or from macOS's own color window.
+namespace mac_menus
+
+/// A color in the sRGB space, each part from 0 to 1.
+@derive(Copy, Eq, Show)
+pub struct Rgb { pub red: f64 = 0.0, pub green: f64 = 0.0, pub blue: f64 = 0.0 }
+
+pub extern service Colors {
+    @objc_class("NSColorSampler") fn loupe_cls() -> objc.ObjcClass
+    @objc("showSamplerWithSelectionHandler:") fn show(loupe: mac.Obj, done: objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>)
+    @objc_block("repeatable") fn on_color(f: (Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(Option<mac.Obj>) -> ()>
+    @objc_class("NSColorSpace") fn space_cls() -> objc.ObjcClass
+    @objc("sRGBColorSpace") fn srgb(c: objc.ObjcClass) -> mac.Obj
+    @objc("colorUsingColorSpace:") fn converted(color: mac.Obj, space: mac.Obj) -> Option<mac.Obj>
+    @objc("redComponent") fn red(color: mac.Obj) -> f64
+    @objc("greenComponent") fn green(color: mac.Obj) -> f64
+    @objc("blueComponent") fn blue(color: mac.Obj) -> f64
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn make(c: objc.ObjcClass, r: f64, g: f64, b: f64, a: f64) -> mac.Obj
+    @objc_class("NSColorPanel") fn panel_cls() -> objc.ObjcClass
+    @objc("sharedColorPanel") fn panel(c: objc.ObjcClass) -> mac.Obj
+    @objc("sharedColorPanelExists") fn has_panel(c: objc.ObjcClass) -> bool
+    @objc("setShowsAlpha:") fn set_alpha(p: mac.Obj, on: bool)
+    @objc("setContinuous:") fn set_continuous(p: mac.Obj, on: bool)
+    @objc("setColor:") fn set_color(p: mac.Obj, color: mac.Obj)
+    @objc("color") fn color(p: mac.Obj) -> Option<mac.Obj>
+    @c_symbol("perch_menus_color") fn color_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+/// What colors need of macOS.
+pub layer ColorWork = {
+    Colors, Menus, Basic, Own, mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime, objc.BlockSys, objc.DarwinBlockRuntime
+}
+
+/// Turns the pointer into a loupe. The color under the next click comes as a `.Job` note with `tag`,
+/// read with `color_of`; Escape gives a note without one. For the loop only.
+pub fn pick_from_screen(tag: u32, box: mac.Inbox) needs { ColorWork } {
+    let loupe = mac.Class.fresh(Colors.loupe_cls())
+    let done = Colors.on_color() { color => hand_over(box, tag, if color is .Some(_) { 1 } else { 0 }, color) }
+    Colors.show(loupe, done)
+    objc.block_release(move done)
+    // macOS keeps the loupe alive until the click.
+    mac.Value.release(loupe)
+}
+
+/// The color in a note from `pick_from_screen` or the color window, or `None` when there is none.
+/// Ends what the note carries, so read it once.
+pub fn color_of(note: mac.Note) -> Option<Rgb> needs { Colors, mac.Value } {
+    let .Some(color) = mac.Obj.of(note.b) else { return .None }
+    let plain = Colors.converted(color, Colors.srgb(Colors.space_cls()))
+    let out: Option<Rgb> = match plain {
+        .Some(c) => .Some(Rgb { red: Colors.red(c), green: Colors.green(c), blue: Colors.blue(c) })
+        .None => .None
+    }
+    mac.Value.release(color)
+    out
+}
+
+/// Reports each color the user tries in the color window.
+@c_fn("perch_menus_color")
+pub fn color_body(me: mac.Obj, _cmd: objc.ObjcSel, sender: Option<mac.Obj>) {
+    provide { Colors, mac.Class, mac.Value, objc.Runtime, mac.Pipe } {
+        let .Some(panel) = sender else { return }
+        let box = mac.Inbox { reader: -1, writer: mac.recall(me, c"perchWriter").to_i32() }
+        hand_over(box, mac.recall(me, c"perchMark").to_u32(), 1, Colors.color(panel))
+    }
+}
+
+priv fn color_class() -> Option<objc.ObjcClass> needs { ColorWork } {
+    if mac.known_class(c"PerchColorPick") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Menus.root(), c"PerchColorPick", 0) else { return .None }
+    let _ = mac.Class.add_act(made, sel(c"perchColor:"), Colors.color_body(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Opens macOS's color window on `start`. Each color the user tries comes as a `.Job` note with
+/// `tag`, read with `color_of`. There is one such window for the whole app: the last call has it.
+/// For the loop only.
+pub fn open_colors(start: Rgb, tag: u32, box: mac.Inbox) -> bool needs { ColorWork } {
+    if !(start.red.is_finite() && start.green.is_finite() && start.blue.is_finite()) { return false }
+    let .Some(cls) = color_class() else { return false }
+    let aim = mac.Class.fresh(cls)
+    mac.remember(aim, c"perchWriter", box.writer.to_i64())
+    mac.remember(aim, c"perchMark", tag.to_i64())
+    let p = Colors.panel(Colors.panel_cls())
+    Menus.set_target(p, .None)
+    Colors.set_alpha(p, false)
+    Colors.set_continuous(p, true)
+    Colors.set_color(p, Colors.make(Basic.color_cls(), start.red, start.green, start.blue, 1.0))
+    // The window does not keep its target alive, so the target hangs on it.
+    mac.Class.attach(p, sel(c"perchColorAim"), aim, 1)
+    mac.Value.release(aim)
+    Menus.set_target(p, .Some(aim))
+    Menus.set_action(p, sel(c"perchColor:"))
+    Basic.activate(the_app(), true)
+    Own.front_with_keys(p, .None)
+    true
+}
+
+/// Closes the color window and stops its notes.
+pub fn close_colors() needs { ColorWork } {
+    if !Colors.has_panel(Colors.panel_cls()) { return }
+    let p = Colors.panel(Colors.panel_cls())
+    Menus.set_target(p, .None)
+    Own.out(p, .None)
+}

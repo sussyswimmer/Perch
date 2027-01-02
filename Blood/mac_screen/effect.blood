@@ -1,0 +1,144 @@
+/// Blur, colour and patterns made by Core Image.
+namespace mac_screen
+
+pub shareable extern service Filters {
+    @objc_class("CIContext") fn context_cls() -> objc.ObjcClass
+    @objc("context") fn context(c: objc.ObjcClass) -> mac.Obj
+    @objc_class("CIImage") fn image_cls() -> objc.ObjcClass
+    @objc("imageWithCGImage:") fn of_cg(c: objc.ObjcClass, image: mac.Obj) -> mac.Obj
+    @objc("imageWithCVPixelBuffer:") fn of_buffer(c: objc.ObjcClass, buffer: mac.Obj) -> mac.Obj
+    @objc("extent") fn extent(image: mac.Obj) -> objc.CgRect
+    @objc("imageByClampingToExtent") fn endless(image: mac.Obj) -> mac.Obj
+    @objc("imageByCroppingToRect:") fn cropped(image: mac.Obj, move to: objc.CgRect) -> mac.Obj
+    @objc("imageByApplyingFilter:withInputParameters:") fn filtered(image: mac.Obj, name: mac.Obj, with: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("createCGImage:fromRect:") fn make(context: mac.Obj, image: mac.Obj, move from: objc.CgRect) -> Option<mac.Obj>
+    @objc_class("CIFilter") fn filter_cls() -> objc.ObjcClass
+    @objc("filterWithName:") fn filter(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("setValue:forKey:") fn set(filter: mac.Obj, value: mac.Obj, key: mac.Obj)
+    @objc("outputImage") fn output(filter: mac.Obj) -> Option<mac.Obj>
+    @objc_class("CIVector") fn vector_cls() -> objc.ObjcClass
+    @objc("vectorWithX:Y:") fn vector(c: objc.ObjcClass, x: f64, y: f64) -> mac.Obj
+}
+
+/// Kept by two threads at once without harm.
+priv const SHARED: u64 = 0x301
+
+/// The one context Core Image draws in: making it takes longer than most pictures. It hangs on an
+/// object that lives as long as Perch.
+fn shared_context() -> mac.Obj needs { Work } {
+    let keeper = workspace()
+    let key = Names.selector(c"perchPictureContext")
+    if mac.Class.attached(keeper, key) is .Some(made) { return made }
+    let made = Filters.context(Filters.context_cls())
+    mac.Class.attach(keeper, key, made, SHARED)
+    made
+}
+
+/// How a picture is changed. What is left as it is here costs nothing.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    /// The radius of the blur in pixels.
+    pub blur: f64 = 0.0
+    /// 0 is grey, 1 as it is.
+    pub saturation: f64 = 1.0
+    pub brightness: f64 = 0.0
+    pub contrast: f64 = 1.0
+}
+
+priv fn apply(image: mac.Obj, name: str, facts: [(str, f64)]) -> mac.Obj needs { Work } {
+    let .Some(n) = mac.ns(name) else { return image }
+    let with = table()
+    for (key, value) in facts { put(with, key, mac.real(value)) }
+    Filters.filtered(image, n, .Some(with)) ?? image
+}
+
+priv fn rendered(image: mac.Obj, from: objc.CgRect, width: u64, height: u64) -> Option<Picture> needs { Work } {
+    let .Some(made) = Filters.make(shared_context(), image, from) else { return .None }
+    defer Cg.release(made)
+    of_image(made, width, height, .High)
+}
+
+/// The picture with another look, in its own size. Waits, so it belongs on a worker.
+pub fn changed(p: Picture, look: Look) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(image) = to_image(p) else { return .None }
+        defer Cg.release(image)
+        let ci = Filters.of_cg(Filters.image_cls(), image)
+        if look.blur > 0.0 {
+            // The edge is drawn out first, so that the blur does not turn the border dark.
+            ci = apply(Filters.endless(ci), "CIGaussianBlur", [("inputRadius", look.blur)])
+        }
+        if look.saturation != 1.0 || look.brightness != 0.0 || look.contrast != 1.0 {
+            ci = apply(ci, "CIColorControls", [("inputSaturation", look.saturation), ("inputBrightness", look.brightness), ("inputContrast", look.contrast)])
+        }
+        rendered(ci, whole(p.width, p.height), p.width, p.height)
+    }
+}
+
+/// The picture without its colours, as the icons of a grey dock are. Waits, so it belongs on a worker.
+pub fn grey(p: Picture) -> Option<Picture> needs { Work } { changed(p, Look { saturation: 0.0 }) }
+
+/// The light a cover throws behind it: small, soft and more colourful. Waits, so it belongs on a worker.
+pub fn glow(p: Picture) -> Option<Picture> needs { Work } {
+    if !p.is_sound() { return .None }
+    let high = pixels(p.height.to_f64() * 160.0 / p.width.to_f64(), 1)
+    let .Some(small) = sized(p, 160, high, .High) else { return .None }
+    changed(small, Look { blur: 16.0, saturation: 1.7 })
+}
+
+/// A cover filling a screen, soft and a little darker, for what stands before it. Waits, so it belongs on a worker.
+pub fn backdrop(p: Picture, width: u64, height: u64) -> Option<Picture> needs { Work } {
+    if !p.is_sound() || !can_hold(width, height) { return .None }
+    let filled: Option<Picture> = mac.pooled() {
+        let .Some(image) = to_image(p) else { return .None }
+        defer Cg.release(image)
+        let at = covering(p.width.to_f64(), p.height.to_f64(), width.to_f64(), height.to_f64())
+        drawn(width, height, .High) { canvas => Cg.paint(canvas, objc.CgRect.new(at.x, at.y, at.width, at.height), image) }
+    }
+    let .Some(ground) = filled else { return .None }
+    changed(ground, Look { blur: width.to_f64() * 0.045, saturation: 1.25, brightness: -0.04 })
+}
+
+/// The side of the squares that make a picture unreadable: at least 12 pixels, and 80 of them across
+/// its longer side at most.
+pub fn cell_of(width: u64, height: u64) -> f64 { std.f64.max(12.0, std.num.max(width, height).to_f64() / 80.0) }
+
+/// The picture in squares of `cell` pixels, counted from the bottom left. Waits, so it belongs on a worker.
+pub fn pixelated(p: Picture, cell: f64) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(image) = to_image(p) else { return .None }
+        defer Cg.release(image)
+        let .Some(name) = mac.ns("CIPixellate") else { return .None }
+        let with = table()
+        put(with, "inputScale", mac.real(std.f64.max(cell, 1.0)))
+        put(with, "inputCenter", Filters.vector(Filters.vector_cls(), 0.0, 0.0))
+        let ci = Filters.endless(Filters.of_cg(Filters.image_cls(), image))
+        let .Some(done) = Filters.filtered(ci, name, .Some(with)) else { return .None }
+        rendered(done, whole(p.width, p.height), p.width, p.height)
+    }
+}
+
+/// A QR code of the text, one pixel for each of its squares, with its white border. Show it enlarged
+/// without smoothing. Nothing when the text is too long for one. Waits, so it belongs on a worker.
+pub fn qr_code(text: str) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(name) = mac.ns("CIQRCodeGenerator") else { return .None }
+        let .Some(filter) = Filters.filter(Filters.filter_cls(), name) else { return .None }
+        let .Some(message) = mac.ns("inputMessage") else { return .None }
+        let .Some(care) = mac.ns("inputCorrectionLevel") else { return .None }
+        let .Some(middle) = mac.ns("M") else { return .None }
+        Filters.set(filter, mac.data_of(std.bytes.of_str(text)), message)
+        Filters.set(filter, middle, care)
+        let .Some(code) = Filters.output(filter) else { return .None }
+        let size = Filters.extent(code)
+        let side = pixels(size.size.width, 0)
+        if side == 0 { return .None }
+        rendered(code, size, side, side)
+    }
+}
+
+/// The colour of a picture as a whole. Nothing for an empty picture. Waits, so it belongs on a worker.
+pub fn average(p: Picture) -> Option<Ink> needs { Work } {
+    let .Some(one) = sized(p, 1, 1, .Medium) else { return .None }
+    .Some(one.at(0, 0))
+}

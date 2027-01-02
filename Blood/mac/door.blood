@@ -1,0 +1,85 @@
+/// How the notes of macOS find the feature they are for.
+namespace mac
+
+/// A feature's way into the inbox. Every feature has a number, its area, and marks of its own below it.
+@derive(Copy, Eq)
+pub struct Door { pub box: Inbox, pub area: u32 }
+
+/// The tag to give to a service for the feature's own mark `mark`, which is below 16 million.
+pub fn Door.tag(d: Door, mark: u32) -> u32 { (d.area << 24) | (mark & 0xFFFFFF) }
+
+/// Wakes the loop with a note of the feature's own.
+pub fn Door.knock(d: Door, mark: u32, a: i64 = 0, b: i64 = 0) -> bool needs { Pipe } { d.box.put(Note { kind: .Job, tag: d.tag(mark), a, b }) }
+
+pub fn Note.area(n: Note) -> u32 { n.tag >> 24 }
+pub fn Note.mark(n: Note) -> u32 { n.tag & 0xFFFFFF }
+
+/// What a feature's hands give back: messages for the feature, and work for other threads. Jobs of one
+/// feature run one after the other, in order, so each must end within a second or so; what takes
+/// longer goes to `long` and may run beside others.
+pub struct Out<M, J> {
+    pub heard: Vec<M> = []
+    pub jobs: Vec<J> = []
+    pub long: Vec<J> = []
+    /// The feature waits for the windows to catch up and wants to be asked again right after.
+    pub again: bool = false
+}
+
+pub fn Out.new<M, J>() -> Out<M, J> { Out {} }
+
+/// Tells one long job to end early. The loop keeps one copy and the job carries the other; it asks
+/// `is_raised` between its steps. One flag serves one job.
+@derive(Copy, Eq, Show)
+pub struct Halt { number: u64 = 0 }
+
+pub fn Halt.new() -> Halt { Halt { number: match std.hot.try_box_new_shared<bool>(true) { .Ok(n) => n, .Err(_) => 0 } } }
+
+/// Ends the job, or frees the flag of one that is over. Saying it twice does no harm.
+pub fn Halt.raise(h: Halt) {
+    // The job has the flag for a moment while it looks at it, and then it cannot be taken away.
+    while !std.hot.try_box_drop<bool>(h.number) { if h.is_raised() { return } }
+}
+
+/// A flag that somebody else looks at in this moment still stands.
+pub fn Halt.is_raised(h: Halt) -> bool {
+    match std.hot.try_box_claim<bool>(h.number) {
+        .Claimed { value } => {
+            let _ = std.hot.try_box_put<bool>(h.number, value)
+            false
+        }
+        .Invalid => true
+        .Busy => false
+    }
+}
+
+/// The right to the mouse, the keys and the clipboard while something is typed or clicked in another app.
+/// Two that did it at once would mix their keys, and one would take the other's text for what was on the
+/// clipboard. Everybody who types gets a copy of the same one.
+@derive(Copy, Eq, Show)
+pub struct Turn { number: u64 = 0 }
+
+pub fn Turn.new() -> Turn { Turn { number: match std.hot.try_box_new_shared<bool>(true) { .Ok(n) => n, .Err(_) => 0 } } }
+
+/// False while it is somebody's, also while it is the caller's own. It waits for nobody. Without a box
+/// there is nobody to wait for.
+pub fn Turn.take(t: Turn) -> bool { t.becomes(false) ?? true }
+
+/// Only who took it may say this, from any thread.
+pub fn Turn.give(t: Turn) { let _ = t.becomes(true) }
+
+/// Says in the box whether the turn is free, and answers what was there. Nobody keeps the box for the length of
+/// the turn, for only the thread that emptied a box can fill it again. None without a box.
+priv fn Turn.becomes(t: Turn, free: bool) -> Option<bool> {
+    while true {
+        match std.hot.try_box_claim<bool>(t.number) {
+            .Claimed { value } => {
+                let _ = std.hot.try_box_put<bool>(t.number, free)
+                return .Some(value)
+            }
+            .Invalid => return .None
+            // Another thread is between these two lines.
+            .Busy => {}
+        }
+    }
+    .None
+}

@@ -1,0 +1,273 @@
+/// Perch's mark: the bar of tiles with a small bird on its right end. It is built from circles, one
+/// ellipse and straight edges on a box of 100 units with y up, so every size is drawn from the same
+/// few numbers: the menu bar's icon, the panel, and the app's own icon.
+namespace library
+
+/// One drawing of the mark: the bar, the gap above it and the bird.
+@derive(Copy, Eq, Show)
+pub struct Mark {
+    pub bar_from: f64
+    pub bar_to: f64
+    pub bar_bottom: f64
+    pub bar_height: f64
+    /// Between the top of the bar and the bird's belly.
+    pub gap: f64
+    /// The bird against its own drawing, which is about 24 units tall.
+    pub bird: f64
+    /// How far the belly is from the right end of the bar.
+    pub inset: f64
+    pub eye: bool
+}
+
+pub const FULL: Mark = Mark { bar_from: 6.0, bar_to: 94.0, bar_bottom: 32.0, bar_height: 12.0, gap: 2.4, bird: 1.36, inset: 22.0, eye: true }
+/// For 32 pixels and below: a larger bird on a thicker bar, without the eye.
+pub const SMALL: Mark = Mark { bar_from: 4.0, bar_to: 96.0, bar_bottom: 26.0, bar_height: 17.0, gap: 5.0, bird: 1.72, inset: 24.0, eye: false }
+
+/// The mark's white, and the off-black of the plate it stands on in the app's icon.
+pub const INK: layout.Rgb = layout.Rgb { r: 244.0 / 255.0, g: 243.0 / 255.0, b: 239.0 / 255.0 }
+pub const PLATE: layout.Rgb = layout.Rgb { r: 22.0 / 255.0, g: 23.0 / 255.0, b: 25.0 / 255.0 }
+
+/// The bird on a box of its own, with its belly at the origin and facing right. The body is tipped up
+/// toward the head.
+priv const BODY_Y: f64 = 7.4
+priv const BODY: (f64, f64) = (12.6, 7.4)
+priv const TILT: f64 = 0.34
+priv const HEAD: (f64, f64, f64) = (9.4, 16.4, 5.9)
+priv const EYE: (f64, f64, f64) = (10.9, 17.6, 1.4)
+priv const BEAK: [(f64, f64); 3] = [(13.6, 18.9), (20.2, 16.6), (14.0, 14.2)]
+priv const TAIL: [(f64, f64); 4] = [(-7.0, 9.4), (-22.0, 13.6), (-19.6, 9.2), (-9.6, 2.0)]
+
+priv fn in_circle(c: (f64, f64, f64), x: f64, y: f64) -> bool {
+    let (dx, dy) = (x - c.0, y - c.1)
+    dx * dx + dy * dy <= c.2 * c.2
+}
+
+/// Whether a point is on the left of every edge, or on the right of every edge.
+priv fn in_convex(points: [(f64, f64)], x: f64, y: f64) -> bool {
+    let (left, right) = (false, false)
+    for i in 0..points.len() {
+        let (a, b) = (points[i], points[(i + 1) % points.len()])
+        let side = (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)
+        if side > 0.0 { left = true }
+        if side < 0.0 { right = true }
+    }
+    !(left && right)
+}
+
+priv fn in_body(x: f64, y: f64) -> bool {
+    let (c, s) = (TILT.cos(), TILT.sin())
+    let (dx, dy) = (x, y - BODY_Y)
+    let (along, across) = ((dx * c + dy * s) / BODY.0, (dy * c - dx * s) / BODY.1)
+    along * along + across * across <= 1.0
+}
+
+/// Where the belly stands.
+priv fn Mark.seat(m: Mark) -> (f64, f64) { (m.bar_to - m.inset, m.bar_bottom + m.bar_height + m.gap) }
+
+/// Whether a point of the 100 unit box is inside the mark.
+pub fn Mark.holds(m: Mark, x: f64, y: f64) -> bool {
+    let round = m.bar_height / 2.0
+    let middle = m.bar_bottom + round
+    let near = x.clamp(m.bar_from + round, m.bar_to - round)
+    if (x - near) * (x - near) + (y - middle) * (y - middle) <= round * round { return true }
+    let (x0, y0) = m.seat()
+    let (bx, by) = ((x - x0) / m.bird, (y - y0) / m.bird)
+    if m.eye && in_circle(EYE, bx, by) { return false }
+    in_body(bx, by) || in_circle(HEAD, bx, by) || in_convex(BEAK, bx, by) || in_convex(TAIL, bx, by)
+}
+
+/// The part of the box the mark covers: from the bar's left end to the tip of the beak, or of the bar,
+/// and from the bar's foot to the top of the head.
+pub fn Mark.bounds(m: Mark) -> place.Rect {
+    let (x0, y0) = m.seat()
+    let right = m.bar_to.max(x0 + BEAK[1].0 * m.bird)
+    let top = y0 + (HEAD.1 + HEAD.2) * m.bird
+    place.Rect { x: m.bar_from, y: m.bar_bottom, w: right - m.bar_from, h: top - m.bar_bottom }
+}
+
+/// How much of each pixel of a picture the mark covers when it is fitted into `area`, a part of the
+/// picture measured from its upper left corner.
+priv fn Mark.cover(m: Mark, w: u64, h: u64, area: place.Rect) -> Vec<f64> {
+    let b = m.bounds()
+    let scale = (area.w / b.w).min(area.h / b.h)
+    let (cx, cy) = (area.x + area.w / 2.0, area.y + area.h / 2.0)
+    // Small pictures show every step of an edge, large ones would take long.
+    let n: u64 = if w > 256 { 4 } else { 8 }
+    let out: Vec<f64> = []
+    for py in 0..h {
+        for px in 0..w {
+            let hits: u64 = 0
+            for sy in 0..n {
+                let y = py.to_f64() + (sy.to_f64() + 0.5) / n.to_f64()
+                for sx in 0..n {
+                    let x = px.to_f64() + (sx.to_f64() + 0.5) / n.to_f64()
+                    if m.holds(b.x + b.w / 2.0 + (x - cx) / scale, b.y + b.h / 2.0 - (y - cy) / scale) { hits += 1 }
+                }
+            }
+            out.push(hits.to_f64() / (n * n).to_f64())
+        }
+    }
+    out
+}
+
+priv fn byte(x: f64) -> u8 { (x.clamp(0.0, 1.0) * 255.0 + 0.5).floor().to_u8() }
+
+/// The mark alone in one color, fitted into the whole picture: RGBA, not multiplied by its alpha.
+pub fn Mark.pixels(m: Mark, w: u64, h: u64, ink: layout.Rgb) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for a in m.cover(w, h, place.Rect { w: w.to_f64(), h: h.to_f64() }) {
+        out.push(byte(ink.r))
+        out.push(byte(ink.g))
+        out.push(byte(ink.b))
+        out.push(byte(a))
+    }
+    out
+}
+
+/// One corner of the shape of a macOS icon, as offsets in radii from the corner itself: along the edge
+/// the line arrives on, then along the one it leaves on. Three cubic curves from (-1.52866471, 0) on.
+priv const CORNER_FROM: (f64, f64) = (-1.52866471, 0.0)
+priv const CORNER: [(f64, f64); 9] = [
+    (-1.08849323, 0.0), (-0.86840689, 0.0), (-0.66993427, 0.06549600)
+    (-0.36745999, 0.17605311), (-0.17605311, 0.36745999), (-0.06549600, 0.66993427)
+    (0.0, 0.86840689), (0.0, 1.08849323), (0.0, 1.52866471)
+]
+
+/// How far the edge of the plate is moved in from its side at a distance `y` from its top, in radii.
+priv fn corner_inset(y: f64) -> f64 {
+    if y >= 1.52866471 { return 0.0 }
+    let from = CORNER_FROM
+    for i in [0u64, 3, 6] {
+        let (a, b, to) = (CORNER[i], CORNER[i + 1], CORNER[i + 2])
+        if y <= to.1 {
+            // The height only grows along the curve, so halving finds the place.
+            let (low, high): (f64, f64) = (0.0, 1.0)
+            for _ in 0..40 {
+                let t = (low + high) / 2.0
+                if cubic(from.1, a.1, b.1, to.1, t) < y { low = t } else { high = t }
+            }
+            return 0.0 - cubic(from.0, a.0, b.0, to.0, low)
+        }
+        from = to
+    }
+    0.0
+}
+
+priv fn cubic(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
+    let u = 1.0 - t
+    u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+}
+
+/// How much of each pixel a plate with continuous corners covers.
+priv fn plate_cover(side: u64, from: f64, wide: f64, radius: f64) -> Vec<f64> {
+    let out = [0.0 for _ in 0..side * side]
+    let steps: u64 = 8
+    for py in 0..side {
+        for s in 0..steps {
+            let y = py.to_f64() + (s.to_f64() + 0.5) / steps.to_f64() - from
+            if y < 0.0 || y > wide { continue }
+            let cut = corner_inset(y.min(wide - y) / radius) * radius
+            let (a, b) = (from + cut, from + wide - cut)
+            let first = a.floor().max(0.0).to_u64()
+            let last = std.num.min(b.ceil().to_u64(), side)
+            for px in first..last {
+                let x = px.to_f64()
+                out[py * side + px] += ((x + 1.0).min(b) - x.max(a)).max(0.0) / steps.to_f64()
+            }
+        }
+    }
+    out
+}
+
+/// Blurs along rows or columns.
+priv fn blurred(from: [f64], side: u64, weights: [f64], down: bool) -> Vec<f64> {
+    let reach = (weights.len() - 1).to_i64()
+    let most = side.to_i64() - 1
+    let out: Vec<f64> = []
+    for y in 0..side {
+        for x in 0..side {
+            let sum = 0.0
+            for k in (0 - reach)..(reach + 1) {
+                let (px, py) = if down { (x.to_i64(), y.to_i64() + k) } else { (x.to_i64() + k, y.to_i64()) }
+                if px >= 0 && py >= 0 && px <= most && py <= most { sum += from[(py.to_u64()) * side + px.to_u64()] * weights[k.abs().to_u64()] }
+            }
+            out.push(sum)
+        }
+    }
+    out
+}
+
+/// The app's icon as a square of `side` pixels: the mark on a plate of one color. `rounded` draws the
+/// plate on the grid of macOS icons, with the shadow they all have; without it the plate fills the
+/// square, for places that round the corners themselves, such as the screen of a phone.
+pub fn icon_pixels(side: u64, rounded: bool = true) -> Vec<u8> {
+    let m = if side <= 40 { SMALL } else { FULL }
+    let unit = side.to_f64() / 1024.0
+    let (from, wide) = (if rounded { 100.0 * unit } else { 0.0 * unit }, if rounded { 824.0 * unit } else { side.to_f64() })
+    let plate = if rounded { plate_cover(side, from, wide, 185.4 * unit) } else { [1.0 for _ in 0..side * side] }
+    let shade: Vec<f64> = []
+    if rounded {
+        // The shadow is 10 pixels lower and 24 wide at every size of the icon.
+        let weights = [(0.0 - (k.to_f64() * k.to_f64()) / 288.0).exp() for k in 0..37]
+        let sum = weights[0]
+        for k in 1..weights.len() { sum += 2.0 * weights[k] }
+        let even = [x / sum for x in weights]
+        let low = [if i >= 10 * side { plate[i - 10 * side] } else { 0.0 } for i in 0..side * side]
+        shade = blurred(blurred(low, side, even, false), side, even, true)
+    }
+    let share = wide * (if m.eye { 0.64 } else { 0.78 })
+    let middle = from + wide / 2.0
+    let mark = m.cover(side, side, place.Rect { x: middle - share / 2.0, y: middle - share / 2.0 - wide * 0.015, w: share, h: share })
+    let out: Vec<u8> = []
+    for i in 0..side * side {
+        let under = if rounded { shade[i] * 0.3 } else { 0.0 }
+        let alpha = plate[i] + under * (1.0 - plate[i])
+        for (p, k) in [(PLATE.r, INK.r), (PLATE.g, INK.g), (PLATE.b, INK.b)] {
+            let c = p + (k - p) * mark[i]
+            out.push(byte(if alpha > 0.0 { c * plate[i] / alpha } else { 0.0 }))
+        }
+        out.push(byte(alpha))
+    }
+    out
+}
+
+/// The mark in a window, fitted into a box of that size and drawn in the ink of the window.
+pub fn mark<M>(mut v: ui.View<M>, key: str, m: Mark, w: f32, h: f32, on: film.Ground) {
+    v.canvas_static(key, ui.Size { w, h }) { mut c => m.trace(mut c, w, h, film.paint(film.INK), on.fill()) }
+    v.decorative()
+}
+
+priv fn Mark.trace(m: Mark, mut c: ui.canvas.Ctx, w: f32, h: f32, ink: ui.Color, ground: ui.Color) {
+    let b = m.bounds()
+    let k = (w.to_f64() / b.w).min(h.to_f64() / b.h)
+    let to = Fit { k, x: w.to_f64() / 2.0 - (b.x + b.w / 2.0) * k, y: h.to_f64() / 2.0 + (b.y + b.h / 2.0) * k }
+    let round = m.bar_height / 2.0
+    let pen = ui.canvas.StrokeStyle { width: (m.bar_height * k).to_f32(), ink, caps: ui.CAP_ROUND }
+    c.line(to.at(m.bar_from + round, m.bar_bottom + round), to.at(m.bar_to - round, m.bar_bottom + round), pen)
+    let (x0, y0) = m.seat()
+    let bird = Fit { k: k * m.bird, x: to.x + x0 * k, y: to.y - y0 * k }
+    // The body as a fan of thin triangles, and its edge as a line, which is smooth.
+    let (s, co) = (TILT.sin(), TILT.cos())
+    let rim = [{
+        let a = i.to_f64() * std.f64.PI / 20.0
+        let (ex, ey) = (BODY.0 * a.cos(), BODY.1 * a.sin())
+        bird.at(ex * co - ey * s, BODY_Y + ex * s + ey * co)
+    } for i in 0..41]
+    for i in 0..40 { c.tri_solid(bird.at(0.0, BODY_Y), rim[i], rim[i + 1], ink, 0u32) }
+    bird.disc(mut c, HEAD, ink)
+    c.tri_solid(bird.at(BEAK[0].0, BEAK[0].1), bird.at(BEAK[1].0, BEAK[1].1), bird.at(BEAK[2].0, BEAK[2].1), ink, 0u32)
+    for i in [1u64, 2] { c.tri_solid(bird.at(TAIL[0].0, TAIL[0].1), bird.at(TAIL[i].0, TAIL[i].1), bird.at(TAIL[i + 1].0, TAIL[i + 1].1), ink, 0u32) }
+    if m.eye { bird.disc(mut c, EYE, ground) }
+}
+
+/// From units with y up to points with y down.
+@derive(Copy)
+priv struct Fit { k: f64, x: f64, y: f64 }
+
+priv fn Fit.at(f: Fit, x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new((f.x + x * f.k).to_f32(), (f.y - y * f.k).to_f32()) }
+
+/// A full circle, as a ring with half the radius and as wide as it.
+priv fn Fit.disc(f: Fit, mut c: ui.canvas.Ctx, one: (f64, f64, f64), ink: ui.Color) {
+    let r = (one.2 * f.k).to_f32()
+    c.arc(f.at(one.0, one.1), r / 2.0, 0.0, 2.0 * std.f64.PI.to_f32(), ui.canvas.StrokeStyle { width: r, ink })
+}

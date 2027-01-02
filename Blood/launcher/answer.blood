@@ -1,0 +1,264 @@
+/// Answers beside the launcher's rows: a sum, the time somewhere else, a date, a word's meaning.
+/// Sums, dates written in words, the dictionary and the zones come from elsewhere, so the functions
+/// take them as closures.
+namespace launcher
+
+@derive(Eq, Show)
+pub struct Answer {
+    pub text: str
+    pub detail: str
+    /// What Return puts on the clipboard.
+    pub copy: str
+}
+
+/// What the calculator makes of a line.
+@derive(Eq, Show)
+pub struct Sum {
+    /// None when the sum waits for an exchange rate.
+    pub answer: Option<str> = .None
+    /// The answer without the marks between thousands, where that differs.
+    pub copy: Option<str> = .None
+    pub uses_rates: bool = false
+    pub waits_for_rates: bool = false
+}
+
+/// A date found in words.
+@derive(Copy, Eq, Show)
+pub struct FoundDate {
+    pub at: f64
+    /// How much of the text it was, counted in units of 16 bits.
+    pub length: u64
+}
+
+/// The answer to what was typed. Afterwards `rates.take_request()` says whether to fetch new rates.
+pub fn answer_for(
+    typed: str, here: almanac.Here, places: Places, mut rates: Rates
+    sum: |str| -> Option<Sum>, date_sum: |str| -> Option<Sum>
+    open_zone: |str| -> Option<time.TimeZone>, date_in: |str| -> Option<FoundDate>, meaning: |str| -> Option<str>
+) -> Option<Answer> {
+    let found = sum_answer(typed, here, mut rates, sum)
+    if found is .Some(_) { return found }
+    let query = trim(lower(typed))
+    let size = count(query)
+    if size < 4 || size >= 80 { return .None }
+    let found = time_answer(query, here, places, open_zone)
+    if found is .Some(_) { return found }
+    let found = date_answer(query, here, date_in)
+    if found is .Some(_) { return found }
+    let found = meaning_answer(query, meaning)
+    if found is .Some(_) { return found }
+    dated_sum_answer(typed, date_sum)
+}
+
+/// Sums, percentages, units and currencies. None unless something was worked out, so an app name
+/// with a number in it gets no answer.
+pub fn sum_answer(typed: str, here: almanac.Here, mut rates: Rates, sum: |str| -> Option<Sum>) -> Option<Answer> {
+    let found = sum(typed)?
+    if found.uses_rates || found.waits_for_rates { rates.refresh_if_old(here.now) }
+    let .Some(text) = found.answer.clone() else {
+        if !found.waits_for_rates || !rates.values.is_empty() { return .None }
+        // After a request that failed Perch waits a minute before it asks again.
+        return .Some(if rates.loading { Answer { text: "Loading rates…", detail: "Type again in a moment", copy: "" } } else { Answer { text: "No exchange rate yet", detail: "Type again in a minute", copy: "" } })
+    }
+    let detail = if found.uses_rates { "${typed}, rate as of ${almanac.date_text(rates.time, here.zone, here.dates, here.dates.both)}" } else { "${typed} =" }
+    .Some(Answer { copy: found.copy.clone() ?? text.clone(), text, detail })
+}
+
+/// A sum with a date or a time in it ("June 20 + 3 weeks"). Asked for once the launcher's own dates
+/// have nothing to say.
+pub fn dated_sum_answer(typed: str, date_sum: |str| -> Option<Sum>) -> Option<Answer> {
+    let found = date_sum(typed)?
+    let text = found.answer.clone()?
+    .Some(Answer { copy: found.copy.clone() ?? text.clone(), text, detail: "${typed} =" })
+}
+
+// Time
+
+/// "time in tokyo", "tokyo time", "5pm london in sf". Sheets of the calculator ask here too, so the
+/// clock of a place reads the same in both. `query` is in small letters with no space around it.
+pub fn time_answer(query: str, here: almanac.Here, places: Places, open_zone: |str| -> Option<time.TimeZone>) -> Option<Answer> {
+    if asked_place(query) is .Some(name) && places.zone(name, here, open_zone) is .Some(there) {
+        let text = here.clock(here.now, there.zone)
+        return .Some(Answer { text: text.clone(), detail: day_line(here, here.now, there), copy: text })
+    }
+    let asked = Meeting.read(query)?
+    let from = places.zone(asked.from, here, open_zone)?
+    let to = places.zone(asked.to, here, open_zone)?
+    let hour = asked.hour
+    if asked.half == "pm" && hour < 12 { hour += 12 }
+    if asked.half == "am" && hour == 12 { hour = 0 }
+    if hour >= 24 || asked.minute >= 60 { return .None }
+    let moment = almanac.instant(from.zone, almanac.wall(from.zone, here.now).day, hour * 3600 + asked.minute * 60).to_f64()
+    let text = here.clock(moment, to.zone)
+    .Some(Answer { text: text.clone(), detail: "${here.clock(moment, from.zone)} in ${from.city()} is this in ${day_line(here, moment, to)}", copy: text })
+}
+
+/// The place in "what's the time in tokyo" or "tokyo time".
+priv fn asked_place(query: str) -> Option<str> {
+    let s = Scan { text: query.clone() }
+    let _ = s.takes_any(["what's the ", "what is the "])
+    if s.takes("time ") {
+        let before = s.rest()
+        let _ = s.takes_any(["in ", "at "])
+        if line(s.rest()) is .Some(name) { return .Some(name) }
+        if line(before) is .Some(name) { return .Some(name) }
+    }
+    let whole = line(query)?
+    if whole.len() > 5 && std.text.ends_with(whole, " time") { .Some(whole[..whole.len() - 5].clone()) } else { .None }
+}
+
+/// A time of day in one place, asked for in another.
+priv struct Meeting { hour: i64, minute: i64, half: str, from: str, to: str }
+
+priv fn Meeting.read(query: str) -> Option<Meeting> {
+    let s = Scan { text: query.clone() }
+    let hour = std.num.parse_i64(s.digits(2)) catch { _ => return .None }
+    let minute = s.minutes()
+    let gap = s.gap()
+    let half = s.takes_any(["am", "pm"]) ?? ""
+    if s.gap() == 0 {
+        if gap == 0 { return .None }
+        // "5 amsterdam to": the letters were the start of a name.
+        s.at -= half.len()
+        half = ""
+    }
+    let here = s.at
+    if s.takes("in") && s.gap() == 0 { s.at = here }
+    let (from, to) = s.two_places()?
+    .Some(Meeting { hour, minute, half, from, to })
+}
+
+/// The minutes after a colon. Digits of another script are stepped over and count as none.
+priv fn Scan.minutes(mut s: Scan) -> i64 {
+    let from = s.at
+    if !s.takes(":") { return 0 }
+    let first = s.at
+    for _ in 0..2 {
+        if s.at >= s.text.len() { s.at = from; return 0 }
+        let c = s.text.decode_char(s.at)
+        if !is_digit(c.c) { s.at = from; return 0 }
+        s.at += c.len
+    }
+    std.num.parse_i64(s.text[first..s.at]) catch { _ => 0 }
+}
+
+/// "london in sf": the text up to the first "in" or "to" with white space around it, and what follows.
+priv fn Scan.two_places(s: Scan) -> Option<(str, str)> {
+    let end = s.at
+    while end < s.text.len() {
+        let c = s.text.decode_char(end)
+        if end > s.at && std.text.is_whitespace(c.c) {
+            let ahead = Scan { text: s.text.clone(), at: end }
+            let _ = ahead.gap()
+            if ahead.takes_any(["in", "to"]) is .Some(_) && ahead.gap() > 0 && line(ahead.rest()) is .Some(to) { return .Some((s.text[s.at..end].clone(), to)) }
+        }
+        if is_line_end(c.c) { return .None }
+        end += c.len
+    }
+    .None
+}
+
+/// "Tokyo, Sat, Jan 10, +14 h from here"
+priv fn day_line(here: almanac.Here, at: f64, there: Zone) -> str {
+    let second = at.floor().to_i64()
+    let hours = (almanac.offset(there.zone, second) - almanac.offset(here.zone, second)).to_f64() / 3600.0
+    let gap = if hours == 0.0 { "same time as here" } else { "${if hours > 0.0 { "+" } else { "−" }}${almanac.show_number(hours.abs(), here.numbers)} h from here" }
+    "${there.city()}, ${almanac.date_text(at, there.zone, here.dates, here.dates.brief)}, ${gap}"
+}
+
+// Dates
+
+/// "days until dec 25", "monday in 3 weeks", "10 days ago", "next friday".
+priv fn date_answer(query: str, here: almanac.Here, date_in: |str| -> Option<FoundDate>) -> Option<Answer> {
+    if until(query) is .Some(words) && whole_date(words, date_in) is .Some(target) {
+        let away = std.text.replace(days_away(here, target), "In ", "")
+        return .Some(Answer { text: away.clone(), detail: "Until ${here.full_day(target)}", copy: away })
+    }
+    if Ahead.read(query) is .Some(ahead) {
+        let base: Option<f64> = if ahead.from.is_empty() { .Some(here.now) } else { whole_date(ahead.from, date_in) }
+        if base is .Some(start) { return .Some(day_answer(here, almanac.moved(here.zone, start, ahead.unit, ahead.count))) }
+    }
+    if from_now(query) is .Some((count, unit)) { return .Some(day_answer(here, almanac.moved(here.zone, here.now, unit, count))) }
+    // A date by itself. A bare word such as "march" is left to the apps.
+    let signs = [l.decode_char(0).c for l in letters(query)]
+    let opens = signs.any({ c => is_number(c) }) || ["next ", "last ", "tomorrow", "yesterday", "today", "this "].any({ w => starts(query, w) })
+    if !opens || !signs.any({ c => std.text.is_alphabetic(c) }) { return .None }
+    .Some(day_answer(here, whole_date(query, date_in)?))
+}
+
+/// A date that takes up the whole text, or all but one unit of it.
+priv fn whole_date(text: str, date_in: |str| -> Option<FoundDate>) -> Option<f64> {
+    let found = date_in(text)?
+    if found.length + 1 >= std.utf16.utf8_to_utf16(text).len() { .Some(found.at) } else { .None }
+}
+
+priv fn day_answer(here: almanac.Here, at: f64) -> Answer {
+    let text = here.full_day(at)
+    Answer { text: text.clone(), detail: days_away(here, at), copy: text }
+}
+
+priv fn days_away(here: almanac.Here, at: f64) -> str {
+    let days = almanac.days_between(here.zone, almanac.start_of_day(here.zone, here.now), almanac.start_of_day(here.zone, at))
+    if days == 0 { return "Today" }
+    let size = days.abs()
+    let count = "${size}${if size == 1 { " day" } else { " days" }}"
+    if days > 0 { "In ${count}" } else { "${count} ago" }
+}
+
+priv fn until(query: str) -> Option<str> {
+    let s = Scan { text: query.clone() }
+    let _ = s.takes_any(["days ", "day ", "time "])
+    s.takes_any(["until ", "till "])?
+    line(s.rest())
+}
+
+priv fn unit_of(word: str) -> Option<almanac.Step> {
+    match word { "day" => .Some(.Days), "week" => .Some(.Weeks), "month" => .Some(.Months), "year" => .Some(.Years), _ => .None }
+}
+
+/// "3 weeks": a count of at most four digits and a unit, with the place behind them.
+priv fn Scan.span(mut s: Scan) -> Option<(i64, almanac.Step)> {
+    let count = std.num.parse_i64(s.digits(4)) catch { _ => return .None }
+    if !s.takes(" ") { return .None }
+    let unit = unit_of(s.takes_any(["day", "week", "month", "year"])?)?
+    let _ = s.takes("s")
+    .Some((count, unit))
+}
+
+/// Some time ahead of a day, or of now when no day is named.
+priv struct Ahead { from: str, count: i64, unit: almanac.Step }
+
+priv fn Ahead.read(query: str) -> Option<Ahead> {
+    let whole = line(query)?
+    for i in 0..whole.len() {
+        if whole.byte(i) != 'i' || (i > 0 && (i < 2 || whole.byte(i - 1) != ' ')) { continue }
+        let s = Scan { text: whole.clone(), at: i }
+        if !s.takes("in ") { continue }
+        let .Some((count, unit)) = s.span() else { continue }
+        if s.at < whole.len() { continue }
+        return .Some(Ahead { from: if i == 0 { "" } else { whole[..i - 1].clone() }, count, unit })
+    }
+    .None
+}
+
+/// "3 weeks from now", "10 days ago". A count below zero lies in the past.
+priv fn from_now(query: str) -> Option<(i64, almanac.Step)> {
+    let s = Scan { text: line(query)? }
+    let (count, unit) = s.span()?
+    if !s.takes(" ") { return .None }
+    let side = s.takes_any(["from now", "from today", "ago"])?
+    if s.at < s.text.len() { return .None }
+    .Some((if side == "ago" { -count } else { count }, unit))
+}
+
+// Dictionary
+
+/// "define ostrich", "meaning of ostrich".
+priv fn meaning_answer(query: str, meaning: |str| -> Option<str>) -> Option<Answer> {
+    let s = Scan { text: query.clone() }
+    s.takes_any(["define ", "meaning of ", "definition of "])?
+    let word = trim(line(s.rest())?)
+    if word.is_empty() { return .None }
+    let text = swapped(meaning(word)?, "\n", " ")
+    .Some(Answer { text: "${first(text, 64)}${if count(text) > 64 { "…" } else { "" }}", detail: "Dictionary, ${word}", copy: text })
+}

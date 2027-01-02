@@ -1,0 +1,96 @@
+/// The list of apps, and the program reader of --apps-check.
+namespace cleaner
+
+const UNIVERSAL: [u8; 48] = [
+    0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2
+    0x01, 0, 0, 0x07, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    0x01, 0, 0, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+test "a program says what it runs on" {
+    assert read_kind(UNIVERSAL) == .Universal
+    assert read_kind([0xcf, 0xfa, 0xed, 0xfe, 0x07, 0, 0, 0x01]) == .Intel
+    assert read_kind([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01]) == .AppleSilicon
+    // A Java class file starts the same way.
+    assert read_kind([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 0x41, 0x01, 0, 0, 0x07]) == .Unknown
+    assert read_kind([0xca, 0xfe, 0xba]) == .Unknown
+    assert read_kind([]) == .Unknown
+}
+
+fn versioned(path: str, id: str, more: str, program: [u8] = [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 0x01]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_bytes("$path/Contents/MacOS/run", program.to_vec())?
+    put_plist("$path/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id</string><key>CFBundleExecutable</key><string>run</string>$more")?
+}
+
+fn short_version(v: str) -> str { "<key>CFBundleShortVersionString</key><string>$v</string>" }
+
+/// Casks as `brew info` prints them for one app.
+const CASKS: str = "{\"formulae\":[],\"casks\":[{\"token\":\"brewed\",\"artifacts\":[{\"app\":[\"Brewed.app\"]},{\"zap\":[{\"trash\":\"~/x\"}]}]}]}"
+
+fn apps_mac() -> Answers {
+    let a = said("/usr/local/bin/brew info --cask --json=v2 --installed", CASKS)
+    a.programs.push("/usr/local/bin/brew")
+    a.last_used.insert("/Applications/Brewed.app", TODAY)
+    a.last_used.insert("/Applications/bare.app", LONG_AGO)
+    a.signers.insert("/Applications/Brewed.app", Signer { team: .Some("ABCDE12345") })
+    a
+}
+
+fn put_apps() needs { std.sys.Fs } fails { std.sys.IoError } {
+    versioned("/Applications/Brewed.app", "com.a.Brewed", short_version("2.1"), UNIVERSAL)?
+    versioned("/Applications/bare.app", "com.a.bare", "<key>CFBundleVersion</key><string>77</string>", [0xcf, 0xfa, 0xed, 0xfe, 0x07, 0, 0, 0x01])?
+    versioned("/Applications/Pages.app", "com.apple.iWork.Pages", short_version("14"))?
+    make("/Applications/Pages.app/Contents/_MASReceipt/receipt")?
+    versioned("/Applications/Safari.app", "com.apple.Safari", short_version("18"))?
+    versioned("/Applications/Setapp/Clean.app", "com.setapp.Clean", "")?
+    versioned("/Applications/Suite/Inner.app", "com.a.Inner", "")?
+    versioned("/Applications/Suite/Deep/Hidden.app", "com.a.Hidden", "")?
+    versioned("$HOME/Applications/Zed.app", "com.a.Zed", "")?
+    versioned("/Applications/Nameless.app", "", "")?
+    make("/Applications/Broken.app/Contents/Info.plist", "no list")?
+    std.sys.Fs.make_dir_all("/Applications/Empty.app")?
+    std.sys.Fs.symlink("/Applications/Brewed.app", "/Applications/Alias.app")?
+}
+
+test "--apps-check: every app, where it came from, its version, and what it runs on" {
+    provide { std.sys.MemFs, Mac.Test(apps_mac()), Stop.Never } {
+        put_apps()?
+        let c = at_home([])
+        let apps = list_apps(c, casks(c))
+        assert ["${a.name} ${a.version} ${a.source.title()} ${a.kind.title()} ${a.cask.clone() ?? "-"} ${a.team.clone() ?? "-"}" for a in apps] == [
+            "Alias 2.1 Direct Universal - -"
+            "bare 77 Direct Intel - -"
+            "Brewed 2.1 Homebrew Universal brewed ABCDE12345"
+            "Clean  Setapp Apple silicon - -"
+            "Inner  Direct Apple silicon - -"
+            "Pages 14 App Store Apple silicon - -"
+            "Zed  Direct Apple silicon - -"
+        ]
+        for i in 0..apps.len() { apps[i].bytes = .Some(room_of(apps[i].path)) }
+        assert apps_table([apps[2].clone(), apps[5].clone(), apps[1].clone()], Marks {}) ==
+            "Pages\t14\tApp Store\tApple silicon\tnever\t12 KB\t\nBrewed\t2.1\tHomebrew\tUniversal\t2026-12-15T00:00:00Z\t8 KB\tbrewed\nbare\t77\tDirect\tIntel\t2026-01-01T00:00:00Z\t8 KB\t\n"
+        assert apps_note(apps, 3, 1.25, TODAY) == "7 apps, 6 not opened in 90 days, 1 Intel only, 1 from Homebrew, 1 from the App Store, 3 leftovers of removed apps, 1.2 s"
+    }
+}
+
+test "a made-up home asks Homebrew nothing" {
+    provide { std.sys.MemFs, Mac.Test(apps_mac()), Stop.Never } {
+        put_apps()?
+        assert casks(fake_context("/fx", .None, TODAY)).len() == 0 && casks(at_home([])).len() == 1
+        assert list_apps(fake_context("/fx", .None, TODAY), std.Map.new()) == []
+    }
+}
+
+test "the filters of the list" {
+    let old = AppEntry { path: "/a", name: "a", bundle_id: "a", kind: .Intel, source: .Setapp, last_opened: .Some(LONG_AGO) }
+    let fresh = AppEntry { path: "/b", name: "b", bundle_id: "b", source: .AppStore, last_opened: .Some(TODAY) }
+    let never = AppEntry { path: "/c", name: "c", bundle_id: "c", source: .Homebrew }
+    let all: Vec<AppEntry> = [old, fresh, never]
+    for (filter, title, kept) in [
+        (AppFilter.All, "All Apps", "abc"), (.Unused, "Not Opened in 90 Days", "ac"), (.Largest, "Largest", "abc"), (.Intel, "Intel Only", "a")
+        (.AppStore, "App Store", "b"), (.Homebrew, "Homebrew", "c"), (.Setapp, "Setapp", "a")
+    ] {
+        assert filter.title() == title
+        assert std.text.join([a.name.clone() for a in all if filter.keeps(a, TODAY)], "") == kept
+    }
+}

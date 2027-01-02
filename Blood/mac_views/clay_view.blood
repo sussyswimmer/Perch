@@ -1,0 +1,163 @@
+/// The clay arrival on the screen. Its pieces are moved on the loop, once for each frame, and
+/// SceneKit draws them on a thread of its own.
+namespace mac_views
+
+pub extern service ClayViews {
+    @c_symbol("perch_clay_tick") fn tick() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_clay_end") fn end() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @objc("initWithFrame:options:") fn init(o: mac.Obj, move r: objc.CgRect, options: Option<mac.Obj>) -> mac.Obj
+    @objc("setScene:") fn set_scene(v: mac.Obj, scene: Option<mac.Obj>)
+    @objc("setPointOfView:") fn set_eye(v: mac.Obj, node: mac.Obj)
+    @objc("setBackgroundColor:") fn set_ground(v: mac.Obj, color: mac.Obj)
+    @objc("clearColor") fn clear(c: objc.ObjcClass) -> mac.Obj
+    @objc("setAntialiasingMode:") fn set_smooth(v: mac.Obj, kind: u64)
+    @objc("setPlaying:") fn set_playing(v: mac.Obj, on: bool)
+    @objc("setRendersContinuously:") fn set_busy(v: mac.Obj, on: bool)
+    @objc("rendererWithDevice:options:") fn drawer(c: objc.ObjcClass, device: mac.Obj, options: Option<mac.Obj>) -> mac.Obj
+    @objc("prepareObject:shouldAbortBlock:") fn prepare(r: mac.Obj, o: mac.Obj, stop: Option<mac.Obj>) -> bool
+    @objc("snapshotAtTime:withSize:antialiasingMode:") fn snapshot(r: mac.Obj, t: f64, move s: objc.CgSize, kind: u64) -> mac.Obj
+}
+
+/// What every clay arrival shares, as numbers: made once with `clay_kit` and kept for as long as
+/// Perch runs.
+@derive(Copy, Eq, Show)
+pub struct ClayKit {
+    grain: i64 = 0
+    studio: i64 = 0
+}
+
+/// What an arrival remembers. The scene and the link are owned here.
+@derive(Copy)
+struct Clayed { k: ClayKinds, parts: ClayParts, stage: Stage, started: f64 = 0.0, link: Option<mac.Obj> = .None }
+
+@c_fn("perch_clay_tick")
+pub fn clay_tick(me: mac.Obj, _cmd: objc.ObjcSel, _link: Option<mac.Obj>) {
+    provide { Clays, ClayViews, Lined, Layers, mac.Class, mac.Value, mac.Pool, objc.Runtime } {
+        let .Some(s) = held<Clayed>(me) else { return }
+        let t = Layers.now() - s.started
+        mac.pooled() { s.parts.pose(s.k, clay_pose(s.stage, t)) }
+        // Past the end nothing moves, and the view stops drawing.
+        if t > CLAY_LENGTH + 0.2 { rest_clay(me) }
+    }
+}
+
+@c_fn("perch_clay_end")
+pub fn clay_end(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { ClayViews, Lined, mac.Class, mac.Value, objc.Runtime } {
+        rest_clay(me)
+        let old = held<Clayed>(me)
+        let_go<Clayed>(me)
+        ClayViews.set_scene(me, .None)
+        if old is .Some(s) { mac.Value.release(s.parts.scene) }
+    }
+}
+
+/// Makes the clay's grain and light, and draws one small arrival off the screen so SceneKit has
+/// made its shaders before a real one plays; made while an arrival plays, they hold it still for a
+/// second or more. Nothing on a Mac without SceneKit. It waits that long itself, and only the loop
+/// may call it: call it once, while nothing plays, and keep the answer.
+pub fn clay_kit(g: Gpu) -> Option<ClayKit> needs { Clays, ClayViews, Drawing, Metals, Pixels, Memory, Layers, mac.Loader, mac.Value, mac.Text, mac.Pool, objc.Runtime } {
+    mac.pooled() {
+        let .Some(k) = clay_kinds() else { return .None }
+        let .Some(grain) = grain_picture() else { return .None }
+        let .Some(studio) = studio_picture() else { Pixels.let_go(grain); return .None }
+        let kit = ClayKit { grain: grain.number(), studio: studio.number() }
+        warm_clay(g, k, kit)
+        .Some(kit)
+    }
+}
+
+fn warm_clay(g: Gpu, k: ClayKinds, kit: ClayKit) needs { Clays, ClayViews, Drawing, Metals, Pixels, Layers, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(d) = mac.Obj.of(g.device) else { return }
+    let .Some(c) = mac.known_class(c"SCNRenderer") else { return }
+    let .Some(canvas) = new_canvas(64, 48) else { return }
+    Drawing.set_ink(canvas, flat(Ink { rgb: 0x808080 }))
+    Drawing.fill(canvas, objc.CgRect.new(0.0, 0.0, 64.0, 48.0))
+    let .Some(picture) = finished(canvas) else { return }
+    let u = 800.0 / 900.0
+    let s = Stage { width: 1200.0, height: 800.0, u, notch_x: 600.0, notch_y: 784.0, rest_x: 600.0, rest_y: 400.0, card_width: 344.0 * u, card_height: 260.0 * u, edge: 7.0 * u, leave: CLAY_LENGTH - 1.0 }
+    let parts = clay_scene(s, k, kit, picture)
+    Pixels.let_go(picture)
+    let r = ClayViews.drawer(c, d, .None)
+    ClayViews.set_scene(r, .Some(parts.scene))
+    ClayViews.set_eye(r, parts.eye)
+    let _ = ClayViews.prepare(r, parts.scene, .None)
+    for t in [0.5f64, 1.3, 2.0, 3.6] {
+        parts.pose(k, clay_pose(s, t))
+        let _ = ClayViews.snapshot(r, t, objc.CgSize.new(300.0, 200.0), 2)
+    }
+    ClayViews.set_scene(r, .None)
+    mac.Value.release(parts.scene)
+}
+
+/// A view that shows the clay arrival, clear where nothing is, at its first moment. Clicks go
+/// through it. Place it at the size of the stage. Nothing when the picture cannot be read or this
+/// Mac has no SceneKit: play another arrival then. For the loop only.
+pub fn clay_arrival(s: Stage, p: Picture, kit: ClayKit) -> Option<Native> needs { Clays, ClayViews, Drawing, Metals, Pixels, Memory, PassBodies, Kinds, Views, Layers, mac.Loader, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    if !s.sound() { return .None }
+    let .Some(k) = clay_kinds() else { return .None }
+    let .Some(c) = clay_class() else { return .None }
+    let .Some(held_picture) = p.load() else { return .None }
+    let parts: Option<ClayParts> = match flat_picture(held_picture) { .Some(image) => .Some(clay_scene(s, k, kit, image)), .None => Option.None }
+    mac.Value.release(held_picture)
+    let .Some(built) = parts else { return .None }
+    // No options: on Metal, which SceneKit picks by itself.
+    let v = ClayViews.init(Views.alloc(c), objc.CgRect.new(0.0, 0.0, s.width, s.height), .None)
+    ClayViews.set_scene(v, .Some(built.scene))
+    ClayViews.set_eye(v, built.eye)
+    ClayViews.set_ground(v, ClayViews.clear(Layers.color_cls()))
+    ClayViews.set_smooth(v, 2)
+    Views.set_layered(v, true)
+    if Views.layer(v) is .Some(l) { Metals.set_solid(l, false) }
+    built.pose(k, clay_pose(s, 0.0))
+    if !hold(v, Clayed { k, parts: built, stage: s }) { mac.Value.release(built.scene); mac.Value.release(v); return .None }
+    .Some(native(v))
+}
+
+fn clay_class() -> Option<objc.ObjcClass> needs { ClayViews, PassBodies, Kinds, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchClay") is .Some(c) { return .Some(c) }
+    let .Some(parent) = mac.known_class(c"SCNView") else { return .None }
+    let .Some(made) = start_class(parent, c"PerchClay") else { return .None }
+    let _ = Kinds.add_hit(made, sel(c"hitTest:"), PassBodies.hit(), c"@@:{CGPoint=dd}")
+    let _ = Kinds.add_with(made, sel(c"perchTick:"), ClayViews.tick(), c"v@:@")
+    let _ = Kinds.add_plain(made, sel(c"perchEnd"), ClayViews.end(), c"v@:")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Plays it, counting from `start` on the clock of `clock_now`, until it is over. The view must be
+/// in a window. For the loop only.
+pub fn run_clay(v: Native, start: f64) needs { ClayViews, Lined, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    rest_clay(o)
+    let .Some(s) = held<Clayed>(o) else { return }
+    let .Some(link) = Lined.link(o, o, sel(c"perchTick:")) else { return }
+    Lined.start(link, Lined.main_loop(Lined.loop_cls()), word("kCFRunLoopCommonModes"))
+    hold_again(o, Clayed { started: start, link: .Some(mac.Value.retain(link)), ..s })
+    ClayViews.set_playing(o, true)
+    ClayViews.set_busy(o, true)
+}
+
+/// Shows one moment and stays there. For the loop only.
+pub fn hold_clay(v: Native, moment: f64) needs { Clays, ClayViews, Lined, Views, Layers, mac.Class, mac.Value, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    rest_clay(o)
+    let .Some(s) = held<Clayed>(o) else { return }
+    s.parts.pose(s.k, clay_pose(s.stage, moment))
+    Views.set_dirty(o, true)
+}
+
+/// Stops it where it is. For the loop only.
+pub fn stop_clay(v: Native) needs { ClayViews, Lined, mac.Class, mac.Value, objc.Runtime } {
+    if v.obj() is .Some(o) { rest_clay(o) }
+}
+
+fn rest_clay(o: mac.Obj) needs { ClayViews, Lined, mac.Class, mac.Value, objc.Runtime } {
+    let .Some(s) = held<Clayed>(o) else { return }
+    ClayViews.set_playing(o, false)
+    ClayViews.set_busy(o, false)
+    let .Some(link) = s.link else { return }
+    hold_again(o, Clayed { link: .None, ..s })
+    Lined.stop(link)
+    mac.Value.release(link)
+}

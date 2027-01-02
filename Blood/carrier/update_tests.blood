@@ -1,0 +1,250 @@
+/// What follows from a setting, a picture that came, and a click in the panes.
+namespace carrier
+
+const NOON: f64 = 1_794_561_600.0
+
+struct Desk { s: State = State {}, p: prefs.Table, w: world.World, out: Vec<Ask> = [] }
+
+fn desk() -> Desk {
+    let d = Desk { p: prefs.Table.new(), w: world.World.new(NOON) }
+    d.w.home = "/Users/someone"
+    d
+}
+
+/// A Mac that receives pictures.
+fn open_desk() -> Desk {
+    let d = desk()
+    d.p.set_flag(prefs.CARRIER_ENABLED, true)
+    d.p.set_word(prefs.CARRIER_KEY, KEY)
+    d.s.names = .Some(Names { shown: "A Mac", local: "a-mac", address: "10.0.0.4" })
+    let _ = d.tell(.News(.Settings))
+    d
+}
+
+fn Desk.tell(mut d: Desk, move m: Msg) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(mut d.s, move m, d.p, d.w, mut out)
+    move out
+}
+
+fn came(batch: str, count: i64 = 1) -> Arrival { Arrival { file: "/Users/someone/Pictures/Perch/one.jpg", batch: batch.clone(), count, style: "comet" } }
+
+fn plays(out: [Ask]) -> bool { out.any({ a => a is .Play { .. } }) }
+
+test "nothing listens before it is switched on" {
+    let d = desk()
+    assert d.tell(.News(.Started)).is_empty()
+    assert d.tell(.News(.Settings)).is_empty()
+    assert d.s.rules is .None
+}
+
+test "without a key of its own it draws one before it listens" {
+    let d = desk()
+    d.p.set_flag(prefs.CARRIER_ENABLED, true)
+    d.p.set_word(prefs.CARRIER_KEY, "short")
+    d.s.names = .Some(Names { shown: "A Mac" })
+    assert d.tell(.News(.Settings)) == [Ask.Key]
+    assert d.tell(.Key { key: KEY.clone() }) == [Ask.Shared(.Set(prefs.word(prefs.CARRIER_KEY, KEY)))]
+    // A key that is too short is not kept.
+    assert d.tell(.Key { key: "abc" }).is_empty()
+    d.p.set_word(prefs.CARRIER_KEY, KEY)
+    let out = d.tell(.News(.Settings))
+    assert out.len() == 1
+    assert out[0] is .Listen { run, rules } && run == 1 && rules.key == KEY && rules.folder == "/Users/someone/Pictures/Perch" && rules.mac == "A Mac" && rules.look == "courier"
+}
+
+test "it asks for the names first" {
+    let d = desk()
+    d.p.set_flag(prefs.CARRIER_ENABLED, true)
+    d.p.set_word(prefs.CARRIER_KEY, KEY)
+    assert d.tell(.News(.Started)) == [Ask.Names { folder: "" }]
+    let out = d.tell(.Names(Names {}))
+    assert out.len() == 1 && out[0] is .Listen { rules, .. } && rules.mac == "this Mac"
+}
+
+test "a change of the settings is told to the one that runs, and nothing else" {
+    let d = open_desk()
+    assert d.tell(.News(.Settings)).is_empty()
+    d.p.set_flag(prefs.PORTAL_SHUFFLE, true)
+    let out = d.tell(.News(.Settings))
+    assert out.len() == 1 && out[0] is .Follow { rules } && rules.look == "shuffle"
+}
+
+test "switched off, it stops, and an old answer does not count" {
+    let d = open_desk()
+    let _ = d.tell(.Listens { run: 1, ok: false, problem: "Port 47626 cannot be used." })
+    assert d.s.problem == "Port 47626 cannot be used."
+    d.p.set_flag(prefs.CARRIER_ENABLED, false)
+    assert d.tell(.News(.Settings)) == [Ask.Hush]
+    assert d.s.problem == "" && !d.s.listening
+    let _ = d.tell(.Listens { run: 1, ok: true, problem: "" })
+    assert !d.s.listening
+    assert d.tell(.News(.Settings)).is_empty()
+}
+
+test "made-up content starts nothing" {
+    let d = open_desk()
+    d.w.demo = true
+    d.p.set_flag(prefs.WHEEL_ENABLED, true)
+    assert d.tell(.News(.Started)).is_empty()
+}
+
+test "a picture goes on the Shelf and over the screen" {
+    let d = open_desk()
+    let out = d.tell(.Arrived(came("a", 3)))
+    assert out.len() == 2
+    assert out[0] == Ask.Shared(.Shelve { files: ["/Users/someone/Pictures/Perch/one.jpg"] })
+    assert out[1] == Ask.Play { file: .Some("/Users/someone/Pictures/Perch/one.jpg"), count: 3, style: .Comet }
+    assert d.s.last == "one.jpg"
+}
+
+test "pictures that were sent together arrive once" {
+    let d = open_desk()
+    assert plays(d.tell(.Arrived(came("a"))))
+    d.w.here.now = NOON + 60.0
+    let out = d.tell(.Arrived(came("a")))
+    assert !plays(out) && out.len() == 1
+}
+
+test "the screen is taken at most once in three seconds" {
+    let d = open_desk()
+    assert plays(d.tell(.Arrived(came("a"))))
+    d.w.here.now = NOON + 2.9
+    assert !plays(d.tell(.Arrived(came("b"))))
+    d.w.here.now = NOON + 3.1
+    assert plays(d.tell(.Arrived(came("c"))))
+}
+
+test "without the arrival there is a notice" {
+    let d = open_desk()
+    d.p.set_flag(prefs.CARRIER_EFFECT, false)
+    d.p.set_flag(prefs.CARRIER_SHELF, false)
+    let out = d.tell(.Arrived(came("a", 4)))
+    assert out == [Ask.Shared(world.tell("carrier", "photo.on.rectangle", "4 pictures arriving", "one.jpg"))]
+}
+
+test "the link names the Mac or its address, and there is none without a network" {
+    let d = open_desk()
+    assert d.s.link(d.p) == .Some("http://a-mac.local:47626/?k=${KEY}")
+    d.p.set_flag(prefs.CARRIER_BY_ADDRESS, true)
+    assert d.s.link(d.p) == .Some("http://10.0.0.4:47626/?k=${KEY}")
+    d.s.names = .Some(Names {})
+    assert d.s.link(d.p) is .None
+    d.p.set_flag(prefs.CARRIER_BY_ADDRESS, false)
+    assert d.s.link(d.p) is .None
+    assert d.tell(.CopyLink).is_empty()
+}
+
+test "the picture of the link is made while its pane shows, and an old one is dropped" {
+    let d = open_desk()
+    assert d.tell(.Pane { id: "carrier" }) == [Ask.Names { folder: "" }]
+    let out = d.tell(.Names(Names { shown: "A Mac", local: "a-mac", address: "10.0.0.4" }))
+    let first = "http://a-mac.local:47626/?k=${KEY}"
+    assert out == [Ask.Code { text: first.clone() }]
+    d.p.set_flag(prefs.CARRIER_BY_ADDRESS, true)
+    let second = d.tell(.News(.Settings))
+    assert second.len() == 1 && second[0] is .Code { .. }
+    let _ = d.tell(.Code(Code { text: first, picture: world.Held { number: 7, serial: 1 } }))
+    assert d.s.code.picture.number == 0
+}
+
+test "the folder is called by its name" {
+    let d = open_desk()
+    assert d.s.folder_name(d.p) == "Pictures, Perch"
+    d.p.set_word(prefs.CARRIER_FOLDER, "/Users/someone/Bilder/")
+    assert d.s.folder_name(d.p) == "Bilder"
+    d.s.names = .Some(Names { folder: "Fotos", of_folder: "/Users/someone/Bilder/" })
+    assert d.s.folder_name(d.p) == "Fotos"
+    // Nothing was picked.
+    assert d.tell(.Folder { path: "" }).is_empty()
+}
+
+test "the small screen plays one moment after another, and then rests" {
+    let d = desk()
+    let out = d.tell(.Choose(.Signal))
+    assert out[2] == Ask.Frame { run: 1, style: .Signal, at: 0.0, still: false }
+    // The next moment waits for the one before.
+    d.w.here.now = NOON + 0.5
+    assert d.tell(.Tick).is_empty()
+    let _ = d.tell(.Frame { run: 1, picture: world.Held { number: 4, serial: 1 } })
+    assert d.s.stand.frame.number == 4
+    assert d.tell(.Tick) == [Ask.Frame { run: 1, style: .Signal, at: 0.5, still: false }]
+    d.w.here.now = NOON + 4.2
+    assert d.tell(.Tick).is_empty()
+    assert d.s.stand.plays is .None && d.s.stand.frame.number == 0
+    // What was still being drawn comes too late.
+    let _ = d.tell(.Frame { run: 1, picture: world.Held { number: 5, serial: 1 } })
+    assert d.s.stand.frame.number == 0
+}
+
+test "what plays on the small screen ends with its pane" {
+    let d = desk()
+    let _ = d.tell(.Pane { id: "portal" })
+    let _ = d.tell(.Replay)
+    assert d.s.stand.plays == .Some(.Courier)
+    let _ = d.tell(.Pane { id: "wheel" })
+    assert d.s.stand.plays is .None
+}
+
+test "the pictures at rest are asked for once, and the chip brings two more" {
+    let d = desk()
+    let out = d.tell(.Pane { id: "portal" })
+    assert out[0] == Ask.Warm && out.len() == 4
+    let more = d.tell(.Chip { there: true })
+    assert more == [Ask.Poster { style: .Clay }, Ask.Poster { style: .Glass }]
+    let _ = d.tell(.Pane { id: "" })
+    assert d.tell(.Pane { id: "portal" }) == [Ask.Warm]
+}
+
+test "choosing one ends the change each time" {
+    let d = desk()
+    let out = d.tell(.Choose(.Comet))
+    assert out[0] == Ask.Shared(.Set(prefs.word(prefs.PORTAL_STYLE, "comet")))
+    assert out[1] == Ask.Shared(.Set(prefs.turn(prefs.PORTAL_SHUFFLE, false)))
+}
+
+test "the switch of the wheel starts and stops it, other settings do not" {
+    let d = desk()
+    d.p.set_flag(prefs.WHEEL_ENABLED, true)
+    assert d.tell(.News(.Settings)) == [Ask.Wheel(.Look)]
+    assert d.tell(.News(.Settings)).is_empty()
+    let _ = d.tell(.Wheel(.Seen(Sight { there: true })))
+    let _ = d.tell(.Wheel(.Started { pid: 9 }))
+    assert d.s.wheel.status == .Running
+    d.p.set_flag(prefs.WHEEL_ENABLED, false)
+    assert d.tell(.News(.Settings)) == [Ask.Wheel(.Close { pid: 9 })]
+}
+
+test "when Perch quits, the wheel goes and the server stops" {
+    let d = open_desk()
+    d.s.wheel.pid = .Some(9)
+    let out = d.tell(.News(.Quitting))
+    assert out == [Ask.Wheel(.Close { pid: 9 }), Ask.Hush]
+}
+
+test "the window over the screen goes when the arrival in it is over, and a later one gets its whole time" {
+    let d = open_desk()
+    assert d.tell(.Staged { seconds: 3.55 }).is_empty()
+    d.w.here.now += 2.0
+    assert !d.tell(.Tick).any({ a => a == .Clear })
+    let _ = d.tell(.Staged { seconds: 3.55 })
+    d.w.here.now += 2.0
+    assert !d.tell(.Tick).any({ a => a == .Clear })
+    d.w.here.now += 1.6
+    assert d.tell(.Tick).any({ a => a == .Clear })
+    assert !d.tell(.Tick).any({ a => a == .Clear })
+}
+
+test "an arrival does not outlive Perch" {
+    let d = open_desk()
+    let _ = d.tell(.Staged { seconds: 3.55 })
+    assert d.tell(.News(.Quitting)).any({ a => a == .Clear })
+}
+
+test "a picture that is shown is held, any other is let go" {
+    let d = open_desk()
+    d.s.code.picture.number = 4
+    d.s.posters.push((Style.Comet, world.Held { number: 5, serial: 1 }))
+    assert d.s.holds(4) && d.s.holds(5)
+    assert !d.s.holds(6) && !d.s.holds(0)
+}

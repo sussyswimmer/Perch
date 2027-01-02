@@ -1,0 +1,208 @@
+/// What this Mac holds: the key, the receipt Perch runs on, and what each answer of the server does to
+/// them.
+///
+/// A receipt lasts 30 days. Once a day Perch asks the server for a new one, which is also when a key that
+/// was turned off stops working. Without a connection Perch keeps running until the receipt in hand runs
+/// out.
+namespace license
+
+/// Seconds between two looks at the receipt while Perch runs.
+pub const LOOK_EVERY: f64 = 3600.0
+/// Set when Perch locks, cleared when a key is accepted. It holds the lock even if the file could not be
+/// written again, so a receipt left on disk cannot start Perch.
+pub const LOCK_MARK: str = "license.locked"
+
+pub struct License {
+    /// This Mac, as `device_id` makes it.
+    pub device: str
+    /// Who signs receipts: `SIGNER`, or the key of a test.
+    pub signer: str
+    /// The receipt Perch runs on. None while Perch is locked.
+    pub receipt: Option<Receipt> = Option.None
+    /// Why Perch was locked, for the license window.
+    pub notice: Option<str> = Option.None
+    /// The key last entered, so it need not be typed again after a lapse.
+    pub key: str = ""
+    /// When the server last gave a receipt, in seconds since 1970.
+    pub checked_at: f64 = 0.0
+    /// A check is under way.
+    pub checking: bool = false
+    /// Off for the command line, which reports a lock instead of restarting Perch.
+    pub restarts: bool = true
+}
+
+/// What the app does after a step, in this order.
+@derive(Eq, Show)
+pub enum Act {
+    /// Clears `LOCK_MARK`.
+    Unmark
+    /// Sets `LOCK_MARK` to the reason.
+    Mark { why: str }
+    /// Writes license.json in one step, readable by this user only.
+    Save { text: str }
+    /// Removes license.json.
+    Remove
+    /// Ends the hourly look.
+    StopLooks
+    /// Starts Perch again, at the license window.
+    Restart
+}
+
+priv const UNREADABLE: str = "This copy of Perch could not read the server's answer. Check the date on this Mac, or get the newest Perch."
+priv const UNREACHABLE: str = "Perch could not reach the license server. Check the connection and try again."
+priv const TROUBLE: str = "The license server had a problem. Try again in a minute."
+
+/// Why a receipt that ran out locks Perch.
+priv fn lapsed(r: Receipt, now: f64) -> str {
+    if r.exp is .Some(end) && now >= end { return message("expired") }
+    "Perch could not reach the license server for 30 days. Connect to the internet and activate again."
+}
+
+/// A receipt that is whole and holds now.
+priv fn License.accepts(l: License, text: str, now: f64) -> Option<Receipt> needs { crypto.Crypto } {
+    let found = Receipt.read(text, l.device, l.signer)?
+    if found.holds(now) { .Some(found) } else { .None }
+}
+
+/// The license as it is at the start. `file` is what license.json holds, `mark` what `LOCK_MARK` is set to.
+pub fn License.open(file: Option<[u8]>, mark: Option<str>, device: str, signer: str, now: f64) -> License needs { crypto.Crypto } {
+    let l = License { device: device.clone(), signer: signer.clone() }
+    let .Some(data) = file else { return l }
+    let .Some(saved) = read_saved(data) else { return l }
+    l.key = saved.key
+    l.checked_at = saved.checked_at
+    l.notice = saved.notice
+    if mark is .Some(why) {
+        if l.notice.is_none() { l.notice = .Some(why.clone()) }
+        return l
+    }
+    let .Some(text) = saved.receipt else { return l }
+    let .Some(found) = Receipt.read(text, device, signer) else { return l }
+    if found.holds(now) {
+        l.receipt = .Some(found)
+    } else if l.notice.is_none() {
+        l.notice = .Some(lapsed(found, now))
+    }
+    l
+}
+
+priv struct Saved { key: str, receipt: Option<str>, checked_at: f64, notice: Option<str> }
+
+priv fn read_saved(data: [u8]) -> Option<Saved> {
+    let o = read_object(data)?
+    .Some(Saved {
+        key: text_field(o, "key")?
+        receipt: if left_out(o, "receipt") { .None } else { .Some(text_field(o, "receipt")?) }
+        checked_at: number_field(o, "checkedAt")?
+        notice: if left_out(o, "notice") { .None } else { .Some(text_field(o, "notice")?) }
+    })
+}
+
+priv fn License.save(l: License, receipt: Option<str>) -> Act {
+    let o = std.json.object()
+    o.push("key", .Str { value: l.key.clone() })
+    if receipt is .Some(text) { o.push("receipt", .Str { value: text.clone() }) }
+    o.push("checkedAt", std.json.Value.from_f64(l.checked_at))
+    if l.notice is .Some(why) { o.push("notice", .Str { value: why.clone() }) }
+    .Save { text: o.finish().encode() }
+}
+
+pub fn License.unlocked(l: License) -> bool { l.receipt.is_some() }
+
+/// The key to ask the server about, or what is wrong with what was entered.
+pub fn begin_activation(entered: str) -> Result<str, str> {
+    let typed = typed_key(entered)
+    if typed.is_empty() { .Err("Enter a license key.") } else { .Ok(typed) }
+}
+
+/// Takes the answer to Activate for the key `typed`. Returns what went wrong, or none when Perch is
+/// unlocked.
+pub fn License.finish_activation(mut l: License, typed: str, answer: Answer, now: f64) -> (Option<str>, Vec<Act>) needs { crypto.Crypto } {
+    match answer {
+        .Receipt { text } => {
+            let .Some(found) = l.accepts(text, now) else { return (.Some(UNREADABLE), []) }
+            l.key = typed.clone()
+            l.checked_at = now
+            l.notice = .None
+            let acts: Vec<Act> = [.Unmark, l.save(.Some(text.clone()))]
+            l.receipt = .Some(found)
+            (.None, acts)
+        }
+        .Refused { error } => (.Some(message(error)), [])
+        .Unreachable => (.Some(UNREACHABLE), [])
+        .Done | .Failed => (.Some(TROUBLE), [])
+    }
+}
+
+/// Takes the answer to Deactivate: gives up the key and starts Perch again at the license window. Returns
+/// what went wrong when the server could not be told.
+pub fn License.finish_deactivation(mut l: License, answer: Answer) -> (Option<str>, Vec<Act>) {
+    match answer {
+        .Done | .Receipt { .. } | .Refused { .. } => {}
+        .Unreachable => return (.Some("Perch could not reach the license server, so this Mac still holds its place on the key. Try again when you are online."), [])
+        .Failed => return (.Some(TROUBLE), [])
+    }
+    l.key = ""
+    l.notice = .None
+    l.receipt = .None
+    let acts: Vec<Act> = [.Remove]
+    if l.restarts { acts.push(.Restart) }
+    (.None, acts)
+}
+
+/// What a look at the receipt finds.
+@derive(Eq, Show)
+pub enum Look {
+    Fine
+    /// A check with the server is due.
+    Check
+    /// The receipt ran out.
+    Locked { acts: Vec<Act> }
+}
+
+/// Once when Perch has started, and every hour.
+pub fn License.look(mut l: License, now: f64) -> Look {
+    let .Some(r) = l.receipt.clone() else { return .Fine }
+    // A clock that stands before the receipt was written is wrong. What is kept stays then, so Perch opens
+    // again once the clock is right, also without a connection.
+    if r.is_ahead_of(now) {
+        l.receipt = .None
+        return .Locked { acts: if l.restarts { [.StopLooks, .Restart] } else { [.StopLooks] } }
+    }
+    if !r.holds(now) { return .Locked { acts: l.lock(lapsed(r, now)) } }
+    if now - l.checked_at >= CHECK_EVERY { .Check } else { .Fine }
+}
+
+/// Starts a check and gives the key to ask about, or the line for the command line when there is none.
+pub fn License.begin_check(mut l: License) -> Result<str, str> {
+    if !l.unlocked() || l.checking { return .Err("no check: Perch is locked or a check is running") }
+    l.checking = true
+    .Ok(l.key.clone())
+}
+
+/// Takes the answer to Check for the key `asked`. A key that was turned off, ended or taken from this Mac
+/// locks Perch; no connection changes nothing. Returns a line for the command line.
+pub fn License.finish_check(mut l: License, asked: str, answer: Answer, now: f64) -> (str, Vec<Act>) needs { crypto.Crypto } {
+    l.checking = false
+    // The key may have been given back while the server was answering.
+    if !l.unlocked() || l.key != asked { return ("no change: the license was given up meanwhile", []) }
+    match answer {
+        .Receipt { text } => {
+            let .Some(found) = l.accepts(text, now) else { return ("the server's answer could not be read; the old receipt stays", []) }
+            l.checked_at = now
+            l.receipt = .Some(found)
+            ("renewed", [l.save(.Some(text.clone()))])
+        }
+        .Refused { error } => ("locked: ${error}", l.lock(message(error)))
+        .Unreachable => ("server not reached; the old receipt stays", [])
+        .Done | .Failed => ("server problem; the old receipt stays", [])
+    }
+}
+
+priv fn License.lock(mut l: License, why: str) -> Vec<Act> {
+    l.notice = .Some(why.clone())
+    l.receipt = .None
+    let acts: Vec<Act> = [.Mark { why: why.clone() }, l.save(.None), .StopLooks]
+    if l.restarts { acts.push(.Restart) }
+    acts
+}

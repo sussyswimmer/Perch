@@ -1,0 +1,116 @@
+/// The microphone, the volume, the light of the keyboard, the clipboard and the pointer. On workers.
+namespace tweaks_mac
+
+// MARK: The microphone while typing
+
+priv layer Mic = { mac_sound.Worker, mac_input.Threads, mac.Defaults, mac.Value, mac.Text, mac.Pool }
+
+/// Says in the settings that Perch muted the microphone, so that a run after a crash takes it back.
+priv const MUTED: str = "keys.micMutedByPerch"
+
+/// Shared by the loop, which hears the keys, and the workers.
+struct Typing {
+    hush: tweaks.Hush = tweaks.Hush {}
+    wanted: bool = false
+    /// A worker was asked to look at the microphone and has not answered yet, so that fast typing asks once.
+    asked: bool = false
+}
+
+/// A key was pressed. True when a worker is to look at the microphone.
+fn typed(typing: u64, now: f64) -> bool needs { mac_input.Threads } {
+    surely<Typing, bool>(typing, { mut t =>
+        let ask = t.hush.typed(now) && t.wanted && !t.asked
+        if ask { t.asked = true }
+        ask
+    }) ?? false
+}
+
+/// Mutes the microphone when an app listens to it and it is on.
+fn mute_mic(typing: u64) needs { Work } {
+    if surely<Typing, bool>(typing, { mut t => t.wanted }) == .Some(true) && tweaks.may_mute(mac_sound.mic_in_use(), mac_sound.mic_muted()) {
+        // The mark comes first: a crash in between leaves a mark too many, never a microphone that stays off.
+        mark_muted(true)
+        if mac_sound.set_mic_muted(true) { let _ = surely<Typing, ()>(typing, { mut t => t.hush.muted = true }) } else { mark_muted(false) }
+    }
+    // The switch may have gone off meanwhile, and then nobody else would take it back.
+    let wanted = surely<Typing, bool>(typing, { mut t => t.asked = false; t.wanted }) ?? false
+    if !wanted { unmute_mic(typing, .None, 0.0) }
+}
+
+/// Switches the microphone on again once nobody typed for `delay` seconds. Without a delay at once. Only what
+/// Perch muted.
+fn unmute_mic(typing: u64, delay: Option<f64>, now: f64) needs { Mic } {
+    let over = surely<Typing, bool>(typing, { mut t =>
+        let over = t.hush.is_over(delay, now)
+        if over { t.hush.muted = false }
+        over
+    }) ?? false
+    if !over { return }
+    let _ = mac_sound.set_mic_muted(false)
+    mark_muted(false)
+}
+
+/// Takes back what a run before this one left muted.
+fn free_mic() needs { Work } {
+    let marked = mac.pooled() { mac.saved(mac.defaults(), MUTED) is .Some(_) }
+    if !marked { return }
+    if mac_sound.mic_muted() { let _ = mac_sound.set_mic_muted(false) }
+    mark_muted(false)
+}
+
+priv fn mark_muted(on: bool) needs { Mic } { mac.pooled() { mac.save(mac.defaults(), MUTED, if on { .Some(mac.yes_no(true)) } else { .None }) } }
+
+// MARK: Levels
+
+/// Lowers the volume to this. It never raises it, and never unmutes.
+fn cap_volume(most: f64, tell: |move tweaks.Msg|) needs { Work } {
+    let .Some(now) = mac_sound.volume() else { return }
+    if now > most + 0.005 && mac_sound.set_volume(most) { tell(.Level { keyboard: false, level: most }) }
+}
+
+fn step_light(up: bool, tell: |move tweaks.Msg|) needs { Work } {
+    let next = mac_system.stepped_level(mac_system.keyboard_brightness(), if up { 1.0 } else { -1.0 })
+    if mac_system.set_keyboard_brightness(next) { tell(.Level { keyboard: true, level: next }) } else { say(tell, "light.max", "No keyboard light to set") }
+}
+
+fn next_input(tell: |move tweaks.Msg|) needs { Work } {
+    let all: Vec<mac_sound.Device> = [d.clone() for d in mac_sound.devices() if d.input]
+    if all.len() < 2 { say(tell, "mic.fill", if all.is_empty() { "No sound input" } else { all[0].name.clone() }, "The only input"); return }
+    let .Some(i) = mac_sound.next_place([d.id for d in all], mac_sound.default_input()) else { return }
+    let _ = mac_sound.use_input(all[i].id)
+    say(tell, "mic.fill", all[i].name, "Sound input")
+}
+
+// MARK: The clipboard
+
+fn clear_clipboard(quiet: bool, tell: |move tweaks.Msg|) needs { Work } {
+    let _ = mac.pooled() { mac_screen.clear_board(.Clipboard) }
+    if !quiet { say(tell, "clipboard", "Clipboard cleared") }
+}
+
+/// The codes in the picture files that were copied in Finder, or in the picture on the clipboard.
+fn read_codes(tell: |move tweaks.Msg|) needs { Work } {
+    let pictures = mac.pooled() { copied_pictures() }
+    if pictures.is_empty() { tell(.Codes(.None)); return }
+    let codes: Vec<str> = []
+    for p in pictures { codes.append_move(codes_in(p)) }
+    tell(.Codes(.Some(tweaks.each_once(codes))))
+}
+
+priv fn copied_pictures() -> Vec<mac_screen.Picture> needs { Work } {
+    let out: Vec<mac_screen.Picture> = []
+    for path in mac_screen.board_files(.Clipboard) { if mac_screen.read_picture(path, WHOLE) is .Some(p) { out.push(p) } }
+    if out.is_empty() && mac_screen.board_picture(.Clipboard, WHOLE, MOST) is .Some(p) { out.push(p) }
+    out
+}
+
+priv fn codes_in(p: mac_screen.Picture) -> Vec<str> needs { Work } { mac.pooled() { mac_screen.read_codes(p) } }
+
+// MARK: Caps Lock
+
+/// Caps Lock as the super key, and without its wait. Both stay with macOS until they are taken back.
+fn set_caps(kept: u64, as_super: bool, without_wait: bool, tell: |move tweaks.Msg|) needs { Work } {
+    let free = settle_caps(kept, as_super)
+    let _ = mac.pooled() { mac_input.caps_without_wait(without_wait) }
+    tell(.Caps(tweaks.Caps { problem: if free { .None } else { .Some(mac_input.CAPS_TAKEN) }, needs_restart: mac.pooled() { mac_input.caps_wait_needs_restart() } }))
+}

@@ -1,0 +1,165 @@
+/// Putting a download in the place of this copy: what it must hold, who must have signed it, and the
+/// way back when something is wrong.
+namespace updates
+
+/// What an install asks of the Mac. The app answers with the real folders, `zipinfo`, `ditto` and
+/// Security; the tests answer with a Mac of their own.
+pub service Bench {
+    /// A new folder on the same disk as the app at `target`, so that the new copy moves into place in
+    /// one step. Fails with the words of macOS.
+    fn make_folder(target: str) -> Result<str, str>
+    /// Runs `/usr/bin/zipinfo -1` on a zip: its exit status and what it printed.
+    fn list_zip(zip: str) -> (i32, str)
+    /// Runs `/usr/bin/ditto -x -k`. True when it ended well.
+    fn unzip(zip: str, folder: str) -> bool
+    /// True for a folder that is there and is not a link to another place.
+    fn is_plain_folder(path: str) -> bool
+    /// Checks the signature of the app at `path` against the requirement this copy of Perch was signed
+    /// with, for every architecture and everything inside, strictly.
+    fn signature(path: str) -> Signature
+    /// What Contents/Info.plist says, read after the signature was checked.
+    fn facts(path: str) -> Facts
+    /// Trades the places of two folders in one step (rename with RENAME_SWAP), or changes nothing and
+    /// fails with the words of macOS.
+    fn trade(a: str, b: str) -> Result<(), str>
+    fn remove(path: str)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Signature {
+    /// macOS could not read it as an app at all.
+    Unreadable
+    /// The status of SecStaticCodeCheckValidity: 0 when the signature is whole and meets the requirement.
+    Checked { status: i32 }
+}
+
+/// Who an app says it is.
+@derive(Eq, Show)
+pub struct Facts { pub id: Option<str> = Option.None, pub version: Option<str> = Option.None }
+
+/// This copy of Perch, as it was when it started.
+@derive(Eq, Show)
+pub struct Own {
+    /// Its bundle identifier.
+    pub id: str
+    pub version: str
+    /// Its designated requirement in words, when macOS gave one.
+    pub requirement: Option<str> = Option.None
+}
+
+/// True when this copy's requirement names a certificate. The requirement of an ad-hoc signature is the
+/// hash of that one build, which no other build meets.
+pub fn Own.has_signer(own: Own) -> bool {
+    if own.requirement is .Some(words) { words.contains("certificate") && !words.contains("cdhash") } else { false }
+}
+
+priv const AD_HOC: str = "This copy of Perch is signed ad-hoc, so it cannot tell who signed a download."
+
+/// The last part of a path. That of "/" is "/".
+priv fn last_part(path: str) -> str {
+    let all = [p.clone() for p in path.split("/") if !p.is_empty()]
+    if all.is_empty() { "/" } else { all[all.len() - 1].clone() }
+}
+
+/// Why this copy cannot replace itself, or none when it can. `path` is where its app is, `writable`
+/// whether Perch may write to the folder around it.
+pub fn cannot_install_here(path: str, writable: bool, own: Own) -> Option<str> {
+    if path.contains("/AppTranslocation/") {
+        return .Some("macOS runs this copy of Perch from a read-only place. Move Perch to Applications, open it from there, and try again.")
+    }
+    let name = last_part(path)
+    if !name.ends_with(".app") || std.text.skip_bytes(name, 0, { b => b == '.' }) + 3 == name.len() { return .Some("This copy of Perch is not an app bundle.") }
+    if !writable {
+        let folder = last_part(path[0..path.rfind(name) ?? 0].clone())
+        return .Some("Perch cannot write to ${folder}, the folder it is in.")
+    }
+    if own.has_signer() { .None } else { .Some(AD_HOC) }
+}
+
+/// Why an app must not be installed, or none when it may: its signature is whole and made by the signer
+/// of this copy, it is Perch, and it is newer than this copy when `newer` is asked for.
+pub fn verify(signature: Signature, facts: Facts, own: Own, newer: bool) -> Option<str> {
+    if !own.has_signer() { return .Some(AD_HOC) }
+    let .Checked { status } = signature else { return .Some("The download is not an app macOS can read.") }
+    if status != 0 { return .Some("The download is not signed by the maker of this copy of Perch (${status}), so it was not installed.") }
+    if own.id.is_empty() || facts.id != Option.Some(own.id.clone()) { return .Some("The download is not Perch.") }
+    let version = facts.version.clone() ?? "0"
+    if newer && !is_newer(version, own.version) { return .Some("The download (${version}) is not newer than this copy (${own.version}).") }
+    .None
+}
+
+/// Checks the app at `path` as a download is checked.
+pub fn verify_app(path: str, own: Own, newer: bool) -> Option<str> needs { Bench } {
+    // Nothing of an app is read before this copy knows whose signature to ask for.
+    if !own.has_signer() { return .Some(AD_HOC) }
+    let signature = Bench.signature(path)
+    let facts = if signature == (Signature.Checked { status: 0 }) { Bench.facts(path) } else { Facts {} }
+    verify(signature, facts, own, newer)
+}
+
+/// True when every entry of a zip sits inside Perch.app, with no way out of the folder it unpacks into.
+pub fn holds_only_perch(listing: str) -> bool {
+    let entries = [e.clone() for e in listing.split("\n") if !e.is_empty()]
+    !entries.is_empty() && entries.all({ e => opens_with(e, "Perch.app/") && !e.split("/").contains("..") })
+}
+
+/// An install under way: the release, the app it replaces and the folder the work is done in.
+@derive(Eq, Show)
+pub struct Job {
+    pub release: Release
+    pub target: str
+    pub work: str
+}
+
+/// Where the download goes.
+pub fn Job.zip(job: Job) -> str { "${job.work}/${ASSET}" }
+
+priv fn Job.app(job: Job) -> str { "${job.work}/unpacked/Perch.app" }
+
+/// Makes the folder for an install, or says why there is none.
+pub fn begin(release: Release, target: str) -> Result<Job, str> needs { Bench } {
+    match Bench.make_folder(target) {
+        .Ok(work) => .Ok(Job { release: release.clone(), target: target.clone(), work })
+        .Err(words) => .Err("Perch could not make a folder for the download. ${words}")
+    }
+}
+
+/// Takes the work folder away after a download that did not come.
+pub fn Job.discard(job: Job) needs { Bench } { Bench.remove(job.work) }
+
+/// Unpacks the download into the work folder and checks the app in it.
+priv fn Job.unpack(job: Job, own: Own) -> Option<str> needs { Bench } {
+    let (status, listing) = Bench.list_zip(job.zip())
+    if status != 0 || !holds_only_perch(listing) { return .Some("The download holds more than Perch.app.") }
+    if !Bench.unzip(job.zip(), "${job.work}/unpacked") { return .Some("The download could not be unpacked.") }
+    if !Bench.is_plain_folder(job.app()) { return .Some("The download holds no Perch.app.") }
+    verify_app(job.app(), own, true)
+}
+
+/// Installs a download that has come: unpacks it, checks it, trades places with this copy and checks it
+/// again. Returns why it stopped, or none once the new copy is in place. Whatever stops it, the copy
+/// that was there is there again; only when the trade back fails does the text say where it is.
+///
+/// With `reopen` the previous copy stays in the work folder until the new one has opened.
+pub fn Job.install(job: Job, own: Own, reopen: bool) -> Option<str> needs { Bench } {
+    if job.unpack(own) is .Some(problem) {
+        Bench.remove(job.work)
+        return .Some(problem)
+    }
+    // One step: the new copy and this one trade places, so the folder never lacks a Perch. Nothing moves
+    // when it fails.
+    if Bench.trade(job.app(), job.target) is .Err(words) {
+        Bench.remove(job.work)
+        return .Some("Perch could not replace itself. ${words}")
+    }
+    // Checked again where it now is, so nothing can have changed it between the check and the move.
+    if verify_app(job.target, own, true) is .Some(problem) {
+        if Bench.trade(job.app(), job.target) is .Err(_) {
+            return .Some("${problem} The previous Perch is at ${job.app()}.")
+        }
+        Bench.remove(job.work)
+        return .Some(problem)
+    }
+    if !reopen { Bench.remove(job.work) }
+    .None
+}

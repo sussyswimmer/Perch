@@ -1,0 +1,77 @@
+namespace palette
+
+/// What the Swift app wrote.
+priv fn swift() -> prefs.Table {
+    let p = prefs.Table.new()
+    p.set_flag(prefs.LAUNCHER_ENABLED, true)
+    p.load("launcher.favorites", .Words { texts: ["app.${MAIL}", "cmd.lock"] })
+    p.load("launcher.aliases", .Pairs { pairs: [("cmd.lock", "lk")] })
+    p.load("launcher.disabled", .Words { texts: ["cmd.restart"] })
+    p.load("launcher.emoji", .Words { texts: ["x", "y"] })
+    p.load("launcher.uses", .Counts { counts: [("cmd.lock", 7)] })
+    p.load("launcher.last", .Amounts { amounts: [("cmd.lock", 790_000_000.5)] })
+    p.set_json("launcher.hotkeys", "{\"cmd.lock\":{\"code\":37,\"mods\":6144}}")
+    p.set_json("launcher.web", "[{\"id\":\"${LINK}\",\"keyword\":\"g\",\"name\":\"Google\",\"url\":\"https://www.google.com/search?q={query}\"}]")
+    p.load("rates.values", .Amounts { amounts: [("EUR", 0.9), ("USD", 1.0)] })
+    p.set_number(prefs.Number { key: "rates.time", fallback: 0.0 }, 12.0)
+    p.set_number(prefs.Number { key: "rates.fetched", fallback: 0.0 }, 13.0)
+    p
+}
+
+priv fn kept_as(s: State) -> str {
+    let m = s.memory
+    "${m.favorites} ${m.aliases.entries_cloned()} ${m.disabled} ${m.recent_emoji} ${m.counts.entries_cloned()} ${m.last.entries_cloned()} ${m.hotkeys.entries_cloned()} ${s.links} ${s.rates.values.get_cloned("EUR")} ${s.rates.time} ${s.rates.fetched}"
+}
+
+test "what the Swift app saved is read" {
+    let s = State {}
+    s.read(swift())
+    assert s.memory.is_favorite("cmd.lock") && s.memory.aliases.get_cloned("cmd.lock") == Option.Some("lk") && !s.memory.is_on("cmd.restart")
+    assert s.memory.counts.get_cloned("cmd.lock") == Option.Some(7i64) && s.memory.last.get_cloned("cmd.lock") == Option.Some(790_000_000.5)
+    assert s.memory.hotkeys.get_cloned("cmd.lock") == Option.Some(launcher.Combo.new(37, 6144))
+    assert s.links.len() == 1 && s.links[0].id == LINK && s.links[0].keyword == "g"
+    assert s.rates.values.get_cloned("EUR") == Option.Some(0.9) && s.rates.time == 12.0 && s.rates.fetched == 13.0
+}
+
+test "what is saved reads the same again" {
+    let s = State {}
+    s.read(swift())
+    let out: Vec<Ask> = []
+    s.save_favorites(mut out)
+    s.save_aliases(mut out)
+    s.save_disabled(mut out)
+    s.save_emoji(mut out)
+    s.save_uses(mut out)
+    s.save_hotkeys(mut out)
+    s.save_links(mut out)
+    s.save_rates(mut out)
+    let p = prefs.Table.new()
+    for a in shares(out) { if a is .Set(change) { p.apply(change.clone()) } }
+    let again = State {}
+    again.read(p)
+    same("again", kept_as(again), kept_as(s))
+}
+
+test "the forms are those the Swift app reads" {
+    let s = State {}
+    s.read(swift())
+    let out: Vec<Ask> = []
+    s.save_hotkeys(mut out)
+    s.save_links(mut out)
+    let p = prefs.Table.new()
+    for a in shares(out) { if a is .Set(change) { p.apply(change.clone()) } }
+    same("keys", p.json("launcher.hotkeys") ?? "", "{\"cmd.lock\":{\"code\":37,\"mods\":6144}}")
+    same("links", p.json("launcher.web") ?? "", swift().json("launcher.web") ?? "")
+}
+
+test "a first start has the standard quicklinks, and broken data takes nothing else with it" {
+    let s = State {}
+    s.read(prefs.Table.new())
+    assert s.links.len() == launcher.standard_shortcuts().len()
+    let p = swift()
+    p.set_json("launcher.hotkeys", "{broken")
+    p.set_json("launcher.web", "{broken")
+    s.read(p)
+    assert s.memory.is_favorite("cmd.lock")
+    assert s.memory.hotkeys.entries_cloned().is_empty()
+}

@@ -1,0 +1,138 @@
+namespace mac
+
+test "notes come out in the order they went in, then nothing" {
+    provide { Pipe } {
+        let box = Inbox.open()?
+        defer box.close()
+        assert box.take() is .None
+        assert box.put(Note { kind: .DidWake, a: 7 })
+        assert box.put(Note { kind: .Job, a: -1, b: 9 })
+        assert box.take() == .Some(Note { kind: .DidWake, a: 7 })
+        assert box.take() == .Some(Note { kind: .Job, a: -1, b: 9 })
+        assert box.take() is .None
+    }
+}
+
+test "a full pipe refuses a note and does not block" {
+    provide { Pipe } {
+        let box = Inbox.open()?
+        defer box.close()
+        let sent: u64 = 0
+        while sent < 100000 && box.put(Note { a: sent.to_i64() }) { sent += 1 }
+        assert sent > 100 && sent < 100000
+        assert box.take() == .Some(Note { a: 0 })
+    }
+}
+
+// Apple silicon passes what follows a C function's `...` in another place than its named parameters.
+// Declared without the dots, `fcntl` takes whatever lies there and the loop then waits on an empty pipe.
+test "neither end of the inbox waits, and a program Perch starts does not get them" {
+    provide { Pipe } {
+        let box = Inbox.open()?
+        for fd in [box.reader, box.writer] {
+            assert (Pipe.control(fd, F_GETFL, 0)? & nonblock(std.os.target())) != 0
+            assert (Pipe.control(fd, F_GETFD, 0)? & FD_CLOEXEC) != 0
+        }
+        box.close()
+    }
+}
+
+test "a flag ends its job, and only that one" {
+    let (one, other) = (Halt.new(), Halt.new())
+    assert !one.is_raised() && !other.is_raised()
+    one.raise()
+    one.raise()
+    assert one.is_raised() && !other.is_raised()
+    other.raise()
+    assert other.is_raised()
+}
+
+test "the turn is one's alone until it is given back" {
+    let (turn, other) = (Turn.new(), Turn.new())
+    assert turn.take()
+    assert !turn.take() && other.take()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let elsewhere = fork { turn.take() }
+            assert !std.tasks.Task.join_ok(move elsewhere)
+            turn.give()
+            // Who waits for a fork may do its work himself. One that says it is done was done by another thread.
+            let done = std.sync.Channel.new<bool>(1)
+            let next = fork { let _ = done.send(turn.take()) }
+            assert done.recv() catch { _ => false }
+            std.tasks.Task.join_ok(move next)
+            std.sync.Channel.release(move done)
+            // That one has it now, and this one may give it back.
+            assert !turn.take()
+            turn.give()
+            assert turn.take()
+        }
+    }
+    // One that could not be made holds nobody up.
+    assert Turn {}.take() && Turn {}.take()
+}
+
+/// Looks at a flag again and again. True when it was never said to be up.
+priv fn never_up(flag: Halt, looks: u32) -> bool {
+    let left: u32 = looks
+    while left > 0 {
+        if flag.is_raised() { return false }
+        left -= 1
+    }
+    true
+}
+
+test "a flag that two look at at once still stands" {
+    let flag = Halt.new()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let one = fork { never_up(flag, 20_000) }
+            let two = fork { never_up(flag, 20_000) }
+            assert std.tasks.Task.join_ok(move one)
+            assert std.tasks.Task.join_ok(move two)
+        }
+    }
+    flag.raise()
+    assert flag.is_raised()
+}
+
+/// Takes the turn 500 times and gives it back. False when somebody else was inside as well.
+priv fn wants(turn: Turn, count: u64) -> bool {
+    let (left, alone): (u32, bool) = (500, true)
+    while left > 0 {
+        if turn.take() {
+            // Two at once would find the box held, or see the other inside.
+            let inside = std.hot.try_with_box_mut<(i64, i64), i64>(count, { mut c => c = (c.0 + 1, c.1); c.0 })
+            if inside != .Some(1) { alone = false }
+            let _ = std.hot.try_with_box_mut<(i64, i64), ()>(count, { mut c => c = (c.0 - 1, c.1 + 1) })
+            turn.give()
+            left -= 1
+        }
+    }
+    alone
+}
+
+test "of many who want the turn one has it, and it is never lost" {
+    let turn = Turn.new()
+    let count = match std.hot.try_box_new_shared<(i64, i64)>((0, 0)) { .Ok(n) => n, .Err(_) => 0 }
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let one = fork { wants(turn, count) }
+            let two = fork { wants(turn, count) }
+            let three = fork { wants(turn, count) }
+            assert std.tasks.Task.join_ok(move one)
+            assert std.tasks.Task.join_ok(move two)
+            assert std.tasks.Task.join_ok(move three)
+        }
+    }
+    assert std.hot.try_box_into_inner<(i64, i64)>(count) == .Some((0, 1500))
+    assert turn.take()
+}
+
+test "a tag names the feature and its own mark" {
+    let d = Door { box: Inbox { reader: 0, writer: 0 }, area: 41 }
+    let n = Note { tag: d.tag(70000) }
+    assert n.area() == 41 && n.mark() == 70000
+    // A mark that is too large cannot reach into another area.
+    assert Note { tag: d.tag(0x1000001) }.area() == 41
+}

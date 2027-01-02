@@ -1,0 +1,13 @@
+/// Made-up content, for pictures of the windows.
+namespace library
+
+/// All three windows open: the Library at its presets, a folder's icon, the panel without an icon to
+/// hang from. Change what a picture is not about.
+pub fn State.demo() -> State {
+    State {
+        shop: Shop { open: true, dressed: true }
+        picker: Picker { open: true, dressed: true, path: "/Users/sam/Documents", folder: true, can_paste: true }
+        panel: Panel { open: true, dressed: true, area: place.Rect { x: 0.0, y: 0.0, w: 1440.0, h: 875.0 } }
+        names: [Known { path: "/Users/sam/Documents", name: "Documents" }]
+    }
+}

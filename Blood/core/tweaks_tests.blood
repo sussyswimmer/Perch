@@ -1,0 +1,171 @@
+/// The tools and the tweaks among the other features: their keys, and that whatever the launcher, the panel
+/// and the settings offer of them is answered.
+namespace core
+
+priv const BROWSER: i32 = 21
+priv const FINDERS: i32 = 22
+
+/// Safari is in front, and macOS lets Perch reach other apps.
+priv fn with_tools(flags: [prefs.Flag]) -> State needs { layout.Ids } {
+    let s = with_tiles([])
+    s.near.trusted = true
+    s.world.apps = [world.App { pid: BROWSER, name: "Safari", bundle_id: "com.apple.Safari" }, world.App { pid: FINDERS, name: "Finder", bundle_id: tweaks.FINDER }]
+    s.world.front = BROWSER
+    for f in flags { s.say(.Set(prefs.turn(f, true))) }
+    s.say(.News(.Apps))
+    s.asks = []
+    s
+}
+
+priv fn State.tool_keys(s: State) -> Vec<str> { ["${k.id} ${k.combo.code} ${k.combo.mods}" for k in s.told.tool_keys] }
+
+/// What changes at once when a feature answers without asking anything of the Mac.
+priv fn State.stands(s: State) -> str {
+    let page = if s.library.panel.page is .Some(one) { one.title() } else { "" }
+    "${s.wins().len()} ${s.told()} ${s.prefs.version} ${s.timers().len()} ${s.clocks.pomodoro_runs()} $page"
+}
+
+/// Whether something happens when this is said.
+priv fn State.stirs(mut s: State, move m: Msg) -> bool needs { layout.Ids } {
+    let was = s.stands()
+    s.asks = []
+    s.say(move m)
+    !s.asks.is_empty() || was != s.stands()
+}
+
+test "the key that renames is taken only while the Finder is in front and Perch may press Return there" {
+    provide { Counting } {
+        let s = with_tools([prefs.FILES_RENAME_KEY, prefs.FILES_PASTE_PLAIN])
+        assert [k.id.clone() for k in s.told.tool_keys] == ["tool.pastePlain"]
+        s.world.front = FINDERS
+        s.say(.News(.Apps))
+        assert [k.id.clone() for k in s.told.tool_keys] == ["tool.pastePlain", "tool.rename"]
+        // Only the key that came is told of. The other stays where it is.
+        assert [1u8 for a in s.takes() if a is .Settings(.Keys { head, .. }) && head.starts_with("tool.")].len() == 1
+        s.near.trusted = false
+        s.say(.News(.Apps))
+        assert s.told.tool_keys.len() == 1
+    }
+}
+
+test "the keys a person set in the Perch before this one keep their value" {
+    provide { Counting } {
+        let s = with_tools([])
+        s.prefs.apply(prefs.json("tools.keys", "{\"keys\":{\"color\":{\"code\":12,\"mods\":2304},\"qr\":{\"code\":13,\"mods\":256}},\"cleared\":[\"tally\"]}"))
+        for f in [prefs.TOOLS_COLOR_KEY, prefs.TOOLS_TALLY_KEY, prefs.SCREEN_QR_KEY, prefs.FINDER_INVERT] { s.say(.Set(prefs.turn(f, true))) }
+        assert s.tool_keys() == ["tool.color 12 2304", "tool.invert 0 6400", "tool.qr 13 256"]
+        // A new one leaves the others as they were.
+        s.say(.Settings(.Record { id: "tool.invert" }))
+        s.say(.Settings(.Recorded { code: 1, mods: 256 }))
+        assert s.tool_keys() == ["tool.color 12 2304", "tool.invert 1 256", "tool.qr 13 256"]
+        // What cannot be read counts as none, and then the usual ones are there.
+        s.prefs.apply(prefs.json("tools.keys", "{"))
+        s.say(.News(.Apps))
+        assert s.tool_keys() == ["tool.color 8 6400", "tool.tally 40 6400", "tool.invert 0 6400", "tool.qr 11 6400"]
+    }
+}
+
+test "every feature that the launcher or a key of one's own starts is answered" {
+    provide { Counting } {
+        let p = prefs.Table.new()
+        p.set_flag(prefs.SHOTS_ENABLED, true)
+        let ids = [f.0.clone() for f in settings.FEATURES]
+        ids.append_move([f.id.clone() for f in launcher_features(p)])
+        let silent: Vec<str> = []
+        for id in ids {
+            let s = with_tools([prefs.SHOTS_ENABLED, prefs.LAUNCHER_ENABLED])
+            s.say(.Shots(.Took { shot: .Some(shot(7)) }))
+            s.say(.Paper(.Loaded { sheets: [], safe: true }))
+            s.say(.Windowing(.May(windowing.May { trusted: true })))
+            if !s.stirs(.Run(id.clone())) { silent.push(id.clone()) }
+        }
+        assert std.text.join(silent, " ") == ""
+    }
+}
+
+test "every command that windows and tweaks give to the launcher is answered" {
+    provide { Counting } {
+        let silent: Vec<str> = []
+        for c in more_commands() {
+            let s = with_tools([])
+            s.say(.Windowing(.May(windowing.May { trusted: true })))
+            let was = s.stands()
+            s.asks = []
+            s.run_command(c.id, [BROWSER])
+            if s.asks.is_empty() && was == s.stands() { silent.push(c.id.clone()) }
+        }
+        assert std.text.join(silent, " ") == ""
+    }
+}
+
+test "every tool that has a row is answered, also when the panel of the menu bar lists it" {
+    provide { Counting } {
+        let silent: Vec<str> = []
+        for t in toolbox.all() {
+            let s = with_tools([])
+            s.say(.Paper(.Loaded { sheets: [], safe: true }))
+            // A page opens inside of the panel that lists it.
+            if t.is_page() { s.library.panel.open = true }
+            if !s.stirs(.Toolbox(.Choose(t.id.clone()))) { silent.push(t.id.clone()) }
+        }
+        assert std.text.join(silent, " ") == ""
+    }
+}
+
+test "the tools the panel lists stand in the launcher too" {
+    provide { Counting } {
+        let s = with_tools([])
+        for title in ["Screenshot", "Pick a Color", "Ports", "Perch Cleaner", "Uninstall an App", "App Updates"] { assert s.reads_tab("tools", title) }
+        for id in ["cleanup", "uninstaller", "appUpdates"] { assert launcher_features(s.prefs).any({ f => f.id == "tool.$id" }) }
+    }
+}
+
+test "codes on the screen are read by the clips and answered by the tweaks" {
+    provide { Counting } {
+        let s = with_tools([])
+        s.say(.Run("tweak.qrScreen"))
+        let asked = s.takes()
+        assert asked.any({ a => a is .Clips(_) }) && !asked.any({ a => a is .Tweaks(_) })
+        s.say(.Clips(.Taken { tag: CODES, lines: ["https://example.com/a"] }))
+        assert !s.takes().is_empty()
+        // Lines that somebody else wanted are not codes.
+        s.say(.Clips(.Taken { tag: "another", lines: ["https://example.com/a"] }))
+        assert s.takes().is_empty()
+    }
+}
+
+test "the apps that are never asked to quit are read one for each line" {
+    provide { Counting } {
+        let s = with_tools([])
+        s.prefs.apply(prefs.word(prefs.APPS_QUIT_EXCLUDE, "Mail\nMaps, Notes"))
+        assert s.beside().keep == ["Mail", "Maps", "Notes"]
+    }
+}
+
+test "nothing of the tweaks runs or shows while they are off, and looks leave the windows alone" {
+    provide { Counting } {
+        let s = with_tools([])
+        assert s.told.tool_keys.is_empty() && !s.wins().any({ w => w is .Tweaks(_) }) && !s.timers().any({ t => t.starts_with("tweaks") })
+        for m in [tweaks.Msg.Look, .LookUnused, .LookDownloads, .LookFinder, .FinderNews, .Listed([])] { assert s.is_quiet(.Tweaks(m.clone())) }
+        assert !s.is_quiet(.Tweaks(.Act { id: "inspector", front: [] }))
+    }
+}
+
+test "the inspector of shortcuts opens in its own window and goes with it" {
+    provide { Counting } {
+        let s = with_tools([])
+        s.say(.Run("tweak.inspector"))
+        assert s.wins().contains(.Tweaks(.Inspector))
+        s.say(.Tweaks(.CloseInspector))
+        assert !s.wins().contains(.Tweaks(.Inspector))
+    }
+}
+
+test "with too many windows open the sign of a held key goes before the inspector, and neither before the dock" {
+    provide { Counting } {
+        let s = with_tools([])
+        assert s.stays(.Hover(.Card), .Tweaks(.Sign)) == .Tweaks(.Sign)
+        for other in [Win.Tweaks(.Sign), .Library(.Panel), .Launcher(.Launcher)] { assert s.stays(other, .Tweaks(.Inspector)) == .Tweaks(.Inspector) }
+        for other in [Win.Dock, .Settings(.Window)] { assert s.stays(.Tweaks(.Inspector), other) == other }
+    }
+}

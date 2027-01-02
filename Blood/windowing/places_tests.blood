@@ -1,0 +1,209 @@
+namespace windowing
+
+/// A display as AppKit counts it, with a menu bar 24 high and nothing at the bottom.
+fn screen(id: u32, x: f64, y: f64, w: f64, h: f64) -> place.Display {
+    place.Display { id, name: "Display ${id}", frame: place.Rect { x, y, w, h }, visible: place.Rect { x, y, w, h: h - 24.0 } }
+}
+
+fn box(x: f64, y: f64, w: f64, h: f64) -> place.Rect { place.Rect { x, y, w, h } }
+
+/// The display with the menu bar, a taller one to its right and a small one to its left, which hangs low.
+fn three() -> Desk {
+    Desk { all: [screen(1, 0.0, 0.0, 1440.0, 900.0), screen(2, 1440.0, 100.0, 1920.0, 1200.0), screen(3, -1280.0, -200.0, 1280.0, 720.0)] }
+}
+
+fn alone() -> Desk { Desk { all: [screen(1, 0.0, 0.0, 1440.0, 900.0)] } }
+
+fn at(key: u64, frame: place.Rect) -> Window { Window { key, pid: key.to_i32(), frame } }
+
+/// A frame that has to be there. Nowhere, when it is not.
+fn sure(r: Option<place.Rect>) -> place.Rect { r ?? box(-9999.0, -9999.0, 0.0, 0.0) }
+
+test "every action has one id, and it leads back to it" {
+    let seen: std.Set<str> = std.Set.new()
+    for a in Action.values() {
+        assert !seen.contains(a.id()) && !a.title().is_empty() && !a.symbol().is_empty()
+        let _ = seen.insert(a.id())
+        assert action_of(a.id()) == .Some(a)
+    }
+    assert seen.len() == 32 && action_of("somewhere") is .None
+    let listed = 0u64
+    for g in Group.values() { listed += g.actions().len() }
+    assert listed == 32
+    assert in_panel().len() == 18
+}
+
+test "the parts of a display fill it without a gap or an overlap" {
+    let area = box(0.0, 24.0, 1440.0, 876.0)
+    assert Action.Maximize.frame(area, 0.0) == .Some(area)
+    assert Action.AlmostMaximize.frame(area, 0.0) == .Some(box(72.0, 68.0, 1296.0, 788.0))
+    assert Action.Left.frame(area, 0.0) == .Some(box(0.0, 24.0, 720.0, 876.0))
+    assert Action.Right.frame(area, 0.0) == .Some(box(720.0, 24.0, 720.0, 876.0))
+    assert Action.Top.frame(area, 0.0) == .Some(box(0.0, 24.0, 1440.0, 438.0))
+    assert Action.Bottom.frame(area, 0.0) == .Some(box(0.0, 462.0, 1440.0, 438.0))
+    assert Action.TopLeft.frame(area, 0.0) == .Some(box(0.0, 24.0, 720.0, 438.0))
+    assert Action.TopRight.frame(area, 0.0) == .Some(box(720.0, 24.0, 720.0, 438.0))
+    assert Action.BottomLeft.frame(area, 0.0) == .Some(box(0.0, 462.0, 720.0, 438.0))
+    assert Action.BottomRight.frame(area, 0.0) == .Some(box(720.0, 462.0, 720.0, 438.0))
+    assert Action.FirstThird.frame(area, 0.0) == .Some(box(0.0, 24.0, 480.0, 876.0))
+    assert Action.CenterThird.frame(area, 0.0) == .Some(box(480.0, 24.0, 480.0, 876.0))
+    assert Action.LastThird.frame(area, 0.0) == .Some(box(960.0, 24.0, 480.0, 876.0))
+    assert Action.FirstTwoThirds.frame(area, 0.0) == .Some(box(0.0, 24.0, 960.0, 876.0))
+    assert Action.LastTwoThirds.frame(area, 0.0) == .Some(box(480.0, 24.0, 960.0, 876.0))
+    assert Action.TopThird.frame(area, 0.0) == .Some(box(0.0, 24.0, 1440.0, 292.0))
+    assert Action.MiddleThird.frame(area, 0.0) == .Some(box(0.0, 316.0, 1440.0, 292.0))
+    assert Action.BottomThird.frame(area, 0.0) == .Some(box(0.0, 608.0, 1440.0, 292.0))
+    assert Action.TopTwoThirds.frame(area, 0.0) == .Some(box(0.0, 24.0, 1440.0, 584.0))
+    assert Action.BottomTwoThirds.frame(area, 0.0) == .Some(box(0.0, 316.0, 1440.0, 584.0))
+    for a in [Action.FullScreen, .Center, .Larger, .Smaller, .NextDisplay, .PreviousDisplay, .StashLeft, .StashRight, .Minimize, .Hide, .Undo, .Restore] { assert a.frame(area, 0.0) is .None }
+}
+
+test "the gap is at the edges, and as wide between two windows" {
+    let area = box(0.0, 24.0, 1440.0, 876.0)
+    assert Action.Maximize.frame(area, 10.0) == .Some(box(10.0, 34.0, 1420.0, 856.0))
+    let (left, right) = (sure(Action.Left.frame(area, 10.0)), sure(Action.Right.frame(area, 10.0)))
+    assert left == box(10.0, 34.0, 705.0, 856.0) && right == box(725.0, 34.0, 705.0, 856.0)
+    assert right.x - left.right() == 10.0
+}
+
+test "an action stays on the display of the window, wherever that display is" {
+    let (m, d) = (Mover {}, three())
+    // On the right display, which ends 500 above the first one's top... its top is at 900 - 1300.
+    let there = box(1600.0, -200.0, 600.0, 400.0)
+    assert m.target(d, .Maximize, 1, there, .None) == .Some(box(1440.0, -376.0, 1920.0, 1176.0))
+    assert m.target(d, .Left, 1, there, .None) == .Some(box(1440.0, -376.0, 960.0, 1176.0))
+    assert m.target(d, .BottomRight, 1, there, .None) == .Some(box(2400.0, 212.0, 960.0, 588.0))
+    let low = box(-1000.0, 500.0, 600.0, 400.0)
+    assert m.target(d, .Right, 1, low, .None) == .Some(box(-640.0, 404.0, 640.0, 696.0))
+    // The display that was asked for goes before the one the window is on.
+    assert m.target(d, .Maximize, 1, low, .Some(d.all[0].clone())) == .Some(box(0.0, 24.0, 1440.0, 876.0))
+    assert m.target(Desk {}, .Maximize, 1, low, .None) is .None
+}
+
+test "windows stop above Perch's dock, on the first display only" {
+    let d = three()
+    d.above = 80.0
+    assert d.area(d.all[0]) == box(0.0, 24.0, 1440.0, 796.0)
+    assert d.area(d.all[1]) == box(1440.0, -376.0, 1920.0, 1176.0)
+    let w = world.World.new(1000.0)
+    w.displays = d.all.clone()
+    w.bar.rect = box(400.0, 12.0, 640.0, 70.0)
+    let p = prefs.Table.new()
+    assert desk_of(w, p).above == 82.0
+    p.set_flag(prefs.AUTOHIDE, true)
+    assert desk_of(w, p).above == 0.0
+    p.set_flag(prefs.AUTOHIDE, false)
+    p.set_flag(prefs.TILING_ABOVE_DOCK, false)
+    assert desk_of(w, p).above == 0.0
+}
+
+test "Center keeps the size, and Larger and Smaller grow from the middle" {
+    let (m, d) = (Mover {}, alone())
+    assert m.target(d, .Center, 1, box(5.0, 30.0, 701.0, 500.0), .None) == .Some(box(370.0, 212.0, 701.0, 500.0))
+    assert m.target(d, .Center, 1, box(5.0, 30.0, 2000.0, 1000.0), .None) == .Some(box(0.0, 24.0, 1440.0, 876.0))
+    assert m.target(d, .Larger, 1, box(300.0, 200.0, 600.0, 400.0), .None) == .Some(box(242.0, 165.0, 716.0, 470.0))
+    assert m.target(d, .Smaller, 1, box(300.0, 200.0, 600.0, 400.0), .None) == .Some(box(358.0, 235.0, 484.0, 330.0))
+    // Never off the display, never smaller than can be used.
+    assert m.target(d, .Larger, 1, box(0.0, 24.0, 1400.0, 860.0), .None) == .Some(box(0.0, 24.0, 1440.0, 876.0))
+    assert m.target(d, .Smaller, 1, box(600.0, 400.0, 250.0, 170.0), .None) == .Some(box(605.0, 405.0, 240.0, 160.0))
+}
+
+test "a window goes to the next display in line, and round" {
+    let (m, d) = (Mover {}, three())
+    let free = box(420.0, 262.0, 600.0, 400.0)
+    // Half way across and half way down stays half way.
+    assert m.target(d, .NextDisplay, 1, free, .None) == .Some(box(2100.0, 12.0, 600.0, 400.0))
+    assert m.target(d, .PreviousDisplay, 1, free, .None) == .Some(box(-940.0, 552.0, 600.0, 400.0))
+    // The last one leads to the first.
+    let there = box(1440.0, -376.0, 1920.0, 1176.0)
+    assert m.target(d, .NextDisplay, 1, there, .None) == .Some(box(-1280.0, 404.0, 1280.0, 696.0))
+    assert m.target(alone(), .NextDisplay, 1, free, .None) is .None
+}
+
+test "a window with a place has the same place on the other display" {
+    let (m, d) = (Mover {}, three())
+    let before = box(420.0, 262.0, 600.0, 400.0)
+    let left = sure(m.place_it(d, .Left, at(1, before), .None))
+    m.landed(1, left, left)
+    let next = sure(m.place_it(d, .NextDisplay, at(1, left), .None))
+    assert next == box(1440.0, -376.0, 960.0, 1176.0)
+    // It is still the left half, so the way back is the left half again.
+    assert m.place_it(d, .PreviousDisplay, at(1, next), .None) == .Some(left)
+    // And Size Before is still the frame before all of it.
+    assert m.initial_of(1) == .Some(before)
+}
+
+test "Undo gives back the exact frames, one after the other" {
+    let (m, d) = (Mover {}, alone())
+    let first = box(101.5, 77.25, 633.0, 411.5)
+    let left = sure(m.place_it(d, .Left, at(1, first), .None))
+    // The app made it a little wider than asked.
+    let took = box(0.0, 24.0, 740.0, 876.0)
+    m.landed(1, left, took)
+    assert m.is_placed(1, took)
+    let top = sure(m.place_it(d, .Top, at(1, took), .None))
+    m.landed(1, top, top)
+    assert m.place_it(d, .Undo, at(1, top), .None) == .Some(took)
+    assert !m.is_placed(1, took)
+    assert m.place_it(d, .Undo, at(1, took), .None) == .Some(first)
+    assert m.place_it(d, .Undo, at(1, first), .None) is .None
+}
+
+test "twelve moves can be undone" {
+    let (m, d) = (Mover {}, alone())
+    let here = box(10.0, 50.0, 400.0, 300.0)
+    for i in 0..15 {
+        let to = sure(m.place_it(d, if i % 2 == 0 { .Left } else { .Right }, at(1, here), .None))
+        here = to
+    }
+    let back = 0u64
+    while m.place_it(d, .Undo, at(1, here), .None) is .Some(to) {
+        here = to
+        back += 1
+    }
+    assert back == 12
+}
+
+test "Size Before is the frame before the first place, and not one in between" {
+    let (m, d) = (Mover {}, alone())
+    let first = box(100.0, 100.0, 500.0, 400.0)
+    let left = sure(m.place_it(d, .Left, at(1, first), .None))
+    let top = sure(m.place_it(d, .Top, at(1, left), .None))
+    assert m.place_it(d, .Restore, at(1, top), .None) == .Some(first)
+    assert m.place_it(d, .Restore, at(1, first), .None) is .None && m.place_it(d, .Undo, at(1, first), .None) is .None
+    // Moved by hand in between, it has a new size to go back to.
+    let _ = m.place_it(d, .Left, at(1, first), .None)
+    let moved = box(300.0, 300.0, 720.0, 876.0)
+    let _ = m.place_it(d, .Top, at(1, moved), .None)
+    assert m.initial_of(1) == .Some(moved)
+}
+
+test "a window on its way counts as being where it goes" {
+    let (m, d) = (Mover {}, alone())
+    let first = box(100.0, 100.0, 500.0, 400.0)
+    let left = sure(m.place_it(d, .Left, at(1, first), .None))
+    m.sets_off(1, left)
+    let half = box(40.0, 60.0, 600.0, 600.0)
+    assert m.now_at(at(1, half)) == left && m.now_at(at(2, half)) == half
+    let _ = m.place_it(d, .Top, at(1, half), .None)
+    // Undo goes to the left half, and not to somewhere on the way.
+    assert m.place_it(d, .Undo, at(1, half), .None) == .Some(left)
+    m.landed(1, left, left)
+    assert m.now_at(at(1, half)) == half
+}
+
+test "what is remembered stays within bounds" {
+    let (m, d) = (Mover {}, alone())
+    for k in 0..90u64 { let _ = m.place_it(d, .Left, at(k, box(100.0, 100.0, 500.0, 400.0)), .None) }
+    assert m.keys().len() < 3 * 81
+}
+
+test "a click or a second press goes round, and back" {
+    assert Action.Left.cycled() == .FirstTwoThirds && Action.FirstTwoThirds.cycled() == .FirstThird && Action.FirstThird.cycled() == .Left
+    assert Action.Left.cycled(true) == .FirstThird
+    assert Action.Maximize.cycled() == .AlmostMaximize && Action.CenterThird.cycled() == .MiddleThird
+    assert Action.TopLeft.cycled() == .TopLeft && Action.Hide.cycled(true) == .Hide
+    let ring = ring_actions()
+    for i in 0..8u64 { assert ring[i].sector() == .Some(i) }
+    for a in middles() { assert a.sector() is .None }
+}

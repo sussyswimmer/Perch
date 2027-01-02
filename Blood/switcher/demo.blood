@@ -1,0 +1,55 @@
+/// Made-up windows for pictures and for the page that shows every window.
+namespace switcher
+
+/// The switcher with some windows and the Finder, on a screen of 1280 by 800. `twins` are two windows of
+/// one app with one title and one frame, as two profiles of a browser have them.
+pub fn demo(pictures: bool, twins: bool = false) -> State {
+    let some: Vec<(str, str, f64, f64)> = if twins {
+        [("Notes", "Shopping list", 1100.0, 760.0), ("Safari", "Timetable", 1440.0, 900.0), ("Safari", "Timetable", 1440.0, 900.0), ("Music", "Listen Now", 1000.0, 640.0)]
+    } else {
+        [
+            ("Notes", "Shopping list", 1100.0, 760.0), ("Maps", "Directions", 1440.0, 900.0), ("Calendar", "December", 900.0, 900.0), ("Mail", "Inbox", 1280.0, 800.0)
+            ("Music", "Listen Now", 1000.0, 640.0), ("Reminders", "Today", 560.0, 860.0), ("Photos", "Library", 1500.0, 880.0)
+        ]
+    }
+    let entries: Vec<Entry> = []
+    for (app, title, w, h) in some {
+        let n = entries.len().to_u32()
+        let folder = if app == "Safari" { "/Applications" } else { "/System/Applications" }
+        entries.push(Entry { id: "w${n}", window: .Some(n + 1), pid: n.to_i32() + 1, app: app.clone(), path: "${folder}/${app}.app", title: title.clone(), frame: place.Rect { w, h } })
+    }
+    entries.push(Entry { id: "a99", pid: 99, app: "Finder", path: "/System/Library/CoreServices/Finder.app", bundle_id: FINDER })
+    let plan = plan(entries, 1280.0, 800.0)
+    State {
+        phase: .Open, entries: entries.clone(), all: move entries, plan: move plan, area: place.Rect { w: 1280.0, h: 800.0 }, selection: if twins { 2 } else { 1 }
+        pictures_off: !pictures, shown: true, dressed: true
+    }
+}
+
+/// The pixels of a made-up window, four bytes each, and how many there are across and down. The second of
+/// the twins looks like the first.
+pub fn demo_picture(s: State, at: u64, twins: bool = false) -> Option<(Vec<u8>, u64, u64)> {
+    if at >= s.entries.len() || !s.entries[at].is_window() { return .None }
+    let (w, h) = ((s.entries[at].frame.w / 3.0).to_u64(), (s.entries[at].frame.h / 3.0).to_u64())
+    let look = if twins && at == 2 { 1 } else { at }
+    let hue = look.to_f64() / (s.entries.len() - 1).to_f64()
+    let light = look % 3 != 1
+    let ground = if light { layout.Rgb.grey(0.97) } else { layout.Rgb.from_hsb(hue, 0.3, 0.17) }
+    let side = layout.Rgb.from_hsb(hue, if light { 0.16 } else { 0.4 }, if light { 0.9 } else { 0.26 })
+    let bar = layout.Rgb.from_hsb(hue, 0.62, 0.82)
+    let line = film.mixed(ground, if light { film.BLACK } else { film.WHITE }, if light { 0.16 } else { 0.2 })
+    let (wide, high) = (w.to_f64(), h.to_f64())
+    let out: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = (x.to_f64() + 0.5, y.to_f64() + 0.5)
+            let n = ((py - 54.0) / 18.0).floor()
+            let c = if px < wide * 0.26 { side }
+                else if py >= 26.0 && py < 38.0 && px >= wide * 0.32 && px < wide * 0.68 { bar }
+                else if py >= 54.0 && 54.0 + n * 18.0 < high - 16.0 && py - 54.0 - n * 18.0 < 6.0 && px >= wide * 0.32 && px < wide * (0.32 + (if n % 3.0 == 2.0 { 0.34 } else { 0.58 })) { line }
+                else { ground }
+            for part in [c.r, c.g, c.b, 1.0] { out.push((part * 255.0).round().to_u8()) }
+        }
+    }
+    .Some((move out, w, h))
+}

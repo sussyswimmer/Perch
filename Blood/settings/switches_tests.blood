@@ -1,0 +1,86 @@
+namespace settings
+
+priv fn turned(s: Switch, on: bool, mut p: prefs.Table) {
+    for c in s.turn(on, p) { p.apply(c.clone()) }
+}
+
+test "every switch turns on and off again and names a part that exists" {
+    let c = Catalog.new()
+    let n: u64 = 0
+    for g in c.groups {
+        assert g.title != ""
+        for s in g.switches {
+            n += 1
+            assert s.needs == "" || c.find(s.needs) is .Some(_)
+            let p = prefs.Table.new()
+            let was = s.is_on(p)
+            turned(s, !was, mut p)
+            assert s.is_on(p) == !was
+            turned(s, was, mut p)
+            assert s.is_on(p) == was
+        }
+    }
+    // The Swift app has one more: the key for Capture and Translate.
+    assert n == 164 && c.at.len() == n
+}
+
+test "a part that needs another is only counted while that one runs" {
+    let c = Catalog.new()
+    let p = prefs.Table.new()
+    let (before, all) = c.count(p)
+    assert all == 164
+    let .Some(dock) = c.find("dock") else { assert false; return }
+    let .Some(magnify) = c.find("dock.magnify") else { assert false; return }
+    assert c.reachable(magnify, p)
+    turned(dock, false, mut p)
+    assert !c.reachable(magnify, p) && !c.enabled(magnify, p)
+    let (after, _) = c.count(p)
+    assert after < before - 3
+}
+
+test "the last tab of the notch stays" {
+    let c = Catalog.new()
+    let p = prefs.Table.new()
+    for name in ["clips", "home", "live", "calendar", "shelf"] {
+        let .Some(s) = c.find("notch.tab.${name}") else { assert false; return }
+        assert c.enabled(s, p)
+        turned(s, false, mut p)
+    }
+    assert p.word(prefs.NOTCH_HIDDEN_TABS) == "home,live,calendar,shelf,clips"
+    let .Some(timer) = c.find("notch.tab.timer") else { assert false; return }
+    assert !c.enabled(timer, p) && timer.turn(false, p).is_empty()
+}
+
+test "the keys that switch Spaces come back as they were" {
+    let p = prefs.Table.new()
+    let s = Switch { id: "k", title: "k", store: .SpaceKeys }
+    p.set_word(prefs.SPACE_KEYS, "command")
+    turned(s, false, mut p)
+    assert p.word(prefs.SPACE_KEYS) == "off"
+    turned(s, true, mut p)
+    assert p.word(prefs.SPACE_KEYS) == "command"
+    p.set_word(prefs.SPACE_KEYS, "off")
+    p.set_word(prefs.SPACE_KEYS_LAST, "off")
+    turned(s, true, mut p)
+    assert p.word(prefs.SPACE_KEYS) == "controlCommand"
+}
+
+test "a switch of Daylight leaves the rest of its settings alone" {
+    let p = prefs.Table.new()
+    p.set_json(DAYLIGHT, "{\"enabled\":true,\"ranges\":[{\"name\":\"Day \\\"1\\\"\"}],\"menuStyle\":\"pie\"}")
+    let s = Switch { id: "d", title: "d", store: .Daylight(.MenuBar) }
+    assert !s.is_on(p)
+    turned(s, true, mut p)
+    assert (p.json(DAYLIGHT) ?? "") == "{\"enabled\":true,\"ranges\":[{\"name\":\"Day \\\"1\\\"\"}],\"menuStyle\":\"pie\",\"menuBar\":true}"
+}
+
+test "two ways to hold back quitting do not run together" {
+    let c = Catalog.new()
+    let p = prefs.Table.new()
+    let .Some(twice) = c.find("tool.quitDoubleTap") else { assert false; return }
+    let .Some(shift) = c.find("tool.quitShift") else { assert false; return }
+    turned(twice, true, mut p)
+    turned(shift, true, mut p)
+    assert shift.is_on(p) && !twice.is_on(p)
+    assert shift.ask is .Access { .. }
+}

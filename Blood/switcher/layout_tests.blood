@@ -1,0 +1,83 @@
+namespace switcher
+
+priv fn window(n: u32, w: f64, h: f64) -> Entry {
+    Entry { id: "w${n}", window: .Some(n), pid: n.to_i32(), app: "A", frame: place.Rect { w, h } }
+}
+
+priv fn many(n: u64, w: f64, h: f64) -> Vec<Entry> { [window(i.to_u32() + 1, w, h) for i in 0..n] }
+
+test "a picture keeps the shape of its window, within limits" {
+    assert picture_width(window(1, 1440.0, 900.0), 176.0) == 282.0
+    assert picture_width(window(1, 300.0, 900.0), 150.0) == 120.0
+    assert picture_width(window(1, 3000.0, 900.0), 150.0) == 285.0
+    assert picture_width(window(1, 300.0, 0.0), 150.0) == 150.0
+    assert picture_width(Entry { id: "a1", pid: 1, app: "A" }, 92.0) == 92.0
+}
+
+test "one card is centered over the line of keys" {
+    let p = plan(many(1, 1440.0, 900.0), 1440.0, 860.0)
+    assert p.picture == 176.0 && p.w == 584.0 && p.h == 202.0 + 74.0
+    assert p.cards == [place.Rect { x: 22.0 + 129.0, y: 22.0, w: 282.0, h: 202.0 }]
+    assert p.rows == [[0u64]]
+}
+
+test "cards go on in a new row, and get smaller before the panel gets too high" {
+    let p = plan(many(5, 1440.0, 900.0), 1440.0, 860.0)
+    assert p.picture == 176.0
+    assert p.rows == [[0u64, 1, 2, 3], [4]]
+    assert p.cards[4].y == 22.0 + 202.0 + 14.0
+    assert p.w == 4.0 * 282.0 + 3.0 * 14.0 + 44.0
+    let p = plan(many(14, 1440.0, 900.0), 1440.0, 860.0)
+    assert p.picture == 128.0 && p.rows.len() == 3
+    assert p.h <= 860.0 * 0.76
+}
+
+test "on a small screen the last rows are left out" {
+    let es = many(40, 1440.0, 900.0)
+    let (kept, p) = fitting(es, 800.0, 500.0)
+    assert p.picture == 78.0 && p.h <= 500.0 * 0.92 && p.cards.len() == kept
+    assert kept == 12
+    assert plan(es[0..kept + 1], 800.0, 500.0).h > 500.0 * 0.92
+    // One row is always shown.
+    let (kept, p) = fitting(es, 800.0, 100.0)
+    assert p.rows.len() == 1 && kept == 4
+}
+
+test "the filter does not mind the case or the accents" {
+    let e = Entry { app: "Café Müller", title: "Ünïcode im Büro", ..window(1, 100.0, 100.0) }
+    for t in ["cafe", "MULLER", "büro", "buro", "é", "r u", "unicode IM"] { assert e.matches(t) }
+    assert !e.matches("muelle") && !e.matches("xyz")
+    let e = Entry { app: "Notes", title: "", ..window(1, 100.0, 100.0) }
+    assert e.matches("notes ") && e.matches("OTE")
+    assert shortened("caf\u{65}\u{301}") == "caf" && shortened("") == "" && shortened("a") == ""
+}
+
+/// The sum over the plans of 3000 made-up lists, as the first version of Perch made them.
+test "the plans are the ones Perch always made" {
+    let seed: u64 = 7
+    let sum: u64 = 1469598103934665603
+    for _ in 0..3000 {
+        let n = random(mut seed, 50) + 1
+        let es: Vec<Entry> = []
+        for i in 0..n {
+            let w = random(mut seed, 2400).to_f64() + 120.0
+            let h = random(mut seed, 1400).to_f64() + 80.0
+            let e = window(1, w, h)
+            if random(mut seed, 5) == 0 { e.window = .None }
+            es.push(e)
+        }
+        let w = random(mut seed, 2600).to_f64() + 600.0
+        let h = random(mut seed, 1400).to_f64() + 400.0
+        let (kept, p) = fitting(es, w, h)
+        for x in [kept.to_f64(), p.w, p.h, p.picture, p.rows.len().to_f64()] { mix(mut sum, x) }
+        for c in p.cards { for x in [c.x, c.y, c.w, c.h] { mix(mut sum, x) } }
+    }
+    assert sum == 6649794253647418627
+}
+
+priv fn random(mut seed: u64, n: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (seed >> 33) % n
+}
+
+priv fn mix(mut sum: u64, x: f64) { sum = (sum ^ (x * 16.0).round().to_i64().to_u64()).wrapping_mul(1099511628211) }

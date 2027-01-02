@@ -1,0 +1,616 @@
+namespace notch
+
+/// Ids that count up, so a test can tell tiles apart.
+layer Counted: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "new-${count.fetch_add(1, .Relaxed) + 1}" }
+}
+
+priv fn screen(id: u32, x: f64) -> place.Display {
+    place.Display { id, frame: place.Rect { x, y: 0.0, w: 1440.0, h: 900.0 }, visible: place.Rect { x, y: 0.0, w: 1440.0, h: 875.0 } }
+}
+
+/// A Mac with two displays side by side, the pointer far from every pill.
+priv fn mac() -> world.World { world.World { displays: [screen(1, 0.0), screen(2, 1440.0)], pointer: FAR, ..world.World.new(1000.0) } }
+
+const FAR: place.Point = place.Point { x: 720.0, y: 400.0 }
+/// On the pill of the first display, and of the second.
+const PILL: place.Point = place.Point { x: 720.0, y: 880.0 }
+const OTHER: place.Point = place.Point { x: 2160.0, y: 880.0 }
+
+/// Sends a message and answers with what was asked for, without the wish to draw again.
+priv fn send(mut s: State, move m: Msg, w: world.World, p: prefs.Table = prefs.Table.new()) -> Vec<Ask> needs { layout.Ids } {
+    let out: Vec<Ask> = []
+    update(mut s, move m, p, w, mut out)
+    [a.clone() for a in out if a != .Shared(.Redraw)]
+}
+
+/// The pointer is seen at a place, at a time.
+priv fn see(mut s: State, at: place.Point, now: f64, mut w: world.World, p: prefs.Table = prefs.Table.new()) needs { layout.Ids } {
+    w.pointer = at
+    w.here.now = now
+    let _ = send(mut s, .News(.Pointer), w, p)
+}
+
+test "a pointer that rests on the pill opens the panel after the delay" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        assert !needs_pointer(s, w)
+        let _ = send(mut s, .Over { display: 1 }, w)
+        assert s.hovering && s.open.is_empty() && needs_pointer(s, w)
+        see(mut s, PILL, 1000.11, mut w)
+        assert s.open.is_empty()
+        see(mut s, PILL, 1000.12, mut w)
+        assert s.opened() == [1u32]
+        assert !s.hovering
+    }
+}
+
+test "a pointer that only brushes past opens nothing, and is no longer looked at" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Over { display: 1 }, w)
+        see(mut s, FAR, 1000.1, mut w)
+        assert s.open.is_empty() && !s.hovering && !needs_pointer(s, w)
+        see(mut s, PILL, 1000.2, mut w)
+        // The time on the pill starts anew.
+        see(mut s, PILL, 1000.3, mut w)
+        assert s.open.is_empty()
+        see(mut s, PILL, 1000.33, mut w)
+        assert s.opened() == [1u32]
+    }
+}
+
+test "the alarm opens the panel without another look at the pointer" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        // The world still has the pointer where it was last looked at.
+        let _ = send(mut s, .Over { display: 1 }, w)
+        assert s.alarm.at == 1000.12
+        w.here.now = 1000.12
+        let asked = send(mut s, .Due, w)
+        assert s.opened() == [1u32] && s.alarm.at == 0.0
+        assert asked == [Ask.Shared(.Publish(.Notch { tab: .Some("home"), tiles: [] }))]
+    }
+}
+
+test "beside a running timer the pointer gets time to reach the buttons" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        w.live = [world.Live { source: "pomodoro", left: 24.0, right: 90.0 }]
+        let _ = send(mut s, .Over { display: 1 }, w)
+        see(mut s, PILL, 1000.54, mut w)
+        assert s.open.is_empty()
+        see(mut s, PILL, 1000.55, mut w)
+        assert s.opened() == [1u32]
+    }
+}
+
+test "a pill set to open on a click waits for one" {
+    provide { Counted } {
+        let p = prefs.Table.new()
+        p.set_flag(prefs.NOTCH_OPEN_ON_HOVER, false)
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Over { display: 1 }, w, p)
+        see(mut s, PILL, 1005.0, mut w, p)
+        assert s.hovering && s.open.is_empty() && s.alarm.at == 0.0
+        let _ = send(mut s, .Press { display: 1 }, w, p)
+        assert s.opened() == [1u32]
+    }
+}
+
+test "a pressed button opens nothing" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        w.pressed = true
+        see(mut s, PILL, 1000.0, mut w)
+        see(mut s, PILL, 1001.0, mut w)
+        assert s.open.is_empty() && s.hovering
+        // The rest starts when the button is let go.
+        w.pressed = false
+        see(mut s, PILL, 1001.1, mut w)
+        assert s.open.is_empty()
+        see(mut s, PILL, 1001.3, mut w)
+        assert s.opened() == [1u32]
+    }
+}
+
+test "the open panel closes a quarter of a second after the pointer left it" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Press { display: 1 }, w)
+        see(mut s, FAR, 1001.0, mut w)
+        see(mut s, FAR, 1001.24, mut w)
+        assert s.opened() == [1u32]
+        // Back on the panel in time, it stays.
+        see(mut s, place.Point { x: 720.0, y: 711.0 }, 1001.245, mut w)
+        see(mut s, FAR, 1001.3, mut w)
+        assert s.opened() == [1u32] && s.alarm.at == 1001.3 + 0.25
+        w.here.now = 1001.55
+        let asked = send(mut s, .Due, w)
+        assert s.open.is_empty() && !needs_pointer(s, w)
+        assert asked == [Ask.LeaveKeys { display: 1 }, .Shared(.Publish(.Notch { tab: .None, tiles: [] }))]
+    }
+}
+
+test "a popover, a pressed button and the folder sheet keep the panel open" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Press { display: 1 }, w)
+        w.popover = .Some(world.Popover { name: "shelf", by: .Spot("x"), rect: place.Rect {} })
+        see(mut s, FAR, 1001.0, mut w)
+        see(mut s, FAR, 1002.0, mut w)
+        assert s.opened() == [1u32]
+        w.popover = .None
+        w.pressed = true
+        see(mut s, FAR, 1003.0, mut w)
+        see(mut s, FAR, 1004.0, mut w)
+        assert s.opened() == [1u32]
+        w.pressed = false
+        let _ = send(mut s, .Hold { by: "folders", on: true }, w)
+        see(mut s, FAR, 1005.0, mut w)
+        see(mut s, FAR, 1006.0, mut w)
+        assert s.opened() == [1u32]
+        let _ = send(mut s, .Hold { by: "folders", on: false }, w)
+        see(mut s, FAR, 1007.0, mut w)
+        see(mut s, FAR, 1007.25, mut w)
+        assert s.open.is_empty()
+    }
+}
+
+test "the key opens the panel under the pointer and closes the open one" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        w.pointer = place.Point { x: 2000.0, y: 300.0 }
+        assert send(mut s, .Key, w)[0] == .TakeKeys { display: 2 }
+        assert s.opened() == [2u32]
+        // It stays although the pointer is elsewhere, until the pointer was on it once.
+        see(mut s, FAR, 1001.0, mut w)
+        see(mut s, FAR, 1002.0, mut w)
+        assert s.opened() == [2u32]
+        see(mut s, OTHER, 1003.0, mut w)
+        see(mut s, FAR, 1004.0, mut w)
+        see(mut s, FAR, 1004.25, mut w)
+        assert s.open.is_empty()
+        let _ = send(mut s, .Key, w)
+        assert s.opened() == [1u32]
+        let _ = send(mut s, .Key, w)
+        assert s.open.is_empty()
+    }
+}
+
+test "with the pointer off every display the key takes the display with the keys" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        w.pointer = place.Point { x: -500.0, y: 300.0 }
+        w.keys_on = 2
+        let _ = send(mut s, .Key, w)
+        assert s.opened() == [2u32]
+    }
+}
+
+test "each display opens its panel and closes it on its own" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        // The key opens the first one, and the pointer comes to rest on the pill of the second.
+        let _ = send(mut s, .Key, w)
+        assert s.opened() == [1u32]
+        see(mut s, OTHER, 1001.0, mut w)
+        see(mut s, OTHER, 1001.12, mut w)
+        assert s.opened() == [1u32, 2u32] && s.takes_escape(1) && s.takes_escape(2)
+        // The one from the key stays, as the pointer was not on it yet, and Escape closes only that one.
+        see(mut s, OTHER, 1002.0, mut w)
+        see(mut s, OTHER, 1003.0, mut w)
+        assert s.opened() == [1u32, 2u32]
+        assert send(mut s, .Escape { display: 1 }, w) == [Ask.LeaveKeys { display: 1 }]
+        assert s.opened() == [2u32]
+        // One that was opened with the pointer closes when the pointer went over to the other.
+        see(mut s, PILL, 1004.0, mut w)
+        see(mut s, PILL, 1004.13, mut w)
+        assert s.opened() == [2u32, 1u32]
+        see(mut s, PILL, 1004.25, mut w)
+        assert s.opened() == [1u32]
+    }
+}
+
+test "the key closes the open panels one after the other, the first display first" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Press { display: 2 }, w)
+        let _ = send(mut s, .Press { display: 1 }, w)
+        assert send(mut s, .Key, w)[0] == .LeaveKeys { display: 1 } && s.opened() == [2u32]
+        let _ = send(mut s, .Key, w)
+        assert s.open.is_empty()
+        // What opens a window of its own closes all of them.
+        let _ = send(mut s, .Press { display: 2 }, w)
+        let _ = send(mut s, .Press { display: 1 }, w)
+        let _ = send(mut s, .Close, w)
+        assert s.open.is_empty()
+    }
+}
+
+test "a pill that grows under a pointer at rest lights up, and opens after the delay" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        // Below the pill, where a notice reaches.
+        let low = place.Point { x: 720.0, y: 850.0 }
+        let _ = send(mut s, .News(.Started), w)
+        assert needs_pointer(s, w)
+        see(mut s, low, 1000.0, mut w)
+        assert !s.hovering && !needs_pointer(s, w)
+        let _ = send(mut s, .Tell { source: "timer", symbol: "timer", title: "Tea", detail: "", seconds: 3.0 }, w)
+        assert needs_pointer(s, w)
+        see(mut s, low, 1000.1, mut w)
+        assert s.hovering
+        see(mut s, low, 1000.22, mut w)
+        assert s.opened() == [1u32]
+    }
+}
+
+test "a panel closed with a key stays closed under a pointer that rests on its pill" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .News(.Started), w)
+        see(mut s, PILL, 1000.0, mut w)
+        see(mut s, PILL, 1000.12, mut w)
+        assert s.opened() == [1u32]
+        let _ = send(mut s, .Escape { display: 1 }, w)
+        assert s.open.is_empty() && !needs_pointer(s, w) && s.alarm.at == 0.0
+    }
+}
+
+test "files dragged over the pill open the shelf at once, unless that tab is off" {
+    provide { Counted } {
+        let p = prefs.Table.new()
+        p.set_flag(prefs.NOTCH_OPEN_ON_HOVER, false)
+        let (s, w) = (State {}, mac())
+        w.pressed = true
+        let _ = send(mut s, .Files(true), w, p)
+        assert s.open.is_empty()
+        let _ = send(mut s, .Over { display: 1 }, w, p)
+        assert s.opened() == [1u32] && s.tab == .Shelf
+        p.set_word(prefs.NOTCH_HIDDEN_TABS, "shelf")
+        let other = State { files: true }
+        let _ = send(mut other, .Over { display: 1 }, w, p)
+        assert other.open.is_empty()
+    }
+}
+
+test "escape closes the open panel of its display, not under the folder sheet" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Press { display: 1 }, w)
+        let _ = send(mut s, .Escape { display: 2 }, w)
+        assert s.opened() == [1u32]
+        let _ = send(mut s, .Hold { by: "folders", on: true }, w)
+        let _ = send(mut s, .Escape { display: 1 }, w)
+        assert s.opened() == [1u32]
+        let _ = send(mut s, .Hold { by: "folders", on: false }, w)
+        let _ = send(mut s, .Escape { display: 1 }, w)
+        assert s.open.is_empty()
+    }
+}
+
+test "a click on the pill opens what runs beside it" {
+    let w = mac()
+    assert pressed_tab(w) == .None
+    w.live = [world.Live { source: "timer", left: 24.0, right: 90.0 }]
+    assert pressed_tab(w) == .Some(Tab.Timer)
+    w.live.push(world.Live { source: "music", left: 26.0, right: 26.0 })
+    assert pressed_tab(w) == .Some(Tab.Timer)
+    // Playing music goes before the timer, paused music does not.
+    w.media = world.Media { loaded: true, playing: true }
+    assert pressed_tab(w) == .None
+    w.live.push(world.Live { source: "focus", right: 70.0 })
+    assert pressed_tab(w) == .Some(Tab.Live)
+}
+
+test "nothing opens while something else has the screen" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Hide(true), w)
+        see(mut s, PILL, 1000.0, mut w)
+        see(mut s, PILL, 1002.0, mut w)
+        let _ = send(mut s, .Key, w)
+        assert s.open.is_empty() && !needs_pointer(s, w)
+    }
+}
+
+test "the panel is on the displays the settings say" {
+    let w = mac()
+    let p = prefs.Table.new()
+    assert panels(p, w).len() == 2
+    p.set_flag(prefs.NOTCH_ALL_SCREENS, false)
+    assert [d.id for d in panels(p, w)] == [1u32]
+    w.displays[1].safe_top = 32.0
+    assert [d.id for d in panels(p, w)] == [2u32]
+    p.set_flag(prefs.NOTCH_ENABLED, false)
+    assert panels(p, w).is_empty()
+}
+
+test "a panel whose display is gone is closed, and so is all of it when it is switched off" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let p = prefs.Table.new()
+        let _ = send(mut s, .Press { display: 2 }, w)
+        w.displays = [screen(1, 0.0)]
+        let _ = send(mut s, .News(.Displays), w)
+        assert s.open.is_empty()
+        let _ = send(mut s, .Press { display: 1 }, w)
+        p.set_flag(prefs.NOTCH_ENABLED, false)
+        let _ = send(mut s, .News(.Settings), w, p)
+        assert s.open.is_empty()
+    }
+}
+
+test "the floating panel stays when the one in the notch is switched off, and opens without it" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let p = prefs.Table.new()
+        let _ = send(mut s, .Detach, w, p)
+        p.set_flag(prefs.NOTCH_ENABLED, false)
+        let _ = send(mut s, .News(.Settings), w, p)
+        assert s.detached
+        let _ = send(mut s, .Attach, w, p)
+        let _ = send(mut s, .Float(.Clips), w, p)
+        for news in [world.News.Settings, .Displays, .Started] { let _ = send(mut s, .News(news), w, p) }
+        assert s.detached && s.shown(p) == .Some(Tab.Clips)
+    }
+}
+
+test "a notice that comes while the panel is off is kept for its time, and shown if it is switched on" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let p = prefs.Table.new()
+        p.set_flag(prefs.NOTCH_ENABLED, false)
+        let _ = send(mut s, .Tell { source: "notes", symbol: "timer", title: "Tea", detail: "", seconds: 3.0 }, w, p)
+        let _ = send(mut s, .News(.Settings), w, p)
+        assert s.notice is .Some(_) && s.alarm.at == 1003.0
+        w.here.now = 1003.0
+        let _ = send(mut s, .Due, w, p)
+        assert s.notice is .None
+    }
+}
+
+test "the panel floats as a window, and the button takes it back" {
+    provide { Counted } {
+        let (s, w) = (State { tab: .Clips }, mac())
+        let _ = send(mut s, .Press { display: 1 }, w)
+        assert send(mut s, .Detach, w) == [Ask.LeaveKeys { display: 1 }]
+        assert s.detached && s.open.is_empty() && s.shown(prefs.Table.new()) == .Some(Tab.Clips)
+        // The key of another feature closes it when it already shows that tab.
+        let _ = send(mut s, .Float(.Timer), w)
+        assert s.detached && s.tab == .Timer
+        let _ = send(mut s, .Float(.Timer), w)
+        assert !s.detached
+    }
+}
+
+test "the last tab cannot be taken out" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let p = prefs.Table.new()
+        assert send(mut s, .Turn { tab: .Live, on: false }, w, p) == [Ask.Shared(.Set(prefs.word(prefs.NOTCH_HIDDEN_TABS, "live")))]
+        p.set_word(prefs.NOTCH_HIDDEN_TABS, "home,live,calendar,shelf,clips")
+        assert tabs(p) == [Tab.Timer] && Tab.Timer.is_locked(p)
+        assert send(mut s, .Turn { tab: .Timer, on: false }, w, p).is_empty()
+        assert send(mut s, .Turn { tab: .Shelf, on: true }, w, p) == [Ask.Shared(.Set(prefs.word(prefs.NOTCH_HIDDEN_TABS, "home,live,calendar,clips")))]
+        // A file that hides all of them still leaves the widgets.
+        p.set_word(prefs.NOTCH_HIDDEN_TABS, "home,live,calendar,shelf,clips,timer")
+        assert tabs(p) == [Tab.Home]
+        assert Tab.Timer.or_first(p) == .Home
+    }
+}
+
+test "a set replaces the widgets only after a question, when there is something to lose" {
+    provide { Counted } {
+        let (s, w) = (State { loaded: true }, mac())
+        let asked = send(mut s, .Preset { name: "Listening" }, w)
+        assert asked.len() == 1 && asked[0] is .Save { .. }
+        assert [t.kind for t in s.tiles] == [layout.Kind.Music, .NumeralClock]
+        let asked = send(mut s, .Preset { name: "Desk" }, w)
+        assert asked == [Ask.Question(preset_question("Desk"))]
+        assert s.tiles.len() == 2
+        let asked = send(mut s, .PresetAgreed { name: "Desk" }, w)
+        assert asked[0] is .Save { .. }
+        assert [t.kind for t in s.tiles] == [layout.Kind.NumeralClock, .MonthGrid, .Events]
+        assert s.tiles[0].id != s.tiles[1].id
+        let q = preset_question("Desk")
+        assert q.answers.len() == 2 && q.answers[1].msg == .None
+    }
+}
+
+test "changes to the tiles are saved, and the first save keeps the old file" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Loaded { tiles: [layout.Tile.new(.Weather)], text: "[old]" }, w)
+        let id = s.tiles[0].id.clone()
+        let asked = send(mut s, .Grow { id: id.clone() }, w)
+        assert asked[0] is .Save { before, .. } && before == "[old]"
+        // The old file goes along until a save went well.
+        let asked = send(mut s, .Add { kind: .Cpu }, w)
+        assert asked[0] is .Save { before, .. } && before == "[old]"
+        let _ = send(mut s, .Remove { id: s.tiles[1].id.clone() }, w)
+        let _ = send(mut s, .Saved { well: true }, w)
+        let asked = send(mut s, .Add { kind: .Disk }, w)
+        assert asked[0] is .Save { before, .. } && before == ""
+        let _ = send(mut s, .Move { id: id.clone(), by: 1 }, w)
+        assert s.tiles[1].id == id
+        let _ = send(mut s, .Move { id: id.clone(), by: 1 }, w)
+        assert s.tiles[1].id == id
+        s.tiles[1].label = .Some("Oslo")
+        let _ = send(mut s, .Swap { id: id.clone(), kind: .Music }, w)
+        assert s.tiles[1].kind == .Music && s.tiles[1].label == .None && s.tiles[1].size == layout.Kind.Music.default_size()
+        let _ = send(mut s, .Remove { id }, w)
+        assert s.tiles.len() == 1
+    }
+}
+
+test "a save that failed is told once and tried again" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Loaded { tiles: [], text: "[old]" }, w)
+        let _ = send(mut s, .Add { kind: .Disk }, w)
+        let asked = send(mut s, .Saved { well: false }, w)
+        assert asked.len() == 1 && asked[0] is .Shared(.Tell { title, .. }) && title == "Your widgets could not be saved"
+        assert s.alarm.at == 1000.0 + layout.AGAIN
+        // Nothing is written before the time, and then the same with the old file again.
+        w.here.now = 1005.0
+        assert send(mut s, .Due, w).is_empty()
+        w.here.now = 1010.0
+        let asked = send(mut s, .Due, w)
+        assert asked.len() == 1 && asked[0] is .Save { text, before } && text == write(s.tiles) && before == "[old]"
+        assert send(mut s, .Saved { well: false }, w).is_empty()
+        // Before the end it is tried once more, and after a good one nothing is left to do.
+        assert send(mut s, .News(.Quitting), w)[0] is .Save { .. }
+        let _ = send(mut s, .Saved { well: true }, w)
+        assert s.alarm.at == 0.0 && send(mut s, .News(.Quitting), w).is_empty()
+    }
+}
+
+test "a file that does not come is asked for again, and what was added meanwhile comes behind it" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let asked = send(mut s, .Stuck, w)
+        assert asked.len() == 1 && asked[0] is .Shared(.Tell { title, .. }) && title == "Your widgets could not be read"
+        assert send(mut s, .Add { kind: .Disk }, w).is_empty() && s.tiles.len() == 1
+        assert send(mut s, .News(.Quitting), w).is_empty()
+        w.here.now = 1010.0
+        assert send(mut s, .Due, w) == [Ask.Load]
+        assert send(mut s, .Stuck, w).is_empty()
+        let asked = send(mut s, .Loaded { tiles: [layout.Tile.new(.Weather)], text: "" }, w)
+        assert [t.kind for t in s.tiles] == [layout.Kind.Weather, .Disk]
+        assert asked[0] is .Save { text, .. } && text == write(s.tiles)
+        // With nothing added nothing is written.
+        let other = State {}
+        assert !send(mut other, .Loaded { tiles: [layout.Tile.new(.Weather)], text: "" }, w).any({ a => a is .Save { .. } })
+    }
+}
+
+test "a folder, an app and a link ask for their place first" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Press { display: 1 }, w)
+        assert send(mut s, .Add { kind: .Folder }, w) == [Ask.Choose { kind: .Folder }]
+        assert s.tiles.is_empty() && !s.open.is_empty()
+        assert send(mut s, .Add { kind: .App }, w) == [Ask.Choose { kind: .App }]
+        // The question for an address stands alone.
+        assert send(mut s, .Add { kind: .Link }, w)[0] == Ask.Choose { kind: .Link }
+        assert s.open.is_empty()
+        let _ = send(mut s, .AddPlace { kind: .Folder, path: "/Users/a/Work", label: .None }, w)
+        assert s.tiles[0].kind == .Folder && s.tiles[0].path == .Some("/Users/a/Work")
+    }
+}
+
+test "a dragged tile changes places past 0.55 of its neighbour" {
+    provide { Counted } {
+        // A compact tile is 112 wide, so with the space its place is 120.
+        let s = State { editing: true, tiles: [layout.Tile { size: .Compact, ..layout.Tile.new(.Disk) }, layout.Tile { size: .Compact, ..layout.Tile.new(.Cpu) }, layout.Tile { size: .Compact, ..layout.Tile.new(.Ram) }] }
+        let w = mac()
+        let id = s.tiles[0].id.clone()
+        let _ = send(mut s, .Grab { id: id.clone() }, w)
+        assert send(mut s, .Pull { id: id.clone(), by: 66.0 }, w).is_empty()
+        assert s.tiles[0].id == id
+        let _ = send(mut s, .Pull { id: id.clone(), by: 66.1 }, w)
+        assert s.tiles[1].id == id && s.drag == .Some(Drag { id: id.clone(), pulled: 66.1, moved: 120.0 })
+        // Back over the first one again it takes as much.
+        let _ = send(mut s, .Pull { id: id.clone(), by: 54.0 }, w)
+        assert s.tiles[1].id == id
+        let _ = send(mut s, .Pull { id: id.clone(), by: 53.9 }, w)
+        assert s.tiles[0].id == id
+        // One step can pass two.
+        let _ = send(mut s, .Pull { id: id.clone(), by: 240.0 }, w)
+        assert s.tiles[2].id == id
+        let _ = send(mut s, .Drop, w)
+        assert s.drag == .None
+    }
+}
+
+test "tiles are not dragged while they are in use" {
+    provide { Counted } {
+        let s = State { tiles: [layout.Tile.new(.Disk)] }
+        let id = s.tiles[0].id.clone()
+        let _ = send(mut s, .Grab { id }, mac())
+        assert s.drag == .None
+    }
+}
+
+test "the others learn which tiles can be seen" {
+    provide { Counted } {
+        let (s, w) = (State { tiles: [layout.Tile.new(.Disk)] }, mac())
+        let asked = send(mut s, .Press { display: 1 }, w)
+        assert asked == [Ask.Shared(.Publish(.Notch { tab: .Some("home"), tiles: [layout.Kind.Disk] }))]
+        // On another tab no tile is seen.
+        assert send(mut s, .Show(.Clips), w) == [Ask.Shared(.Publish(.Notch { tab: .Some("clips"), tiles: [] }))]
+        assert send(mut s, .Show(.Clips), w).is_empty()
+        assert send(mut s, .Close, w)[1] == Ask.Shared(.Publish(.Notch { tab: .None, tiles: [] }))
+    }
+}
+
+test "the buttons of the toolbar close the panel and open their window" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Press { display: 1 }, w)
+        assert send(mut s, .Search, w)[0] == Ask.Shared(.Launcher { page: "", text: "" })
+        assert s.open.is_empty()
+        let _ = send(mut s, .Press { display: 1 }, w)
+        assert send(mut s, .Settings, w)[0] == Ask.Shared(.Settings { pane: "notch" })
+        assert s.open.is_empty()
+    }
+}
+
+test "clicks count on the shape and a little around it, and up to the edge while it is closed" {
+    let (s, w, p) = (State {}, mac(), prefs.Table.new())
+    let d = w.displays[0]
+    // The pill is 180 by 26 and lies 4 below the edge, or in the middle of the menu bar, here 25 high.
+    assert s.solid(d, p, w) == place.Rect { x: 720.0 - 91.0, y: 0.0, w: 182.0, h: 4.0 + 26.0 + 3.0 }
+    s.open = [Opened { id: 1 }]
+    let (wide, high) = geometry(d, p).open()
+    assert s.solid(d, p, w) == place.Rect { x: 720.0 - wide / 2.0 - 1.0, y: 1.0, w: wide + 2.0, h: high + 6.0 }
+    // The same in the window of another display.
+    assert s.solid(w.displays[1], p, w).x == 720.0 - 91.0
+}
+
+test "a feature finds the place of its tab in the window that shows it" {
+    let (s, p, w) = (State {}, prefs.Table.new(), mac())
+    assert s.tab_at(p, w) is .None
+    s.detached = true
+    assert s.tab_at(p, w) == .Some((.Loose, place.Rect { x: 12.0, y: 44.0, w: 756.0, h: 112.0 }))
+    s.open = [Opened { id: w.displays[0].id }]
+    let (win, r) = s.tab_at(p, w) ?? (Win.Loose, place.Rect {})
+    let g = geometry(w.displays[0], p)
+    assert win == .Panel(w.displays[0].id) && r.w == 756.0 && r.h == TILE
+    assert r.x == (g.canvas().0 - 756.0) / 2.0 && r.y == g.gap + g.top() + g.bar() + BAR_GAP
+    s.hidden = true
+    assert s.tab_at(p, w) is .Some((.Loose, _))
+}
+
+test "windows that went away have to be made ready again" {
+    provide { Counted } {
+        let (s, w) = (State {}, mac())
+        let _ = send(mut s, .Dressed { display: 1 }, w)
+        let _ = send(mut s, .Hide(true), w)
+        assert s.dressed.is_empty()
+    }
+}
+
+priv fn taker_at(s: State, x: f64, y: f64) -> str { if s.taker(.Loose, x, y, prefs.Table.new(), mac()) is .Some(t) { t.id.clone() } else { "" } }
+
+test "files let go over the row of tiles find the tile under them, if it takes files" {
+    let s = State { detached: true, tiles: [
+        layout.Tile { id: "app", kind: .App, size: .Compact, path: .Some("/Applications/Maps.app") }
+        layout.Tile { id: "sky", kind: .Weather, size: .Medium }, layout.Tile { id: "bin", kind: .Trash, size: .Compact }
+    ] }
+    let second = 12.0 + s.tiles[0].width(TILE) + SPACING
+    let third = second + s.tiles[1].width(TILE) + SPACING
+    assert taker_at(s, 13.0, 50.0) == "app" && taker_at(s, second + 2.0, 50.0) == "" && taker_at(s, third + 2.0, 50.0) == "bin"
+    // Beside the tiles, over the buttons, and in the gap.
+    assert taker_at(s, 5.0, 50.0) == "" && taker_at(s, 13.0, 20.0) == "" && taker_at(s, second - 1.0, 50.0) == ""
+    s.tiles[0].path = .None
+    assert taker_at(s, 13.0, 50.0) == ""
+    s.tab = .Live
+    assert taker_at(s, third + 2.0, 50.0) == ""
+    s.tab = .Home
+    s.editing = true
+    assert taker_at(s, third + 2.0, 50.0) == ""
+}

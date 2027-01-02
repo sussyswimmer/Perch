@@ -1,0 +1,46 @@
+/// The whole app without its services: every window, the state behind them and every message.
+Package {
+    name: "core"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "assistant", caps: [.Fs] }
+        Dep { name: "berth", caps: [.Fs] }
+        Dep { name: "carrier", caps: [.Fs] }
+        Dep { name: "clips", caps: [.Fs] }
+        Dep { name: "clocks", caps: [.Fs] }
+        Dep { name: "dictate", caps: [.Fs] }
+        Dep { name: "dock", caps: [.Fs] }
+        Dep { name: "film" }
+        Dep { name: "folders", caps: [.Fs] }
+        Dep { name: "gauges", caps: [.Fs] }
+        Dep { name: "hand", caps: [.Fs] }
+        Dep { name: "hover", caps: [.Fs] }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "library", caps: [.Fs] }
+        Dep { name: "license" }
+        Dep { name: "music", caps: [.Fs] }
+        Dep { name: "notch", caps: [.Fs] }
+        Dep { name: "notes", caps: [.Fs] }
+        Dep { name: "outside", caps: [.Fs] }
+        Dep { name: "palette", caps: [.Fs] }
+        Dep { name: "paper", caps: [.Fs] }
+        Dep { name: "place" }
+        Dep { name: "players", caps: [.Fs] }
+        Dep { name: "prefs" }
+        Dep { name: "settings", caps: [.Fs] }
+        Dep { name: "shots", caps: [.Fs] }
+        Dep { name: "sweeper", caps: [.Fs] }
+        Dep { name: "switcher", caps: [.Fs] }
+        Dep { name: "tally", caps: [.Fs] }
+        Dep { name: "toolbox", caps: [.Fs] }
+        Dep { name: "trays", caps: [.Fs] }
+        Dep { name: "tweaks", caps: [.Fs] }
+        Dep { name: "welcome", caps: [.Fs] }
+        Dep { name: "windowing", caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+    test_deps: [Dep { name: "cleaner", caps: [.Fs] }, Dep { name: "updates" }]
+}

@@ -1,0 +1,85 @@
+/// Drags from other apps, for a window that is turned away from the mouse.
+///
+/// macOS says nothing of such a drag to a window that lets the mouse through, and a monitor of every
+/// drag on the Mac made Perch deaf to clicks. So a clear window of the same size lies right below
+/// each solid part. It takes no drop itself: when a drag comes to it, the window above is turned
+/// back, and hears of the drag from its next move on.
+namespace mac_menus
+
+pub extern service Netting {
+    @objc_class("NSPanel") fn panel_cls() -> objc.ObjcClass
+    @objc("initWithContentRect:styleMask:backing:defer:") fn panel(a: mac.Obj, move at: objc.CgRect, style: u64, backing: u64, later: bool) -> mac.Obj
+    @objc("setReleasedWhenClosed:") fn set_ends_closed(w: mac.Obj, on: bool)
+    @objc("setOpaque:") fn set_opaque(w: mac.Obj, on: bool)
+    @objc("setBackgroundColor:") fn set_ground(w: mac.Obj, color: mac.Obj)
+    @objc("clearColor") fn clear(c: objc.ObjcClass) -> mac.Obj
+    @objc("setContentView:") fn set_content(w: mac.Obj, v: mac.Obj)
+    @objc("collectionBehavior") fn behavior(w: mac.Obj) -> u64
+    @objc("setAccessibilityElement:") fn set_told(w: mac.Obj, on: bool)
+    @objc("addChildWindow:ordered:") fn tie(w: mac.Obj, child: mac.Obj, place: i64)
+    @objc("removeChildWindow:") fn untie(w: mac.Obj, child: mac.Obj)
+    @c_symbol("perch_menus_net_touched") fn touched_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, mac.Obj) -> u64>
+}
+
+/// What a net needs of macOS.
+pub layer NetWork = { Netting, Passing, Own, DropWork }
+
+/// A panel that takes a click without bringing Perch to the front.
+priv const QUIET: u64 = 1 << 7
+priv const BUFFERED: u64 = 2
+priv const BELOW: i64 = -1
+
+/// A drag came to the net, or moved on it.
+@c_fn("perch_menus_net_touched")
+pub fn touched_body(me: mac.Obj, _cmd: objc.ObjcSel, _info: mac.Obj) -> u64 {
+    provide { Passing, Own, Basic, mac.Windows, mac.Class, mac.Value, objc.Runtime } {
+        look(mac.recall(me, c"perchList").to_u64())
+        0
+    }
+}
+
+priv fn net_class() -> Option<objc.ObjcClass> needs { NetWork } {
+    if mac.known_class(c"PerchDropNet") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Asking.view_cls(), c"PerchDropNet", 0) else { return .None }
+    let _ = Dropping.add_answer(made, sel(c"draggingEntered:"), Netting.touched_body(), c"Q@:@")
+    let _ = Dropping.add_answer(made, sel(c"draggingUpdated:"), Netting.touched_body(), c"Q@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// A net below `over`, which takes it along when it moves, hides or changes its Space. It belongs to
+/// the caller, who ends it with `take_in`.
+fn cast_net(over: mac.Obj, list: u64) -> Option<mac.Obj> needs { NetWork } {
+    let .Some(cls) = net_class() else { return .None }
+    let net = Netting.panel(Basic.alloc(Netting.panel_cls()), mac.Windows.frame(over), QUIET, BUFFERED, false)
+    Netting.set_ends_closed(net, false)
+    Netting.set_opaque(net, false)
+    Netting.set_ground(net, Netting.clear(Basic.color_cls()))
+    Netting.set_told(net, false)
+    Own.set_shadow(net, false)
+    Own.set_hides(net, false)
+    // Without a word about it, macOS lets the mouse through where a window is clear.
+    Own.set_ignores_mouse(net, false)
+    let v = Asking.view(Basic.alloc(cls), objc.CgRect.new(0.0, 0.0, 1.0, 1.0))
+    mac.remember(v, c"perchList", list.to_i64())
+    Netting.set_content(net, v)
+    mac.Value.release(v)
+    Netting.tie(over, net, BELOW)
+    .Some(net)
+}
+
+/// Puts a net under a part of the window, given on the screen, for drags of these forms.
+fn lay_net(over: mac.Obj, net: mac.Obj, at: Area, kinds: [str]) needs { NetWork } {
+    mac.Windows.set_level(net, mac.Windows.level(over))
+    mac.Windows.set_behavior(net, Netting.behavior(over))
+    Own.set_frame(net, rect(at), false)
+    if Basic.content(net) is .Some(v) { Dropping.take_types(v, text_list(kinds)) }
+}
+
+/// Takes a net away for good.
+fn take_in(over: mac.Obj, net: mac.Obj) needs { NetWork } {
+    if Basic.content(net) is .Some(v) { Dropping.drop_types(v) }
+    Netting.untie(over, net)
+    Own.out(net, .None)
+    mac.Value.release(net)
+}

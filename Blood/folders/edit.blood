@@ -1,0 +1,57 @@
+/// The changes the sheet makes to the bar and the notch.
+namespace folders
+
+/// An app can lie under two paths, so `same` says which paths are one app.
+priv fn has_app(tiles: [layout.Tile], path: str, same: |str, str| -> bool) -> bool {
+    for t in tiles {
+        if t.kind == .App && t.path is .Some(own) && same(own, path) { return true }
+        if t.kind == .AppGroup { for own in t.paths ?? Vec.new<str>() { if same(own, path) { return true } } }
+    }
+    false
+}
+
+priv fn filled(t: layout.Tile, files: [str]) -> layout.Tile {
+    let apps = (t.paths ?? Vec.new<str>()).clone()
+    for f in files { if f.ends_with(".app") && !apps.contains(f) && apps.len() < CLUSTER { apps.push(f.clone()) } }
+    layout.Tile { paths: .Some(apps), ..t.clone() }
+}
+
+priv fn without(t: layout.Tile, path: str) -> layout.Tile {
+    layout.Tile { paths: .Some([p.clone() for p in t.paths ?? Vec.new<str>() if p != path]), ..t.clone() }
+}
+
+priv fn found(bar: layout.Layout, notch: [layout.Tile], id: str) -> Option<layout.Tile> {
+    if bar.tile(id) is .Some(t) { return .Some(t.clone()) }
+    for t in notch { if t.id == id { return .Some(t.clone()) } }
+    .None
+}
+
+/// Puts a tile back in its changed form, wherever it is. True when that changed something.
+priv fn put(mut bar: layout.Layout, mut notch: Vec<layout.Tile>, t: layout.Tile) -> bool {
+    if bar.tile(t.id) is .Some(old) { return old != t && bar.replace(t) }
+    for i in 0..notch.len() {
+        if notch[i].id == t.id {
+            if notch[i] == t { return false }
+            notch[i] = t.clone()
+            return true
+        }
+    }
+    false
+}
+
+/// Makes the change, to the bar's tiles or to the notch's. True when something is different and has to
+/// be saved. `same` tells whether two paths lead to the same app.
+pub fn edited(mut bar: layout.Layout, mut notch: Vec<layout.Tile>, e: Edit, same: |str, str| -> bool) -> bool needs { layout.Ids } {
+    match e {
+        .Fill { id, files } => if found(bar, notch, id) is .Some(t) { put(mut bar, mut notch, filled(t, files)) } else { false }
+        .Leave { id, path } => if found(bar, notch, id) is .Some(t) { put(mut bar, mut notch, without(t, path)) } else { false }
+        .Name { id, label } => if found(bar, notch, id) is .Some(t) { put(mut bar, mut notch, layout.Tile { label: label.clone(), ..t.clone() }) } else { false }
+        .Back { id, path } => {
+            // On a Space that is not the main display's, the app stays there, right after its group.
+            if bar.home(id) is .Some(at) && at.0 != bar.current { bar.ungroup(path, id); return true }
+            let left = edited(mut bar, mut notch, .Leave { id: id.clone(), path: path.clone() }, { a, b => same(a, b) })
+            edited(mut bar, mut notch, .Keep { path: path.clone() }, { a, b => same(a, b) }) || left
+        }
+        .Keep { path } => path.ends_with(".app") && !has_app(bar.tiles(), path, { a, b => same(a, b) }) && bar.add(layout.Tile.app(path))
+    }
+}

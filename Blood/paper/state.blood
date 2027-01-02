@@ -1,0 +1,274 @@
+/// What the Calculator knows, what can happen to it, and what it asks for.
+namespace paper
+
+/// A change is written this long after the last one, and at the latest this long after the first.
+pub const SAVE_DELAY: f64 = 0.6
+pub const SAVE_LIMIT: f64 = 5.0
+/// A line is worked out this long after the last letter, so fast typing is not held up.
+pub const WORK_DELAY: f64 = 0.03
+/// So long the foot says that its figure was copied.
+pub const COPIED_TIME: f64 = 0.9
+
+pub struct State {
+    pub sheets: Vec<Sheet> = []
+    /// The sheet in the window, or "".
+    pub current: str = ""
+    pub open: bool = false
+    /// The small window with numbers in place of the list: what the Scratchpad was.
+    pub compact: bool = false
+    /// The window has its look and its place, and may be shown.
+    pub dressed: bool = false
+    /// The file has been read.
+    pub loaded: bool = false
+    /// Off when the file holds something that could neither be read nor kept beside it. Then nothing is
+    /// written over it.
+    pub safe: bool = true
+    /// What was asked for before the file was read.
+    pub waiting: Vec<Msg> = []
+    /// When the changes are written, or 0 while there are none, and since when there are some.
+    pub save_at: f64 = 0.0
+    pub unsaved: f64 = 0.0
+    pub track: layout.Track = layout.Track {}
+    /// The old pads are being looked for. Until that is done nothing else is written, as the same file
+    /// gets the sheets they become.
+    pub adopting: bool = false
+    /// The sheets that were there when the looking began.
+    pub handed: Vec<str> = []
+    pub adopted: bool = false
+    /// Counts the changes of any sheet.
+    pub changes: u64 = 0
+    /// When the open sheet is worked out again after typing, or 0.
+    pub work_at: f64 = 0.0
+    pub page: Option<Page> = Option.None
+    /// What the tile shows.
+    pub glance: Option<Glance> = Option.None
+    pub meanings: Option<Meanings> = Option.None
+    /// The changes, rates and clocks at which the definition sheet was last looked at.
+    pub meant: Option<(u64, f64, u64)> = Option.None
+    pub rates: launcher.Rates = launcher.Rates.new()
+    /// The names of all places with a clock of their own, and the clocks that were opened. A place that
+    /// has none stands there with nothing.
+    pub places: launcher.Places = launcher.Places.new([])
+    pub clocks: Map<str, Option<time.TimeZone>> = Map.new()
+    /// The digits dates are written in here.
+    pub digits: str = "0123456789"
+    /// How far the numbers of the small window are slid to the left, and whether the number of the
+    /// open sheet has to be brought into sight.
+    pub chips: f64 = 0.0
+    pub seek: bool = false
+    pub sought: str = ""
+    /// The width of the answers while their edge is dragged.
+    pub dragged: Option<f64> = Option.None
+    /// Until when the foot says "Copied".
+    pub copied: f64 = 0.0
+    pub seed: u64 = 0
+}
+
+/// What a worked out sheet rests on. Another basis, and it is worked out again.
+@derive(Eq, Show)
+pub struct Basis {
+    sheet: str
+    changes: u64
+    rates: f64
+    dividers: bool
+    clocks: u64
+    zone: str
+    clock: str
+    decimal: str
+    digits: str
+    /// The hour for the tile, which stands in sight for days. A sheet in the window is not worked out
+    /// again under the hands of the person.
+    hour: i64 = 0
+}
+
+/// The open sheet worked out.
+pub struct Page {
+    pub sheet: str
+    /// Another number each time, so the editor knows what it shows already.
+    pub stamp: u64
+    pub lines: Vec<Worked>
+    pub total: Option<tally.Shown>
+    /// What a word can be finished as, in the order it is offered.
+    pub names: Vec<str>
+    basis: Basis
+}
+
+/// A line of the open sheet.
+pub struct Worked {
+    pub result: tally.LineResult
+    /// What a reference to it becomes when it is unlinked: text that reads back as the same amount.
+    pub plain: str
+}
+
+pub struct Glance { pub sheet: Option<str>, pub reading: Option<Reading>, basis: Basis }
+
+/// What the definition sheet gives the others, and what it gives itself.
+pub struct Meanings {
+    sheet: str
+    text: str
+    rates: f64
+    clocks: u64
+    all: tally.Definitions
+    units: tally.Definitions
+    /// The names it gives, as they are written, in the order of the alphabet.
+    names: Vec<str>
+}
+
+/// The clock of a place such as "Asia/Tokyo", or none when this Mac has none for it.
+pub struct Clock { pub id: str, pub zone: Option<time.TimeZone> }
+
+impl std.Eq for Clock { fn eq(a: Self, b: Self) -> bool { a.id == b.id } }
+impl std.Show for Clock { fn show(a: Self, mut s: str) { s.push(a.id) } }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    // The disk and the system.
+    Loaded { sheets: Vec<Sheet>, safe: bool }
+    /// The file is there, but the disk does not give it out.
+    Stuck
+    Saved { well: bool }
+    Adopted(Adoption)
+    /// The ten digits of the place and the names of all time zones.
+    Habits { digits: str, places: Vec<str> }
+    Clocks(Vec<Clock>)
+    /// The answer of the service with the rates, or none.
+    Rates(Option<str>)
+    // The window.
+    Show
+    ShowFull
+    ShowCompact
+    /// The key for the calculator, and the Scratchpad among the tools.
+    Toggle { compact: bool }
+    ShowNew
+    Open { id: str }
+    /// Opens a sheet with this text, a new one or the one that has it already.
+    OpenText { text: str }
+    Close
+    Dressed
+    Carry
+    Tick
+    // The sheets.
+    Choose { id: str }
+    /// The sheet with this number, counted from 0 in the order of the chips.
+    ChooseNumber { index: u64 }
+    /// Asks first when there is something on the sheet.
+    Delete { id: str }
+    Remove { id: str }
+    /// The text of one sheet as it stands in the editor. It names the sheet, as another one may be open when
+    /// this is heard.
+    Type { id: str, text: str }
+    Decimals { line: str, places: Option<i64> }
+    Total(tally.TotalMode)
+    Notation { id: str }
+    /// The sheet whose names are known in every other one, and the one on the tile. None is no sheet.
+    Define { id: Option<str> }
+    Pin { id: Option<str> }
+    // The menus.
+    SheetMenu { id: str }
+    ChipMenu { id: str }
+    TotalMenu
+    AnswerMenu { line: u64 }
+    /// The choice of the definition sheet in the settings, and of the sheet on the tile.
+    DefineMenu
+    PinMenu
+    /// The file of the sheets in the Finder, or the folder of Perch before there is one.
+    ShowFile
+    Edit(Edit)
+    // Copying and saving.
+    CopyTotal
+    CopyText { id: str }
+    CopyPicture { id: str }
+    /// The same with the chosen lines, when the sheet is the one in the window.
+    Copy { id: str, picture: bool, lines: Option<Lines> }
+    /// So many lines were put into a picture of those that were asked for; none when nothing came of it.
+    Pictured { rows: u64, asked: u64 }
+    Export { id: str, form: Form }
+    /// The file could not be written, for this reason.
+    NotExported { reason: str }
+    // Settings of the window.
+    Sidebar
+    ShowTotal { on: bool }
+    /// The edge of the answers is dragged, and let go at a width; 0 is the usual one.
+    Dragged { width: f64 }
+    /// The wheel over the numbers of the small window.
+    Slide { to: f64 }
+    Width { width: f64 }
+}
+
+/// What the editor does with the line at a place.
+@derive(Eq, Show)
+pub enum Edit {
+    CopyAnswer { line: u64 }
+    Insert { line: u64 }
+    Unlink { line: u64 }
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// Reads the file again.
+    Read
+    Save { json: str }
+    /// The same on the way out, while the old pads are being looked for. What is in the file by then and was
+    /// not among `handed` came from the pads, and stays.
+    SaveBeside { sheets: Vec<Sheet>, handed: Vec<str> }
+    /// Looks for the pads of the old Scratchpad and adds them to these sheets.
+    Adopt { sheets: Vec<Sheet> }
+    /// Opens the clocks of these places.
+    Clocks(Vec<str>)
+    /// Asks the service for the rates of today.
+    Rates
+    Front
+    /// The next key goes into the text.
+    Focus
+    ShowFile
+    Carry
+    /// Puts the window away when it has the keys, else brings it to the front.
+    CloseIfInFront
+    /// Which lines are chosen in the editor. `Msg.Copy` is the answer.
+    Chosen { id: str, picture: bool }
+    Edit(Edit)
+    Picture { reading: Reading, lines: Option<Lines>, total: bool }
+    /// Asks where the file goes, and writes it there.
+    Export { form: Form, reading: Reading, total: bool, name: str }
+    /// A menu at the pointer.
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    Shared(world.Ask)
+}
+
+pub fn is_on(p: prefs.Table) -> bool { p.flag(prefs.TALLY_ENABLED) }
+
+pub fn State.sheet(s: State, id: str) -> Option<Sheet> { s.sheets.find({ one => one.id == id }) }
+
+/// The sheet in the window.
+pub fn State.shown(s: State) -> Option<Sheet> { s.sheet(s.current) }
+
+/// The sheet whose names every other one knows.
+pub fn State.defining(s: State) -> Option<Sheet> { s.sheets.find({ one => one.defines }) }
+
+/// The sheet chosen for the tile.
+pub fn State.pinned(s: State) -> Option<Sheet> { s.sheets.find({ one => one.pinned }) }
+
+/// The sheet on the tile: the pinned one, else the one edited last.
+pub fn State.on_tile(s: State) -> Option<Sheet> {
+    if s.pinned() is .Some(one) { return .Some(one.clone()) }
+    let all = newest_first(s.sheets)
+    if all.is_empty() { .None } else { .Some(all[0].clone()) }
+}
+
+/// The widths of the answers a person set, for either window. 0 is the usual one.
+pub const ANSWERS: prefs.Number = prefs.Number { key: "tally.answerWidth", fallback: 0.0 }
+pub const ANSWERS_COMPACT: prefs.Number = prefs.Number { key: "tally.compactAnswerWidth", fallback: 0.0 }
+/// The usual width of the answers in either window, and the room that stays for the text.
+pub const USUAL: f64 = 180.0
+pub const USUAL_COMPACT: f64 = 120.0
+pub const LEAST_TEXT: f64 = 160.0
+pub const LEAST_TEXT_COMPACT: f64 = 120.0
+
+/// So wide the answers are in the window as it is now.
+pub fn State.answers(s: State, p: prefs.Table, w: world.World) -> f64 {
+    if s.dragged is .Some(width) { return width }
+    let (saved, usual) = if s.compact { (p.number(ANSWERS_COMPACT), USUAL_COMPACT) } else { (p.number(ANSWERS), USUAL) }
+    if w.demo || saved <= 0.0 { usual } else { saved }
+}

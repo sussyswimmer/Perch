@@ -1,0 +1,108 @@
+/// The Calculator on the dock: the total of one sheet, or its last lines with their answers. It shows
+/// the sheet chosen for it, or else the one edited last. A click opens that sheet.
+namespace paper
+
+priv const DASH: str = "–"
+
+/// What a screen reader calls the tile, and its tip.
+pub fn State.tile_words(s: State, p: prefs.Table) -> str {
+    if !is_on(p) { return "The calculator is off. Turn it on in Settings, Calculator." }
+    let .Some(reading) = s.on_glance() else { return "Calculator" }
+    match reading.total { .Some(total) => "${reading.title}: ${total.name.lower()} ${total.answer}", .None => reading.title.clone() }
+}
+
+fn State.on_glance(s: State) -> Option<Reading> { match s.glance { .Some(one) => one.reading.clone(), .None => .None } }
+
+/// What a click on the tile does. Nothing while the Calculator is off.
+priv fn State.tap(s: State) -> Msg { match s.on_tile() { .Some(one) => .Open { id: one.id.clone() }, .None => .Show } }
+
+pub fn tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, _w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let (on, u) = (is_on(p), t.u())
+    let wide = (t.h * one.size.units()).round().to_f32()
+    let reading = if on { s.on_glance() } else { Option<Reading>.None }
+    t.shell(mut v, "shell", one.size.units()) { mut v =>
+        if !on { t.text(mut v, "off", "Off", 9.5, t.dim(), .Semibold) } else {
+            match one.size {
+                .Compact => total_over_name(reading, t, 12.5, wide - 10.0 * u, false, mut v)
+                .Medium => last_lines(reading, t, wide - 18.0 * u, mut v)
+                .Wide => v.row("parts", ui.Box { w: pt(wide - 20.0 * u), h: .Fill, gap: 9.0 * u, align: .Center }) { mut v =>
+                    v.col("total", ui.Box { w: pt(78.0 * u), h: .Fill, justify: .Center }) { mut v => total_over_name(reading, t, 14.0, 78.0 * u, true, mut v) }
+                    v.rect("rule", ui.Box { w: pt(1.0), h: pt(t.h.to_f32() - 18.0 * u), style: v.style(ui.Style { bg: .Some(t.faint()) }) })
+                    last_lines(reading, t, wide - 20.0 * u - 78.0 * u - 18.0 * u - 1.0, mut v)
+                }
+            }
+        }
+    }
+    if on { v.on_click(wrap(s.tap())) }
+    let words = s.tile_words(p)
+    v.describe_label(words)
+    film.tip(mut v, words)
+}
+
+/// The size at which a line fits into `room`, and never less than 0.45 of `size`. `wide` says how wide the
+/// line is at a size. Small letters are a little wider for their size than large ones, so the widths
+/// alone would lead to one that is still too wide.
+fn shrunk(size: f32, room: f32, wide: |f32| -> f32) -> f32 {
+    let (least, full) = (size * 0.45, wide(size))
+    if full <= room || full <= 0.0 { return size }
+    let fit = (size * room / full).max(least)
+    while fit > least && wide(fit) > room { fit = (fit - 0.25).max(least) }
+    fit
+}
+
+/// The total over the name of the sheet. A long figure gets smaller, down to less than half.
+priv fn total_over_name<M>(reading: Option<Reading>, t: film.Tile, size: f32, room: f32, leading: bool, mut v: ui.View<M>) {
+    let (title, answer, color) = ("Calculator", DASH, t.dim())
+    if reading is .Some(r) {
+        title = r.title.clone()
+        if r.total is .Some(total) {
+            answer = total.answer.clone()
+            color = t.fg()
+        }
+    }
+    let fit = shrunk(size, room, { at => v.measure_text(answer, film.type_of(at * t.u(), .Bold)) })
+    v.col("figure", ui.Box { w: pt(room), h: .Hug, gap: 3.0 * t.u(), align: if leading { .Start } else { .Center } }) { mut v =>
+        let (shown, name) = (film.fitted(mut v, answer, fit * t.u(), .Bold, room), film.fitted(mut v, title, 8.5 * t.u(), .Semibold, room))
+        t.text(mut v, "answer", shown, fit, color, .Bold)
+        t.text(mut v, "name", name, 8.5, t.dim(), .Semibold)
+    }
+}
+
+/// The last lines with an answer, in the order of the sheet.
+fn last_rows(reading: Reading, count: u64) -> Vec<Row> {
+    let all = [row.clone() for row in reading.rows if row.answer is .Some(_) && row.kind != tally.LineKind.Heading && row.kind != tally.LineKind.Divider]
+    [all[i].clone() for i in (std.num.max(all.len(), count) - count)..all.len()]
+}
+
+/// What a line is called in the little room of the tile: its label where it has one ("Flights" for
+/// "Flights: $$1,240"), or else its text.
+fn row_name(row: Row) -> str {
+    if row.tokens.find({ one => one.kind == tally.TokenKind.Label }) is .Some(one) && one.len > 0 && one.at + one.len <= units(row.text) {
+        let label = trimmed(row.text[byte_of(row.text, one.at)..byte_of(row.text, one.at + one.len)], { c => is_gap(c) || c == ':' })
+        if label != "" { return label }
+    }
+    tidy(row.text)
+}
+
+/// What each of the last three lines is at the left, its answer at the right.
+priv fn last_lines<M>(reading: Option<Reading>, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    let (title, all): (str, Vec<Row>) = match reading { .Some(r) => (r.title.clone(), last_rows(r, 3)), .None => ("Calculator", []) }
+    v.col("lines", ui.Box { w: pt(room), h: .Hug, gap: 3.5 * u }) { mut v =>
+        if all.is_empty() {
+            let (name, none) = (film.fitted(mut v, title, 10.0 * u, .Semibold, room), film.fitted(mut v, "No answers yet", 8.5 * u, .Semibold, room))
+            t.text(mut v, "title", name, 10.0, t.fg(), .Semibold)
+            t.text(mut v, "none", none, 8.5, t.dim(), .Semibold)
+        }
+        for i in 0..all.len() {
+            let weight: film.Weight = if all[i].kind == .Subtotal { .Bold } else { .Semibold }
+            let answer = film.fitted(mut v, all[i].answer.clone() ?? "", 9.0 * u, weight, room)
+            let left = room - v.measure_text(answer, film.type_of(9.0 * u, weight)) - 8.0 * u
+            let name = if left > 8.0 * u { film.fitted(mut v, row_name(all[i]), 9.0 * u, .Medium, left) } else { "" }
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                t.text(mut v, "label", name, 9.0, t.dim(), .Medium)
+                t.text(mut v, "answer", answer, 9.0, t.fg(), weight)
+            }
+        }
+    }
+}

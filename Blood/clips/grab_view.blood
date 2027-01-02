@@ -1,0 +1,30 @@
+/// The sheet over the screen on which a box is drawn around what is to be read.
+namespace clips
+
+pub fn draw<M: std.Storable>(_win: Win, s: State, _p: prefs.Table, _w: world.World, _pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let .Some(g) = s.grab else { return }
+    v.key(.Escape, ui.Mods {}, wrap(.Cancel))
+    let sheet = v.open_stack("sheet", ui.Box { w: .Fill, h: .Fill })
+    v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.over_screen(film.BLACK, 0.25)) }) })
+    v.decorative()
+    if g.box() is .Some(b) {
+        v.col("place", at(b.x.to_f32(), b.y.to_f32())) { mut v =>
+            v.rect("box", ui.Box { style: v.style(ui.Style { bg: .Some(film.over_screen(film.WHITE, 0.12)), border_w: 1.5, border: .Some(film.paint(film.WHITE)) }), ..sized(b.w.to_f32(), b.h.to_f32()) })
+            v.decorative()
+        }
+    } else {
+        v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let look = ui.Style { bg: .Some(film.GROUND.fill()), radius: film.RADIUS_M, squircle: true, border_w: 1.0, border: .Some(film.GROUND.white(film.HAIRLINE)), pad: ui.Insets.xy(14.0, 0.0) }
+            v.row("hint", ui.Box { w: .Hug, h: pt(32.0), align: .Center, style: v.style(look) }) { mut v => film.words(mut v, "text", g.hint, 14.0, film.GROUND, 1.0, .Semibold) }
+        }
+    }
+    v.end(move sheet)
+    v.on_drag({ ev => match ev.kind {
+        .Start => .Some(wrap(.From { x: ev.x.to_f64(), y: ev.y.to_f64() }))
+        .Move => .Some(wrap(.To { x: ev.x.to_f64(), y: ev.y.to_f64() }))
+        .End => .Some(wrap(.Drawn))
+        // The press was taken away by something else: there is no box then.
+        .Cancel => .Some(wrap(.Cancel))
+    } })
+    v.describe_label(g.hint)
+}

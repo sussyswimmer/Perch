@@ -1,0 +1,100 @@
+/// What a notice shows: a symbol, a title over a line of detail, and sometimes a gauge at the right.
+namespace notch
+
+const MARGIN: f32 = 20.0
+const BETWEEN: f32 = 12.0
+
+/// Draws the notice into what is below the housing, as wide as the shape.
+fn Said.draw<M: std.Storable>(x: Said, wide: f32, w: world.World, pics: film.Pictures, mut v: ui.View<M>) {
+    let room = wide - MARGIN * 2.0
+    v.row("notice", ui.Box { w: .Fill, h: .Fill, gap: BETWEEN, align: .Center, pad: ui.Insets { left: MARGIN, right: MARGIN, specified: true } }) { mut v =>
+        match x {
+            .Charging { percent } => {
+                words(mut v, "Charging", "${percent}%", room - 30.0 - BETWEEN)
+                sign(mut v, "battery.100percent.bolt", 24.0)
+            }
+            .Low { percent } => {
+                sign(mut v, "battery.25percent", 24.0)
+                words(mut v, "${percent}% Battery", "Click to turn on Low Power Mode", room - 30.0 - BETWEEN)
+            }
+            .Download { path, size } => {
+                if !film.picture(mut v, "icon", pics, "notch file") { v.icon_styled("icon", path, ui.Size { w: 34.0, h: 34.0 }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {})) }
+                words(mut v, last(path), "${size} · Downloads", room - 34.0 - 24.0 - BETWEEN * 2.0)
+                sign(mut v, "checkmark.circle.fill", 20.0)
+            }
+            .Device { name, level } => {
+                sign(mut v, "headphones", 22.0)
+                words(mut v, name, "Connected", room - 28.0 - 36.0 - BETWEEN * 2.0)
+                if level is .Some(full) {
+                    let percent = (full * 100.0).round().to_i64()
+                    v.stack("battery", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+                        face().ring(mut v, "ring", 36.0, full, film.paint(film.INK), 3.5)
+                        v.row("number", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => film.number(mut v, "of", "${percent}", 11.0, BLACK) }
+                    }
+                    v.describe_label("Battery ${percent} percent")
+                }
+            }
+            .Volume { level } => gauge(mut v, if level < 0.01 { "speaker.slash.fill" } else if level < 0.5 { "speaker.wave.1.fill" } else { "speaker.wave.3.fill" }, level, room)
+            .Keyboard { level } => gauge(mut v, if level < 0.01 { "light.min" } else { "light.max" }, level, room)
+            .Info { symbol, title, detail } => {
+                sign(mut v, symbol, 20.0)
+                words(mut v, title, detail, room - 26.0 - BETWEEN)
+            }
+            .Done { title } => {
+                sign(mut v, "bell.fill", 20.0)
+                words(mut v, title, "Time is up", room - 26.0 - BETWEEN)
+            }
+            .Blocked { name, until } => {
+                sign(mut v, "lock.fill", 18.0)
+                v.col("words", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                    film.words(mut v, "title", fit(mut v, "${name} is blocked", 14.0, room - 24.0 - BETWEEN), 14.0, BLACK, 1.0, .Semibold)
+                    film.number(mut v, "left", "${clock(until - w.now())} of focus left", 12.0, BLACK, film.SECONDARY)
+                }
+            }
+        }
+    }
+}
+
+priv fn sign<M>(mut v: ui.View<M>, name: str, size: f32) { film.symbol(mut v, "symbol", name, size, BLACK) }
+
+/// The title over its detail, each on one line of at most `room`.
+priv fn words<M>(mut v: ui.View<M>, title: str, detail: str, room: f32) {
+    v.col("words", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+        film.words(mut v, "title", fit(mut v, title, 15.0, room), 15.0, BLACK, 1.0, .Semibold)
+        film.words(mut v, "detail", film.fitted(mut v, detail, 12.0, .Medium, room), 12.0, BLACK, film.SECONDARY, .Medium)
+    }
+}
+
+priv fn gauge<M>(mut v: ui.View<M>, symbol: str, level: f64, room: f32) {
+    v.row("sign", ui.Box { w: .Fixed { pt: 26.0 }, justify: .Center }) { mut v => film.symbol(mut v, "symbol", symbol, 16.0, BLACK) }
+    face().meter(mut v, "level", ui.Size { w: room - 26.0 - BETWEEN, h: 8.0 }, level, film.paint(film.INK), 16)
+}
+
+/// `text` in at most `room` points. A longer one loses its middle, so the ending of a file stays.
+priv fn fit<M>(mut v: ui.View<M>, text: str, size: f32, room: f32) -> str {
+    let font = film.type_of(size, .Semibold)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() && cuts.len() < 400 { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    let all = cuts.len() - 1
+    // The most letters that fit, half of them from each end.
+    let low: u64 = 0
+    let high = all
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if v.measure_text(without_middle(text, cuts, middle), font) <= room { low = middle } else { high = middle }
+    }
+    without_middle(text, cuts, low)
+}
+
+fn without_middle(text: str, cuts: [u64], keep: u64) -> str {
+    let all = cuts.len() - 1
+    let front = (keep + 1) / 2
+    "${text[0..cuts[front]].trim_end()}\u{2026}${text[cuts[all - (keep - front)]..text.len()].trim_start()}"
+}
+
+/// The name of a file, without the folders before it.
+fn last(path: str) -> str {
+    let parts = std.text.split(path, "/")
+    parts[parts.len() - 1].clone()
+}

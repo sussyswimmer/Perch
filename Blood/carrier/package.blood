@@ -1,0 +1,17 @@
+/// Pictures from a phone over the local network, how they arrive on the screen, and the tool wheel:
+/// the rules of the small server, the arrivals as functions of time, and the three settings panes.
+Package {
+    name: "carrier"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "film" }
+        Dep { name: "layout" }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+}

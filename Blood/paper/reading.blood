@@ -1,0 +1,105 @@
+/// A sheet read outside its window: its lines with their answers, for copying and saving it in another
+/// form and for the tile.
+namespace paper
+
+@derive(Eq, Show)
+pub struct Row {
+    pub text: str
+    pub answer: Option<str> = Option.None
+    pub kind: tally.LineKind
+    pub tokens: Vec<tally.Span> = []
+}
+
+@derive(Eq, Show)
+pub struct Figure { pub name: str, pub answer: str }
+
+@derive(Eq, Show)
+pub struct Reading {
+    pub title: str
+    pub rows: Vec<Row>
+    /// The figure at the foot, if the sheet adds up to one.
+    pub total: Option<Figure> = Option.None
+}
+
+pub fn total_name(mode: tally.TotalMode) -> str {
+    match mode { .Sum => "Total", .Average => "Average", .Count => "Count", .Median => "Median" }
+}
+
+fn Row.is_filled(r: Row) -> bool { r.answer is .Some(_) || !trimmed(r.text, { c => is_gap(c) }).is_empty() }
+
+/// What a line is to the calculator.
+fn Line.input(l: Line) -> tally.LineInput {
+    let split = tally.split_references(l.text)
+    tally.LineInput { id: l.id.clone(), text: split.text, references: split.references, decimals: l.decimals }
+}
+
+fn Sheet.inputs(s: Sheet) -> Vec<tally.LineInput> { [l.input() for l in s.lines] }
+
+/// The sheet with its answers. A reference reads as the answer of its line, as long as that line stands
+/// above.
+fn Sheet.reading(s: Sheet, e: tally.Engine, results: [tally.LineResult]) -> Reading {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..results.len() { places.insert(results[i].id.clone(), i) }
+    let rows: Vec<Row> = []
+    for i in 0..s.lines.len() {
+        let split = tally.split_references(s.lines[i].text)
+        let .Some(at) = places.lookup(s.lines[i].id) else {
+            rows.push(Row { text: split.text.replace(tally.REFERENCE_MARK, ""), kind: .Empty })
+            continue
+        }
+        let r = results[at]
+        let answers = [answer_above(results, places.lookup(id), i) for id in split.references]
+        let (text, tokens) = written(split.text, answers, r.tokens)
+        rows.push(Row { text, answer: r.answer.clone(), kind: r.kind, tokens })
+    }
+    let total: Option<Figure> = match e.summary(results, s.total) {
+        .Some(shown) => .Some(Figure { name: total_name(s.total), answer: shown.answer.clone() })
+        .None => .None
+    }
+    Reading { title: s.title(), rows, total }
+}
+
+priv fn answer_above(results: [tally.LineResult], place: Option<u64>, line: u64) -> str {
+    let .Some(at) = place else { return "" }
+    if at < line { results[at].answer.clone() ?? "" } else { "" }
+}
+
+/// The text with the answers in the place of its marks, and the stretches moved along with it.
+priv fn written(text: str, answers: [str], tokens: [tally.Span]) -> (str, Vec<tally.Span>) {
+    if answers.is_empty() { return (text.clone(), [t for t in tokens]) }
+    let out = ""
+    // Where each mark stood, and how much longer its answer is.
+    let grown: Vec<(u64, i64)> = []
+    let (at, unit, seen): (u64, u64, u64) = (0, 0, 0)
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        if c.c == MARK {
+            let piece = if seen < answers.len() { answers[seen].clone() } else { "" }
+            seen += 1
+            out.push(piece)
+            grown.push((unit, units(piece).to_i64() - 1))
+        } else { out.push(text[at..at + c.len]) }
+        unit += if c.len == 4 { 2 } else { 1 }
+        at += c.len
+    }
+    let moved: Vec<tally.Span> = []
+    for t in tokens {
+        let from = shifted(grown, t.at)
+        moved.push(tally.Span { at: from, len: std.num.max(shifted(grown, t.at + t.len), from) - from, kind: t.kind })
+    }
+    (out, moved)
+}
+
+priv fn shifted(grown: [(u64, i64)], place: u64) -> u64 {
+    let out = place.to_i64()
+    for (at, by) in grown { if at < place { out += by } }
+    std.num.max(out, 0).to_u64()
+}
+
+/// A heading without its signs.
+pub fn heading_text(text: str) -> str {
+    let clean = trimmed(text, { c => is_gap(c) })
+    let at: u64 = 0
+    while at < clean.len() && clean.byte(at) == '#' { at += 1 }
+    trimmed(clean[at..], { c => is_gap(c) })
+}

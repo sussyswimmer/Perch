@@ -1,0 +1,121 @@
+/// What the hands send where, and what they make of macOS's answers.
+namespace outside_mac
+
+test "the corners are written down in the way the Swift app reads them" {
+    assert words_for("com.example.perch", [("wvous-tl-corner", 2), ("wvous-br-corner", 14)]) == [
+        "write", "com.example.perch", "system.savedCorners", "-dict", "wvous-tl-corner", "-int", "2", "wvous-br-corner", "-int", "14"
+    ]
+}
+
+test "the corners come back from what the tool prints" {
+    let text = "{\n    \"wvous-bl-corner\" = 4;\n    \"wvous-tl-corner\" = 2;\n}\n"
+    assert read_corners(text) == [("wvous-bl-corner", 4), ("wvous-tl-corner", 2)]
+    // Nothing saved, nothing to do, and no key of someone else.
+    assert read_corners("").is_empty()
+    assert read_corners("{\n    \"wvous-bl-corner\" = 1;\n    \"autohide\" = 7;\n    \"wvous-tl-corner\" = no;\n}").is_empty()
+}
+
+test "corners that go off a second time keep what was saved the first time" {
+    let first = joined([("wvous-tl-corner", 2), ("wvous-br-corner", 14)], [])
+    assert first == [("wvous-tl-corner", 2), ("wvous-br-corner", 14)]
+    // Since then the person gave one corner a new use and another one its first.
+    let second = joined([("wvous-bl-corner", 4), ("wvous-br-corner", 5)], first)
+    assert second == [("wvous-bl-corner", 4), ("wvous-br-corner", 5), ("wvous-tl-corner", 2)]
+    let list: Vec<(str, i64)> = []
+    assert turn_corners(false, [("wvous-bl-corner", 4)], first, { _ => true }, { corners => list = joined(corners, []); true })
+    assert list == [("wvous-bl-corner", 4), ("wvous-tl-corner", 2), ("wvous-br-corner", 14)]
+}
+
+test "a saved list that does not come out this time is not taken for an empty one" {
+    let text = "{\n    \"wvous-tl-corner\" = 2;\n}\n"
+    let read = mac_system.Ran { status: 0, out: text.clone(), why: "", late: false }
+    assert kept_from(read, { || true }) == .Some([("wvous-tl-corner", 2)])
+    // The tool could not be started, ended badly, or was stopped in the middle.
+    for failed in [mac_system.Ran { status: -1, out: "", ..read.clone() }, mac_system.Ran { status: 1, out: "", ..read.clone() }, mac_system.Ran { late: true, ..read.clone() }] {
+        assert kept_from(failed, { || true }) is .None
+        assert kept_from(failed, { || false }) == .Some([])
+    }
+}
+
+test "the saved corners go only when they are back, and no corner goes unsaved" {
+    let first: Vec<(str, i64)> = [("wvous-tl-corner", 2)]
+    let (list, corners) = (first.clone(), first.clone())
+    assert !turn_corners(true, [], first, { _ => false }, { l => list = joined(l, []); true }) && list == first
+    assert turn_corners(true, [], first, { c => corners = joined(c, []); true }, { l => list = joined(l, []); true }) && list.is_empty() && corners == first
+    assert !turn_corners(false, first, [], { c => corners = joined(c, []); true }, { _ => false }) && corners == first
+    assert turn_corners(false, first, [], { c => corners = joined(c, []); true }, { _ => true }) && corners == [("wvous-tl-corner", 1)]
+}
+
+test "only Safari and Chrome are asked for an address" {
+    assert script_for("com.apple.Safari") == .Some("tell application \"Safari\" to return URL of current tab of front window")
+    assert script_for("com.google.Chrome") == .Some("tell application \"Google Chrome\" to return URL of active tab of front window")
+    assert script_for("org.mozilla.firefox") is .None
+    for id in outside.BROWSERS { assert script_for(id) is .Some(_) }
+}
+
+test "an event keeps its color, and gets gray without one" {
+    let e = mac_system.Event { id: "a", title: "Design review", start: 1000.0, end: 4600.0, all_day: false, calendar: "Work", color: .Some((0.2, 0.4, 0.6)), place: "Room 3" }
+    assert event_of(e) == outside.Event { id: "a", title: "Design review", start: 1000.0, end: 4600.0, color: layout.Rgb { r: 0.2, g: 0.4, b: 0.6 }, place: "Room 3" }
+    assert event_of(mac_system.Event { color: .None, ..e.clone() }).color == layout.Rgb { r: 0.5, g: 0.5, b: 0.5 }
+}
+
+test "access has the same three answers" {
+    assert known_access(.NotAsked) == .NotAsked && known_access(.Granted) == .Granted && known_access(.Denied) == .Denied
+}
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+priv layer Both = { Work, Loop, NoWindows }
+
+/// Half an hour of the first day of 1970, where the clock of the test stands.
+priv fn counted() -> std.BTreeMap<str, std.BTreeMap<str, f64>> {
+    let (days, day) = (std.BTreeMap.new<str, std.BTreeMap<str, f64>>(), std.BTreeMap.new<str, f64>())
+    day.insert("/A.app", 1800.0)
+    days.insert("1970-01-01", day)
+    days
+}
+
+/// Only reads, and writes into a folder of its own. It asks macOS for no leave and the network for nothing.
+@target(os: "macos")
+test "a Mac tells its switches, its habits and its calendars" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 12 }
+        let p = prefs.Table.new()
+        let w = world.World.new(1000.0)
+        w.dir = "/tmp/perch-outside-test"
+        let out = mac.Out.new<outside.Msg, Job>()
+        let h = start(p, w, door, mut out)
+        let s = outside.State {}
+        take(mut h, .LookIdle, s, p, w, door, mut out)
+        assert out.heard[0] is .Idle(seconds) && seconds >= 0.0
+        take(mut h, .CalendarAccess, s, p, w, door, mut out)
+        assert out.heard[1] is .CalendarIs(_) && !(h.store is .None)
+        for ask in [
+            outside.Ask.LookAround, .ReadSwitches { all: true }, .ReadSwitches { all: false }, .NameApps(["com.apple.Safari", "com.example.gone"])
+            .WriteUsage(counted()), .ReadUsage, .FlipSystem { id: "nothing" }, .ReadSite { pid: 1, bundle_id: "org.mozilla.firefox" }
+        ] { take(mut h, ask, s, p, w, door, mut out) }
+        assert out.jobs.len() == 7 && out.long.len() == 1
+        let told: Vec<outside.Msg> = []
+        for job in out.jobs { work(job, door, { move m => told.push(move m) }) }
+        for job in out.long { work(job, door, { move m => told.push(move m) }) }
+        assert told[0] is .Habits(r) && r.first_day >= 1 && r.first_day <= 7 && r.first_week >= 1 && r.first_week <= 7
+            && r.weekend.len() >= 1 && r.weekend.len() <= 2 && r.weekend.all({ d => d >= 1 && d <= 7 })
+        assert told[1] is .Switches(known) && known.len() == 11
+        assert told[2] is .Switches(some) && some.len() == 2
+        assert told[3] is .AppsNamed(apps) && apps.len() == 1 && apps[0].name == "Safari"
+        assert told[4] == .UsageSaved { well: true } && told[5] == .UsageRead(counted())
+        // The file has the day as this Mac's calendar counts it, which here is the common one.
+        assert day_name(0, w.here) == "1970-01-01" && day_name(20_454, w.here) == "2026-01-01"
+        assert told[6] is .Flipped { was, done, .. } && was is .None && !done
+        assert told[7] is .Site { address, .. } && address == ""
+        end(mut h, s)
+        assert h.ear is .None
+    }
+}

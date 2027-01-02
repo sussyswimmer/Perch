@@ -1,0 +1,184 @@
+/// What the dock knows, hears and asks for.
+namespace dock
+
+/// One open app.
+@derive(Eq, Show)
+pub struct Running {
+    pub pid: i32
+    pub name: str
+    pub bundle_id: str
+    /// The app's own place, past any link.
+    pub path: str
+    pub hidden: bool = false
+}
+
+/// A press on a piece of the bar, and the drag it may become.
+@derive(Eq, Show)
+pub struct Drag {
+    pub id: str
+    /// How far the pointer went to the side since the press.
+    pub pulled: f64 = 0.0
+    /// How far the piece's own place has moved, through the neighbors it passed.
+    pub moved: f64 = 0.0
+    /// The farthest the pointer was from the press.
+    pub far: f64 = 0.0
+    /// The piece follows the pointer.
+    pub live: bool = false
+    /// Letting go now takes the piece out of the dock.
+    pub removing: bool = false
+}
+
+pub struct State {
+    pub layout: layout.Layout
+    pub running: Vec<Running> = []
+    pub front: str = ""
+    /// Apps asked to open that are not there yet, with the time they stop being dimmed.
+    pub launching: Vec<(str, f64)> = []
+    /// The bundle identifier of each path asked about so far; empty for one that has none.
+    pub bundles: std.Map<str, str>
+    pub names: std.Map<str, str>
+    /// The apps whose icon is not their own any more, so that it can be taken back.
+    pub own_icons: Vec<str> = []
+    pub screen: ui.Size = ui.Size { w: 1440.0, h: 900.0 }
+    pub editing: bool = false
+    pub drag: Option<Drag> = Option.None
+    /// The user asked macOS for less motion, so nothing grows.
+    pub still: bool = false
+    /// Music is playing, so its tile is worth showing.
+    pub playing: bool = false
+    /// The bar is below the edge of the screen.
+    pub hidden: bool = false
+    /// When the pointer left the bar; 0 while it is there.
+    pub left_at: f64 = 0.0
+    /// The look taken from the song that plays, in place of the Space's own.
+    pub song: Option<layout.Look> = Option.None
+    /// Something that belongs to the bar is open above it, so it stays.
+    pub held: bool = false
+    /// Something stands where the numbered keys of the Spaces are, so they step aside for it.
+    pub covered: bool = false
+    /// The id of the piece under the pointer, or empty.
+    pub over: str = ""
+    /// The id of the tile that files are held over and that would take them, or empty.
+    pub aim: str = ""
+}
+
+pub fn State.new(move l: layout.Layout) -> State { State { layout: move l, bundles: std.Map.new(), names: std.Map.new() } }
+
+/// The look the bar is drawn with.
+pub fn State.look(s: State) -> layout.Look { if s.song is .Some(one) { one.clone() } else { s.layout.space().look.clone() } }
+
+@derive(Eq, Show)
+pub enum Msg {
+    /// The open apps, each time one comes or goes.
+    Apps { running: Vec<Running>, front: str }
+    /// What a path turned out to be.
+    Known { path: str, bundle_id: str, name: str }
+    /// An app did not open.
+    Failed { path: str, detail: str }
+    Screen { w: f32, h: f32 }
+    /// A second has passed.
+    Second
+    /// Where the pointer is, from the lower left corner of the main screen.
+    Pointer { x: f64, y: f64 }
+
+    Open { path: str }
+    Hide { path: str }
+    Quit { path: str }
+    Reveal { path: str }
+    /// Gives an open app a place in the dock.
+    Keep { path: str }
+    CustomizeIcon { path: str }
+    ResetIcon { path: str }
+
+    /// A right click on a piece of the bar. With no id it is the bar itself.
+    Menu { id: str }
+    SpaceMenu(u64)
+    SpacesMenu
+    Edit(bool)
+    Library { presets: bool }
+    /// Opens the settings window on one of its panes, or where it was.
+    Settings { pane: str }
+    QuitPerch
+
+    Move { id: str, by: i64 }
+    Remove { id: str }
+    Resize { id: str, size: layout.Size }
+    /// A gap after a tile, or where gaps go.
+    AddGap { after: str, style: layout.Gap }
+    SetLine { id: str, on: bool }
+    /// Puts an app into a group, or into a new one when none is named.
+    Group { path: str, into: str }
+    /// Asks which app a tile without one is to show.
+    ChooseApp { id: str }
+    Chosen { id: str, path: str }
+    /// Asks for an address: for a new link, or for the link tile named.
+    AskLink { id: str }
+    Link { id: str, address: str, name: str }
+    /// Opens the address of a link tile, or asks for one.
+    Follow { id: str }
+    Copy { text: str }
+
+    Press { id: str }
+    Pull { dx: f64, dy: f64 }
+    LetGo
+    Cancel
+    /// The pointer came to another piece, or to none.
+    Over { id: str }
+    /// Something is held over the bar, at a point of its window from the upper left. `files` is false
+    /// when there is no file with it.
+    Aimed { x: f64, y: f64, files: bool }
+    /// It was taken away again.
+    AimLost
+    /// Something dropped on the bar, at a point of its window from the upper left. Apps count as files.
+    Dropped { x: f64, y: f64, files: Vec<str>, folders: Vec<str>, link: str }
+
+    Select(u64)
+    AddSpace { copy: bool }
+    /// A copy of a Space that may not be the one shown.
+    CopySpace(u64)
+    AskDelete(u64)
+    Delete { space: str }
+
+    /// A new tile at the end of the bar, from the Library. A folder brings its path, a link its name too.
+    AddTile { kind: layout.Kind, size: layout.Size, path: str, label: str }
+    /// Lays the bar out like the preset of this name, or as it was before that.
+    UsePreset(str)
+    UndoPreset
+    /// What a tile keeps beside its kind: a style, a range, its cities.
+    SetLabel { id: str, label: Option<str> }
+    /// A layout that was changed elsewhere, to be shown and saved.
+    Take(layout.Layout)
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// Reads the bundle identifier and the name of a path.
+    Learn { path: str }
+    Open { path: str, bundle_id: str }
+    /// Opens files with the app they were dropped on.
+    OpenWith { path: str, files: Vec<str> }
+    Hide { pid: i32 }
+    Quit { pid: i32 }
+    Reveal { path: str }
+    OpenAddress { address: str }
+    Copy { text: str }
+    SaveLayout
+    Tell { symbol: str, title: str, detail: str, seconds: f64 }
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    /// Answered with `.Link` under the same id.
+    AskLink { id: str, address: str, name: str }
+    /// Answered with `.Chosen` under the same id.
+    ChooseApp { id: str }
+    Library { presets: bool }
+    Settings { pane: str }
+    CustomizeIcon { path: str }
+    ResetIcon { path: str }
+    /// Files were let go over a tile that has a use for them.
+    DroppedOn { tile: layout.Tile, files: Vec<str> }
+    /// Puts files on the shelf.
+    Shelve { files: Vec<str> }
+    /// Moves the bar over the edge of the screen, or below it.
+    Slide { up: bool }
+    QuitPerch
+}

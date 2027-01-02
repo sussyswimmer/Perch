@@ -1,0 +1,237 @@
+namespace sweeper
+
+const TOOL: str = "/made/mac/disk/Applications/Tool.app"
+
+fn tool() -> cleaner.AppEntry { cleaner.AppEntry { path: TOOL, name: "Tool", bundle_id: "org.made.tool", version: "1.2", executable: .Some("Tool") } }
+
+/// What the window lists for the app, all of it ticked.
+fn parts_of(app: cleaner.AppEntry) -> Vec<cleaner.Item> needs { std.sys.Fs } {
+    for m in work_out(.Parts { app: app.clone(), index: .None }).heard { if m is .Parts { rows, .. } { return [cleaner.Item { chosen: r.selectable(), ..r.clone() } for r in rows] } }
+    []
+}
+
+fn open_tool() -> cleaner.Answers {
+    let answers = made_mac()
+    answers.running = [cleaner.Running { id: .Some("org.made.tool"), name: "Tool" }]
+    answers
+}
+
+test "uninstalling moves the app first and then what the question listed" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let parts = parts_of(tool())
+        assert parts.any({ r => r.path == TOOL }) && parts.any({ r => r.path == "$LIB/Application Support/org.made.tool" })
+        let heard = work_out(.AskApp { app: tool(), parts: parts.clone(), reset: false }).heard
+        let .Asked(sheet) = heard[0] else { std.test.fail_msg("no question"); return }
+        assert sheet.rows.len() == parts.filter({ r => r.chosen }).len()
+        let done = work_out(.MoveApp { app: tool(), rows: sheet.rows.clone(), reset: false })
+        let .AppMoved { outcome, .. } = done.heard[0] else { std.test.fail_msg("no end"); return }
+        assert done.lines[0] == "trash $TOOL"
+        assert outcome.gone && !outcome.held && outcome.result.failed == 0
+        assert outcome.result.bytes == cleaner.total(sheet.rows)
+        assert !cleaner.is_there(TOOL) && !cleaner.is_there("$LIB/Application Support/org.made.tool")
+        assert cleaner.is_there("$LIB/Application Support/com.gone.app") && cleaner.is_there("$HOME/Documents/letter.txt")
+    }
+}
+
+test "an uninstall that has to end keeps the data as long as the app is there" {
+    let seen: Vec<u64> = []
+    for asks: u64 in 0..40 {
+        provide { std.sys.MemFs } {
+            fill()?
+            let parts = [r.clone() for r in parts_of(tool()) if r.chosen]
+            let done = provide { cleaner.Stop.After(asks) } { work_until(.MoveApp { app: tool(), rows: parts.clone(), reset: false }, "", made_mac()) }
+            let .AppMoved { outcome, .. } = done.heard[0] else { std.test.fail_msg("no end"); return }
+            // A row that stands for many goes file by file, and their folder stays.
+            let files: Vec<str> = []
+            for r in parts { if r.members.is_empty() { files.push(r.path.clone()) } else { files.append_cloned(r.members) } }
+            let left = files.filter({ path => cleaner.is_there(path) }).len()
+            assert done.lines == ["trash ${files[i]}" for i in 0..(files.len() - left)] && outcome.result.moved == done.lines.len().to_i64()
+            assert outcome.gone == !cleaner.is_there(TOOL) && (outcome.gone || left == files.len())
+            if !seen.contains(left) { seen.push(left) }
+            if asks == 39 { assert seen == [files.len() - i for i in 0..=files.len()] }
+        }
+    }
+}
+
+test "a reset leaves the app where it is" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let heard = work_out(.AskApp { app: tool(), parts: parts_of(tool()), reset: true }).heard
+        let .Asked(sheet) = heard[0] else { std.test.fail_msg("no question"); return }
+        assert !sheet.rows.any({ r => r.path == TOOL })
+        let done = work_out(.MoveApp { app: tool(), rows: sheet.rows.clone(), reset: true })
+        assert !done.lines.is_empty() && !done.lines.contains("trash $TOOL")
+        assert cleaner.is_there(TOOL) && !cleaner.is_there("$LIB/Application Support/org.made.tool")
+    }
+}
+
+test "an app that is open is not asked about, and one opened after the question stays with its data" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let parts = parts_of(tool())
+        for reset in [false, true] {
+            let asked = work_with(.AskApp { app: tool(), parts: parts.clone(), reset }, "", open_tool())
+            let .NotAsked { note, gone, .. } = asked.heard[0] else { std.test.fail_msg("it asked"); return }
+            assert note == .Some("Quit Tool first.") && !gone
+            let done = work_with(.MoveApp { app: tool(), rows: parts.clone(), reset }, "", open_tool())
+            assert done.heard[0] is .AppOpened { .. } && done.lines.is_empty()
+        }
+        assert cleaner.is_there(TOOL) && cleaner.is_there("$LIB/Application Support/org.made.tool")
+    }
+}
+
+test "when the app can't go its data stays" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let parts = parts_of(tool())
+        // The app turned into a link to somewhere else.
+        std.sys.Fs.rename(TOOL, "$AWAY/Tool.app")?
+        link(TOOL, "$AWAY/Tool.app")?
+        let done = work_out(.MoveApp { app: tool(), rows: parts.clone(), reset: false })
+        let .AppMoved { outcome, .. } = done.heard[0] else { std.test.fail_msg("no end"); return }
+        assert outcome.held && !outcome.gone && outcome.result.moved == 0 && done.lines.is_empty()
+        assert cleaner.is_there("$AWAY/Tool.app/Contents/Info.plist") && cleaner.is_there("$LIB/Application Support/org.made.tool")
+    }
+}
+
+test "an app that went by itself leaves its data to ask about, or nothing" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let parts = parts_of(tool())
+        std.sys.Fs.rename(TOOL, "$AWAY/Tool.app")?
+        let .Asked(sheet) = work_out(.AskApp { app: tool(), parts: parts.clone(), reset: false }).heard[0] else { std.test.fail_msg("no question"); return }
+        assert !sheet.rows.is_empty() && !sheet.rows.any({ r => r.path == TOOL })
+        let only = [cleaner.Item { chosen: r.path == TOOL, ..r.clone() } for r in parts]
+        let .NotAsked { note, gone, .. } = work_out(.AskApp { app: tool(), parts: only, reset: false }).heard[0] else { std.test.fail_msg("it asked"); return }
+        assert gone && note == .Some("Tool is already gone.")
+    }
+}
+
+test "an app on the skip list stays, with its data" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let done = work_with(.AskApp { app: tool(), parts: parts_of(tool()), reset: false }, TOOL, made_mac())
+        let .NotAsked { note, gone, .. } = done.heard[0] else { std.test.fail_msg("it asked"); return }
+        assert !gone && note == .Some("Tool is on your skip list, so it stays, with its data.")
+        // Put on the list after the question.
+        let moved = work_with(.MoveApp { app: tool(), rows: parts_of(tool()), reset: false }, TOOL, made_mac())
+        let .AppMoved { outcome, .. } = moved.heard[0] else { std.test.fail_msg("no end"); return }
+        assert outcome.held && moved.lines.is_empty()
+    }
+}
+
+test "leftovers that went are named, and those that stayed are not" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let gone = row(.Leftovers, "$LIB/Application Support/com.gone.app")
+        let other = row(.Leftovers, "$HOME/Documents/letter.txt")
+        let done = work_out(.MoveOrphans { rows: [gone.clone(), other] })
+        let .OrphansMoved { gone: names, result } = done.heard[0] else { std.test.fail_msg("no end"); return }
+        assert names == [gone.id()] && result.moved == 1 && result.failed == 1
+    }
+}
+
+/// The commands a button may start, word for word.
+test "programs get fixed arguments" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let answers = made_mac()
+        answers.programs = ["/opt/homebrew/bin/brew"]
+        for line in ["/opt/homebrew/bin/brew cleanup", "/usr/bin/xcrun simctl delete unavailable", "/usr/bin/tmutil thinlocalsnapshots / 999999999999 4"] { answers.output.insert(line.clone(), cleaner.Ran { status: 0, output: "" }) }
+        for (action, text) in [(cleaner.Action.BrewCleanup, "Homebrew has nothing more to remove."), (.DeleteSimulators, "Deleted the unavailable simulators."), (.FreePurgeable, "Removed the local snapshots. macOS shows the room as free in a minute or two.")] {
+            let one = row(.Homebrew, "")
+            one.action = .Some(action)
+            let done = work_with(.Act { row: one }, "", answers)
+            let .Acted { said, .. } = done.heard[0] else { std.test.fail_msg("no end"); return }
+            assert said == text && done.lines.is_empty()
+        }
+        let trash = row(.Trash, "")
+        trash.action = .Some(.EmptyTrash)
+        assert work_with(.Act { row: trash }, "", answers).lines == ["script tell application \"Finder\" to empty trash"]
+        // A row without a button starts nothing.
+        let plain = work_with(.Act { row: row(.Trash, "") }, "", answers)
+        assert plain.heard.is_empty() && plain.lines.is_empty()
+    }
+}
+
+test "Homebrew is not started for an app that is open" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let command = cleaner.Command { program: "/opt/homebrew/bin/brew", args: ["uninstall", "--cask", "--zap", "tool"] }
+        let answers = open_tool()
+        answers.output.insert("/opt/homebrew/bin/brew uninstall --cask --zap tool", cleaner.Ran { status: 0, output: "" })
+        assert work_with(.Zap { app: tool(), command: command.clone() }, "", answers).heard[0] is .Zapped { status: -1, gone: false, .. }
+        answers.running = []
+        assert work_with(.Zap { app: tool(), command }, "", answers).heard[0] is .Zapped { status: 0, gone: false, .. }
+    }
+}
+
+test "the skip list gets the path once" {
+    provide { std.sys.MemFs } {
+        let first = work_with(.Skip { path: "$HOME/Downloads/old.dmg" }, "~/a", made_mac()).heard
+        let .Skipped { from, text, .. } = first[0] else { std.test.fail_msg("no answer"); return }
+        assert from == "~/a" && text == "~/a\n~/Downloads/old.dmg"
+        let again = work_with(.Skip { path: "$HOME/Downloads/old.dmg" }, text, made_mac()).heard
+        assert again[0] is .Skipped { text: same, .. } && same == text
+    }
+}
+
+/// Servers that answer with what a test wrote.
+layer Tools.Served(pages: Vec<(str, Reply)>, log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Tools {
+    fn trash(path: str) -> bool { false }
+    fn disks() -> Vec<str> { [] }
+    fn script(text: str) -> bool { false }
+    fn quit(bundle_id: str) {}
+    fn fetch(addresses: Vec<str>) -> Vec<Reply> {
+        let out: Vec<Reply> = []
+        for one in addresses {
+            log.with_mutex { mut l => l.push(one.clone()) }
+            let answer = Reply {}
+            for (known, page) in pages { if known == one { answer = page.clone() } }
+            out.push(answer)
+        }
+        out
+    }
+    fn macos() -> (i64, i64, i64) { (15, 0, 0) }
+    fn order(a: str, b: str) -> std.Ordering { updates.numeric_order(a.lower(), b.lower()) }
+    fn weekly() -> Option<f64> { .None }
+    fn keep_weekly(at: f64) {}
+    fn made_up() -> Option<str> { .Some(TOP) }
+}
+
+const FEED: str = "<?xml version=\"1.0\"?><rss xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\" version=\"2.0\"><channel><item><sparkle:version>20</sparkle:version><sparkle:shortVersionString>2.0</sparkle:shortVersionString></item></channel></rss>"
+
+fn made_app(name: str, source: cleaner.AppSource, cask: Option<str>) -> cleaner.AppEntry {
+    cleaner.AppEntry { path: "$TOP/Applications/$name.app", name: name.clone(), bundle_id: "org.made.${name.lower()}", version: "1.2", source, cask: cask.clone() }
+}
+
+test "each app is asked about at its own place, and nothing is changed" {
+    provide { std.sys.MemFs } {
+        app_at("$TOP/Applications/Feed.app", "org.made.feed", "<key>SUFeedURL</key><string>http://updates.made.org/feed.xml</string>")?
+        app_at("$TOP/Applications/Late.app", "org.made.late", "<key>SUFeedURL</key><string>https://updates.made.org/late.xml</string>")?
+        app_at("$TOP/Applications/Shop.app", "org.made.shop", "")?
+        app_at("$TOP/Applications/Brewed.app", "org.made.brewed", "<key>SUFeedURL</key><string>https://updates.made.org/brewed.xml</string>")?
+        app_at("$TOP/Applications/Quiet.app", "org.made.quiet", "")?
+        let apps = [made_app("Feed", .Direct, .None), made_app("Late", .Direct, .None), made_app("Shop", .AppStore, .None), made_app("Brewed", .Homebrew, .Some("brewed")), made_app("Quiet", .Direct, .None)]
+        let answers = made_mac()
+        answers.programs = ["/opt/homebrew/bin/brew"]
+        // Homebrew ends with an error here, and its list counts all the same.
+        answers.output.insert("/opt/homebrew/bin/brew outdated --cask --json=v2", cleaner.Ran { status: 1, output: "{\"formulae\":[],\"casks\":[{\"name\":\"brewed\",\"installed_versions\":[\"1.2\"],\"current_version\":\"3.0\"}]}" })
+        let pages = [
+            ("https://updates.made.org/feed.xml", Reply { status: 200, body: std.bytes.of_str(FEED) })
+            ("https://updates.made.org/late.xml", Reply { status: 404, body: std.bytes.of_str(FEED) })
+            (updates.store_address("org.made.shop"), Reply { status: 200, body: std.bytes.of_str("{\"resultCount\":1,\"results\":[{\"version\":\"1.5\",\"trackId\":77}]}") })
+        ]
+        let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+        let heard: Vec<Msg> = []
+        provide { cleaner.Mac.Test(answers), cleaner.Stop.Never, Tools.Served(pages.to_vec(), log) } { run_errand(made_order(.Check { ticket: 3, apps: apps.to_vec() }, ""), { move m => heard.push(move m) }) }
+        let asked = log.with_mutex { mut l => l.clone() }
+        std.sync.Shared.release_mutex(move log)
+        // Not the cask's feed, and not the app that names no place.
+        assert asked == ["https://updates.made.org/feed.xml", "https://updates.made.org/late.xml", updates.store_address("org.made.shop")]
+        let .Checked { ticket, found } = heard[0] else { std.test.fail_msg("no answer"); return }
+        assert ticket == 3 && [u.name.clone() for u in found] == ["Brewed", "Feed", "Shop"]
+        assert [u.latest.clone() for u in found] == ["3.0", "2.0", "1.5"]
+    }
+}

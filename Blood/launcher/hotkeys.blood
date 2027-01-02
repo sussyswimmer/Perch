@@ -1,0 +1,112 @@
+/// Every hot key of the Launcher and the features beside it. A combination that macOS holds for a
+/// shortcut of its own is never taken: the system's shortcut keeps working, and Settings says that the
+/// key is taken.
+namespace launcher
+
+/// The system's hot key service.
+pub service Keys {
+    /// The combinations macOS holds for its own shortcuts now.
+    fn held() -> Vec<Combo>
+    /// Registers a combination under a number. False when the system refuses it.
+    fn take(combo: Combo, number: u32) -> bool
+    fn let_go(number: u32)
+}
+
+@derive(Eq, Show)
+pub struct Hotkey {
+    pub id: str
+    pub combo: Combo
+    /// What the key does, for naming it when another feature asks for the same keys.
+    pub title: str
+    pub number: u32
+    /// True while the system has it and it will fire.
+    pub taken: bool
+    /// True when macOS holds the combination for itself.
+    pub blocked: bool
+    /// True when the system refused it.
+    pub refused: bool
+}
+
+@derive(Eq, Show)
+pub struct Hotkeys {
+    pub list: Vec<Hotkey>
+    /// Off in the development modes, which must not take keys from the running system.
+    pub enabled: bool
+    /// True while a shortcut is being recorded: the keys go to the recorder.
+    pub paused: bool
+    priv last: u32
+}
+
+pub fn Hotkeys.new() -> Hotkeys { Hotkeys { list: [], enabled: false, paused: false, last: 100 } }
+
+priv fn Hotkeys.place(h: Hotkeys, id: str) -> Option<u64> { h.list.find_index({ k => k.id == id }) }
+
+/// Gives a key to an action, or takes it away with no combination. False when macOS or another hot key
+/// has the combination, or when no hot key may have it.
+pub fn Hotkeys.set(mut h: Hotkeys, id: str, combo: Option<Combo>, title: str) -> bool needs { Keys } {
+    h.clear(id)
+    let .Some(c) = combo else { return true }
+    if !c.usable() { return false }
+    h.last += 1
+    h.list.push(Hotkey { id: id.clone(), combo: c, title: title.clone(), number: h.last, taken: false, blocked: false, refused: false })
+    settle(mut h.list[h.list.len() - 1], h.enabled && !h.paused, Keys.held())
+}
+
+pub fn Hotkeys.clear(mut h: Hotkeys, id: str) needs { Keys } {
+    let .Some(i) = h.place(id) else { return }
+    if h.list[i].taken { Keys.let_go(h.list[i].number) }
+    h.list = [k.clone() for k in h.list if k.id != id]
+}
+
+/// Clears every key whose id starts with `head`.
+pub fn Hotkeys.clear_all(mut h: Hotkeys, head: str) needs { Keys } {
+    for id in [k.id.clone() for k in h.list if starts(k.id, head)] { h.clear(id) }
+}
+
+/// Looks at the system's shortcuts again: a key that macOS has let go is taken, and one it has taken
+/// back is let go.
+pub fn Hotkeys.refresh(mut h: Hotkeys) needs { Keys } {
+    if h.list.len() == 0 { return }
+    let held = Keys.held()
+    let wanted = h.enabled && !h.paused
+    for i in 0..h.list.len() { let _ = settle(mut h.list[i], wanted, held) }
+}
+
+pub fn Hotkeys.pause(mut h: Hotkeys, on: bool) needs { Keys } {
+    if h.paused == on { return }
+    h.paused = on
+    h.refresh()
+}
+
+priv fn settle(mut k: Hotkey, wanted: bool, held: [Combo]) -> bool needs { Keys } {
+    let held_by_mac = held.any({ c => c == k.combo })
+    if !wanted || held_by_mac {
+        if k.taken { Keys.let_go(k.number) }
+        k.taken = false
+        k.blocked = wanted && held_by_mac
+        return !k.blocked
+    }
+    k.blocked = false
+    if k.taken { return true }
+    k.taken = Keys.take(k.combo, k.number)
+    k.refused = !k.taken
+    k.taken
+}
+
+/// The name of the action that has this combination, other than the one asking.
+pub fn Hotkeys.owner(h: Hotkeys, combo: Combo, except: Option<str>) -> Option<str> {
+    let asking = except ?? ""
+    for k in h.list { if k.combo == combo && k.id != asking { return .Some(k.title.clone()) } }
+    .None
+}
+
+pub fn Hotkeys.get(h: Hotkeys, id: str) -> Option<Hotkey> {
+    if h.place(id) is .Some(i) { .Some(h.list[i].clone()) } else { .None }
+}
+
+/// The id of the key that fired, or nothing while a shortcut is being recorded.
+pub fn Hotkeys.fired(h: Hotkeys, number: u32) -> Option<str> {
+    if h.paused { return .None }
+    for k in h.list { if k.number == number { return .Some(k.id.clone()) } }
+    .None
+}

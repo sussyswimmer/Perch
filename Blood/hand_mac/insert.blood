@@ -1,0 +1,63 @@
+/// How words get into the app in front: typed, or pasted with what was on the clipboard put back.
+namespace hand_mac
+
+/// How words go in.
+enum Way {
+    Nothing
+    Type
+    /// With what is on the clipboard now, to put back after.
+    Paste { items: Vec<mac_screen.BoardItem> }
+}
+
+/// More than this on the clipboard is not taken along.
+const MOST_KEPT: u64 = 30_000_000
+
+/// Short words are typed. Longer ones are pasted, unless the clipboard has more than can be held: then
+/// these are typed too, as it could not be put back.
+fn way_for(text: str, kept: || -> Option<Vec<mac_screen.BoardItem>>) -> Way {
+    if text == "" { return .Nothing }
+    if mac_input.is_typed(text) { return .Type }
+    match kept() { .Some(items) => .Paste { items: move items }, .None => .Type }
+}
+
+/// How often the clipboard is read again when the person copies meanwhile.
+priv const READ_AGAIN: u32 = 5
+
+/// What `read` finds on the clipboard, with its count the same before and after. What was copied while it
+/// was read would otherwise be lost, as the older content is put back later.
+fn steady<T>(count: || -> i64, read: || -> Option<Vec<T>>) -> Option<Vec<T>> {
+    let before = count()
+    let kept = read()
+    for _ in 0..READ_AGAIN {
+        let now = count()
+        if now == before { return move kept }
+        before = now
+        kept = read()
+    }
+    move kept
+}
+
+/// The app in front reads the clipboard in this time, in milliseconds.
+priv const READS: u64 = 450
+
+/// Puts a text where the keys go, and comes back when the app has it. It is not broken off: a paste that
+/// ends halfway would leave the text on the clipboard of the person.
+fn put_in(text: str, paste: u16) needs { Calls } {
+    // Nothing waits between this look at the clipboard and the change of it.
+    let items = match move way_for(text, { || steady({ || mac_screen.board_count(.Clipboard) }, { || mac_screen.board_items(.Clipboard, MOST_KEPT) }) }) {
+        .Nothing => return
+        .Type => { mac_input.type_text(text); return }
+        .Paste { items } => move items
+    }
+    // Other programs that watch the clipboard pass over what has this mark.
+    let marks: Vec<str> = [mac_screen.TRANSIENT]
+    let .Some(ours) = mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks: marks.clone(), only_here: true }) else {
+        // The clipboard may be empty already.
+        let _ = mac_screen.put_back(.Clipboard, items, marks, mac_screen.board_count(.Clipboard))
+        return
+    }
+    mac_input.press(paste, mac_input.COMMAND)
+    // What the person copies meanwhile stays.
+    std.sys.Clock.sleep(std.time.millis(READS.to_i64()))
+    let _ = mac_screen.put_back(.Clipboard, items, marks, ours)
+}

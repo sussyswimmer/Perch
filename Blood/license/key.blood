@@ -1,0 +1,60 @@
+/// The key as people type and paste it: PERCH-XXXXX-XXXXX-XXXXX-XXXXX.
+namespace license
+
+/// Characters of a pasted line that are kept.
+const LONGEST: u64 = 64
+
+/// Spaces, tabs and the other blanks of one line.
+priv fn is_blank(c: std.text.Char) -> bool {
+    let code: u32 = c
+    code == 0x09 || code == 0x20 || code == 0xa0 || code == 0x1680 || code >= 0x2000 && code <= 0x200b
+        || code == 0x202f || code == 0x205f || code == 0x3000
+}
+
+priv fn is_line_end(c: std.text.Char) -> bool {
+    let code: u32 = c
+    code >= 0x0a && code <= 0x0d || code == 0x85 || code == 0x2028 || code == 0x2029
+}
+
+priv fn trimmed(text: str, drop: |std.text.Char| -> bool) -> str {
+    let from: u64 = 0
+    while from < text.len() {
+        let next = std.text.decode_char(text, from)
+        if !drop(next.c) { break }
+        from = from + next.len
+    }
+    let to = text.len()
+    while to > from {
+        let start = std.text.char_start_before(text, to)
+        if !drop(std.text.decode_char(text, start).c) { break }
+        to = start
+    }
+    text[from..to].clone()
+}
+
+/// The key in what was typed: without the blanks and line ends around it.
+pub fn typed_key(text: str) -> str { trimmed(text, { c => is_blank(c) || is_line_end(c) }) }
+
+/// The key in what was pasted: the first line that holds anything, without the blanks around it, and no
+/// longer than a key could be.
+pub fn pasted_key(text: str) -> str {
+    let from: u64 = 0
+    while from < text.len() {
+        let next = std.text.decode_char(text, from)
+        if !is_line_end(next.c) { break }
+        from = from + next.len
+    }
+    let to = from
+    while to < text.len() {
+        let next = std.text.decode_char(text, to)
+        if is_line_end(next.c) { break }
+        to = to + next.len
+    }
+    let line = trimmed(text[from..to], { c => is_blank(c) })
+    let end: u64 = 0
+    for _ in 0..LONGEST {
+        if end == line.len() { break }
+        end = std.text.next_grapheme(line, end)
+    }
+    line[0..end].clone()
+}

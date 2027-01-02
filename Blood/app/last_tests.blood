@@ -1,0 +1,299 @@
+/// How Perch ends, and what goes to which worker, as far as it can be tried without a Mac.
+namespace perch
+
+priv fn notes(json: str) -> Job { .Notes(.Save { dir: "/perch", json: json.clone() }) }
+
+test "the wait for a worker that never ends has an end itself" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let p = Patience { looks: 5 }
+        let waits: u64 = 0
+        while p.holds() { waits += 1 }
+        assert waits == 5 && !p.holds() && p.looks == 0
+        assert FILE_LOOKS * 20 <= 5_000
+    }
+}
+
+test "what saves something is done also when it stands behind a job that never ends, in its order" {
+    let jobs = std.sync.Channel.new<Job>(0)
+    let all = [
+        Job.SystemDock { hide: true, asked: false }, notes("1"), .Clips(.Remove { dir: "/perch", names: ["a.png"] })
+        .Clips(.ReadImport("/b.json")), .Clips(.Save { dir: "/perch", json: "2" }), notes("3")
+    ]
+    for job in move all { let _ = std.sync.Channel.send(jobs, move job) }
+    let done: Vec<str> = []
+    write_rest(jobs, { job => done.push(match job { .Notes(.Save { json, .. }) => json.clone(), .Clips(.Save { json, .. }) => json.clone(), .Clips(.Remove { .. }) => "gone", _ => "other" }) })
+    assert done == ["1", "gone", "2", "3"] && std.sync.Channel.len(jobs) == 0
+    std.sync.Channel.release(move jobs)
+}
+
+/// A channel for each kind of worker, so a test can see what arrives where. The workers for the files share one.
+priv linear struct Halls {
+    files: std.sync.Channel<Job>
+    slow: std.sync.Channel<Job>
+    texts: std.sync.Channel<Job>
+    own: std.sync.Channel<Job>
+    hunts: std.sync.Channel<Job>
+    scripts: std.sync.Channel<Job>
+    talk: std.sync.Channel<Job>
+    sessions: std.sync.Channel<Job>
+    windows: std.sync.Channel<Job>
+    moves: std.sync.Channel<Job>
+    hand: std.sync.Channel<Job>
+    requests: std.sync.Channel<Job>
+    sweep: std.sync.Channel<Job>
+    scans: std.sync.Channel<Job>
+    trash: std.sync.Channel<Job>
+    swaps: std.sync.Channel<Job>
+}
+
+priv fn halls() -> Halls {
+    Halls {
+        files: std.sync.Channel.new<Job>(0), slow: std.sync.Channel.new<Job>(0), texts: std.sync.Channel.new<Job>(0), own: std.sync.Channel.new<Job>(0)
+        hunts: std.sync.Channel.new<Job>(0), scripts: std.sync.Channel.new<Job>(0), talk: std.sync.Channel.new<Job>(0), sessions: std.sync.Channel.new<Job>(0)
+        windows: std.sync.Channel.new<Job>(0), moves: std.sync.Channel.new<Job>(0), hand: std.sync.Channel.new<Job>(0), requests: std.sync.Channel.new<Job>(0)
+        sweep: std.sync.Channel.new<Job>(0), scans: std.sync.Channel.new<Job>(0), trash: std.sync.Channel.new<Job>(0), swaps: std.sync.Channel.new<Job>(0)
+    }
+}
+
+priv fn Halls.lanes(h: Halls) -> Lanes {
+    Lanes {
+        one: h.files.sink(), two: h.files.sink(), three: h.files.sink(), four: h.files.sink(), sound: h.files.sink(), long: h.slow.sink(), typing: h.texts.sink()
+        launcher: h.own.sink(), hunts: h.hunts.sink(), scripts: h.scripts.sink(), talk: h.talk.sink(), sessions: h.sessions.sink()
+        windows: h.windows.sink(), moves: h.moves.sink(), hand: h.hand.sink(), requests: h.requests.sink()
+        sweep: h.sweep.sink(), scans: h.scans.sink(), trash: h.trash.sink(), swaps: h.swaps.sink()
+    }
+}
+
+priv fn Halls.release(move h: Halls) {
+    let Halls { files, slow, texts, own, hunts, scripts, talk, sessions, windows, moves, hand, requests, sweep, scans, trash, swaps } = move h
+    std.sync.Channel.release(move files)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move texts)
+    std.sync.Channel.release(move own)
+    std.sync.Channel.release(move hunts)
+    std.sync.Channel.release(move scripts)
+    std.sync.Channel.release(move talk)
+    std.sync.Channel.release(move sessions)
+    std.sync.Channel.release(move windows)
+    std.sync.Channel.release(move moves)
+    std.sync.Channel.release(move hand)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move sweep)
+    std.sync.Channel.release(move scans)
+    std.sync.Channel.release(move trash)
+    std.sync.Channel.release(move swaps)
+}
+
+test "a text for another app does not stand behind what takes long" {
+    let h = halls()
+    let lanes = h.lanes()
+    // More than there are workers: nobody waits to hand one over either.
+    for _ in 0..20 { assert lanes.send_long(.Clips(.ReadPictures(["/a.png"]))) }
+    assert lanes.send_long(.Clips(.PutIn { line: 1 })) && lanes.send_long(.Settings(.PutIn { line: 2 }))
+    assert std.sync.Channel.len(h.slow) == 20 && std.sync.Channel.len(h.texts) == 2
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "what the launcher does holds up no other feature, and a copy is there before it is pasted" {
+    let h = halls()
+    let lanes = h.lanes()
+    for _ in 0..20 { assert lanes.send_long(.Palette(.Do(.ReadApps))) }
+    lanes.send(core.PALETTE, .Palette(.Do(.Trash { path: "/a" })))
+    lanes.send(core.PALETTE, .Palette(.Do(.Copy { text: "one", own: true, concealed: false })))
+    lanes.send(core.PALETTE, .Palette(.Paste { key: 9, goal: 0 }))
+    lanes.send(core.CLIPS, .Clips(.Save { dir: "/perch", json: "1" }))
+    assert std.sync.Channel.len(h.hunts) == 20 && std.sync.Channel.len(h.own) == 1 && std.sync.Channel.len(h.files) == 1 && std.sync.Channel.len(h.slow) == 0
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.texts, mut all)
+    assert all.len() == 2 && all[0] is .Palette(.Do(.Copy { .. })) && all[1] is .Palette(.Paste { .. })
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "dictation has a worker of its own, and what lasts has others" {
+    let h = halls()
+    let lanes = h.lanes()
+    let halt = mac.Halt.new()
+    lanes.send(core.DICTATE, .Dictate(.StartHelper { child: 1, mouth: 2, program: "/p" }))
+    lanes.send(core.DICTATE, .Dictate(.TellHelper { child: 1, mouth: 2, line: "a" }))
+    assert lanes.send_long(.Dictate(.Listen { mouth: 2 })) && lanes.send_long(.Dictate(.Fetch { run: 1, support: "/s", stop: halt }))
+    assert lanes.send_long(.Dictate(.Put { line: 3 })) && lanes.send_long(.Switcher(.Close(switcher.Entry { id: "w1", pid: 2, app: "Notes" })))
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.talk, mut all)
+    assert all.len() == 2 && all[0] is .Dictate(.StartHelper { .. }) && all[1] is .Dictate(.TellHelper { .. })
+    assert std.sync.Channel.len(h.sessions) == 2 && std.sync.Channel.len(h.texts) == 1 && std.sync.Channel.len(h.slow) == 1 && std.sync.Channel.len(h.files) == 0
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "a window on its way stands behind nothing slow, and the ring asks in order" {
+    let h = halls()
+    let lanes = h.lanes()
+    lanes.send(core.WINDOWING, .Windowing(.Hide { pid: 5 }))
+    lanes.send(core.WINDOWING, .Windowing(.SetEdge(false)))
+    assert lanes.send_long(.Windowing(.Recover([]))) && lanes.send_long(.Windowing(.LastLook { pid: 5 })) && lanes.send_long(.Windowing(.Tidy { what: .HideAll, front: 5 }))
+    assert lanes.send_long(.Windowing(.Follow { halt: mac.Halt.new() })) && lanes.send_long(.Windowing(.DockMiddle { pid: 5, how: .Quit })) && lanes.send_long(.Windowing(.NewWindow { pid: 5, code: 45 }))
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.windows, mut all)
+    assert all.len() == 2 && all[0] is .Windowing(.Hide { .. }) && all[1] is .Windowing(.SetEdge(_))
+    // ⌘ N is pressed by the one that types.
+    assert std.sync.Channel.len(h.moves) == 2 && std.sync.Channel.len(h.slow) == 3 && std.sync.Channel.len(h.texts) == 1 && std.sync.Channel.len(h.files) == 0
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "a request of Swoop holds up nobody, and what it recorded goes also when Perch ends" {
+    let h = halls()
+    let lanes = h.lanes()
+    let (stop, turn) = (mac.Halt.new(), mac.Turn.new())
+    for run in 1u64..3 { assert lanes.send_long(.Hand(.Run { start: hand.Start { run, words: "Go", model: .Opus, asks: true, goes_on: false, wait: 0.0 }, bridge: 0, stop, turn })) }
+    let out = mac.Out.new<hand.Msg, hand_mac.Job>()
+    out.jobs = [.Record { take: 1, deck: 2, tag: 3 }, .Finish { take: 1, deck: 2 }, .RemoveFile { deck: 2, file: "/a.wav" }]
+    let (heard, again) = (Vec<core.Msg>.new(), false)
+    passed(mut out, core.HAND, lanes, mut heard, mut again, { move m => .Hand(move m) }, { move j => .Hand(move j) })
+    assert std.sync.Channel.len(h.requests) == 2 && std.sync.Channel.len(h.slow) == 0 && std.sync.Channel.len(h.hand) == 3
+    let gone: u64 = 0
+    write_rest(h.hand, { job => if job is .Hand(.RemoveFile { .. }) { gone += 1 } })
+    assert gone == 1 && std.sync.Channel.len(h.hand) == 0
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "the scripts of the launcher run one after the other, in the order they were asked for" {
+    let h = halls()
+    let lanes = h.lanes()
+    assert lanes.send_long(.Palette(.Do(.WiFi))) && lanes.send_long(.Palette(.Do(.ReadApps))) && lanes.send_long(.Palette(.Do(.Bluetooth)))
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.scripts, mut all)
+    assert all.len() == 2 && all[0] is .Palette(.Do(.WiFi)) && all[1] is .Palette(.Do(.Bluetooth)) && std.sync.Channel.len(h.hunts) == 1
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "the pictures are seen to when a window or a picture came, also without a message" {
+    let g = Gallery {}
+    assert g.is_due(1, []) && !g.is_due(1, [])
+    // The window of the message before is there now, and then it is another one.
+    assert g.is_due(1, [(core.Win.Dock, 7)]) && !g.is_due(1, [(core.Win.Dock, 7)]) && g.is_due(1, [(core.Win.Dock, 8)])
+    g.changed = true
+    assert g.is_due(1, [(core.Win.Dock, 8)])
+    g.changed = false
+    assert !g.is_due(1, [(core.Win.Dock, 8)]) && g.is_due(2, [(core.Win.Dock, 8)])
+}
+
+test "what the tweaks type goes to the one that types, and what they change of macOS is done before the end" {
+    let h = halls()
+    let lanes = h.lanes()
+    for job in [Job.Tweaks(.Press { code: 51, flags: 0, app: tweaks.FINDER }), .Tweaks(.Rename), .Tweaks(.NewTab { x: 1.0, y: 2.0 }), .Tweaks(.ClearClipboard { quiet: true }), .Tweaks(.Do(.NotesLink))] {
+        assert types(job) && !saves(job) && lanes.send_long(job.clone())
+    }
+    assert lanes.send_long(.Tweaks(.Do(.Invert))) && lanes.send_long(.Tweaks(.Do(.ReadExtension)))
+    assert std.sync.Channel.len(h.texts) == 5 && std.sync.Channel.len(h.slow) == 2
+    lanes.send(core.TWEAKS, .Tweaks(.Hold { kept: 1, wishes: [] }))
+    assert std.sync.Channel.len(h.files) == 1
+    let made = tweaks.Work.MakeFile(tweaks.new_file_of("txt|/a") ?? tweaks.NewFile { kind: tweaks.FileKind { id: "", ending: "", content: "" }, folder: "" })
+    for job in [Job.Tweaks(.Hold { kept: 1, wishes: [] }), .Tweaks(.DoIn { what: made, downloads: "/d", own_folder: "/p", bell: 0 }), .Tweaks(.Do(.Move { copy: false, paths: ["/a"], folder: "/b" }))] { assert saves(job) }
+    for job in [Job.Tweaks(.FreeMic), .Tweaks(.Do(.Center)), .Tweaks(.Do(.ListWindows))] { assert !saves(job) && !types(job) && !lasts(job) }
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+/// A job of the cleaner.
+priv fn sweeps(errand: sweeper.Errand) -> Job { .Sweeper(.Errand { order: sweeper.Order { errand: errand.clone(), ..sweeper.check_order(prefs.Table.new(), world.World.new(1.0)) }, halt: .None }) }
+
+/// All that moves files. No other job of the cleaner does.
+priv fn moving() -> Vec<Job> {
+    let app = cleaner.AppEntry { path: "/Applications/A.app", name: "A", bundle_id: "a", version: "1" }
+    [sweeps(.Move { rows: [] }), sweeps(.MoveApp { app, rows: [], reset: false }), sweeps(.MoveOrphans { rows: [] })]
+}
+
+test "what goes to the Trash has a worker of its own, and a scan of minutes holds up nobody" {
+    let h = halls()
+    let lanes = h.lanes()
+    for _ in 0..20 { assert lanes.send_long(sweeps(.Rule { ticket: 1, category: .AppCaches, index: cleaner.AppIndex {} })) }
+    for job in moving() { assert lanes.send_long(job.clone()) }
+    for job in moving() { lanes.send(core.SWEEPER, job.clone()) }
+    for errand in [sweeper.Errand.Facts, .Disk, .Running, .ReadWeekly] { lanes.send(core.SWEEPER, sweeps(errand.clone())) }
+    lanes.send(core.SWEEPER, .Sweeper(.Forget([1])))
+    assert std.sync.Channel.len(h.scans) == 20 && std.sync.Channel.len(h.trash) == 6 && std.sync.Channel.len(h.sweep) == 5
+    assert std.sync.Channel.len(h.files) == 0 && std.sync.Channel.len(h.slow) == 0
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "when Perch ends the day of the weekly look is kept, and nothing that was not begun goes to the Trash" {
+    let h = halls()
+    let lanes = h.lanes()
+    lanes.send(core.SWEEPER, sweeps(.KeepWeekly))
+    for job in moving() { assert !saves(job) && !types(job) && !lasts(job) && moves_files(job) }
+    // Even behind a worker that never ends nothing of it is done in its place.
+    for job in moving() { let _ = std.sync.Channel.send(h.files, job.clone()) }
+    let done: Vec<bool> = []
+    write_rest(h.files, { job => done.push(job is .Sweeper(.Errand { order, .. }) && order.errand is .KeepWeekly) })
+    assert done == [true]
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "what saves is not among what takes long, because the end waits for the files alone" {
+    let h = halls()
+    let lanes = h.lanes()
+    let out = mac.Out.new<paper.Msg, paper_mac.Job>()
+    out.long = [.Rates, .Save { dir: "/perch", json: "[]" }, .Clocks(["Europe/Berlin"])]
+    out.heard = [.Tick]
+    let (heard, again) = (Vec<core.Msg>.new(), false)
+    passed(mut out, core.PAPER, lanes, mut heard, mut again, { move m => .Paper(move m) }, { move j => .Paper(move j) })
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.files, mut all)
+    assert all.len() == 1 && all[0] is .Paper(.Save { .. }) && std.sync.Channel.len(h.slow) == 2 && heard == [core.Msg.Paper(.Tick)] && !again
+    assert out.long.is_empty() && out.heard.is_empty()
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "a click in a window or a menu that macOS draws goes to the feature it is marked for" {
+    let tag = core.SHOTS << 24 | 3
+    assert area_of(mac.Note { kind: .Picked, tag }) == core.SHOTS && area_of(mac.Note { kind: .Job, tag }) == core.SHOTS
+    // What macOS tells everybody belongs to nobody, whatever its number.
+    assert area_of(mac.Note { kind: .AppQuit, tag }) == 0 && area_of(mac.Note { kind: .Picked, tag: 3 }) == 0
+    for one in [core.SHOTS, core.PAPER, core.WINDOWING, core.HAND, core.TWEAKS, core.SWEEPER] { assert one < 73 }
+}
+
+/// A newer Perch on its way. The address is nobody's.
+priv fn newer() -> Job {
+    let release = updates.Release { version: "9.0", notes: "", page: "https://example.com/9.0", download: .Some("https://example.com/Perch.zip"), size: 1 }
+    .Welcome(.Install { release, link: "https://example.com/Perch.zip", own: updates.Own { id: "", version: "1.0" }, app: "/Applications/Perch.app", stop: mac.Halt.new() })
+}
+
+test "a newer Perch is fetched and put in its place by a worker of its own, and questions go on meanwhile" {
+    provide { std.sys.Host, std.Unsafe } {
+        let h = halls()
+        let lanes = h.lanes()
+        assert lanes.send_long(newer()) && lanes.send_long(.Welcome(.Latest { asked: true, version: "1.0" })) && lanes.send_long(.Welcome(.Wait))
+        assert std.sync.Channel.len(h.swaps) == 1 && std.sync.Channel.len(h.slow) == 2
+        Lanes.release(move lanes)
+        Halls.release(move h)
+    }
+}
+
+test "the copy an update replaced is removed by those with the files, and nothing else of the updates waits for the end" {
+    let jobs: Vec<Job> = [.Welcome(.RemoveOld { path: "/var/folders/x" }), .Welcome(.Latest { asked: false, version: "1.0" }), .Welcome(.Wait)]
+    assert [saves(one) for one in jobs] == [true, false, false] && !saves(newer())
+    // What the sheets save on the way out beside the pads of the old Scratchpad must not be lost either.
+    assert saves(.Paper(.SaveBeside { dir: "/d", sheets: [], handed: [], now: 1.0 })) && !saves(.Paper(.Adopt { dir: "/d", sheets: [], now: 1.0 }))
+    let h = halls()
+    let lanes = h.lanes()
+    let round = Round {}
+    round.welcome.long.push(.RemoveOld { path: "/var/folders/x" })
+    round.berth.heard.push(.Opened)
+    round.pass_on(lanes)
+    assert std.sync.Channel.len(h.files) == 1 && std.sync.Channel.len(h.slow) == 0 && round.heard == [core.Msg.Berth(.Opened)]
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "what a terminal asks for is answered beside the Perch that runs, and nothing else is" {
+    assert is_asked_for_lines(["--switcher-list"]) && is_asked_for_lines(["--update-check"]) && is_asked_for_lines(["--update-verify", "/Applications/Perch.app"])
+    assert !is_asked_for_lines([]) && !is_asked_for_lines(["--run", "settings"]) && !is_asked_for_lines(["--update-shot", "/tmp"])
+}

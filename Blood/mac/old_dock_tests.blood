@@ -1,0 +1,8 @@
+/// What an entry of the system Dock points at, without the Dock.
+namespace mac
+
+test "an entry of the old dock counts as an address, or as a path when macOS cannot read it as one" {
+    assert place_in("file:///Applications/Old%20App.app/", .Some("/Applications/Old App.app")) == "/Applications/Old App.app"
+    assert place_in("/Applications/Old App.app", .None) == "/Applications/Old App.app"
+    assert place_in("no address at all", .None) == "" && place_in("x-app:1", .Some("")) == ""
+}

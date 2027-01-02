@@ -1,0 +1,62 @@
+/// A small app around the trays for the tests: it keeps the settings and what is told about them.
+namespace trays
+
+const T0: f64 = 1767961800.0
+
+struct Desk { s: State, p: prefs.Table, w: world.World }
+
+fn desk() -> Desk {
+    let w = world.World.new(T0)
+    w.home = "/Users/ada"
+    w.dir = "/Users/ada/Library/Application Support/Perch"
+    Desk { s: State {}, p: prefs.Table.new(), w }
+}
+
+/// What is asked for, without what the desk itself takes care of.
+fn Desk.hear(mut d: Desk, move msg: Msg) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(mut d.s, move msg, d.p, d.w, mut out)
+    let rest: Vec<Ask> = []
+    for ask in out {
+        match ask {
+            .Shared(.Set(change)) => d.p.apply(change.clone())
+            .Shared(.Publish(.Live { source, live })) => {
+                d.w.live.retain({ l => l.source != source })
+                if live is .Some(l) { d.w.live.push(l.clone()) }
+            }
+            _ => rest.push(ask.clone())
+        }
+    }
+    rest
+}
+
+/// Lets time go by, with every look the trays ask for on the way.
+fn Desk.wait(mut d: Desk, seconds: f64) -> Vec<Ask> {
+    let end = d.w.here.now + seconds
+    let out: Vec<Ask> = []
+    for _ in 0..5000 {
+        let .Some(at) = d.s.next_look(d.p, d.w) else { break }
+        if at > end { break }
+        d.w.here.now = std.f64.max(d.w.here.now, at)
+        for ask in d.hear(.Tick) { out.push(ask.clone()) }
+    }
+    d.w.here.now = end
+    out
+}
+
+fn Desk.beside(d: Desk) -> Vec<str> { [l.source.clone() for l in d.w.live] }
+
+fn Desk.plays(mut d: Desk, title: str) { d.w.media = world.Media { loaded: true, playing: true, title: title.clone(), artist: "Nina", app: "com.apple.Music" } }
+
+fn shared(ask: Ask) -> bool { ask is .Shared(_) }
+
+fn notice(asks: [Ask]) -> str {
+    for ask in asks { if ask is .Shared(.Tell { source: _, symbol, title, detail, seconds }) { return "$symbol|$title|$detail|${seconds.round().to_i64()}" } }
+    ""
+}
+
+/// The items of a menu, and "-" for a line.
+fn titles(list: [film.Entry<Msg>]) -> Vec<str> { [if e is .Item(i) { i.title.clone() } else { "-" } for e in list] }
+
+/// What the shelf says after a message that leads to nothing else.
+fn Desk.answer(mut d: Desk, move msg: Msg) -> str { if d.hear(move msg).is_empty() { d.s.shelf.said.clone() } else { "(something happened)" } }

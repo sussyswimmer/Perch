@@ -1,0 +1,9 @@
+namespace mac_system
+
+priv fn worker_part() -> f64 needs { Work } { own_work() }
+
+priv fn loop_part() -> f64 needs { All, std.Unsafe } { worker_part() }
+
+test "the two lists can be given at the root" {
+    provide { All, std.Unsafe } { assert loop_part() >= 0.0 }
+}

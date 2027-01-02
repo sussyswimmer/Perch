@@ -1,0 +1,336 @@
+/// The rules of the Calculator: what is kept, what is asked first, and when nothing may be written.
+namespace paper
+
+priv const NOW: f64 = 1_790_000_000.0
+
+priv fn off() -> prefs.Table { let p = prefs.Table.new(); p.set_flag(prefs.TALLY_ENABLED, false); p }
+
+priv fn world_at(now: f64) -> world.World { world.World.new(now) }
+
+priv fn told(mut s: State, move msg: Msg, now: f64 = NOW) -> Vec<Ask> needs { layout.Ids } { told_with(mut s, move msg, prefs.Table.new(), world_at(now)) }
+
+priv fn told_with(mut s: State, move msg: Msg, p: prefs.Table, w: world.World) -> Vec<Ask> needs { layout.Ids } {
+    let out: Vec<Ask> = []
+    update(mut s, move msg, p, w, mut out)
+    out
+}
+
+/// Typing in the open sheet.
+priv fn typed(mut s: State, text: str, now: f64 = NOW) -> Vec<Ask> needs { layout.Ids } { let id = s.current.clone(); told(mut s, .Type { id, text: text.clone() }, now) }
+
+/// The Calculator with two sheets read from the disk, the old pads looked for, and the window open.
+priv fn ready() -> State needs { layout.Ids } {
+    let s = State {}
+    let old = Sheet.new("rent 900\nfood 100", NOW - 5000.0)
+    let new = Sheet.new("# Plan\na = 4\na x 2", NOW - 1000.0)
+    let _ = told(mut s, .Loaded { sheets: [old, new], safe: true })
+    let _ = told(mut s, .Adopted(.Nothing))
+    let _ = told(mut s, .Show)
+    let _ = told(mut s, .Dressed)
+    s
+}
+
+priv fn saves(all: [Ask]) -> u64 { [1u64 for one in all if one is .Save { .. }].len() }
+priv fn saved_text(all: [Ask]) -> str { for one in all { if one is .Save { json } { return json.clone() } }; "" }
+priv fn notes(all: [Ask]) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in all { if one is .Shared(shared) && shared is .Tell { title, .. } { out.push(title.clone()) } }
+    out
+}
+priv fn answer(s: State, line: u64) -> str { match s.page { .Some(page) => page.lines[line].result.answer.clone() ?? "", .None => "no page" } }
+
+test "nothing is done and nothing is written before the file was read" {
+    provide { Counting } {
+        let s = State {}
+        assert told(mut s, .ShowNew).is_empty() && typed(mut s, "lost?").is_empty() && !s.open
+        // A file that cannot be read now is tried again, and it is said once.
+        assert notes(told(mut s, .Stuck)) == ["Your sheets could not be read"]
+        assert saves(told(mut s, .Tick, NOW + 1.0)) == 0
+        assert told(mut s, .Tick, NOW + 11.0).any({ one => one is .Read })
+        assert notes(told(mut s, .Stuck, NOW + 11.0)).is_empty()
+        // What was asked meanwhile is done once it is there.
+        let all = told(mut s, .Loaded { sheets: [Sheet.new("kept", NOW)], safe: true }, NOW + 20.0)
+        assert s.open && s.sheets.len() == 2 && s.sheets[0].text() == "kept" && all.any({ one => one is .Front })
+    }
+}
+
+test "a file that could not be understood is never written over" {
+    provide { Counting } {
+        let s = State {}
+        let all = told(mut s, .Loaded { sheets: [], safe: false })
+        assert notes(all) == ["Your sheets will not be saved"] && !all.any({ one => one is .Adopt { .. } })
+        let all = told(mut s, .Show)
+        assert s.sheets.len() == 1 && saves(all) == 0
+        let _ = typed(mut s, "1 + 2")
+        assert saves(told(mut s, .Tick, NOW + 10.0)) == 0 && saves(told(mut s, .Close, NOW + 11.0)) == 0
+        assert saves(told(mut s, .News(.Quitting), NOW + 12.0)) == 0
+    }
+}
+
+test "what is typed is worked out at once and written a moment later" {
+    provide { Counting } {
+        let s = ready()
+        assert s.current == s.sheets[1].id && answer(s, 2) == "8"
+        let first = s.sheets[1].lines[1].id.clone()
+        let all = typed(mut s, "# Plan\na = 5\na x 2", NOW + 1.0)
+        assert saves(all) == 0 && answer(s, 2) == "8"
+        // The answers wait for a pause in the typing.
+        let _ = told(mut s, .Tick, NOW + 1.04)
+        assert answer(s, 2) == "10" && s.sheets[1].lines[1].id == first && s.sheets[1].edited == NOW + 1.0 - FIRST_DAY
+        assert saves(told(mut s, .Tick, NOW + 1.5)) == 0
+        let all = told(mut s, .Tick, NOW + 1.7)
+        assert saves(all) == 1 && saved_text(all).contains("a = 5")
+        assert saves(told(mut s, .Saved { well: true }, NOW + 1.8)) == 0 && saves(told(mut s, .Tick, NOW + 30.0)) == 0
+        // The same text again is no change.
+        let _ = typed(mut s, "# Plan\na = 5\na x 2", NOW + 40.0)
+        assert s.save_at == 0.0 && s.sheets[1].edited == NOW + 1.0 - FIRST_DAY
+    }
+}
+
+test "long typing is written at least every five seconds" {
+    provide { Counting } {
+        let s = ready()
+        let (at, wrote) = (NOW, 0u64)
+        for i in 0..60 {
+            at += 0.1
+            wrote += saves(typed(mut s, "a = $i", at))
+            wrote += saves(told(mut s, .Tick, at))
+        }
+        assert wrote == 1
+    }
+}
+
+test "what could not be saved is kept and tried again" {
+    provide { Counting } {
+        let s = ready()
+        let _ = typed(mut s, "rent 950", NOW)
+        assert saves(told(mut s, .Tick, NOW + 1.0)) == 1
+        assert notes(told(mut s, .Saved { well: false }, NOW + 1.0)) == ["Your sheets could not be saved"]
+        assert s.sheets[1].text() == "rent 950"
+        // It is tried again, and said once.
+        let all = told(mut s, .Tick, NOW + 12.0)
+        assert saves(all) == 1 && saved_text(all).contains("rent 950")
+        assert notes(told(mut s, .Saved { well: false }, NOW + 12.0)).is_empty()
+        // Even on the way out.
+        assert saves(told(mut s, .News(.Quitting), NOW + 13.0)) == 1
+    }
+}
+
+test "closing and quitting write what was typed" {
+    provide { Counting } {
+        let s = ready()
+        let _ = typed(mut s, "a = 6", NOW)
+        assert saved_text(told(mut s, .News(.Quitting), NOW + 0.1)).contains("a = 6")
+        let _ = typed(mut s, "a = 7", NOW + 1.0)
+        assert saved_text(told(mut s, .Close, NOW + 1.1)).contains("a = 7") && !s.open && !s.dressed && s.page is .None
+        // Switched off while the window is open: it closes, and nothing is lost.
+        let s = ready()
+        let _ = typed(mut s, "a = 8", NOW)
+        let all = told_with(mut s, .News(.Settings), off(), world_at(NOW + 0.1))
+        assert saved_text(all).contains("a = 8") && !s.open
+        assert told_with(mut s, .Show, off(), world_at(NOW + 1.0)).is_empty() && !s.open
+    }
+}
+
+test "a sheet with something on it is deleted only after a question" {
+    provide { Counting } {
+        let s = ready()
+        let id = s.sheets[1].id.clone()
+        let all = told(mut s, .Delete { id: id.clone() })
+        assert all.len() == 1 && s.sheets.len() == 2
+        let .Question(q) = all[0].clone() else { assert false; return }
+        assert q.title == "Delete “Plan”?" && q.detail == "The sheet cannot be brought back." && !q.calm
+        assert [one.title.clone() for one in q.answers] == ["Delete", "Cancel"] && q.answers[0].danger && q.answers[1].msg is .None
+        let all = told(mut s, .Remove { id: id.clone() })
+        assert s.sheets.len() == 1 && s.current == s.sheets[0].id && saves(all) == 1
+        // A blank one goes without asking, and there is always one to write on.
+        let _ = told(mut s, .ShowNew)
+        let blank = s.current.clone()
+        assert s.sheets.len() == 2 && !told(mut s, .Delete { id: blank }).any({ one => one is .Question(_) }) && s.sheets.len() == 1
+        let _ = told(mut s, .Remove { id: s.current.clone() })
+        assert s.sheets.len() == 1 && s.sheets[0].is_blank() && s.current == s.sheets[0].id
+        // One that is gone already changes nothing.
+        assert told(mut s, .Remove { id }).is_empty()
+    }
+}
+
+test "a new sheet is the blank one that is there" {
+    provide { Counting } {
+        let s = ready()
+        assert saves(told(mut s, .ShowNew)) == 1 && s.sheets.len() == 3
+        let blank = s.current.clone()
+        let _ = told(mut s, .Choose { id: s.sheets[0].id.clone() })
+        assert saves(told(mut s, .ShowNew)) == 0 && s.sheets.len() == 3 && s.current == blank
+        // By number, in the order they were made.
+        let _ = told(mut s, .ChooseNumber { index: 0 })
+        assert s.current == s.sheets[0].id
+        let _ = told(mut s, .ChooseNumber { index: 7 })
+        assert s.current == s.sheets[0].id
+    }
+}
+
+test "one sheet is on the tile and one gives its names to the others" {
+    provide { Counting } {
+        let s = ready()
+        let (a, b) = (s.sheets[0].id.clone(), s.sheets[1].id.clone())
+        let _ = told(mut s, .Pin { id: .Some(a.clone()) })
+        let _ = told(mut s, .Pin { id: .Some(b.clone()) })
+        assert !s.sheets[0].pinned && s.sheets[1].pinned
+        let _ = told(mut s, .Define { id: .Some(a.clone()) })
+        let _ = told(mut s, .Define { id: .Some(b.clone()) })
+        assert !s.sheets[0].defines && s.sheets[1].defines
+        // "a = 4" stands on the other sheet.
+        let _ = told(mut s, .Choose { id: a })
+        let _ = typed(mut s, "a x 3")
+        let _ = told(mut s, .Tick, NOW + 1.0)
+        assert answer(s, 0) == "12" && s.sheets[0].edited == NOW - FIRST_DAY
+        let .Some(page) = s.page else { assert false; return }
+        assert page.names.contains("a")
+        let _ = told(mut s, .Define { id: .None }, NOW + 2.0)
+        assert answer(s, 0) != "12"
+    }
+}
+
+test "places after the point, the total and the short form are kept and are no edit" {
+    provide { Counting } {
+        let s = ready()
+        let _ = typed(mut s, "10 / 4")
+        let _ = told(mut s, .Tick, NOW + 1.0)
+        let (line, edited) = (s.sheets[1].lines[0].id.clone(), s.sheets[1].edited)
+        let _ = told(mut s, .Decimals { line: line.clone(), places: .Some(3) }, NOW + 5.0)
+        assert answer(s, 0) == "2.500" && s.sheets[1].edited == edited && s.save_at != 0.0
+        let _ = told(mut s, .Total(.Count), NOW + 5.0)
+        assert s.sheets[1].total is .Count
+        let .Some(figure) = s.figure() else { assert false; return }
+        assert figure.answer == "1"
+        let all = told(mut s, .CopyTotal, NOW + 6.0)
+        assert all.contains(.Shared(.Copy("1"))) && all.contains(.Shared(.Say("Copied"))) && s.copied > NOW + 6.0
+        let _ = told(mut s, .Tick, NOW + 7.0)
+        assert s.copied == 0.0
+    }
+}
+
+test "the pads of the old Scratchpad become sheets once" {
+    provide { Counting } {
+        let s = State {}
+        let all = told(mut s, .Loaded { sheets: [], safe: true })
+        assert all.any({ one => one is .Adopt { .. } })
+        // Nothing is written while they are on their way into the same file.
+        let _ = told(mut s, .Show)
+        let _ = typed(mut s, "typed meanwhile")
+        assert saves(told(mut s, .Tick, NOW + 1.0)) == 0
+        let all = told(mut s, .Adopted(.Adopted { sheets: [Sheet.new("old pad", NOW - 9000.0)], kept: .None }), NOW + 1.5)
+        assert saves(all) == 1 && saved_text(all).contains("old pad") && saved_text(all).contains("typed meanwhile")
+        assert !told(mut s, .News(.Settings), NOW + 2.0).any({ one => one is .Adopt { .. } })
+        // Quitting before the answer is there: both are kept.
+        let s = State {}
+        let mine = Sheet.new("mine", NOW - 9000.0)
+        let _ = told(mut s, .Loaded { sheets: [mine.clone()], safe: true })
+        let _ = told(mut s, .Show)
+        let _ = typed(mut s, "typed meanwhile")
+        let all = told(mut s, .News(.Quitting), NOW + 0.1)
+        assert saves(all) == 0 && all.any({ one => one is .SaveBeside { sheets, handed } && handed == [mine.id.clone()] && sheets.any({ s => s.text().contains("typed meanwhile") }) })
+        // Not while the Calculator is off.
+        let s = State {}
+        assert !told_with(mut s, .Loaded { sheets: [], safe: true }, off(), world_at(NOW)).any({ one => one is .Adopt { .. } })
+        assert told(mut s, .News(.Settings)).any({ one => one is .Adopt { .. } })
+    }
+}
+
+test "rates are asked for when a line needs them, and kept" {
+    provide { Counting } {
+        let s = ready()
+        let _ = typed(mut s, "10 EUR in USD")
+        let all = told(mut s, .Tick, NOW + 1.0)
+        assert all.contains(.Rates)
+        // Not twice while the answer is on its way.
+        let _ = typed(mut s, "20 EUR in USD", NOW + 2.0)
+        assert !told(mut s, .Tick, NOW + 3.0).contains(.Rates)
+        let all = told(mut s, .Rates(.Some("{\"result\":\"success\",\"time_last_update_unix\":1789990000,\"rates\":{\"USD\":1,\"EUR\":0.5}}")), NOW + 4.0)
+        assert answer(s, 0) == "$$40.00" && [1u64 for one in all if one is .Shared(.Set(_))].len() == 3
+        // A sheet without money asks for none.
+        let s = ready()
+        assert !told(mut s, .Tick, NOW + 1.0).contains(.Rates)
+        // Nor does one that is not open.
+        let _ = told(mut s, .Close)
+        assert told(mut s, .Tick, NOW + 2.0).is_empty()
+    }
+}
+
+test "the open sheet is copied with the lines that are chosen, another one whole" {
+    provide { Counting } {
+        let s = ready()
+        let (a, b) = (s.sheets[0].id.clone(), s.sheets[1].id.clone())
+        assert told(mut s, .CopyText { id: b.clone() }) == [.Chosen { id: b.clone(), picture: false }]
+        let all = told(mut s, .Copy { id: b.clone(), picture: false, lines: .Some(Lines { from: 1, to: 2 }) })
+        assert all[0] == .Shared(.Copy("a = 4   4")) && notes(all) == ["Copied with answers"]
+        let all = told(mut s, .CopyText { id: a.clone() })
+        assert notes(all) == ["Copied with answers"]
+        assert told(mut s, .CopyPicture { id: a })[0] is .Picture { .. }
+        assert notes(told(mut s, .Pictured { rows: 90, asked: 120 })) == ["Copied the first 90 lines as an image"]
+        // A sheet with nothing on it has nothing to copy or to save.
+        let _ = told(mut s, .ShowNew)
+        let id = s.current.clone()
+        assert notes(told(mut s, .Copy { id: id.clone(), picture: false, lines: .None })) == ["Nothing on these lines yet"]
+        assert notes(told(mut s, .Copy { id: id.clone(), picture: true, lines: .None })) == ["Nothing on these lines yet"]
+        assert notes(told(mut s, .Export { id, form: .Pdf })) == ["Nothing on these lines yet"]
+        let all = told(mut s, .Export { id: b, form: .Html })
+        let .Export { name, .. } = all[0].clone() else { assert false; return }
+        assert name == "Plan.html"
+    }
+}
+
+test "the keys open and close the window in either form" {
+    provide { Counting } {
+        let s = ready()
+        assert told(mut s, .Toggle { compact: false }) == [.CloseIfInFront] && s.open
+        assert told(mut s, .Toggle { compact: true }).contains(.Front) && s.open && s.compact
+        let _ = told(mut s, .Close)
+        // A sheet opens in the form the window had.
+        let _ = told(mut s, .Open { id: s.sheets[0].id.clone() })
+        assert s.open && s.compact && s.current == s.sheets[0].id
+        let _ = told(mut s, .ShowFull)
+        assert !s.compact
+    }
+}
+
+test "the example of the settings is opened again while it is unchanged" {
+    provide { Counting } {
+        let s = ready()
+        let _ = told(mut s, .OpenText { text: "rent 900\nfood 100\n" })
+        assert s.sheets.len() == 2 && s.current == s.sheets[0].id
+        let _ = told(mut s, .OpenText { text: "other\n" })
+        assert s.sheets.len() == 3 && s.sheets[2].text() == "other\n" && s.current == s.sheets[2].id
+    }
+}
+
+test "what was typed last reaches its own sheet, even when another one is open by then" {
+    provide { Counting } {
+        let s = ready()
+        let left = s.current.clone()
+        let .Some(other) = s.sheets.find({ one => one.id != left }) else { assert false; return }
+        let _ = told(mut s, .Choose { id: other.id.clone() })
+        let _ = told(mut s, .Type { id: left.clone(), text: "# Plan\na = 40" }, NOW + 1.0)
+        let .Some(behind) = s.sheet(left) else { assert false; return }
+        let .Some(shown) = s.shown() else { assert false; return }
+        assert behind.text() == "# Plan\na = 40" && shown.id == other.id && shown.text() == other.text()
+        assert saves(told(mut s, .Tick, NOW + 30.0)) == 1
+        // A sheet that was deleted meanwhile does not come back.
+        let _ = told(mut s, .Remove { id: left.clone() })
+        let _ = told(mut s, .Type { id: left, text: "back?" }, NOW + 31.0)
+        assert s.sheets.len() == 1
+    }
+}
+
+test "pictures show made-up sheets, and nothing of them is written" {
+    provide { Counting } {
+        let w = world.World { demo: true, ..world_at(NOW) }
+        let s = demo(w, prefs.Table.new())
+        assert s.shown() is .Some(sheet) && sheet.title() == "Trip to Da Nang"
+        assert answer(s, 1) == "$$1,240.00" && answer(s, 3) == "$$720.00"
+        let p = prefs.Table.new()
+        let all = told_with(mut s, .Type { id: s.current.clone(), text: "x = 1" }, p, w)
+        let more = told_with(mut s, .Tick, p, world.World { demo: true, ..world_at(NOW + 9.0) })
+        assert saves(all) == 0 && saves(more) == 0 && !more.contains(.Rates)
+    }
+}

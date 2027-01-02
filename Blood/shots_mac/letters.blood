@@ -1,0 +1,59 @@
+/// The words of the finished picture. The system draws them white on nothing, and the painter takes
+/// how much of each pixel they cover.
+namespace shots_mac
+
+/// One line in the bold system font. Nothing when there is nothing to see or it would be too large.
+fn lettering(text: str, size: f64) -> Option<shots.Lettering> needs { mac_screen.Work } {
+    let look = mac_screen.Lettering { size, weight: .Bold, ink: mac_screen.Ink { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }
+    let line = mac_screen.Writ { runs: [mac_screen.Run { text: text.clone(), look }] }
+    let (wide, high) = mac_screen.words_size(line)
+    if !(wide > 0.0 && high > 0.0) { return .None }
+    // Italic and tall letters reach over the edges of their line.
+    let margin = (size / 2.0).ceil()
+    let across = wide.ceil() + 2.0 * margin
+    let down = high.ceil() + 2.0 * margin
+    let at = mac_screen.Area { x: margin, y: margin, width: across - margin, height: high.ceil() }
+    let .Some(p) = mac_screen.sheet_picture([mac_screen.Mark.Words(move line, at)], across, down, 1.0) else { return .None }
+    let cover: Vec<u8> = Vec.with_capacity(p.width * p.height)
+    for i in 0..p.width * p.height { cover.push(p.rgba[i * 4 + 3]) }
+    // On the screen a line is as high as its font says. AppKit's may be a little higher.
+    let facts = mac_screen.font_facts(look)
+    let tall = facts.above + facts.below + facts.gap
+    .Some(shots.Lettering { w: p.width, h: p.height, cover: move cover, left: -margin, top: (tall - high) / 2.0 - margin, wide, tall })
+}
+
+/// The words of a sheet, drawn once each, however often a shape uses them.
+priv struct Drawn { text: str, size: f64, line: Option<shots.Lettering> }
+
+priv fn words_of(shapes: [shots.Shape]) -> Vec<Drawn> needs { mac_screen.Work } {
+    let all: Vec<Drawn> = []
+    for s in shapes {
+        if s is .Words { text, size, .. } {
+            if all.any({ d => d.text == text && d.size == size }) { continue }
+            all.push(Drawn { text: text.clone(), size, line: lettering(text, size) })
+        }
+    }
+    all
+}
+
+priv fn found(all: [Drawn], text: str, size: f64) -> Option<shots.Lettering> {
+    for d in all { if d.text == text && d.size == size { return d.line.clone() } }
+    .None
+}
+
+/// The picture with its marks, cut to what is kept: what the editor shows, as pixels.
+fn marked(p: mac_screen.Picture, sheet: shots.Sheet) -> Option<mac_screen.Picture> needs { mac_screen.Work } {
+    let all = shots.shapes(sheet.marks, sheet.unit())
+    let rgba = p.rgba.clone()
+    if !all.is_empty() {
+        let squares: Option<mac_screen.Picture> = .None
+        if all.any({ s => s is .Mosaic { .. } }) { squares = mac_screen.pixelated(p, mac_screen.cell_of(p.width, p.height)) }
+        let drawn = words_of(all)
+        if squares is .Some(q) { shots.paint(mut rgba, p.width, p.height, all, .Some(q.rgba), { text, size => found(drawn, text, size) }) }
+        else { shots.paint(mut rgba, p.width, p.height, all, .None, { text, size => found(drawn, text, size) }) }
+    }
+    let whole = mac_screen.Picture { width: p.width, height: p.height, rgba: move rgba }
+    let .Some(r) = sheet.kept() else { return .None }
+    if r.x == 0.0 && r.y == 0.0 && r.w.to_u64() == p.width && r.h.to_u64() == p.height { return .Some(move whole) }
+    whole.cut(r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64())
+}

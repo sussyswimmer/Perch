@@ -1,0 +1,25 @@
+/// The panes of `film` that take a body, drawn in line.
+///
+/// A body sees the state it draws. Handed on to a function of its own, the view would count as a
+/// lender of that state for as long as it lives, and nothing could be changed between two frames. In
+/// line there is no such handing on. `film.Tile.shell` and `film.card` look the same.
+namespace gauges
+
+/// The pane of a tile.
+@inline
+fn shell<M>(t: film.Tile, mut v: ui.View<M>, units: f64, body: |mut ui.View<M>| -> ()) {
+    let look = ui.Style { bg: .Some(t.fill()), border_w: 1.0, border: .Some(t.edge()), radius: t.radius(), squircle: true, clip_children: true }
+    let size = ui.Box { w: .Fixed { pt: (t.h * units).round().to_f32() }, h: .Fixed { pt: t.h.to_f32() }, align: .Center, justify: .Center, style: v.style(look) }
+    v.col("tile", size) { mut v => body(mut v) }
+}
+
+/// A group of rows of the settings, with an empty `header` for none.
+@inline
+fn group<M>(mut v: ui.View<M>, key: str, header: str, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        if !header.is_empty() {
+            v.row("header", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 0.0) }) { mut v => film.label(mut v, "text", header, film.GROUND) }
+        }
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, style: v.style(film.pane_style(film.RAISED)) }) { mut v => body(mut v) }
+    }
+}

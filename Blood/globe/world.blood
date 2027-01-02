@@ -1,0 +1,261 @@
+/// The world as read from `data.blood`: land, time zones and cities, and finding a place in it.
+/// Nothing here touches the network.
+namespace globe
+
+/// Winter and summer of one year, when two zones are compared.
+priv const MIDWINTER: i64 = 1768478400
+priv const MIDSUMMER: i64 = 1784116800
+
+/// A time zone by name, and its seconds east of Greenwich in the middle of winter and of summer.
+/// Those are `None` for a name this Mac does not know.
+priv struct Zone {
+    id: str
+    seasons: Option<(i64, i64)>
+}
+
+priv fn seasons(id: str, offset_at: |str, i64| -> Option<i64>) -> Option<(i64, i64)> {
+    let .Some(winter) = offset_at(id, MIDWINTER) else { return .None }
+    let .Some(summer) = offset_at(id, MIDSUMMER) else { return .None }
+    .Some((winter, summer))
+}
+
+priv fn zones(text: str, offset_at: |str, i64| -> Option<i64>) -> Vec<Zone> {
+    [Zone { id: id.clone(), seasons: seasons(id, offset_at) } for id in std.text.split_whitespace(text)]
+}
+
+pub struct City {
+    pub name: str
+    pub country: str
+    pub latitude: f64
+    pub longitude: f64
+    pub zone: str
+    /// The name without accents, in lower case, to search in.
+    pub key: str
+    /// The country's name, folded the same way.
+    pub country_key: str
+    /// Its zone among those of the cities.
+    zone_at: u64
+    spot: Point
+}
+
+pub fn City.place(c: City) -> WorldPlace {
+    WorldPlace { zone: c.zone.clone(), name: c.name.clone(), latitude: c.latitude, longitude: c.longitude }
+}
+
+/// Everything the globe knows, read once by `World.open` and kept by the caller.
+pub struct World {
+    /// Largest first, then the small main places of the other time zones.
+    pub cities: Vec<City>
+    /// Dots spread evenly over the land: far apart for the whole globe, closer for a near look.
+    pub coarse: Vec<Point>
+    pub fine: Vec<Point>
+    land: Vec<u8>
+    grid: Vec<u16>
+    zones: Vec<Zone>
+    city_zones: Vec<Zone>
+}
+
+/// Reads the world. `offset_at` gives the seconds east of Greenwich of a zone by name at a moment in
+/// seconds since 1970, and `None` for a name that is no zone. It is asked for every name a zone can
+/// have, also those no city uses: a caller that reads a zone when it is first asked for it has them
+/// all from then on, the one this Mac is set to and those of saved places among them.
+pub fn World.open(offset_at: |str, i64| -> Option<i64>) -> World {
+    for id in more_zones() { let _ = offset_at(id, MIDWINTER) }
+    let land = read_land()
+    let city_zones = zones(CITY_ZONES, offset_at)
+    World {
+        cities: read_cities(city_zones)
+        coarse: dots(land, 2.4), fine: dots(land, 1.3)
+        grid: read_grid(), zones: zones(ZONES, offset_at)
+        land, city_zones
+    }
+}
+
+priv fn read_land() -> Vec<u8> {
+    let text = std.text.join(std.text.split_whitespace(LAND), "")
+    std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { _ => [] }
+}
+
+priv fn read_grid() -> Vec<u16> {
+    let out: Vec<u16> = []
+    for run in std.text.split_whitespace(GRID) {
+        let parts = std.text.split(run, "*")
+        let zone = std.num.parse_u64(parts[0]) catch { _ => continue }
+        let times = if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 1 } else { 1 }
+        for _ in 0..times { out.push(zone.to_u16()) }
+    }
+    out
+}
+
+priv fn read_cities(zones: [Zone]) -> Vec<City> {
+    let countries = std.text.split(COUNTRIES, "|")
+    let keys = [fold(c) for c in countries]
+    let out: Vec<City> = []
+    for line in std.text.split(CITIES, "\n") {
+        let parts = std.text.split(line, "|")
+        if parts.len() != 5 { continue }
+        let country = std.num.parse_u64(parts[1]) catch { _ => continue }
+        let latitude = std.num.parse_f64(parts[2]) catch { _ => continue }
+        let longitude = std.num.parse_f64(parts[3]) catch { _ => continue }
+        let zone_at = std.num.parse_u64(parts[4]) catch { _ => continue }
+        if country >= countries.len() || zone_at >= zones.len() { continue }
+        out.push(City {
+            name: parts[0].clone(), country: countries[country].clone(), latitude, longitude, zone: zones[zone_at].id.clone()
+            key: fold(parts[0]), country_key: keys[country].clone(), zone_at, spot: Point.at(latitude, longitude)
+        })
+    }
+    out
+}
+
+/// The square degree a place is in, counted from 90 N 180 W, row by row.
+priv fn cell(latitude: f64, longitude: f64) -> u64 {
+    let row = std.f64.floor(90.0 - latitude).clamp(0.0, 179.0).to_u64()
+    let column = std.f64.floor(wrap(longitude) + 180.0).clamp(0.0, 359.0).to_u64()
+    row * 360 + column
+}
+
+priv fn land_at(land: [u8], latitude: f64, longitude: f64) -> bool {
+    let at = cell(latitude, longitude)
+    at / 8 < land.len() && (land[at / 8].to_u64() >> (7 - at % 8)) & 1 == 1
+}
+
+pub fn World.is_land(w: World, latitude: f64, longitude: f64) -> bool { land_at(w.land, latitude, longitude) }
+
+/// Dots spread evenly over the land, about so many degrees apart.
+priv fn dots(land: [u8], step: f64) -> Vec<Point> {
+    let out: Vec<Point> = []
+    for row in 0..(180.0 / step).to_u64() {
+        let latitude = 90.0 - (row.to_f64() + 0.5) * step
+        let around = std.num.max(std.f64.round(360.0 * std.f64.cos(radians(latitude)) / step).to_u64(), 1)
+        for index in 0..around {
+            let longitude = (index.to_f64() + (if row % 2 == 0 { 0.25 } else { 0.75 })) * 360.0 / around.to_f64() - 180.0
+            if land_at(land, latitude, longitude) { out.push(Point.at(latitude, longitude)) }
+        }
+    }
+    out
+}
+
+/// A time zone found for a place.
+@derive(Eq, Show)
+pub struct Found {
+    pub zone: str
+    /// True at sea, where the zone is the one the longitude gives.
+    pub sea: bool
+}
+
+/// The time zone of any place: the one of its square degree, or at sea the one its longitude gives.
+pub fn World.zone(w: World, latitude: f64, longitude: f64) -> Found {
+    let at = cell(latitude, longitude)
+    if at < w.grid.len() && w.grid[at].to_u64() < w.zones.len() {
+        let zone = w.zones[w.grid[at].to_u64()].clone()
+        if zone.id != "-" && zone.seasons is .Some(_) { return Found { zone: zone.id, sea: false } }
+    }
+    let hours = std.f64.round(wrap(longitude) / 15.0).to_i64()
+    Found { zone: fixed_zone(hours), sea: true }
+}
+
+/// The name of the zone so many hours east of Greenwich: "GMT+0900".
+priv fn fixed_zone(hours: i64) -> str {
+    let size = hours.abs()
+    "GMT${if hours < 0 { "-" } else { "+" }}${if size < 10 { "0" } else { "" }}${size}00"
+}
+
+/// The place someone means by a point on the globe: the city near it, larger ones first, or the
+/// bare spot when no city is within reach (degrees).
+pub fn World.place(w: World, latitude: f64, longitude: f64, reach: f64) -> WorldPlace {
+    let here = Point.at(latitude, longitude)
+    let best: Option<u64> = .None
+    let least = std.f64.INFINITY
+    for rank in 0..w.cities.len() {
+        let city: view City = w.cities[rank]
+        if !((city.latitude - latitude).abs() <= reach) || !w.known(city) { continue }
+        let away = here.distance(city.spot)
+        if !(away <= reach) { continue }
+        // A small city must be a good deal nearer than a large one to be the one meant.
+        let score = away + reach * 0.5 * rank.to_f64() / w.cities.len().to_f64()
+        if score < least { best = .Some(rank); least = score }
+    }
+    if best is .Some(at) { return w.cities[at].place() }
+    let found = w.zone(latitude, longitude)
+    // Named after its time and not after the zone's city, which may be a thousand kilometers away.
+    // Only Antarctica has land without a zone.
+    let name = if !found.sea { "${zone_name(found.zone)} time" }
+        else if latitude < -60.0 && w.is_land(latitude, longitude) { "Antarctica" }
+        else { "At sea" }
+    WorldPlace { zone: found.zone, name, latitude, longitude }
+}
+
+priv fn World.known(w: World, city: City) -> bool { w.city_zones[city.zone_at].seasons is .Some(_) }
+
+/// Zones that people know by another name than the one in the identifier.
+priv const KNOWN: [(str, str); 7] = [
+    ("Asia/Kolkata", "Mumbai"), ("Asia/Calcutta", "Mumbai"), ("Asia/Saigon", "Ho Chi Minh City"), ("Asia/Ho_Chi_Minh", "Ho Chi Minh City"),
+    ("Europe/Kiev", "Kyiv"), ("Asia/Katmandu", "Kathmandu"), ("Asia/Rangoon", "Yangon"),
+]
+
+/// The last part of a zone's identifier, as words.
+pub fn zone_name(id: str) -> str {
+    for (zone, name) in KNOWN { if zone == id { return name.clone() } }
+    let last = id.clone()
+    for part in std.text.split(id, "/") { if part != "" { last = part.clone() } }
+    std.text.replace(last, "_", " ")
+}
+
+/// The city a time zone is known by: the one it is named after, else its largest. `now` is in
+/// seconds since 1970. `home` is the seconds east of Greenwich of this Mac, which stands in for a
+/// zone it does not know.
+pub fn World.city_in_zone(w: World, id: str, now: i64, home: i64, offset_at: |str, i64| -> Option<i64>) -> WorldPlace {
+    let name = zone_name(id)
+    let key = fold(name)
+    let same = seasons(id, offset_at)
+    // An old name of a zone, such as US/Eastern, is not in the data: a city that keeps the same time stands for it.
+    let at = w.cities.find_index({ c => c.zone == id && c.key == key })
+    if at is .None { at = w.cities.find_index({ c => c.zone == id }) }
+    if at is .None { at = w.cities.find_index({ c => c.key == key && w.keeps(c, same) }) }
+    if at is .Some(i) { return WorldPlace { zone: id.clone(), ..w.cities[i].place() } }
+    let near = w.cities.find_index({ c => w.keeps(c, same) })
+    if near is .Some(i) { return WorldPlace { zone: id.clone(), name, ..w.cities[i].place() } }
+    let hours = (offset_at(id, now) ?? home).to_f64() / 3600.0
+    WorldPlace { zone: id.clone(), name, latitude: 0.0, longitude: wrap(hours * 15.0) }
+}
+
+/// True when a city's zone shows the same time as another in the middle of winter and of summer.
+priv fn World.keeps(w: World, city: City, seasons: Option<(i64, i64)>) -> bool {
+    seasons is .Some(_) && w.city_zones[city.zone_at].seasons == seasons
+}
+
+/// Other names a city is looked for by, by its name in the data. All of them folded.
+priv const OTHER_NAMES: [(str, str); 17] = [
+    ("St. Petersburg", "saint petersburg"), ("St. Paul", "saint paul"), ("St. Louis", "saint louis"), ("St. John's", "saint johns"),
+    ("Kyiv", "kiev"), ("Mumbai", "bombay"), ("Kolkata", "calcutta"), ("Ho Chi Minh City", "saigon"), ("Beijing", "peking"),
+    ("Copenhagen", "kobenhavn"), ("Gothenburg", "goteborg"), ("New York", "nyc"), ("Yangon", "rangoon"), ("Fort Worth", "ft worth"),
+    ("Denpasar", "bali"), ("Panaji", "goa"), ("Bengaluru", "bangalore"),
+]
+
+priv fn other_name(name: str) -> str {
+    for (city, other) in OTHER_NAMES { if city == name { return other.clone() } }
+    ""
+}
+
+/// Cities for typed text: names that start with it, then names with a word that does, then the
+/// small main places of the time zones, then countries.
+pub fn World.search(w: World, text: str, limit: u64) -> Vec<City> {
+    let key = fold(text)
+    if key == "" { return [] }
+    let word = " ${key}"
+    let ranked: [Vec<City>; 4] = [[], [], [], []]
+    for index in 0..w.cities.len() {
+        let city: view City = w.cities[index]
+        if !w.known(city) { continue }
+        if std.text.starts_with(city.key, key) || std.text.starts_with(other_name(city.name), key) {
+            ranked[if index < SIZED { 0 } else { 2 }].push(city.to_owned())
+        } else if std.text.contains(city.key, word) {
+            ranked[1].push(city.to_owned())
+        } else if std.text.starts_with(city.country_key, key) {
+            ranked[3].push(city.to_owned())
+        }
+    }
+    let out: Vec<City> = []
+    for list in ranked { for city in list { if out.len() < limit { out.push(city.clone()) } } }
+    out
+}

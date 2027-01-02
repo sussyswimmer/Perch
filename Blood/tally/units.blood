@@ -1,0 +1,263 @@
+/// The units Tally reads and shows. Each unit is a scale on a base (metres, kilograms, seconds,
+/// kelvin, bytes, radians, pixels, US dollars) and the bases it is made of, so the engine can
+/// multiply metres by metres and find square metres.
+namespace tally
+
+/// One unit: how it shows in an answer, and how many base units one of it is.
+@derive(Eq, Show)
+pub struct Unit {
+    /// What an answer shows: "km", "m²", "$".
+    pub symbol: str
+    /// Shown instead of the symbol when the amount is not one: "days".
+    pub plural: Option<str> = .None
+    /// The full name, for menus: "kilometres".
+    pub name: str
+    pub dims: Dims
+    /// How many base units one of this is. For money it is per US dollar, and the rate of the
+    /// day is applied on top.
+    pub scale: f64
+    /// Temperatures only: base = value × scale + offset.
+    pub offset: f64 = 0.0
+    /// The ISO code, for money and rates of money.
+    pub currency: Option<str> = .None
+    /// Shown as hours, minutes and seconds: "6h 0m 0s".
+    pub clock: bool = false
+}
+
+pub fn Unit.label(u: Unit, amount: f64) -> str {
+    if amount.abs() == 1.0 { return u.symbol.clone() }
+    if u.plural is .Some(many) { many.clone() } else { u.symbol.clone() }
+}
+
+pub fn Unit.is_money(u: Unit) -> bool { u.currency is .Some(_) && u.dims.is(.Money) }
+
+pub fn Unit.is_temperature(u: Unit) -> bool { u.dims.is(.Temperature) }
+
+/// A row of the table. Names are parted by "|".
+priv struct Entry {
+    symbol: str
+    /// Empty where the symbol serves for any amount.
+    plural: str = ""
+    name: str
+    measure: Measure
+    scale: f64
+    offset: f64 = 0.0
+    /// Matched in any case, plurals with an s found on their own.
+    names: str = ""
+    /// Matched only as written: "m" is metres, "M" is a million; "Mb" is megabits, "MB" megabytes.
+    exact: str = ""
+}
+
+/// The first unit of each kind is the one an answer falls back to.
+priv const ENTRIES: [Entry; 109] = [
+    // Length. The first unit of each dimension is the one an answer falls back to.
+    Entry { symbol: "m", name: "metres", measure: .Length, scale: 1.0, names: "meter|metre", exact: "m" },
+    Entry { symbol: "km", name: "kilometres", measure: .Length, scale: 1000.0, names: "km|kms|kilometer|kilometre" },
+    Entry { symbol: "cm", name: "centimetres", measure: .Length, scale: 0.01, names: "cm|centimeter|centimetre" },
+    Entry { symbol: "mm", name: "millimetres", measure: .Length, scale: 0.001, names: "mm|millimeter|millimetre" },
+    Entry { symbol: "µm", name: "micrometres", measure: .Length, scale: 1e-6, names: "µm|micrometer|micrometre|micron" },
+    Entry { symbol: "nm", name: "nanometres", measure: .Length, scale: 1e-9, names: "nm|nanometer|nanometre" },
+    Entry { symbol: "in", name: "inches", measure: .Length, scale: 0.0254, names: "inch|inches" },
+    Entry { symbol: "ft", name: "feet", measure: .Length, scale: 0.3048, names: "ft|foot|feet" },
+    Entry { symbol: "yd", name: "yards", measure: .Length, scale: 0.9144, names: "yd|yds|yard" },
+    Entry { symbol: "mi", name: "miles", measure: .Length, scale: 1609.344, names: "mi|mile" },
+    Entry { symbol: "nmi", name: "nautical miles", measure: .Length, scale: 1852.0, names: "nmi|nautical mile" },
+    Entry { symbol: "ly", name: "light years", measure: .Length, scale: 9.4607304725808e15, names: "ly|light year|lightyear" },
+    Entry { symbol: "au", name: "astronomical units", measure: .Length, scale: 1.495978707e11, names: "au|astronomical unit" },
+    // Area and volume.
+    Entry { symbol: "m²", name: "square metres", measure: .Area, scale: 1.0, names: "m²|m2|sq m|sqm|square meter|square metre" },
+    Entry { symbol: "km²", name: "square kilometres", measure: .Area, scale: 1e6, names: "km²|km2|sq km|square kilometer|square kilometre" },
+    Entry { symbol: "cm²", name: "square centimetres", measure: .Area, scale: 1e-4, names: "cm²|cm2|sq cm|square centimeter|square centimetre" },
+    Entry { symbol: "mm²", name: "square millimetres", measure: .Area, scale: 1e-6, names: "mm²|mm2|sq mm|square millimeter|square millimetre" },
+    Entry { symbol: "ft²", name: "square feet", measure: .Area, scale: 0.09290304, names: "ft²|ft2|sq ft|sqft|square foot|square feet" },
+    Entry { symbol: "in²", name: "square inches", measure: .Area, scale: 0.00064516, names: "in²|in2|sq in|square inch|square inches" },
+    Entry { symbol: "yd²", name: "square yards", measure: .Area, scale: 0.83612736, names: "yd²|yd2|sq yd|square yard" },
+    Entry { symbol: "mi²", name: "square miles", measure: .Area, scale: 2589988.110336, names: "mi²|mi2|sq mi|square mile" },
+    Entry { symbol: "acre", plural: "acres", name: "acres", measure: .Area, scale: 4046.8564224, names: "acre|ac" },
+    Entry { symbol: "ha", name: "hectares", measure: .Area, scale: 10000.0, names: "ha|hectare" },
+    Entry { symbol: "m³", name: "cubic metres", measure: .Volume, scale: 1.0, names: "m³|m3|cubic meter|cubic metre" },
+    Entry { symbol: "cm³", name: "cubic centimetres", measure: .Volume, scale: 1e-6, names: "cm³|cm3|cc|cubic centimeter|cubic centimetre" },
+    Entry { symbol: "L", name: "litres", measure: .Volume, scale: 0.001, names: "liter|litre|ltr", exact: "L|l" },
+    Entry { symbol: "mL", name: "millilitres", measure: .Volume, scale: 1e-6, names: "ml|milliliter|millilitre" },
+    Entry { symbol: "ft³", name: "cubic feet", measure: .Volume, scale: 0.028316846592, names: "ft³|ft3|cubic foot|cubic feet" },
+    Entry { symbol: "gal", name: "gallons", measure: .Volume, scale: 0.003785411784, names: "gal|gallon" },
+    Entry { symbol: "qt", name: "quarts", measure: .Volume, scale: 0.000946352946, names: "qt|quart" },
+    Entry { symbol: "pint", plural: "pints", name: "pints", measure: .Volume, scale: 0.000473176473, names: "pint" },
+    Entry { symbol: "cup", plural: "cups", name: "cups", measure: .Volume, scale: 0.0002365882365, names: "cup" },
+    Entry { symbol: "fl oz", name: "fluid ounces", measure: .Volume, scale: 2.95735295625e-5, names: "fl oz|floz|fluid ounce" },
+    Entry { symbol: "tbsp", name: "tablespoons", measure: .Volume, scale: 1.478676478125e-5, names: "tbsp|tablespoon" },
+    Entry { symbol: "tsp", name: "teaspoons", measure: .Volume, scale: 4.92892159375e-6, names: "tsp|teaspoon" },
+    // Mass.
+    Entry { symbol: "kg", name: "kilograms", measure: .Mass, scale: 1.0, names: "kg|kgs|kilogram|kilo" },
+    Entry { symbol: "g", name: "grams", measure: .Mass, scale: 0.001, names: "gram|gramme", exact: "g" },
+    Entry { symbol: "mg", name: "milligrams", measure: .Mass, scale: 1e-6, names: "mg|milligram" },
+    Entry { symbol: "t", name: "tonnes", measure: .Mass, scale: 1000.0, names: "tonne|metric ton", exact: "t" },
+    Entry { symbol: "lb", name: "pounds", measure: .Mass, scale: 0.45359237, names: "lb|lbs|pound" },
+    Entry { symbol: "oz", name: "ounces", measure: .Mass, scale: 0.028349523125, names: "oz|ounce" },
+    Entry { symbol: "stone", name: "stone", measure: .Mass, scale: 6.35029318, names: "stone" },
+    Entry { symbol: "ton", plural: "tons", name: "short tons", measure: .Mass, scale: 907.18474, names: "ton" },
+    // Time. Days and longer show as words, as people write them.
+    Entry { symbol: "s", name: "seconds", measure: .Time, scale: 1.0, names: "sec|secs|second", exact: "s" },
+    Entry { symbol: "ms", name: "milliseconds", measure: .Time, scale: 0.001, names: "ms|millisecond" },
+    Entry { symbol: "µs", name: "microseconds", measure: .Time, scale: 1e-6, names: "µs|microsecond" },
+    Entry { symbol: "ns", name: "nanoseconds", measure: .Time, scale: 1e-9, names: "ns|nanosecond" },
+    Entry { symbol: "min", name: "minutes", measure: .Time, scale: 60.0, names: "min|mins|minute" },
+    Entry { symbol: "h", name: "hours", measure: .Time, scale: 3600.0, names: "hr|hrs|hour", exact: "h" },
+    Entry { symbol: "day", plural: "days", name: "days", measure: .Time, scale: 86400.0, names: "day|days", exact: "d" },
+    Entry { symbol: "week", plural: "weeks", name: "weeks", measure: .Time, scale: 604_800.0, names: "week|wk|wks" },
+    Entry { symbol: "month", plural: "months", name: "months", measure: .Time, scale: 2_628_000.0, names: "month|mo|mos" },
+    Entry { symbol: "year", plural: "years", name: "years", measure: .Time, scale: 31_536_000.0, names: "year|yr|yrs", exact: "y" },
+    Entry { symbol: "decade", plural: "decades", name: "decades", measure: .Time, scale: 315_360_000.0, names: "decade" },
+    Entry { symbol: "century", plural: "centuries", name: "centuries", measure: .Time, scale: 3_153_600_000.0, names: "century|centuries" },
+    // Temperature.
+    Entry { symbol: "K", name: "kelvin", measure: .Temperature, scale: 1.0, names: "kelvin", exact: "K|k" },
+    Entry { symbol: "°C", name: "degrees Celsius", measure: .Temperature, scale: 1.0, offset: 273.15, names: "celsius|°c|ºc|℃|degc|deg c|degree celsius|degrees celsius", exact: "C|c" },
+    Entry { symbol: "°F", name: "degrees Fahrenheit", measure: .Temperature, scale: 5.0 / 9.0, offset: 459.67 * 5.0 / 9.0, names: "fahrenheit|°f|ºf|℉|degf|deg f|degree fahrenheit|degrees fahrenheit", exact: "F|f" },
+    // Data: a gigabyte is 1000 megabytes, a gibibyte 1024 mebibytes.
+    Entry { symbol: "B", name: "bytes", measure: .Data, scale: 1.0, names: "byte" },
+    Entry { symbol: "bit", plural: "bits", name: "bits", measure: .Data, scale: 0.125, names: "bit" },
+    Entry { symbol: "kB", name: "kilobytes", measure: .Data, scale: 1e3, names: "kilobyte", exact: "kB|KB|kb" },
+    Entry { symbol: "MB", name: "megabytes", measure: .Data, scale: 1e6, names: "megabyte", exact: "MB|mb" },
+    Entry { symbol: "GB", name: "gigabytes", measure: .Data, scale: 1e9, names: "gigabyte", exact: "GB|gb" },
+    Entry { symbol: "TB", name: "terabytes", measure: .Data, scale: 1e12, names: "terabyte", exact: "TB|tb" },
+    Entry { symbol: "PB", name: "petabytes", measure: .Data, scale: 1e15, names: "petabyte", exact: "PB|pb" },
+    Entry { symbol: "KiB", name: "kibibytes", measure: .Data, scale: 1024.0, names: "kib|kibibyte" },
+    Entry { symbol: "MiB", name: "mebibytes", measure: .Data, scale: 1_048_576.0, names: "mib|mebibyte" },
+    Entry { symbol: "GiB", name: "gibibytes", measure: .Data, scale: 1_073_741_824.0, names: "gib|gibibyte" },
+    Entry { symbol: "TiB", name: "tebibytes", measure: .Data, scale: 1_099_511_627_776.0, names: "tib|tebibyte" },
+    Entry { symbol: "kbit", name: "kilobits", measure: .Data, scale: 125.0, names: "kbit|kilobit", exact: "Kb" },
+    Entry { symbol: "Mbit", name: "megabits", measure: .Data, scale: 125_000.0, names: "mbit|megabit", exact: "Mb" },
+    Entry { symbol: "Gbit", name: "gigabits", measure: .Data, scale: 1.25e8, names: "gbit|gigabit", exact: "Gb" },
+    Entry { symbol: "B/s", name: "bytes per second", measure: .DataRate, scale: 1.0 },
+    Entry { symbol: "bps", name: "bits per second", measure: .DataRate, scale: 0.125, names: "bps" },
+    Entry { symbol: "kbps", name: "kilobits per second", measure: .DataRate, scale: 125.0, names: "kbps" },
+    Entry { symbol: "Mbps", name: "megabits per second", measure: .DataRate, scale: 125_000.0, names: "mbps" },
+    Entry { symbol: "Gbps", name: "gigabits per second", measure: .DataRate, scale: 1.25e8, names: "gbps" },
+    Entry { symbol: "kB/s", name: "kilobytes per second", measure: .DataRate, scale: 1e3 },
+    Entry { symbol: "MB/s", name: "megabytes per second", measure: .DataRate, scale: 1e6 },
+    Entry { symbol: "GB/s", name: "gigabytes per second", measure: .DataRate, scale: 1e9 },
+    // Speed.
+    Entry { symbol: "m/s", name: "metres per second", measure: .Speed, scale: 1.0, names: "mps" },
+    Entry { symbol: "km/h", name: "kilometres per hour", measure: .Speed, scale: 1000.0 / 3600.0, names: "kmh|kph|kmph" },
+    Entry { symbol: "mph", name: "miles per hour", measure: .Speed, scale: 1609.344 / 3600.0, names: "mph" },
+    Entry { symbol: "kn", name: "knots", measure: .Speed, scale: 1852.0 / 3600.0, names: "kn|knot" },
+    Entry { symbol: "ft/s", name: "feet per second", measure: .Speed, scale: 0.3048, names: "fps" },
+    // Angles.
+    Entry { symbol: "°", name: "degrees", measure: .Angle, scale: std.f64.PI / 180.0, names: "°|deg|degree" },
+    Entry { symbol: "rad", name: "radians", measure: .Angle, scale: 1.0, names: "rad|radian" },
+    // Pixels, and pixels per inch for "1 cm in px at 326 ppi".
+    Entry { symbol: "px", name: "pixels", measure: .Pixel, scale: 1.0, names: "px|pixel" },
+    Entry { symbol: "ppi", name: "pixels per inch", measure: .PixelDensity, scale: 1.0 / 0.0254, names: "ppi|dpi" },
+    // Energy, power, force, pressure, frequency.
+    Entry { symbol: "J", name: "joules", measure: .Energy, scale: 1.0, names: "joule", exact: "J" },
+    Entry { symbol: "kJ", name: "kilojoules", measure: .Energy, scale: 1000.0, names: "kj|kilojoule" },
+    Entry { symbol: "cal", name: "calories", measure: .Energy, scale: 4.184, names: "cal|calorie" },
+    Entry { symbol: "kcal", name: "kilocalories", measure: .Energy, scale: 4184.0, names: "kcal|kilocalorie" },
+    Entry { symbol: "Wh", name: "watt hours", measure: .Energy, scale: 3600.0, names: "wh|watt hour" },
+    Entry { symbol: "kWh", name: "kilowatt hours", measure: .Energy, scale: 3.6e6, names: "kwh|kilowatt hour" },
+    Entry { symbol: "W", name: "watts", measure: .Power, scale: 1.0, names: "watt", exact: "W" },
+    Entry { symbol: "kW", name: "kilowatts", measure: .Power, scale: 1000.0, names: "kw|kilowatt" },
+    Entry { symbol: "MW", name: "megawatts", measure: .Power, scale: 1e6, names: "megawatt", exact: "MW" },
+    Entry { symbol: "hp", name: "horsepower", measure: .Power, scale: 745.69987158227, names: "hp|horsepower" },
+    Entry { symbol: "N", name: "newtons", measure: .Force, scale: 1.0, names: "newton", exact: "N" },
+    Entry { symbol: "Pa", name: "pascals", measure: .Pressure, scale: 1.0, names: "pascal", exact: "Pa" },
+    Entry { symbol: "kPa", name: "kilopascals", measure: .Pressure, scale: 1000.0, names: "kpa|kilopascal" },
+    Entry { symbol: "bar", name: "bar", measure: .Pressure, scale: 100_000.0, names: "bar" },
+    Entry { symbol: "psi", name: "pounds per square inch", measure: .Pressure, scale: 6894.757293168, names: "psi" },
+    Entry { symbol: "atm", name: "atmospheres", measure: .Pressure, scale: 101_325.0, names: "atm|atmosphere" },
+    Entry { symbol: "Hz", name: "hertz", measure: .Frequency, scale: 1.0, names: "hz|hertz" },
+    Entry { symbol: "kHz", name: "kilohertz", measure: .Frequency, scale: 1e3, names: "khz|kilohertz" },
+    Entry { symbol: "MHz", name: "megahertz", measure: .Frequency, scale: 1e6, names: "mhz|megahertz" },
+    Entry { symbol: "GHz", name: "gigahertz", measure: .Frequency, scale: 1e9, names: "ghz|gigahertz" },
+]
+
+priv fn units() -> Vec<Unit> {
+    let out: Vec<Unit> = []
+    for e in ENTRIES {
+        let plural: Option<str> = if e.plural == "" { .None } else { .Some(e.plural.clone()) }
+        out.push(Unit {
+            symbol: e.symbol.clone(), plural, name: e.name.clone(), dims: Dims.of(e.measure)
+            scale: e.scale, offset: e.offset
+        })
+    }
+    out
+}
+
+priv const UNITS: Vec<Unit> = units()
+
+/// Names in lower case. The first unit with a name keeps it.
+priv fn lower_names() -> Map<str, u64> {
+    let out = Map.new<str, u64>()
+    for i in 0..ENTRIES.len() {
+        for name in std.text.split(ENTRIES[i].names, "|") {
+            if name != "" && !out.contains(name) { out.insert(name.clone(), i) }
+        }
+    }
+    out
+}
+
+priv fn exact_names() -> Map<str, u64> {
+    let out = Map.new<str, u64>()
+    for i in 0..ENTRIES.len() {
+        for name in std.text.split(ENTRIES[i].exact, "|") {
+            if name != "" { out.insert(name.clone(), i) }
+        }
+    }
+    out
+}
+
+priv const LOWER: Map<str, u64> = lower_names()
+priv const EXACT: Map<str, u64> = exact_names()
+priv const INCH: u64 = LOWER.lookup("inch") ?? 0
+priv const HOUR: u64 = LOWER.lookup("hour") ?? 0
+priv const MINUTE: u64 = LOWER.lookup("minute") ?? 0
+priv const DAYS: u64 = LOWER.lookup("day") ?? 0
+priv const PIXEL: u64 = LOWER.lookup("px") ?? 0
+
+/// The longest name in words, so the reader knows how far to look ahead ("degrees celsius").
+pub const LONGEST_NAME: u64 = 3
+
+pub fn Unit.inch() -> Unit { UNITS[INCH].clone() }
+
+pub fn Unit.hour() -> Unit { UNITS[HOUR].clone() }
+
+pub fn Unit.minute() -> Unit { UNITS[MINUTE].clone() }
+
+pub fn Unit.day() -> Unit { UNITS[DAYS].clone() }
+
+pub fn Unit.pixel() -> Unit { UNITS[PIXEL].clone() }
+
+/// Where in the table the unit a word names is. Plurals with an s are found without being listed.
+priv fn place(word: str) -> Option<u64> {
+    let typed = canonical(word)
+    if EXACT.lookup(typed) is .Some(i) { return .Some(i) }
+    let low = lowered(typed)
+    if LOWER.lookup(low) is .Some(i) { return .Some(i) }
+    if !low.ends_with("s") || std.text.grapheme_count(low) < 4 { return .None }
+    if LOWER.lookup(low[0..low.len() - 1].clone()) is .Some(i) { return .Some(i) }
+    if low.ends_with("es") { return LOWER.lookup(low[0..low.len() - 2].clone()) }
+    .None
+}
+
+/// The unit a word names, or none.
+pub fn Unit.find(word: str) -> Option<Unit> {
+    let .Some(i) = place(word) else { return .None }
+    .Some(UNITS[i].clone())
+}
+
+/// Whether a word names a unit.
+pub fn Unit.is_named(word: str) -> bool { place(word) is .Some(_) }
+
+/// The unit to show an amount of these dimensions in: the one of this exact size if there is
+/// one, otherwise the first of its kind. None when Tally has no name for such a product.
+pub fn Unit.shown(dims: Dims, scale: f64) -> Option<Unit> {
+    if dims.custom.len() > 0 { return .None }
+    let first: Option<u64> = .None
+    for i in 0..UNITS.len() {
+        if UNITS[i].dims.powers != dims.powers { continue }
+        if (UNITS[i].scale - scale).abs() <= scale.abs() * 1e-9 { return .Some(UNITS[i].clone()) }
+        if first is .None { first = .Some(i) }
+    }
+    let .Some(i) = first else { return .None }
+    .Some(UNITS[i].clone())
+}

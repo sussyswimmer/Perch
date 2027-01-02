@@ -1,0 +1,237 @@
+/// What one feature has to know of another. Nobody has to think of it where things change: after every
+/// message what there is now is held against what was told last.
+namespace core
+
+struct Told {
+    layout: Option<layout.Layout> = Option.None
+    editing: bool = false
+    notch: Vec<layout.Tile> = []
+    /// The open apps without a place, and the tiles that hold folders or apps.
+    open: Vec<str> = []
+    tiles: Vec<layout.Tile> = []
+    /// Every app and folder whose icon can be changed in the dock.
+    placed: Vec<str> = []
+    /// What was known when it was last looked up which of them have one of their own: the change of the
+    /// settings, and where how many apps lie.
+    icons_at: Option<u64> = Option.None
+    places: u64 = 0
+    /// The app under the pointer in the sheet of a tile.
+    over: str = ""
+    /// The tab or the page that the panel in the menu bar shows.
+    tab: Option<str> = Option.None
+    /// The page of the settings that is in sight.
+    pane: str = ""
+    typing: bool = false
+    /// Something of the tiles with folders is open over the bar, where the card of a tile would be.
+    sheet: bool = false
+    shelf: bool = false
+    /// The switch that turns Perch's dock off.
+    away: bool = false
+    /// The player covers a display.
+    player: bool = false
+    /// The hot keys of the features, and the change of the settings they were looked up at.
+    keys_at: Option<u64> = Option.None
+    /// The Finder is in front, where F2 renames.
+    renames: bool = false
+    clip_keys: Vec<settings.Wanted> = []
+    /// What is held with the arrows to go through the Spaces.
+    space_keys: Option<u32> = Option.None
+    tool_keys: Vec<settings.Wanted> = []
+    shot_keys: Vec<settings.Wanted> = []
+    /// The calls of the field on a picture for the cursor that were passed on, and those of the field of Swoop.
+    words: u64 = 0
+    calls: u64 = 0
+    /// Swoop works on something.
+    swoop: bool = false
+    swoop_key: Option<launcher.Combo> = Option.None
+    /// The open app whose tile the pointer is on, or 0.
+    app_over: i32 = 0
+    beheld: Beheld = Beheld {}
+}
+
+priv fn holds_things(one: layout.Tile) -> bool { one.kind is .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf }
+
+/// Every tile there is: on the bar, in every Space, and in the notch.
+priv fn State.all_tiles(s: State) -> Vec<layout.Tile> {
+    let all: Vec<layout.Tile> = []
+    for space in s.dock.layout.spaces { for one in space.tiles { all.push(one.clone()) } }
+    for one in s.notch.tiles { all.push(one.clone()) }
+    all
+}
+
+/// The apps and the folders on the bar, in its groups and open beside them, in every Space, and the ones
+/// in the notch.
+priv fn State.placed(s: State, open: [str]) -> Vec<str> {
+    let all: Vec<str> = []
+    for one in s.all_tiles() {
+        match one.kind {
+            .App => if one.path is .Some(path) { all.push(path.clone()) }
+            .AppGroup => for path in one.paths ?? [] { all.push(path.clone()) }
+            .Folder | .Downloads => all.push(folders.folder_of(one, s.world))
+            _ => {}
+        }
+    }
+    for path in open { all.push(path.clone()) }
+    let out: Vec<str> = []
+    for path in all { if !out.contains(path) { out.push(path.clone()) } }
+    out
+}
+
+/// Tells the library whose icons are in sight, and the menus whose can be taken back.
+priv fn State.tell_icons(mut s: State, open: [str], moved: bool) -> bool needs { layout.Ids } {
+    let news = false
+    if moved {
+        let placed = s.placed(open)
+        if placed != s.told.placed {
+            news = true
+            s.told.placed = placed.clone()
+            s.told.icons_at = .None
+            s.to_library(.Placed(move placed))
+        }
+        // Of the links it knows those on the bars, not the ones in the panel.
+        for one in s.notch.tiles.clone() { if one.kind is .Link && one.path is .Some(to) { s.to_library(.NeedSite(to.clone())) } }
+    }
+    if s.told.icons_at != .Some(s.prefs.version) || s.told.places != s.library.real.len() {
+        s.told.icons_at = .Some(s.prefs.version)
+        s.told.places = s.library.real.len()
+        let own = s.library.own_icons(s.prefs)
+        if own != s.dock.own_icons { news = true }
+        s.dock.own_icons = own.clone()
+        s.folders.own_icons = move own
+    }
+    if s.folders.over != s.told.over {
+        news = true
+        let before = s.told.over.clone()
+        let path = s.folders.over.clone()
+        s.told.over = path.clone()
+        if before != "" { s.to_library(.Away { name: folders.in_sheet(before) }) }
+        if path != "" { s.to_library(.Over { name: folders.in_sheet(path), path: move path }) }
+    }
+    news
+}
+
+/// The open app whose tile on a bar the pointer is on, or 0. A middle click there is for its windows.
+priv fn State.app_over(s: State) -> i32 {
+    let over = s.world.over()
+    if over == "" { return 0 }
+    let .Some(bar) = s.world.bar_with(over) else { return 0 }
+    if bar.over != over || bar.away || bar.busy { return 0 }
+    let .Some(spot) = bar.spots.find({ one => one.id == over && one.kind == .App }) else { return 0 }
+    if s.dock.app(spot.path) is .Some(app) { app.pid } else { 0 }
+}
+
+/// Tells the features what changed in another one. True when there was something to tell.
+fn State.tell(mut s: State) -> bool needs { layout.Ids } {
+    let news = false
+    let song = s.music.song_look(s.prefs, s.dock.layout.space().look)
+    if song != s.dock.song { s.dock.song = move song; s.redraw = true; news = true }
+    s.dock.playing = s.world.media.loaded
+    s.dock.held = s.world.popover is .Some(_) || s.folders.is_open() || s.hover.holds(s.prefs, s.world)
+    s.dock.covered = s.covers_keys()
+    let away = !s.prefs.flag(prefs.DOCK_ENABLED)
+    if away { s.dock.editing = false; s.dock.drag = .None }
+    s.library.around.editing = s.dock.editing
+    s.library.around.player = s.players.floats()
+    s.library.around.updates = s.welcome.updater.menu_title()
+    s.library.around.news = s.welcome.has_pages()
+    s.world.owner = s.welcome.owner()
+    // The wheel reads it when it starts.
+    s.carrier.wheel.accent = carrier.accent_of(s.dock.layout.space().look)
+    s.settings.place_problem = s.outside.whereabouts.problem.clone() ?? ""
+    if s.settings.open {
+        s.settings.city = outside.city_query(s.prefs, s.world.here)
+        // The list of apps has only the usual folders. What the dock holds from elsewhere is known here.
+        s.settings.docked = [settings.Installed { name: s.dock.name(p), path: p.clone(), bundle_id: s.dock.bundle(p) } for p in s.dock.placed() if s.dock.names.contains(p)]
+    }
+
+    let same = if s.told.layout is .Some(l) { l == s.dock.layout } else { false }
+    let moved = !same || s.told.notch != s.notch.tiles
+    s.told.notch = s.notch.tiles.clone()
+    if !same || s.told.editing != s.dock.editing {
+        news = true
+        s.told.layout = .Some(s.dock.layout.clone())
+        s.told.editing = s.dock.editing
+        s.to_settings(.Layout { layout: s.dock.layout.clone(), editing: s.dock.editing })
+        // A Space may be gone, or stand on the first display now, and then another one takes its place.
+        if !same { s.to_berth(.Layout) }
+    }
+    let open = s.dock.unplaced()
+    if s.tell_icons(open, moved || open != s.told.open) { news = true }
+    if moved || open != s.told.open {
+        let tiles = [one.clone() for one in s.all_tiles() if holds_things(one)]
+        if open != s.told.open || tiles != s.told.tiles {
+            news = true
+            s.told.open = open.clone()
+            s.told.tiles = tiles.clone()
+            s.to_folders(.Around { open: move open, tiles: move tiles })
+        }
+    }
+    let tab = s.library.panel_shows(s.prefs)
+    if tab != s.told.tab {
+        news = true
+        s.told.tab = tab.clone()
+        s.world.panel = tab.clone()
+        s.stale = true
+        s.to_gauges(.Tab(tab.clone()))
+        s.to_palette(.PanelTab(move tab))
+    }
+
+    let pane = if s.settings.open { s.settings.router.pane.clone() } else { "" }
+    if pane != s.told.pane {
+        news = true
+        if s.told.pane == "daylight" { s.to_clocks(.EndTime) }
+        s.told.pane = pane.clone()
+        match pane { "daylight" => s.to_clocks(.PaneShown), "launcher" => s.to_assistant(.AnswersShown), "icons" => s.to_assistant(.LinksShown), "notch" => s.to_trays(.HooksShown), _ => {} }
+        s.to_switcher(.Sight(pane == "windows"))
+        s.to_windowing(.Sight(pane is "windows" | "tools"))
+        s.to_hand(.Sight(pane == "swoop"))
+        s.to_tweaks(.PaneShown { pane: pane.clone() })
+        s.to_sweeper(.PaneShown(pane == "cleaner"))
+        s.to_dictate(.Sight(pane == "dictation"))
+        s.to_carrier(.Pane { id: if pane is "carrier" | "portal" | "wheel" { pane.clone() } else { "" } })
+        s.to_shots(.Pane { on: pane == "screenshots" })
+        s.to_clips(.Sight(clips.Sight { clipboard: pane == "clipboard", snippets: pane == "launcher" }))
+    }
+    let typing = s.hover.typing
+    if typing != s.told.typing {
+        news = true
+        s.told.typing = typing
+        if !typing { s.to_clocks(.Typing(false)) }
+    }
+    let (sheet, shelf) = (s.folders.is_open(), s.world.shows("folders.shelf"))
+    if sheet != s.told.sheet {
+        news = true
+        s.told.sheet = sheet
+        s.to_hover(.Block { by: "folder", on: sheet })
+        s.to_notch(.Hold { by: "folder", on: sheet })
+    }
+    if shelf != s.told.shelf { news = true; s.told.shelf = shelf; s.to_hover(.Block { by: "shelf", on: shelf }) }
+    if away != s.told.away { news = true; s.told.away = away; s.to_hover(.Block { by: "dock", on: away }) }
+    // Nothing of Perch lies over the player that covers a display.
+    let player = s.players.fills()
+    if player != s.told.player {
+        news = true
+        s.told.player = player
+        if player { s.to_folders(.Close) }
+        s.to_notch(.Hide(player))
+    }
+    // No card and no preview opens under the pointer while Swoop moves it.
+    if s.hand.working != s.told.swoop {
+        news = true
+        s.told.swoop = s.hand.working
+        s.library.around.swoop = s.hand.working
+        s.to_hover(.Block { by: "swoop", on: s.hand.working })
+    }
+    s.look_around_hand()
+    let over = s.app_over()
+    if over != s.told.app_over { s.told.app_over = over; s.to_windowing(.DockOver { pid: over }) }
+    if s.hand.focus != s.told.calls { s.told.calls = s.hand.focus; s.asks.push(.HandField) }
+    if s.shots.focus != s.told.words {
+        s.told.words = s.shots.focus
+        s.asks.push(.ShotWords { id: s.shots.focus_in })
+    }
+    s.tell_keys()
+    s.tell_space_keys()
+    if s.tell_launcher() { news = true }
+    news
+}

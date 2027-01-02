@@ -1,0 +1,165 @@
+/// Dates, times, sizes and numbers as text, written by macOS in the person's own language and region.
+namespace mac_system
+
+pub shareable extern service Writers {
+    @objc("setLocale:") fn set_locale(w: mac.Obj, locale: mac.Obj)
+    @objc("localeWithLocaleIdentifier:") fn locale(c: objc.ObjcClass, id: mac.Obj) -> mac.Obj
+    @objc("setTimeZone:") fn set_zone(w: mac.Obj, zone: mac.Obj)
+    @objc("setDateStyle:") fn set_day(w: mac.Obj, style: u64)
+    @objc("setTimeStyle:") fn set_time(w: mac.Obj, style: u64)
+    @objc("setDateFormat:") fn set_pattern(w: mac.Obj, pattern: mac.Obj)
+    @objc("setLocalizedDateFormatFromTemplate:") fn set_template(w: mac.Obj, template: mac.Obj)
+    @objc("stringFromDate:") fn text(w: mac.Obj, date: mac.Obj) -> Option<mac.Obj>
+    @objc("dateFromString:") fn read(w: mac.Obj, text: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSISO8601DateFormatter") fn iso_cls() -> objc.ObjcClass
+    @objc("setFormatOptions:") fn set_options(w: mac.Obj, options: u64)
+    @objc_class("NSRelativeDateTimeFormatter") fn ago_cls() -> objc.ObjcClass
+    @objc("setUnitsStyle:") fn set_units_style(w: mac.Obj, style: i64)
+    @objc("setDateTimeStyle:") fn set_named(w: mac.Obj, style: i64)
+    @objc("localizedStringForDate:relativeToDate:") fn ago(w: mac.Obj, date: mac.Obj, now: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSDateComponentsFormatter") fn span_cls() -> objc.ObjcClass
+    @objc("setAllowedUnits:") fn set_units(w: mac.Obj, units: u64)
+    @objc("stringFromTimeInterval:") fn span(w: mac.Obj, seconds: f64) -> Option<mac.Obj>
+    @objc_class("NSByteCountFormatter") fn size_cls() -> objc.ObjcClass
+    @objc("stringFromByteCount:countStyle:") fn size(c: objc.ObjcClass, bytes: i64, style: i64) -> Option<mac.Obj>
+    @objc_class("NSNumberFormatter") fn number_cls() -> objc.ObjcClass
+    @objc("setNumberStyle:") fn set_number_style(w: mac.Obj, style: u64)
+    @objc("setMaximumFractionDigits:") fn set_most_digits(w: mac.Obj, n: u64)
+    @objc("setUsesGroupingSeparator:") fn set_grouping(w: mac.Obj, on: bool)
+    @objc("stringFromNumber:") fn number(w: mac.Obj, n: mac.Obj) -> Option<mac.Obj>
+}
+
+/// For any thread.
+pub layer Writing = { Talking, Writers }
+
+/// How a date is written.
+@derive(Eq, Show)
+pub enum DateLook {
+    /// macOS's own styles for the day and for the time: 0 leaves it out, 1 is short, 2 medium,
+    /// 3 long and 4 full.
+    Style { day: u64, time: u64 }
+    /// The parts only, such as "EEE MMM d" or "jmm"; the region decides their order and the clock.
+    Parts { template: str }
+    /// Exactly this pattern, with the names of the person's language.
+    Pattern { pattern: str }
+    /// Exactly this pattern, in English and with the usual calendar, for files and for machines.
+    Fixed { pattern: str }
+    /// 2026-06-20
+    IsoDay
+    /// 2026-06-20T14:30:00Z
+    IsoTime
+}
+
+// What `Date.formatted` of Swift writes, as parts.
+pub const DAY_ABBREVIATED: str = "yMMMd"
+pub const DAY_LONG: str = "yMMMMd"
+pub const DAY_COMPLETE: str = "yMMMMEEEEd"
+pub const TIME_SHORT: str = "jmm"
+pub const DAY_AND_TIME: str = "yMMMdjmm"
+
+/// A writer of dates. Making one is slow, writing with it is not: keep those for a list or a clock.
+@derive(Copy, Eq)
+pub struct DateWriter { priv object: mac.Obj }
+
+/// An empty `zone` is the one of this Mac at this moment; a writer that is kept must be made again
+/// when the region or the zone changes.
+pub fn date_writer(look: DateLook, zone: str = "") -> Option<DateWriter> needs { Writing } {
+    mac.pooled({ || {
+        let z = zone_of(zone)?
+        let w = Optional.fresh(match look { .IsoDay => Writers.iso_cls(), .IsoTime => Writers.iso_cls(), _ => Region.writers() })?
+        set_look(w, look)
+        // ISO times are the world's own unless a zone was asked for.
+        if look != .IsoTime || zone != "" { Writers.set_zone(w, z) }
+        .Some(DateWriter { object: w })
+    } })
+}
+
+priv fn set_look(w: mac.Obj, look: DateLook) needs { Writing } {
+    match look {
+        .Style { day, time } => {
+            Writers.set_day(w, std.num.min(day, 4))
+            Writers.set_time(w, std.num.min(time, 4))
+        }
+        .Parts { template } => if mac.ns(template) is .Some(t) { Writers.set_template(w, t) }
+        .Pattern { pattern } => if mac.ns(pattern) is .Some(p) { Writers.set_pattern(w, p) }
+        .Fixed { pattern } => {
+            if mac.ns("en_US_POSIX") is .Some(id) { Writers.set_locale(w, Writers.locale(Region.cls(), id)) }
+            if mac.ns(pattern) is .Some(p) { Writers.set_pattern(w, p) }
+        }
+        // Year, month and day with dashes: NSISO8601DateFormatWithFullDate.
+        .IsoDay => Writers.set_options(w, 1 | 2 | 16 | 256)
+        .IsoTime => ()
+    }
+}
+
+/// The moment `at` (seconds since 1970) as text.
+pub fn DateWriter.text(w: DateWriter, at: f64) -> str needs { Writing } {
+    if !at.is_finite() { return "" }
+    mac.pooled({ || mac.str_of(Writers.text(w.object, Dates.at(Dates.cls(), at))) })
+}
+
+/// The moment a text means. None when it is not written this way.
+pub fn DateWriter.read(w: DateWriter, text: str) -> Option<f64> needs { Writing } {
+    mac.pooled({ || .Some(Dates.since_1970(Writers.read(w.object, mac.ns(text)?)?)) })
+}
+
+pub fn DateWriter.end(w: DateWriter) needs { mac.Value } { mac.Value.release(w.object) }
+
+/// One date, for where it is written once in a while.
+pub fn date_text(at: f64, look: DateLook, zone: str = "") -> str needs { Writing } {
+    let .Some(w) = date_writer(look, zone) else { return "" }
+    let text = w.text(at)
+    w.end()
+    text
+}
+
+pub fn read_date(text: str, look: DateLook, zone: str = "") -> Option<f64> needs { Writing } {
+    let w = date_writer(look, zone)?
+    let at = w.read(text)
+    w.end()
+    at
+}
+
+/// "3 days ago". With `named`, "yesterday" and "now" where the language has such a word.
+pub fn ago_text(at: f64, now: f64, named: bool = false) -> str needs { Writing } {
+    if !at.is_finite() || !now.is_finite() { return "" }
+    mac.pooled({ || {
+        let .Some(w) = Optional.fresh(Writers.ago_cls()) else { return "" }
+        Writers.set_units_style(w, 0)
+        Writers.set_named(w, if named { 1 } else { 0 })
+        let text = mac.str_of(Writers.ago(w, Dates.at(Dates.cls(), at), Dates.at(Dates.cls(), now)))
+        mac.Value.release(w)
+        text
+    } })
+}
+
+/// "3 hours, 12 minutes", for VoiceOver.
+pub fn spoken_minutes(minutes: i64) -> str needs { Writing } {
+    let n = std.num.clamp(minutes, 0, 100_000_000)
+    let text = mac.pooled({ || {
+        let .Some(w) = Optional.fresh(Writers.span_cls()) else { return "" }
+        // Hours and minutes, in whole words.
+        Writers.set_units(w, 32 | 64)
+        Writers.set_units_style(w, 3)
+        let text = mac.str_of(Writers.span(w, n.to_f64() * 60.0))
+        mac.Value.release(w)
+        text
+    } })
+    if text == "" { "${n} minutes" } else { text }
+}
+
+/// "12.4 MB", as Finder counts.
+pub fn size_text(bytes: i64) -> str needs { Writing } { mac.pooled({ || mac.str_of(Writers.size(Writers.size_cls(), bytes, 0)) }) }
+
+/// A number with the marks of the region, with at most so many digits behind the decimal mark.
+pub fn number_text(n: f64, most_digits: u64 = 0) -> str needs { Writing } {
+    mac.pooled({ || {
+        let .Some(w) = Optional.fresh(Writers.number_cls()) else { return "" }
+        Writers.set_number_style(w, 1)
+        Writers.set_most_digits(w, std.num.min(most_digits, 20))
+        Writers.set_grouping(w, true)
+        let text = mac.str_of(Writers.number(w, mac.real(n)))
+        mac.Value.release(w)
+        text
+    } })
+}

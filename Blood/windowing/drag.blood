@@ -1,0 +1,150 @@
+/// A window dragged to an edge or a corner snaps to a half or a quarter; a window Perch placed takes its own
+/// size back when it is dragged away.
+namespace windowing
+
+@derive(Copy, Eq, Show)
+pub struct DragRules {
+    /// Perch snaps. macOS has edge tiling of its own; while that is on, snapping is left to it, so the two
+    /// never pull at one window.
+    pub snap: bool = false
+    /// Windows take their own size back.
+    pub restore: bool = false
+}
+
+/// `system` is true while the edge tiling of macOS is on.
+pub fn drag_rules(p: prefs.Table, system: bool) -> DragRules {
+    let ring = p.flag(prefs.RING_ENABLED)
+    DragRules { snap: ring && p.flag(prefs.TILING_DRAG) && !system, restore: ring && p.flag(prefs.RING_RESTORE_ON_DRAG) }
+}
+
+/// Anything to listen for.
+pub fn DragRules.any(r: DragRules) -> bool { r.snap || r.restore }
+
+/// The left button from its press to its release. Points count from the top left.
+@derive(Copy, Eq, Show)
+pub struct Drag {
+    down: bool = false
+    x: f64 = 0.0
+    y: f64 = 0.0
+    /// It went far enough to be a drag, and the window under its start was looked for.
+    resolved: bool = false
+    window: Option<Window> = Option.None
+    moving: bool = false
+    looked: f64 = -1000.0
+    zone: Option<Action> = Option.None
+    snaps: bool = false
+}
+
+/// What has to be found out before the drag can go on.
+@derive(Copy, Eq, Show)
+pub enum Look {
+    Nothing
+    /// The window under this point, unless it is one of Perch's.
+    Under { x: f64, y: f64 }
+    /// Where this window is now.
+    Frame(u64)
+    /// The window moves with the pointer: `zone_now` says what the pointer asks for.
+    Zone
+}
+
+/// A window is looked at this often until it is known to move.
+priv const PAUSE: f64 = 0.08
+
+pub fn Drag.press(mut d: Drag, x: f64, y: f64) { d = Drag { down: true, x, y } }
+
+pub fn Drag.drag(mut d: Drag, x: f64, y: f64, now: f64, rules: DragRules) -> Look {
+    if !d.down { return .Nothing }
+    if !d.resolved {
+        if (x - d.x).abs() <= 6.0 && (y - d.y).abs() <= 6.0 { return .Nothing }
+        d.resolved = true
+        d.snaps = rules.snap
+        return .Under { x: d.x, y: d.y }
+    }
+    let .Some(win) = d.window else { return .Nothing }
+    if d.moving { return if d.snaps { .Zone } else { .Nothing } }
+    if now - d.looked <= PAUSE { return .Nothing }
+    d.looked = now
+    .Frame(win.key)
+}
+
+/// The answer to `Look.Under`.
+pub fn Drag.found(mut d: Drag, win: Option<Window>) { d.window = if win is .Some(w) && !w.full { .Some(w) } else { .None } }
+
+/// The answer to `Look.Frame`. True once the window moves without changing its size: then it is dragged by
+/// its title bar.
+pub fn Drag.seen(mut d: Drag, frame: Option<place.Rect>) -> bool {
+    let .Some(win) = d.window else { return false }
+    let .Some(f) = frame else { return false }
+    if (f.w - win.frame.w).abs() > 2.0 || (f.h - win.frame.h).abs() > 2.0 {
+        d.window = .None
+        return false
+    }
+    if (f.x - win.frame.x).abs() <= 2.0 && (f.y - win.frame.y).abs() <= 2.0 { return false }
+    d.moving = true
+    true
+}
+
+/// The window being dragged, as it was when the drag began.
+pub fn Drag.subject(d: Drag) -> Option<Window> { d.window }
+
+/// True when nothing more can come of this drag, so nothing has to be heard of it any more.
+pub fn Drag.is_over(d: Drag) -> bool { !d.down || (d.resolved && (d.window is .None || (d.moving && !d.snaps))) }
+
+/// A window is being dragged, or it is still to be seen whether it is.
+pub fn Drag.goes_on(d: Drag) -> bool { d.resolved && !d.is_over() }
+
+/// What the pointer asks for, when that is something new.
+pub fn Drag.zone_now(mut d: Drag, desk: Desk, x: f64, y: f64) -> Option<Option<Action>> {
+    let zone = desk.zone(x, y)
+    if zone == d.zone { return .None }
+    d.zone = zone
+    .Some(zone)
+}
+
+/// The button was let go: what to do with which window.
+pub fn Drag.release(mut d: Drag) -> Option<(Window, Action)> {
+    let was = d
+    d = Drag {}
+    if !was.moving { return .None }
+    .Some((was.window?, was.zone?))
+}
+
+/// What a pointer at the edge of a display asks for.
+pub fn Desk.zone(d: Desk, x: f64, y: f64) -> Option<Action> {
+    let up = place.flip_y(y, d.main_height())
+    let here = d.at(x, y)?
+    zone_of(x, up, here.frame, [o.frame for o in d.all if o.id != here.id])
+}
+
+/// The same in AppKit's system, where up is more. The bottom edge between its corners asks for nothing: the
+/// dock lives there.
+fn zone_of(x: f64, y: f64, frame: place.Rect, others: [place.Rect]) -> Option<Action> {
+    let edge = 5.0
+    let corner = 110.0
+    // Where another display goes on past an edge, the edge is a way through and asks for nothing.
+    let left = x <= frame.x + edge && !goes_on(others, x - 14.0, y)
+    let right = x >= frame.right() - edge - 1.0 && !goes_on(others, x + 14.0, y)
+    let top = y >= frame.far() - edge - 1.0 && !goes_on(others, x, y + 14.0)
+    let bottom = y <= frame.y + edge && !goes_on(others, x, y - 14.0)
+    let (high, low) = (y >= frame.far() - corner, y <= frame.y + corner)
+    let (west, east) = (x <= frame.x + corner, x >= frame.right() - corner)
+    if left { return .Some(if high { .TopLeft } else if low { .BottomLeft } else { .Left }) }
+    if right { return .Some(if high { .TopRight } else if low { .BottomRight } else { .Right }) }
+    if top { return .Some(if west { .TopLeft } else if east { .TopRight } else { .Maximize }) }
+    if bottom { return if west { .Some(.BottomLeft) } else if east { .Some(.BottomRight) } else { .None } }
+    .None
+}
+
+priv fn goes_on(others: [place.Rect], x: f64, y: f64) -> bool { others.any({ o => o.holds(x, y) }) }
+
+/// A window Perch placed is dragged away: the size it had before, under the pointer at the same point of its
+/// title bar. `origin` is where the drag found it and `frame` where it is now. Its place is forgotten.
+pub fn Mover.size_before(mut m: Mover, key: u64, origin: place.Rect, frame: place.Rect, x: f64) -> Option<place.Rect> {
+    if !m.is_placed(key, origin) { return .None }
+    let before = m.initial_of(key)
+    m.forget_place(key)
+    let b = before?
+    if (b.w - frame.w).abs() <= 4.0 && (b.h - frame.h).abs() <= 4.0 { return .None }
+    let along = if frame.w > 0.0 { (x - frame.x) / frame.w } else { 0.5 }
+    .Some(place.Rect { x: (x - along * b.w).round(), y: frame.y, w: b.w, h: b.h })
+}

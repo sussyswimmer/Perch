@@ -1,0 +1,357 @@
+/// The screenshots and the Calculator among the other features: who opens them, who answers what they ask,
+/// and what of them is there while they are switched off.
+namespace core
+
+priv const KEY_A: u32 = 0
+priv const CTRL_OPT_CMD: u32 = launcher.CONTROL | launcher.OPTION | launcher.COMMAND
+
+fn with_both() -> State needs { layout.Ids } {
+    let s = with_tiles([piece("sum", .Tally)])
+    s.world.dir = "/perch"
+    s.say(.Set(prefs.turn(prefs.SHOTS_ENABLED, true)))
+    s.say(.Paper(.Loaded { sheets: [], safe: true }))
+    s.say(.Paper(.Adopted(.Nothing)))
+    s.asks = []
+    s
+}
+
+priv fn mode_asked(asks: [Ask]) -> Option<shots.Mode> {
+    for a in asks { if a is .Shots(.MaySee { mode }) { return .Some(mode) } }
+    .None
+}
+
+fn shot(number: u64) -> shots.Shot { shots.Shot { picture: world.Held { number, serial: number }, w: 400, h: 300, scale: 2.0 } }
+
+/// An area is to be chosen: the stills are there and the covers stand.
+fn State.covered(mut s: State) needs { layout.Ids } {
+    s.say(.Shots(.May { mode: .Area, yes: true, at: place.Point { x: 20.0, y: 20.0 } }))
+    let turn: u64 = 0
+    for a in s.takes() { if a is .Shots(.Freeze { turn: t, .. }) { turn = t } }
+    let stills = [shots.Still { display: d.id, picture: world.Held { number: 50 + d.id.to_u64(), serial: 1 }, w: 2880, h: 1800 } for d in s.world.displays]
+    s.say(.Shots(.Stills { turn, stills }))
+}
+
+test "every way to a screenshot reaches the tool" {
+    provide { Counting } {
+        let s = with_both()
+        for (id, mode) in [("shot.area", shots.Mode.Area), ("shot.window", .Window), ("shot.full", .Full), ("shot.scrolling", .Scrolling)] {
+            s.say(.Run(id.clone()))
+            assert mode_asked(s.takes()) == .Some(mode)
+        }
+        // The menu of the Dock and a model name the whole screen in another way.
+        for (what, mode) in [("area", shots.Mode.Area), ("window", .Window), ("screen", .Full), ("scrolling", .Scrolling)] {
+            s.wish(.Capture { what: what.clone() })
+            assert mode_asked(s.takes()) == .Some(mode)
+        }
+        for id in ["shot", "shot.picker", "tool.shot"] {
+            s.say(.Run(id.clone()))
+            assert s.takes().contains(.Shots(.MayPick))
+        }
+        s.say(.Shots(.Took { shot: .Some(shot(7)) }))
+        for id in ["shots.pinLast", "shot.pin"] {
+            s.asks = []
+            s.say(.Run(id.clone()))
+            assert s.takes().any({ a => a is .Shots(.Pin { shot: one }) && one.picture.number == 7 })
+        }
+        s.say(.Run("tweak.latestShot"))
+        assert s.takes().any({ a => a is .Shots(.FindLatest { .. }) })
+        for (id, ask) in [("tool.color", shots.Ask.PickColor), ("tool.camera", .OpenCamera)] {
+            s.say(.Run(id.clone()))
+            assert s.takes().contains(.Shots(ask.clone()))
+        }
+    }
+}
+
+test "the screenshot tool says that it is off, and leaves no key, no window and no timer" {
+    provide { Counting } {
+        let s = with_both()
+        s.covered()
+        assert s.wins().contains(.Shots(.Cover { id: 1 }))
+        s.say(.Shots(.Cancel))
+        s.say(.Set(prefs.turn(prefs.SHOTS_ENABLED, false)))
+        assert s.takes().any({ a => a is .Settings(.Keys { head, keys }) && head == SHOT && keys.is_empty() })
+        for id in ["shot.area", "shot.pin", "tool.shot"] {
+            s.notch.notice = .None
+            s.say(.Run(id.clone()))
+            assert s.told() == "The screenshot tool is switched off" && mode_asked(s.takes()) is .None
+        }
+        assert !s.wins().any({ w => w is .Shots(_) })
+        // Its pictures are given back a moment later, and then all is quiet.
+        s.world.here.now = s.world.now() + 10.0
+        s.say(.Shots(.Tick))
+        assert [name.clone() for name in s.timers() if name.starts_with("shots")] == []
+        // The newest picture on the disk is there all the same.
+        s.say(.Run("tweak.latestShot"))
+        assert s.takes().any({ a => a is .Shots(.FindLatest { .. }) })
+    }
+}
+
+test "an area is chosen on covers over every display, which show the stills" {
+    provide { Counting } {
+        let s = with_both()
+        s.world.displays.push(place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1440.0, h: 900.0 }, visible: place.Rect { x: 1440.0, w: 1440.0, h: 900.0 } })
+        s.covered()
+        let all = s.wins()
+        assert all.contains(.Shots(.Cover { id: 1 })) && all.contains(.Shots(.Cover { id: 2 }))
+        for id in [1u32, 2] {
+            let number = 50 + id.to_u64()
+            assert wanted(s).any({ one => one.0 == .Shots(.Cover { id }) && one.1.any({ w => w.source == film.Source.Held { number, serial: 1 } }) })
+        }
+        s.say(.Shots(.Cancel))
+        assert !s.wins().any({ w => w is .Shots(_) })
+    }
+}
+
+test "the keys for screenshots come with the tool, and a new one is kept" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Set(prefs.turn(prefs.SHOTS_ENABLED, true)))
+        let ids: Vec<str> = []
+        for a in s.takes() { if a is .Settings(.Keys { head, keys }) && head == SHOT { ids = [k.id.clone() for k in keys] } }
+        assert ids == ["shot.full", "shot.area", "shot.picker"]
+        s.new_keys("shot.area", .Some(launcher.Combo { code: KEY_A, mods: CTRL_OPT_CMD }))
+        s.say(.Woken)
+        assert s.takes().any({ a => a is .Settings(.Keys { head, keys }) && head == SHOT && keys.any({ k => k.id == "shot.area" && k.combo.code == KEY_A }) })
+    }
+}
+
+test "the keys of the tools are those of the Swift app, and each waits for its switch" {
+    provide { Counting } {
+        let s = with_tiles([])
+        assert toolbox.combo(s.prefs, "color") is .Some(c) && c.code == 8 && c.mods == CTRL_OPT_CMD
+        assert toolbox.combo(s.prefs, "tally") is .Some(c) && c.code == 40 && c.mods == CTRL_OPT_CMD
+        assert toolbox.combo(s.prefs, "camera") is .None
+        s.say(.Set(prefs.turn(prefs.TOOLS_COLOR_KEY, true)))
+        s.say(.Set(prefs.turn(prefs.TOOLS_TALLY_KEY, true)))
+        assert s.told.tool_keys.any({ k => k.id == "tool.color" && k.title == "Pick a Color" }) && s.told.tool_keys.any({ k => k.id == "tool.tally" && k.title == "Calculator" })
+        s.say(.Set(prefs.turn(prefs.TALLY_ENABLED, false)))
+        assert s.told.tool_keys.len() == 1
+    }
+}
+
+test "what the screenshots make goes to the clips, and a page that asks for a picture steps aside" {
+    provide { Counting } {
+        let s = with_both()
+        s.say(.Dock(.Settings { pane: "screenshots" }))
+        assert s.timers().contains("shots pane") && s.takes().contains(.Shots(.LookFacts))
+        s.say(.Shots(.TakeSoon { mode: .Area }))
+        assert !s.wins().contains(.Settings(.Window)) && !s.timers().contains("shots pane")
+        s.asks = []
+        s.say(.Shots(.Stored { name: "a.png" }))
+        assert s.takes().any({ a => a is .Clips(_) })
+        s.say(.Shots(.Lines { lines: ["One line"] }))
+        assert s.takes().any({ a => a is .Clips(.CopyText { text, .. }) && text == "One line" })
+    }
+}
+
+test "words on a picture take the keys in the window of that picture" {
+    provide { Counting } {
+        let s = with_both()
+        s.say(.Shots(.Annotate { shot: shot(7) }))
+        s.say(.Shots(.Annotate { shot: shot(8) }))
+        let ids = [one.id for one in s.shots.editors]
+        assert ids.len() == 2 && s.wins().contains(.Shots(.Editor { id: ids[0] })) && s.wins().contains(.Shots(.Editor { id: ids[1] }))
+        for id in ids {
+            s.say(.Shots(.Tool { id, tool: .Text }))
+            s.asks = []
+            s.say(.Shots(.DrawEnd { id, last: shots.Spot { x: 40.0, y: 40.0 } }))
+            assert s.takes() == [Ask.ShotWords { id }]
+            // The field is where the cursor is sent.
+            let scene = ui.Scene.open<Msg>(4096, 900.0, 700.0)
+            let _ = scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, { s, mut v => draw(.Shots(.Editor { id }), s, mut v) })
+            assert scene.rect_of(shots.words_id()) is .Some(r) && r.w > 0.0
+        }
+    }
+}
+
+test "a picture that scrolls draws only its bar again" {
+    provide { Counting } {
+        let s = with_both()
+        s.redraw = false
+        s.stirred = []
+        s.say(.Shots(.ScrollTick))
+        s.say(.Shots(.Rowed { turn: 1, high: 10, step: .None }))
+        s.say(.Shots(.Facts(s.shots.facts.clone())))
+        assert !s.redraw && s.stirred == [Win.Shots(.Bar)]
+        // The minute of the Calculator counts only where one sees it.
+        assert !s.is_quiet(.Paper(.Tick))
+        s.dock.layout.spaces[0].tiles = []
+        s.say(.Woken)
+        assert s.is_quiet(.Paper(.Tick))
+    }
+}
+
+test "the Calculator opens from its tile, its key, the launcher and a line of another feature" {
+    provide { Counting } {
+        let s = with_both()
+        s.click("sum", 0.5)
+        assert s.wins().contains(.Paper(.Desk)) && !s.paper.compact
+        s.say(.Paper(.Close))
+        assert !s.wins().contains(.Paper(.Desk))
+        s.say(.Run("tool.scratch"))
+        assert s.wins().contains(.Paper(.Desk)) && s.paper.compact
+        s.say(.Paper(.Close))
+        s.say(.Run("tool.tally"))
+        assert s.wins().contains(.Paper(.Desk)) && !s.paper.compact
+        s.say(.Paper(.Close))
+        s.world.here.now = s.world.now() + 1.0
+        s.wish(.Calculator { text: "12 * 4" })
+        assert s.wins().contains(.Paper(.Desk)) && s.reads(.Paper(.Desk), 720.0, 520.0, "12 * 4")
+        assert s.reads(.Dock, s.dock.window_size(s.prefs).w, s.dock.window_size(s.prefs).h, "48")
+    }
+}
+
+test "the menu of the Calculator's tile offers its sheets and a new one" {
+    provide { Counting } {
+        let s = with_both()
+        s.say(.Dock(.Menu { id: "sum" }))
+        assert s.takes().any({ a => a is .Menu(entries) && entries.any({ e => e is .Item(one) && one.title == "New Sheet" && one.msg == .Paper(.ShowNew) }) })
+    }
+}
+
+test "whether a sheet really goes is asked once, by the window of the Calculator" {
+    provide { Counting } {
+        let s = with_both()
+        s.wish(.Calculator { text: "1 + 1" })
+        let id = s.paper.sheets[0].id.clone()
+        s.asks = []
+        s.say(.Paper(.Delete { id }))
+        let asks = s.takes()
+        assert asks.any({ a => a is .Paper(.Question(_)) }) && !asks.any({ a => a is .Question(_) })
+    }
+}
+
+test "what was typed is saved before Perch ends" {
+    provide { Counting } {
+        let s = with_both()
+        s.wish(.Calculator { text: "1 + 1" })
+        let id = s.paper.sheets[0].id.clone()
+        s.asks = []
+        s.say(.Paper(.Type { id, text: "2 + 2" }))
+        assert !s.takes().any({ a => a is .Paper(.Save { .. }) })
+        s.say(.News(.Quitting))
+        assert s.takes().any({ a => a is .Paper(.Save { json }) && json.contains("2 + 2") })
+    }
+}
+
+test "a Calculator that is off says so, and has no window, no tile's work and no rows" {
+    provide { Counting } {
+        let s = with_both()
+        s.wish(.Calculator { text: "1 + 1" })
+        s.say(.Set(prefs.turn(prefs.TALLY_ENABLED, false)))
+        assert !s.wins().contains(.Paper(.Desk))
+        // The sheet is still written, and then all is quiet.
+        s.world.here.now = s.world.now() + 5.0
+        s.say(.Paper(.Tick))
+        s.say(.Paper(.Saved { well: true }))
+        s.say(.Paper(.Tick))
+        assert [name.clone() for name in s.timers() if name.starts_with("calculator")] == []
+        s.say(.Run("tool.scratch"))
+        assert s.told() == "The calculator is switched off" && !s.wins().contains(.Paper(.Desk))
+        assert !s.beside().sheets && s.launcher_lists().sheets.is_empty()
+    }
+}
+
+/// The launcher, open, with these words in its field.
+fn State.looks_for(mut s: State, text: str) needs { layout.Ids } {
+    s.say(.Palette(.Typed(text.clone())))
+    s.world.here.now = s.world.now() + 1.0
+    s.say(.Palette(.Tick))
+}
+
+fn State.lists(s: State, text: str) -> bool { s.reads(.Launcher(.Launcher), 760.0, 560.0, text) }
+
+fn with_search() -> State needs { layout.Ids } {
+    let s = with_both()
+    s.prefs.set_flag(prefs.LAUNCHER_GUIDE_SHOWN, true)
+    s.say(.Set(prefs.turn(prefs.LAUNCHER_ENABLED, true)))
+    s.say(.Palette(.Apps([])))
+    s.say(.Run("launcher"))
+    s
+}
+
+test "the launcher lists the ways to take a picture while the tool is on" {
+    provide { Counting } {
+        let s = with_search()
+        s.looks_for("screenshot")
+        for title in ["Screenshot: Area", "Screenshot: Full Screen", "Open Latest Screenshot"] { assert s.lists(title) }
+        s.say(.Set(prefs.turn(prefs.SHOTS_ENABLED, false)))
+        s.looks_for("screensho")
+        assert !s.lists("Screenshot: Area") && s.lists("Open Latest Screenshot")
+        s.looks_for("pick a color")
+        assert s.lists("Pick a Color")
+    }
+}
+
+test "the sheets stand in the launcher as they are now, and open from it" {
+    provide { Counting } {
+        let s = with_search()
+        s.say(.Paper(.OpenText { text: "Rent for June\n1200" }))
+        s.say(.Paper(.Close))
+        assert s.launcher_lists().sheets.len() == 1
+        s.say(.Palette(.OpenNamed { page: "sheets", text: "" }))
+        s.looks_for("rent for june")
+        assert s.lists("Rent for June")
+        let id = s.paper.sheets[0].id.clone()
+        s.say(.Paper(.Type { id: id.clone(), text: "Rent for July\n1200" }))
+        s.looks_for("rent for july")
+        assert s.lists("Rent for July")
+        for (ask, title) in [(palette.SheetAsk.Show(id.clone()), "Rent for July"), (.New, ""), (.Open, "")] {
+            s.to_palette(.Lists(s.launcher_lists()))
+            s.paper.open = false
+            s.to_paper(match ask { .Open => .ShowFull, .New => .ShowNew, .Show(one) => .Open { id: one.clone() } })
+            assert s.paper.open && s.wins().contains(.Paper(.Desk)) && (title == "" || s.reads(.Paper(.Desk), 720.0, 520.0, title))
+        }
+    }
+}
+
+test "the launcher works out a line with the names of the definition sheet" {
+    provide { Counting } {
+        let s = with_search()
+        s.say(.Paper(.OpenText { text: "rent = 1250" }))
+        let id = s.paper.sheets[0].id.clone()
+        s.say(.Paper(.Define { id: .Some(id) }))
+        s.say(.Paper(.Close))
+        s.looks_for("rent * 2")
+        assert s.lists("2,500") || s.lists("2500")
+    }
+}
+
+test "the pages of both are in the settings, and the colors in the panel" {
+    provide { Counting } {
+        let s = with_both()
+        for (pane, words) in [("screenshots", "Freeze the screen while choosing"), ("tally", "Definition sheet")] {
+            s.say(.Dock(.Settings { pane: pane.clone() }))
+            assert s.reads(.Settings(.Window), 900.0, 1400.0, words)
+        }
+        s.say(.Shots(.Picked { hex: .Some("#FF8800") }))
+        assert s.tab_height("colors") > 60.0
+    }
+}
+
+test "the covers and the window of settings stand however many others are open, and those come back" {
+    provide { Counting } {
+        let s = with_both()
+        for id in 2..5 { s.world.displays.push(place.Display { id: id.to_u32(), frame: place.Rect { x: 1440.0 * (id - 1).to_f64(), w: 1440.0, h: 900.0 }, visible: place.Rect { x: 1440.0 * (id - 1).to_f64(), w: 1440.0, h: 900.0 } }) }
+        s.say(.News(.Displays))
+        for number in 7..10 { s.say(.Shots(.Annotate { shot: shot(number) })) }
+        s.say(.Dock(.Settings { pane: "screenshots" }))
+        s.say(.Run("tool.tally"))
+        s.say(.Shots(.Took { shot: .Some(shot(20)) }))
+        s.library.panel.open = true
+        s.palette.shown = true
+        let before = s.wins()
+        s.covered()
+        let all = s.wins()
+        assert all.len() <= MOST_WINDOWS
+        for id in 1..5 { assert all.contains(.Shots(.Cover { id: id.to_u32() })) }
+        assert all.contains(.Dock) && all.contains(.Settings(.Window)) && all.contains(.Paper(.Desk))
+        // Words that are being spoken are seen all the same.
+        s.dictate = dictate.demo(s.world)
+        let spoken = s.wins()
+        assert spoken.len() <= MOST_WINDOWS && spoken.any({ w => w is .Dictate(.Pill(_)) }) && spoken.contains(.Shots(.Cover { id: 4 }))
+        s.dictate = dictate.State {}
+        s.say(.Shots(.Cancel))
+        assert s.wins() == before
+    }
+}

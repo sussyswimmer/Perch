@@ -1,0 +1,83 @@
+/// Running apps, and the system telling Perch when they change.
+namespace mac
+
+pub shareable extern service Workspace {
+    @objc_class("NSWorkspace") fn cls() -> objc.ObjcClass
+    @objc("sharedWorkspace") fn shared(c: objc.ObjcClass) -> Obj
+    @objc("notificationCenter") fn center(w: Obj) -> Obj
+    @objc("runningApplications") fn running(w: Obj) -> Obj
+    @objc("frontmostApplication") fn front(w: Obj) -> Option<Obj>
+    @objc("addObserverForName:object:queue:usingBlock:") fn observe(c: Obj, name: Obj, of: Option<Obj>, queue: Option<Obj>, b: objc.ObjcBlock<fn(Option<Obj>) -> ()>) -> Obj
+    @objc_block("repeatable") fn on_note(f: (Option<Obj>) -> ()) -> objc.ObjcBlock<fn(Option<Obj>) -> ()>
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn at(list: Obj, ix: u64) -> Obj
+    @objc("processIdentifier") fn pid(app: Obj) -> i32
+    @objc("localizedName") fn name(app: Obj) -> Option<Obj>
+    @objc("bundleIdentifier") fn bundle_id(app: Obj) -> Option<Obj>
+    @objc("bundleURL") fn bundle_url(app: Obj) -> Option<Obj>
+    @objc("path") fn path(url: Obj) -> Option<Obj>
+    @objc("activationPolicy") fn policy(app: Obj) -> i64
+    @objc("isActive") fn is_active(app: Obj) -> bool
+    @objc("isHidden") fn is_hidden(app: Obj) -> bool
+    @objc("activateWithOptions:") fn activate(app: Obj, options: u64) -> bool
+    @objc("terminate") fn quit(app: Obj) -> bool
+    @objc("forceTerminate") fn force_quit(app: Obj) -> bool
+    @objc("hide") fn hide(app: Obj) -> bool
+    @objc("unhide") fn unhide(app: Obj) -> bool
+}
+
+/// One open app that has a place in a Dock.
+@derive(Eq, Show)
+pub struct App {
+    pub pid: i32
+    pub name: str
+    pub bundle_id: str
+    pub path: str
+    pub active: bool
+    pub hidden: bool
+}
+
+priv const REGULAR: i64 = 0
+
+/// Every open app with a Dock icon, in launch order.
+pub fn running_apps() -> Vec<App> needs { Workspace, Text } {
+    let list = Workspace.running(Workspace.shared(Workspace.cls()))
+    let out: Vec<App> = []
+    for i in 0..Workspace.count(list) {
+        let app = Workspace.at(list, i)
+        if Workspace.policy(app) != REGULAR { continue }
+        let url = Workspace.bundle_url(app)
+        out.push(App {
+            pid: Workspace.pid(app)
+            name: str_of(Workspace.name(app))
+            bundle_id: str_of(Workspace.bundle_id(app))
+            path: str_of(match url { .Some(u) => Workspace.path(u), .None => .None })
+            active: Workspace.is_active(app)
+            hidden: Workspace.is_hidden(app)
+        })
+    }
+    out
+}
+
+priv const WATCHED: [(str, Kind); 8] = [
+    ("NSWorkspaceDidLaunchApplicationNotification", .AppLaunched)
+    ("NSWorkspaceDidTerminateApplicationNotification", .AppQuit)
+    ("NSWorkspaceDidActivateApplicationNotification", .AppActivated)
+    ("NSWorkspaceDidHideApplicationNotification", .AppHidden)
+    ("NSWorkspaceDidUnhideApplicationNotification", .AppShown)
+    ("NSWorkspaceActiveSpaceDidChangeNotification", .SpaceChanged)
+    ("NSWorkspaceWillSleepNotification", .WillSleep)
+    ("NSWorkspaceDidWakeNotification", .DidWake)
+]
+
+/// Puts a note in the inbox each time an app, a Space or the Mac's sleep changes. The system keeps
+/// its own copy of each block, so the watch lasts as long as the process.
+pub fn watch_workspace(box: Inbox) needs { Workspace, Text, Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let center = Workspace.center(Workspace.shared(Workspace.cls()))
+    for (name, kind) in WATCHED {
+        let .Some(n) = ns(name) else { continue }
+        let b = Workspace.on_note() { _ => let _ = box.put(Note { kind }) }
+        let _ = Workspace.observe(center, n, .None, .None, b)
+        objc.block_release(move b)
+    }
+}

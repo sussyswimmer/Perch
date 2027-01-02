@@ -1,0 +1,53 @@
+/// What the windows of this package share.
+namespace welcome
+
+/// The height of the strip at the top by which a window is carried, as high as the system's own bar with
+/// the three buttons. What the license window shows begins below it, as SwiftUI keeps that bar free in a
+/// window that does not ask for its room. The lines at the top of a page lie behind the buttons.
+const TITLE_BAR: f32 = 28.0
+
+/// The film's lines across the top of a window, with a rule at their foot.
+fn band(mut v: ui.View<Msg>, pics: film.Pictures, h: f32, win: Win) {
+    v.stack("band", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+        if film.picture(mut v, "lines", pics, "band") { v.decorative() }
+        v.col("foot", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => film.rule(mut v, "rule", film.GROUND) }
+        v.rect("grip", ui.Box { w: .Fill, h: .Fill })
+        v.on_drag({ ev => if ev.kind == .Start { .Some(.Carry(win)) } else { .None } })
+        v.decorative()
+    }
+}
+
+/// The icon of this copy of Perch.
+fn app_icon<M>(mut v: ui.View<M>, path: str) {
+    let box_of = ui.Size { w: 64.0, h: 64.0 }
+    if path.is_empty() {
+        v.rect("icon", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 64.0 } })
+    } else {
+        v.icon_styled("icon", path, box_of, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+    }
+    v.decorative()
+}
+
+/// A text with the warning triangle in front, broken into as many lines as it takes.
+fn warning<M>(mut v: ui.View<M>, key: str, text: str, size: f32, on: film.Ground, strength: f64, sign: str) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        v.row("sign", ui.Box { w: .Hug, h: .Fixed { pt: (size * LINE).ceil() }, align: .Center }) { mut v => film.symbol(mut v, "symbol", sign, size - 1.0, on, strength) }
+        let color = if strength >= 1.0 { film.paint(film.INK) } else { on.white(strength) }
+        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { color: .Some(color), font: film.type_of(size) }))
+    }
+}
+
+/// A day written in one of the forms of the place, whatever the time zone.
+fn day_text(w: world.World, day: std.time.Date, form: str) -> str {
+    let civil = almanac.Civil { year: day.year.to_i64(), month: day.month.to_i64(), day: day.day.to_i64() }
+    almanac.date_text(almanac.instant(w.here.zone, civil.days(), 43_200).to_f64(), w.here.zone, w.here.dates, form)
+}
+
+/// The full form of a place without the day of the week: "MMMM d, y" from "EEEE, MMMM d, y".
+fn long_form(full: str) -> str {
+    let bare = full.replace("EEEE", "")
+    let (from, to): (u64, u64) = (0, bare.len())
+    while from < to && (bare.byte(from) == 32u8 || bare.byte(from) == 44u8) { from += 1 }
+    while to > from && (bare.byte(to - 1) == 32u8 || bare.byte(to - 1) == 44u8) { to -= 1 }
+    bare[from..to].clone()
+}

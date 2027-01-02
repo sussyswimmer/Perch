@@ -1,0 +1,233 @@
+/// Small tools of the launcher: a timer, generators, the address of this Mac on its network, and
+/// changes to the copied text. Everything happens on this Mac; nothing is sent anywhere.
+namespace launcher
+
+/// The id of the switch for the whole group.
+pub const UTILITIES: str = "utilities"
+
+pub struct Tool {
+    pub id: str
+    pub title: str
+    pub symbol: str
+    pub keywords: Vec<str>
+}
+
+/// The words of a tool are in one text, with a space between them.
+priv const TOOLS: [(str, str, str, str); 14] = [
+    ("password", "Generate Password", "key.fill", "password generate random secret passphrase")
+    ("uuid", "Generate UUID", "number", "uuid guid generate random id")
+    ("ip", "Copy IP Address", "network", "ip address network local wifi")
+    ("upper", "Make Copied Text Uppercase", "textformat.size.larger", "uppercase upper caps capitals clipboard text case")
+    ("lower", "Make Copied Text Lowercase", "textformat.size.smaller", "lowercase lower small clipboard text case")
+    ("titlecase", "Make Copied Text Title Case", "textformat", "title case capitalize clipboard text")
+    ("trim", "Clean Up Copied Text", "scissors", "trim spaces whitespace clean tidy clipboard text")
+    ("sortlines", "Sort Lines of Copied Text", "arrow.up.arrow.down", "sort lines order alphabetical clipboard text")
+    ("json", "Format Copied JSON", "curlybraces", "json format pretty prettify clipboard code")
+    ("base64", "Encode Copied Text as Base64", "lock.doc", "base64 encode clipboard code")
+    ("unbase64", "Decode Base64 in Copied Text", "lock.open", "base64 decode clipboard code")
+    ("urlencode", "URL-Encode Copied Text", "link", "url encode percent escape clipboard")
+    ("urldecode", "URL-Decode Copied Text", "link.badge.plus", "url decode percent unescape clipboard")
+    ("count", "Count Copied Text", "number.square", "count words characters letters lines clipboard text")
+]
+
+pub fn tools() -> Vec<Tool> {
+    [Tool { id: id.clone(), title: title.clone(), symbol: symbol.clone(), keywords: std.text.split(words, " ") } for (id, title, symbol, words) in TOOLS]
+}
+
+/// What a tool did, in a few words, and what it puts on the clipboard.
+@derive(Eq, Show)
+pub struct Done {
+    pub note: str
+    pub failed: bool = false
+    pub copy: Option<str> = .None
+    /// True for a copy that carries the mark `CONCEALED`, which clipboard managers, Perch's own
+    /// history among them, skip.
+    pub concealed: bool = false
+}
+
+/// Runs a tool. `copied` gives the copied text, `address` the address of this Mac, `new_id` a new
+/// UUID in capitals, and `pick` a random number below the one it gets. `order` is the system's own
+/// order of names, or `natural_order`.
+pub fn run_tool(id: str, copied: || -> str, address: || -> Option<str>, new_id: || -> str, pick: |u64| -> u64, order: |str, str| -> Ordering) -> Done {
+    match id {
+        "password" => Done { note: "Password copied. It stays out of the clipboard history.", copy: .Some(password(20, pick)), concealed: true }
+        "uuid" => Done { note: "UUID copied", copy: .Some(new_id()) }
+        "ip" => {
+            let .Some(found) = address() else { return failure("This Mac has no network address now") }
+            Done { note: "${found} copied", copy: .Some(found) }
+        }
+        _ => change_text(id, copied(), order)
+    }
+}
+
+priv fn failure(note: str) -> Done { Done { note: note.clone(), failed: true } }
+
+/// Changes the copied text. The text of a password manager never comes here: it is read as empty.
+pub fn change_text(id: str, text: str, order: |str, str| -> Ordering) -> Done {
+    if text == "" { return failure("There is no copied text") }
+    let result: Option<str> = match id {
+        "upper" => .Some(upper(text))
+        "lower" => .Some(lower(text))
+        "titlecase" => .Some(title_case(text))
+        "trim" => .Some(cleaned_up(text))
+        "sortlines" => .Some(sorted_lines(text, order))
+        "json" => {
+            let .Some(tidy) = tidy_json(text, order) else { return failure("The copied text is not JSON") }
+            .Some(tidy)
+        }
+        "base64" => .Some(std.enc.base64_str(std.bytes.of_str(text), .Standard))
+        "unbase64" => {
+            let .Some(plain) = from_base64(trim_lines(text)) else { return failure("The copied text is not Base64 of text") }
+            .Some(plain)
+        }
+        "urlencode" => .Some(escape(text))
+        "urldecode" => unescape(swapped(text, "+", " "))
+        "count" => return Done { note: "${words(text, { l => is_gap(l) }).len()} words, ${count(text)} characters, ${lines(text).len()} lines" }
+        _ => return failure("Unknown tool")
+    }
+    let .Some(changed) = result else { return failure("That did not work on the copied text") }
+    if changed == "" { return failure("That did not work on the copied text") }
+    if same(changed, text) { return Done { note: "The copied text is already like that" } }
+    Done { note: "Copied text changed", copy: .Some(changed) }
+}
+
+/// True for a letter that is white space or a new line.
+priv fn is_gap(letter: str) -> bool { std.text.is_whitespace(letter.decode_char(0).c) }
+
+/// The text between line ends. Each character that ends a line counts, so a carriage return with a
+/// line feed has an empty line between them.
+priv fn lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for c in text.chars() {
+        if is_line_end(c) { out.push(line); line = "" } else { line.push_char(c) }
+    }
+    out.push(line)
+    out
+}
+
+/// One space between words, and at most one empty line between others.
+priv fn cleaned_up(text: str) -> str {
+    let kept: Vec<str> = []
+    for l in lines(text) {
+        let line = trim(std.text.join(words(l, { c => c == " " }), " "))
+        if line == "" && (kept.len() == 0 || kept[kept.len() - 1] == "") { continue }
+        kept.push(line)
+    }
+    trim_lines(std.text.join(kept, "\n"))
+}
+
+priv fn sorted_lines(text: str, order: |str, str| -> Ordering) -> str {
+    let all = lines(text)
+    all.sort_by({ a, b => order(a, b) })
+    std.text.join(all, "\n")
+}
+
+/// The text that Base64 stands for. What is no part of it, such as a line end, is passed over.
+/// Nothing when it ends early, goes on after its end, or does not spell text.
+priv fn from_base64(text: str) -> Option<str> {
+    let code: Vec<u8> = []
+    let marks: u64 = 0
+    for b in std.bytes.of_str(text) {
+        if b == '=' { marks += 1; continue }
+        if !(std.text.is_ascii_alnum(b) || b == '+' || b == '/') { continue }
+        if marks > 0 { return .None }
+        code.push(b)
+    }
+    if (code.len() + marks) % 4 != 0 { return .None }
+    let bytes = std.enc.base64_decode_vec_with(code, .Standard, .Lenient) catch { _ => return .None }
+    .Some(std.text.from_utf8(bytes) catch { _ => return .None })
+}
+
+/// Letters and digits without the ones that are easy to mix up, and a few marks.
+priv const POOL: str = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_!@#%"
+
+/// `pick` gives a number below the one it gets, each as likely as the others.
+pub fn password(length: u64, pick: |u64| -> u64) -> str {
+    let out = ""
+    for _ in 0..length { out.push_byte(POOL.byte(pick(POOL.len()))) }
+    out
+}
+
+/// An IPv4 address of this Mac, by the name of its network port.
+pub struct NetAddress {
+    pub port: str
+    pub address: str
+    pub up: bool
+    /// True for the port that leads back to this Mac.
+    pub loopback: bool
+}
+
+/// The address of this Mac on its network: Wi-Fi or the first wired port.
+pub fn local_address(list: [NetAddress]) -> Option<str> {
+    let found: std.BTreeMap<str, str> = std.BTreeMap.new()
+    for a in list { if a.up && !a.loopback && !found.contains(a.port) { found.insert(a.port.clone(), a.address.clone()) } }
+    if found.get_cloned("en0") is .Some(wifi) { return .Some(wifi) }
+    for (port, address) in found.entries_cloned() { if starts(port, "en") { return .Some(address.clone()) } }
+    let rest = [address.clone() for (_, address) in found.entries_cloned()]
+    rest.sort_by({ a, b => order(a, b) })
+    if rest.len() > 0 { .Some(rest[0].clone()) } else { .None }
+}
+
+priv const LONGEST_TIMER: f64 = 43200.0
+
+/// True when nothing but the end of one line is left.
+fn Scan.is_over(s: Scan) -> bool {
+    let rest = s.rest()
+    rest == "" || rest == "\r\n" || (is_line_end(rest.decode_char(0).c) && rest.decode_char(0).len == rest.len())
+}
+
+/// "timer 10", "timer 90s", "5 min timer", "timer 1.5h": the length in seconds.
+pub fn timer_length(typed: str) -> Option<i64> {
+    let text = trim(lower(typed))
+    let body = if starts(text, "timer ") { after(text, 6) } else if ends(text, " timer") { first(text, count(text) - 6) } else { return .None }
+    let s = Scan { text: trim(body) }
+    let number = s.digits(u64.MAX)
+    if number == "" { return .None }
+    let whole = s.at
+    if s.takes(".") {
+        let part = s.digits(u64.MAX)
+        if part == "" { s.at = whole } else { number.push("."); number.push(part) }
+    }
+    let _ = s.gap()
+    let scale = if s.is_over() { 60.0 } else { s.scale()? }
+    let seconds = ((std.num.parse_f64(number) catch { _ => return .None }) * scale).round()
+    if seconds >= 1.0 && seconds <= LONGEST_TIMER { .Some(seconds.to_i64()) } else { .None }
+}
+
+/// The seconds of the unit that ends the text.
+priv fn Scan.scale(s: Scan) -> Option<f64> {
+    for (names, scale) in UNITS {
+        for name in std.text.split(names, " ") {
+            let t = s.clone()
+            if t.takes(name) && t.is_over() { return .Some(scale) }
+        }
+    }
+    .None
+}
+
+priv const UNITS: [(str, f64); 3] = [
+    ("s sec secs second seconds", 1.0)
+    ("m min mins minute minutes", 60.0)
+    ("h hr hrs hour hours", 3600.0)
+]
+
+/// "1 Hour 30 Minute", "90 Second", "10 Minute": the length as the title of a timer.
+pub fn spoken(seconds: i64) -> str {
+    let parts: Vec<str> = []
+    if seconds / 3600 > 0 { parts.push("${seconds / 3600} Hour") }
+    if seconds % 3600 / 60 > 0 { parts.push("${seconds % 3600 / 60} Minute") }
+    if seconds % 60 > 0 { parts.push("${seconds % 60} Second") }
+    std.text.join(parts, " ")
+}
+
+/// "port 3000", "kill port 3000": the port number.
+pub fn port_in(typed: str) -> Option<i64> {
+    let s = Scan { text: trim(lower(typed)) }
+    if s.takes_any(["kill", "free", "stop"]) is .Some(_) && s.gap() == 0 { return .None }
+    if !s.takes("port") || s.gap() == 0 { return .None }
+    let digits = s.digits(5)
+    if digits == "" || !s.is_over() { return .None }
+    let port = std.num.parse_i64(digits) catch { _ => return .None }
+    if port >= 1 && port <= 65535 { .Some(port) } else { .None }
+}

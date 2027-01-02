@@ -1,0 +1,146 @@
+/// Release notes: GitHub's Markdown as a few styled lines.
+namespace updates
+
+/// A stretch of text in one style.
+@derive(Eq, Show)
+pub struct Run {
+    pub text: str
+    pub strong: bool = false
+    pub emphasis: bool = false
+    pub code: bool = false
+    pub strike: bool = false
+    /// Where a click goes.
+    pub link: Option<str> = Option.None
+}
+
+/// What stands for a line end while the notes are read: blanks that Markdown leaves alone. The first one
+/// that the notes do not use themselves is taken.
+const CARRIERS: [str; 8] = ["\u{c}", "\u{2001}", "\u{2000}", "\u{2004}", "\u{2005}", "\u{2006}", "\u{2008}", "\u{205f}"]
+
+/// True when `line` starts with these characters, each without an accent of its own.
+priv fn opens_with(line: str, mark: str) -> bool { line.starts_with(mark) && std.text.next_grapheme(line, mark.len() - 1) == mark.len() }
+
+/// `line` without the `mark`s at its start.
+priv fn without(line: str, mark: u8) -> str {
+    let at: u64 = 0
+    while at < line.len() && line.byte(at) == mark && std.text.next_grapheme(line, at) == at + 1 { at += 1 }
+    line[at..line.len()].clone()
+}
+
+/// True when an accent at `at` joins the character before it.
+priv fn joined_at(text: str, at: u64) -> bool {
+    if at >= text.len() { return false }
+    let c = std.text.decode_char(text, at).c
+    let code: u32 = c
+    code == 0x200c || std.text.mark_kind(c) is .Some(kind) && kind != .SpacingCombining
+}
+
+/// The lines of `text`. Each return with a line feed counts as one line end, unless an accent follows it.
+/// A return left in front of a line end makes that one a character inside its line.
+priv fn note_lines(text: str) -> Vec<str> {
+    let plain: str = ""
+    let from: u64 = 0
+    loop {
+        let at = text.find_from("\r\n", from) catch { _ => break }
+        plain.push(text[from..at])
+        from = if joined_at(text, at + 2) { at + 2 } else { at + 1 }
+        if from == at + 2 { plain.push("\r\n") }
+    }
+    plain.push(text[from..text.len()])
+    let out: Vec<str> = []
+    from = 0
+    for i in 0..plain.len() {
+        if plain.byte(i) != 0x0a || i > 0 && plain.byte(i - 1) == 0x0d { continue }
+        out.push(plain[from..i].clone())
+        from = i + 1
+    }
+    out.push(plain[from..plain.len()].clone())
+    out
+}
+
+/// The notes with headings as bold lines and list marks as bullets. What is inside a line stays.
+pub fn notes_text(notes: str) -> str {
+    let lines: Vec<str> = []
+    for line in note_lines(notes) {
+        let inner = without(line, ' ')
+        lines.push(if opens_with(inner, "#") {
+            let heading = trim_blanks(without(inner, '#'))
+            if heading.is_empty() { "" } else { "**${heading}**" }
+        } else if opens_with(inner, "- ") || opens_with(inner, "* ") {
+            "• ${inner[2..inner.len()]}"
+        } else {
+            line.clone()
+        })
+    }
+    trim_gaps(std.text.join(lines, "\n"))
+}
+
+/// Text with Markdown inside its lines, as runs. Nothing else of Markdown counts: a line that looks like
+/// a heading or a list stays as it is, and every blank and line end is kept.
+pub fn rich(text: str) -> Vec<Run> {
+    let plain: Vec<Run> = if text.is_empty() { [] } else { [Run { text: text.clone() }] }
+    let .Some(carrier) = CARRIERS.find({ c => !text.contains(c) }) else { return plain }
+    let line = std.bytes.of_str(text.replace("\n", carrier))
+    let out: Vec<Run> = []
+    let style = Run { text: "" }
+    // A dummy paragraph, for the reader that comes with it.
+    md.parse_events("x", .Gfm) { _, mut inlines =>
+        if !out.is_empty() { return }
+        inlines.parse(line.view_of()) { event =>
+            match event {
+                .Text { text } => add(mut out, style, text, carrier)
+                .Html { text } => add(mut out, style, text, carrier)
+                .Code { text } => {
+                    style.code = true
+                    add(mut out, style, text, carrier)
+                    style.code = false
+                }
+                .Autolink { kind, text, .. } => {
+                    let before = style.link.clone()
+                    let shown = std.text.from_utf8_lossy(text)
+                    style.link = .Some(match kind {
+                        .Email => "mailto:${shown}"
+                        .Www => "http://${shown}"
+                        _ => shown
+                    })
+                    add(mut out, style, text, carrier)
+                    style.link = before
+                }
+                .Open { tag } => mark(mut style, tag, true)
+                .Close { tag } => mark(mut style, tag, false)
+                .Link { dest, .. } => { style.link = .Some(std.text.from_utf8_lossy(dest)) }
+                .EndLink => { style.link = .None }
+                // A picture shows its description.
+                .Image { .. } => {}
+                .EndImage => {}
+                .Break { .. } => add(mut out, style, [0x0a], carrier)
+            }
+        }
+    }
+    out
+}
+
+priv fn mark(mut style: Run, tag: md.Tag, on: bool) {
+    match tag {
+        .Strong => { style.strong = on }
+        .Em => { style.emphasis = on }
+        .Del => { style.strike = on }
+    }
+}
+
+/// Adds text to the run before it when the style is the same.
+priv fn add(mut out: Vec<Run>, style: Run, text: [u8], carrier: str) {
+    let more = std.text.from_utf8_lossy(text).replace(carrier, "\n")
+    if more.is_empty() { return }
+    let next = style.clone()
+    if !out.is_empty() {
+        let last = out.len() - 1
+        next.text = out[last].text.clone()
+        if next == out[last] {
+            out[last].text.push(more)
+            return
+        }
+    }
+    next.text = more
+    out.push(next)
+}

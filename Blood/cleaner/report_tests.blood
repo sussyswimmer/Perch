@@ -1,0 +1,21 @@
+/// What the checks print.
+namespace cleaner
+
+test "rows as JSON" {
+    let full = Item {
+        bytes: 5, chosen: false, empties: true, locked: .Some("In use"), members: ["/a\"b", "/c\\d"], owner_app: .Some("A\u{e9}"), reason: .Some("x\ty\u{1}"), action: .Some(.EmptyTrash), category: .Trash
+        ..found("/p/q")
+    }
+    assert rows_json([full, found("/z")]) == "[\n{\"action\":\"${Action.EmptyTrash.command()}\",\"bytes\":5,\"category\":\"trash\",\"chosen\":false,\"confidence\":\"certain\",\"empties\":true,\"locked\":\"In use\",\"members\":[\"/a\\\"b\",\"/c\\\\d\"],\"owner\":\"A\u{e9}\",\"path\":\"/p/q\",\"reason\":\"x\\ty\\u0001\",\"title\":\"q\"},\n{\"bytes\":5,\"category\":\"developer\",\"chosen\":true,\"confidence\":\"certain\",\"path\":\"/z\",\"title\":\"z\"}\n]"
+    assert rows_json([]) == "[\n\n]"
+}
+
+test "the line after a scan and after an app" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let rows = [found("/a", 1_250_000), Item { chosen: false, ..found("/b", 9) }]
+        assert scan_note(rows, at_home([]), 2.25, Marks {}) == "2 rows, 1.2 MB ticked, 2.2 s"
+        assert scan_note([], fake_context("/fx", .None, TODAY), 0.0, Marks {}) == "0 rows, Zero KB ticked, 0.0 s, made-up home /fx"
+    }
+    assert app_note(AppRecord { path: "/A.app", name: "A", bundle_id: "a", executable: .None, team: .None }) == "A at /A.app, team none"
+    assert no_app_note("x.y") == "No app with the bundle identifier x.y"
+}

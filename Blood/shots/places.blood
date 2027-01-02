@@ -1,0 +1,162 @@
+/// Where the windows of the screenshot tool stand, and how the frame with the finished picture is
+/// thrown away. Areas are in AppKit's system, with y growing upwards, unless said otherwise.
+namespace shots
+
+pub const HUD_WIDTH: f64 = 348.0
+pub const HUD_HEIGHT: f64 = 286.0
+pub const PICKER_WIDTH: f64 = 520.0
+pub const PICKER_HEIGHT: f64 = 150.0
+pub const BAR_WIDTH: f64 = 380.0
+pub const BAR_HEIGHT: f64 = 52.0
+/// A smaller area than this is a slip of the hand.
+priv const LEAST_AREA: f64 = 8.0
+/// Each new pin stands this far off the last.
+priv const PIN_STEP: f64 = 18.0
+pub const PIN_LEAST: f64 = 80.0
+/// The toolbar, the line under it and the space around the picture in the window for marking up.
+pub const TOOLBAR: f64 = 58.0
+pub const MARGIN: f64 = 22.0
+pub const EDITOR_LEAST_HEIGHT: f64 = 420.0
+/// The whole toolbar with a note in it: measured, as the toolbar must never be squeezed.
+pub const EDITOR_LEAST_WIDTH: f64 = 1110.0
+
+priv fn clamped(v: f64, low: f64, high: f64) -> f64 { v.min(high).max(low) }
+
+/// The area between two points of a display, in whole points from its top left and inside of it.
+pub fn chosen_area(a: place.Point, b: place.Point, d: place.Display) -> place.Rect {
+    let (wide, high) = (d.frame.w, d.frame.h)
+    let (ax, ay) = (clamped(a.x, 0.0, wide), clamped(a.y, 0.0, high))
+    let (bx, by) = (clamped(b.x, 0.0, wide), clamped(b.y, 0.0, high))
+    whole_rect(between(Spot { x: ax, y: ay }, Spot { x: bx, y: by }))
+}
+
+pub fn is_area(r: place.Rect) -> bool { r.w >= LEAST_AREA && r.h >= LEAST_AREA }
+
+/// Where an area of a display lies on the screen. `area` counts from the display's top left.
+pub fn on_screen(area: place.Rect, d: place.Display) -> place.Rect {
+    place.Rect { x: d.frame.x + area.x, y: d.frame.far() - area.far(), w: area.w, h: area.h }
+}
+
+/// An area of the screen as the display counts it, from its top left.
+pub fn on_display(r: place.Rect, d: place.Display) -> place.Rect {
+    place.Rect { x: r.x - d.frame.x, y: d.frame.far() - r.far(), w: r.w, h: r.h }
+}
+
+/// The part of a still that lies under an area, in the still's pixels, and how many of them make a
+/// point.
+pub fn cut_of(w: u64, h: u64, area: place.Rect, points_wide: f64) -> (place.Rect, f64) {
+    let pixels = w.to_f64() / points_wide.max(1.0)
+    let r = whole_rect(place.Rect { x: area.x * pixels, y: area.y * pixels, w: area.w * pixels, h: area.h * pixels })
+    (common(r, place.Rect { w: w.to_f64(), h: h.to_f64() }), pixels)
+}
+
+/// Where the label with the size hangs: its right edge, and its upper edge from the display's top
+/// left. It is over the area, or inside of it when there is no room.
+pub fn size_label(area: place.Rect) -> (f64, f64) {
+    // The Swift counts the label's lower edge.
+    (area.right(), if area.y > 34.0 { area.y - 8.0 } else { area.y + 30.0 })
+}
+
+/// The frame with the picture: under the housing of the display that has one, else under the menu bar
+/// of the one with the keys.
+pub fn hud_place(displays: [place.Display], keys: place.Display) -> place.Rect {
+    let d = displays.find({ d => d.safe_top > 0.0 }) ?? keys
+    let top = d.frame.far() - d.safe_top.max(d.bar_height())
+    place.Rect { x: (d.frame.x + d.frame.w / 2.0 - HUD_WIDTH / 2.0).round(), y: top - HUD_HEIGHT, w: HUD_WIDTH, h: HUD_HEIGHT }
+}
+
+pub fn picker_place(d: place.Display) -> place.Rect {
+    place.Rect {
+        x: (d.frame.x + d.frame.w / 2.0 - PICKER_WIDTH / 2.0).round(), y: (d.visible.y + d.visible.h * 0.2).round(), w: PICKER_WIDTH, h: PICKER_HEIGHT
+    }
+}
+
+/// The bar of a scrolling capture: under the area when there is room, else over it, else inside its
+/// upper edge.
+pub fn bar_place(area: place.Rect, d: place.Display) -> place.Rect {
+    let y = area.y - BAR_HEIGHT - 12.0
+    if y < d.visible.y { y = area.far() + 12.0 }
+    if y + BAR_HEIGHT > d.frame.far() { y = area.far() - BAR_HEIGHT - 12.0 }
+    let x = (area.x + area.w / 2.0 - BAR_WIDTH / 2.0).max(d.frame.x + 8.0).min(d.frame.right() - BAR_WIDTH - 8.0)
+    place.Rect { x: x.round(), y: y.round(), w: BAR_WIDTH, h: BAR_HEIGHT }
+}
+
+/// The first display an area touches.
+priv fn under(at: Option<place.Rect>, displays: [place.Display]) -> Option<place.Display> {
+    let .Some(r) = at else { return .None }
+    for d in displays { if d.frame.shared(r) > 0.0 { return .Some(d.clone()) } }
+    .None
+}
+
+/// Where a pin opens: over what it shows, or in the middle when it is made smaller or came from
+/// nowhere. `w` and `h` are the picture's points, `others` the pins that are there.
+/// The middle is on a whole point, or macOS would make the window a point larger than its picture.
+pub fn pin_place(w: f64, h: f64, at: Option<place.Rect>, displays: [place.Display], keys: place.Display, others: u64) -> place.Rect {
+    let d = under(at, displays) ?? keys
+    let fit = (d.visible.w * 0.7 / w.max(1.0)).min(d.visible.h * 0.7 / h.max(1.0)).min(1.0)
+    let (wide, high) = ((w * fit).round(), (h * fit).round())
+    let (x, y) = ((d.visible.x + (d.visible.w - wide) / 2.0).round(), (d.visible.y + (d.visible.h - high) / 2.0).round())
+    if at is .Some(r) && fit == 1.0 { x = r.x; y = r.y }
+    let off = (others % 6).to_f64() * PIN_STEP
+    place.Rect { x: x + off, y: y - off, w: wide, h: high }
+}
+
+/// The window for marking up. The picture has room in its own size where the display allows it.
+pub fn editor_place(w: f64, h: f64, d: place.Display) -> place.Rect {
+    let narrowest = EDITOR_LEAST_WIDTH
+    let (room_w, room_h) = (d.visible.w * 0.82, d.visible.h * 0.84)
+    let wide = (w + 2.0 * MARGIN).max(narrowest).min(room_w.max(narrowest)).round()
+    let high = (h + 2.0 * MARGIN + TOOLBAR + 1.0).max(520.0).min(room_h).round()
+    place.Rect { x: (d.visible.x + (d.visible.w - wide) / 2.0).round(), y: (d.visible.y + (d.visible.h - high) / 2.0).round(), w: wide, h: high }
+}
+
+/// The picture in the window for marking up: as large as fits into `w` by `h`.
+pub fn fitted(w: f64, h: f64, into_w: f64, into_h: f64) -> place.Rect {
+    let scale = (into_w / w.max(1.0)).min(into_h / h.max(1.0)).max(0.0)
+    let (wide, high) = (w * scale, h * scale)
+    place.Rect { x: (into_w - wide) / 2.0, y: (into_h - high) / 2.0, w: wide, h: high }
+}
+
+/// The camera's window the first time: the lower right corner.
+pub fn mirror_place(d: place.Display, side: f64) -> place.Rect {
+    place.Rect { x: d.visible.right() - side - 28.0, y: d.visible.y + 28.0, w: side, h: side }
+}
+
+/// Where the pointer was at one moment of a drag.
+@derive(Copy, Eq, Show)
+pub struct Moment { pub time: f64, pub at: place.Point }
+
+/// How a drag of the frame ends.
+@derive(Copy, Eq, Show)
+pub enum Parting {
+    Home
+    /// It flies off this way, and is `x` and `y` farther at the end.
+    Away { x: f64, y: f64 }
+}
+
+priv fn long(x: f64, y: f64) -> f64 { (x * x + y * y).sqrt() }
+
+/// It fades as it goes, so letting go far away reads as throwing it out.
+pub fn faded(x: f64, y: f64) -> f64 { 1.0 - (long(x, y) / 320.0).min(0.5) }
+
+/// Only the last moments count for the speed of a flick.
+pub fn note_moment(mut all: Vec<Moment>, now: Moment) {
+    all.push(now)
+    all = [m for m in all if now.time - m.time <= 0.08]
+}
+
+/// Far enough or fast enough and the frame flies off the way it was going. Otherwise it springs back.
+pub fn parting(x: f64, y: f64, moments: [Moment], still: bool) -> Parting {
+    let (fast_x, fast_y): (f64, f64) = (0.0, 0.0)
+    if !moments.is_empty() {
+        let first = moments[0]
+        let last = moments[moments.len() - 1]
+        let span = last.time - first.time
+        if span > 0.005 { fast_x = (last.at.x - first.at.x) / span; fast_y = (last.at.y - first.at.y) / span }
+    }
+    let speed = long(fast_x, fast_y)
+    if long(x, y) <= 70.0 && speed <= 650.0 { return .Home }
+    let (way_x, way_y) = if speed > 650.0 { (fast_x, fast_y) } else { (x, y) }
+    let length = long(way_x, way_y).max(1.0)
+    if still { .Away { x: 0.0, y: 0.0 } } else { .Away { x: way_x / length * 280.0, y: way_y / length * 280.0 } }
+}

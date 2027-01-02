@@ -1,0 +1,318 @@
+/// One request from the words to the end, on a Mac that is only played. What it does, in which order, and what it
+/// says are those of the Swift original.
+namespace swoop
+
+/// What comes back when a request goes out.
+enum Back {
+    Said { body: str }
+    Refused { status: i64, body: str, retry_after: Option<str> }
+    /// The network failed.
+    Lost
+}
+
+/// What the played Mac has in store, and what was asked of it.
+struct Play {
+    answers: Vec<Back> = []
+    /// What becomes of each act. Past its end every act is done.
+    acts: Vec<Option<Halt>> = []
+    /// What a yes or no is answered with.
+    yes: bool = true
+    blind: bool = false
+    /// Words that come right after so many steps.
+    words: Vec<(u64, str)> = []
+    /// The step after which it is stopped.
+    stop: Option<u64> = .None
+    /// What was done, and the bodies that were sent.
+    done: Vec<str> = []
+    sent: Vec<str> = []
+    heard: Vec<str> = []
+    now: f64 = 5.0
+}
+
+fn Play.note(mut p: Play, line: str) {
+    p.done.push(line.clone())
+    for (at, said) in p.words { if at == p.done.len() { p.heard.push(said.clone()) } }
+}
+
+fn Play.is_stopped(p: Play) -> bool { match p.stop { .Some(at) => p.done.len() >= at, .None => false } }
+
+fn in_words(act: Act) -> str {
+    match act {
+        .Click { button: _, times: _, at: .Some(at), holding: _ } => "click ${at.x} ${at.y}"
+        .Type { text } => "type $text"
+        _ => act.caption()
+    }
+}
+
+layer Hands.Played(play: std.sync.Shared<std.sync.Mutex<Play>>): Hands {
+    fn look(box: Option<Vec<f64>>) -> Picture fails { Halt } {
+        let blind = play.with_mutex { mut p => { p.note(if box is .Some(_) { "look closer" } else { "look" }); p.now += 0.25; p.blind } }
+        if blind { fail Halt.No { text: "The screen could not be seen." } }
+        screen()
+    }
+    fn scene() -> str {
+        play.with_mutex { mut p => p.note("scene") }
+        "In front: Notes"
+    }
+    fn act(act: Act) -> str fails { Halt } {
+        let halt: Option<Halt> = play.with_mutex { mut p => { p.note(in_words(act)); if p.acts.is_empty() { .None } else { p.acts.remove(0) ?? .None } } }
+        if halt is .Some(why) { fail why.clone() }
+        "Done."
+    }
+    fn show(step: str) { play.with_mutex { mut p => p.note("show $step") } }
+    fn agrees(words: str) -> bool fails { Halt } { play.with_mutex { mut p => { p.note("ask $words"); p.yes } } }
+    fn target() -> Picture fails { Halt } {
+        play.with_mutex { mut p => p.note("target") }
+        Picture { jpeg: bytes("square"), width: TARGET_WIDTH, height: TARGET_HEIGHT }
+    }
+    fn carry(request: Request, key: std.Redacted<str>) -> Answer fails { Halt } {
+        let back: Option<Back> = play.with_mutex { mut p => { p.note("send"); p.sent.push(request.body.clone()); if p.answers.is_empty() { .None } else { .Some(p.answers.remove(0) ?? .Lost) } } }
+        match back {
+            .Some(.Said { body }) => Answer { status: 200, body: bytes(body) }
+            .Some(.Refused { status, body, retry_after }) => Answer { status, retry_after: retry_after.clone(), body: bytes(body) }
+            .Some(.Lost) => fail Halt.Network { text: "No network." }
+            .None => fail Halt.Odd { text: "Nothing is left." }
+        }
+    }
+    fn rest(nanoseconds: u64) fails { Halt } { play.with_mutex { mut p => p.note("rest ${nanoseconds / 1_000_000} ms") } }
+    fn stopped() -> bool { play.with_mutex { mut p => p.is_stopped() } }
+    fn take() -> Vec<str> { play.with_mutex { mut p => { let all = p.heard.clone(); p.heard = []; all } } }
+    fn now() -> f64 { play.with_mutex { mut p => p.now } }
+}
+
+/// How it ended, what was done on the way, the bodies that were sent, and what is left of the conversation.
+struct Played { end: Ending, done: str, sent: Vec<str>, messages: Vec<str>, goes_on: bool, known: Option<Aim>, aim: Aim }
+
+fn played(mut run: Run, words: [str], move play: Play) -> Played {
+    let shared: std.sync.Shared<std.sync.Mutex<Play>> = std.sync.Shared.new_mutex(move play)
+    let end: Ending = .Stopped
+    provide { Hands.Played(shared) } { for said in words { end = run.go(said, std.Redacted.new<str>("test-key")) } }
+    let (done, sent) = shared.with_mutex { mut p => (std.text.join(p.done, ", "), p.sent.clone()) }
+    std.sync.Shared.release_mutex(move shared)
+    Played { end, done, sent, messages: run.talk.messages.clone(), goes_on: run.talk.goes_on(), known: run.known, aim: run.talk.aim }
+}
+
+fn go_with(model: Model, move play: Play) -> Played {
+    let run = Run { talk: Talk.new(model, true, .Pixels, 0.0) }
+    played(mut run, ["Go"], move play)
+}
+
+fn go(model: Model, move answers: Vec<Back>) -> Played { go_with(model, Play { answers: move answers }) }
+
+/// An answer of two of the services with these calls: a name, and what goes in as JSON.
+fn calling(calls: [(str, str)], stop: str) -> Back {
+    let blocks: Vec<str> = []
+    for i in 0..calls.len() { blocks.push("{\"type\":\"tool_use\",\"id\":\"t${i + 1}\",\"name\":\"${calls[i].0}\",\"input\":${calls[i].1}}") }
+    .Said { body: "{\"id\":\"m1\",\"stop_reason\":\"$stop\",\"content\":[${std.text.join(blocks, ",")}]}" }
+}
+
+fn using(calls: [(str, str)]) -> Back { calling(calls, "tool_use") }
+
+fn says(text: str) -> Back { .Said { body: "{\"id\":\"m2\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}" } }
+
+/// An answer of the third service with one batch.
+fn batch(actions: str, checks: str) -> Back {
+    .Said { body: "{\"id\":\"r\",\"status\":\"completed\",\"output\":[{\"type\":\"computer_call\",\"call_id\":\"c1\",\"actions\":[$actions],\"pending_safety_checks\":[$checks]}]}" }
+}
+
+const SAID_BY_THIRD: str = r#"{"id":"e","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Done it."}]}]}"#
+
+fn refused_with(status: i64, error: str, after: Option<str>) -> Back { .Refused { status, body: "{\"error\":$error}", retry_after: after.clone() } }
+
+const BUSY: str = r#"{"type":"rate_limit_error","message":"Slow down."}"#
+const CLICK: (str, str) = ("left_click", r#"{"coordinate":[10,20]}"#)
+const HI: (str, str) = ("type", r#"{"text":"Hi"}"#)
+const LEFT: str = r#"{"type":"click","button":"left","x":1,"y":2}"#
+const BACK: str = r#"{"type":"click","button":"back","x":1,"y":2}"#
+
+fn finished(text: str) -> Ending { .Done { text: text.clone() } }
+
+fn failed_with(text: str) -> Ending { .Failed { text: text.clone() } }
+
+test "it clicks, types, looks, and says that it is done" {
+    let came = go(.Opus, [using([CLICK, HI]), says("It is open.")])
+    assert came.end == finished("It is open.")
+    assert came.done == "scene, look, send, show Clicking, click 10.0 20.0, show Typing, type Hi, rest 600 ms, look, send"
+    // The picture is with the last result only.
+    assert came.messages.len() == 4
+    assert came.messages[2] == "{\"content\":[{\"content\":[{\"text\":\"Done.\",\"type\":\"text\"}],\"tool_use_id\":\"t1\",\"type\":\"tool_result\"},{\"content\":[{\"text\":\"Done.\",\"type\":\"text\"},$PICTURE],\"tool_use_id\":\"t2\",\"type\":\"tool_result\"}],\"role\":\"user\"}"
+}
+
+test "what it is at is shown before it does it" {
+    let noted: Back = .Said { body: r#"{"id":"m1","stop_reason":"tool_use","content":[{"type":"text","text":"Opening it."},{"type":"tool_use","id":"t1","name":"left_mouse_up","input":{}}]}"# }
+    assert std.text.starts_with(go(.Opus, [noted]).done, "scene, look, send, show Opening it., show Moving the pointer, ")
+}
+
+test "it does not look again when nothing has changed since the last picture" {
+    let looked = go(.Opus, [using([CLICK, ("screenshot", "{}")]), says("Seen.")])
+    assert looked.done == "scene, look, send, show Clicking, click 10.0 20.0, look, send"
+    let closer = go(.Opus, [using([("cursor_position", "{}"), ("zoom", r#"{"region":[0,0,10,10]}"#)]), says("Seen.")])
+    assert closer.done == "scene, look, send, show Moving the pointer, Moving the pointer, look closer, send"
+}
+
+test "after a step that was not done, none of the others is" {
+    let came = go_with(.Opus, Play { answers: [using([CLICK, HI, CLICK]), says("You said no.")], acts: [.Some(.No { text: "The user said no." })] })
+    assert came.end == finished("You said no.")
+    assert came.done == "scene, look, send, show Clicking, click 10.0 20.0, send"
+    assert came.messages[2] == r#"{"content":[{"content":[{"text":"The user said no.","type":"text"}],"is_error":true,"tool_use_id":"t1","type":"tool_result"},{"content":[{"text":"Not executed: an earlier computer action in this turn failed.","type":"text"}],"is_error":true,"tool_use_id":"t2","type":"tool_result"},{"content":[{"text":"Not executed: an earlier computer action in this turn failed.","type":"text"}],"is_error":true,"tool_use_id":"t3","type":"tool_result"}],"role":"user"}"#
+}
+
+test "a call it does not know touches nothing" {
+    let came = go(.Opus, [using([("dance", "{}")]), says("Sorry.")])
+    assert (came.end == finished("Sorry."), came.done) == (true, "scene, look, send, send")
+    assert std.text.contains(came.messages[2], "There is no tool named “dance”.")
+}
+
+test "words said while it works" {
+    // At the last moment: it is not over then.
+    let late = go_with(.Opus, Play { answers: [using([CLICK]), says("Ok."), says("Now.")], words: [(8u64, "Not that one.")] })
+    assert late.end == finished("Now.")
+    assert late.done == "scene, look, send, show Clicking, click 10.0 20.0, rest 600 ms, look, send, look, send"
+    assert late.messages[4] == "{\"content\":[{\"text\":\"Not that one.\",\"type\":\"text\"},$PICTURE],\"role\":\"user\"}"
+    // A step held back for them, after another was done: it has to see where it is.
+    let held = go_with(.Opus, Play { answers: [using([CLICK, HI]), says("Ok.")], acts: [.None, .Some(.No { text: "Held back." })], words: [(7u64, "Wait.")] })
+    assert held.done == "scene, look, send, show Clicking, click 10.0 20.0, show Typing, type Hi, look, send"
+    assert std.text.ends_with(held.messages[2], ",{\"text\":\"Wait.\",\"type\":\"text\"},$PICTURE],\"role\":\"user\"}")
+}
+
+test "stopping it" {
+    let came = go_with(.Opus, Play { answers: [using([CLICK, HI]), says("Never.")], stop: .Some(5u64) })
+    assert came.end == .Stopped
+    assert came.done == "scene, look, send, show Clicking, click 10.0 20.0"
+    // While a request is out, the failure it ends in is no failure.
+    assert go_with(.Opus, Play { answers: [.Lost], stop: .Some(3u64) }).end == .Stopped
+}
+
+test "the next request goes on from a stopped one" {
+    let run = Run { talk: Talk.new(.Opus, true, .Pixels, 0.0) }
+    let came = played(mut run, ["Go", "More"], Play { answers: [using([CLICK, HI]), says("Two.")], acts: [.Some(.Stopped)] })
+    assert came.end == finished("Two.")
+    assert came.done == "scene, look, send, show Clicking, click 10.0 20.0, scene, look, send"
+    assert came.messages.len() == 4
+    assert field("thread", bytes(came.sent[1])) == .Some(r#"{"type":"continue","previous_message_id":"m1"}"#)
+    assert std.text.starts_with(came.messages[2], r#"{"content":[{"content":[{"text":"Not done: the user stopped it.","type":"text"}],"is_error":true,"tool_use_id":"t1","type":"tool_result"}"#)
+}
+
+test "a network that is gone" {
+    let came = go(.Opus, [.Lost, .Lost, .Lost, .Lost])
+    assert came.end == failed_with("No answer from Claude. No network.")
+    assert came.done == "scene, look, send, show Waiting for Claude, rest 2000 ms, send, show Waiting for Claude, rest 6000 ms, send, show Waiting for Claude, rest 15000 ms, send"
+    assert go(.Opus, []).end == failed_with("No answer from Claude. Nothing is left.")
+}
+
+test "a service that is busy" {
+    let came = go(.Opus, [refused_with(529, BUSY, .None), refused_with(429, BUSY, .None), refused_with(500, BUSY, .None), refused_with(503, BUSY, .None)])
+    assert came.end == failed_with("Claude is busy right now. Try again in a moment.")
+    assert came.sent.len() == 4
+    // It waits as long as it is asked to, within a minute.
+    let asked = go(.Opus, [refused_with(429, BUSY, .Some("20")), refused_with(429, BUSY, .Some("100")), refused_with(429, BUSY, .Some("3")), says("Fine.")])
+    assert asked.end == finished("Fine.")
+    assert asked.done == "scene, look, send, show Waiting for Claude, rest 20000 ms, send, show Waiting for Claude, rest 60000 ms, send, show Waiting for Claude, rest 15000 ms, send"
+}
+
+test "refusals that waiting does not help" {
+    let broke = go(.Opus, [refused_with(429, r#"{"type":"insufficient_quota","message":"Slow down."}"#, .None)])
+    assert (broke.end == failed_with("The Claude account has no credit left."), broke.sent.len()) == (true, 1)
+    let wrong = go(.Opus, [refused_with(400, BUSY, .None)])
+    assert (wrong.end == failed_with("Claude answered with an error (400): Slow down."), wrong.sent.len()) == (true, 1)
+}
+
+test "a conversation the service let go of is sent again at once" {
+    let came = go(.Opus, [refused_with(404, r#"{"type":"not_found_error","details":{"error_code":"thread_not_found"}}"#, .None), says("Fine.")])
+    assert came.end == finished("Fine.")
+    assert came.done == "scene, look, send, send"
+    assert field("thread", bytes(came.sent[0])) == .Some(r#"{"type":"create"}"#)
+    assert field("thread", bytes(came.sent[1])) == .None
+}
+
+test "a model that declines" {
+    let twice = go(.Opus, [calling([], "refusal"), calling([], "refusal")])
+    assert twice.end == failed_with("Claude declined to do this.")
+    assert twice.sent.len() == 2
+    let once = go(.Haiku, [calling([], "refusal")])
+    assert once.end == failed_with("Claude declined to do this.")
+    assert once.sent.len() == 1
+}
+
+test "answers that are no answers" {
+    let cut = go(.Opus, [calling([CLICK], "max_tokens")])
+    assert cut.end == failed_with("The answer was cut off before it was whole.")
+    assert !cut.goes_on
+    assert cut.done == "scene, look, send"
+    assert go(.Opus, [.Said { body: "oops" }]).end == failed_with("Claude's answer could not be read.")
+    assert go(.Sol, [.Said { body: r#"{"id":"r","status":"failed","output":[]}"# }]).end == failed_with("ChatGPT did not finish its answer. Try again in a moment.")
+}
+
+test "when something else breaks" {
+    assert go_with(.Opus, Play { answers: [using([CLICK])], acts: [.Some(.Odd { text: "broken pipe" })] }).end == failed_with("No answer from Claude. broken pipe")
+    let blind = go_with(.Opus, Play { blind: true })
+    assert blind.end == failed_with("The screen could not be seen.")
+    assert blind.messages.is_empty()
+}
+
+test "a model that does not say how it counts is shown a square first" {
+    let pixels = go(.Flash, [using([("left_click", r#"{"coordinate":[1180,690]}"#)]), using([CLICK]), says("Done.")])
+    assert pixels.end == finished("Done.")
+    assert pixels.done == "show Checking DeepSeek's aim, target, send, scene, look, send, show Clicking, click 10.0 20.0, rest 600 ms, look, send"
+    assert (pixels.known, pixels.aim) == (Option.Some(Aim.Pixels), Aim.Pixels)
+    // The square is not part of the conversation.
+    assert pixels.messages.len() == 4
+    assert std.text.contains(pixels.messages[0], "In front: Notes (It is 1440 pixels wide and 900 high.)")
+    let parts = go(.Flash, [using([("left_click", r#"{"coordinate":[1,1]}"#)]), using([("left_click", r#"{"coordinate":[810,758]}"#)]), using([("left_click", r#"{"coordinate":[500,500]}"#)]), says("Done.")])
+    assert parts.done == "show Checking DeepSeek's aim, target, send, target, send, scene, look, send, show Clicking, click 720.0 450.0, rest 600 ms, look, send"
+    assert (parts.known, parts.aim) == (Option.Some(Aim.Thousandths), Aim.Thousandths)
+}
+
+test "a model that cannot aim does not get the pointer" {
+    let came = go(.Flash, [using([("left_click", r#"{"coordinate":[1,1]}"#)]), says("Where?")])
+    assert came.end == failed_with("DeepSeek missed a test square twice, so it was not given the pointer. Try again, or choose another model in Settings, Swoop.")
+    assert came.done == "show Checking DeepSeek's aim, target, send, target, send"
+    assert came.known == .None
+    // Learned once, it is not asked again.
+    let run = Run { talk: Talk.new(.Flash, true, .Pixels, 0.0), known: .Some(.Thousandths) }
+    let knows = played(mut run, ["Go"], Play { answers: [says("Done.")] })
+    assert (knows.done, knows.aim) == ("scene, look, send", Aim.Thousandths)
+}
+
+test "several actions in one call" {
+    let came = go(.Sol, [batch("$LEFT,{\"type\":\"type\",\"text\":\"Hi\"}", ""), .Said { body: SAID_BY_THIRD }])
+    assert came.end == finished("Done it.")
+    assert came.done == "scene, look, send, show Clicking, click 1.0 2.0, show Typing, type Hi, rest 600 ms, look, send"
+    assert came.messages[2] == r#"{"call_id":"c1","output":{"detail":"original","image_url":"data:image/jpeg;base64,c2NyZWVu","type":"computer_screenshot"},"type":"computer_call_output"}"#
+}
+
+test "one of several actions that could not be done" {
+    let why = "This mouse has no “back” button. Use the keys for it, such as CMD and [."
+    let some = go(.Sol, [batch("$LEFT,$BACK,$LEFT", ""), .Said { body: SAID_BY_THIRD }])
+    assert some.done == "scene, look, send, show Clicking, click 1.0 2.0, rest 600 ms, look, send"
+    assert some.messages[3] == "{\"content\":[{\"text\":\"Of the 3 actions, 1 were done. The next was not, and none after it. $why\",\"type\":\"input_text\"}],\"role\":\"developer\"}"
+    let alone = go(.Sol, [batch(BACK, ""), .Said { body: SAID_BY_THIRD }])
+    assert alone.done == "scene, look, send, look, send"
+    assert alone.messages[3] == "{\"content\":[{\"text\":\"The action was not done. $why\",\"type\":\"input_text\"}],\"role\":\"developer\"}"
+}
+
+test "a call the service wants looked at" {
+    let checks = r#"{"id":"s","code":"m","message":"Odd site."},{"id":"s","code":"m","message":"Look."}"#
+    let yes = go(.Sol, [batch(LEFT, checks), .Said { body: SAID_BY_THIRD }])
+    assert yes.end == finished("Done it.")
+    assert yes.done == "scene, look, send, ask OpenAI wants you to look before this goes on. Odd site. Look. Go on?, show Clicking, click 1.0 2.0, rest 600 ms, look, send"
+    assert std.text.starts_with(yes.messages[2], r#"{"acknowledged_safety_checks":[{"code":"m","id":"s","message":"Odd site."},{"code":"m","id":"s","message":"Look."}],"#)
+    let no = go_with(.Sol, Play { answers: [batch(LEFT, r#"{"id":"s","code":"m","message":""}"#)], yes: false })
+    assert no.end == failed_with("You did not let it go on.")
+    assert no.done == "scene, look, send, ask OpenAI wants you to look before this goes on. Go on?"
+    assert !no.goes_on
+}
+
+test "sixty steps are the most" {
+    let same: Vec<Back> = [using([("screenshot", "{}")]) for _ in 0..61]
+    let came = go(.Opus, same)
+    assert came.end == failed_with("It took 60 steps and is not finished. Ask it to go on if it should.")
+    assert came.sent.len() == 60
+}
+
+test "the key is in nothing that is sent or said" {
+    let came = go(.Opus, [using([CLICK]), refused_with(401, BUSY, .None)])
+    assert came.end == failed_with("Claude did not accept the API key. Check it in Settings, Swoop.")
+    for body in came.sent { assert !std.text.contains(body, "test-key") }
+    assert !std.text.contains(came.done, "test-key")
+}

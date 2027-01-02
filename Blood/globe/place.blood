@@ -1,0 +1,57 @@
+/// A place of the world clock, and how it is saved.
+namespace globe
+
+/// A place of the world clock. It is saved in the label of a Time Converter tile as
+/// "zone|name|latitude|longitude"; labels from before the globe hold the zone alone.
+@derive(Eq, Show)
+pub struct WorldPlace {
+    pub zone: str
+    pub name: str
+    pub latitude: f64
+    pub longitude: f64
+}
+
+/// The place as it is saved. Also what tells two places in a list apart.
+pub fn WorldPlace.coded(p: WorldPlace) -> str {
+    "${clean(p.zone)}|${clean(p.name)}|${decimals(p.latitude, 2)}|${decimals(p.longitude, 2)}"
+}
+
+priv fn clean(text: str) -> str { std.text.replace(std.text.replace(text, ",", " "), "|", " ") }
+
+/// A number with so many digits after the point.
+priv fn decimals(value: f64, digits: u64) -> str { std.text.fmt_f64_fixed_ties_even(value, digits) }
+
+/// Places as the label of a tile.
+pub fn label(places: [WorldPlace]) -> str { std.text.join([p.coded() for p in places], ",") }
+
+/// A saved place. An entry with no name or a spot off the map is the city of its zone, and one that
+/// names no zone is `None`. The last three are those of `World.city_in_zone`.
+pub fn World.read_place(w: World, text: str, now: i64, home: i64, offset_at: |str, i64| -> Option<i64>) -> Option<WorldPlace> {
+    let parts = std.text.split(text, "|")
+    let zone = parts[0].clone()
+    if offset_at(zone, now) is .None { return .None }
+    if parts.len() == 4 && parts[1] != "" {
+        let latitude = number(parts[2])
+        let longitude = number(parts[3])
+        if latitude.abs() <= 90.0 && longitude.abs() <= 180.0 {
+            return .Some(WorldPlace { zone, name: parts[1].clone(), latitude, longitude })
+        }
+    }
+    .Some(w.city_in_zone(zone, now, home, offset_at))
+}
+
+/// The number `text` is, or no number at all, which is never within any bounds. "5." is 5.
+priv fn number(text: str) -> f64 {
+    let whole = text.len() > 1 && std.text.ends_with(text, ".") && std.bytes.of_str(text)[text.len() - 2] >= '0'
+    std.num.parse_f64(if whole { "${text}0" } else { text.clone() }) ?? std.f64.NAN
+}
+
+/// The places of a saved label. Entries that name no zone are left out.
+pub fn World.read_label(w: World, label: str, now: i64, home: i64, offset_at: |str, i64| -> Option<i64>) -> Vec<WorldPlace> {
+    let out: Vec<WorldPlace> = []
+    for entry in std.text.split(label, ",") {
+        if entry == "" { continue }
+        if w.read_place(entry, now, home, offset_at) is .Some(p) { out.push(p) }
+    }
+    out
+}

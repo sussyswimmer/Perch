@@ -1,0 +1,153 @@
+/// The panes this feature draws itself, and what more than one of them uses.
+namespace settings
+
+const OWN: [str; 10] = ["general", "features", "dock", "appearance", "layout", "icons", "widgets", "spaces", "shortcuts", "permissions"]
+
+/// Whether this package draws the pane. The others come from the features they belong to.
+pub fn is_own(pane: str) -> bool { OWN.any({ o => o == pane }) }
+
+pub fn State.own_pane<M: std.Storable>(s: State, id: str, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, pane: |str, mut ui.View<M>| -> (), tile: |layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    if shows_dock(id) { s.stage(p, w, pics, mut v, { one, move t, mut v => tile(one, move t, mut v) }) }
+    film.form(mut v, "form") { mut v =>
+        if id == "appearance" { s.palettes(p, pics, mut v, { move m => wrap(move m) }, { one, move t, mut v => tile(one, move t, mut v) }) }
+        v.scope("own", { move m => wrap(move m) }, { mut v => s.cards(id, p, w, pics, mut v) })
+        match id {
+            "general" => { pane("general.updates", mut v); pane("general.license", mut v) }
+            "icons" => pane("icons.assistants", mut v)
+            _ => {}
+        }
+    }
+}
+
+priv fn State.cards(s: State, id: str, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    match id {
+        "general" => s.general(p, w, pics, mut v)
+        "dock" => s.dock(p, mut v)
+        "features" => features(p, mut v)
+        "appearance" => s.shades(mut v)
+        "layout" => s.app_cards(p, mut v)
+        "widgets" => s.widget_cards(p, mut v)
+        "spaces" => s.space_cards(p, mut v)
+        "icons" => s.icon_cards(p, w, mut v)
+        "permissions" => s.permission_cards(mut v)
+        "shortcuts" => s.own_cards(p, w, mut v)
+        _ => {}
+    }
+}
+
+priv fn percent(x: f64) -> str { "${(x * 100.0).round().to_i64()}%" }
+priv fn points(x: f64) -> str { "${x.round().to_i64()} pt" }
+
+/// The switch of a part, by its id in the table of switches.
+priv fn part(mut v: ui.View<Msg>, c: Catalog, id: str, p: prefs.Table) {
+    let .Some(one) = c.find(id) else { return }
+    let on = one.is_on(p)
+    film.toggle_row(mut v, id, one.title, "", on, .Turn { id: id.clone(), on: !on }, c.enabled(one, p))
+}
+
+priv fn flag(mut v: ui.View<Msg>, key: prefs.Flag, title: str, p: prefs.Table) {
+    let on = p.flag(key)
+    film.toggle_row(mut v, title, title, "", on, .Set(prefs.turn(key, !on)))
+}
+
+priv fn number(mut v: ui.View<Msg>, key: prefs.Number, title: str, p: prefs.Table, scale: film.Scale, text: str) {
+    film.slider_row(mut v, title, title, "", p.number(key), text, scale, { x => .Set(prefs.number(key, x)) })
+}
+
+/// A setting that holds one of a few words. The menu opens at the pointer.
+priv fn choice(mut v: ui.View<Msg>, key: prefs.Word, title: str, p: prefs.Table, options: [(str, str)]) {
+    let now = p.word(key)
+    let shown = now.clone()
+    for o in options { if o.0 == now { shown = o.1.clone() } }
+    film.choice_row(mut v, title, title, "", shown, .Menu([film.checked(o.1, o.0 == now, Msg.Set(prefs.word(key, o.0))) for o in options]))
+}
+
+// General
+
+priv fn State.general(s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    v.col("identity", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center, pad: ui.Insets { bottom: 2.0 } }) { mut v =>
+        v.row("icon", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 100.0 } }) { mut v => if film.picture(mut v, "picture", pics, "icon") { v.decorative() } }
+        film.heading(mut v, "name", "Perch", 22.0)
+        let version = "Version ${if w.version == "" { "0" } else { w.version }}"
+        let line = if w.demo { "Licensed · ${version}" } else if w.owner is .Some(name) { "Licensed to ${name} · ${version}" } else { "Not licensed · ${version}" }
+        let font = ui.Font { tabular_digits: true, ..film.type_of(13.0, .Medium) }
+        v.text("line", line, v.style(ui.Style { color: .Some(film.GROUND.white(film.SECONDARY)), font }))
+    }
+    let c = Catalog.new()
+    film.card(mut v, "use", "", { mut v => flag(mut v, prefs.DOCK_ENABLED, "Use Perch as the dock", p) })
+    film.card(mut v, "system", "System Dock", { mut v =>
+        flag(mut v, prefs.HIDE_NATIVE_DOCK, "Hide the system Dock", p)
+        film.plain_row(mut v, "status", { mut v => film.status_line(mut v, "line", if s.facts.dock_hidden { "eye.slash" } else { "eye" }, dock_status(s.facts.dock_hidden, p)) })
+    })
+    film.card(mut v, "startup", "Startup", { mut v =>
+        film.toggle_row(mut v, "login", "Open Perch at login", "", s.facts.login, .Login { on: !s.facts.login })
+        if s.login_problem != "" {
+            film.plain_row(mut v, "problem", { mut v =>
+                film.symbol(mut v, "symbol", "exclamationmark.triangle", 11.0, film.RAISED)
+                film.words(mut v, "text", "Perch could not change the login item: ${s.login_problem}", 11.0, film.RAISED)
+            }, 6.0)
+        }
+    })
+    film.card(mut v, "bar", "Menu Bar", { mut v => part(mut v, c, "menuBar", p) })
+    film.card(mut v, "time", "Screen Time", { mut v => part(mut v, c, "screenTime", p) })
+    film.card(mut v, "features", "Features", { mut v => film.action_row(mut v, "open", "Every part of Perch has a switch", "", "Open Features…", .Go { pane: "features" }) })
+}
+
+pub fn dock_status(hidden: bool, p: prefs.Table) -> str {
+    if hidden { "The system Dock is hidden now." } else if !p.flag(prefs.DOCK_ENABLED) { "System Dock showing" } else if p.flag(prefs.HIDE_NATIVE_DOCK) { "Hiding the system Dock…" } else { "The system Dock is showing." }
+}
+
+// Features
+
+priv fn features(p: prefs.Table, mut v: ui.View<Msg>) {
+    let c = Catalog.new()
+    let (on, all) = c.count(p)
+    film.card(mut v, "count", "", { mut v => film.plain_row(mut v, "line", { mut v => film.status_line(mut v, "text", "switch.2", "${on} of ${all} parts are on.") }) })
+    for g in c.groups { film.card(mut v, g.id, g.title, { mut v => for one in g.switches { part(mut v, c, one.id, p) } }) }
+    film.card(mut v, "widgets", "Widgets", { mut v => film.action_row(mut v, "open", "Tiles in the dock and the panel", "", "Open Widgets…", .Go { pane: "widgets" }) })
+}
+
+// Dock
+
+priv fn State.dock(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
+    film.card(mut v, "size", "Size", { mut v =>
+        number(mut v, prefs.ICON_SIZE, "Tile and icon size", p, film.Scale { min: 36.0, max: 96.0 }, points(p.number(prefs.ICON_SIZE)))
+        number(mut v, prefs.SPACING, "Spacing", p, film.Scale { max: 24.0 }, points(p.number(prefs.SPACING)))
+        number(mut v, prefs.BOTTOM_GAP, "Gap from screen edge", p, film.Scale { max: 40.0 }, points(p.number(prefs.BOTTOM_GAP)))
+    })
+    film.card(mut v, "magnify", "Magnification", { mut v =>
+        flag(mut v, prefs.MAGNIFY, "Magnify the icon under the pointer", p)
+        number(mut v, prefs.MAGNIFY_SCALE, "Magnification", p, film.Scale { min: 1.05, max: 1.8, enabled: p.flag(prefs.MAGNIFY) }, "${std.text.fmt_f64_fixed_ties_even(p.number(prefs.MAGNIFY_SCALE), 2)}×")
+    })
+    film.card(mut v, "hiding", "Hiding", { mut v =>
+        flag(mut v, prefs.AUTOHIDE, "Hide Perch automatically", p)
+        number(mut v, prefs.HIDE_DELAY, "Hide after", p, film.Scale { max: 2.0, enabled: p.flag(prefs.AUTOHIDE) }, "${std.text.fmt_f64_fixed_ties_even(p.number(prefs.HIDE_DELAY), 1)} s")
+    })
+    film.card(mut v, "open", "Open apps", { mut v =>
+        flag(mut v, prefs.SHOW_RUNNING, "Show open apps that are not in the dock", p)
+        flag(mut v, prefs.INDICATORS, "Dots under open apps", p)
+        flag(mut v, prefs.PREVIEWS, "Window previews", p)
+    })
+    film.card(mut v, "widgets", "Widgets", { mut v => flag(mut v, prefs.HOVER_CARDS, "Widgets open into a card under the pointer", p) })
+    film.card(mut v, "displays", "Displays", { mut v => flag(mut v, prefs.PER_DISPLAY, "A dock on every display", p) })
+    film.card(mut v, "clicks", "Clicks", { mut v =>
+        let c = Catalog.new()
+        part(mut v, c, "tool.dockMiddle", p)
+        if p.flag(prefs.WINDOWS_DOCK_MIDDLE) {
+            choice(mut v, prefs.WINDOWS_DOCK_MIDDLE_ACTION, "Middle click", p, [("quit", "Quits the app"), ("minimize", "Minimizes or restores"), ("cycle", "Goes to the next window")])
+        }
+        part(mut v, c, "tool.dockShiftNew", p)
+        part(mut v, c, "tool.dockFolderReveal", p)
+        part(mut v, c, "tool.dockFinderAlt", p)
+        if p.flag(prefs.WINDOWS_DOCK_FINDER_ALT) {
+            let path = p.word(prefs.WINDOWS_DOCK_FINDER_APP)
+            film.action_row(mut v, "app", "Opens", if path == "" { "None chosen" } else { s.app_title(path) }, "Choose…", .Pick(.FinderApp))
+        }
+    })
+}
+
+/// The name of an app as the Finder shows it.
+pub fn State.app_title(s: State, path: str) -> str {
+    if s.apps.find({ a => a.path == path }) is .Some(a) { return a.name.clone() }
+    if s.docked.find({ a => a.path == path && a.name != "" }) is .Some(a) { a.name.clone() } else { app_name(path) }
+}

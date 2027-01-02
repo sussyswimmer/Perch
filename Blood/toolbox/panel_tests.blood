@@ -1,0 +1,36 @@
+namespace toolbox
+
+priv fn asked(p: prefs.Table, move msg: Msg) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(move msg, p, mut out)
+    out
+}
+
+test "a tool leaves the panel, a page stays in it" {
+    let p = prefs.Table.new()
+    assert asked(p, .Choose("color")) == [Ask.Leave(.Run("tool.color"))]
+    assert asked(p, .Choose("dictation")) == [Ask.Leave(.Run("tool.dictation"))]
+    for name in ["colors", "media", "layout", "images", "processes", "ports"] { assert asked(p, .Choose(name.clone())) == [Ask.Page(name.clone())] }
+    assert asked(p, .Choose("nobody")) == []
+    assert asked(p, .Settings("tools")) == [Ask.Leave(.Settings { pane: "tools" })]
+    let change = prefs.number(prefs.FILES_CLEAR_AFTER, 20.0)
+    assert asked(p, .Set(change.clone())) == [Ask.Shared(.Set(change))]
+}
+
+test "a group opens and closes, and its ids stay in order" {
+    let p = prefs.Table.new()
+    assert p.word(prefs.PANEL_CLOSED_GROUPS) == "tool.mouse,tool.keyboard,tool.files,tool.sound,tool.energy,tool.keys"
+    p.apply(flipped(p, "tool.files"))
+    assert p.word(prefs.PANEL_CLOSED_GROUPS) == "tool.energy,tool.keyboard,tool.keys,tool.mouse,tool.sound"
+    p.apply(flipped(p, "tool.apps"))
+    assert p.word(prefs.PANEL_CLOSED_GROUPS) == "tool.apps,tool.energy,tool.keyboard,tool.keys,tool.mouse,tool.sound"
+    for id in ["tool.apps", "tool.energy", "tool.keyboard", "tool.keys", "tool.mouse", "tool.sound"] { p.apply(flipped(p, id)) }
+    assert p.word(prefs.PANEL_CLOSED_GROUPS) == ""
+    p.apply(flipped(p, "tool.apps"))
+    assert p.word(prefs.PANEL_CLOSED_GROUPS) == "tool.apps"
+}
+
+test "what is missing does not count" {
+    let b = Beside.demo()
+    assert [g.count() for g in b.groups] == [(1, 2), (0, 2), (0, 1), (1, 1)]
+}

@@ -1,0 +1,20 @@
+/// The pictures in the windows, as far as they can be tried without a Mac.
+namespace perch
+
+test "a picture that another worker copies at the moment is waited for" {
+    let .Ok(number) = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.plain(3, 2, mac_screen.Ink { r: 1.0 })) else { assert false; return }
+    provide { mac_input.Threads, std.tasks.PoolTasks } {
+        scope {
+            // As the first worker has it: a style of Portal is shown on the stand and on its card at once.
+            let .Claimed { value } = std.hot.try_box_claim<mac_screen.Picture>(number) else { assert false; return }
+            let second = fork { held(number) }
+            let _ = mac_input.Threads.rest(50_000)
+            assert std.hot.try_box_put<mac_screen.Picture>(number, value) is .None
+            assert std.tasks.Task.join_ok(move second) is .Some(p) && p.width == 3 && p.height == 2
+        }
+        assert held(number) is .Some(_)
+        // What a feature let go is no picture, and nobody waits for it.
+        assert std.hot.try_box_drop<mac_screen.Picture>(number)
+        assert held(number) is .None && held(0) is .None
+    }
+}

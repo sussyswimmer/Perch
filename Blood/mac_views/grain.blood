@@ -1,0 +1,74 @@
+/// The grain of clay: soft lumps and a few thumb marks, as a picture of which way the surface
+/// leans. Its edges meet, so it can repeat.
+namespace mac_views
+
+/// The sides of the grain, in pixels.
+const GRAIN: u64 = 256
+
+/// A share between 0 and 1 that looks random and is the same every time.
+@overflow(wrap)
+fn scattered(x: i64, y: i64, seed: i64) -> f64 {
+    let h = (x * 374761393 + y * 668265263 + seed * 2246822519).to_u64()
+    (((h ^ (h >> 13)) * 1274126177) & 0xFFFF).to_f64() / 65535.0
+}
+
+/// Soft lumps `cell` pixels wide.
+fn lumps(x: f64, y: f64, cell: i64, seed: i64) -> f64 {
+    let cells = GRAIN.to_i64() / cell
+    let (fx, fy) = (x / cell.to_f64(), y / cell.to_f64())
+    let (x0, y0) = (fx.floor().to_i64(), fy.floor().to_i64())
+    let (sx, sy) = (smooth(fx - x0.to_f64()), smooth(fy - y0.to_f64()))
+    let at: fn(i64, i64, i64, i64) -> f64 = { a, b, cells, seed => scattered(a % cells, b % cells, seed) }
+    let top = at(x0, y0, cells, seed) + (at(x0 + 1, y0, cells, seed) - at(x0, y0, cells, seed)) * sx
+    let bottom = at(x0, y0 + 1, cells, seed) + (at(x0 + 1, y0 + 1, cells, seed) - at(x0, y0 + 1, cells, seed)) * sx
+    top + (bottom - top) * sy
+}
+
+/// A shallow ring of ridges, as a thumb leaves it.
+@derive(Copy)
+struct Thumb { x: f64, y: f64, reach: f64 }
+
+fn thumbs() -> Vec<Thumb> {
+    let side = GRAIN.to_f64()
+    [Thumb { x: scattered(i.to_i64(), 1, 9) * side, y: scattered(i.to_i64(), 2, 9) * side, reach: 22.0 + scattered(i.to_i64(), 3, 9) * 26.0 } for i in 0..5]
+}
+
+/// How much a thumb adds at a place. The picture repeats, so the nearer way around counts.
+fn Thumb.height(m: Thumb, x: f64, y: f64) -> f64 {
+    let side = GRAIN.to_f64()
+    let (ox, oy) = (x - m.x, y - m.y)
+    let (dx, dy) = (ox - side * (ox / side).round(), oy - side * (oy / side).round())
+    let d = (dx * dx + dy * dy * 1.6).sqrt()
+    if d < m.reach { (d * 1.1).sin() * 0.05 * (1.0 - d / m.reach) } else { 0.0 }
+}
+
+fn clay_heights() -> Vec<f64> {
+    let marks = thumbs()
+    let out: Vec<f64> = []
+    for j in 0..GRAIN {
+        for i in 0..GRAIN {
+            let (x, y) = (i.to_f64(), j.to_f64())
+            let v = lumps(x, y, 64, 1) * 0.55 + lumps(x, y, 32, 2) * 0.3 + lumps(x, y, 8, 3) * 0.1 + lumps(x, y, 4, 4) * 0.05
+            for m in marks { v += m.height(x, y) }
+            out.push(v)
+        }
+    }
+    out
+}
+
+/// Four bytes a pixel: how far the surface leans right, up and toward the eye, and 255.
+fn clay_grain() -> Vec<u8> {
+    let heights = clay_heights()
+    let out: Vec<u8> = []
+    let byte: fn(f64) -> u8 = { v => ((v * 0.5 + 0.5) * 255.0).max(0.0).min(255.0).to_u8() }
+    for j in 0..GRAIN {
+        for i in 0..GRAIN {
+            let (left, right) = (heights[j * GRAIN + (i + GRAIN - 1) % GRAIN], heights[j * GRAIN + (i + 1) % GRAIN])
+            let (below, above) = (heights[(j + GRAIN - 1) % GRAIN * GRAIN + i], heights[(j + 1) % GRAIN * GRAIN + i])
+            let (nx, ny) = ((left - right) * 2.2, (below - above) * 2.2)
+            let long = (nx * nx + ny * ny + 1.0).sqrt()
+            for v in [byte(nx / long), byte(ny / long), byte(1.0 / long), 255u8] { out.push(v) }
+        }
+    }
+    out
+}

@@ -1,0 +1,139 @@
+/// The details of a clip beside the list of the launcher: all of it, and the facts under it.
+namespace clips
+
+/// What is shown of a long text, and the longest code whose words are toned.
+const SHOWN: u64 = 12_000
+const TONED: u64 = 8000
+/// The room that the foot of the launcher takes under the facts.
+const FOOT: f32 = 54.0
+
+@derive(Eq, Show)
+pub struct Detail { pub name: str, pub value: str }
+
+/// What is known about a clip. A name with nothing to say is left out.
+pub fn details(c: Clip, here: almanac.Here) -> Vec<Detail> {
+    let text = c.text.clone() ?? ""
+    let out: Vec<Detail> = [Detail { name: "Kind", value: kind_name(c.kind) }]
+    if c.app is .Some(app) {
+        let name = launcher.file_name(app)
+        out.push(Detail { name: "Copied From", value: if name.ends_with(".app") { name[0..name.len() - 4].clone() } else { name } })
+    }
+    out.push(Detail { name: "Copied", value: almanac.date_text(c.date, here.zone, here.dates, here.dates.both) })
+    if c.full is .Some(_) {
+        // Counting would need all of it, and only its beginning is shown here.
+        out.push(Detail { name: "Characters", value: "Over ${almanac.show_number(TEXT_LIMIT.to_f64(), here.numbers)}, all of them kept" })
+    } else if c.text is .Some(_) && (c.kind == .Text || c.kind == .Code) {
+        out.push(Detail { name: "Characters", value: "${launcher.count(text)}" })
+        out.push(Detail { name: "Words", value: "${launcher.words(text, { l => l.trim() == "" }).len()}" })
+    }
+    if c.pinned { out.push(Detail { name: "Pinned", value: "Yes" }) }
+    let paths = c.paths.clone() ?? []
+    if (c.kind == .File || c.kind == .Image || c.kind == .Screenshot) && !paths.is_empty() { out.push(Detail { name: "Name", value: launcher.file_name(paths[0]) }) }
+    [d.clone() for d in out if d.value != ""]
+}
+
+priv fn kind_name(k: launcher.ClipKind) -> str {
+    match k { .Text => "Text", .Code => "Code", .Link => "Link", .Color => "Color", .File => "File", .Image => "Image", .Screenshot => "Screenshot" }
+}
+
+/// The picture of the details, if there is one.
+pub fn clip_detail_pictures(s: State, id: str, w: world.World, wide: f32, high: f32) -> Vec<film.Want> {
+    let .Some(c) = s.clip(id) else { return [] }
+    let dir = clips_dir(w.dir)
+    let (fw, fh) = ((wide - 52.0).to_f64(), std.num.max(high - facts_high(c, w.here) - 42.0, 40.0).to_f64())
+    match c.kind {
+        .Link => if c.preview is .Some(name) { [film.Want { name: "detail", source: .File { path: "$dir/$name" }, w: fw, h: 150.0, fit: .Inside }] } else { [] }
+        .Image | .Screenshot => if c.file(dir) is .Some(path) { [film.Want { name: "detail", source: .File { path }, w: fw, h: fh, fit: .Inside }] } else { [] }
+        .File => if s.glance is .Some(g) && s.glanced_file() == .Some(g.0.clone()) { [film.Want { name: "detail", source: .Held { number: g.1.number, serial: g.1.serial }, w: fw, h: fh, fit: .Inside }] } else { [] }
+        _ => []
+    }
+}
+
+fn facts_high(c: Clip, here: almanac.Here) -> f32 { 10.0 + 20.0 + 28.0 * details(c, here).len().to_f32() + FOOT }
+
+/// The details of the clip with this id, `wide` by `high`.
+pub fn clip_detail<M: std.Storable>(s: State, id: str, w: world.World, wide: f32, high: f32, pics: film.Pictures, mut v: ui.View<M>) {
+    let .Some(c) = s.clip(id) else { return }
+    v.col("clip $id", sized(wide, high)) { mut v =>
+        let g = v.open_col("top", ui.Box { w: .Fill, h: .Fill })
+        top_of(c, wide, pics, mut v)
+        v.end(move g)
+        facts(details(c, w.here), wide, mut v)
+    }
+}
+
+priv fn top_of<M: std.Storable>(c: Clip, wide: f32, pics: film.Pictures, mut v: ui.View<M>) {
+    let text = c.text.clone() ?? ""
+    match c.kind {
+        .Text => well(mut v, { mut v => typed(mut v, "text", launcher.first(text, SHOWN), film.WELL.ink(film.INK, 0.9), ui.Font { line_height: 18.0, ..film.type_of(13.0) }) })
+        .Code => well(mut v, { mut v =>
+            let font = mono(13.0)
+            if launcher.count(text) < TONED {
+                let columns = ((wide - 52.0) / std.num.max(v.measure_text("0", font), 1.0)).floor().to_u64()
+                code_rows(mut v, "code", code_lines(text, columns, TONED), ui.Font { line_height: 18.0, ..font }, film.WELL)
+            } else {
+                typed(mut v, "text", launcher.first(text, SHOWN), film.WELL.ink(film.INK, 0.9), ui.Font { line_height: 18.0, ..font })
+            }
+        })
+        .Link => v.col("link", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            let room = wide - 32.0
+            if c.title is .Some(title) && title != "" {
+                let font = film.type_of(16.0, .Semibold)
+                text_lines(mut v, "title", lines_of(mut v, title, font, room, 4), film.paint(film.INK), font)
+            }
+            let font = film.type_of(13.0)
+            v.col("address", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                let lines = lines_of(mut v, text, font, room, 6)
+                for i in 0..lines.len() {
+                    v.col("${i}", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                        typed(mut v, "text", lines[i].clone(), film.GROUND.white(film.SECONDARY), font)
+                        v.rect("under", ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.STRONG)) }) })
+                        v.decorative()
+                    }
+                }
+            }
+            if film.picture(mut v, "picture", pics, "detail", ui.Style { radius: film.RADIUS_M, squircle: true }) { v.decorative() }
+        }
+        .Color => v.col("color", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
+            let fill = ui.Style { bg: .Some(film.paint(layout.Rgb.hex(text))), radius: film.RADIUS_L, squircle: true, border_w: 1.0, border: .Some(film.GROUND.white(film.STRONG)) }
+            v.rect("swatch", ui.Box { style: v.style(fill), ..sized(150.0, 150.0) })
+            v.decorative()
+            typed(mut v, "value", text, film.paint(film.INK), mono(15.0, true))
+        }
+        .Image | .Screenshot | .File => v.col("frame", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, specified: true } }) { mut v =>
+            v.col("well", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(film.pane_style(film.WELL, film.RADIUS_L, ui.Insets.all(16.0))) }) { mut v =>
+                let corner = if c.kind == .File { film.RADIUS_S } else { film.RADIUS_M }
+                let paths = c.paths.clone() ?? []
+                if film.picture(mut v, "picture", pics, "detail", ui.Style { radius: corner, squircle: true }) {}
+                else if paths.is_empty() { film.symbol(mut v, "none", "photo", 40.0, film.WELL, film.LABEL, 0u8) }
+                else { v.icon_styled("icon", paths[0], ui.Size { w: 120.0, h: 120.0 }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {})) }
+                v.decorative()
+            }
+        }
+    }
+}
+
+/// A text in a well that scrolls.
+priv fn well<M: std.Storable>(mut v: ui.View<M>, body: |mut ui.View<M>|) {
+    v.col("frame", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, specified: true } }) { mut v =>
+        v.col("well", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true, ..film.pane_style(film.WELL, film.RADIUS_L) }) }) { mut v =>
+            v.scroll("text", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v => body(mut v) }
+        }
+    }
+}
+
+/// The lines of facts: a name on the left, its value on the right.
+priv fn facts<M: std.Storable>(rows: [Detail], wide: f32, mut v: ui.View<M>) {
+    v.col("facts", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: FOOT, specified: true } }) { mut v =>
+        v.col("name", ui.Box { w: .Fill, h: pt(20.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => film.label(mut v, "text", "Information", film.GROUND); v.describe_heading() }
+        for i in 0..rows.len() {
+            if i > 0 { v.rect("rule ${i}", ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.HAIRLINE)) }) }); v.decorative() }
+            v.row("fact ${i}", ui.Box { w: .Fill, h: pt(if i > 0 { 27.0 } else { 28.0 }), gap: 12.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                let font = film.type_of(12.5)
+                let room = wide - 36.0 - 20.0 - v.measure_text(rows[i].name, font)
+                typed(mut v, "name", rows[i].name, film.GROUND.white(film.LABEL), font)
+                typed(mut v, "value", cut_line(mut v, rows[i].value, font, room, true), film.GROUND.ink(film.INK, 0.9), font)
+            }
+        }
+    }
+}

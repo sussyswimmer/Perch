@@ -1,0 +1,59 @@
+/// The tiles of this package, and where each of its other pieces stands.
+namespace clocks
+
+/// The kinds of tiles drawn here.
+pub const KINDS: [layout.Kind; 9] = [.DotClock, .DigitalClock, .NumeralClock, .TimeConverter, .Date, .MonthGrid, .DaysLeft, .Daylight, .Pomodoro]
+
+pub fn tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if one.kind == .NumeralClock { s.numeral_clock(one, t, p, w, mut v) } else if one.kind == .TimeConverter { s.time_converter(one, t, p, w, mut v, { move m => wrap(move m) }) } else if one.kind == .Pomodoro {
+        s.pomodoro_tile(one, t, mut v, { move m => wrap(move m) })
+    } else {
+        t.shell(mut v, "clock", one.size.units()) { mut v =>
+            match one.kind {
+                .DotClock => s.dot_clock(one, t, p, w, mut v)
+                .DigitalClock => s.digital_clock(one, t, p, w, mut v)
+                .Date => s.date(one, t, w, mut v)
+                .MonthGrid => s.month_grid(one, t, w, mut v)
+                .DaysLeft => s.days_left(one, t, w, mut v)
+                .Daylight => s.daylight_tile(one, t, p, w, mut v)
+                _ => {}
+            }
+        }
+    }
+    if [layout.Kind.DotClock, .DigitalClock, .NumeralClock, .Date, .MonthGrid].any({ k => k == one.kind }) { v.on_click(wrap(.OpenCalendar)) }
+}
+
+/// The content of a popover.
+pub fn popover<M: std.Storable>(name: str, s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if name == POMODORO_PANEL { s.pomodoro_panel(mut v, { move m => wrap(move m) }) }
+}
+
+/// What stands beside the notch at rest, for a source of `World.live`. `high` is the height of the pill.
+pub fn beside<M: std.Storable>(source: str, left: bool, high: f32, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let side = (high - 10.0).max(12.0)
+    if source == "pomodoro" {
+        if left { s.timer_ring(side, mut v) } else { s.timer_side(high, mut v, { move m => wrap(move m) }) }
+    } else if source == "daylight" && !left { s.daylight_chip(side, p, w, mut v) }
+}
+
+/// A bar of middle brightness under white ink: a colored one, not graphite.
+fn is_deep(t: film.Tile) -> bool { !t.is_light() && contrast(film.WHITE, t.bar.color) < 12.0 }
+
+/// The tile a card is drawn with: the color of the bar, without what shines through it.
+fn card_tile(w: world.World) -> film.Tile {
+    let own = match w.bar.look { .Some(l) => l.clone(), .None => layout.palette("Dark") }
+    let full = layout.Rgb.hex(own.bar_hex)
+    let top = if own.is_vivid() { full } else { full.greyed() }
+    let t = film.Tile.new(layout.Look { bar_hex: top.to_hex(), bar_opacity: 1.0, blur: false, tile_opacity: 0.0, vivid: .Some(true), ..own })
+    // On such a bar the second ink has to be stronger.
+    if is_deep(t) { t.dimness = 0.76 }
+    t
+}
+
+/// The inside of the hover card "clock", 604 by 292, opened from the tile `one`.
+pub fn card<M: std.Storable>(name: str, one: layout.Tile, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if name == "clock" { s.clock_card(one, card_tile(w), p, w, mut v, { move m => wrap(move m) }) }
+}
+
+/// No windows, only the one timer, and that only while something waits for it.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) { wait(s, p, w, mut sh, { move m => wrap(move m) }) }

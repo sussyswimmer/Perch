@@ -1,0 +1,20 @@
+/// Made-up states for pictures and for the page that shows every window.
+namespace hover
+
+/// The card of the tile `id` of the bar, open.
+pub fn demo_card(w: world.World, id: str) -> State {
+    let s = State { over: id.clone(), on_tile: id.clone(), open: true, dressed: true, shown: 1 }
+    if w.bar.spot(id) is .Some(spot) && Topic.of(spot.kind) is .Some(topic) {
+        s.card = .Some(Card { id: id.clone(), kind: spot.kind, topic, tile: spot.rect })
+    }
+    s
+}
+
+/// The preview over the icon `id` of the bar, with these windows. Without any it is still loading.
+pub fn demo_preview(w: world.World, id: str, thumbs: Vec<Thumb>) -> State {
+    let s = State { over: id.clone(), on_icon: id.clone(), preview_dressed: true, trusted: true, turn: 1 }
+    if w.bar.spot(id) is .Some(spot) && running(spot, w) is .Some(app) {
+        s.preview = .Some(Preview { loading: thumbs.is_empty(), thumbs: thumbs.clone(), ..Preview.over(spot, app) })
+    }
+    s
+}

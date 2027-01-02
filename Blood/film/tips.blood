@@ -1,0 +1,6 @@
+/// The small text macOS shows when the pointer rests on a part.
+namespace film
+
+/// Gives the part just written, or the one being written, its tip. An empty text gives none.
+/// The app hands the tips of every window to the system; the view does nothing more.
+pub fn tip<Msg>(mut v: ui.View<Msg>, text: str) { v.describe_click_label(text) }

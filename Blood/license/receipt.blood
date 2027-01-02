@@ -1,0 +1,83 @@
+/// The receipt: a few facts (whose key, which Mac, until when) signed with a key that only the license
+/// server holds. Perch checks the signature with the public half, so a receipt cannot be written by
+/// hand, copied to another Mac, or edited.
+namespace license
+
+/// Seconds a clock may run behind the server's.
+const SLACK: f64 = 86400.0
+
+@derive(Eq, Show)
+pub struct Receipt {
+    /// The license it is about.
+    pub lic: str
+    /// The name on the key.
+    pub name: str
+    /// The Mac it was written for.
+    pub dev: str
+    /// Seconds since 1970: when it was written, and until when it lets Perch run.
+    pub iat: f64
+    pub until: f64
+    /// When the key itself ends, if it has an end date.
+    pub exp: Option<f64> = Option.None
+}
+
+/// Base64 with the two letters that are safe in an address, without its padding. Anything that does not
+/// belong makes it none.
+priv fn from_base64url(text: str) -> Option<Vec<u8>> {
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == '=' { end = end - 1 }
+    if end % 4 == 1 { return .None }
+    let plain = std.text.replace(std.text.replace(text[0..end].clone(), "-", "+"), "_", "/")
+    if plain.contains("=") { return .None }
+    try std.enc.base64_decode_vec_with(std.bytes.of_str(plain).view_of(), .Standard, .Lenient)
+}
+
+/// The facts in the signed part of a receipt.
+priv fn facts(payload: [u8]) -> Option<Receipt> {
+    let o = read_object(payload)?
+    // The form of receipt this Perch knows.
+    if number_field(o, "v")? != 1.0 { return .None }
+    .Some(Receipt {
+        lic: text_field(o, "lic")?, name: text_field(o, "name")?, dev: text_field(o, "dev")?
+        iat: number_field(o, "iat")?, until: number_field(o, "until")?
+        exp: if left_out(o, "exp") { .None } else { .Some(number_field(o, "exp")?) }
+    })
+}
+
+/// The receipt in `text`, if `signer` signed it and it was written for this Mac. `signer` is the public
+/// half of an Ed25519 key, 32 bytes in base64. Nothing of the receipt is read before its signature has
+/// been checked, and anything that is missing, malformed or signed by someone else is none.
+pub fn Receipt.read(text: str, device: str, signer: str) -> Option<Receipt> needs { crypto.Crypto } {
+    let halves = [h.clone() for h in text.split(".") if !h.is_empty()]
+    if halves.len() != 2 { return .None }
+    let payload = from_base64url(halves[0])?
+    let sealed = from_base64url(halves[1])?
+    let public = try { std.enc.base64_decode_vec(std.bytes.of_str(signer).view_of(), .Standard)? } catch { _ => return .None }
+    let key = crypto.ed25519.PublicKey.from_bytes(public.view_of()) catch { _ => return .None }
+    let signature = crypto.ed25519.Signature.from_bytes(sealed.view_of()) catch { _ => return .None }
+    if !key.verify(payload.view_of(), signature) { return .None }
+    let receipt = facts(payload.view_of())?
+    if receipt.dev == device { .Some(receipt) } else { .None }
+}
+
+/// False once the receipt has run out, or while the clock says it has not been written yet.
+pub fn Receipt.holds(r: Receipt, now: f64) -> bool { now < r.until && !r.is_ahead_of(now) }
+
+/// True while the clock says it has not been written yet.
+pub fn Receipt.is_ahead_of(r: Receipt, now: f64) -> bool { now <= r.iat - SLACK }
+
+/// The last day of the key. The server stores the end of that day plus twelve hours, so the day is the
+/// same in every time zone.
+pub fn Receipt.last_day(r: Receipt) -> Option<std.time.Date> { .Some(day_at(r.exp? - 43200.0, 0)) }
+
+/// The day of a time in seconds since 1970, in a place `zone` seconds ahead of London's winter time.
+pub fn day_at(seconds: f64, zone: i64) -> std.time.Date {
+    // The years 1 to 9999.
+    let days = std.num.clamp(((seconds + zone.to_f64()) / 86400.0).floor(), -719162.0, 2932896.0)
+    std.time.civil_from_days(days.to_i64())
+}
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// A day in American English: "Jan 15, 2027". For another region the caller writes it.
+pub fn english_day(day: std.time.Date) -> str { "${MONTHS[day.month.to_u64() - 1]} ${day.day.to_i64()}, ${day.year}" }

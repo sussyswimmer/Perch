@@ -1,0 +1,24 @@
+/// Made-up content for pictures.
+namespace dictate
+
+const NOTES: str = "/System/Applications/Notes.app"
+
+/// Dictation with its model in place, its pill up and a voice in it, and everything allowed.
+pub fn demo(_w: world.World) -> State {
+    let s = State {
+        phase: .Listening, level: 0.7, target: .Some(Target { name: "Notes", path: NOTES }), model: .Ready, known: true, dressed: true
+        stand: Stand { installed: true, trusted: true, microphone: .Allowed }, pill: Pill { up: true, seen: true }
+    }
+    s
+}
+
+/// The four faces of the pill for the pictures of what is new: held, hands-free, writing and done.
+pub fn faces() -> Vec<Face> {
+    let target = Option.Some(Target { name: "Notes", path: NOTES })
+    [
+        Face { phase: .Listening, level: 0.7, target: target.clone() }
+        Face { phase: .Listening, level: 0.45, hands_free: true, target: target.clone() }
+        Face { phase: .Writing, target: target.clone() }
+        Face { phase: .Idle, written: true, target }
+    ]
+}

@@ -1,0 +1,219 @@
+namespace clips
+
+/// As the Swift app writes it: one line, "/" escaped, and nothing for what is not there.
+const FROM_SWIFT: str = r##"{"clips":[{"app":"\/Applications\/Safari.app","date":800000000.125,"id":"0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E11","kind":"link","pinned":false,"preview":"A.preview","text":"https:\/\/open-meteo.com\/en\/docs","title":"Weather Forecast API"},{"id":"B","kind":"screenshot","date":799999990,"image":"shot-1.png","paths":["\/x\/Clips\/shot-1.png"],"pinned":true},{"id":"C","kind":"text","text":"begin","full":"0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E12.txt","date":799999980.5,"pinned":false,"folder":"Robotics","later":7}],"folders":["Robotics"]}"##
+
+/// The time in the file as seconds since 1970.
+const THEN: f64 = 1_778_307_200.0
+
+priv fn clip(id: str, date: f64) -> Clip { Clip { id: id.clone(), kind: .Text, text: .Some("text of ${id}"), date } }
+
+priv fn from_swift() -> Stored { read_index(FROM_SWIFT) ?? Stored {} }
+
+test "the index of the Swift app is read" {
+    let s = from_swift()
+    assert s.folders == ["Robotics"] && s.clips.len() == 3
+    assert s.clips[0] == Clip {
+        id: "0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E11", kind: .Link, text: .Some("https://open-meteo.com/en/docs"), app: .Some("/Applications/Safari.app")
+        date: THEN + 0.125, title: .Some("Weather Forecast API"), preview: .Some("A.preview")
+    }
+    assert s.clips[1].kind == .Screenshot && s.clips[1].pinned && s.clips[1].file("/c") == .Some("/c/shot-1.png") && s.clips[1].date == THEN - 10.0
+    assert s.clips[2].full is .Some(_) && s.clips[2].stays()
+}
+
+test "what is written reads the same, and only what is there is written" {
+    let s = from_swift()
+    let text = index_text(s.clips, s.folders)
+    assert (read_index(text) ?? Stored {}) == s
+    assert !text.contains("null") && !text.contains("\n")
+    let one = index_text([clip("A", THEN)], [])
+    assert one == r##"{"clips":[{"id":"A","kind":"text","text":"text of A","date":800000000,"pinned":false}],"folders":[]}"##
+        || one == r##"{"clips":[{"id":"A","kind":"text","text":"text of A","date":800000000.0,"pinned":false}],"folders":[]}"##
+}
+
+test "a clip without what every clip has, or of a new kind, makes the file unreadable" {
+    for bad in [
+        r##"{"clips":[{"id":"A","kind":"video","date":1,"pinned":false}],"folders":[]}"##
+        r##"{"clips":[{"id":"A","kind":"text","date":1}],"folders":[]}"##
+        r##"{"clips":[]}"##
+        "[]", ""
+    ] { assert read_index(bad) is .None }
+}
+
+test "nothing of a history that cannot be read is lost" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/Clips")?
+        std.sys.Fs.write("/p/Clips/index.json", std.bytes.of_str("{\"clips\":"))?
+        std.sys.Fs.write("/p/Clips/0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E12.txt", std.bytes.of_str("long"))?
+        assert load(clips_dir("/p"), 5.0) == .Loaded(Stored {})
+        assert std.sys.Fs.read_text("/p/Clips/index-unreadable-5.json")? == "{\"clips\":"
+        // The index that was put aside may name it.
+        assert std.sys.Fs.exists("/p/Clips/0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E12.txt")?
+    }
+}
+
+test "what is too old goes with its files, and a long text that no clip names" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c")?
+        let old = Clip { kind: .Image, text: .None, image: .Some("old.png"), ..clip("A", 100.0) }
+        let kept = Clip { full: .Some("0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E12.txt"), pinned: true, ..clip("B", 100.0) }
+        std.sys.Fs.write("/c/index.json", std.bytes.of_str(index_text([old, kept.clone()], [])))?
+        for name in ["old.png", "0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E12.txt", "0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E13.txt", "readme.txt"] { std.sys.Fs.write("/c/${name}", [1, 2])? }
+        let .Loaded(s) = load("/c", MAX_AGE + 101.0) else { assert false; return }
+        assert s.changed && s.clips == [kept]
+        assert !std.sys.Fs.exists("/c/old.png")? && !std.sys.Fs.exists("/c/0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E13.txt")?
+        assert std.sys.Fs.exists("/c/0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E12.txt")? && std.sys.Fs.exists("/c/readme.txt")?
+    }
+}
+
+test "only files of the folder itself are deleted" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c")?
+        for name in ["/c/index.json", "/c/a.png", "/outside.png"] { std.sys.Fs.write(name, [1])? }
+        remove("/c", ["../outside.png", "/outside.png", "index.json", "", "..", "a.png"])
+        assert std.sys.Fs.exists("/outside.png")? && std.sys.Fs.exists("/c/index.json")? && !std.sys.Fs.exists("/c/a.png")?
+    }
+}
+
+test "the files are for this person alone" {
+    provide { std.sys.SystemFs } {
+        // On a disk, because the one in memory knows no rights.
+        let dir = "/tmp/perch-clips-test/Clips"
+        std.sys.Fs.remove_tree("/tmp/perch-clips-test") catch { _ => () }
+        assert save(dir, "{}") == .Saved { well: true } && keep_file(dir, "a.png", [1, 2]) && std.sys.Fs.read_text("${dir}/index.json")? == "{}"
+        for name in ["index.json", "a.png"] { assert std.sys.Fs.stat("${dir}/${name}")?.mode & 0o777 == 0o600 }
+        std.sys.Fs.remove_tree("/tmp/perch-clips-test")?
+    }
+}
+
+test "the whole of a long text comes from its file, or not at all" {
+    provide { std.sys.MemFs } {
+        assert keep_file("/c", "long.txt", std.bytes.of_str("begin and end")) && keep_file("/c", "other.txt", std.bytes.of_str("begin and stop")) && keep_file("/c", "new.txt", std.bytes.of_str("begin and end"))
+        let long = Clip { text: .Some("begin"), full: .Some("long.txt"), ..clip("A", 1.0) }
+        assert whole_text("/c", long) == .Some("begin and end") && whole_text("/c", Clip { full: .Some("gone.txt"), ..long }) is .None && whole_text("/c", clip("B", 1.0)) == .Some("text of B")
+        assert same_file("/c", "new.txt", ["gone.txt", "other.txt", "long.txt"]) == .Some("long.txt") && same_file("/c", "new.txt", ["other.txt"]) is .None
+    }
+}
+
+test "the same thing copied again moves to the front and keeps its star, folder and title" {
+    let all: Vec<Clip> = [clip("A", 10.0), Clip { kind: .Link, text: .Some("https://x.org"), pinned: true, folder: .Some("Robotics"), title: .Some("X"), preview: .Some("x.preview"), ..clip("B", 5.0) }]
+    let gone = add(mut all, Clip { kind: .Link, text: .Some("https://x.org"), ..clip("C", 20.0) }, .None, 20.0)
+    assert gone.is_empty() && all.len() == 2 && all[0] == Clip { kind: .Link, text: .Some("https://x.org"), pinned: true, folder: .Some("Robotics"), title: .Some("X"), preview: .Some("x.preview"), ..clip("C", 20.0) }
+}
+
+test "pictures are never taken for the same" {
+    let picture = Clip { kind: .Image, text: .None, image: .Some("a.png"), ..clip("A", 10.0) }
+    let all: Vec<Clip> = [picture.clone()]
+    let _ = add(mut all, Clip { id: "B", image: .Some("b.png"), ..picture }, .None, 20.0)
+    assert all.len() == 2
+}
+
+test "a long text that was copied before keeps its file and its id" {
+    let long = Clip { text: .Some("begin"), full: .Some("old.txt"), ..clip("A", 10.0) }
+    let all: Vec<Clip> = [clip("Z", 11.0), long.clone()]
+    let new = Clip { kind: .Code, full: .Some("new.txt"), ..Clip { id: "B", date: 20.0, ..long.clone() } }
+    assert to_compare(all, new) == ["old.txt"] && to_compare(all, clip("Q", 1.0)).is_empty()
+    let again = all.clone()
+    assert add(mut again, new.clone(), .Some("old.txt"), 20.0) == ["new.txt"]
+    assert again[0] == Clip { date: 20.0, ..long } && again.len() == 2
+    // With another rest they are two texts.
+    assert add(mut all, new, .None, 20.0).is_empty() && all.len() == 3
+}
+
+test "a text that was once cut at the limit is replaced by the whole one" {
+    let cut = Clip { text: .Some(std.text.repeat("x", 20_000)), ..clip("A", 10.0) }
+    let all: Vec<Clip> = [cut.clone()]
+    let _ = add(mut all, Clip { id: "B", full: .Some("new.txt"), date: 20.0, ..cut }, .None, 20.0)
+    assert all.len() == 1 && all[0].full == .Some("new.txt") && all[0].id == "B"
+}
+
+test "five hundred clips are kept for thirty days, and those with a star or in a folder for good" {
+    let now = 10_000_000.0
+    let all: Vec<Clip> = []
+    for i in 0u64..503 { all.push(clip("$i", now - i.to_f64())) }
+    all.push(Clip { pinned: true, ..clip("star", 1.0) })
+    all.push(Clip { folder: .Some("F"), ..clip("folder", 1.0) })
+    let _ = trim(mut all, now)
+    assert all.len() == 502 && all[499].id == "499" && all[500].id == "star" && all[501].id == "folder"
+    let few: Vec<Clip> = [clip("new", now - MAX_AGE + 1.0), Clip { image: .Some("o.png"), preview: .Some("o.preview"), full: .Some("o.txt"), ..clip("old", now - MAX_AGE) }]
+    assert trim(mut few, now) == ["o.png", "o.preview", "o.txt"] && few.len() == 1
+}
+
+test "a filter shows its kind, those with a star first" {
+    let all = [clip("A", 3.0), Clip { kind: .Color, ..clip("B", 2.0) }, Clip { pinned: true, folder: .Some("F"), ..clip("C", 1.0) }]
+    assert [c.id.clone() for c in shown(all, .Of(.Recent))] == ["C", "A", "B"]
+    assert [c.id.clone() for c in shown(all, .Of(.Text))] == ["C", "A"] && [c.id.clone() for c in shown(all, .Folder("F"))] == ["C"] && shown(all, .Folder("G")).is_empty()
+}
+
+/// A disk that gives out nothing and takes nothing.
+layer Dead(): std.sys.Fs needs { std.sys.Fs } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { fail std.sys.io(.Other { code: 5 }, path) }
+    fn write_all(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail std.sys.io(.Other { code: 28 }, "") }
+    ..
+}
+
+test "a history that the disk does not give out is never taken for none" {
+    provide { std.sys.MemFs, Counted } {
+        let dir = clips_dir("/p")
+        let old = Clip { full: .Some("0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E12.txt"), ..clip("old", T0) }
+        assert save(dir, index_text([old.clone()], [])) == .Saved { well: true } && keep_file(dir, old.full ?? "", [1])
+        let d = desk()
+        d.p.set_flag(prefs.CLIPS_ENABLED, true)
+        let _ = d.hear(.News(.Started))
+        let first = provide { Dead() } { load(dir, T0) }
+        assert first == .IndexStuck && said(d.hear(move first)) == .Some(("Your clipboard history could not be read", "Perch tries again"))
+        // What is asked for meanwhile waits, and nothing is written, not even at the end.
+        assert d.hear(.Star { id: "old" }) == [] && d.hear(.News(.Quitting)) == []
+        assert d.s.next_at() == .Some(T0 + layout.AGAIN)
+        d.wait(layout.AGAIN)
+        assert d.hear(.Tick) == [Ask.Begin { read: true }] && d.hear(.Tick) == []
+        // The person hears of it once.
+        assert d.hear(.IndexStuck) == []
+        d.wait(layout.AGAIN)
+        assert d.hear(.Tick) == [Ask.Begin { read: true }]
+        let _ = d.hear(load(dir, T0))
+        assert d.s.clips == [Clip { pinned: true, ..old }] && std.sys.Fs.exists("${dir}/0B2C7A52-6C0B-4B43-9A0C-5D9C3C2A7E12.txt")?
+    }
+}
+
+test "an index that could not be written is written again, also before Perch ends" {
+    provide { std.sys.MemFs, Counted } {
+        let d = running()
+        let _ = d.hear(.AddFolder { name: "Work" })
+        d.wait(0.5)
+        let asks = d.hear(.Tick)
+        assert asks[0] == .Save { json: index_text([], ["Work"]) }
+        let failed = provide { Dead() } { save("/p", "{}") }
+        assert failed == .Saved { well: false } && said(d.hear(move failed)) == .Some(("Your clipboard history could not be saved", "Perch tries again"))
+        d.wait(layout.AGAIN)
+        assert d.hear(.Tick)[0] == .Save { json: index_text([], ["Work"]) }
+        assert d.hear(.Saved { well: false }) == []
+        assert d.hear(.News(.Quitting)) == [Ask.Save { json: index_text([], ["Work"]) }]
+        assert d.hear(.Saved { well: true }) == [] && d.hear(.News(.Quitting)) == []
+    }
+}
+
+test "snippets that the disk does not give out or take are not lost" {
+    provide { std.sys.MemFs, Counted } {
+        let one = launcher.Snippet { id: "a", text: "me@example.org", trigger: ";me" }
+        let text = launcher.snippets_text([one.clone()])
+        assert save_snippets("/p", text) == .SnippetsSaved { well: true }
+        let d = desk()
+        let first = provide { Dead() } { load_snippets("/p", T0) }
+        assert first == .SnippetsStuck && said(d.hear(move first)) == .Some(("Your snippets could not be read", "Perch tries again"))
+        assert d.hear(.AddSnippet) == [] && d.hear(.News(.Quitting)) == []
+        d.wait(layout.AGAIN)
+        assert d.hear(.Tick) == [Ask.ReadSnippets]
+        assert d.hear(load_snippets("/p", T0)) == [Ask.Snippets([one.clone()])]
+        // The same for writing them.
+        let _ = d.hear(.Text { id: "a", text: "you@example.org" })
+        let failed = provide { Dead() } { save_snippets("/p", "[]") }
+        assert said(d.hear(move failed)) == .Some(("Your snippets could not be saved", "Perch tries again"))
+        d.wait(layout.AGAIN)
+        let again = [Ask.SaveSnippets { json: launcher.snippets_text(d.s.snippets) }]
+        assert d.hear(.Tick) == again && d.hear(.News(.Quitting)) == again
+        // Each of the two writes has its answer.
+        assert d.hear(.SnippetsSaved { well: true }) == [] && d.hear(.SnippetsSaved { well: true }) == [] && d.hear(.News(.Quitting)) == []
+    }
+}

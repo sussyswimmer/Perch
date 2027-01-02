@@ -1,0 +1,57 @@
+namespace mac_system
+
+test "newest first goes by arrival, then by change" {
+    assert FileFacts { path: "/a", added: .Some(5.0), modified: .Some(9.0) }.arrived() == 5.0
+    assert FileFacts { path: "/a", modified: .Some(9.0) }.arrived() == 9.0
+    assert FileFacts { path: "/a" }.arrived() < 0.0
+}
+
+test "the free room is the important one, unless the disk gives none" {
+    assert room(10, 4) == 10
+    assert room(0, 4) == 4
+    assert room(-1, 4) == 4
+}
+
+@target(os: "macos")
+test "a folder can be listed, measured and its files told apart" {
+    provide { FileReading, std.sys.SystemFs } {
+        let folder = "${temporary_folder()}/perch-files-test"
+        std.sys.Fs.remove_tree(folder) catch { _ => () }
+        std.sys.Fs.make_dir_all("${folder}/Inside.app") catch { _ => return }
+        std.sys.Fs.write("${folder}/one.png", [0u8 for _ in 0..5000]) catch { _ => return }
+        std.sys.Fs.write("${folder}/.hidden", [1]) catch { _ => return }
+        assert (folder_paths(folder) ?? []).len() == 2
+        assert (folder_facts(folder, true) ?? []).len() == 3
+        assert folder_facts("${folder}/none") is .None
+        let .Some(f) = about_file("${folder}/one.png") else { assert false
+            return }
+        assert f.name == "one.png" && f.regular && !f.folder && !f.link && f.size == .Some(5000)
+        assert f.type_name == "public.png" && f.type_text != "" && (f.taken ?? 0) >= 4096
+        assert (f.modified ?? 0.0) > 1.6e9
+        let .Some(app) = about_file("${folder}/Inside.app") else { assert false
+            return }
+        assert app.folder && app.package
+        assert about_file("${folder}/none") is .None
+        assert size_on_disk(folder, { || false }) >= 8192
+        assert size_on_disk("${folder}/one.png", { || false }) == (f.taken ?? 0)
+        assert size_on_disk("${folder}/none", { || false }) == 0
+        assert kind_of_file("${folder}/one.png") != ""
+        assert ending_fits("png", IMAGES) && ending_fits("mov", MOVIES) && !ending_fits("txt", IMAGES) && !ending_fits("", IMAGES)
+        assert keep_out_of_backups(folder)
+        std.sys.Fs.remove_tree(folder) catch { _ => () }
+    }
+}
+
+@target(os: "macos")
+test "the disks tell their room, and a place that is no disk cannot be ejected" {
+    provide { Basic, Urls, Ejector } {
+        assert !volumes().is_empty()
+        // All of them, and those that Finder shows are among them.
+        let places = disk_places()
+        assert places.contains("/") && !volumes().any({ v => !places.contains(v.path) })
+        let here = space_at("/")
+        assert here.name != "" && (here.total ?? 0) > 0 && (here.plain ?? 0) >= 0
+        assert !to_eject().contains("/")
+        assert eject("/nowhere/at/all") is .Some(_)
+    }
+}

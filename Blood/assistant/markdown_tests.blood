@@ -1,0 +1,58 @@
+namespace assistant
+
+priv fn plain(text: str) -> Span { Span { text: text.clone() } }
+priv fn bold(text: str) -> Span { Span { text: text.clone(), bold: true } }
+priv fn mono(text: str) -> Span { Span { text: text.clone(), code: true } }
+
+priv fn spoken_text(text: str) -> str { std.text.join([r.text.clone() for r in runs(text)], "") }
+
+/// Every letter is ten points wide.
+priv fn lines_in(text: str, room: f32) -> Vec<str> {
+    [std.text.join([r.text.clone() for r in line], "|") for line in broken(runs(text), room, { s, _ => s.len().to_f32() * 10.0 })]
+}
+
+test "bold, leaning, struck out and code" {
+    assert runs("Run **git** now") == [plain("Run "), bold("git"), plain(" now")]
+    assert runs("__a__ *b* _c_ ~~d~~") == [bold("a"), plain(" "), Span { text: "b", leaning: true }, plain(" "), Span { text: "c", leaning: true }, plain(" "), Span { text: "d", struck: true }]
+    assert runs("use `rm **x**` here") == [plain("use "), mono("rm **x**"), plain(" here")]
+    assert runs("`` a`b ``") == [mono("a`b")]
+    assert runs("```sh\na\n  b\n```") == [mono("sh\na\n  b\n")]
+    assert runs("***both***") == [Span { text: "both", bold: true, leaning: true }]
+    assert runs("**a `b` c**") == [bold("a "), Span { text: "b", bold: true, code: true }, bold(" c")]
+}
+
+test "signs that mark nothing stay" {
+    for text in ["2 * 3 * 4", "snake_case_name", "a ** b", "**open", "`open", "~a~", "- one\n- two", "# Title", "[x] done", "a < b > c", "5*3", "", "é*"] {
+        assert spoken_text(text) == text && runs(text).len() <= 1
+    }
+    assert runs("\\*not\\* \\q") == [plain("*not* \\q")]
+}
+
+test "only links to web pages lead somewhere" {
+    assert runs("see [the page](https://example.com/a_(b) \"t\").") == [plain("see "), Span { text: "the page", link: .Some("https://example.com/a_(b)") }, plain(".")]
+    assert runs("<https://example.com>") == [Span { text: "https://example.com", link: .Some("https://example.com") }]
+    for bad in ["file:///etc/passwd", "shortcuts://run-shortcut?name=x", "javascript:x", "/etc"] { assert runs("[word](${bad})") == [plain("word")] }
+}
+
+test "text made to be slow or deep is read all the same" {
+    let many = std.text.repeat("*a ", 3000)
+    assert spoken_text(many).len() > 0
+    assert spoken_text(std.text.repeat("[", 3000)).len() == 3000
+    assert spoken_text(std.text.repeat("**a", 2000)).len() > 0
+    assert spoken_text(std.text.repeat("*_", 500)).len() > 0
+}
+
+test "lines break between words" {
+    assert lines_in("one two three", 80.0) == ["one two", "three"]
+    assert lines_in("one\n\n  two", 80.0) == ["one", "", "  two"]
+    assert lines_in("one **two** x", 75.0) == ["one |two", "x"]
+    // A word of two looks stays together.
+    assert lines_in("aaaa bb**cc**", 80.0) == ["aaaa", "bb|cc"]
+    assert lines_in("abcdefghijkl x", 50.0) == ["abcde", "fghij", "kl x"]
+    assert lines_in("", 50.0) == [""]
+}
+
+test "an answer falls into its written lines" {
+    assert paragraphs(runs("a **b**\n\nc\n")) == [[plain("a "), bold("b")], [], [plain("c")], []]
+    assert paragraphs(runs("")) == [[]]
+}

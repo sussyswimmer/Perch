@@ -1,0 +1,93 @@
+/// Emoji, flags and symbols, found by the words people type for them.
+namespace launcher
+
+@derive(Eq, Show)
+pub struct Emoji {
+    pub char: str
+    pub name: str
+    /// More words people type for it, each with a space in front. Found, never shown.
+    pub words: str
+}
+
+/// Words people type for an emoji that its Unicode name does not hold.
+priv const EXTRA: [(str, str); 33] = [
+    ("😂", "lol laugh crying"), ("🤣", "lol rofl laugh"), ("😀", "happy smile"), ("😊", "happy blush smile"), ("😍", "love heart eyes"),
+    ("😭", "cry sob sad"), ("😢", "cry sad tear"), ("😡", "angry mad"), ("👍", "thumbs up yes like ok"), ("👎", "thumbs down no dislike"),
+    ("🙏", "please thanks pray"), ("🔥", "fire lit hot"), ("🎉", "party tada celebrate"), ("❤️", "love heart red"), ("💯", "hundred perfect"),
+    ("🤔", "think thinking hmm"), ("👀", "eyes look"), ("✅", "check done yes"), ("❌", "cross no wrong"), ("⭐", "star"), ("🚀", "rocket ship launch"),
+    ("👋", "wave hello hi bye"), ("💀", "skull dead"), ("😎", "cool sunglasses"), ("🥲", "sad smile tear"), ("😅", "sweat nervous"), ("🙃", "upside down"),
+    ("💪", "strong muscle flex"), ("👏", "clap applause"), ("🤝", "handshake deal"), ("😴", "sleep tired"), ("🤯", "mind blown"), ("🥳", "party celebrate"),
+]
+
+priv const SYMBOLS: [(str, str); 59] = [
+    ("⌘", "command key"), ("⌥", "option alt key"), ("⌃", "control key"), ("⇧", "shift key"), ("↩", "return enter key"), ("⌫", "delete backspace key"),
+    ("⇥", "tab key"), ("⎋", "escape key"), ("→", "arrow right"), ("←", "arrow left"), ("↑", "arrow up"), ("↓", "arrow down"), ("↔", "arrow left right"),
+    ("⇒", "double arrow right implies"), ("✓", "check mark tick"), ("✗", "cross ballot x"), ("•", "bullet dot"), ("…", "ellipsis dots"), ("\u{2014}", "em dash"),
+    ("–", "en dash"), ("™", "trademark"), ("©", "copyright"), ("®", "registered"), ("°", "degree"), ("±", "plus minus"), ("×", "times multiply"),
+    ("÷", "divide"), ("≠", "not equal"), ("≈", "almost equal approximately"), ("≤", "less or equal"), ("≥", "greater or equal"), ("∞", "infinity"),
+    ("π", "pi"), ("√", "square root"), ("∑", "sum sigma"), ("∆", "delta"), ("µ", "micro mu"), ("€", "euro"), ("£", "pound sterling"), ("¥", "yen"),
+    ("₫", "dong"), ("¢", "cent"), ("§", "section"), ("¶", "paragraph pilcrow"), ("†", "dagger"), ("‹", "single angle quote left"), ("›", "single angle quote right"),
+    ("«", "angle quote left"), ("»", "angle quote right"), ("“", "left double quote"), ("”", "right double quote"), ("½", "one half"), ("¼", "one quarter"),
+    ("¾", "three quarters"), ("²", "superscript two squared"), ("³", "superscript three cubed"), ("★", "star black"), ("☆", "star white"), ("♥", "heart suit"),
+]
+
+/// Each line of `table` in two at its first space.
+priv fn rows(table: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in std.text.split(table, "\n") {
+        let parts = std.text.splitn(line, " ", 2)
+        if parts.len() == 2 { out.push((parts[0].clone(), parts[1].clone())) }
+    }
+    out
+}
+
+/// The English name of each region, by its two letters.
+pub fn english_regions() -> std.BTreeMap<str, str> {
+    let out: std.BTreeMap<str, str> = std.BTreeMap.new()
+    for (code, name) in rows(REGIONS) { out.insert(code.clone(), name.clone()) }
+    out
+}
+
+/// Every emoji, then flags, then symbols. `places` holds the names of the regions in the language of
+/// the Mac, by their two letters. Made once by the caller, off the main thread.
+pub fn all_emoji(places: std.BTreeMap<str, str>) -> Vec<Emoji> {
+    let out: Vec<Emoji> = []
+    for (number, name) in rows(EMOJI) {
+        let hex = std.text.trim_matches(number, "*")
+        let value = (std.num.parse_i64_radix(hex, 16) catch { _ => continue }).to_u32()
+        let char = std.text.from_scalar(std.text.Char(value))
+        if hex.len() < number.len() { char.push("\u{FE0F}") }
+        let words = ""
+        for (known, more) in EXTRA { if known == char { words = " ${more}" } }
+        out.push(Emoji { char, name: name.clone(), words })
+    }
+    for (code, _) in rows(REGIONS) {
+        let flag = ""
+        for i in 0..code.len() { flag.push_char(std.text.Char(0x1F1E6 + code.byte(i).to_u32() - 65)) }
+        let place = lower(places.get_cloned(code) ?? code)
+        out.push(Emoji { char: flag, name: "flag ${place} ${lower(code)}", words: "" })
+    }
+    for (char, name) in SYMBOLS { out.push(Emoji { char: char.clone(), name: name.clone(), words: "" }) }
+    out
+}
+
+/// What was typed, among the names and words of `all`. A name with a word that begins with it comes
+/// before one that only holds it.
+pub fn find_emoji(all: [Emoji], typed: str, limit: u64) -> Vec<Emoji> {
+    let query = trim(lower(typed))
+    if query == "" { return all[0..std.num.min(limit, all.len())].to_vec() }
+    let heads: Vec<Emoji> = []
+    let holders: Vec<Emoji> = []
+    let long = count(query) >= 3
+    for e in all {
+        let text = "${e.name}${e.words}"
+        if starts(text, query) || words(text, { c => c == " " }).any({ w => starts(w, query) }) {
+            heads.push(e.clone())
+        } else if long && holds(text, query) {
+            holders.push(e.clone())
+        }
+        if heads.len() >= limit { break }
+    }
+    for e in holders { if heads.len() < limit { heads.push(e.clone()) } }
+    heads
+}

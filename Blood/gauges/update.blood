@@ -1,0 +1,201 @@
+/// The rules of the readings: when they are taken, and when they are news.
+namespace gauges
+
+/// The same alert comes again after this many seconds at the earliest.
+const ALERT_REST: f64 = 600.0
+/// A busy moment is not news: the processor has to stay busy for ten seconds.
+const HOT: u64 = 5
+/// Shown this long, in seconds, as there is something to read.
+const ALERT_SHOWN: f64 = 6.0
+
+const BATTERY_SETTINGS: str = "x-apple.systempreferences:com.apple.Battery-Settings.extension"
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Tick => s.tick(p, w, mut out)
+        .Read(now) => {
+            s.busy = false
+            s.past.learn(now)
+            s.now = now.clone()
+            if p.flag(prefs.MONITOR_ALERTS) { s.warn(p, w.now(), mut out) } else { s.hot = 0 }
+        }
+        .Looked(facts) => { s.looking = false; s.facts = facts.clone() }
+        .Pick(g) => if s.history(g) is .Some(_) { s.picked = .Some(g) }
+        .Tab(tab) => s.turn_to(tab, w, mut out)
+        .Clicked { at } => out.push(.Panel { at })
+        .MeasureSpeed => if !s.testing {
+            s.testing = true
+            s.test_failed = false
+            out.push(.MeasureSpeed)
+        }
+        .Measured(speed) => {
+            s.testing = false
+            s.test_failed = speed is .None
+            s.speed = speed
+        }
+        .Eject { path } => if s.facts.volumes.find({ v => v.path == path }) is .Some(v) { out.push(.Eject { path: v.path.clone(), name: v.name.clone() }) }
+        .InUse { name } => tell_for(4.0, "eject", "eject.fill", "${name} is in use", "Close what uses it, then eject again", mut out)
+        .LowPower => out.push(.LowPower)
+        .LowPowerSet(done) => match done {
+            .Already => out.push(.Shared(world.tell("low power", "leaf.fill", "Low Power Mode", "Already on")))
+            .On => out.push(.Shared(world.tell("low power", "leaf.fill", "Low Power Mode", "On")))
+            .Refused => out.push(.Shared(.OpenAddress(BATTERY_SETTINGS)))
+        }
+        .ToggleAwake => if s.awake.on { s.let_sleep(mut out) } else { s.keep_awake(.None, p, w, mut out) }
+        .KeepAwake { minutes } => s.keep_awake(minutes, p, w, mut out)
+        .LetSleep => s.let_sleep(mut out)
+        .AwakeStop(to) => s.move_to_stop(to, p, w, mut out)
+        .AwakeOver => if s.awake.until != 0.0 { s.let_sleep(mut out) }
+        .AwakeRefused => if s.awake.on {
+            s.awake = Awake {}
+            out.push(.Shared(.Publish(s.awake.fact())))
+        }
+        .Screens(screens) => s.screens = screens.clone()
+        .Brightness { screen, level } => if s.screens.find_index({ one => one.id == screen }) is .Some(i) {
+            s.screens[i].brightness = .Some(level)
+            out.push(.Brightness { screen, level })
+        }
+        .SleepDisplays => out.push(.SleepDisplays)
+        .BluetoothCut(off) => {
+            s.bluetooth_off = off
+            // The Mac may be awake again by the time it was switched off.
+            if !s.sleeping { s.bring_bluetooth_back(mut out) }
+        }
+        .Wish(ask) => out.push(.Shared(move ask))
+    }
+    s.follow(p, w, mut out)
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Settings => {
+            s.follow_display_setting(p, w, mut out)
+            if !p.flag(prefs.ENERGY_BLUETOOTH_SLEEP) { s.bring_bluetooth_back(mut out) }
+        }
+        .Sleep => {
+            s.sleeping = true
+            if p.flag(prefs.ENERGY_BLUETOOTH_SLEEP) && !w.demo { out.push(.CutBluetooth(true)) }
+        }
+        .Wake => {
+            s.sleeping = false
+            s.bring_bluetooth_back(mut out)
+            s.check_awake(w.now(), mut out)
+        }
+        .Facts => {
+            let open = w.card is .Some(name) && name == "system"
+            if open && !s.card {
+                s.picked = .None
+                s.first = first_gauge(w.under())
+            }
+            s.card = open
+        }
+        .Displays => if s.tab is .Some(tab) && tab == "awake" && !w.demo { out.push(.LookAtScreens) }
+        .Quitting => {
+            s.bring_bluetooth_back(mut out)
+            s.let_sleep(mut out)
+        }
+        _ => {}
+    }
+}
+
+/// The card of a memory tile starts with the memory, and so on.
+priv fn first_gauge(from: Option<world.Spot>) -> Gauge {
+    let .Some(spot) = from else { return .Cpu }
+    match spot.kind { .Ram | .TopMemory => .Memory, .Network => .Download, _ => .Cpu }
+}
+
+priv fn State.bring_bluetooth_back(mut s: State, mut out: Vec<Ask>) {
+    if !s.bluetooth_off { return }
+    s.bluetooth_off = false
+    out.push(.CutBluetooth(false))
+}
+
+priv fn State.turn_to(mut s: State, tab: Option<str>, w: world.World, mut out: Vec<Ask>) {
+    s.tab = if tab is .Some(t) && TABS.any({ name => name == t }) { tab.clone() } else { .None }
+    if w.demo { return }
+    if s.tab is .Some(t) { if t == "awake" { out.push(.LookAtScreens) } else { s.look(mut out) } }
+}
+
+/// The open tab of the panel shows more than the awake slider.
+priv fn State.shows_facts(s: State) -> bool { s.tab is .Some(t) && t != "awake" }
+
+priv fn State.look(mut s: State, mut out: Vec<Ask>) {
+    if s.looking { return }
+    s.looking = true
+    out.push(.Look)
+}
+
+/// Whether a tile, the panel, the menu bar or an alert needs the readings. A bar that is hidden at the
+/// edge keeps them going, so that it comes back with a graph of the whole last minute. Nothing is read
+/// while the displays are dark, however many tiles there are.
+priv fn State.is_wanted(s: State, p: prefs.Table, w: world.World) -> bool {
+    if w.demo || w.asleep || w.locked { return false }
+    s.card || s.shows_facts() || p.flag(prefs.MONITOR_READOUTS) || p.flag(prefs.MONITOR_ALERTS) || w.holds_tile(TILES)
+}
+
+/// After every message: starts and stops the readings, and writes the text for the menu bar.
+priv fn State.follow(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let wanted = s.is_wanted(p, w)
+    if wanted && !s.running {
+        s.running = true
+        s.ticks = 0
+        s.tick(p, w, mut out)
+    }
+    s.running = wanted
+    s.readings = if p.flag(prefs.MONITOR_READOUTS) && !w.demo { s.now.menu_text(p.word(prefs.MONITOR_READOUT_KINDS)) } else { "" }
+}
+
+priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.check_awake(w.now(), mut out)
+    if s.shows_facts() && !w.demo { s.look(mut out) }
+    if s.busy || !s.running { return }
+    s.busy = true
+    s.ticks += 1
+    // Weighing every app takes longer than the rest together, so it is done every third time.
+    let weigh = s.ticks % 3 == 1 && (w.holds_tile([.TopMemory, .TopCpu]) || s.shows_facts() || p.flag(prefs.MONITOR_ALERTS))
+    // A program without a bundle has no folder of its own: an empty one would take in every process.
+    out.push(.Read { apps: if weigh { [(a.name.clone(), a.path.clone()) for a in w.apps if a.path != ""] } else { [] } })
+}
+
+/// What stands beside the menu bar icon, from kinds such as "cpu,memory".
+pub fn Reading.menu_text(r: Reading, kinds: str) -> str {
+    let parts: Vec<str> = []
+    for kind in prefs.split_list(kinds) {
+        match kind {
+            "cpu" => parts.push("CPU ${percent(r.cpu)}")
+            "memory" => parts.push("MEM ${percent(r.memory())}")
+            "temp" => if r.temperature is .Some(t) { parts.push(degrees(t)) }
+            "network" => parts.push("↓${short_rate(r.down)} ↑${short_rate(r.up)}")
+            "battery" => if r.battery is .Some(b) { parts.push(percent(b.level)) }
+            _ => {}
+        }
+    }
+    if parts.is_empty() { "CPU ${percent(r.cpu)}" } else { std.text.join(parts, "  ") }
+}
+
+priv fn tell_for(seconds: f64, source: str, symbol: str, title: str, detail: str, mut out: Vec<Ask>) {
+    out.push(.Shared(.Tell { source: source.clone(), symbol: symbol.clone(), title: title.clone(), detail: detail.clone(), seconds }))
+}
+
+priv fn State.warn(mut s: State, p: prefs.Table, at: f64, mut out: Vec<Ask>) {
+    let now = s.now.clone()
+    s.hot = if now.cpu * 100.0 >= p.number(prefs.MONITOR_ALERT_CPU) { s.hot + 1 } else { 0 }
+    if s.hot >= HOT {
+        let detail = if now.top_work.is_empty() { "Open the panel to see what uses it" } else { "${now.top_work[0].name} uses the most" }
+        s.alert("cpu", "cpu.fill", "Processor at ${percent(now.cpu)}", detail, at, mut out)
+    }
+    if now.temperature is .Some(t) && t >= p.number(prefs.MONITOR_ALERT_TEMP) {
+        s.alert("heat", "thermometer.high", "Running hot: ${degrees(t)}", "The Mac may slow down to cool off", at, mut out)
+    }
+    if now.disk_total > 0.0 && now.disk_free / GIB <= p.number(prefs.MONITOR_ALERT_DISK) {
+        s.alert("disk", "internaldrive.fill", "The disk is nearly full", "${bytes(now.disk_free)} left", at, mut out)
+    }
+}
+
+priv fn State.alert(mut s: State, kind: str, symbol: str, title: str, detail: str, at: f64, mut out: Vec<Ask>) {
+    if s.told.any({ one => one.kind == kind && at - one.at < ALERT_REST }) { return }
+    s.told.retain({ one => one.kind != kind })
+    s.told.push(Given { kind: kind.clone(), at })
+    tell_for(ALERT_SHOWN, kind, symbol, title, detail, mut out)
+}

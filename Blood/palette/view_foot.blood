@@ -1,0 +1,154 @@
+/// What lies over the lower end of the window: where one is, the buttons, the list of actions, and the
+/// card that waits for keys.
+namespace palette
+
+/// The buttons stand on the ground itself, so nothing of a list shows between them.
+fn State.foot(s: State, b: Beside, w: world.World, mut v: ui.View<Msg>) {
+    let top = HIGH - FOOT
+    v.col("foot", at(0.0, top)) { mut v =>
+        v.col("ground", ui.Box { w: pt(WIDE), h: pt(FOOT), style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v => film.rule(mut v, "rule", film.GROUND) }
+        v.on_input_masked(ui.InputMask.of(.Down), { move _ => .Take })
+    }
+    v.col("place", at(8.0, HIGH - 8.0 - PILL)) { mut v => place_pill(s.place(b), mut v) }
+    let buttons = s.buttons(b, w)
+    if buttons.is_empty() { return }
+    v.row("buttons", ui.Box { justify: .End, ..ui.Box { w: pt(WIDE - 8.0), h: .Fill, pad: ui.Insets { left: 0.0, top: HIGH - 8.0 - PILL, right: 0.0, bottom: 0.0 } } }) { mut v =>
+        v.row("pill", ui.Box { w: .Hug, h: pt(PILL), align: .Center, style: v.style(film.pane_style(film.RAISED, film.RADIUS_M, ui.Insets { left: 0.0, top: 0.0, right: if s.chatting { 5.0 } else { 0.0 }, bottom: 0.0 })) }) { mut v =>
+            for i in 0..buttons.len() { foot_button(buttons[i], i, buttons.len(), s.panel is .Some(_), mut v) }
+        }
+    }
+}
+
+/// How far the text of a button is from its edges.
+priv fn margins(does: Press, n: u64) -> (f32, f32) {
+    match does {
+        .First => (14.0, 8.0)
+        .Actions => (if n == 0 { 14.0 } else { 8.0 }, 9.0)
+        .Submit => (14.0, 9.0)
+        _ => (if n == 0 { 14.0 } else { 8.0 }, 4.0)
+    }
+}
+
+priv fn foot_button(one: Button, n: u64, count: u64, open: bool, mut v: ui.View<Msg>) {
+    let on = film.RAISED
+    let (left, right) = margins(one.does, n)
+    let look = ui.Style { hover_bg: .Some(on.white(film.HOVER)), pressed_bg: .Some(on.white(film.SELECTED)) }
+    v.row("button ${n}", ui.Box { w: .Hug, h: pt(PILL - 2.0), gap: 8.0, align: .Center, pad: ui.Insets { left, top: 0.0, right: if one.keys.is_empty() && n + 1 < count { 8.0 } else if one.keys.is_empty() { 9.0 } else { right }, bottom: 0.0 }, style: v.style(look) }) { mut v =>
+        film.words(mut v, "title", one.title, 13.0, on, if one.strong { 1.0 } else { film.SECONDARY }, if one.strong && one.does != .Actions { .Medium } else { .Regular })
+        if !one.keys.is_empty() { caps(mut v, "keys", one.keys, on) }
+    }
+    v.on_click(one.does.msg())
+    v.describe_label(one.title)
+    if one.does == .Actions && open { v.describe(ui.EXPANDED, "") }
+}
+
+/// The left end of the bottom bar. Perch's mark is a button that the window draws itself.
+priv fn place_pill(place: Place, mut v: ui.View<Msg>) {
+    let on = film.RAISED
+    match place {
+        .Mark => {}
+        .Toast(text) => {
+            v.row("toast", ui.Box { w: .Hug, h: pt(PILL), gap: 7.0, align: .Center, style: v.style(film.pane_style(on, film.RADIUS_M, ui.Insets.xy(13.0, 0.0))) }) { mut v =>
+                film.symbol(mut v, "symbol", "checkmark", 12.0, on, 1.0, 2u8)
+                let font = film.type_of(13.0, .Medium)
+                typed(mut v, "text", cut_line(mut v, text, font, 360.0), film.paint(film.INK), font)
+            }
+            v.describe_label(text)
+            v.describe_live_polite()
+        }
+        .Here { symbol, title, more } => v.row("here", ui.Box { w: .Hug, h: pt(PILL), gap: 8.0, align: .Center, style: v.style(film.pane_style(on, film.RADIUS_M, ui.Insets { left: 9.0, top: 0.0, right: 13.0, bottom: 0.0 })) }) { mut v =>
+            let plate = film.LIFTED
+            v.row("icon", ui.Box { align: .Center, justify: .Center, style: v.style(film.pane_style(plate, film.corner(18.0))), ..sized(18.0, 18.0) }) { mut v => film.symbol(mut v, "symbol", symbol, 18.0 * 0.52, plate, 0.9, 2u8) }
+            let font = film.type_of(13.0)
+            typed(mut v, "title", cut_line(mut v, title, font, 300.0), on.ink(film.INK, 0.85), font)
+            if more != "" { film.words(mut v, "more", more, 13.0, on, film.LABEL) }
+        }
+    }
+}
+
+/// Over the list while a row waits for its hot key. Nothing under it can be clicked.
+fn recording_card(text: str, mut v: ui.View<Msg>) {
+    v.col("recording place", at(0.0, BAR + RULE)) { mut v =>
+        // At the strength that leaves eight hundredths of what is under it, for the eye.
+        let veil = 1.0 - film.strength(film.GROUND.color, film.INK, 0.08)
+        v.col("recording", ui.Box { gap: 10.0, align: .Center, justify: .Center, pad: ui.Insets.all(28.0), style: v.style(ui.Style { bg: .Some(film.paint(film.GROUND.color, veil)) }), ..sized(WIDE, BODY) }) { mut v =>
+            film.symbol(mut v, "symbol", "keyboard", 26.0, film.GROUND, 1.0, 0u8)
+            typed(mut v, "text", cut_line(mut v, text, film.type_of(15.0, .Semibold), WIDE - 56.0), film.paint(film.WHITE), film.type_of(15.0, .Semibold))
+            v.row("cancel", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                caps(mut v, "keys", ["esc"], film.GROUND)
+                film.words(mut v, "text", "Cancel", 12.0, film.GROUND, film.LABEL)
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Down), { move _ => .Take })
+        v.describe_label("$text, esc Cancel")
+    }
+}
+
+const PANEL: f32 = 350.0
+
+/// What can be done with the picked row. A click beside it closes it.
+fn State.action_card(s: State, a: Actions, b: Beside, mut v: ui.View<Msg>) {
+    v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+    v.on_click(.ClosePanel)
+    v.decorative()
+    let on = film.LIFTED
+    // The eight points under the last row are in it, and the title has eight of its own above it.
+    let shown = std.num.min(actions_high(a.list.len()), ACTIONS_MOST)
+    let high = if a.title is .Some(_) { 34.0 } else { 0.0 } + shown + 0.5 + 44.0
+    v.col("actions place", at(WIDE - 8.0 - PANEL, HIGH - 8.0 - high)) { mut v =>
+        let look = ui.Style { border: .Some(on.white(film.STRONG)), fade_enter: true, fade_exit: true, transition: film.ease(), ..film.pane_style(on, film.RADIUS_L) }
+        let g = v.open_col("actions", ui.Box { style: v.style(look), ..sized(PANEL, high) })
+        if a.title is .Some(title) {
+            let font = film.type_of(12.0, .Medium)
+            v.row("title", ui.Box { w: .Fill, h: pt(34.0), align: .Center, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 0.0 } }) { mut v => typed(mut v, "text", cut_line(mut v, title, font, PANEL - 32.0), on.white(film.LABEL), font) }
+        }
+        if a.list.is_empty() {
+            v.row("none", ui.Box { w: .Fill, h: pt(shown), align: .Center, justify: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 10.0 } }) { mut v => film.words(mut v, "text", "No action has that name", 12.5, on, film.LABEL) }
+        } else {
+            s.action_rows(a, shown, b, mut v)
+        }
+        film.rule(mut v, "rule", on)
+        v.row("filter", ui.Box { w: .Fill, h: .Fill, gap: 1.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            let font = film.type_of(14.0)
+            if a.filter == "" { film.words(mut v, "hint", "Search for actions…", 14.0, on, film.LABEL); return }
+            typed(mut v, "text", cut_line(mut v, a.filter, font, PANEL - 40.0, .Start), film.paint(film.INK), font)
+            v.rect("cursor", ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(film.INK)) }), ..sized(1.5, 15.0) })
+            v.decorative()
+        }
+        v.end(move g)
+        v.on_input_masked(ui.InputMask.of(.Down), { move _ => .Take })
+        v.describe_label("Actions")
+    }
+}
+
+priv fn State.action_rows(s: State, a: Actions, high: f32, b: Beside, mut v: ui.View<Msg>) {
+    let slid = s.actions_slid
+    let most = actions_most(a.list.len())
+    let g = v.open_stack("rows", ui.Box { w: .Fill, h: pt(high), style: v.style(ui.Style { clip_children: true }) })
+    for i in 0..a.list.len() {
+        let top = i.to_f32() * ACTION - slid
+        if top + ACTION < 0.0 || top > high { continue }
+        v.col("place ${i}", at(8.0, top)) { mut v => action_row(a.list[i], i == a.at, b, mut v) }
+    }
+    v.end(move g)
+    v.on_input_masked(ui.InputMask.of(.Wheel), { move ev => match ev.kind {
+        .Wheel { dx: _, dy, precise: _ } => if most > 0.0 { .Send(.SlideActions((slid - dy).clamp(0.0, most))) } else { .Pass }
+        _ => .Pass
+    } })
+}
+
+priv fn action_row(one: launcher.Action, picked: bool, b: Beside, mut v: ui.View<Msg>) {
+    let on = if picked { film.LIFTED.under(film.INK, film.SELECTED) } else { film.LIFTED }
+    let look = ui.Style { bg: if picked { .Some(on.fill()) } else { .None }, radius: film.RADIUS_M, squircle: true }
+    v.row("action", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(look), ..sized(PANEL - 18.0, ACTION) }) { mut v =>
+        v.row("symbol", ui.Box { align: .Center, justify: .Center, ..sized(18.0, 18.0) }) { mut v => film.symbol(mut v, "symbol", one.symbol, 13.0, on, 1.0, 1u8) }
+        let keys: Vec<str> = if one.key is .Some(key) { key.caps(b.keyboard) } else { [] }
+        let font = film.type_of(14.0)
+        typed(mut v, "title", cut_line(mut v, one.title, font, PANEL - 18.0 - 44.0 - caps_wide(mut v, keys) - 10.0), film.paint(film.INK), font)
+        v.spacer("between", .Fill, pt(1.0))
+        if !keys.is_empty() { caps(mut v, "keys", keys, on) }
+    }
+    v.on_click(.Do(one.deed.clone()))
+    v.describe_label(one.title)
+    if picked { v.describe(ui.SELECTED, "") }
+}

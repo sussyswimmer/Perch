@@ -1,0 +1,104 @@
+/// Settings of macOS and of other apps: reading them, writing them the way the `defaults` tool
+/// does, and keeping what they were so that each change can be undone.
+namespace mac_system
+
+pub shareable extern service Settings {
+    fn refresh(app: mac.Obj, user: mac.Obj, host: mac.Obj) -> bool = "CFPreferencesSynchronize"
+    fn value(key: mac.Obj, app: mac.Obj, user: mac.Obj, host: mac.Obj) -> Option<mac.Obj> = "CFPreferencesCopyValue"
+}
+
+/// For any worker.
+pub layer Reading = { Basic, Settings, mac.Kinds }
+
+/// A setting's value, in the shapes that Perch writes.
+@derive(Eq, Show)
+pub enum Setting {
+    Flag { on: bool }
+    Whole { value: i64 }
+    Number { value: f64 }
+    Word { text: str }
+    Words { texts: Vec<str> }
+}
+
+/// The name that `defaults` has for the settings that count for every app.
+pub const EVERYWHERE: str = "NSGlobalDomain"
+
+/// What is saved under a name.
+@derive(Eq, Show)
+pub enum Stored {
+    Nothing
+    Known { value: Setting }
+    /// Something Perch cannot write again, such as a dictionary.
+    Other
+}
+
+/// What is saved now under `domain`, as it is on disk. `this_mac` asks for the settings that do
+/// not travel to the person's other Macs. None when it is not set, or is of another shape.
+pub fn read_setting(domain: str, key: str, this_mac: bool = false) -> Option<Setting> needs { Reading } {
+    match stored_setting(domain, key, this_mac) { .Known { value } => .Some(value.clone()), _ => .None }
+}
+
+/// The same for who has to put it back later, and must know a shape Perch cannot write from nothing.
+pub fn stored_setting(domain: str, key: str, this_mac: bool = false) -> Stored needs { Reading } {
+    mac.pooled({ || {
+        let .Some(o) = copy_setting(domain, key, this_mac) else { return Stored.Nothing }
+        let out: Stored = match setting_of(o) { .Some(value) => .Known { value: value.clone() }, .None => .Other }
+        mac.Value.release(o)
+        out
+    } })
+}
+
+priv fn copy_setting(domain: str, key: str, this_mac: bool) -> Option<mac.Obj> needs { Reading } {
+    // This interface has its own name for the settings of every app.
+    let app = if domain == EVERYWHERE { constant(CORE_FOUNDATION, c"kCFPreferencesAnyApplication")? } else { mac.ns(domain)? }
+    let user = constant(CORE_FOUNDATION, c"kCFPreferencesCurrentUser")?
+    let host = constant(CORE_FOUNDATION, if this_mac { c"kCFPreferencesCurrentHost" } else { c"kCFPreferencesAnyHost" })?
+    // Another program may have written since the last look.
+    let _ = Settings.refresh(app, user, host)
+    Settings.value(mac.ns(key)?, app, user, host)
+}
+
+priv fn setting_of(o: mac.Obj) -> Option<Setting> needs { Reading } {
+    if mac.Kinds.type_of(o) == mac.Kinds.bool_type() { return .Some(.Flag { on: mac.Value.bool_of(o) }) }
+    if mac.Value.is_kind(o, mac.Value.number_cls()) {
+        return .Some(if mac.Kinds.is_float(o) { .Number { value: mac.Value.f64_of(o) } } else { .Whole { value: mac.Value.i64_of(o) } })
+    }
+    if mac.Value.is_kind(o, mac.Value.string_cls()) { return .Some(.Word { text: mac.str_of(.Some(o)) }) }
+    if !mac.Value.is_kind(o, mac.Value.list_cls()) { return .None }
+    for one in mac.items_of(.Some(o)) { if !mac.Value.is_kind(one, mac.Value.string_cls()) { return .None } }
+    .Some(.Words { texts: mac.texts_of(.Some(o)) })
+}
+
+/// A switch, or `fallback` when it is not set.
+pub fn setting_on(domain: str, key: str, fallback: bool) -> bool needs { Reading } {
+    match read_setting(domain, key) { .Some(.Flag(on)) => on, .Some(.Whole(value)) => value != 0, _ => fallback }
+}
+
+/// The words after `defaults write domain key`.
+pub fn setting_words(value: Setting) -> Vec<str> {
+    match value {
+        .Flag(on) => ["-bool", if on { "true" } else { "false" }]
+        .Whole(value) => ["-int", "$value"]
+        .Number(value) => ["-float", "$value"]
+        .Word(text) => ["-string", text.clone()]
+        .Words(texts) => {
+            let out = ["-array"]
+            out.append_cloned(texts)
+            out
+        }
+    }
+}
+
+priv const DEFAULTS: str = "/usr/bin/defaults"
+
+/// Writes a setting, or takes it away with None. The tool goes through the system's own service,
+/// so a running app sees the change. Waits for it, so it belongs on a worker.
+pub fn write_setting(domain: str, key: str, value: Option<Setting>, this_mac: bool = false) -> bool needs { std.sys.Process } {
+    let args: Vec<str> = if this_mac { ["-currentHost"] } else { [] }
+    args.append_cloned([if value is .None { "delete" } else { "write" }, domain.clone(), key.clone()])
+    if value is .Some(v) { args.append_cloned(setting_words(v)) }
+    run(DEFAULTS, args).status == 0
+}
+
+/// Ends every program of that name, so that macOS starts it again with its new settings.
+pub fn restart_program(name: str) needs { std.sys.Process } { let _ = run("/usr/bin/killall", [name.clone()]) }

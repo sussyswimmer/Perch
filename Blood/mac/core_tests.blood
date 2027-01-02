@@ -1,0 +1,146 @@
+/// These run on a Mac only: they ask the real system.
+namespace mac
+
+@target(os: "macos")
+test "values go to macOS and come back the same" {
+    provide { Value, Text } {
+        let list = array_of([int(-7), real(2.5), yes_no(true)])
+        let back = items_of(.Some(list))
+        assert back.len() == 3
+        assert Value.i64_of(back[0]) == -7
+        assert Value.f64_of(back[1]) == 2.5
+        assert Value.bool_of(back[2])
+        assert str_of(ns("Cá Hồi 🐟")) == "Cá Hồi 🐟"
+        assert bytes_of(.Some(data_of([1u8, 0u8, 255u8]))) == [1u8, 0u8, 255u8]
+        let d = Value.new_dict(Value.dict_cls())
+        Value.put(d, int(3), ns("n") ?? list)
+        assert entry_int(.Some(d), "n") == .Some(3)
+        assert entry_text(.Some(d), "n") == ""
+        assert entry_int(.Some(d), "other") is .None
+    }
+}
+
+@target(os: "macos")
+test "a setting saved under a name is read again and can be removed" {
+    provide { Defaults, Value, Text } {
+        let d = defaults("dev.perch.blood-test")
+        save(d, "answer", .Some(int(42)))
+        assert saved(defaults("dev.perch.blood-test"), "answer") is .Some(n) && Value.i64_of(n) == 42
+        save(d, "answer", .None)
+        assert saved(d, "answer") is .None
+    }
+}
+
+extern service Menu {
+    @objc_class("NSMenu") fn menu_cls() -> objc.ObjcClass
+    @objc_class("NSMenuItem") fn item_cls() -> objc.ObjcClass
+    @objc("addItem:") fn add(m: Obj, item: Obj)
+    @objc("setTarget:") fn aim(item: Obj, target: Obj)
+    @objc("setAction:") fn act(item: Obj, s: objc.ObjcSel)
+    @objc("setTag:") fn mark(item: Obj, tag: i64)
+    @objc("performActionForItemAtIndex:") fn pick(m: Obj, ix: i64)
+    @objc_class("NSApplication") fn app_cls() -> objc.ObjcClass
+    @objc("sharedApplication") fn app(c: objc.ObjcClass) -> Obj
+}
+
+@target(os: "macos")
+test "picking a menu item leaves one note with its tag" {
+    provide { Class, Target, Value, Pipe, Menu, objc.Runtime } {
+        // A menu sends its action through the app object, so there has to be one.
+        let _ = Menu.app(Menu.app_cls())
+        let box = Inbox.open()?
+        defer box.close()
+        let .Some(t) = target(box, 9) else { assert false; return }
+        let menu = Class.fresh(Menu.menu_cls())
+        let item = Class.fresh(Menu.item_cls())
+        Menu.aim(item, t)
+        Menu.act(item, objc.Runtime.sel_register(c"fire:"))
+        Menu.mark(item, 31)
+        Menu.add(menu, item)
+        Menu.pick(menu, 0)
+        assert box.take() == .Some(Note { kind: .Picked, tag: 9, a: 31 })
+        assert box.take() is .None
+    }
+}
+
+extern service Found { @indirect fn number(at: u64) -> i32 }
+
+@target(os: "macos")
+test "a function found by name can be called" {
+    provide { Loader, Found, std.Unsafe } {
+        let at = symbol(c"/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight", c"SLSMainConnectionID")
+        assert at != 0
+        assert Found.number(at) != 0
+        assert symbol(c"/usr/lib/libSystem.B.dylib", c"perchHasNoSuchFunction") == 0
+    }
+}
+
+@c_fn("perch_test_job")
+pub fn test_job(writer: u64) {
+    provide { Pipe } { let _ = Inbox { reader: -1, writer: writer.to_i32() }.put(Note { kind: .Job, a: 5 }) }
+}
+
+extern service TestJob { @c_symbol("perch_test_job") fn body() -> std.ffi.CFn<fn(u64) -> ()> }
+
+@target(os: "macos")
+test "a background job reports through the inbox" {
+    provide { Queue, Pipe, TestJob, std.Unsafe } {
+        let box = Inbox.open()?
+        defer box.close()
+        Queue.run(Queue.global(0, 0), box.writer.to_u64(), TestJob.body())
+        let got = box.take()
+        for _ in 0..50 { if got is .None { let_run(0.02); got = box.take() } }
+        assert got == .Some(Note { kind: .Job, a: 5 })
+    }
+}
+
+@repr(C) @derive(Copy)
+struct Address { selector: u32, scope: u32, element: u32 }
+
+extern service Probe {
+    fn trusted() -> bool = "AXIsProcessTrusted"
+    fn system_wide() -> Obj = "AXUIElementCreateSystemWide"
+    fn attribute(e: Obj, name: Obj, mut out: Option<Obj>) -> i32 = "AXUIElementCopyAttributeValue"
+    fn power() -> Option<Obj> = "IOPSCopyPowerSourcesInfo"
+    fn matching(name: std.ffi.CStr) -> Option<Obj> = "IOServiceMatching"
+    fn service(port: u32, m: Obj) -> u32 = "IOServiceGetMatchingService"
+    fn property(entry: u32, key: Obj, alloc: Option<Obj>, options: u32) -> Option<Obj> = "IORegistryEntryCreateCFProperty"
+    fn audio(object: u32, a: Address, qualifier_size: u32, qualifier: Option<std.ffi.Ptr<u8>>, mut size: u32, mut out: u32) -> i32 = "AudioObjectGetPropertyData"
+    @objc_class("NSScreen") fn screen_cls() -> objc.ObjcClass
+    @objc("screens") fn screens(c: objc.ObjcClass) -> Obj
+    @objc("frame") fn frame(s: Obj) -> objc.CgRect
+    @objc_class("NSEvent") fn event_cls() -> objc.ObjcClass
+    @objc("mouseLocation") fn mouse(c: objc.ObjcClass) -> objc.CgPoint
+}
+
+@target(os: "macos")
+test "screens, the pointer, power, the board and sound answer" {
+    provide { Probe, Value, Text } {
+        let screens = items_of(.Some(Probe.screens(Probe.screen_cls())))
+        assert screens.len() >= 1
+        assert Probe.frame(screens[0]).size.width > 100.0
+        let p = Probe.mouse(Probe.event_cls())
+        assert p.x > -100000.0 && p.y > -100000.0
+        assert Probe.power() is .Some(_)
+        let .Some(m) = Probe.matching(c"IOPlatformExpertDevice") else { assert false; return }
+        let board = Probe.service(0, m)
+        assert board != 0
+        let .Some(key) = ns("IOPlatformUUID") else { assert false; return }
+        assert str_of(Probe.property(board, key, .None, 0)).len() == 36
+        let size = 4u32
+        let device = 0u32
+        let said = Probe.audio(1, Address { selector: 0x644F7574, scope: 0x676C6F62, element: 0 }, 0, .None, mut size, mut device)
+        assert said == 0
+    }
+}
+
+@target(os: "macos")
+test "accessibility answers, with or without the permission" {
+    provide { Probe, Text } {
+        let .Some(name) = ns("AXFocusedApplication") else { assert false; return }
+        let out: Option<Obj> = .None
+        let said = Probe.attribute(Probe.system_wide(), name, mut out)
+        assert Probe.trusted() || said != 0
+        assert (said == 0) == (out is .Some(_))
+    }
+}

@@ -1,0 +1,167 @@
+/// The tabs "tools" and "controls" of the panel under the menu bar icon.
+namespace toolbox
+
+/// A switch of the settings as the panel shows it.
+@derive(Eq, Show)
+pub struct Switch {
+    pub id: str
+    pub title: str
+    pub symbol: str = "switch.2"
+    pub on: bool = false
+    /// It can be used: what it belongs to is on.
+    pub can: bool = true
+}
+
+@derive(Eq, Show)
+pub struct Group { pub id: str, pub title: str, pub switches: Vec<Switch> }
+
+/// What the tabs show of the others.
+pub struct Beside {
+    /// The groups of switches, for the tab "controls". Whoever draws another tab can leave them out.
+    pub groups: Vec<Group> = []
+    pub keyboard: launcher.Keyboard
+    /// A tweak of the keys or the mouse is on and waits until macOS gives Perch Accessibility.
+    pub waiting: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    /// A tool was chosen in the panel, by its id.
+    Choose(str)
+    /// A group of switches was opened or closed.
+    Flip(str)
+    /// A page of the settings.
+    Settings(str)
+    Set(prefs.Change)
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// Shows this page in the panel, which stays open.
+    Page(str)
+    /// Closes the panel and asks for this when it is gone.
+    Leave(world.Ask)
+}
+
+/// The groups whose cards are out of sight.
+priv fn closed(p: prefs.Table) -> Vec<str> { prefs.split_list(p.word(prefs.PANEL_CLOSED_GROUPS)) }
+
+/// The setting with one group opened or closed: the ids in their order, so the same groups always make
+/// the same text.
+fn flipped(p: prefs.Table, id: str) -> prefs.Change {
+    let ids: std.BTreeSet<str> = std.BTreeSet.new()
+    for one in closed(p) { let _ = ids.insert(one.clone()) }
+    if !ids.remove(id) { let _ = ids.insert(id.clone()) }
+    prefs.word(prefs.PANEL_CLOSED_GROUPS, std.text.join(ids.to_vec_cloned(), ","))
+}
+
+pub fn update(move msg: Msg, p: prefs.Table, mut out: Vec<Ask>) {
+    match move msg {
+        .Choose(id) => if named(id) is .Some(tool) { out.push(if tool.is_page() { .Page(move id) } else { .Leave(.Run("$HEAD$id")) }) }
+        .Flip(id) => out.push(.Shared(.Set(flipped(p, id))))
+        .Settings(pane) => out.push(.Leave(.Settings { pane: move pane }))
+        .Set(change) => out.push(.Shared(.Set(move change)))
+    }
+}
+
+/// Whether this tab is one of these.
+pub fn has_tab(name: str) -> bool { name == "tools" || name == "controls" }
+
+/// The inside of a tab: groups of cards under each other, 336 wide. `turn` is the click on a switch.
+pub fn tab<M: std.Storable>(name: str, p: prefs.Table, b: Beside, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    v.col("toolbox", ui.Box { w: .Fixed { pt: WIDE }, h: .Hug, gap: BETWEEN }) { mut v =>
+        if name == "tools" { tools_tab(p, b, mut v, wrap) } else if name == "controls" { controls_tab(p, b, mut v, wrap, turn) }
+    }
+}
+
+/// Keeping the Mac awake and the keys for sound have tabs of their own. Here they would be said twice.
+fn Tool.has_row(t: Tool) -> bool { t.order != .Awake && t.order != .Microphone && t.order != .Output }
+
+priv fn tools_tab<M: std.Storable>(p: prefs.Table, b: Beside, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let keys = saved(p)
+    let tools = all()
+    for kind in kinds() {
+        let help = if kind == .Capture { "Tools in Settings" } else { "" }
+        section(mut v, kind.title(), kind.title(), help, wrap(.Settings("tools"))) { mut v =>
+            for t in tools { if t.kind == kind && t.has_row() { open_row(mut v, t.id, t.symbol, t.title, t.hint(keys, b.keyboard), t.is_page(), wrap(.Choose(t.id.clone()))) } }
+        }
+    }
+}
+
+/// The key of a tool, also while it is switched off. The camera shows none: it has one only when the person
+/// sets it.
+priv fn Tool.hint(t: Tool, keys: Keys, keyboard: launcher.Keyboard) -> str { if t.order == .Mirror { "" } else { keys.text(t.id, keyboard) } }
+
+priv fn controls_tab<M: std.Storable>(p: prefs.Table, b: Beside, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    if b.waiting { open_row(mut v, "access", "hand.raised.fill", "Allow Accessibility", "", true, wrap(.Settings("permissions"))) }
+    let shut = closed(p)
+    for g in b.groups { group(g, shut.any({ id => id == g.id }), mut v, wrap(.Flip(g.id.clone())), turn) }
+    open_row(mut v, "all", "switch.2", "Every switch of Perch", "", true, wrap(.Settings("features")))
+}
+
+/// A group of switches under a title that opens and closes it and counts what is on.
+priv fn group<M: std.Storable>(g: Group, shut: bool, mut v: ui.View<M>, move flip: M, turn: |str, bool| -> M) {
+    let (on, count) = g.count()
+    v.col(g.id, ui.Box { w: .Fill, h: .Hug, gap: GAP }) { mut v =>
+        v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 6.0, pad: ui.Insets.xy(6.0, 0.0), align: .Center, style: v.style(touch(film.GROUND, film.RADIUS_S, true)) }) { mut v =>
+            film.symbol(mut v, "arrow", if shut { "chevron.right" } else { "chevron.down" }, 9.0, film.GROUND, film.SECONDARY, 3u8)
+            film.label(mut v, "name", g.title, film.GROUND)
+            v.spacer("space", .Fill, .Hug)
+            let ink = if on > 0 { film.paint(film.INK) } else { film.GROUND.white(film.LABEL) }
+            v.text("count", "$on/$count", v.style(ui.Style { color: .Some(ink), font: ui.Font { tabular_digits: true, ..film.type_of(11.0, .Semibold) } }))
+        }
+        v.on_click(move flip)
+        v.describe_label("${g.title}, $on of $count on, ${if shut { "closed" } else { "open" }}")
+        if !shut { for one in g.switches { if !is_missing(one.id) { toggle(mut v, one.id, one, turn(one.id, !one.on)) } } }
+    }
+}
+
+/// How many switches are on, and how many there are.
+fn Group.count(g: Group) -> (u64, u64) {
+    let (on, all): (u64, u64) = (0, 0)
+    for one in g.switches { if !is_missing(one.id) { all += 1; if one.on { on += 1 } } }
+    (on, all)
+}
+
+/// How many lines the title takes. At least this many letters of the system font go beside the switch. A tab
+/// that is a little too tall is better than one that scrolls by three points.
+priv fn Switch.lines(one: Switch) -> f32 {
+    let letters: u64 = 0
+    for _ in one.title.chars() { letters += 1 }
+    if letters > 34 { 2.0 } else { 1.0 }
+}
+
+/// A line of the system font, for each point of its size.
+const OF_LINE: f32 = 1.194
+
+/// What a tab wants to be tall, in whole points. The window of the panel gets its size before anything in it
+/// is laid out, so the parts are added up here. A test holds the sum against the drawn tab.
+pub fn tab_height(name: str, p: prefs.Table, b: Beside) -> f64 { tall(name, p, b, OF_LINE).ceil().to_f64() }
+
+fn tall(name: str, p: prefs.Table, b: Beside, line: f32) -> f32 {
+    let (sum, parts): (f32, u64) = (0.0, 0)
+    let label = 11.0 * line
+    // The glyph is taller than a line, so every row has one height.
+    let row: f32 = 44.0
+    if name == "tools" {
+        let tools = all()
+        for kind in kinds() {
+            parts += 1
+            sum += if kind == .Capture { label.max(18.0) } else { label }
+            for t in tools { if t.kind == kind && t.has_row() { sum += GAP + row } }
+        }
+    } else if name == "controls" {
+        let shut = closed(p)
+        if b.waiting { parts += 1; sum += row }
+        for g in b.groups {
+            parts += 1
+            sum += 26.0
+            if shut.any({ id => id == g.id }) { continue }
+            for one in g.switches { if !is_missing(one.id) { sum += GAP + 20.0 + (one.lines() * 13.0 * line).max(28.0) } }
+        }
+        parts += 1
+        sum += row
+    }
+    if parts > 1 { sum + BETWEEN * (parts - 1).to_f32() } else { sum }
+}

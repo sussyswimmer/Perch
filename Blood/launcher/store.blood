@@ -1,0 +1,94 @@
+/// What the Launcher remembers: favorites, aliases, hot keys, the commands switched off and how often
+/// each row was used. The caller saves every part under the name given with it.
+namespace launcher
+
+pub struct Memory {
+    /// Saved as `launcher.favorites`.
+    pub favorites: Vec<str>
+    /// By the id of a row. Saved as `launcher.aliases`.
+    pub aliases: std.BTreeMap<str, str>
+    /// By the id of a row. Saved as `launcher.hotkeys`, as JSON.
+    pub hotkeys: std.BTreeMap<str, Combo>
+    /// Ids of the commands that are switched off, in order. Saved as `launcher.disabled`.
+    pub disabled: Vec<str>
+    /// The last one used first. Saved as `launcher.emoji`.
+    pub recent_emoji: Vec<str>
+    /// How often each id was used. Saved as `launcher.uses`, a table of whole numbers and not of texts.
+    pub counts: std.BTreeMap<str, i64>
+    /// When each id was last used, in seconds since 1970. Saved as `launcher.last`, a table of numbers.
+    pub last: std.BTreeMap<str, f64>
+}
+
+pub fn Memory.new() -> Memory {
+    Memory { favorites: [], aliases: std.BTreeMap.new(), hotkeys: std.BTreeMap.new(), disabled: [], recent_emoji: [], counts: std.BTreeMap.new(), last: std.BTreeMap.new() }
+}
+
+priv const MOST_COUNTED: u64 = 500
+priv const MOST_EMOJI: u64 = 24
+priv const LONGEST_ALIAS: u64 = 24
+priv const DAY: f64 = 86400.0
+
+/// Counts a use, so the thing comes higher next time. Past 500 things, those used once are forgotten.
+pub fn Memory.used(mut m: Memory, id: str, now: f64) {
+    m.counts.insert(id.clone(), (m.counts.get_cloned(id) ?? 0) + 1)
+    m.last.insert(id.clone(), now)
+    if m.counts.len() <= MOST_COUNTED { return }
+    for (key, n) in m.counts.entries_cloned() { if n <= 1 { let _ = m.counts.remove(key) } }
+    for key in m.last.keys_cloned() { if !m.counts.contains(key) { let _ = m.last.remove(key) } }
+}
+
+/// How far a thing moves up the results for being used often and lately.
+pub fn Memory.weight(m: Memory, id: str, now: f64) -> i64 {
+    // Apps were once counted by their path alone.
+    let uses = m.counts.get_cloned(id) ?? (if starts(id, "app.") { m.counts.get_cloned(after(id, 4)) ?? 0 } else { 0 })
+    if uses <= 0 { return 0 }
+    let bonus = std.num.min(uses, 12) * 2
+    if m.last.get_cloned(id) is .Some(when) {
+        let age = now - when
+        if age < DAY { bonus += 8 } else if age < 7.0 * DAY { bonus += 4 }
+    }
+    bonus
+}
+
+/// The ids used most, the most used first.
+pub fn Memory.most_used(m: Memory, limit: u64, now: f64) -> Vec<str> {
+    let ranked: Vec<(i64, str)> = []
+    for id in m.counts.keys_cloned() {
+        let w = m.weight(id, now)
+        if w > 0 { ranked.push((w, id.clone())) }
+    }
+    ranked.sort_by({ a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { order(b.1, a.1) } })
+    [r.1.clone() for r in ranked[0..std.num.min(limit, ranked.len())]]
+}
+
+pub fn Memory.used_emoji(mut m: Memory, emoji: str) {
+    let list: Vec<str> = [emoji.clone()]
+    for e in m.recent_emoji { if !same(e, emoji) && list.len() < MOST_EMOJI { list.push(e.clone()) } }
+    m.recent_emoji = list
+}
+
+pub fn Memory.is_favorite(m: Memory, id: str) -> bool { m.favorites.any({ f => same(f, id) }) }
+
+pub fn Memory.toggle_favorite(mut m: Memory, id: str) {
+    let .Some(i) = m.favorites.find_index({ f => same(f, id) }) else { m.favorites.push(id.clone()); return }
+    let _ = m.favorites.remove(i) catch { _ => "" }
+}
+
+/// An empty alias removes the one there is.
+pub fn Memory.set_alias(mut m: Memory, alias: str, id: str) {
+    let clean = lower(trim(alias))
+    if clean == "" { let _ = m.aliases.remove(id) } else { m.aliases.insert(id.clone(), first(clean, LONGEST_ALIAS)) }
+}
+
+/// Keeps the hot key of a row. Giving the key to the system is the part of `Hotkeys`.
+pub fn Memory.set_hotkey(mut m: Memory, combo: Option<Combo>, id: str) {
+    if combo is .Some(c) { m.hotkeys.insert(id.clone(), c) } else { let _ = m.hotkeys.remove(id) }
+}
+
+pub fn Memory.is_on(m: Memory, id: str) -> bool { !m.disabled.any({ d => same(d, id) }) }
+
+pub fn Memory.set_on(mut m: Memory, on: bool, id: str) {
+    m.disabled = [d.clone() for d in m.disabled if !same(d, id)]
+    if !on { m.disabled.push(id.clone()) }
+    m.disabled.sort_by({ a, b => order(a, b) })
+}

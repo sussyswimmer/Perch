@@ -1,0 +1,80 @@
+/// Apps on disk: what they are called, and opening them.
+namespace mac
+
+pub shareable extern service Apps {
+    @objc_class("NSBundle") fn bundle_cls() -> objc.ObjcClass
+    @objc("bundleWithPath:") fn bundle(c: objc.ObjcClass, path: Obj) -> Option<Obj>
+    @objc("mainBundle") fn main_bundle(c: objc.ObjcClass) -> Obj
+    @objc("bundleIdentifier") fn bundle_id(b: Obj) -> Option<Obj>
+    @objc_class("NSFileManager") fn files_cls() -> objc.ObjcClass
+    @objc("defaultManager") fn files(c: objc.ObjcClass) -> Obj
+    @objc("displayNameAtPath:") fn display_name(f: Obj, path: Obj) -> Option<Obj>
+    @objc("fileExistsAtPath:") fn exists(f: Obj, path: Obj) -> bool
+    @objc_class("NSWorkspace") fn workspace_cls() -> objc.ObjcClass
+    @objc("sharedWorkspace") fn workspace(c: objc.ObjcClass) -> Obj
+    @objc("URLForApplicationWithBundleIdentifier:") fn find(w: Obj, id: Obj) -> Option<Obj>
+    @objc_class("NSWorkspaceOpenConfiguration") fn how_cls() -> objc.ObjcClass
+    @objc("configuration") fn how(c: objc.ObjcClass) -> Obj
+    @objc("setActivates:") fn set_activates(how: Obj, on: bool)
+    @objc("openApplicationAtURL:configuration:completionHandler:") fn open(w: Obj, url: Obj, how: Obj, done: objc.ObjcBlock<fn(Option<Obj>, Option<Obj>) -> ()>)
+    @objc_block("repeatable") fn on_open(f: (Option<Obj>, Option<Obj>) -> ()) -> objc.ObjcBlock<fn(Option<Obj>, Option<Obj>) -> ()>
+    @objc("objectForInfoDictionaryKey:") fn fact(bundle: Obj, key: Obj) -> Option<Obj>
+    @objc("localizedDescription") fn why(error: Obj) -> Option<Obj>
+}
+
+/// Perch's own bundle identifier, or nothing for a build outside a bundle.
+pub fn own_bundle_id() -> str needs { Apps, Text } { str_of(Apps.bundle_id(Apps.main_bundle(Apps.bundle_cls()))) }
+
+/// Perch's own version, such as "2.4.1", or nothing for a build outside a bundle.
+pub fn own_version() -> str needs { Apps, Value, Text } {
+    let .Some(key) = ns("CFBundleShortVersionString") else { return "" }
+    let .Some(v) = Apps.fact(Apps.main_bundle(Apps.bundle_cls()), key) else { return "" }
+    str_of(.Some(v))
+}
+
+pub fn bundle_id_of(path: str) -> str needs { Apps, Text } {
+    let .Some(p) = ns(path) else { return "" }
+    let .Some(b) = Apps.bundle(Apps.bundle_cls(), p) else { return "" }
+    str_of(Apps.bundle_id(b))
+}
+
+/// The name the Finder shows, without `.app`.
+pub fn shown_name(path: str) -> str needs { Apps, Text } {
+    let .Some(p) = ns(path) else { return "" }
+    let name = str_of(Apps.display_name(Apps.files(Apps.files_cls()), p))
+    (name.strip_suffix(".app") ?? name).clone()
+}
+
+pub fn is_there(path: str) -> bool needs { Apps, Text } {
+    let .Some(p) = ns(path) else { return false }
+    Apps.exists(Apps.files(Apps.files_cls()), p)
+}
+
+priv const GONE: str = "It was moved or deleted"
+
+/// Opens an app, or brings it to the front. An app that is gone from its path is looked for by its
+/// bundle identifier. macOS answers later with a note of kind `Opened` that carries `tag`; an app
+/// that cannot be found is answered at once, with what went wrong. For the loop only.
+pub fn open_app(path: str, bundle_id: str, tag: u32, box: Inbox) -> Option<str> needs { Apps, Value, Text, Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let w = Apps.workspace(Apps.workspace_cls())
+    let url = file_url(path)
+    if !is_there(path) { url = match ns(bundle_id) { .Some(id) => Apps.find(w, id), .None => .None } }
+    let .Some(at) = url else { return .Some(GONE) }
+    let how = Apps.how(Apps.how_cls())
+    Apps.set_activates(how, true)
+    let done = Apps.on_open() { _, failed =>
+        let held: i64 = match failed { .Some(e) => Value.retain(e).number(), .None => 0 }
+        let _ = box.put(Note { kind: .Opened, tag, b: held })
+    }
+    Apps.open(w, at, how, done)
+    objc.block_release(move done)
+    .None
+}
+
+/// What an `Opened` note says went wrong, or nothing. Ends the note's error, so ask once.
+pub fn why_not(note: Note) -> Option<str> needs { Apps, Value, Text } {
+    let .Some(error) = Obj.of(note.b) else { return .None }
+    let why = str_of(Apps.why(error))
+    Value.release(error)
+    .Some(why)
+}

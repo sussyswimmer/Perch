@@ -1,0 +1,400 @@
+/// The rules of the screenshots, the color picker and the camera mirror.
+namespace shots
+
+pub const SOURCE: str = "shots"
+/// How long the frame stays by itself, and after something was done with it.
+priv const HUD_STAYS: f64 = 8.0
+priv const HUD_DONE: f64 = 0.9
+/// How long it takes to slide out of sight.
+priv const HUD_LEAVES: f64 = 0.4
+/// The settings have left the screen after this long.
+priv const ASIDE: f64 = 0.35
+priv const ARCHIVE_EVERY: f64 = 3600.0
+/// A worker may still read a picture that nobody shows any more.
+const SWEEP_AFTER: f64 = 6.0
+priv const NOTE_STAYS: f64 = 1.6
+/// Windows are not without number here.
+pub const MOST_EDITORS: u64 = 3
+priv const DAY: f64 = 86400.0
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let before = s.needed()
+    if is_hud(msg) { s.on_hud(move msg, p, w, mut out) }
+    else if is_editor(msg) { s.on_editor(move msg, p, w, mut out) }
+    else { s.on(move msg, p, w, mut out) }
+    if s.needed() != before { s.sweep_at = w.now() + SWEEP_AFTER }
+    // A window that is gone has no look any more. The next one under its name gets its own.
+    let gone: Vec<Win> = []
+    for win in s.dressed { if !s.is_open(win) { gone.push(win) } }
+    if !gone.is_empty() { s.dressed.retain({ one => !gone.any({ g => g == one }) }) }
+}
+
+fn State.is_open(s: State, win: Win) -> bool {
+    match win {
+        .Cover { .. } => s.choice is .Some(_)
+        .Picker => s.picker is .Some(_)
+        .Hud => s.hud is .Some(_)
+        .Outline | .Bar => s.scrolls()
+        .Editor { id } => s.editors.any({ e => e.id == id })
+    }
+}
+
+/// The bar of a scrolling capture is there.
+pub fn State.scrolls(s: State) -> bool { if s.scroll is .Some(c) { !c.over } else { false } }
+
+fn tell(symbol: str, title: str, detail: str, seconds: f64, mut out: Vec<Ask>) {
+    out.push(.Shared(.Tell { source: SOURCE, symbol: symbol.clone(), title: title.clone(), detail: detail.clone(), seconds }))
+}
+
+fn say(symbol: str, title: str, detail: str, mut out: Vec<Ask>) { tell(symbol, title, detail, 3.0, mut out) }
+
+priv fn set(change: prefs.Change, mut out: Vec<Ask>) { out.push(.Shared(.Set(change.clone()))) }
+
+priv fn State.on(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Tick => s.tick(p, w, mut out)
+        .Nothing => {}
+        .Take { mode } => if p.flag(prefs.SHOTS_ENABLED) && !w.demo { out.push(.MaySee { mode }) }
+        .TakeSoon { mode } => if p.flag(prefs.SHOTS_ENABLED) && !w.demo {
+            s.soon = .Some((mode, w.now() + ASIDE))
+            out.push(.StepAside)
+        }
+        .May { mode, yes, at } => s.take(mode, yes, at, p, w, mut out)
+        .AllowScreen => out.push(.AllowScreen)
+        .Dressed(win) => if s.is_open(win) && !s.is_dressed(win) { s.dressed.push(win) }
+        .Stills { turn, stills } => s.froze(turn, stills, p, w)
+        .Windows { turn, windows } => if s.choice.take() is .Some(c) {
+            s.choice = .Some(if c.turn == turn { Choice { windows: windows.clone(), waits: false, ..c } } else { c })
+        }
+        .From { display, x, y } => if s.choice.take() is .Some(c) {
+            let free = !c.waits && c.mode != .Window
+            s.choice = .Some(if free { Choice { on: display, from: .Some(place.Point { x, y }), to: place.Point { x, y }, ..c } } else { c })
+        }
+        .To { x, y } => if s.choice.take() is .Some(c) { s.choice = .Some(Choice { to: place.Point { x, y }, ..c }) }
+        .Over { display, x, y } => if s.choice.take() is .Some(c) {
+            s.choice = .Some(if c.mode == .Window { Choice { on: display, to: place.Point { x, y }, ..c } } else { c })
+        }
+        .Drop => s.dropped(p, w, mut out)
+        .Point { display, x, y } => s.pointed(display, x, y, w, mut out)
+        .Cancel => s.end_choice()
+        .Took { shot } => { s.busy = false; s.finish(move shot, p, w, mut out) }
+        // Asked again while it is open, it closes.
+        .Picker => if s.picker is .Some(_) { s.picker = .None } else if s.may_pick(p, w) { out.push(.MayPick) }
+        .PickerAt { at, typed } => if s.may_pick(p, w) && s.picker is .None {
+            s.end_choice()
+            s.keyboard = if typed.is_empty() { launcher.Keyboard.us() } else { launcher.Keyboard { typed: move typed } }
+            s.picker = .Some(picker_place(place.display_at(w.displays, at.x, at.y) ?? w.key_display()))
+        }
+        .HidePicker | .PickerLeft => s.picker = .None
+        .ScrollTick => s.scroll_on(p, mut out)
+        .Rowed { turn, high, step } => s.rowed(turn, high, step, mut out)
+        .ScrollDone => s.join(mut out)
+        .ScrollCancel => if s.scroll is .Some(c) && !c.over { out.push(.DropScroll { turn: c.turn }); s.scroll = .None }
+        .Joined { turn, shot } => if s.scroll is .Some(c) && c.turn == turn {
+            s.scroll = .None
+            // Nothing was captured when there is none, and that is no fault.
+            if move shot is .Some(one) { s.finish(.Some(one.clone()), p, w, mut out) }
+        }
+        .Saved { from, folder, name } => s.saved(from, folder, name, w, mut out)
+        .OwnCopy { count } => out.push(.Shared(.Publish(.OwnCopy(count))))
+        .Stored { name } => out.push(.Kept { name: name.clone() })
+        .Lines { lines } => out.push(.Text { lines: lines.clone() })
+        .PinLast => if s.last.clone() is .Some(shot) { s.dismiss(w); out.push(.Pin { shot }) } else { say("pin.slash.fill", "No screenshot to pin", "Take one first", mut out) }
+        .PinCopy { shot } => out.push(.Copy { picture: shot.picture, scale: shot.scale })
+        .PinSave { shot } => out.push(.Save { shot: shot.clone(), folder: p.word(prefs.SHOTS_FOLDER), from: .Pin })
+        .PickColor => if !s.picking && !w.demo { s.picking = true; out.push(.PickColor) }
+        .Picked { hex } => { s.picking = false; if hex is .Some(one) { copy_color(one, p, mut out) } }
+        .CopyColor { hex } => copy_color(hex, p, mut out)
+        .ColorAs { form } => set(with_form(form), mut out)
+        .Camera => if s.mirror { s.end_camera(mut out) } else if !s.opening && !w.demo { s.opening = true; out.push(.OpenCamera) }
+        .Filmed(came) => {
+            s.opening = false
+            match came {
+                .Open => s.mirror = true
+                .NotAllowed => tell("video.slash.fill", "The camera is not allowed", "Allow Perch under Privacy & Security, Camera", 5.0, mut out)
+                .Missing => tell("video.slash.fill", "No camera found", "", 4.0, mut out)
+            }
+        }
+        .CameraMenu => if s.mirror { out.push(.Menu(camera_menu(p))) }
+        .CameraSide { side } => set(prefs.number(CAMERA_SIDE, side), mut out)
+        .CameraRound => set(prefs.turn(CAMERA_SQUARE, camera_round(p)), mut out)
+        .CloseCamera => s.end_camera(mut out)
+        .OpenLatest => if !w.demo { out.push(.FindLatest { folder: p.word(prefs.SHOTS_FOLDER) }) }
+        .Latest { path } => if path is .Some(file) {
+            match p.word(prefs.SHOTS_OPEN_LATEST) {
+                "quicklook" => out.push(.QuickLook { path: file.clone() })
+                "app" => out.push(.Shared(.OpenPath(file.clone())))
+                _ => out.push(.ReadFile { path: file.clone(), scale: w.key_display().scale })
+            }
+        } else { say("photo", "No screenshot found", "", mut out) }
+        .Read { path, shot } => if shot is .Some(one) { s.open_editor(one, w, mut out) } else { out.push(.Shared(.OpenPath(path.clone()))) }
+        .Pane { on } => if s.pane != on { s.pane = on; if on && !w.demo { out.push(.LookFacts) } }
+        .Facts(facts) => s.facts = facts.clone()
+        .Guide => out.push(.Question(keys_guide()))
+        .KeyboardSettings => out.push(.Shared(.OpenAddress(launcher.KEYBOARD_SETTINGS[0].clone())))
+        .LatestMenu => out.push(.Menu(latest_menu(p)))
+        .ChooseFolder => if !w.demo { out.push(.ChooseFolder { start: s.facts.folder.clone() }) }
+        .Folder { path } => { set(prefs.word(prefs.SHOTS_FOLDER, path), mut out); if s.pane { out.push(.LookFacts) } }
+        .SetKeys { key, combo } => set(with_combo(p, key, combo), mut out)
+        .Turn { on } => out.push(.Turn { id: "shots", on })
+        .Ask(ask) => out.push(.Shared(ask.clone()))
+        _ => {}
+    }
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started | .Settings => s.follow(p, w, mut out)
+        .Facts => if s.pane && !w.demo { out.push(.LookFacts) }
+        // What covers the screen must not outlive the displays it was made for.
+        .Displays => {
+            if s.choice is .Some(c) && c.mode != .Window && c.from is .Some(_) { s.end_choice() }
+            // Its bar went with the display, and until it ends there is no other picture.
+            if s.scroll is .Some(c) && place.display_with(w.displays, c.display.id) is .None { s.join(mut out) }
+        }
+        .Quitting => s.end_choice()
+        _ => {}
+    }
+}
+
+/// Brings everything in line with the switches.
+priv fn State.follow(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let on = p.flag(prefs.SHOTS_ENABLED)
+    if s.on && !on {
+        s.end_choice()
+        s.picker = .None
+        s.soon = .None
+        if s.scroll is .Some(c) { out.push(.DropScroll { turn: c.turn }); s.scroll = .None }
+        s.dismiss(w)
+    }
+    s.on = on
+    if w.demo { return }
+    if !p.flag(prefs.SHOTS_ARCHIVE) { s.archive_at = 0.0 } else if s.archive_at == 0.0 { s.archive(p, w, mut out) }
+}
+
+/// Moves screenshots that are older than the days set into a folder next to them. Asked for only
+/// while the switch is on.
+priv fn State.archive(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.archive_at = w.now() + ARCHIVE_EVERY
+    out.push(.Archive { folder: p.word(prefs.SHOTS_FOLDER), before: old_before(p, w.now()) })
+}
+
+priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now()
+    if s.soon is .Some(one) && now >= one.1 {
+        let mode = one.0
+        s.soon = .None
+        if p.flag(prefs.SHOTS_ENABLED) { out.push(.MaySee { mode }) }
+    }
+    if s.archive_at != 0.0 && now >= s.archive_at { s.archive(p, w, mut out) }
+    if s.sweep_at != 0.0 && now >= s.sweep_at { s.sweep_at = 0.0 }
+    for e in mut s.editors { if e.note is .Some(n) && now >= n.1 { e.note = .None } }
+    s.hud_due(w, mut out)
+}
+
+/// A picture is wanted. Without the permission there is none, and the person is asked.
+priv fn State.take(mut s: State, mode: Mode, yes: bool, at: place.Point, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !p.flag(prefs.SHOTS_ENABLED) { return }
+    if !yes {
+        out.push(.Question(film.Question {
+            title: "Perch needs Screen Recording for this"
+            detail: "A screenshot is a picture of the screen, and macOS lets an app take one only with Screen Recording. Perch sees the grant after it restarts."
+            answers: [film.Answer { title: "Continue", msg: .Some(Msg.AllowScreen) }, film.Answer { title: "Not Now" }]
+        }))
+        return
+    }
+    if s.busy || s.scroll is .Some(_) || w.displays.is_empty() { return }
+    s.picker = .None
+    s.end_choice()
+    s.dismiss(w)
+    if mode == .Full {
+        let d = place.display_at(w.displays, at.x, at.y) ?? w.key_display()
+        s.busy = true
+        out.push(.Shoot { display: d.id, area: .None, scale: d.scale, at: .None, waits: false, hide: true, pointer: p.flag(prefs.SHOTS_POINTER) })
+        return
+    }
+    let freezes = mode == .Area && p.flag(prefs.SHOTS_FREEZE)
+    let d = place.display_at(w.displays, at.x, at.y) ?? w.key_display()
+    s.choice = .Some(Choice { turn: s.turn, mode, waits: freezes || mode == .Window, on: d.id, to: place.Point { x: at.x - d.frame.x, y: d.frame.far() - at.y } })
+    if freezes {
+        s.busy = true
+        out.push(.Freeze { turn: s.turn, displays: [(d.id, d.scale) for d in w.displays] })
+    } else if mode == .Window { out.push(.ListWindows { turn: s.turn }) }
+}
+
+/// The stills are there. After Esc, or once the tool was turned off, they are of no use any more.
+/// A display without one stays live.
+priv fn State.froze(mut s: State, turn: u64, stills: [Still], p: prefs.Table, w: world.World) {
+    s.busy = false
+    let .Some(c) = s.choice.take() else { s.sweep_at = w.now() + SWEEP_AFTER; return }
+    if c.turn != turn || !c.waits || !p.flag(prefs.SHOTS_ENABLED) {
+        s.sweep_at = w.now() + SWEEP_AFTER
+        s.choice = .Some(move c)
+        return
+    }
+    s.choice = .Some(Choice { stills: stills.to_vec(), waits: false, ..c })
+}
+
+fn State.end_choice(mut s: State) { s.choice = .None; s.turn += 1 }
+
+/// The button is up. A small area is a slip of the hand and ends the choice.
+priv fn State.dropped(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(c) = s.choice.clone() else { return }
+    if c.waits || c.from is .None { return }
+    let .Some(area) = c.area(w.displays) else { s.end_choice(); return }
+    let still = s.cover(c.on)
+    s.end_choice()
+    let .Some(d) = place.display_with(w.displays, c.on) else { return }
+    if !is_area(area) { return }
+    let at = on_screen(area, d)
+    if c.mode == .Scrolling {
+        s.scroll = .Some(Scroll { turn: s.turn, display: d.clone(), area, at })
+        s.scroll_on(p, mut out)
+        return
+    }
+    s.busy = true
+    if c.mode == .Area && still is .Some(one) {
+        // Cut from the still, so the picture is the screen as it was when the key was pressed.
+        let (part, scale) = cut_of(one.w, one.h, area, d.frame.w)
+        out.push(.Cut { picture: one.picture, part, scale, at })
+        return
+    }
+    out.push(.Shoot { display: d.id, area: .Some(area), scale: d.scale, at: .Some(at), waits: true, hide: false, pointer: p.flag(prefs.SHOTS_POINTER) })
+}
+
+/// A click on a window takes it. A click beside every window ends the choice.
+priv fn State.pointed(mut s: State, display: u32, x: f64, y: f64, w: world.World, mut out: Vec<Ask>) {
+    let .Some(c) = s.choice.clone() else { return }
+    if c.waits || c.mode != .Window { return }
+    s.end_choice()
+    let .Some(d) = place.display_with(w.displays, display) else { return }
+    let .Some(one) = c.window_at(d.frame.x + x, d.frame.far() - y) else { return }
+    s.busy = true
+    out.push(.ShootWindow { id: one.id, scale: d.scale, at: one.at })
+}
+
+priv fn State.finish(mut s: State, move shot: Option<Shot>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if shot is .Some(one) { s.adopt(one, p, w, mut out) }
+    else { tell("exclamationmark.triangle.fill", "No screenshot", "Check Screen Recording in Settings, Permissions", 5.0, mut out) }
+}
+
+/// Makes a picture the latest one: into the clipboard history, and out of the notch.
+fn State.adopt(mut s: State, shot: Shot, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let one = s.numbered(shot, w)
+    s.last = .Some(one.clone())
+    // "Copy new screenshots" of the clipboard's settings counts for these too.
+    if p.flag(prefs.CLIPS_COPY_SCREENSHOTS) { out.push(.Copy { picture: one.picture, scale: one.scale }) }
+    if p.flag(prefs.SHOTS_HISTORY) && p.flag(prefs.CLIPS_ENABLED) { out.push(.Keep { picture: one.picture, scale: one.scale }) }
+    s.show_hud(one, w, mut out)
+    if p.flag(prefs.SHOTS_AUTO_EDIT) {
+        s.dismiss(w)
+        s.open_editor(one, w, mut out)
+    }
+}
+
+fn State.numbered(mut s: State, shot: Shot, w: world.World) -> Shot {
+    if shot.id != 0 { return shot.clone() }
+    let id = s.next
+    s.next += 1
+    Shot { id, date: w.now(), ..shot.clone() }
+}
+
+fn State.may_pick(s: State, p: prefs.Table, w: world.World) -> bool { p.flag(prefs.SHOTS_ENABLED) && s.scroll is .None && !w.demo }
+
+// The capture of what scrolls.
+
+priv fn State.scroll_on(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    let .Some(c) = s.scroll.take() else { return }
+    if !c.working && !c.over {
+        c.working = true
+        out.push(.Scroll { turn: c.turn, display: c.display.id, area: c.area, scale: c.display.scale, pointer: p.flag(prefs.SHOTS_POINTER) })
+    }
+    s.scroll = .Some(move c)
+}
+
+priv fn State.rowed(mut s: State, turn: u64, high: u64, step: Option<Step>, mut out: Vec<Ask>) {
+    let .Some(c) = s.scroll.take() else { return }
+    if c.turn != turn || c.over { s.scroll = .Some(move c); return }
+    c.working = false
+    let full = false
+    if step is .Some(now) {
+        match now {
+            .First => c.pixels = high
+            .Added { rows } => { c.pixels = rows; c.status = "Keep scrolling, then press Done"; c.lost = false }
+            .Same => {}
+            .Lost => { c.status = "Lost the place. Scroll back up a little"; c.lost = true }
+            .Full { rows } => { c.pixels = rows; full = true }
+        }
+    }
+    s.scroll = .Some(move c)
+    if full { s.join(mut out) }
+}
+
+priv fn State.join(mut s: State, mut out: Vec<Ask>) {
+    let .Some(c) = s.scroll.take() else { return }
+    if !c.over { c.over = true; out.push(.Join { turn: c.turn, scale: c.display.scale }) }
+    s.scroll = .Some(move c)
+}
+
+// Colors, the camera and the rest.
+
+priv fn copy_color(hex: str, p: prefs.Table, mut out: Vec<Ask>) {
+    let text = color_text(hex, color_form(p))
+    out.push(.Shared(.Copy(text.clone())))
+    set(with_color(p, hex), mut out)
+    say("eyedropper.halffull", text, "Copied", mut out)
+}
+
+priv fn State.end_camera(mut s: State, mut out: Vec<Ask>) {
+    if s.mirror { s.mirror = false; out.push(.CloseCamera) }
+}
+
+fn camera_menu(p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let side = camera_side(p)
+    let out: Vec<film.Entry<Msg>> = []
+    for (title, size) in [("Small", 160.0f64), ("Medium", 220.0f64), ("Large", 320.0f64)] { out.push(film.checked(title, side == size, Msg.CameraSide { side: size })) }
+    out.push(.Line)
+    out.push(film.checked("Round", camera_round(p), Msg.CameraRound))
+    out.push(.Line)
+    out.push(film.item("Close", Msg.CloseCamera))
+    out
+}
+
+/// How the keys of Apple's screenshots come to Perch.
+fn keys_guide() -> film.Question<Msg> {
+    film.Question {
+        title: "Give the screenshot keys to Perch"
+        detail: "macOS has ⌘⇧3, ⌘⇧4 and ⌘⇧5, and Perch does not take them away. To hand them over:\n\n1. Open System Settings, Keyboard.\n2. Click Keyboard Shortcuts…, then Screenshots.\n3. Switch off the shortcuts in the list.\n\nPerch takes each key within a few seconds of the change. Until then the tool is in the Perch menu and in the launcher, and you can give it other keys in Settings. Switch the shortcuts back on at any time and they are Apple's again."
+        answers: [film.Answer { title: "Open Keyboard Settings", msg: .Some(Msg.Ask(.OpenAddress(launcher.KEYBOARD_SETTINGS[0].clone()))) }, film.Answer { title: "Later" }]
+    }
+}
+
+priv fn State.saved(mut s: State, from: From, folder: str, name: Option<str>, w: world.World, mut out: Vec<Ask>) {
+    let .Some(file) = name else {
+        tell("exclamationmark.triangle.fill", "Could not save the screenshot", "${folder} cannot be written to", 5.0, mut out)
+        return
+    }
+    say("square.and.arrow.down.fill", "Saved to ${folder}", file, mut out)
+    match from {
+        .Hud { flight } => if s.hud is .Some(h) && h.flight == flight { s.hud_done("Saved", w) }
+        .Pin => {}
+        .Editor { id } => s.editors.retain({ e => e.id != id })
+    }
+}
+
+/// What an id of the launcher, of a menu or of a key does.
+pub fn run_id(id: str) -> Option<Msg> {
+    match id {
+        "shot.picker" => .Some(.Picker)
+        "shot.pin" | "shots.pinLast" => .Some(.PinLast)
+        "tweak.latestShot" => .Some(.OpenLatest)
+        "tool.color" | "color" => .Some(.PickColor)
+        "tool.camera" | "camera" => .Some(.Camera)
+        "shot" => .Some(.Picker)
+        _ => {
+            let name = if id.starts_with("shot.") { id[5..] } else { id }
+            if Mode.of(name) is .Some(mode) { .Some(.Take { mode }) } else { .None }
+        }
+    }
+}

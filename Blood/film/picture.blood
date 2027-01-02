@@ -1,0 +1,72 @@
+/// Pictures in windows: what a window would like to show, and what is there of it. The app reads and
+/// scales them on a worker and uploads them, one set for each window.
+namespace film
+
+@derive(Eq, Show)
+pub enum Source {
+    /// A picture in a file.
+    File { path: str }
+    /// The icon the Finder shows for a path, as pixels. `v.icon_styled` is enough for a plain one.
+    Icon { path: str }
+    /// Pixels the feature's Mac half holds under a number. `serial` tells two apart that had the same
+    /// number one after the other.
+    Held { number: u64, serial: u64 }
+    /// The lines of the film, see `lines_wanted`.
+    Lines(Lines)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Filling {
+    /// Covers the whole size; what hangs over is cut off.
+    Fill
+    /// All of it, as large as fits. What is shown is then smaller than the size asked for.
+    Inside
+}
+
+/// A picture a window wants, in points.
+@derive(Eq, Show)
+pub struct Want {
+    /// The name it is drawn by. A new source under the same name takes the place of the old one as soon
+    /// as it is there.
+    pub name: str
+    pub source: Source
+    pub w: f64
+    pub h: f64
+    pub fit: Filling = .Fill
+}
+
+/// The size in points at which a picture of so many pixels is shown, `sharp` pixels being made for a
+/// point. Nobody makes a picture larger than it is, so one that is small for its place is pulled to
+/// fit it here. Within half a point of the place it keeps its own size, for its pixels to stay sharp.
+pub fn Want.size_shown(want: Want, width: u64, height: u64, sharp: f64) -> (f64, f64) {
+    let (w, h) = (width.to_f64() / sharp, height.to_f64() / sharp)
+    if w <= 0.0 || h <= 0.0 || w + 0.5 >= want.w || (want.fit == .Inside && h + 0.5 >= want.h) { return (w, h) }
+    if want.fit == .Fill { return (want.w, want.h) }
+    let by = (want.w / w).min(want.h / h)
+    (w * by, h * by)
+}
+
+@derive(Eq)
+pub struct Shown {
+    pub name: str
+    pub id: ui.ImageId
+    /// Its own size in points, which is smaller than the one asked for when it had to fit inside.
+    pub w: f64
+    pub h: f64
+}
+
+/// The pictures one window has.
+@derive(Eq)
+pub struct Pictures { pub shown: Vec<Shown> = [] }
+
+pub fn Pictures.find(p: Pictures, name: str) -> Option<Shown> { p.shown.find({ s => s.name == name && !s.id.is_none() }) }
+
+pub fn Pictures.has(p: Pictures, name: str) -> bool { p.find(name) is .Some(_) }
+
+/// Draws a picture at its own size. False, and nothing drawn, while it is not there.
+pub fn picture<M>(mut v: ui.View<M>, key: str, pics: Pictures, name: str, style: ui.Style = ui.Style {}) -> bool {
+    let Option.Some(one) = pics.find(name) else { return false }
+    let look = v.style(style)
+    v.image_styled(key, ui.Size { w: one.w.to_f32(), h: one.h.to_f32() }, one.id, look)
+    true
+}

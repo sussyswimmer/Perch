@@ -1,0 +1,40 @@
+/// The window of Perch Cleaner, from the first look to the question, and its page in the settings. The drawings
+/// and the icons come from the Mac half, so their places are empty here.
+namespace pictures
+
+fn cleaned(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let s = demo()
+    s.world.home = "/Users/sam"
+    s.sweeper.open = true
+    s.sweeper.dressed = true
+    let good = draw(.Sweeper(.Cleaner), "${dir}/cleaner_first.png", mut s)
+    s.sweeper = sweeper.demo(s.world)
+    good = draw(.Sweeper(.Cleaner), "${dir}/cleaner_found.png", mut s) && good
+    tell(mut s, .Sweeper(.Review))
+    good = draw(.Sweeper(.Cleaner), "${dir}/cleaner_list.png", mut s) && good
+
+    let rows = [r.clone() for r in s.sweeper.cleanup.scan.items if r.chosen && r.selectable()]
+    let lines = [cleaner.Line { path: r.path.clone(), size: cleaner.size_text(r.bytes, sweeper.marks_of(s.world)) } for r in rows]
+    let total = "${rows.len()} items, ${cleaner.size_text(cleaner.total(rows), sweeper.marks_of(s.world))} in total"
+    s.sweeper.sheet = .Some(sweeper.Sheet { what: .Cleanup, rows, question: cleaner.Question { title: "Move to Trash?", lines, total } })
+    good = draw(.Sweeper(.Cleaner), "${dir}/cleaner_question.png", mut s) && good
+    s.sweeper.sheet = .None
+
+    // What a worker has to move shows how it stands until the worker is done.
+    s.sweeper.cleanup.begin_move()
+    good = draw(.Sweeper(.Cleaner), "${dir}/cleaner_moving.png", mut s) && good
+
+    s.sweeper = sweeper.demo(s.world)
+    s.sweeper.module = .Applications
+    s.sweeper.center.reviewing = true
+    for tab in [cleaner.AppsTab.Apps, .Leftovers, .Updates] {
+        tell(mut s, .Sweeper(.Tab(tab)))
+        good = draw(.Sweeper(.Cleaner), "${dir}/cleaner_${tab.title().lower()}.png", mut s) && good
+    }
+
+    s.sweeper = sweeper.demo(s.world)
+    s.prefs.apply(prefs.word(prefs.CLEANUP_IGNORE, "~/Library/Caches/Keep\n/Users/sam/Projects"))
+    s.settings = settings.State.demo()
+    s.settings.router.go("cleaner")
+    draw(.Settings(.Window), "${dir}/settings_cleaner.png", mut s) && good
+}

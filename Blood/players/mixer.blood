@@ -1,0 +1,214 @@
+/// The level of every app, kept by taking its sound and playing it again.
+namespace players
+
+/// An app is left alone for this long after Perch took its sound and heard nothing of it.
+const LEFT_ALONE: f64 = 60.0
+/// A playing app has to be heard within this time, or its sound is given back.
+const LISTENING: f64 = 4.0
+/// A level this close to 100% is 100%.
+const SAME: f64 = 0.02
+
+const WITH_MIC: str = "Not available on an output with a microphone"
+fn silent(name: str) -> str {
+    "Perch heard nothing from ${name}, so its level was left alone. Allow Perch under Privacy & Security, System Audio Recording Only, then move the slider again."
+}
+fn refused(name: str) -> str { "The sound of ${name} could not be taken. Its level was left alone." }
+
+/// The saved levels. Anything that is not a table of numbers is no level.
+pub fn read_levels(text: str) -> Vec<Level> {
+    let out: Vec<Level> = []
+    let value = std.json.Value.parse(text) catch { _ => return out }
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if values[i].as_f64() is .Some(n) { out.push(Level { path: keys[i].clone(), level: n.clamp(0.0, 2.0) }) }
+        }
+    }
+    out
+}
+
+pub fn write_levels(all: [Level]) -> str {
+    let sorted = [Level { path: l.path.clone(), level: l.level } for l in all]
+    sorted.sort_by({ a, b => a.path.cmp(b.path) })
+    let parts = ["${std.json.encode(l.path)}:${std.json.encode(l.level)}" for l in sorted]
+    "{${std.text.join(parts, ",")}}"
+}
+
+pub fn State.level(s: State, path: str) -> f64 { if s.mix.levels.find({ l => l.path == path }) is .Some(l) { l.level } else { 1.0 } }
+pub fn State.is_muted(s: State, path: str) -> bool { s.mix.muted.any({ one => one == path }) }
+fn State.wants(s: State, path: str) -> bool { s.is_muted(path) || s.mix.levels.any({ l => l.path == path }) }
+fn State.gain(s: State, path: str) -> f64 { if s.is_muted(path) { 0.0 } else { s.level(path) } }
+
+/// The apps the mixer lists: what plays, what was pinned, and what has a level of its own.
+pub fn State.listed(s: State) -> Vec<Voice> {
+    let out = [v.clone() for v in s.mix.voices if v.playing || s.pin(v.path) is .Some(_) || s.wants(v.path)]
+    out.sort_by({ a, b => match (s.pin(a.path), s.pin(b.path)) {
+        (.Some(i), .Some(j)) => i.cmp(j)
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        _ => a.name.lower().cmp(b.name.lower())
+    } })
+    out
+}
+priv fn State.pin(s: State, path: str) -> Option<u64> { s.mix.pinned.find_index({ one => one == path }) }
+
+/// Brings the taken sounds in line with what is wanted, and says why a level does nothing.
+fn State.tidy(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let steps: Vec<Step> = []
+    let was = std.mem.replace(mut s.mix.routes, [])
+    if !p.flag(prefs.SOUND_MIXER) {
+        for r in was { steps.push(.Close { path: r.path.clone() }) }
+        s.mix.voices = []
+        s.mix.blocked = []
+        s.mix.failed = []
+        s.mix.note = ""
+        if !steps.is_empty() { out.push(.Steps(steps)) }
+        return
+    }
+    let uid = name_of(s.mix.sound.outputs, s.mix.sound.output)
+    let usable = uid != "" && !s.mix.sound.with_mic
+    let note = if !usable && s.mix.voices.any({ v => s.wants(v.path) }) { WITH_MIC } else { "" }
+    let kept: Vec<Route> = []
+    for v in s.mix.voices.clone() {
+        let gain = s.gain(v.path)
+        let wanted = usable && s.wants(v.path) && !v.objects.is_empty()
+        if was.find({ r => r.path == v.path }) is .Some(r) {
+            // The answer comes soon, and leads here again.
+            if r.pending { kept.push(r.clone()); continue }
+            if v.playing && !r.heard && w.now() - r.since > LISTENING && gain > 0.0 {
+                steps.push(.Close { path: v.path.clone() })
+                s.mix.blocked.push(Blocked { path: v.path.clone(), since: w.now() })
+                continue
+            }
+            if wanted && r.objects == v.objects && r.output == uid {
+                if r.gain != gain { steps.push(.Gain { path: v.path.clone(), gain }) }
+                kept.push(Route { gain, ..r.clone() })
+                continue
+            }
+            steps.push(.Close { path: v.path.clone() })
+        }
+        if !wanted { continue }
+        if s.mix.blocked.find({ b => b.path == v.path }) is .Some(b) && w.now() - b.since < LEFT_ALONE { note = silent(v.name); continue }
+        s.mix.blocked.retain({ b => b.path != v.path })
+        // It is asked for again on every look. The words stay until it works.
+        if s.mix.failed.any({ one => one == v.path }) { note = refused(v.name) }
+        steps.push(.Open { path: v.path.clone(), objects: v.objects.clone(), gain })
+        kept.push(Route { path: v.path.clone(), objects: v.objects.clone(), output: uid.clone(), gain })
+    }
+    for r in was { if !s.mix.voices.any({ v => v.path == r.path }) { steps.push(.Close { path: r.path.clone() }) } }
+    s.mix.routes = move kept
+    s.mix.note = move note
+    if !steps.is_empty() { out.push(.Steps(steps)) }
+}
+
+/// What macOS said about an app's sound.
+fn State.opened(mut s: State, path: str, done: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(i) = s.mix.routes.find_index({ r => r.path == path && r.pending }) else { return }
+    if done {
+        s.mix.routes[i] = Route { pending: false, since: w.now(), ..s.mix.routes[i].clone() }
+        s.mix.failed.retain({ one => one != path })
+        // The level may have moved, or the app may have gone, while macOS was busy.
+        s.tidy(p, w, mut out)
+        return
+    }
+    s.mix.routes.retain({ r => r.path != path })
+    if !s.mix.failed.any({ one => one == path }) { s.mix.failed.push(path.clone()) }
+    if s.mix.voices.find({ v => v.path == path }) is .Some(v) && s.wants(path) { s.mix.note = refused(v.name) }
+}
+
+/// A new level. 100% is no level, so the app is left alone again.
+fn State.set_level(mut s: State, path: str, level: f64, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let to = if level.is_finite() { level.clamp(0.0, 2.0) } else { 1.0 }
+    s.mix.levels.retain({ l => l.path != path })
+    if (to - 1.0).abs() >= SAME { s.mix.levels.push(Level { path: path.clone(), level: to }) }
+    out.push(.Shared(.Set(prefs.json(LEVELS, write_levels(s.mix.levels)))))
+    s.try_again(path, p, w, mut out)
+}
+
+fn State.mute(mut s: State, path: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.is_muted(path) { s.mix.muted.retain({ one => one != path }) } else { s.mix.muted.push(path.clone()) }
+    s.try_again(path, p, w, mut out)
+}
+
+/// Whoever moves a level wants it to be tried, also right after it did not work.
+priv fn State.try_again(mut s: State, path: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.mix.blocked.retain({ b => b.path != path })
+    if !s.wants(path) { s.mix.failed.retain({ one => one != path }) }
+    s.tidy(p, w, mut out)
+}
+
+/// The mixer is in front of someone.
+fn is_watched(w: world.World) -> bool { w.shows_tab(TAB) && !w.asleep && !w.locked }
+
+/// Whether the sound has to be looked at every now and then: while someone reads the tab, and while an
+/// app has a level of its own, since an app starts and stops its sound as it likes.
+pub fn State.looks(s: State, p: prefs.Table, w: world.World) -> bool {
+    if w.demo || w.asleep || w.locked { return false }
+    is_watched(w) || p.flag(prefs.SOUND_MIXER) && (!s.mix.levels.is_empty() || !s.mix.muted.is_empty() || !s.mix.routes.is_empty())
+}
+
+/// The lasting name of the device with this number.
+pub fn name_of(all: [Device], id: u32) -> str { if all.find({ d => d.id == id }) is .Some(d) { d.uid.clone() } else { "" } }
+
+/// The first of the preferred devices that is connected. A list holds lasting names; an older one may
+/// hold the names a person reads.
+pub fn preferred(order: [str], all: [Device]) -> Option<u32> {
+    for wanted in order { if all.find({ d => d.uid == wanted || d.name == wanted }) is .Some(d) { return .Some(d.id) } }
+    .None
+}
+
+/// What has to be put back after `next` takes the place of `now`. The way back leads to the device the
+/// person had, also when Perch changes it a second time.
+pub fn swapped(old: Option<Swap>, now: str, next: str) -> Option<Swap> {
+    let before = if old is .Some(one) && one.ours == now { one.before.clone() } else { now.clone() }
+    if before == "" || before == next { return .None }
+    .Some(Swap { before, ours: next.clone() })
+}
+
+/// The device to put back as Perch ends: only when the one Perch chose is still in use, so a choice made
+/// elsewhere stays, and only when the earlier one is still connected.
+pub fn back(swap: Option<Swap>, now: str, all: [Device]) -> Option<u32> {
+    let one = swap?
+    if one.ours != now { return .None }
+    .Some(all.find({ d => d.uid == one.before })?.id)
+}
+
+/// Whether the microphone is to be turned on again as Perch ends: only the one that Perch muted.
+pub fn unmutes(undo: Undo, input: str, muted: bool) -> bool { muted && undo.mic is .Some(mine) && input != "" && mine == input }
+
+/// Puts an output or an input to use. What Perch chose by itself is put back as it ends, so the way back
+/// is remembered first. What the person chose stays for good, and there is no way back from it.
+fn State.turn_to(mut s: State, output: bool, id: u32, by_hand: bool, mut out: Vec<Ask>) {
+    let all = if output { s.mix.sound.outputs.clone() } else { s.mix.sound.inputs.clone() }
+    let now = name_of(all, if output { s.mix.sound.output } else { s.mix.sound.input })
+    let next = name_of(all, id)
+    if next == "" || next == now { return }
+    let old = if output { s.mix.undo.output.clone() } else { s.mix.undo.input.clone() }
+    let way: Option<Swap> = if by_hand { .None } else { swapped(old.clone(), now, next) }
+    if output {
+        s.mix.undo.output_was = old
+        s.mix.undo.output = way
+    } else {
+        s.mix.undo.input_was = old
+        s.mix.undo.input = way
+    }
+    out.push(.Use { output, id })
+}
+
+/// Makes the first preferred device that is connected the one in use.
+fn State.choose(mut s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    if !p.flag(prefs.SOUND_PRIORITY) { return }
+    if preferred(prefs.split_lines(p.word(OUTPUT_ORDER)), s.mix.sound.outputs) is .Some(id) && id != s.mix.sound.output { s.turn_to(true, id, false, mut out) }
+    if preferred(prefs.split_lines(p.word(INPUT_ORDER)), s.mix.sound.inputs) is .Some(id) && id != s.mix.sound.input { s.turn_to(false, id, false, mut out) }
+}
+
+/// The next output of the list, round and round.
+fn State.next_output(mut s: State, mut out: Vec<Ask>) {
+    let all = s.mix.sound.outputs.clone()
+    if all.len() < 2 {
+        out.push(.Shared(world.tell("sound", "speaker.wave.2.fill", if all.is_empty() { "No sound output" } else { all[0].name.clone() }, "The only output")))
+        return
+    }
+    let next = all[if all.find_index({ d => d.id == s.mix.sound.output }) is .Some(i) { (i + 1) % all.len() } else { 0 }].clone()
+    s.turn_to(true, next.id, true, mut out)
+    out.push(.Shared(world.tell("sound", "speaker.wave.2.fill", next.name, "Sound output")))
+}

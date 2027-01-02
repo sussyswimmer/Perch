@@ -1,0 +1,212 @@
+/// The windows under a hand, and what stands where in them.
+namespace library
+
+/// Names for new tiles, for a test that does not look at them.
+layer layout.Ids.Numbered: layout.Ids {
+    fn next() -> str { "new" }
+}
+
+struct Held { win: Win, s: State, l: layout.Layout, p: prefs.Table, w: world.World, heard: Vec<Msg> }
+
+fn shown(h: Held, mut v: ui.View<Msg>) {
+    draw(h.win, h.s, h.l, h.p, h.w, film.Pictures {}, mut v, { move m => move m }, { move _one, move _t, mut v => v.rect("tile", ui.Box { w: .Fill, h: .Fill }) }, { name, mut v => film.words(mut v, name, name, 12.0, film.GROUND) })
+}
+
+fn taken(mut h: Held, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    h.heard.push(move m)
+    move cmds
+}
+
+fn open(win: Win) -> Held { Held { win, s: State.demo(), l: layout.Layout { spaces: [layout.Space { id: "one", tiles: [], pinned: [], look: layout.palette("Dark") }], current: 0, displays: std.BTreeMap.new() }, p: prefs.Table.new(), w: world.World.new(1000.0), heard: [] } }
+
+fn size_of(h: Held) -> (f32, f32) {
+    match h.win {
+        .Library => (SHOP_SIZE.w, SHOP_SIZE.h)
+        .Icon => (h.s.picker.size().w, h.s.picker.size().h)
+        .Panel => {
+            let r = h.s.panel.place(320.0)
+            (r.w.to_f32(), r.h.to_f32())
+        }
+    }
+}
+
+/// A click at each of the places, one after another.
+fn clicks(mut h: Held, places: [(f32, f32)]) {
+    let (wide, high) = size_of(h)
+    let w = ui.Scene.open<Msg>(1024, wide, high)
+    let sh = ui.FakeShell {}
+    for (x, y) in places {
+        let _ = w.step_with(h, mut sh, ui.OutlineText {}, shown)
+        w.input_with(mut h, .Down { x, y }, shown, taken)
+        w.input_with(mut h, .Up { x, y }, shown, taken)
+    }
+}
+
+fn press(mut h: Held, move key: ui.KeyIn, mods: ui.Mods) {
+    let (wide, high) = size_of(h)
+    let w = ui.Scene.open<Msg>(1024, wide, high)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, shown)
+    w.input_with(mut h, .Key { key: move key, mods }, shown, taken)
+}
+
+/// The tips of a window, in the order of its parts.
+priv fn tips(h: Held) -> Vec<str> {
+    let (wide, high) = size_of(h)
+    let w = ui.Scene.open<Msg>(1024, wide, high)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, shown)
+    tips_of(w)
+}
+
+fn tips_of(w: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
+priv fn kinds_of(tiles: [layout.Tile]) -> Vec<str> { ["${t.kind} ${t.size} ${t.label ?? "none"}" for t in tiles] }
+
+test "a tab of the panel opens where its symbol is, and the footer stands below" {
+    let h = open(.Panel)
+    h.s.panel.page = .None
+    let all = shown_tabs(h.p)
+    assert(tips(h) == [t.title() for t in all])
+    // The strip is 336 points wide, with 4 around its tabs and 2 between them.
+    let n = all.len().to_f32()
+    let wide = (336.0 - 8.0 - 2.0 * (n - 1.0)) / n
+    clicks(mut h, [(16.0 + i.to_f32() * (wide + 2.0) + wide / 2.0, 68.0) for i in 0..all.len()])
+    let want = [Msg.ChooseTab(t) for t in all]
+    assert(h.heard == want)
+    // A page has no tabs above it.
+    h.s.panel.page = .Some(.Ports)
+    assert(tips(h).is_empty())
+    h.s.panel.page = .None
+    h.heard = []
+    let (_, high) = size_of(h)
+    clicks(mut h, [(90.0, high - 29.0), (270.0, high - 29.0)])
+    assert(h.heard == [Msg.Run(.Settings { pane: "" }), Msg.Run(.Quit)])
+}
+
+test "Escape goes back or closes the panel, and a page has a way back" {
+    let h = open(.Panel)
+    h.s.panel.page = .Some(.Ports)
+    press(mut h, .Escape, ui.Mods {})
+    clicks(mut h, [(40.0, 26.0)])
+    assert(h.heard == [Msg.Leave, Msg.Back])
+}
+
+test "Cmd W closes the Library" {
+    let h = open(.Library)
+    press(mut h, .Char { ch: 119u32 }, ui.Mods { cmd: true })
+    assert(h.heard == [Msg.CloseLibrary])
+}
+
+test "the Library adds a widget in the size that is clicked, and goes from row to row" {
+    let h = open(.Library)
+    h.s.shop.query = "now playing"
+    clicks(mut h, [(92.0, 111.0), (297.0, 259.0)])
+    assert(h.heard.contains(.Choose(.Presets)))
+    assert(h.heard.contains(.Add { kind: .Music, size: .Compact }))
+}
+
+test "the panel hangs under its icon, and never leaves the screen" {
+    let area = place.Rect { x: 0.0, y: 70.0, w: 1440.0, h: 806.0 }
+    let s = Panel { open: true, area, icon: .Some(place.Rect { x: 700.0, y: 876.0, w: 30.0, h: 24.0 }) }
+    let r = s.place(300.0)
+    assert(r.x == 535.0 && r.w == PANEL_W)
+    assert(r.y + r.h == 870.0)
+    // At the right edge it stays 8 points inside.
+    s.icon = .Some(place.Rect { x: 1400.0, y: 876.0, w: 30.0, h: 24.0 })
+    assert(s.place(300.0).right() == 1432.0)
+    // Without a place for the icon it goes to the upper right corner.
+    s.icon = .None
+    assert(s.place(300.0).right() == 1432.0 && s.place(300.0).far() == 870.0)
+    // A long tab scrolls, and the panel keeps clear of the lower edge.
+    assert(s.place(5000.0).h == s.place(s.limit()).h)
+    s.area.h = 300.0
+    assert(s.place(5000.0).y == 78.0)
+}
+
+test "the Library finds widgets by name, by what they say and by their group" {
+    let s = Shop { query: "now playing" }
+    assert(s.kinds().contains(.Music) && s.heading() == "Results")
+    s.query = "nothing like this"
+    assert(s.kinds().is_empty() && s.presets().is_empty())
+    s.query = ""
+    assert(s.kinds().is_empty() && s.presets().len() == layout.presets().len())
+    s.section = .All
+    assert(s.kinds().len() == layout.library().len() && s.presets().is_empty())
+    s.section = .Of(.Weather)
+    assert(s.kinds().all({ k => k.info().category == layout.Category.Weather }) && !s.kinds().is_empty())
+}
+
+test "a preset is shown with the tiles that taking it gives" {
+    let have = [layout.Tile { id: "a", kind: .App, size: .Compact, path: .Some("/Applications/Safari.app") }, layout.Tile { id: "c", kind: .DigitalClock, size: .Wide }, layout.Tile { id: "s", kind: .Spacer, size: .Compact }]
+    for one in layout.presets() {
+        provide { layout.Ids.Numbered } { assert(kinds_of(preset_tiles(one, have)) == kinds_of(one.tiles(have))) }
+    }
+}
+
+/// One tile as the Library and the settings show it.
+struct Sampled { one: layout.Tile, preview: bool }
+
+fn piece(d: Sampled, mut v: ui.View<Msg>) {
+    State.demo().draw_piece("tile", d.one.clone(), film.Tile.new(layout.palette("Dark"), 50.0, d.preview), world.World.new(1000.0), film.Pictures {}, mut v, { move _one, move _t, mut v => v.rect("other", ui.Box { w: .Fill, h: .Fill }) })
+}
+
+fn ignored(mut _d: Sampled, move _m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { move cmds }
+
+/// The texts of a tile with the names of its symbols, and how many lines are painted in it.
+fn painted(d: Sampled) -> (Vec<str>, u64) {
+    let w = ui.Scene.open<Msg>(1024, 200.0, 60.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, piece)
+    (texts(w), w.slab.v.decl.strokes.len())
+}
+
+fn texts<M>(w: ui.Scene<M>) -> Vec<str> {
+    let all: Vec<str> = []
+    for i in 0..w.slab.v.decl.text_len.len() {
+        let from = w.slab.v.decl.text_at[i].to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[from..from + w.slab.v.decl.text_len[i].to_u64()])
+        if !letters.is_empty() { all.push(std.text.from_utf8(letters) ?? "") }
+    }
+    all
+}
+
+test "a link that cannot be opened shows that it has no address" {
+    for path in ["", " ", "file:///etc/passwd", "ssh://host", "example.com"] {
+        let (said, _) = painted(Sampled { one: layout.Tile { id: "l", kind: .Link, size: .Compact, path: .Some(path.clone()) }, preview: true })
+        assert(said.contains("link.badge.plus") == (path != "example.com"))
+    }
+}
+
+test "a gap has its outline in a picture of a bar, with and without a line" {
+    for (label, preview, lines) in [("", false, 0u64), ("", true, 8u64), ("line", true, 8u64)] {
+        let (_, count) = painted(Sampled { one: layout.Tile { id: "g", kind: .Spacer, size: .Compact, label: .Some(label.clone()) }, preview })
+        assert(count == lines)
+    }
+}
+
+priv fn icons_shown(h: Held, mut v: ui.View<Msg>) { icon_list(h.s, h.l, h.p, h.w, film.Pictures {}, mut v, { move m => move m }) }
+
+test "an app with an icon of its own can have it taken back in the settings, and the button says so" {
+    let h = open(.Icon)
+    let path = "/Applications/Notes.app"
+    h.s.apps = [Known { path: path.clone(), name: "Notes" }]
+    let w = ui.Scene.open<Msg>(1024, 560.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, icons_shown)
+    assert(tips_of(w).is_empty())
+    h.p.put(prefs.CUSTOM_ICONS, .Pairs { pairs: [(path, "a.png")] })
+    w.invalidate()
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, icons_shown)
+    assert(tips_of(w) == ["Reset Icon"])
+}

@@ -1,0 +1,293 @@
+/// What the settings window knows, what can happen to it, and what it asks for.
+namespace settings
+
+/// A permission macOS gives, or the person gives in System Settings.
+@derive(Copy, Eq, Show)
+pub enum Permission { Access, Screen, SystemAudio, Disk, Microphone, Calendar, Automation, Folders }
+
+@derive(Copy, Eq, Show)
+pub enum Grant { Unknown, Yes, No, NotAsked }
+
+/// What only the Mac can say. Read again every two seconds while a pane shows some of it.
+@derive(Eq, Show)
+pub struct Facts {
+    pub access: Grant = .Unknown
+    pub screen: Grant = .Unknown
+    pub disk: Grant = .Unknown
+    pub microphone: Grant = .Unknown
+    pub calendar: Grant = .Unknown
+    /// Whether Perch may steer the two players. Unknown while one is closed.
+    pub spotify: Grant = .Unknown
+    pub music: Grant = .Unknown
+    pub secure_input: bool = false
+    pub dock_hidden: bool = false
+    pub login: bool = false
+    /// Where Perch itself lies, for its icon.
+    pub app: str = ""
+}
+
+/// Whether nothing is missing. What macOS gives no answer for counts as given, so that no
+/// sheet asks for it without need.
+pub fn Facts.gives(f: Facts, one: Permission) -> bool {
+    match one {
+        .Access => f.access == .Yes
+        .Screen => f.screen == .Yes
+        .Disk => f.disk == .Yes
+        .Microphone => f.microphone == .Yes
+        .Calendar => f.calendar == .Yes
+        .SystemAudio | .Automation | .Folders => true
+    }
+}
+
+/// What a file or folder that is chosen in the system's panel is for.
+@derive(Eq, Show)
+pub enum Pick {
+    /// The app that opens from a middle click on Finder's tile.
+    FinderApp
+    /// An app or a file for one of the own shortcuts.
+    OwnApp { id: str }
+    OwnFile { id: str }
+    /// A folder whose icon changes.
+    IconFolder
+}
+
+pub struct State {
+    pub open: bool = false
+    /// The window has its look and its place, and may be shown.
+    pub dressed: bool = false
+    pub router: Router = Router {}
+    pub query: str = ""
+    pub facts: Facts = Facts {}
+    /// What the system said when the login item could not change.
+    pub login_problem: str = ""
+
+    /// The dock as it is now. Changes made here go back to the dock.
+    pub layout: Option<layout.Layout> = Option.None
+    pub editing: bool = false
+    /// The chosen row in the list of the dock.
+    pub chosen: str = ""
+    /// The row that is being pulled, and the place it hangs over.
+    pub hung: Option<(str, u64)> = Option.None
+    /// The row clicked last, and when.
+    pub tapped: str = ""
+    pub tapped_at: f64 = 0.0
+    pub app_query: str = ""
+    pub icon_query: str = ""
+    pub apps: Vec<Installed> = []
+    pub apps_read: bool = false
+    /// The apps the dock holds. One of them may lie in a folder the list does not look into.
+    pub docked: Vec<Installed> = []
+    /// The shortcuts of the Shortcuts app, whether they were asked for, and whether the list has come.
+    pub names: Vec<str> = []
+    names_asked: bool = false
+    pub names_read: bool = false
+    /// The apps and folders whose picture moves, and the pictures they had when that was looked up.
+    pub moving: Vec<str> = []
+    moving_of: Vec<(str, str)> = []
+    /// The looks made of the wallpaper: its greys, its color deep and bright. Empty until it was read.
+    pub wallpaper: Option<str> = Option.None
+    pub wall_looks: Vec<layout.Look> = []
+    /// What the field for the city shows while it is empty: the place the weather is from then.
+    pub city: str = ""
+    /// Why the place of this Mac is not known, or "".
+    pub place_problem: str = ""
+
+    pub own: Vec<Binding> = []
+    pub own_read: bool = false
+    pub own_track: layout.Track = layout.Track {}
+    /// The one line under the own shortcuts: what came of an import or an export.
+    pub own_note: str = ""
+    /// Which menu items of open apps have the same keys, by the id of the shortcut.
+    pub users: Vec<(str, Vec<str>)> = []
+    pub snippets: Vec<launcher.Snippet> = []
+    pub commands: Vec<launcher.QuickCommand> = []
+    pub keys: KeyUse = KeyUse {}
+    /// The hot keys that were asked for last.
+    pub given: Option<Vec<Wanted>> = Option.None
+    /// The hot key that is being recorded, or "". Any feature's key may be recorded here.
+    pub recording: str = ""
+    pub import: Option<Import> = Option.None
+    /// The scripts that run now. Each runs once at a time.
+    pub running: Vec<str> = []
+    /// The snippets to paste as soon as the list was read anew, by their triggers.
+    pasting: Vec<str> = []
+    /// What to say about keys macOS has, after the question about a permission.
+    guide: Option<film.Question<Msg>> = Option.None
+}
+
+/// Two paths of one app, as `same_app` has it.
+fn State.is_same(s: State, a: str, b: str) -> bool {
+    if a == b { return true }
+    let one = s.bundle_of(a)
+    one != "" && one == s.bundle_of(b)
+}
+
+priv fn State.bundle_of(s: State, path: str) -> str {
+    if s.apps.find({ a => a.path == path }) is .Some(a) { return a.bundle_id.clone() }
+    if s.docked.find({ a => a.path == path }) is .Some(a) { a.bundle_id.clone() } else { "" }
+}
+
+/// Every app there is a name for: the ones of this Mac, and the ones of the dock.
+pub fn State.known(s: State) -> Vec<Installed> {
+    let all = [a.clone() for a in s.apps]
+    for d in s.docked { if !all.any({ a => a.path == d.path }) { all.push(d.clone()) } }
+    all
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// Opens the window, at a pane or ("") at the one that was open last.
+    Show { pane: str }
+    Close
+    Carry
+    Dressed
+    Go { pane: str }
+    Back
+    Forward
+    Step { by: i64 }
+    Find
+    Query { text: str }
+    Submit
+    Look
+    /// Time to hold the hot keys against what macOS has now. The app does that after every message.
+    LookAtKeys
+
+    Set(prefs.Change)
+    /// A switch of the table, by its id.
+    Turn { id: str, on: bool }
+    /// A menu of choices below the pointer.
+    Menu(Vec<film.Entry<Msg>>)
+    /// Something for another part of Perch.
+    Ask(world.Ask)
+    Permit(Permission)
+    /// Lets macOS ask whether Perch may steer a player. Carries its bundle id.
+    AskPlayer { id: str }
+    /// A part was switched on that waits for this permission.
+    Explain { permission: Permission, why: str }
+    /// Nothing is missing of what `Ask.Check` asked about.
+    Given { permission: Permission }
+    Login { on: bool }
+
+    Facts(Facts)
+    LoginFailed { reason: str }
+    Apps(Vec<Installed>)
+    Names(Vec<str>)
+    /// The apps and folders whose picture moves.
+    Moving(Vec<str>)
+    Wallpaper { path: str, looks: Vec<layout.Look> }
+    Layout { layout: layout.Layout, editing: bool }
+    Snippets(Vec<launcher.Snippet>)
+    /// Their file is there, but the disk does not give it out now.
+    SnippetsStuck
+    Keys(KeyUse)
+
+    Choose { id: str }
+    /// A click on a row. The second one within half a second does what the row's button does.
+    Tap { row: str, then: Vec<Msg> }
+    /// A row of the list hangs over another place, or over none.
+    Hang { id: str, to: Option<u64> }
+    RemoveTile { id: str }
+    RemoveChosen
+    MoveRow { id: str, to: u64 }
+    AddGap { after: str, style: layout.Gap }
+    SetGap { id: str, style: layout.Gap }
+    SetSize { id: str, size: layout.Size }
+    FindApp { text: str }
+    FindIcon { text: str }
+    AddFirst
+    TurnApp { path: str }
+    AddGroup
+    TurnName { name: str }
+    CopyDock
+    /// The person wants the apps of the system Dock in place of these.
+    RemoveChosenAndCopy
+    DockApps(Vec<str>)
+    Edit { on: bool }
+    AddSpace { copy: bool }
+    Wear(layout.Look)
+    Pick(Pick)
+    Picked { pick: Pick, path: str }
+    ResetIcon { path: str }
+
+    OwnRead(Vec<Binding>)
+    /// The file is there, but the disk does not give it out.
+    OwnStuck
+    OwnSaved { well: bool }
+    /// Time to read or to write the file again, when that failed.
+    OwnAgain
+    AddOwn
+    RemoveOwn { id: str }
+    SetKind { id: str, kind: Kind }
+    SetValue { id: str, value: str }
+    /// Starts to record the keys of a hot key, or stops when it is recording.
+    Record { id: str }
+    Recorded { code: u32, mods: u32 }
+    /// The window no longer has the keys, so there are none to record.
+    KeysLost
+    ClearKeys { id: str }
+    Users { id: str, combo: launcher.Combo, users: Vec<str> }
+    Export
+    Exported { problem: str }
+    Import
+    ImportRead { text: str }
+    TakeImport { scripts: bool }
+    DropImport
+    RunOwn { id: str }
+    ScriptEnded { source: str, status: i64 }
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// A list of choices at the pointer.
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    /// Brings the window to the front.
+    Front
+    /// Takes the window along with the pointer.
+    Carry
+    /// The keys go to the search field, which is `search_id()`.
+    Focus
+    /// Brings these points of the sidebar's list, which is `side_id()`, into sight.
+    ScrollTo { y: f64, h: f64 }
+    /// The dock as the person changed it here.
+    Layout(layout.Layout)
+    Edit { on: bool }
+    /// Opens Perch at login, or no longer.
+    Login { on: bool }
+    /// Lets the system ask for a permission, or opens its page in System Settings.
+    Permit(Permission)
+    AskPlayer { id: str }
+    /// Checks a permission a part needs, and answers with `Explain` when it is missing, else with `Given`.
+    Check { permission: Permission, why: str }
+    /// Reads what the pane shows that only the Mac knows.
+    Read { pane: str }
+    /// Lists the shortcuts of the Shortcuts app. That starts a program.
+    ReadNames
+    Pick(Pick)
+    /// The apps and gaps of the system Dock.
+    ReadDock
+    ResetIcon { path: str }
+    SaveOwn { text: str }
+    /// The hot keys with this head are these now, and no others.
+    Keys { head: str, keys: Vec<Wanted> }
+    /// While keys are recorded no hot key fires, and the keys come here.
+    Recording { on: bool }
+    /// New keys for a hot key of another feature, by its id.
+    NewKeys { id: str, combo: Option<launcher.Combo> }
+    /// Looks through the menus of the open apps for the same keys.
+    FindUsers { id: str, combo: launcher.Combo }
+    Beep
+    Export { text: str }
+    Import
+    /// Opens a file, a folder or an app, or says that it is gone.
+    OpenFile { path: str }
+    Script { source: str }
+    Shortcut { name: str }
+    /// Pastes a snippet, or copies it while Perch may not type.
+    Snippet { text: str }
+}
+
+/// Panes that show what may change outside Perch while they are open.
+pub fn looks_again(pane: str) -> bool { pane is "general" | "permissions" }

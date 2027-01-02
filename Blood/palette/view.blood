@@ -1,0 +1,181 @@
+/// The window of the launcher: the search bar, what is under it, and the buttons over its lower end.
+/// What belongs to other parts of Perch, a conversation, a clip and the mark, is drawn by them.
+namespace palette
+
+@derive(Copy, Eq, Show)
+pub enum Win { Launcher }
+
+/// The window and the messages that come by themselves. It is there while the launcher is open, and
+/// seen once the Mac half gave it its look.
+pub fn windows<W: std.Copy + std.Eq, M: std.Storable>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.shown {
+        let f = s.frame
+        let kind = runner.WindowKind.OverlayHud { size: ui.Size { w: WIDE, h: HIGH }, origin: .Some(runner.Point.new(f.x.to_f32(), f.y.to_f32())), visible: s.dressed || w.demo }
+        sh.window_with(win(.Launcher), "Perch Launcher", runner.WindowSpec { kind, theme: .Dark, capacity: 1024 })
+        sh.on_close(wrap(.Hide))
+    }
+    timers(s, mut sh, { move m => wrap(move m) })
+}
+
+/// The field that takes the keys when `State.field_calls` grows.
+pub fn field_id(s: State) -> ui.Id {
+    let top = ui.key("launcher").child("page")
+    if s.form is .Some(f) && !f.form.fields.is_empty() { return top.child("form").child("rows").child("row ${f.form.fields[0].id}").child("field") }
+    top.child("bar").child("field")
+}
+
+/// What holds the conversation, whoever draws it.
+pub fn chat_room() -> ui.Id { ui.key("launcher").child("chat").child("room") }
+
+/// The pictures of this page. Those of a conversation and of a clip are asked for where they are kept.
+pub fn pictures(s: State, b: Beside, w: world.World) -> Vec<film.Want> {
+    if !s.shown { return [] }
+    let out: Vec<film.Want> = []
+    match s.body(b, w) {
+        .Empty { title: _, detail: _, loading: _ } => out.push(film.lines_wanted("launcher lines", film.Lines { shape: .Rise, size: 0.42, y: 0.62, lines: 5 }, WIDE.to_f64(), 96.0))
+        .List { split } => {
+            for i in s.seen() {
+                if s.rows[i].icon is .Picture(file) { out.push(film.Want { name: "row ${s.rows[i].id}", source: .File { path: file.clone() }, w: 22.0, h: 22.0 }) }
+            }
+            if split && s.detail(w) is .File { path, facts } {
+                let (wide, high) = file_room(facts.len())
+                let side = std.f64.min(high, FILE_ICON.to_f64())
+                out.push(film.Want { name: "launcher icon $path", source: .Icon { path: path.clone() }, w: side, h: side })
+                if s.glance is .Some(held) { out.push(film.Want { name: "launcher file $path", source: .Held { number: held.number, serial: held.serial }, w: wide, h: high, fit: .Inside }) }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The clip whose details show beside the list.
+pub fn State.clip_shown(s: State, b: Beside, w: world.World) -> Option<str> {
+    if s.body(b, w) is .List { split } && split && s.detail(w) is .Clip(id) { .Some(id.clone()) } else { .None }
+}
+
+/// How high a clip is drawn, and how high a conversation. Both reach under the buttons and leave
+/// room there themselves.
+pub const DETAIL_WIDE: f32 = WIDE - BESIDE - 1.0
+pub const DETAIL_HIGH: f32 = BODY
+
+/// The window. `chat` draws the conversation into a width and a height with that much room at its
+/// end, `clip` a clip by its id into a width and a height, and `mark` the mark of Perch.
+pub fn draw<M: std.Storable>(s: State, b: Beside, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M,
+    chat: |mut ui.View<M>, f32, f32, f32| -> (), clip: |str, mut ui.View<M>, f32, f32| -> (), mark: |mut ui.View<M>, f32, f32, film.Ground| -> ()) {
+    let shape = ui.Style { bg: .Some(film.GROUND.fill()), radius: film.RADIUS_XL, squircle: true, clip_children: true }
+    let g = v.open_stack("launcher", ui.Box { style: v.style(shape), ..sized(WIDE, HIGH) })
+    let bar = s.bar(b)
+    v.scope("page", { move m => wrap(move m) }, { mut v =>
+        s.search_bar(bar, b, w, mut v)
+        v.col("under", at(0.0, BAR)) { mut v => film.rule(mut v, "rule", film.GROUND) }
+        s.page_body(b, pics, w, mut v)
+    })
+    if !bar.back { v.row("mark", ui.Box { style: v.style(faded(film.GROUND, 0.5)), ..at(18.0, 22.0) }) { mut v => mark(mut v, 20.0, 16.0, film.GROUND) } }
+    if s.chatting { v.col("chat", at(0.0, BAR + RULE)) { mut v => v.col("room", sized(WIDE, BODY)) { mut v => chat(mut v, WIDE, BODY, FOOT) } } }
+    if s.clip_shown(b, w) is .Some(id) { v.col("clip", at(BESIDE + 1.0, BAR + RULE)) { mut v => clip(id, mut v, DETAIL_WIDE, DETAIL_HIGH) } }
+    v.scope("over", { move m => wrap(move m) }, { mut v =>
+        if s.recording_text() is .Some(text) { recording_card(text, mut v) }
+        s.foot(b, w, mut v)
+    })
+    if s.place(b) is .Mark {
+        let on = film.RAISED
+        let g = v.open_row("settings place", at(8.0, HIGH - 8.0 - PILL))
+        let pill = ui.Style { hover_bg: .Some(on.white(film.HOVER)), pressed_bg: .Some(on.white(film.SELECTED)), ..film.pane_style(on, film.RADIUS_M) }
+        let button = v.open_row("settings", ui.Box { align: .Center, justify: .Center, style: v.style(pill), ..sized(PILL, PILL) })
+        v.row("dim", ui.Box { w: .Hug, h: .Hug, style: v.style(faded(on, film.SECONDARY)) }) { mut v => mark(mut v, 17.0, 14.0, on) }
+        v.end(move button)
+        v.on_click(wrap(.Settings))
+        v.describe_label("Launcher Settings")
+        film.tip(mut v, "Launcher Settings")
+        v.end(move g)
+    }
+    if s.action_list(b, w) is .Some(list) { v.scope("actions", { move m => wrap(move m) }, { mut v => s.action_card(list, b, mut v) }) }
+    let edge = ui.Style { radius: film.RADIUS_XL, squircle: true, border_w: 1.0, border: .Some(film.GROUND.white(film.HAIRLINE)) }
+    v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(edge) })
+    v.decorative()
+    v.end(move g)
+}
+
+/// What is typed, and what goes with it: the way back, what is asked for, a hint, the kinds of clips.
+priv fn State.search_bar(s: State, bar: Bar, b: Beside, w: world.World, mut v: ui.View<Msg>) {
+    v.row("bar", ui.Box { w: .Fill, h: pt(BAR), gap: 12.0, align: .Center, pad: ui.Insets { left: 17.0, top: 0.0, right: 14.0, bottom: 0.0 } }) { mut v =>
+        if bar.back {
+            v.row("back", ui.Box { align: .Center, justify: .Center, ..sized(22.0, 28.0) }) { mut v => film.symbol(mut v, "arrow", "chevron.left", 15.0, film.GROUND, 0.72, 2u8) }
+            v.on_click(.Back)
+            v.describe_label("Back")
+            film.tip(mut v, "Back  esc")
+        } else { v.spacer("mark", pt(22.0), pt(28.0)) }
+        if bar.asks is .Some(asked) {
+            let under = film.GROUND.under(film.INK, film.SELECTED)
+            let pill = ui.Style { bg: .Some(under.fill()), border_w: 1.0, border: .Some(under.white(film.STRONG)), radius: film.RADIUS_S, squircle: true }
+            v.row("asked", ui.Box { w: .Hug, h: pt(24.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(pill) }) { mut v =>
+                film.symbol(mut v, "symbol", asked.1, 12.0, under, 1.0, 2u8)
+                film.words(mut v, "title", asked.0, 12.0, under, 1.0, .Semibold)
+            }
+        }
+        if bar.field {
+            let look = ui.Style {
+                bg: .Some(ui.Color.clear()), pad: ui.Insets.all(0.0), font: film.type_of(19.0), caret_ink: .Some(film.paint(film.INK))
+                color: .Some(if s.query == "" { film.GROUND.white(0.36) } else { film.paint(film.WHITE) })
+            }
+            v.field("field", bar.placeholder, s.query, ui.FieldSpec { w: .Fill, h: pt(28.0), style: v.style(look) }, { move text => .Typed(move text) })
+            s.hear_keys(b, w, mut v)
+            v.describe_label("Search")
+        } else { v.spacer("field", .Fill, pt(28.0)) }
+        if bar.hint is .Some(hint) {
+            v.row("hint", ui.Box { w: .Hug, h: pt(28.0), gap: 8.0, align: .Center }) { mut v =>
+                film.words(mut v, "text", hint.text, 13.0, film.GROUND, film.LABEL)
+                caps(mut v, "keys", hint.keys, film.GROUND)
+            }
+            if s.prompt is .None { v.on_click(.Tab) }
+        }
+        if bar.filter is .Some(filter) {
+            let look = ui.Style { radius: film.RADIUS_S, squircle: true, hover_bg: .Some(film.GROUND.white(film.HOVER)), pressed_bg: .Some(film.GROUND.white(film.SELECTED)) }
+            v.row("filter", ui.Box { w: .Hug, h: pt(28.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(look) }) { mut v =>
+                film.symbol(mut v, "list", "list.bullet", 12.0, film.GROUND, 0.8, 1u8)
+                film.words(mut v, "text", filter, 14.0, film.GROUND, 0.8)
+                film.symbol(mut v, "arrow", "chevron.down", 10.0, film.GROUND, 0.8, 2u8)
+            }
+            v.on_click(.Do(.NextFilter))
+            v.describe_label(bar.filter_label)
+            film.tip(mut v, "⌘P shows another kind")
+        }
+    }
+}
+
+/// What is under the search bar, as far as it is ours.
+priv fn State.page_body(s: State, b: Beside, pics: film.Pictures, w: world.World, mut v: ui.View<Msg>) {
+    match s.body(b, w) {
+        .Chat => {}
+        .Form(form) => s.form_page(form, b, w, mut v)
+        .Empty { title, detail, loading: _ } => empty_page(title, detail, pics, mut v)
+        .Grid(groups) => s.grid(b, groups, pics, w, mut v)
+        .List { split } => {
+            s.list(b, split, pics, w, mut v)
+            if split {
+                v.col("parting", at(BESIDE, BAR + RULE)) { mut v => v.rect("line", ui.Box { w: pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.HAIRLINE)) }) }) }
+                s.beside_list(w, pics, mut v)
+            }
+        }
+    }
+}
+
+/// Nothing to show: lines that rise, and a sentence.
+priv fn empty_page(title: str, detail: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    v.col("empty place", at(0.0, BAR + RULE)) { mut v =>
+        v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 24.0 } }) { mut v =>
+            v.col("lines", sized(WIDE, 96.0)) { mut v =>
+                v.stack("field", ui.Box { w: .Fill, h: .Fill }) { mut v => if film.picture(mut v, "rise", pics, "launcher lines") { v.decorative() } }
+                film.rule(mut v, "rule", film.GROUND)
+            }
+            film.words(mut v, "title", title, 14.0, film.GROUND, film.SECONDARY, .Medium)
+            if detail != "" {
+                let font = film.type_of(13.0)
+                let lines = lines_of(mut v, detail, font, 380.0)
+                v.col("detail", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v => for i in 0..lines.len() { typed(mut v, "${i}", lines[i], film.GROUND.white(film.LABEL), font) } }
+            }
+        }
+        v.describe_label(if detail == "" { title.clone() } else { "$title, $detail" })
+    }
+}

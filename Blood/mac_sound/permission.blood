@@ -1,0 +1,38 @@
+/// Whether Perch may listen to the microphone.
+namespace mac_sound
+
+pub extern service Consent {
+    @objc_class("AVCaptureDevice") fn cls() -> objc.ObjcClass
+    @objc("authorizationStatusForMediaType:") fn status(c: objc.ObjcClass, kind: mac.Obj) -> i64
+    @objc("requestAccessForMediaType:completionHandler:") fn ask(c: objc.ObjcClass, kind: mac.Obj, done: objc.ObjcBlock<fn(bool) -> ()>)
+    @objc_block("repeatable") fn on_answer(f: (bool) -> ()) -> objc.ObjcBlock<fn(bool) -> ()>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Permission { NotAsked, Refused, Allowed }
+
+/// The pages of System Settings where the person changes their mind.
+pub const MICROPHONE_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+pub const AUTOMATION_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+
+priv const SOUND_KIND: str = "soun"
+
+/// What macOS's number means. A Mac whose owner forbids it counts as refused.
+pub fn permission_of(status: i64) -> Permission {
+    match status { 0 => .NotAsked, 3 => .Allowed, _ => .Refused }
+}
+
+/// What the person decided about the microphone. For the loop only.
+pub fn microphone_permission() -> Permission needs { Consent, mac.Text } {
+    let .Some(kind) = mac.ns(SOUND_KIND) else { return .Refused }
+    permission_of(Consent.status(Consent.cls(), kind))
+}
+
+/// Shows macOS's question about the microphone. macOS asks only once and answers by itself after
+/// that. The answer comes as a note: kind `Job`, `tag`, and `a` is 1 for yes. For the loop only.
+pub fn ask_for_microphone(box: mac.Inbox, tag: u32) needs { Consent, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(kind) = mac.ns(SOUND_KIND) else { return }
+    let done = Consent.on_answer() { yes => let _ = box.put(mac.Note { kind: .Job, tag, a: if yes { 1 } else { 0 } }) }
+    Consent.ask(Consent.cls(), kind, done)
+    objc.block_release(move done)
+}

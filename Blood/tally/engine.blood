@@ -1,0 +1,48 @@
+/// What the calculator knows while it works: the rates, how answers read, the day and the place.
+namespace tally
+
+/// Tally's calculator. Everything it needs comes from the caller, so the same engine gives the same
+/// answers every time.
+pub struct Engine {
+    /// Units of each currency per US dollar, by ISO code.
+    pub rates: Map<str, f64>
+    pub format: Format
+    /// A divider line forgets the names given above it.
+    pub dividers_end_variables: bool = true
+    /// Names and units from the definition sheet, known on every line the Launcher asks about.
+    pub definitions: Definitions
+    /// Now, in seconds since 1970.
+    pub now: f64
+    pub zone: time.TimeZone
+    /// Where the numbers of "random number between 1 and 6" come from: a new seed gives new numbers.
+    pub seed: u64
+}
+
+/// Units of a currency per US dollar.
+fn Engine.rate(e: Engine, code: str) -> Option<f64> { if code == "USD" { .Some(1.0) } else { e.rates.lookup(code) } }
+
+/// The base value of one of a unit. Money divides by the rate, or by one while it is unknown.
+fn Engine.factor(e: Engine, unit: Unit) -> f64 {
+    let .Some(code) = unit.currency else { return unit.scale }
+    unit.scale / (e.rate(code) ?? 1.0)
+}
+
+/// So many of a unit.
+fn Engine.amount(e: Engine, value: f64, unit: Unit) -> Amount {
+    Amount {
+        base: value * e.factor(unit) + unit.offset, dims: unit.dims.clone(), unit: .Some(unit.clone())
+        currencies: if unit.currency is .Some(code) { [code.clone()] } else { [] }
+    }
+}
+
+fn Engine.value(e: Engine, a: Amount, unit: Unit) -> f64 { (a.base - unit.offset) / e.factor(unit) }
+
+/// The number as the amount shows it, in its own unit.
+fn Engine.shown(e: Engine, a: Amount) -> f64 { if a.unit is .Some(unit) { e.value(a, unit) } else { a.base } }
+
+/// A unit typed into a sheet: "operations" in "3 operations/second".
+priv fn custom_unit(word: str) -> Unit {
+    let low = lowered(word)
+    let single = if low.ends_with("s") && std.text.grapheme_count(low) > 3 { low[0..low.len() - 1].clone() } else { low }
+    Unit { symbol: single.clone(), plural: .Some("${single}s"), name: "${single}s", dims: Dims.named(single), scale: 1.0 }
+}

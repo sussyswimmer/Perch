@@ -1,0 +1,122 @@
+/// What macOS gives no word of, so that somebody has to look now and then. One worker looks, only while a
+/// setting needs it and the Mac is awake, and this says at what and when.
+namespace tweaks
+
+@derive(Eq, Show)
+pub struct Watching {
+    /// Seconds the pointer rests on a window until it gets the keys.
+    pub focus: Option<f64> = Option.None
+    /// The pointer pulls nothing, and no panel of Perch is open that would close by it.
+    pub panel: bool = false
+    /// Apps whose windows never get the keys by themselves.
+    pub leave_alone: Vec<str> = []
+    /// Seconds until a resting pointer hides.
+    pub hide: Option<f64> = Option.None
+    /// Seconds after the last key until the microphone is on again.
+    pub typing: Option<f64> = Option.None
+    pub licenses: bool = false
+    pub banners: bool = false
+    /// The device to choose in the window of AirDrop, in small letters.
+    pub airdrop: str = ""
+}
+
+pub fn Watching.any(w: Watching) -> bool { w.focus is .Some(_) || w.hide is .Some(_) || w.typing is .Some(_) || w.licenses || w.banners || w.airdrop != "" }
+
+/// `trusted` says that macOS lets Perch reach other apps.
+pub fn watching(p: prefs.Table, w: world.World, trusted: bool) -> Watching {
+    if w.demo || w.asleep { return Watching {} }
+    Watching {
+        focus: if trusted && p.flag(prefs.WINDOWS_FOCUS_FOLLOWS) { .Some(p.number(prefs.WINDOWS_FOCUS_DELAY).max(0.05)) } else { .None }
+        panel: w.panel is .Some(_) || w.popover is .Some(_)
+        leave_alone: app_list(p.word(prefs.WINDOWS_LEAVE_ALONE))
+        hide: if p.flag(prefs.MOUSE_AUTO_HIDE) { .Some(p.number(prefs.MOUSE_AUTO_HIDE_AFTER).max(1.0)) } else { .None }
+        typing: if trusted && p.flag(prefs.SOUND_MUTE_TYPING) { .Some(p.number(prefs.SOUND_MUTE_TYPING_DELAY).max(0.2)) } else { .None }
+        licenses: trusted && p.flag(prefs.APPS_DMG_LICENSE)
+        banners: trusted && p.flag(prefs.NOTIFY_HIDE_SHORTCUTS_BANNERS)
+        airdrop: airdrop_device(p, trusted)
+    }
+}
+
+/// One thing to look at.
+@derive(Copy, Eq, Show)
+pub enum Glance { Focus, Pointer, Quiet, License, Banners, AirDrop }
+
+const GLANCES: [(Glance, f64); 6] = [(.Focus, 0.1), (.Pointer, 0.25), (.Quiet, 0.15), (.License, 1.5), (.Banners, 1.0), (.AirDrop, 1.0)]
+
+priv fn Watching.wants(w: Watching, g: Glance) -> bool {
+    match g {
+        .Focus => w.focus is .Some(_)
+        .Pointer => w.hide is .Some(_)
+        .Quiet => w.typing is .Some(_)
+        .License => w.licenses
+        .Banners => w.banners
+        .AirDrop => w.airdrop != ""
+    }
+}
+
+/// When each was looked at last.
+@derive(Eq, Show)
+pub struct Rhythm { at: Vec<f64> = [] }
+
+/// What is due now. What nobody wants any more begins anew when it is wanted again.
+pub fn Rhythm.due(mut r: Rhythm, w: Watching, now: f64) -> Vec<Glance> {
+    while r.at.len() < GLANCES.len() { r.at.push(0.0) }
+    let out: Vec<Glance> = []
+    for i in 0..GLANCES.len() {
+        let (g, rest) = GLANCES[i]
+        if !w.wants(g) { r.at[i] = 0.0; continue }
+        // A clock that was set back must not stop the looking.
+        if r.at[i] == 0.0 || now >= r.at[i] + rest || now < r.at[i] { r.at[i] = now; out.push(g) }
+    }
+    out
+}
+
+/// Seconds until the next one is due, never more than `most`.
+pub fn Rhythm.rest(r: Rhythm, w: Watching, now: f64, most: f64) -> f64 {
+    let out = most
+    for i in 0..GLANCES.len() {
+        let (g, rest) = GLANCES[i]
+        if !w.wants(g) { continue }
+        let at: f64 = if i < r.at.len() { r.at[i] } else { 0.0 }
+        out = out.min(at + rest - now)
+    }
+    out.max(0.01)
+}
+
+/// The pointer on its way over the windows. A window gets the keys once each time the pointer comes to rest,
+/// so that a window chosen otherwise meanwhile keeps them.
+@derive(Copy, Eq, Show)
+pub struct Follower { x: f64 = 0.0, y: f64 = 0.0, moved_at: f64 = 0.0, settled: bool = true }
+
+/// True when the window under the pointer is to be looked at.
+pub fn Follower.step(mut f: Follower, x: f64, y: f64, delay: f64, now: f64) -> bool {
+    if (x - f.x).abs() > 1.0 || (y - f.y).abs() > 1.0 {
+        f = Follower { x, y, moved_at: now, settled: false }
+        return false
+    }
+    if f.settled || now - f.moved_at < delay { return false }
+    f.settled = true
+    true
+}
+
+/// Whether the window under the resting pointer gets the keys.
+pub fn takes_keys(w: Watching, pressed: bool, has_keys: bool, regular: bool, bundle: str) -> bool {
+    !pressed && !w.panel && regular && !has_keys && (bundle == "" || !w.leave_alone.contains(bundle))
+}
+
+/// The microphone while somebody types. It is switched off only while an app listens and it was on, and only
+/// Perch's own switching is taken back.
+@derive(Copy, Eq, Show)
+pub struct Hush { pub muted: bool = false, typed_at: f64 = 0.0 }
+
+/// A key was pressed. True when the microphone is to be looked at.
+pub fn Hush.typed(mut h: Hush, now: f64) -> bool { h.typed_at = now; !h.muted }
+
+pub fn may_mute(listening: bool, muted: bool) -> bool { listening && !muted }
+
+/// True when it is quiet long enough to switch the microphone on again. Without a delay it is not wanted any more.
+pub fn Hush.is_over(h: Hush, delay: Option<f64>, now: f64) -> bool {
+    if !h.muted { return false }
+    let .Some(d) = delay else { return true }
+    now - h.typed_at > d || now < h.typed_at
+}

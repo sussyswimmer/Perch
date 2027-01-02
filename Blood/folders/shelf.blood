@@ -1,0 +1,54 @@
+/// The list of the files on the shelf, above its tile.
+namespace folders
+
+priv const GROUND: film.Ground = film.GROUND
+
+/// Draws the popover `name`, if it is one of this package.
+pub fn popover<M: std.Storable>(name: str, s: State, p: prefs.Table, _w: world.World, _pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if name != SHELF_POPOVER { return }
+    let held = shelf(p)
+    film.sheet(mut v, "shelf") { mut v =>
+        v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+                v.row("title place", ui.Box { w: .Fill }) { mut v => film.heading(mut v, "title", "Shelf", 15.0) }
+                if !held.is_empty() { film.button(mut v, "clear", "Clear", GROUND, film.ButtonSpec { kind: .Quiet, height: 22.0 }, wrap(.ClearShelf)) }
+            }
+            if held.is_empty() { film.words(mut v, "none", "Drop files here", 12.0, GROUND, film.SECONDARY) } else {
+                v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v => for path in held { s.shelf_row(path, mut v, { move m => wrap(move m) }) } }
+            }
+        }
+    }
+}
+
+/// A file on the shelf: two clicks open it, a pull takes it along.
+priv fn State.shelf_row<M: std.Storable>(_s: State, path: str, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let over = v.hover_within(v.scope_id().child(path))
+    let font = film.type_of(12.0, .Medium)
+    let room: f32 = if over { 176.0 } else { 224.0 }
+    let clear = ui.Color.clear()
+    let look = ui.Style { radius: film.RADIUS_M, squircle: true, bg: .Some(clear), hover_bg: .Some(GROUND.white(film.HOVER)), transition: film.ease() }
+    v.row(path, ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0), style: v.style(look) }) { mut v =>
+        v.icon_styled("icon", path, ui.Size { w: 28.0, h: 28.0 }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+        v.col("names", ui.Box { w: .Fill }) { mut v =>
+            v.text("name", cut_middle(mut v, last(path), font, room), v.style(ui.Style { color: .Some(film.paint(film.INK)), font }))
+            film.words(mut v, "folder", film.fitted(mut v, last(parent(path)), 10.0, .Regular, room), 10.0, GROUND, film.SECONDARY)
+        }
+        if over {
+            film.icon_button(mut v, "show", "magnifyingglass", "Show in Finder", GROUND, 20.0, wrap(.ShelfReveal { path: path.clone() }))
+            film.tip(mut v, "Show in Finder")
+            film.icon_button(mut v, "remove", "xmark", "Remove from Shelf", GROUND, 20.0, wrap(.Unshelve { path: path.clone() }))
+            film.tip(mut v, "Remove from Shelf")
+        }
+    }
+    v.on_click(wrap(.ShelfOpen { path: path.clone() }))
+    v.on_drag({ ev =>
+        let far = (ev.dx * ev.dx + ev.dy * ev.dy).sqrt().to_f64()
+        match ev.kind {
+            .Start => .Some(wrap(.Press))
+            .Move => if far >= PULL { .Some(wrap(.Pull { path: path.clone(), shelf: true })) } else { .None }
+            .End => if far <= SLIP { .Some(wrap(.ShelfClick { path: path.clone() })) } else { .None }
+            .Cancel => .None
+        }
+    })
+    v.describe_label(last(path))
+}

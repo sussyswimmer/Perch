@@ -1,0 +1,145 @@
+/// Shades a piece of code a little, in white only: keywords brightest, then numbers and strings,
+/// comments quietest.
+namespace clips
+
+/// So many characters are shaded; a card shows fewer, and the launcher the rest in one tone.
+pub const SHADED: u64 = 600
+
+pub const CODE_BASE: f64 = 0.64
+const KEYWORD: u8 = 100
+const NUMBER: u8 = 86
+const QUOTED: u8 = 72
+const COMMENT: u8 = 50
+const BASE: u8 = 64
+
+const KEYWORDS: [str; 35] = [
+    "func", "def", "class", "struct", "enum", "import", "from", "const", "let", "var", "return", "if", "else", "for", "while", "switch", "case", "public"
+    "private", "static", "async", "await", "fn", "new", "in", "guard", "try", "catch", "throw", "nil", "null", "true", "false", "self", "this"
+]
+
+/// A piece of one line in one tone: how white it is, 0 to 1.
+@derive(Eq, Show)
+pub struct Run { pub text: str, pub tone: f64 }
+
+/// A part of a word. Every byte of a letter outside ASCII counts as one.
+priv fn in_word(b: u8) -> bool { is_plain(b) || b == 95 || b >= 128 }
+
+/// The tone of every byte of a text. A later rule paints over an earlier one.
+priv fn tones(code: str) -> Vec<u8> {
+    let b = std.bytes.of_str(code)
+    let n = b.len()
+    let out: Vec<u8> = [BASE for _ in 0..n]
+    paint_words(b, code, mut out)
+    paint_quotes(b, mut out)
+    paint_comments(b, mut out)
+    out
+}
+
+priv fn paint(mut out: Vec<u8>, from: u64, to: u64, tone: u8) { for i in from..to { out[i] = tone } }
+
+priv fn paint_words(b: [u8], code: str, mut out: Vec<u8>) {
+    let n = b.len()
+    let i = 0u64
+    while i < n {
+        if !in_word(b[i]) { i += 1; continue }
+        let end = i
+        while end < n && in_word(b[end]) { end += 1 }
+        let word = code[i..end]
+        if KEYWORDS.any({ k => k == word }) { paint(mut out, i, end, KEYWORD) }
+        else if b[i..end].all({ c => is_digit(c) }) {
+            // "1.5" is one number, "1.5a" is the number 1 and something else.
+            let stop = end
+            if end + 1 < n && b[end] == 46 && is_digit(b[end + 1]) {
+                let last = end + 1
+                while last < n && in_word(b[last]) { last += 1 }
+                if b[end + 1..last].all({ c => is_digit(c) }) { stop = last }
+            }
+            paint(mut out, i, stop, NUMBER)
+            end = stop
+        }
+        i = end
+    }
+}
+
+priv fn paint_quotes(b: [u8], mut out: Vec<u8>) {
+    let n = b.len()
+    let i = 0u64
+    while i < n {
+        if b[i] != 34 && b[i] != 39 { i += 1; continue }
+        let end = i + 1
+        while end < n && b[end] != b[i] && b[end] != 10 { end += if b[end] == 92 && end + 1 < n { 2 } else { 1 } }
+        if end < n && b[end] == b[i] { paint(mut out, i, end + 1, QUOTED); i = end + 1 } else { i += 1 }
+    }
+}
+
+priv fn paint_comments(b: [u8], mut out: Vec<u8>) {
+    let n = b.len()
+    let i = 0u64
+    while i < n {
+        let end = i
+        if b[i] == 47 && i + 1 < n && b[i + 1] == 47 { end = line_end(b, i) }
+        else if b[i] == 35 && !b[i..line_end(b, i)].any({ c => c == 123 }) { end = line_end(b, i) }
+        else if b[i] == 47 && i + 1 < n && b[i + 1] == 42 {
+            let at = i + 2
+            while at + 1 < n && !(b[at] == 42 && b[at + 1] == 47) { at += 1 }
+            if at + 1 < n { end = at + 2 }
+        }
+        if end > i { paint(mut out, i, end, COMMENT); i = end } else { i += 1 }
+    }
+}
+
+priv fn line_end(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at < b.len() && b[at] != 10 { at += 1 }
+    at
+}
+
+/// The first `most` lines of a code as pieces of one tone each. A line of more than `columns`
+/// characters is broken after a word where there is one.
+pub fn code_lines(code: str, columns: u64, most: u64) -> Vec<Vec<Run>> {
+    let shown = launcher.first(code, SHADED)
+    let tone = tones(shown)
+    let out: Vec<Vec<Run>> = []
+    let line: Vec<(str, u8)> = []
+    let at = 0u64
+    for g in launcher.letters(shown) {
+        let here = tone[at]
+        at += g.len()
+        if g == "\n" || g == "\r\n" {
+            out.push(runs(line))
+            line = []
+            if out.len() == most { return out }
+            continue
+        }
+        if g == "\t" { for _ in 0..4u64 { line.push((" ", here)) } } else { line.push((g.clone(), here)) }
+        if line.len() > columns {
+            let cut = break_of(line, columns)
+            out.push(runs(line[0..cut]))
+            if out.len() == most { return out }
+            let next = cut
+            while next < line.len() && line[next].0 == " " { next += 1 }
+            line = line[next..line.len()].to_vec()
+        }
+    }
+    if !line.is_empty() { out.push(runs(line)) }
+    out
+}
+
+/// Where a line that is too long is broken: never inside the blanks it begins with.
+priv fn break_of(line: [(str, u8)], columns: u64) -> u64 {
+    let blanks = 0u64
+    while blanks < line.len() && line[blanks].0 == " " { blanks += 1 }
+    let cut = columns
+    while cut > blanks && !(line[cut].0 == " " || line[cut - 1].0 == " ") { cut -= 1 }
+    if cut > blanks { cut } else { std.num.max(columns, 1) }
+}
+
+priv fn runs(line: [(str, u8)]) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for (text, tone) in line {
+        let white = tone.to_f64() / 100.0
+        let n = out.len()
+        if n > 0 && out[n - 1].tone == white { out[n - 1].text = "${out[n - 1].text}${text}" } else { out.push(Run { text: text.clone(), tone: white }) }
+    }
+    out
+}

@@ -1,0 +1,340 @@
+/// What happens on each message.
+namespace switcher
+
+/// A quick ⌘ Tab goes straight to the last window. The panel comes only when ⌘ stays down so long.
+priv const SHOW_AFTER: f64 = 0.11
+/// The pictures are kept for a quick return, then let go.
+priv const KEEP_PICTURES: f64 = 90.0
+/// So many apps are remembered in the order they were in front.
+priv const MOST_RECENT: u64 = 64
+/// A pointer that moved no further than this rests.
+priv const REST: f64 = 3.0
+/// A timer can fire a little early.
+priv const SLACK: f64 = 0.004
+/// Keys that wait for the list. Nobody presses more in the moment it takes.
+priv const MOST_WAITING: u64 = 256
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match msg {
+        .News(n) => s.news(n, p, w, mut out)
+        .Began { session, backwards } => s.begin(session, backwards, p, mut out)
+        .Key(k) => if s.phase == .Opening { if s.waiting.len() < MOST_WAITING { s.waiting.push(k.clone()) } } else { s.press(k, w, mut out) }
+        .Found(f) => s.open(f, w, mut out)
+        .Due => s.due(w, mut out)
+        .Hold => if s.phase == .Open { out.push(.Hold) }
+        // If the tap misses the moment ⌘ is let go, this notices it.
+        .Released => s.press(.Commit, w, mut out)
+        .Over { id } => {
+            s.over = id.clone()
+            if id != "" && s.phase == .Open && s.shown { out.push(.Pointer { over: id.clone() }) }
+        }
+        .PointerAt { over, x, y } => s.pointer(over, place.Point { x, y }, mut out)
+        .Pick { id } => if s.phase == .Open && s.find(id) is .Some(at) {
+            s.selection = at
+            s.press(.Commit, w, mut out)
+        }
+        .Gone { id } => if s.phase == .Open { s.remove({ e => e.id == id }, w, mut out) }
+        .Taken { turn, window, picture } => s.store(turn, window, picture)
+        .Dressed => { s.dressed = true }
+        .Lost => if s.phase != .Closed { s.end(w, mut out) }
+        .Sight(on) => {
+            s.in_sight = on
+            if on { out.push(.Look) }
+        }
+        .Look => if s.in_sight { out.push(.Look) }
+        .May { trusted, see } => { s.may = .Some(May { trusted, see }) }
+        .AllowControl => out.push(.AllowControl)
+        .AllowSight => out.push(.AllowSight)
+    }
+    s.set_alarm(w.now())
+}
+
+priv fn State.news(mut s: State, n: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match n {
+        .Front => if p.flag(prefs.SWITCHER) && w.front != 0 {
+            s.recent.retain({ x => x != w.front })
+            s.recent.insert(0, w.front) catch { _ => {} }
+            s.recent.truncate(MOST_RECENT)
+        }
+        .Settings => if !p.flag(prefs.SWITCHER) {
+            if s.phase != .Closed { s.end(w, mut out) }
+            s.forget()
+        }
+        .Quitting => if s.phase != .Closed { s.end(w, mut out) }
+        _ => {}
+    }
+}
+
+/// Lets go of every picture, and of the window.
+priv fn State.forget(mut s: State) {
+    s.cache = []
+    s.last = []
+    s.purge_at = 0.0
+    s.dressed = false
+}
+
+priv fn State.begin(mut s: State, session: i64, backwards: bool, p: prefs.Table, mut out: Vec<Ask>) {
+    s.session = session
+    // The last press of a switch that was just turned off.
+    if !p.flag(prefs.SWITCHER) { out.push(.Finish { session }); return }
+    let step = Key.Step { by: if backwards { -1 } else { 1 } }
+    match s.phase {
+        .Open => s.step(if backwards { -1 } else { 1 }, mut out)
+        .Opening => s.waiting.push(step)
+        .Closed => {
+            s.phase = .Opening
+            s.turn += 1
+            s.backwards = backwards
+            s.waiting = []
+            out.push(.Scan { turn: s.turn, recent: s.recent.clone() })
+        }
+    }
+}
+
+priv fn State.open(mut s: State, f: Found, w: world.World, mut out: Vec<Ask>) {
+    if s.phase != .Opening || f.turn != s.turn { return }
+    let area = f.area ?? place.Rect {}
+    let (kept, plan) = fitting(f.entries, area.w, area.h)
+    if area.w <= 0.0 || kept == 0 {
+        s.phase = .Closed
+        s.waiting = []
+        out.push(.Finish { session: s.session })
+        return
+    }
+    s.phase = .Open
+    s.purge_at = 0.0
+    s.area = area
+    s.cache.retain({ c => f.entries.any({ e => e.window is .Some(x) && x == c.window }) })
+    s.all = []
+    for e in f.entries {
+        let e = e.clone()
+        if e.window is .Some(x) && s.cache.find({ c => c.window == x }) is .Some(c) { e.picture = .Some(c.picture) }
+        s.all.push(e)
+    }
+    s.entries = s.all[0..kept].to_vec()
+    s.last = []
+    s.filter = ""
+    // The first card is the window in use, so the mark starts on the one before it.
+    let next: u64 = if kept > 1 && s.entries[0].pid == f.front { 1 } else { 0 }
+    s.selection = if s.backwards { kept - 1 } else { next }
+    s.plan = plan
+    s.jumps += 1
+    s.pictures_off = !f.see
+    s.show_at = w.now() + SHOW_AFTER
+    // What was pressed in the meantime counts as if it came now.
+    let waiting = s.waiting.clone()
+    s.waiting = []
+    for k in waiting { if s.phase == .Open { s.press(k, w, mut out) } }
+}
+
+priv fn State.press(mut s: State, k: Key, w: world.World, mut out: Vec<Ask>) {
+    if s.phase != .Open { return }
+    match k {
+        .Step { by } => s.step(by, mut out)
+        .Row { by } => s.step_row(by, mut out)
+        .Commit => {
+            let entry: Option<Entry> = if s.selection < s.entries.len() { .Some(s.entries[s.selection].clone()) } else { .None }
+            s.end(w, mut out)
+            if entry is .Some(e) { out.push(.Bring(e.clone())) }
+        }
+        .Cancel => s.end(w, mut out)
+        // With no filter W closes and Q quits. Once a filter is typed they are letters of it, so the name
+        // of an app with a W or a Q in it cannot close or quit anything.
+        .CloseWindow => if s.filter == "" { s.close_marked(mut out) } else { s.type_text("w", w, mut out) }
+        .QuitApp => if s.filter == "" { s.quit_marked(w, mut out) } else { s.type_text("q", w, mut out) }
+        .Typed { text } => s.type_text(text, w, mut out)
+        .Erase => if s.filter != "" {
+            s.filter = shortened(s.filter)
+            let found = s.matching(s.filter)
+            s.show(found, w, mut out)
+        }
+    }
+}
+
+priv fn State.step(mut s: State, by: i64, mut out: Vec<Ask>) {
+    let n = s.entries.len().to_i64()
+    if n == 0 { return }
+    s.select(((s.selection.to_i64() + by + n) % n).to_u64(), mut out)
+}
+
+/// Up or down one row, to the card nearest the one marked.
+priv fn State.step_row(mut s: State, by: i64, mut out: Vec<Ask>) {
+    if s.selection >= s.plan.cards.len() { return }
+    let .Some(row) = s.plan.rows.find_index({ r => r.contains(s.selection) }) else { return }
+    let to = row.to_i64() + by
+    if to < 0 || to >= s.plan.rows.len().to_i64() { return }
+    let x = middle_of(s.plan.cards[s.selection])
+    let nearest: Option<u64> = .None
+    let away = 0.0
+    for i in s.plan.rows[to.to_u64()] {
+        let d = (middle_of(s.plan.cards[i]) - x).abs()
+        if nearest is .None || d < away {
+            nearest = .Some(i)
+            away = d
+        }
+    }
+    if nearest is .Some(i) { s.select(i, mut out) }
+}
+
+priv fn middle_of(r: place.Rect) -> f64 { r.x + r.w / 2.0 }
+
+priv fn State.select(mut s: State, at: u64, mut out: Vec<Ask>) {
+    if at >= s.entries.len() || at == s.selection { return }
+    s.selection = at
+    s.announce(mut out)
+}
+
+priv fn State.announce(s: State, mut out: Vec<Ask>) {
+    if s.selection < s.entries.len() { out.push(.Announce(s.entries[s.selection].spoken())) }
+}
+
+priv fn State.find(s: State, id: str) -> Option<u64> { s.entries.find_index({ e => e.id == id }) }
+
+/// Every card with this text, and all of them without one.
+priv fn State.matching(s: State, text: str) -> Vec<Entry> { [e.clone() for e in s.all if text == "" || e.matches(text)] }
+
+/// Adds a letter to the filter. A letter that would leave no window is not taken, so the panel never
+/// goes empty.
+priv fn State.type_text(mut s: State, text: str, w: world.World, mut out: Vec<Ask>) {
+    if text == " " && s.filter == "" { return }
+    let wanted = "${s.filter}${text}"
+    let found = s.matching(wanted)
+    if found.is_empty() { return }
+    s.filter = wanted
+    s.show(found, w, mut out)
+}
+
+/// Shows these cards. The mark stays on its window when that window is still there.
+priv fn State.show(mut s: State, cards: [Entry], w: world.World, mut out: Vec<Ask>) {
+    let marked = if s.selection < s.entries.len() { s.entries[s.selection].id.clone() } else { "" }
+    let (kept, plan) = fitting(cards, s.area.w, s.area.h)
+    s.entries = cards[0..kept].to_vec()
+    s.replan(plan, s.find(marked) ?? 0)
+    // The cards moved under a pointer that did not. That is not a choice.
+    out.push(.Pointer { over: "" })
+    if s.shown {
+        s.ask_pictures(mut out)
+        s.announce(mut out)
+    } else {
+        // Typing means ⌘ stays down: the panel comes at once.
+        s.present(w, mut out)
+    }
+}
+
+/// The plate goes over to another card, but it does not chase a card that only changed its place.
+priv fn State.replan(mut s: State, move plan: Plan, selection: u64) {
+    if selection == s.selection && plan != s.plan { s.jumps += 1 }
+    s.plan = move plan
+    s.selection = selection
+}
+
+priv fn State.present(mut s: State, _w: world.World, mut out: Vec<Ask>) {
+    s.show_at = 0.0
+    s.shown = true
+    s.shows += 1
+    s.over = ""
+    out.push(.Pointer { over: "" })
+    s.ask_pictures(mut out)
+    s.announce(mut out)
+}
+
+/// Fresh pictures, the nearest to the mark first.
+priv fn State.ask_pictures(s: State, mut out: Vec<Ask>) {
+    if s.pictures_off { return }
+    let windows: Vec<u32> = []
+    for at in nearest_first(s.entries.len(), s.selection) { if s.entries[at].window is .Some(x) { windows.push(x) } }
+    if !windows.is_empty() { out.push(.Pictures { turn: s.turn, windows, high: s.plan.picture * 2.0 }) }
+}
+
+/// The places of `n` cards by how far they are from `at`, and of two as far the one before it first.
+priv fn nearest_first(n: u64, at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for away in 0..n {
+        if away <= at && at - away < n { out.push(at - away) }
+        if away > 0 && at + away < n { out.push(at + away) }
+    }
+    out
+}
+
+priv fn State.store(mut s: State, turn: u64, window: u32, picture: world.Held) {
+    if turn != s.turn || s.phase != .Open { return }
+    s.cache.retain({ c => c.window != window })
+    s.cache.push(Shot { window, picture })
+    for e in mut s.all { if e.window is .Some(x) && x == window { e.picture = .Some(picture) } }
+    for e in mut s.entries { if e.window is .Some(x) && x == window { e.picture = .Some(picture) } }
+}
+
+/// The pointer marks a card only once it has moved, so a pointer that happens to rest where the panel
+/// opens does not take the mark.
+priv fn State.pointer(mut s: State, over: str, at: place.Point, mut out: Vec<Ask>) {
+    if over == "" { s.rest = at; return }
+    if s.phase != .Open || !s.shown { return }
+    if (at.x - s.rest.x).abs() <= REST && (at.y - s.rest.y).abs() <= REST { return }
+    if s.find(over) is .Some(i) { s.select(i, mut out) }
+}
+
+priv fn State.close_marked(s: State, mut out: Vec<Ask>) {
+    if !s.shown || s.selection >= s.entries.len() { return }
+    let e = s.entries[s.selection].clone()
+    // A window on another Space is not listed and cannot be closed from here. Its card stays until
+    // `Gone`, so the panel never shows a window as gone that is still open.
+    if e.is_window() { out.push(.Close(e)) }
+}
+
+priv fn State.quit_marked(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if !s.shown || s.selection >= s.entries.len() || !s.entries[s.selection].may_quit() { return }
+    let pid = s.entries[s.selection].pid
+    out.push(.Quit { pid })
+    s.remove({ e => e.pid == pid }, w, mut out)
+}
+
+priv fn State.remove(mut s: State, gone: |Entry| -> bool, w: world.World, mut out: Vec<Ask>) {
+    // The mark stays on the card that followed the ones taken away.
+    let before: u64 = 0
+    for i in 0..std.num.min(s.selection, s.entries.len()) { if gone(s.entries[i]) { before += 1 } }
+    s.entries.retain({ e => !gone(e) })
+    s.all.retain({ e => !gone(e) })
+    if s.entries.is_empty() {
+        s.end(w, mut out)
+        return
+    }
+    let next = plan(s.entries, s.area.w, s.area.h)
+    s.replan(move next, std.num.min(s.selection - before, s.entries.len() - 1))
+    out.push(.Pointer { over: "" })
+    s.announce(mut out)
+}
+
+priv fn State.end(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    // A list that is still on its way opens nothing any more.
+    if s.phase == .Open {
+        s.last = s.entries.clone()
+        s.purge_at = w.now() + KEEP_PICTURES
+    }
+    s.phase = .Closed
+    s.turn += 1
+    s.waiting = []
+    s.show_at = 0.0
+    s.shown = false
+    s.entries = []
+    s.all = []
+    s.filter = ""
+    s.over = ""
+    out.push(.Finish { session: s.session })
+}
+
+priv fn State.due(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now() + SLACK
+    s.alarm.at = 0.0
+    if s.show_at != 0.0 && now >= s.show_at {
+        s.show_at = 0.0
+        if s.phase == .Open { s.present(w, mut out) }
+    }
+    if s.purge_at != 0.0 && now >= s.purge_at { s.forget() }
+}
+
+priv fn State.set_alarm(mut s: State, now: f64) {
+    let next: f64 = 0.0
+    for at in [s.show_at, s.purge_at] { if at != 0.0 && (next == 0.0 || at < next) { next = at } }
+    if next == s.alarm.at { return }
+    s.alarm = Alarm { at: next, from: now, number: s.alarm.number + 1 }
+}

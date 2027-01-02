@@ -1,0 +1,110 @@
+/// Perch's own table in ~/.codex/config.toml, the file the ChatGPT app and Codex share for MCP
+/// servers. Everything else in the file stays as it is, to the letter.
+namespace assistant
+
+priv const OWN: str = "mcp_servers.perch"
+priv const BARE: str = " \t\"'"
+
+/// The program the file starts for Perch, or nothing when Perch is not in it.
+pub fn codex_command(text: str) -> Option<str> {
+    let lines = lines_of(text)
+    let tables = own_tables(lines)
+    if tables.is_empty() { return .None }
+    for line in lines[tables[0].from..tables[0].to] {
+        let .Some(at) = index(line, "=") else { continue }
+        if launcher.trim(line[0..at]) != "command" { continue }
+        return toml_string(launcher.trim(line[at + 1..]))
+    }
+    .None
+}
+
+/// The file with Perch in it, started from `path`. Nothing when the file lists its servers, or
+/// Perch, in a way a table cannot be added to; then the person has to do it.
+pub fn codex_adding(path: str, text: str) -> Option<str> {
+    let rest = codex_removing(text)
+    let table = ""
+    for line in lines_of(rest) {
+        if header(line) is .Some(name) { table = "${name}."; continue }
+        let key = "${table}${bare(line[0..index(line, "=") ?? line.len()], BARE)}"
+        if key == "mcp_servers" || "${key}.".starts_with("${OWN}.") { return .None }
+    }
+    rest = end_trimmed(rest)
+    let escaped = path.replace("\\", "\\\\").replace("\"", "\\\"")
+    let gap = if rest.is_empty() { "" } else { "\n\n" }
+    .Some("${rest}${gap}[${OWN}]\ncommand = \"${escaped}\"\nargs = [\"--mcp\"]\n")
+}
+
+/// The file without Perch.
+pub fn codex_removing(text: str) -> str {
+    let lines = lines_of(text)
+    let own = own_tables(lines)
+    std.text.join([lines[i].clone() for i in 0..lines.len() if !own.any({ t => i >= t.from && i < t.to })], "\n")
+}
+
+priv fn lines_of(text: str) -> Vec<str> { [l.clone() for l in text.split("\n")] }
+
+@derive(Copy)
+priv struct Lines { from: u64, to: u64 }
+
+/// The lines of Perch's table and of the tables inside it, each with the line that opens it.
+priv fn own_tables(lines: [str]) -> Vec<Lines> {
+    let found: Vec<Lines> = []
+    let start: Option<u64> = .None
+    for i in 0..lines.len() {
+        let .Some(name) = header(lines[i]) else { continue }
+        if start is .Some(from) { found.push(Lines { from, to: end_of(lines, from, i) }) }
+        start = if name == OWN || name.starts_with("${OWN}.") { .Some(i) } else { .None }
+    }
+    if start is .Some(from) { found.push(Lines { from, to: end_of(lines, from, lines.len()) }) }
+    found
+}
+
+/// A comment above the next table belongs to that one.
+priv fn end_of(lines: [str], from: u64, next: u64) -> u64 {
+    let end = next
+    while end > from + 1 {
+        let last = launcher.trim_lines(lines[end - 1])
+        if !(last.is_empty() || last.starts_with("#")) { break }
+        end -= 1
+    }
+    end
+}
+
+/// The name in a line such as [mcp_servers.perch], without quotes and spaces.
+priv fn header(line: str) -> Option<str> {
+    let text = launcher.trim(line)
+    if !text.starts_with("[") { return .None }
+    let end = index(text, "]")?
+    .Some(bare(text[0..end], "[\"' "))
+}
+
+priv fn bare(s: str, without: str) -> str {
+    let out = ""
+    for c in s.chars() { if !without.contains(std.text.from_scalar(c)) { out.push_char(c) } }
+    out
+}
+
+priv fn end_trimmed(s: str) -> str {
+    let to = s.len()
+    while to > 0 {
+        let at = std.text.char_start_before(s, to)
+        if !std.text.is_whitespace(s.decode_char(at).c) { break }
+        to = at
+    }
+    s[0..to].clone()
+}
+
+/// The text of a TOML string.
+priv fn toml_string(value: str) -> Option<str> {
+    if !(value.starts_with("\"") || value.starts_with("'")) { return .None }
+    let quote = value.decode_char(0).c
+    let out = ""
+    let escaped = false
+    for c in value[1..].chars() {
+        if escaped { out.push_char(c); escaped = false; continue }
+        if c == '\\' && quote == '"' { escaped = true; continue }
+        if c == quote { return .Some(out) }
+        out.push_char(c)
+    }
+    .None
+}

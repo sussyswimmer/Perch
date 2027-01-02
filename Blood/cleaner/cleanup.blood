@@ -1,0 +1,43 @@
+/// Cleanup as the window shows it: the scan, whether rows are on their way to the Trash or a button's
+/// command runs, and what to say after.
+namespace cleaner
+
+pub struct Cleanup {
+    pub scan: Scan = Scan {}
+    /// Rows are going to the Trash.
+    pub moving: bool = false
+    pub note: Option<str> = Option.None
+    /// The group whose button is running its command.
+    pub acting: Option<Category> = Option.None
+}
+
+/// "Scan" and "Scan Again".
+pub fn Cleanup.begin(mut c: Cleanup) -> Option<Work> {
+    if c.moving { return .None }
+    c.note = .None
+    c.scan.begin(RULES)
+}
+
+/// The user said yes to the question, and the rows go.
+pub fn Cleanup.begin_move(mut c: Cleanup) { c.moving = true }
+
+/// The rows went. Everything is measured again, and the note stays while that goes on.
+pub fn Cleanup.end_move(mut c: Cleanup, result: Moved, marks: Marks) -> Option<Work> {
+    c.moving = false
+    c.note = .Some(result.summary(marks))
+    c.scan.begin(RULES)
+}
+
+/// What a row's button would do, when it may be pressed now. Ask the user with its `warning` first.
+pub fn Cleanup.action(c: Cleanup, row: Item) -> Option<Action> {
+    if row.locked.is_some() || c.acting.is_some() { .None } else { row.action }
+}
+
+pub fn Cleanup.begin_action(mut c: Cleanup, row: Item) { c.acting = .Some(row.category) }
+
+/// The command is done. Only the rows of its group are measured again.
+pub fn Cleanup.end_action(mut c: Cleanup, row: Item, said: str) -> Option<Work> {
+    c.acting = .None
+    c.note = .Some(said.clone())
+    c.scan.begin_again([row.category])
+}

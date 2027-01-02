@@ -1,0 +1,132 @@
+/// What the workers make of files, of the answers of a server and of the ends of a download.
+namespace welcome_mac
+
+/// A new folder of a test of its own.
+fn folder_for(name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let root = "/tmp/perch-welcome-${name}-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all(root) catch { _ => {} }
+    root
+}
+
+fn put(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => {} } }
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+layer Disk = { std.sys.SystemFs, std.sys.Clock.Live }
+
+fn release_of(size: i64) -> updates.Release {
+    updates.Release { version: "0.5.0", download: .Some("https://github.com/x/Perch.zip"), size }
+}
+
+priv fn answer(status: i64, text: str) -> mac_system.Fetched { mac_system.Fetched { status, body: std.bytes.of_str(text) } }
+priv fn broken(code: i64, text: str) -> mac_system.Fetched { mac_system.Fetched { trouble: .Some(mac_system.Trouble { code, text: text.clone() }) } }
+
+test "the folder of leftovers goes only when nothing but the Finder's file is in it" {
+    provide { Disk } {
+        let root = folder_for("away")
+        let (empty, seen, full, file) = ("$root/empty", "$root/seen", "$root/full", "$root/file")
+        for one in [empty.clone(), seen.clone(), full.clone()] { std.sys.Fs.make_dir_all(one) catch { _ => {} } }
+        for one in [seen.clone(), full.clone()] { put("$one/.DS_Store", "x") }
+        put("$full/icon.png", "x")
+        put(file, "x")
+        assert clear_away(empty) && !is_there(empty)
+        assert clear_away(seen) && !is_there(seen)
+        assert !clear_away(full) && is_there("$full/icon.png") && is_there("$full/.DS_Store")
+        assert !clear_away(file) && is_there(file) && !clear_away("$root/none")
+        // The last step takes an empty folder only, so what came in meanwhile is safe.
+        let refused = false
+        std.sys.Fs.remove(full) catch { _ => refused = true }
+        assert refused && is_there("$full/icon.png")
+        std.sys.Fs.remove_tree(root) catch { _ => {} }
+    }
+}
+
+priv fn page(version: str) -> str { "{\"version\":\"$version\",\"title\":\"T\",\"date\":\"2026-10-01\",\"blocks\":[]}" }
+
+test "every folder with a page in it is a page" {
+    provide { Disk } {
+        let root = folder_for("pages")
+        for one in ["0.4.0", "0.5.0", ".hidden", "broken", "nothing"] { std.sys.Fs.make_dir_all("$root/$one") catch { _ => {} } }
+        put("$root/0.4.0/article.json", page("0.4.0"))
+        put("$root/0.5.0/article.json", page("0.5.0"))
+        put("$root/.hidden/article.json", page(".hidden"))
+        put("$root/broken/article.json", "{")
+        let found = pages_in(root)
+        let names = [p.version.clone() for p in found]
+        names.sort()
+        assert names == ["0.4.0", "0.5.0"]
+        assert pages_in("$root/none").is_empty()
+        std.sys.Fs.remove_tree(root) catch { _ => {} }
+    }
+}
+
+test "the pages lie in the app, unless a check names another folder" {
+    assert pages_folder([], "/Applications/Perch.app") == "/Applications/Perch.app/Contents/Resources/WhatsNew"
+    assert pages_folder(["--whats-new-dir", "/tmp/x"], "/Applications/Perch.app") == "/tmp/x"
+    assert pages_folder(["--whats-new-dir"], "/work/build") == "/work/build/WhatsNew"
+    assert around("/Applications/Perch.app") == "/Applications" && around("/Perch.app") == "/" && around("Perch") == "/"
+}
+
+test "what GitHub says and what it does not" {
+    assert what_github_said(answer(0, "")) == updates.unreachable()
+    assert what_github_said(broken(mac_system.OFFLINE, "offline")) == updates.unreachable()
+    assert what_github_said(answer(404, "{}")) is .Nothing
+    assert what_github_said(answer(500, "")) is .Failed { .. }
+    let good = "{\"tag_name\":\"v0.5.0\",\"assets\":[{\"name\":\"Perch.zip\",\"browser_download_url\":\"https://github.com/x/Perch.zip\",\"size\":9}]}"
+    let .Newest { release } = what_github_said(answer(200, good)) else {
+        assert false
+        return
+    }
+    assert release.version == "0.5.0" && release.size == 9
+    // A zip on this Mac never comes from a server.
+    let local = std.text.replace(good, "https://github.com/x", "file:///tmp")
+    assert !(what_github_said(answer(200, local)) is .Newest { release: r } && r.download.is_some())
+}
+
+test "the question to GitHub goes out as it is, with no cookies" {
+    let asked = updates.latest_request("0.4.0")
+    let sent = asked_as(updates.latest_request("0.4.0"))
+    assert sent.url == asked.url && sent.headers == asked.headers && sent.patience == asked.timeout && sent.private
+}
+
+priv fn end_with(got: mac_system.Fetched, stopped: bool) -> updates.Fetched {
+    let d = updates.Download.new(release_of(1000))
+    what_came_of(mut d, got, stopped)
+}
+
+test "every end of a download" {
+    assert end_with(mac_system.Fetched { status: 200 }, false) is .Saved
+    assert end_with(broken(-999, "cancelled"), true) is .Cancelled
+    // A download that was stopped is never installed, whatever came of it.
+    assert end_with(mac_system.Fetched { status: 200 }, true) is .Cancelled
+    for got in [
+        broken(mac_system.TOO_LONG, "too long"), broken(mac_system.NOT_SAVED, "The disk is full."), broken(mac_system.TIMED_OUT, "late")
+        mac_system.Fetched { status: 404, trouble: .Some(mac_system.Trouble { code: mac_system.WRONG_STATUS, text: "" }) }
+    ] { assert end_with(got.clone(), false) is .Failed { text } && text != "" }
+    let .Failed { text } = end_with(broken(mac_system.NOT_SAVED, "The disk is full."), false) else {
+        assert false
+        return
+    }
+    assert text.contains("The disk is full.")
+}
+
+test "the progress is told now and then, not at every byte" {
+    assert step_of(0) == 65_536 && step_of(1_000_000) == 65_536 && step_of(84_000_000) == 420_000
+}
+
+test "the time of a zone in seconds" {
+    assert seconds_ahead("+0200") == 7200 && seconds_ahead("-0330") == -12600 && seconds_ahead("+0545") == 20700
+    assert seconds_ahead("") == 0 && seconds_ahead("GMT+2") == 0 && seconds_ahead("+2") == 0
+}
+
+test "a check adds its lines to the file" {
+    provide { Disk } {
+        let root = folder_for("note")
+        let file = "$root/times"
+        add_note(file, 41, "asked")
+        add_note(file, 42, "took over")
+        let lines = (std.sys.Fs.read_text(file) catch { _ => "" }).split("\n")
+        assert lines.len() == 3 && lines[0].ends_with(" pid 41 asked") && lines[1].ends_with(" pid 42 took over") && lines[2] == ""
+        std.sys.Fs.remove_tree(root) catch { _ => {} }
+    }
+}

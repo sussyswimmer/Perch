@@ -1,0 +1,182 @@
+/// Windows put away and brought back: the commands of the launcher, apps that quit with their last window,
+/// windows that come back with their app, and the clicks on Perch's dock.
+namespace windowing
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Tidy { HideAll, Isolate, MinimizeAll, MinimizeOthers, MinimizeAppOthers, UnminimizeAll }
+
+/// A command as the launcher lists it.
+@derive(Eq, Show)
+pub struct Command { pub id: str, pub title: str, pub symbol: str, pub keywords: Vec<str> }
+
+pub fn Tidy.command(t: Tidy) -> Command {
+    let (id, title, symbol, words) = match t {
+        .HideAll => ("hideall", "Hide All Apps", "eye.slash", "hide all apps clear")
+        .Isolate => ("isolate", "Isolate Window", "macwindow", "isolate window focus hide others")
+        .MinimizeAll => ("minimizeall", "Minimize All Windows", "dock.arrow.down.rectangle", "minimize all windows")
+        .MinimizeOthers => ("minimizeothers", "Minimize All Except Front", "rectangle.on.rectangle", "minimize others except front")
+        .MinimizeAppOthers => ("minimizeappothers", "Minimize Other Windows of This App", "macwindow.on.rectangle", "minimize other windows app")
+        .UnminimizeAll => ("unminimizeall", "Unminimize All Windows", "macwindow.badge.plus", "unminimize restore all windows")
+    }
+    Command { id: id.clone(), title: title.clone(), symbol: symbol.clone(), keywords: [w.clone() for w in words.split(" ")] }
+}
+
+pub fn tidy_of(id: str) -> Option<Tidy> { Tidy.values().find({ t => t.command().id == id }) }
+
+/// Hiding needs no permission, everything else does.
+pub fn Tidy.needs_access(t: Tidy) -> bool { t != .HideAll }
+
+/// What a command does to one app. `front` is true for the app in front and `found` when its window with the
+/// keys is known.
+@derive(Copy, Eq, Show)
+pub enum Chore {
+    Nothing
+    Hide
+    MinimizeEvery
+    /// All but the window with the keys.
+    MinimizeRest
+    BringBack
+}
+
+/// `is_known` says whether some app is in front at all.
+pub fn Tidy.chore(t: Tidy, front: bool, is_known: bool, found: bool) -> Chore {
+    match t {
+        .HideAll => .Hide
+        .Isolate => if !is_known { .Nothing } else if !front { .Hide } else { .MinimizeRest }
+        .MinimizeAll => .MinimizeEvery
+        .MinimizeOthers => if front { .MinimizeRest } else { .MinimizeEvery }
+        .MinimizeAppOthers => if front && found { .MinimizeRest } else { .Nothing }
+        .UnminimizeAll => .BringBack
+    }
+}
+
+/// Apps that are meant to stay open without a window, whatever the list in the settings says.
+pub const NEVER_QUIT: [str; 11] = [
+    "com.apple.finder", "com.apple.Music", "com.apple.mail", "com.apple.MobileSMS", "com.apple.iCal", "com.apple.FaceTime"
+    "com.spotify.client", "com.apple.Terminal", "com.apple.dt.Xcode", "com.apple.systempreferences", "com.apple.ActivityMonitor"
+]
+
+/// True for an app that may be asked to quit when its last window closes.
+pub fn may_end(a: world.App, mine: i32, leave: [str]) -> bool {
+    a.pid > 0 && a.pid != mine && !a.bundle_id.is_empty() && !NEVER_QUIT.any({ id => id == a.bundle_id }) && !leave.any({ id => id == a.bundle_id })
+}
+
+/// The apps whose windows are watched, because they quit with the last one.
+pub struct Closer {
+    /// The ones there are, and when each is watched: it needs a moment before it answers.
+    from: std.Map<i32, f64> = std.Map.new()
+    had: std.Set<i32> = std.Set.new()
+    /// Windows that closed, and when to look whether that was the last.
+    pending: std.Map<i32, f64> = std.Map.new()
+    on: bool = false
+}
+
+/// Apps came or went, or the switch changed. Apps that are there already are watched at once.
+pub fn Closer.keep(mut c: Closer, on: bool, apps: [world.App], mine: i32, leave: [str], now: f64) {
+    if !on {
+        if c.on { c = Closer {} }
+        return
+    }
+    let first = !c.on
+    c.on = true
+    let fit: Vec<i32> = [a.pid for a in apps if may_end(a, mine, leave)]
+    for pid in c.from.keys() { if !fit.contains(pid) { c.forget(pid) } }
+    for pid in fit { if !c.from.contains(pid) { let _ = c.from.insert(pid, if first { now } else { now + 1.5 }) } }
+}
+
+fn Closer.forget(mut c: Closer, pid: i32) {
+    let _ = c.from.remove(pid)
+    let _ = c.had.remove(pid)
+    let _ = c.pending.remove(pid)
+}
+
+/// The apps to watch now.
+pub fn Closer.watched(c: Closer, now: f64) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for pid in c.from.keys() { if c.from.get_cloned(pid) is .Some(at) && at <= now { out.push(pid) } }
+    out
+}
+
+/// An app has a window: it had one when the watch began, or it opened one.
+pub fn Closer.opened(mut c: Closer, pid: i32) { if c.from.contains(pid) { let _ = c.had.insert(pid) } }
+
+/// True while it makes no difference that one more window of this app closed.
+pub fn Closer.is_waiting(c: Closer, pid: i32) -> bool { !c.from.contains(pid) || c.pending.contains(pid) }
+
+/// A window closed. Whether it was the last is asked after the closing animation, and after a window that
+/// replaces it has opened.
+pub fn Closer.closed(mut c: Closer, pid: i32, now: f64) { if !c.is_waiting(pid) { let _ = c.pending.insert(pid, now + 0.7) } }
+
+/// The apps to look at now. Only one that is still there, that once had a window and that is not hidden.
+pub fn Closer.due(mut c: Closer, apps: [world.App], now: f64) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for pid in [k for k in c.pending.keys()] {
+        let .Some(at) = c.pending.get_cloned(pid) else { continue }
+        if at > now { continue }
+        let _ = c.pending.remove(pid)
+        if c.had.contains(pid) && apps.any({ a => a.pid == pid && !a.hidden }) { out.push(pid) }
+    }
+    out
+}
+
+/// When something is due next, or 0.
+pub fn Closer.next(c: Closer, now: f64) -> f64 {
+    let out = 0.0
+    for pid in c.pending.keys() { if c.pending.get_cloned(pid) is .Some(at) && (out == 0.0 || at < out) { out = at } }
+    for pid in c.from.keys() { if c.from.get_cloned(pid) is .Some(at) && at > now && (out == 0.0 || at < out) { out = at } }
+    out
+}
+
+/// The last look before an app is asked to quit: it lists no window of any kind, and macOS knows of none on
+/// any Space.
+pub fn is_last_gone(listed: u64, on_some_space: bool) -> bool { listed == 0 && !on_some_space }
+
+/// Windows that come back with their app: only for one that has no other window showing.
+pub fn comes_back(minimized: [bool], every: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if minimized.is_empty() || !minimized.all({ m => m }) { return out }
+    for i in 0..minimized.len() { if every || i == 0 { out.push(i) } }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub struct DockRules { pub minimize: bool, pub cycle: bool }
+
+/// What a click on the tile of an open app in Perch's dock does to its windows, in the order Accessibility
+/// lists them, from front to back.
+@derive(Copy, Eq, Show)
+pub enum DockDeed {
+    /// The click only opens the app.
+    Open
+    /// Its windows come back, and the app comes forward as well.
+    BringBackAndOpen
+    BringBack
+    MinimizeAll
+    /// This window comes to the front.
+    Raise(u64)
+}
+
+pub fn dock_deed(r: DockRules, minimized: [bool], in_front: bool) -> DockDeed {
+    if (!r.minimize && !r.cycle) || minimized.is_empty() { return .Open }
+    let open: Vec<u64> = [i for i in 0..minimized.len() if !minimized[i]]
+    if !in_front { return if r.minimize && open.is_empty() { .BringBackAndOpen } else { .Open } }
+    // The last one is the one that waited longest.
+    if r.cycle && open.len() > 1 { return .Raise(open[open.len() - 1]) }
+    if r.minimize { return if open.is_empty() { .BringBack } else { .MinimizeAll } }
+    .Open
+}
+
+/// What the middle button does to an open app.
+@derive(Copy, Eq, Show)
+pub enum Middle { Quit, Cycle, Minimize }
+
+pub fn middle_of(name: str) -> Middle { match name { "quit" => .Quit, "cycle" => .Cycle, _ => .Minimize } }
+
+pub fn middle_deed(m: Middle, minimized: [bool]) -> DockDeed {
+    let open: Vec<u64> = [i for i in 0..minimized.len() if !minimized[i]]
+    match m {
+        .Quit => .Open
+        .Cycle => if open.is_empty() { .Open } else { .Raise(open[open.len() - 1]) }
+        .Minimize => if open.is_empty() { .BringBack } else { .MinimizeAll }
+    }
+}

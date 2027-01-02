@@ -1,0 +1,160 @@
+/// The tiles on the Widgets tab: what can be there, their file, the ready-made sets and their menus.
+namespace notch
+
+pub const FILE: str = "notch.json"
+/// The file as it was before reading it changed a tile.
+pub const COPY: str = "notch-with-retired-tiles.json"
+/// Between two tiles.
+pub const SPACING: f64 = 8.0
+/// The add button, alone in the panel and after other tiles.
+pub const ADD_ALONE: f64 = 140.0
+pub const ADD: f64 = 44.0
+/// A tile changes places with its neighbour once it is dragged past this much of it.
+const PAST: f64 = 0.55
+
+/// Kinds that make sense in the panel: all but the row of open apps and the dock's own utilities.
+pub fn kinds() -> Vec<layout.Kind> { [k for k in layout.Kind.values() if k != .Apps && k != .Shelf && k != .Shortcuts && k != .Trash] }
+
+/// The colours of the panel: black and white, whatever the dock's look is. The tiles have the grey of a
+/// raised card, white as the accent and every gauge in it. The tab draws their edge, so they have none.
+pub fn look() -> layout.Look {
+    layout.Look {
+        palette: "Notch", bar_hex: "#000000", bar_opacity: 1.0, blur: false, tile_hex: "#262626", tile_opacity: 1.0
+        accent_hex: "#FFFFFF", mono: true, radius: 15.0, border: 0.0, bar_image: .None, vivid: .None, bar_hex2: .None
+    }
+}
+
+/// The face every tile in the panel is drawn with.
+pub fn face() -> film.Tile {
+    let t = film.Tile.new(look(), TILE)
+    t.refined = true
+    t
+}
+
+/// The tiles of the file, and whether reading changed one.
+pub struct Found { pub tiles: Vec<layout.Tile> = [], pub changed: bool = false }
+
+/// None for a text that is no list of tiles.
+pub fn read(text: str, is_zone: |str| -> bool) -> Option<Found> {
+    let saved = layout.parse_tiles(text) catch { _ => return .None }
+    .Some(Found { tiles: layout.read_tiles(saved, { z => is_zone(z) }), changed: saved.any({ t => t.changes() }) })
+}
+
+pub fn write(tiles: [layout.Tile]) -> str { std.json.encode_pretty([t.to_saved() for t in tiles]) }
+
+/// The width of all tiles and the add button in one row.
+pub fn row_width(tiles: [layout.Tile]) -> f64 {
+    let w = if tiles.is_empty() { ADD_ALONE } else { ADD }
+    for t in tiles { w += t.width(TILE) + SPACING }
+    w
+}
+
+/// How much of the right edge fades when there are more tiles than fit.
+pub const FADE: f64 = 36.0
+
+pub fn overflows(tiles: [layout.Tile], room: f64) -> bool { row_width(tiles) > room + 0.5 }
+
+/// How far the row can be scrolled. Its last tile comes clear of the fade.
+pub fn slack(tiles: [layout.Tile], room: f64) -> f64 { if overflows(tiles, room) { row_width(tiles) + FADE - room } else { 0.0 } }
+
+/// One step of a drag: swaps the tile with its neighbour when it is far enough over it, and says how
+/// far the tile's own place moved.
+pub fn step(mut tiles: Vec<layout.Tile>, id: str, offset: f64) -> f64 {
+    let .Some(i) = place_of(tiles, id) else { return 0.0 }
+    if offset == 0.0 || (offset < 0.0 && i == 0) || (offset > 0.0 && i + 1 >= tiles.len()) { return 0.0 }
+    let next = if offset > 0.0 { i + 1 } else { i - 1 }
+    let slot = tiles[next].width(TILE) + SPACING
+    if offset.abs() <= slot * PAST { return 0.0 }
+    swap(mut tiles, i, next)
+    if offset > 0.0 { slot } else { -slot }
+}
+
+pub fn place_of(tiles: [layout.Tile], id: str) -> Option<u64> {
+    for i in 0..tiles.len() { if tiles[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Moves a tile by places. Past an end it stays.
+pub fn shift(mut tiles: Vec<layout.Tile>, id: str, by: i64) {
+    let .Some(i) = place_of(tiles, id) else { return }
+    let to = i.to_i64() + by
+    if to < 0 || to >= tiles.len().to_i64() { return }
+    swap(mut tiles, i, to.to_u64())
+}
+
+priv fn swap(mut tiles: Vec<layout.Tile>, a: u64, b: u64) {
+    let (one, two) = (tiles[a].clone(), tiles[b].clone())
+    tiles[a] = move two
+    tiles[b] = move one
+}
+
+/// A ready-made set of widgets.
+pub struct Preset { pub name: str, pub tiles: Vec<(layout.Kind, layout.Size, Option<str>)> }
+
+pub fn presets() -> Vec<Preset> {
+    [
+        Preset { name: "Everyday", tiles: [(.Music, .Medium, .None), (.Weather, .Compact, .None), (.DaysLeft, .Compact, .None), (.NumeralClock, .Compact, .Some("round"))] }
+        Preset { name: "Listening", tiles: [(.Music, .Wide, .None), (.NumeralClock, .Compact, .None)] }
+        Preset { name: "Desk", tiles: [(.NumeralClock, .Compact, .None), (.MonthGrid, .Compact, .None), (.Events, .Medium, .None)] }
+        Preset { name: "Weather Watch", tiles: [(.Weather, .Wide, .None), (.MonthGrid, .Compact, .None)] }
+        Preset { name: "Machine Room", tiles: [(.Monitor, .Wide, .None), (.Network, .Compact, .None), (.Disk, .Compact, .None)] }
+    ]
+}
+
+/// The tiles of a set, each with an id of its own.
+pub fn Preset.make(p: Preset) -> Vec<layout.Tile> needs { layout.Ids } {
+    let out: Vec<layout.Tile> = []
+    for (kind, size, label) in p.tiles { out.push(layout.Tile { size, label: label.clone(), ..layout.Tile.new(kind) }) }
+    out
+}
+
+/// The next size a tile can have, after the largest the smallest.
+pub fn next_size(t: layout.Tile) -> layout.Size {
+    let all = t.kind.info().sizes
+    for i in 0..all.len() { if all[i] == t.size { return all[(i + 1) % all.len()] } }
+    t.size
+}
+
+/// The list of the add button: the ready-made sets first, so there is something to start from.
+pub fn add_menu() -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = [.Sub { title: "Presets", items: [film.item(p.name, Msg.Preset { name: p.name.clone() }) for p in presets()] }, .Line]
+    for c in layout.Category.values() {
+        let own = [k for k in kinds() if k.info().category == c]
+        if !own.is_empty() { out.push(.Sub { title: c.title(), items: [film.item(k.info().title, Msg.Add { kind: k }) for k in own] }) }
+    }
+    out
+}
+
+/// The list of what can take a tile's place. `mark` checks the kind that is there.
+pub fn swap_menu(t: layout.Tile, mark: bool) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = []
+    for c in layout.Category.values() {
+        let own = [k for k in kinds() if k != .Folder && k.info().category == c]
+        if own.is_empty() { continue }
+        out.push(.Sub { title: c.title(), items: [
+            film.checked(k.info().title, mark && k == t.kind, Msg.Swap { id: t.id.clone(), kind: k }) for k in own
+        ] })
+    }
+    out
+}
+
+/// What the menu of a tile in the panel ends with. The feature the tile belongs to puts its own
+/// entries above.
+pub fn State.tile_menu(s: State, id: str) -> Vec<film.Entry<Msg>> {
+    let .Some(t) = s.tile(id) else { return [] }
+    let about = t.kind.info()
+    let out: Vec<film.Entry<Msg>> = []
+    if about.sizes.len() > 1 {
+        out.push(.Title("Size"))
+        for size in about.sizes { out.push(film.checked(size.title(), size == t.size, .Size { id: t.id.clone(), size })) }
+        out.push(.Line)
+    }
+    out.push(film.item("Move Left", .Move { id: t.id.clone(), by: -1 }))
+    out.push(film.item("Move Right", .Move { id: t.id.clone(), by: 1 }))
+    out.push(film.item(if t.kind == .App { "Remove from Dock" } else { "Remove ${about.title}" }, .Remove { id: t.id.clone() }))
+    out.push(.Line)
+    out.push(.Sub { title: "Replace With", items: swap_menu(t, false) })
+    out.push(film.item(if s.editing { "Done Rearranging" } else { "Rearrange Widgets" }, .Edit))
+    out.push(film.item("Panel Settings…", .Settings))
+    out
+}

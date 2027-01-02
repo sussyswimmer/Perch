@@ -1,0 +1,189 @@
+namespace palette
+
+/// The tools alone, with what they were asked for by one message.
+priv struct Shop { t: Tools, b: Beside, p: prefs.Table, w: world.World }
+
+priv fn shop() -> Shop {
+    let c = closed()
+    Shop { t: Tools {}, b: c.b, p: c.p, w: c.w }
+}
+priv fn Shop.ask(mut s: Shop, move m: ToolMsg) -> Vec<Ask> { let out: Vec<Ask> = []; s.t.update(move m, s.b, s.p, s.w, mut out); out }
+priv fn Shop.wait(mut s: Shop, seconds: f64) -> Vec<Ask> { s.w.here.now += seconds; let out: Vec<Ask> = []; s.t.tick(s.w.now(), mut out); out }
+/// One look at the clipboard, which has this.
+priv fn Shop.look(mut s: Shop, move board: Board) -> Vec<Act> { let _ = s.wait(1.0); acts(s.ask(.Board(move board))) }
+
+priv const DIRTY: str = "https://shop.example/a?utm_source=mail&id=7&fbclid=x#top"
+priv const CLEAN: str = "https://shop.example/a?id=7#top"
+
+test "a link loses what follows a person around, and nothing else" {
+    for (dirty, clean) in [
+        (DIRTY, CLEAN), ("https://a.example/?utm_medium=x", "https://a.example/"), ("  HTTP://a.example/p?GCLID=1&b=2\n", "HTTP://a.example/p?b=2")
+        ("https://www.youtube.com/watch?v=1&si=abc&feature=share", "https://www.youtube.com/watch?v=1"), ("https://youtu.be/1?si=abc", "https://youtu.be/1")
+        ("https://a:b@open.spotify.com:443/t?si=1&x", "https://a:b@open.spotify.com:443/t?x"), ("https://a.example/?%75tm_source=1&q=a%26b", "https://a.example/?q=a%26b")
+    ] { same(dirty, clean_link(dirty) ?? "nothing", clean) }
+    for other in [
+        "", "a word", "https://a.example/?id=7", "https://a.example/", "https://a.example/#?utm_source=x", "ftp://a.example/?utm_source=x"
+        "see https://a.example/?utm_source=x", "https://a.example/?si=part&feature=blue", "https://notyoutube.com/?si=1"
+    ] { same(other, clean_link(other) ?? "nothing", "nothing") }
+}
+
+test "nobody looks at the clipboard while both tools are off" {
+    let s = shop()
+    assert s.ask(.Apply).is_empty() && !s.t.is_waiting() && !watches_clipboard(s.p)
+    s.p.set_flag(prefs.FILES_CLEAN_URL, true)
+    assert acts(s.ask(.Apply)) == [Act.LookAtClipboard]
+    let _ = s.ask(.Board(Board { count: 4 }))
+    assert s.t.is_waiting()
+    s.p.set_flag(prefs.FILES_CLEAN_URL, false)
+    assert s.ask(.Apply).is_empty() && !s.t.is_waiting()
+    // An answer on its way begins nothing again.
+    assert s.ask(.Board(Board { count: 5, text: .Some(DIRTY) })).is_empty() && !s.t.is_waiting()
+}
+
+test "a copied link is cleaned, but not what was there before, files, or a secret" {
+    let s = shop()
+    s.p.set_flag(prefs.FILES_CLEAN_URL, true)
+    let _ = s.ask(.Apply)
+    assert acts(s.ask(.Board(Board { count: 4, text: .Some(DIRTY) }))).is_empty()
+    assert s.look(Board { count: 4, text: .Some(DIRTY) }).is_empty()
+    assert s.look(Board { count: 5, text: .Some(DIRTY), files: true }).is_empty()
+    assert s.look(Board { count: 6, text: .Some(DIRTY), secret: true }).is_empty()
+    assert s.look(Board { count: 7, text: .Some(CLEAN) }).is_empty()
+    assert s.look(Board { count: 8, text: .Some(DIRTY) }) == [Act.ReplaceLink { text: CLEAN, count: 8 }]
+    // What Perch wrote itself is no news.
+    let _ = s.ask(.Replaced(9))
+    assert s.look(Board { count: 9, text: .Some(DIRTY) }).is_empty()
+}
+
+test "the clipboard is emptied once, after the time that is set, and never what was there at the start" {
+    let s = shop()
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)
+    s.p.set_number(prefs.FILES_CLEAR_AFTER, 2.0)
+    let _ = s.ask(.Apply)
+    let _ = s.ask(.Board(Board { count: 4 }))
+    let _ = s.wait(600.0)
+    assert acts(s.ask(.Board(Board { count: 4 }))).is_empty()
+    assert s.look(Board { count: 5, text: .Some("a") }).is_empty()
+    let _ = s.wait(119.0)
+    assert acts(s.ask(.Board(Board { count: 5 }))).is_empty()
+    let _ = s.wait(2.0)
+    assert acts(s.ask(.Board(Board { count: 5 }))) == [Act.ClearClipboard { count: 5 }]
+    assert s.look(Board { count: 5 }).is_empty()
+    // Another copy starts the time again.
+    assert s.look(Board { count: 6 }).is_empty()
+    let _ = s.wait(121.0)
+    assert acts(s.ask(.Board(Board { count: 6 }))) == [Act.ClearClipboard { count: 6 }]
+}
+
+test "what was copied is still emptied when the switch was off for a moment" {
+    let s = shop()
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)
+    s.p.set_number(prefs.FILES_CLEAR_AFTER, 2.0)
+    let _ = s.ask(.Apply)
+    let _ = s.ask(.Board(Board { count: 4 }))
+    let _ = s.look(Board { count: 5, text: .Some("a") })
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, false)
+    let _ = s.ask(.Apply)
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)
+    let _ = s.ask(.Apply)
+    let _ = s.ask(.Board(Board { count: 5, text: .Some("a") }))
+    let _ = s.wait(121.0)
+    assert acts(s.ask(.Board(Board { count: 5, text: .Some("a") }))) == [Act.ClearClipboard { count: 5 }]
+}
+
+test "one minute is the shortest time, and a setting that is off empties nothing" {
+    let s = shop()
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)
+    s.p.set_number(prefs.FILES_CLEAR_AFTER, 0.0)
+    let _ = s.ask(.Apply)
+    let _ = s.ask(.Board(Board { count: 4 }))
+    let _ = s.look(Board { count: 5 })
+    let _ = s.wait(30.0)
+    assert acts(s.ask(.Board(Board { count: 5 }))).is_empty()
+    s.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, false)
+    s.p.set_flag(prefs.FILES_CLEAN_URL, true)
+    let _ = s.wait(900.0)
+    assert acts(s.ask(.Board(Board { count: 5 }))).is_empty()
+}
+
+test "the sample for pictures touches no clipboard and no folder" {
+    let s = shop()
+    s.w.demo = true
+    for f in [prefs.FILES_CLEAN_URL, prefs.FILES_CLEAR_CLIPBOARD, prefs.FILES_DMG_INSTALL] { s.p.set_flag(f, true) }
+    assert acts(s.ask(.Apply)).is_empty() && !s.t.is_waiting()
+}
+
+test "the button that cleans says what it came to" {
+    let s = shop()
+    assert acts(s.ask(.CleanNow)) == [Act.ReadCopied { why: .Clean }]
+    let out: Vec<Ask> = []
+    s.t.clean("", mut out)
+    same("none", s.t.note ?? "", "There is no text on the clipboard.")
+    s.t.clean("a word", mut out)
+    same("no link", s.t.note ?? "", "Nothing to take out: no link with tracking parameters is on the clipboard.")
+    assert out.is_empty()
+    s.t.clean(DIRTY, mut out)
+    same("cleaned", s.t.note ?? "", "Cleaned: ${CLEAN}")
+    assert acts(out) == [Act.ReplaceLink { text: CLEAN, count: -1 }] && s.t.last == Option.Some(CLEAN)
+}
+
+test "plain text is pasted only with Accessibility" {
+    let s = shop()
+    assert acts(s.ask(.PastePlain)) == [Act.PastePlain]
+    assert s.ask(.PlainDone(true)).is_empty() && acts(s.ask(.PlainDone(false))) == [Act.Beep]
+    s.b.trusted = false
+    assert acts(s.ask(.PastePlain)) == [Act.AskForAccess { why: "To paste for you, Perch has to press ⌘V, and macOS allows that only with Accessibility." }]
+}
+
+test "Return is pressed for a name only in the Finder, and only with the permission" {
+    let s = shop()
+    s.p.set_flag(prefs.FILES_RENAME_KEY, true)
+    assert s.ask(.Apply).is_empty() && acts(s.ask(.Rename)).is_empty()
+    s.w.front = 70
+    assert s.ask(.Apply).is_empty()
+    assert acts(s.ask(.Rename)) == [Act.PressReturn]
+    s.b.trusted = false
+    assert acts(s.ask(.Rename)).is_empty()
+}
+
+test "a new disk image is told of once, and those that were there are not" {
+    let s = shop()
+    assert acts(s.ask(.Apply)).is_empty()
+    s.p.set_flag(prefs.FILES_DMG_INSTALL, true)
+    assert acts(s.ask(.Apply)) == [Act.ReadImages]
+    assert s.ask(.Images(["/Users/ann/Downloads/Old.dmg"])).is_empty()
+    assert notices(s.ask(.Images(["/Users/ann/Downloads/New.dmg", "/Users/ann/Downloads/Old.dmg"]))) == ["New.dmg"]
+    assert s.ask(.Images(["/Users/ann/Downloads/New.dmg", "/Users/ann/Downloads/Old.dmg"])).is_empty()
+    assert s.t.images.len() == 2
+}
+
+test "one image is installed at a time, and it goes to the Trash only when that is set" {
+    let s = shop()
+    assert acts(s.ask(.Install("/a.dmg"))) == [Act.Install { path: "/a.dmg", trash: true }]
+    assert s.ask(.Install("/b.dmg")).is_empty()
+    // Word of another image changes nothing.
+    assert s.ask(.Landed { path: "/b.dmg", result: .NoApp }).is_empty() && s.t.installing is .Some(_)
+    let out = s.ask(.Landed { path: "/a.dmg", result: .Done { app: "Tool", trashed: true } })
+    assert notices(out) == ["Installed"] && acts(out) == [Act.ReadImages]
+    same("note", s.t.image_note ?? "", "Tool is in Applications. The image went to the Trash.")
+    s.p.set_flag(prefs.FILES_DMG_TRASH, false)
+    assert acts(s.ask(.Install("/b.dmg"))) == [Act.Install { path: "/b.dmg", trash: false }]
+}
+
+test "an image that cannot be installed is opened, or left alone with a reason" {
+    for (result, opens, note) in [
+        (Landed.NotOpened, true, "The image did not open. It may ask for a license or a password; open it yourself.")
+        (.NoApp, true, "There is no app in the image, so it was opened instead.")
+        (.ManyApps, true, "There is more than one app in the image, so it was opened instead.")
+        (.Running("Tool"), false, "Quit Tool first, then install again.")
+        (.Kept("Tool"), false, "The Tool in Applications could not be moved to the Trash.")
+        (.NotCopied("Tool"), false, "Tool could not be copied to Applications.")
+    ] {
+        let s = shop()
+        let _ = s.ask(.Install("/a.dmg"))
+        let out = s.ask(.Landed { path: "/a.dmg", result: result.clone() })
+        same("note", s.t.image_note ?? "", note)
+        assert notices(out) == ["Not installed"] && acts(out).contains(Act.OpenImage { path: "/a.dmg" }) == opens
+        assert s.t.installing is .None
+    }
+}

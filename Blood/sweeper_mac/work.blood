@@ -1,0 +1,40 @@
+/// What a worker does: the errands of the cleaner, and its pictures.
+namespace sweeper_mac
+
+pub enum Job {
+    /// `halt` ends it early, and an errand whose flag is up before it begins is not begun: what the person
+    /// said yes to does not start any more once Perch ends. Without one the errand goes on to its end.
+    Errand { order: sweeper.Order, halt: Option<mac.Halt> }
+    /// Every picture is told of by itself, with its number.
+    Plates(Vec<Wanted>)
+    Forget(Vec<u64>)
+}
+
+/// A picture that is to be made, and the number it is told of by.
+@derive(Eq, Show)
+pub struct Wanted { pub number: u64, pub name: str }
+
+/// The note of a picture that was made: its number and its box.
+const PLATE: u32 = 1
+
+pub fn work(job: Job, door: mac.Door, tell: |move sweeper.Msg|) needs { Work } {
+    match job {
+        .Errand { order, halt } => match halt {
+            .Some(flag) => if !flag.is_raised() { provide { OnThisMac(size_names()), WithThisMac, Flagged(flag) } { sweeper.run_errand(order.clone(), { move m => tell(move m) }) } }
+            .None => provide { OnThisMac(size_names()), WithThisMac, cleaner.Stop.Never } { sweeper.run_errand(order.clone(), { move m => tell(move m) }) }
+        }
+        .Plates(wanted) => for one in wanted {
+            let made = if icon_path(one.name) is .Some(path) { grey_icon(path) } else { drawing(one.name) }
+            let box = match move made { .Some(p) => hold(move p), .None => 0 }
+            if !door.knock(PLATE, one.number.to_i64(), box.to_i64()) { let_go(box) }
+        }
+        .Forget(boxes) => for box in boxes { let_go(box) }
+    }
+}
+
+/// The checks of the cleaner from the command line. None when the words ask for none of them. They move
+/// nothing; `--updates-check` asks the servers of the apps.
+pub fn check(words: [str], p: prefs.Table, w: world.World) -> Option<sweeper.Checked> needs { Work, std.sys.Clock } {
+    let wanted = sweeper.check_in(words)?
+    provide { OnThisMac(size_names()), WithThisMac, cleaner.Stop.Never } { .Some(sweeper.run_check(wanted, words, sweeper.check_order(p, w))) }
+}

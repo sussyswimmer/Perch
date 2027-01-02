@@ -1,0 +1,47 @@
+/// Pictures, the screen, the camera, the clipboard and how files look.
+Package {
+    name: "mac_screen"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "mac", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "AV*", "CF*", "CG*", "CI*", "CMTime*", "CT*", "NS*", "QL*", "SC*", "UTType", "VN*",
+            "_Block_copy", "@indirect", "objc_*", "class_addMethod", "sel_registerName", "memcpy", "perch_screen_*", "blood_mac_nswindow",
+            "alloc", "new", "retain", "release", "init*", "set*", "add*", "can*", "remove*", "image*", "is*", "sharedP*",
+            // Files and their looks.
+            "data", "dataForType:", "writeToFile:atomically:", "dataWithBytesNoCopy:length:freeWhenDone:", "typeWith*", "conformsToType:", "defaultManager",
+            "contentsOfDirectoryAtPath:error:", "createDirectoryAtPath:*", "sortedArrayUsingSelector:", "localizedDescription",
+            "iconFor*", "noteFileSystemChanged:", "size", "stringByResolvingSymlinksInPath", "configurationWithPointSize:weight:",
+            "screens", "deviceDescription", "desktopImage*", "sharedGenerator", "generateBestRepresentationForRequest:completionHandler:",
+            "reloadData", "makeKeyAndOrderFront:", "orderOut:", "sharedApplication", "activateIgnoringOtherApps:", "openURL:",
+            // Movies, the camera and the screen.
+            "URLAssetWithURL:options:", "tracksWithMediaType:", "duration", "timeRange", "naturalSize", "nominalFrameRate", "minFrameDuration",
+            "assetImageGeneratorWithAsset:", "copyCGImageAtTime:actualTime:error:", "exportAsynchronouslyWithCompletionHandler:",
+            "progress", "status", "error", "authorizationStatusForMediaType:", "requestAccessForMediaType:completionHandler:",
+            "defaultDeviceWithMediaType:", "deviceInputWithDevice:error:", "startRunning", "stopRunning", "layer", "layerWithSession:",
+            "connection", "contentView", "bounds", "invalidateShadow", "getShareableContentExcludingDesktopWindows:*", "windows", "displays",
+            "windowID", "title", "frame", "windowLayer", "owningApplication", "processID", "displayID", "width", "height",
+            "captureImageWithFilter:configuration:completionHandler:", "startCaptureWithCompletionHandler:", "stopCaptureWithCompletionHandler:",
+            // Filters and what is in a picture.
+            "context", "extent", "createCGImage:fromRect:", "filterWithName:", "outputImage", "vectorWithX:Y:",
+            "supportedRecognitionLanguagesAndReturnError:", "performRequests:error:", "results", "topCandidates:", "string", "confidence",
+            "boundingBox", "payloadStringValue", "allInstances", "generateMaskedImage*",
+            // The clipboard.
+            "generalPasteboard", "pasteboardWithName:", "releaseGlobally", "changeCount", "types", "stringForType:", "pasteboardItems",
+            "readObjectsForClasses:options:", "clearContents", "prepareForNewContentsWithOptions:", "writeObjects:",
+            // Paper.
+            "systemFontOfSize:weight:", "monospaced*", "ascender", "descender", "leading", "colorWithSRGBRed:green:blue:alpha:",
+            "appendAttributedString:", "boundingRectWithSize:options:", "drawWithRect:options:", "graphicsContextWithCGContext:flipped:",
+            "saveGraphicsState", "restoreGraphicsState", "paperSize",
+        ]
+        macos: Link {
+            frameworks: [
+                "AppKit", "ApplicationServices", "AVFoundation", "CoreGraphics", "CoreImage", "CoreMedia", "CoreText", "CoreVideo",
+                "ImageIO", "Quartz", "QuartzCore", "QuickLookThumbnailing", "ScreenCaptureKit", "UniformTypeIdentifiers", "Vision",
+            ]
+        }
+    }
+}

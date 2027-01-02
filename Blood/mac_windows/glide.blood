@@ -1,0 +1,202 @@
+/// Takes a window to a frame over a moment instead of at once.
+///
+/// Accessibility has no animation of its own, so the frame is set again and again along the way. That
+/// happens on a worker, by the clock: an app that is slow to answer costs the glide some of its
+/// steps, and costs Perch nothing.
+namespace mac_windows
+
+/// The spring the rest of Perch moves on, without the bounce.
+priv const RESPONSE: f64 = 0.28
+/// The longest a glide may take. The spring has all but arrived well before.
+priv const LONGEST: f64 = 0.5
+/// The seconds an app may take over one step. A longer one is given up, not waited for.
+priv const STEP_PATIENCE: f64 = 0.25
+
+/// How far along a spring with no bounce is after a time: a soft start, most of the way in the first
+/// half, and a long settle.
+pub fn progress(seconds: f64) -> f64 {
+    let x = 2.0 * std.f64.PI / RESPONSE * seconds.max(0.0)
+    1.0 - (1.0 + x) * (-x).exp()
+}
+
+/// The frame after a time, in whole points.
+pub fn on_the_way(from: place.Rect, to: place.Rect, seconds: f64) -> place.Rect {
+    let k = progress(seconds)
+    place.Rect { x: mix(from.x, to.x, k), y: mix(from.y, to.y, k), w: mix(from.w, to.w, k), h: mix(from.h, to.h, k) }
+}
+
+priv fn mix(a: f64, b: f64, k: f64) -> f64 { (a + (b - a) * k).round() }
+
+/// True when what is left is less than a point on each side.
+pub fn has_arrived(at: place.Rect, to: place.Rect) -> bool {
+    (at.x - to.x).abs() < 1.0 && (at.y - to.y).abs() < 1.0 && (at.w - to.w).abs() < 1.0 && (at.h - to.h).abs() < 1.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Part { Place, Size }
+
+/// What changes in a step, in the order it has to be set. A growing window moves first and a
+/// shrinking one shrinks first, so that between the two calls it never reaches past where it started
+/// or will end.
+pub fn parts_of(last: place.Rect, next: place.Rect, sizes: bool) -> Vec<Part> {
+    let moves = next.x != last.x || next.y != last.y
+    let resizes = sizes && (next.w != last.w || next.h != last.h)
+    let out: Vec<Part> = []
+    let grows = next.size() >= last.size()
+    if moves && grows { out.push(.Place) }
+    if resizes { out.push(.Size) }
+    if moves && !grows { out.push(.Place) }
+    out
+}
+
+/// The seconds between two steps, for a display that shows so many pictures a second.
+pub fn tick_of(frames_per_second: i64) -> f64 { 1.0 / std.num.max(30, std.num.min(frames_per_second, 120)).to_f64() }
+
+/// What a glide does to a window. Apart from the glide, so that the glide can be tested without one.
+pub shareable service Traveller {
+    fn move_to(w: Element, x: f64, y: f64) -> Said
+    fn resize_to(w: Element, width: f64, height: f64) -> Said
+    /// The seconds it may take to answer; 0 is macOS's own limit.
+    fn patience(w: Element, seconds: f64)
+    /// Sets the whole frame and gives the one the window took.
+    fn land(w: Element, to: place.Rect) -> Option<place.Rect>
+}
+
+pub layer Traveller.Live: Traveller needs { Ax, Shared, mac.Text, mac.Pool } {
+    fn move_to(w: Element, x: f64, y: f64) -> Said { mac.pooled() { w.set_place(x, y) } }
+    fn resize_to(w: Element, width: f64, height: f64) -> Said { mac.pooled() { w.set_size(width, height) } }
+    fn patience(w: Element, seconds: f64) { w.set_limit(seconds) }
+    fn land(w: Element, to: place.Rect) -> Option<place.Rect> {
+        mac.pooled() {
+            w.set_frame(to)
+            w.frame()
+        }
+    }
+}
+
+/// What a glide does when it looks up between two steps.
+@derive(Copy, Eq, Show)
+pub enum Way {
+    GoOn
+    /// Another window is next: this one lands now.
+    Land
+    /// The same window is on a new way from here: this glide ends where it is.
+    Leave
+}
+
+/// How a glide ended.
+@derive(Copy, Eq, Show)
+pub enum Landing {
+    /// With the frame the window took, which can be another one than was asked for.
+    Landed { frame: Option<place.Rect> }
+    TakenOver
+}
+
+/// The whole way of one window. `way` is asked before each step.
+pub fn travel(w: Element, from: place.Rect, to: place.Rect, tick: f64, way: || -> Way) -> Landing needs { Traveller, std.sys.Clock } {
+    Traveller.patience(w, STEP_PATIENCE)
+    let start = clock()
+    let last = from
+    let sizes = true
+    let left = false
+    while true {
+        let now = clock()
+        if now - start >= LONGEST { break }
+        let next_way = way()
+        if next_way == .Leave { left = true }
+        if next_way != .GoOn { break }
+        let next = on_the_way(from, to, now - start)
+        if has_arrived(next, to) { break }
+        // An app that does not answer gets the last frame and no more steps.
+        if !step(w, last, next, mut sizes) { break }
+        last = next
+        let spent = clock() - now
+        if spent < tick { std.sys.Clock.sleep(std.time.nanos(((tick - spent) * 1e9).to_u64())) }
+    }
+    // Back to the usual patience, for the frame that has to hold.
+    Traveller.patience(w, 0.0)
+    if left { .TakenOver } else { .Landed { frame: Traveller.land(w, to) } }
+}
+
+/// One step. False when the app did not answer, or the window is gone.
+priv fn step(w: Element, last: place.Rect, next: place.Rect, mut sizes: bool) -> bool needs { Traveller } {
+    let answered = true
+    for part in parts_of(last, next, sizes) {
+        let answer = match part { .Place => Traveller.move_to(w, next.x, next.y), .Size => Traveller.resize_to(w, next.w, next.h) }
+        if answer.is_silent() { answered = false }
+        // A window that cannot be sized still glides to its place.
+        if part == .Size && answer != .Done && !answer.is_silent() { sizes = false }
+    }
+    answered
+}
+
+/// Moves windows of other apps, one at a time.
+pub shareable service Glider {
+    /// Takes a window from one frame to another, in the top-left system. With `animated` off it is set
+    /// at once. Waits for a glide that is still running, which then ends quickly, and for the window
+    /// to arrive: half a second at most, if the app answers. So it belongs on a worker.
+    fn glide(w: Element, from: place.Rect, to: place.Rect, animated: bool, frames_per_second: i64) -> Landing
+}
+
+/// The glides so far. One thing behind one lock, because the loop can only hold a layer that keeps
+/// one thing.
+pub struct Road {
+    /// The glide asked for last, and its window.
+    priv ticket: u64
+    priv window: Option<Element>
+    /// The glide that ended last. They go one after another, in the order they were asked for, so an
+    /// older one never sets its frame after a newer one.
+    priv ended: u64
+}
+
+/// The time between two looks of a glide that waits for its turn. The one before it ends within a step.
+priv const QUEUE_MS: i64 = 4
+
+pub layer Glider.Live: Glider needs { Traveller, mac.Value, std.sys.Clock } {
+    let road: std.sync.Mutex<Road> = std.sync.Mutex.new(Road { ticket: 0, window: .None, ended: 0 })
+
+    fn glide(w: Element, from: place.Rect, to: place.Rect, animated: bool, frames_per_second: i64) -> Landing {
+        let ticket = road.with { mut r => take_ticket(mut r, w) }
+        wait_for_turn(road, ticket)
+        let landing = go(road, ticket, w, from, to, if animated { tick_of(frames_per_second) } else { 0.0 })
+        road.with { mut r => r.finish(ticket) }
+        landing
+    }
+}
+
+priv fn wait_for_turn(road: std.sync.Mutex<Road>, ticket: u64) needs { std.sys.Clock } {
+    while true {
+        let ready = road.with { mut r => r.ended + 1 == ticket }
+        if ready { return }
+        std.sys.Clock.sleep(std.time.millis(QUEUE_MS))
+    }
+}
+
+/// The glide whose turn it is. Without a tick the frame is set at once.
+priv fn go(road: std.sync.Mutex<Road>, ticket: u64, w: Element, from: place.Rect, to: place.Rect, tick: f64) -> Landing needs { Traveller, mac.Value, std.sys.Clock } {
+    let first = road.with { mut r => r.way(ticket, w) }
+    if first == .Leave { return .TakenOver }
+    if tick <= 0.0 { return .Landed { frame: Traveller.land(w, to) } }
+    travel(w, from, to, tick) { road.with { mut r => r.way(ticket, w) } }
+}
+
+/// Keeps the window, so that a handle that is used again for another one is never taken for it.
+priv fn take_ticket(mut r: Road, w: Element) -> u64 needs { mac.Value } {
+    let held = w.keep()
+    if r.window is .Some(old) { old.let_go() }
+    r.window = .Some(held)
+    r.ticket += 1
+    r.ticket
+}
+
+priv fn Road.way(r: Road, ticket: u64, w: Element) -> Way needs { mac.Value } {
+    if r.ticket == ticket { return .GoOn }
+    match r.window { .Some(other) => if other.is(w) { .Leave } else { .Land }, .None => .Land }
+}
+
+priv fn Road.finish(mut r: Road, ticket: u64) needs { mac.Value } {
+    r.ended = ticket
+    if r.ticket != ticket { return }
+    if r.window is .Some(w) { w.let_go() }
+    r.window = .None
+}

@@ -1,0 +1,59 @@
+/// How long ago something was, in words: "3 months ago".
+namespace cleaner
+
+/// A time, and by how many seconds the user's clocks are ahead of UTC at that time.
+@derive(Copy, Eq, Show)
+pub struct Moment { pub at: std.time.Timestamp, pub offset: i64 }
+
+priv const SECOND: i64 = 1_000_000_000
+
+/// The number and its largest unit that is not zero, counted back or forward from `now` on the calendar.
+/// Part units do not count: 47 hours are 1 day.
+pub fn ago(then: Moment, now: Moment) -> str {
+    let past = then.at.ns <= now.at.ns
+    let (n, unit) = span(then, now)
+    let words = if n == 1 { "1 $unit" } else { "$n ${unit}s" }
+    if past && n > 0 { "$words ago" } else { "in $words" }
+}
+
+priv fn span(then: Moment, now: Moment) -> (i64, str) {
+    let months = months_between(then, now)
+    if months >= 12 { return (months / 12, "year") }
+    if months > 0 { return (months, "month") }
+    let back = if then.at.ns <= now.at.ns { 1 } else { -1 }
+    // Whole days go by the clock on the wall, the rest by the time that went by.
+    let wall = back * (now.at.ns - then.at.ns + (now.offset - then.offset) * SECOND) / SECOND
+    let days = wall / 86_400
+    if days >= 7 { return (days / 7, "week") }
+    if days > 0 { return (days, "day") }
+    let seconds = back * (now.at.ns - then.at.ns) / SECOND
+    if seconds >= 3_600 { return (seconds / 3_600, "hour") }
+    if seconds >= 60 { return (seconds / 60, "minute") }
+    (seconds, "second")
+}
+
+/// The whole months from `now` back or forward to `then`. A month from the 31st ends on the last day of a
+/// shorter one.
+priv fn months_between(then: Moment, now: Moment) -> i64 {
+    let a = std.time.at_offset(now.at, now.offset)
+    let b = std.time.at_offset(then.at, then.offset)
+    let way = if then.at.ns <= now.at.ns { -1 } else { 1 }
+    let most = way * ((b.date.year.to_i64() - a.date.year.to_i64()) * 12 + b.date.month.to_i64() - a.date.month.to_i64())
+    if most <= 0 { return 0 }
+    let reached = std.time.add_months(a.date, way * most)
+    let apart = (std.time.days_from_civil(b.date) - std.time.days_from_civil(reached)) * 86_400 * SECOND + since_midnight(then) - since_midnight(now)
+    if way * apart < 0 { most - 1 } else { most }
+}
+
+priv fn since_midnight(m: Moment) -> i64 { std.i64.rem_floor(m.at.ns + m.offset * SECOND, 86_400 * SECOND) }
+
+/// When an app was last opened, or a folder last changed.
+pub fn opened(then: Option<Moment>, now: Moment) -> str {
+    let at = then ?? return "Never"
+    if now.at.ns - at.at.ns < 3_600 * SECOND { "Just now" } else { ago(at, now) }
+}
+
+/// When a scan was done, beside its number.
+pub fn measured(then: Moment, now: Moment) -> str {
+    if now.at.ns - then.at.ns < 60 * SECOND { "Measured just now" } else { "Measured ${ago(then, now)}" }
+}

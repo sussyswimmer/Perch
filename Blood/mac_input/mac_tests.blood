@@ -1,0 +1,227 @@
+/// What can be seen of macOS without a permission and without changing anything. Nothing here posts an
+/// event, moves the pointer or takes a key that anyone uses.
+namespace mac_input
+
+extern service Seat { fn is_main() -> i32 = "pthread_main_np" }
+
+@target(os: "macos")
+test "a key event reads back as it was made" {
+    provide { mac.Tap, mac.Pool, Posts, Reads, Threads } {
+        let source = Posts.source(0)
+        assert source is .Some(_)
+        if source is .Some(s) { Posts.mark(s, OURS) }
+        let .Some(e) = Posts.key(source, KEY_V, true) else { assert false; return }
+        mac.Tap.set_flags(e, COMMAND | SHIFT)
+        let units = std.utf16.utf8_to_utf16("é")
+        Posts.text(e, units.len(), units)
+        let seen = read_event(mac.KEY_DOWN, e, true)
+        assert mac.Tap.kind(e) == mac.KEY_DOWN
+        assert seen.code == KEY_V
+        assert seen.held() == COMMAND | SHIFT
+        assert seen.typed.text() == "é"
+        assert seen.ours
+        assert !seen.again
+        assert seen.now > 0.0
+        assert read_event(mac.KEY_DOWN, e, false).typed.count == 0
+        mac.Pool.let_go(e)
+        if source is .Some(s) { mac.Pool.let_go(s) }
+    }
+}
+
+@target(os: "macos")
+test "a turned wheel is written back" {
+    provide { mac.Tap, mac.Pool, Posts, Reads, Threads } {
+        let .Some(e) = Posts.wheel(.None, 1, 2, 3, -1, 0) else { assert false; return }
+        let before = read_event(mac.SCROLL, e, false)
+        assert before.lines_y == 3
+        assert before.lines_x == -1
+        assert !before.gliding
+        assert !before.ours
+        let after = before
+        after.lines_y = -3
+        after.points_y = -before.points_y
+        after.turned = true
+        write_back(e, before, after)
+        let seen = read_event(mac.SCROLL, e, false)
+        assert seen.lines_y == -3
+        assert seen.lines_x == -1
+        assert seen.points_y == -before.points_y
+        mac.Pool.let_go(e)
+    }
+}
+
+@target(os: "macos")
+test "a click reads back with its place and count" {
+    provide { mac.Tap, mac.Pool, Posts, Reads, Threads } {
+        let .Some(e) = Posts.mouse(.None, mac.OTHER_DOWN, objc.CgPoint { x: 12.0, y: 34.0 }, 2) else { assert false; return }
+        mac.Tap.set_number(e, FIELD_CLICKS, 2)
+        let seen = read_event(mac.OTHER_DOWN, e, false)
+        assert seen.x == 12.0
+        assert seen.y == 34.0
+        assert seen.button == 2
+        assert seen.clicks == 2
+        mac.Pool.let_go(e)
+    }
+}
+
+@target(os: "macos")
+test "the keyboard and the pointer tell how they are" {
+    provide { mac.Tap, mac.Pool, Posts, Reads, Threads } {
+        let _ = modifiers()
+        let _ = secure_input()
+        let _ = button_held()
+        let _ = Reads.trusted()
+        // Nobody holds F18 here: no keyboard of a Mac without Perch has it under Caps Lock.
+        assert !Reads.key_down(AT_KEYBOARD, KEY_F18)
+        assert pointer_idle() >= 0.0
+        let (x, y) = pointer_place()
+        assert x.is_finite() && y.is_finite()
+        assert uptime() > 0.0
+    }
+}
+
+@target(os: "macos")
+test "a tap starts and stops, or is refused" {
+    provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads, std.Unsafe } {
+        let inbox = mac.Inbox.open() catch { _ => { assert false; return } }
+        let taps = Taps.open(inbox)
+        // No stage is on, so no tap is needed.
+        assert taps.follow()
+        assert !taps.running()
+        let _ = taps.desk({ mut d => d.typing = true })
+        for _ in 0..3 {
+            let up = taps.follow()
+            assert up == taps.running()
+            // At once, and once more after its thread had time to begin.
+            taps.stop()
+            assert !taps.running()
+            if taps.follow() { let _ = Threads.rest(50000) }
+            taps.stop()
+        }
+        // Nothing was typed, so there is nothing to take back.
+        assert taps.hits().take_back(1, 3) is .None
+        taps.close()
+        taps.close()
+        assert taps.desk({ mut d => d.writer }) is .None
+        inbox.close()
+    }
+}
+
+extern service MakeEvent {
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn other(c: objc.ObjcClass, kind: u64, move at: objc.CgPoint, flags: u64, time: f64, window: i64, context: Option<mac.Obj>, subtype: i16, data: i64, more: i64) -> Option<mac.Obj>
+    @objc("CGEvent") fn plain(e: mac.Obj) -> Option<mac.Obj>
+}
+
+priv fn special_event(subtype: i16, data: i64) -> Option<mac.Obj> needs { Reads, MakeEvent } {
+    MakeEvent.plain(MakeEvent.other(Reads.cls(), mac.SYSTEM_KEY.to_u64(), objc.CgPoint { x: 0.0, y: 0.0 }, 0, 0.0, 0, .None, subtype, data, -1)?)
+}
+
+@target(os: "macos")
+test "a special key reads back" {
+    provide { Seat, MakeEvent, mac.Tap, mac.Pool, Reads, Threads } {
+        mac.pooled({ =>
+            let play = 16i64 << 16 | 0xA00
+            let .Some(key) = special_event(SPECIAL_KEYS, play) else { assert false; return }
+            assert read_event(mac.SYSTEM_KEY, key, false).special == play
+            let .Some(other) = special_event(7, play) else { assert false; return }
+            assert read_event(mac.SYSTEM_KEY, other, false).special == 0
+            // Caps Lock. Anywhere else this ends the program.
+            if Seat.is_main() == 0 { return }
+            let caps = 4i64 << 16 | 0xA00
+            let .Some(lock) = special_event(SPECIAL_KEYS, caps) else { assert false; return }
+            assert read_event(mac.SYSTEM_KEY, lock, false).special == caps
+        })
+    }
+}
+
+@target(os: "macos")
+test "the special keys have a tap of their own, or are refused" {
+    provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads, std.Unsafe } {
+        let inbox = mac.Inbox.open() catch { _ => { assert false; return } }
+        let taps = Taps.open(inbox)
+        let _ = taps.desk({ mut d => d.media = true })
+        let up = taps.follow()
+        assert up == Reads.trusted()
+        assert up == taps.running()
+        assert up == (taps.special is .Some(_))
+        // No thread for them.
+        assert taps.line is .None
+        let first = taps.special
+        assert taps.follow() == up
+        assert taps.special == first
+        let _ = taps.desk({ mut d => d.typing = true })
+        assert taps.follow() == up
+        // The other stages get theirs beside it.
+        assert taps.special == first
+        assert up == (taps.line is .Some(_))
+        let _ = taps.desk({ mut d => d.media = false })
+        assert taps.follow() == up
+        assert taps.special is .None
+        assert up == (taps.line is .Some(_))
+        // Nobody else lets its box go.
+        if first is .Some(l) { assert line_inner(l.number) is .None; assert !l.running() }
+        taps.close()
+        assert !taps.running()
+        inbox.close()
+    }
+}
+
+@target(os: "macos")
+test "a hot key is taken and given back" {
+    provide { HotKeyCalls, mac.Pipe } {
+        let inbox = mac.Inbox.open() catch { _ => { assert false; return } }
+        let keys = HotKeys.open(inbox)
+        // F18 with every modifier: nobody has it.
+        let combo = Combo { code: KEY_F18.to_u32(), mods: COMBO_COMMAND | COMBO_OPTION | COMBO_CONTROL | COMBO_SHIFT }
+        assert keys.take(combo, 900)
+        assert keys.holds(900)
+        assert keys.take(combo, 900)
+        keys.let_go(900)
+        assert !keys.holds(900)
+        keys.close()
+        inbox.close()
+    }
+}
+
+@target(os: "macos")
+test "the layout names its keys" {
+    provide { Seat, Layouts, mac.Value, mac.Text, mac.Pool, Threads, std.Unsafe } {
+        // macOS stops a program that asks for the layout on another thread.
+        if Seat.is_main() == 0 { return }
+        let keys = typed_keys()
+        if !keys.is_empty() {
+            assert keys.len() == 128
+            assert keys[KEY_V.to_u64()] != ""
+            assert keys[KEY_ESCAPE.to_u64()] == ""
+            let with_command = command_keys()
+            assert with_command.len() == 128
+            assert key_for(with_command, "q") is .Some(_) && key_for(with_command, "v") is .Some(_)
+        }
+        for s in system_shortcuts() { assert s.code >= 0 }
+        let taps = Taps.open(mac.Inbox { reader: -1, writer: -1 })
+        taps.read_keys()
+        assert taps.desk({ mut d => d.keys.letters }) == .Some(letters_of(command_keys()))
+    }
+}
+
+@target(os: "macos")
+test "the speed of the pointer is read" {
+    provide { Speeds, mac.Text, mac.Pool } {
+        // A Mac without a mouse driver says nothing.
+        if pointer_speed(.Mouse) is .Some(v) { assert v.is_finite() }
+        if pointer_speed(.Trackpad) is .Some(v) { assert v.is_finite() }
+    }
+}
+
+@target(os: "macos")
+test "trackpads are listened to and left alone again" {
+    provide { Touches, Threads, mac.Loader, mac.Pool, mac.Class, mac.Value, mac.Pipe, objc.Runtime, std.Unsafe } {
+        let inbox = mac.Inbox.open() catch { _ => { assert false; return } }
+        if Trackpads.start(3, inbox) is .Some(t) {
+            t.want(4)
+            t.stop()
+        }
+        inbox.close()
+    }
+}

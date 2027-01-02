@@ -1,0 +1,23 @@
+/// Memory shared with threads of macOS, which Blood's own values cannot be.
+namespace mac_sound
+
+pub shareable extern service Memory {
+    fn zeroed(count: std.ffi.CSize, size: std.ffi.CSize) -> u64 = "calloc"
+    fn free(at: u64) = "free"
+    fn copy_out(@ptr mut to: [f32], from: u64, bytes: std.ffi.CSize) -> u64 = "memcpy"
+    @c_symbol("free") fn freeing() -> std.ffi.CFn<fn(u64) -> ()>
+    fn time(from: u64, nanoseconds: i64) -> u64 = "dispatch_time"
+    fn later(at: u64, queue: mac.Obj, context: u64, body: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_after_f"
+}
+
+priv const ONE_SECOND: i64 = 1000000000
+
+/// The address of `bytes` zeroed bytes, or 0 when there is no memory.
+priv fn room(bytes: u64) -> u64 needs { Memory } { Memory.zeroed(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(bytes)) }
+
+/// Frees `at` in a second. A sound thread that was stopped can still be in its last turn, and
+/// nobody should have to wait for it.
+priv fn free_later(at: u64) needs { Memory, mac.Queue } {
+    if at == 0 { return }
+    Memory.later(Memory.time(0, ONE_SECOND), mac.Queue.global(0, 0), at, Memory.freeing())
+}

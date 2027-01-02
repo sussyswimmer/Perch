@@ -1,0 +1,51 @@
+/// The desktop picture, made small enough to take colours from.
+namespace settings
+
+/// How many points a side the picture is made small to before its colours are read.
+pub const SWATCH: u64 = 24
+
+/// The picture as `SWATCH` by `SWATCH` points, each the average of what it covers. `rgba` has four
+/// bytes for each point, row by row. Empty for a picture that does not have as many.
+pub fn swatch(width: u64, height: u64, rgba: [u8]) -> Vec<layout.Rgb> {
+    if width == 0 || height == 0 || rgba.len() < width * height * 4 { return [] }
+    let out: Vec<layout.Rgb> = []
+    for y in 0u64..SWATCH {
+        for x in 0u64..SWATCH { out.push(mean(width, rgba, span(x, width), span(y, height))) }
+    }
+    out
+}
+
+/// The first point a part covers and the one after its last, which is at least one further on.
+priv fn span(at: u64, side: u64) -> (u64, u64) {
+    let from = at * side / SWATCH
+    (from, std.num.max(from + 1, (at + 1) * side / SWATCH))
+}
+
+priv fn mean(width: u64, rgba: [u8], across: (u64, u64), down: (u64, u64)) -> layout.Rgb {
+    let (r, g, b, n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for y in down.0..down.1 {
+        for x in across.0..across.1 {
+            let at = (y * width + x) * 4
+            r += rgba[at].to_f64()
+            g += rgba[at + 1].to_f64()
+            b += rgba[at + 2].to_f64()
+            n += 255.0
+        }
+    }
+    layout.Rgb { r: r / n, g: g / n, b: b / n }
+}
+
+/// The looks a desktop picture gives, in the order of their swatches: greys, deep and bright. One
+/// without a name stands for a picture that could not be read.
+pub fn wallpaper_looks(width: u64, height: u64, rgba: [u8]) -> Vec<layout.Look> {
+    let pixels = swatch(width, height, rgba)
+    let none = layout.palettes()[0].clone()
+    none.palette = ""
+    [(l ?? none).clone() for l in [layout.Look.matching(pixels), layout.Look.tinted(pixels, false), layout.Look.tinted(pixels, true)]]
+}
+
+/// The file with the frames of a moving icon, which lies beside its still picture.
+pub fn film_of(picture: str) -> str {
+    let dot = picture.rfind(".") ?? 0
+    "${if dot > 0 { picture[0..dot] } else { picture }}.film.png"
+}

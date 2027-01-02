@@ -1,0 +1,41 @@
+/// What the clay and glass arrivals need to know of the screen they play on, and the curves both
+/// move along.
+namespace mac_views
+
+/// The screen an arrival plays on. Everything is in points, and y goes up.
+@derive(Copy, Eq, Show)
+pub struct Stage {
+    pub width: f64
+    pub height: f64
+    /// One unit: every size in an arrival is a number of these.
+    pub u: f64
+    /// The middle of the notch.
+    pub notch_x: f64
+    pub notch_y: f64
+    /// Where the picture comes to rest.
+    pub rest_x: f64
+    pub rest_y: f64
+    pub card_width: f64
+    pub card_height: f64
+    /// The white edge around the picture.
+    pub edge: f64
+    /// When it starts to go back, in seconds from the start.
+    pub leave: f64
+}
+
+/// Every number is a number and the screen has a size. An arrival is not built otherwise.
+pub fn Stage.sound(s: Stage) -> bool {
+    for v in [s.notch_x, s.notch_y, s.rest_x, s.rest_y, s.edge, s.leave] { if !v.is_finite() { return false } }
+    for v in [s.width, s.height, s.u, s.card_width, s.card_height] { if !v.is_finite() || v <= 0.0 { return false } }
+    true
+}
+
+/// Slow at both ends.
+fn smooth(v: f64) -> f64 { v * v * (3.0 - 2.0 * v) }
+
+/// A spring let go at time zero, from 0 toward 1.
+fn sprung(t: f64, damping: f64, speed: f64) -> f64 {
+    if !(t > 0.0) { return 0.0 }
+    let wd = speed * (1.0 - damping * damping).sqrt()
+    1.0 - (-damping * speed * t).exp() * ((wd * t).cos() + damping * speed / wd * (wd * t).sin())
+}

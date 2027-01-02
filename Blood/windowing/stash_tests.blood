@@ -1,0 +1,137 @@
+namespace windowing
+
+fn stashed(key: u64, side: Side, shown: place.Rect, hidden: place.Rect) -> Stashed { Stashed { key, pid: 100 + key.to_i32(), side, shown, hidden } }
+
+test "a stashed window waits past the edge with a strip showing, and comes out whole" {
+    let d = alone()
+    d.gap = 8.0
+    let win = box(300.0, 200.0, 800.0, 500.0)
+    let left = sure(d.hidden_frame(win, .Left, d.all[0]))
+    assert left == box(-782.0, 200.0, 800.0, 500.0) && left.right() == 18.0
+    assert d.shown_frame(win, left, .Left, d.all[0]) == box(8.0, 200.0, 800.0, 500.0)
+    let right = sure(d.hidden_frame(win, .Right, d.all[0]))
+    assert right == box(1422.0, 200.0, 800.0, 500.0)
+    assert d.shown_frame(win, right, .Right, d.all[0]) == box(632.0, 200.0, 800.0, 500.0)
+    // Too tall and too low for the display: it is made to fit.
+    let tall = box(300.0, 700.0, 2000.0, 1000.0)
+    let parked = sure(d.hidden_frame(tall, .Right, d.all[0]))
+    assert parked == box(1422.0, 24.0, 2000.0, 876.0)
+    assert d.shown_frame(tall, parked, .Right, d.all[0]) == box(-8.0, 24.0, 1440.0, 876.0)
+}
+
+test "no window is stashed at an edge another display goes on past" {
+    let d = three()
+    let win = box(300.0, 300.0, 800.0, 400.0)
+    assert d.hidden_frame(win, .Left, d.all[0]) is .None && d.hidden_frame(win, .Right, d.all[0]) is .None
+    assert d.hidden_frame(win, .Right, d.all[1]) is .Some(_) && d.hidden_frame(win, .Left, d.all[1]) is .None
+    assert d.hidden_frame(win, .Left, d.all[2]) is .Some(_)
+    // One that only touches at a corner is not in the way.
+    let apart = Desk { all: [screen(1, 0.0, 0.0, 1440.0, 900.0), screen(2, 1440.0, 900.0, 1920.0, 1080.0)] }
+    assert apart.hidden_frame(win, .Right, apart.all[0]) is .Some(_)
+    // The number of the display decides, so the order does not.
+    assert d.target_stash(.StashLeft, win) is .None
+}
+
+/// The stash's own way through `target`.
+priv fn Desk.target_stash(d: Desk, a: Action, win: place.Rect) -> Option<place.Rect> { Mover {}.target(d, a, 1, win, .None) }
+
+test "the strip brings a window out, and leaving it sends it back" {
+    let (s, d) = (Stash {}, alone())
+    let (shown, hidden) = (box(0.0, 200.0, 800.0, 500.0), box(-782.0, 200.0, 800.0, 500.0))
+    s.add(stashed(1, .Left, shown, hidden))
+    assert s.touched(d, 300.0, 300.0) == [] && s.touched(d, 2.0, 300.0) == []
+    assert s.touched(d, 0.0, 199.0) == [] && s.touched(d, 0.0, 701.0) == []
+    assert s.touched(d, 1.0, 300.0) == [.Out(1)] && s.touched(d, 0.0, 200.0) == [.Out(1)]
+    let e = s.comes_out(1, 55, 9, 10.0)
+    assert e is .Some(x) && x.shown == shown && x.app_before() == 55
+    assert s.comes_out(1, 55, 9, 10.0) is .None
+    // Within 28 points of it, it stays.
+    assert s.touched(d, 0.0, 300.0) == [] && s.touched(d, 827.0, 300.0) == [] && s.touched(d, 400.0, 173.0) == []
+    assert s.touched(d, 829.0, 300.0) == [.Back(1)]
+    assert s.goes_back(1, shown, 11.0) is .Some(b) && b.hidden == hidden && b.app_before() == 55
+    assert s.touched(d, 829.0, 300.0) == [] && s.touched(d, 1.0, 300.0) == [.Out(1)]
+}
+
+test "the right edge has its own strip" {
+    let (s, d) = (Stash {}, alone())
+    s.add(stashed(1, .Right, box(640.0, 200.0, 800.0, 500.0), box(1422.0, 200.0, 800.0, 500.0)))
+    assert s.touched(d, 1430.0, 300.0) == [] && s.touched(d, 1438.0, 300.0) == [.Out(1)]
+}
+
+test "only one window comes out at a time" {
+    let (s, d) = (Stash {}, alone())
+    s.add(stashed(1, .Left, box(0.0, 200.0, 800.0, 500.0), box(-782.0, 200.0, 800.0, 500.0)))
+    s.add(stashed(2, .Left, box(0.0, 400.0, 600.0, 300.0), box(-582.0, 400.0, 600.0, 300.0)))
+    assert s.touched(d, 0.0, 450.0) == [.Out(1)]
+}
+
+test "a window moved while it was out stays there and is stashed no longer" {
+    let s = Stash {}
+    let (shown, hidden) = (box(0.0, 200.0, 800.0, 500.0), box(-782.0, 200.0, 800.0, 500.0))
+    s.add(stashed(1, .Left, shown, hidden))
+    let _ = s.comes_out(1, 55, 9, 10.0)
+    // Still gliding out, it is not one the person moved.
+    assert s.goes_back(1, box(-300.0, 200.0, 800.0, 500.0), 10.3) is .Some(_)
+    let _ = s.comes_out(1, 55, 9, 20.0)
+    assert s.goes_back(1, box(300.0, 200.0, 800.0, 500.0), 21.0) is .None
+    assert s.is_empty() && s.record() is .None
+}
+
+test "the app before is not Perch and not the app of the window" {
+    let s = Stash {}
+    s.add(stashed(1, .Left, box(0.0, 0.0, 10.0, 10.0), box(-9.0, 0.0, 10.0, 10.0)))
+    assert s.comes_out(1, 101, 9, 1.0) is .Some(e) && e.app_before() == 0
+    let _ = s.goes_back(1, box(0.0, 0.0, 10.0, 10.0), 1.1)
+    assert s.comes_out(1, 9, 9, 2.0) is .Some(f) && f.app_before() == 0
+}
+
+test "where the app let the window go is where it waits and where it is out" {
+    let s = Stash {}
+    let (shown, hidden) = (box(0.0, 200.0, 800.0, 500.0), box(-782.0, 200.0, 800.0, 500.0))
+    s.add(stashed(1, .Left, shown, hidden))
+    s.landed(1, hidden, box(-760.0, 200.0, 800.0, 500.0), 1.0)
+    assert s.entry(1) is .Some(e) && e.hidden.x == -760.0
+    let _ = s.comes_out(1, 0, 9, 2.0)
+    s.landed(1, shown, box(0.0, 200.0, 820.0, 500.0), 2.3)
+    assert s.entry(1) is .Some(f) && f.shown.w == 820.0
+    // Another window's landing changes nothing.
+    s.landed(2, shown, box(5.0, 5.0, 5.0, 5.0), 2.3)
+    assert s.entry(1) is .Some(g) && g.shown.w == 820.0
+}
+
+test "the file has every window until it is back on the display" {
+    let s = Stash {}
+    let (shown, hidden) = (box(0.0, 200.0, 800.0, 500.0), box(-782.0, 200.0, 800.0, 500.0))
+    s.add(stashed(1, .Left, shown, hidden))
+    let text = s.record() ?? ""
+    assert text == "[{\"pid\":101,\"shown\":[0.0,200.0,800.0,500.0],\"hidden\":[-782.0,200.0,800.0,500.0]}]"
+    assert read_kept(text) == [Lost { pid: 101, shown, hidden }]
+    // On its way back it is stashed no longer, but the file still knows it.
+    let _ = s.bring_back(1)
+    assert s.is_empty() && s.record() == .Some(text) && s.away().len() == 1
+    s.landed(1, shown, shown, 3.0)
+    assert s.record() is .None
+}
+
+test "what the Swift app saved is read, and nonsense is not" {
+    let swift = "[{\"pid\":4711,\"shown\":[0,125,900,600],\"hidden\":[-882,125,900,600]},{\"pid\":1,\"shown\":[1,2],\"hidden\":[1,2,3,4]}]"
+    assert read_kept(swift) == [Lost { pid: 4711, shown: box(0.0, 125.0, 900.0, 600.0), hidden: box(-882.0, 125.0, 900.0, 600.0) }]
+    assert read_kept("") == [] && read_kept("{}") == [] && read_kept("[{\"pid\":1}]") == []
+}
+
+test "the windows of an earlier Perch stay in the file until they were looked for" {
+    let s = Stash { lost: [Lost { pid: 4711, shown: box(0.0, 125.0, 900.0, 600.0), hidden: box(-882.0, 125.0, 900.0, 600.0) }] }
+    assert s.record() is .Some(_) && s.is_empty()
+    s.add(stashed(1, .Left, box(0.0, 0.0, 10.0, 10.0), box(-9.0, 0.0, 10.0, 10.0)))
+    assert read_kept(s.record() ?? "").len() == 2
+}
+
+test "the lost window is the one at the edge, or the one that was on its way there" {
+    let l = Lost { pid: 1, shown: box(0.0, 125.0, 900.0, 600.0), hidden: box(-882.0, 125.0, 900.0, 600.0) }
+    let other = box(200.0, 125.0, 900.0, 600.0)
+    assert l.among([.Some(other), .None, .Some(box(-880.0, 130.0, 900.0, 600.0))]) == .Some(2)
+    assert l.among([.Some(other), .Some(box(-400.0, 125.0, 900.0, 600.0))]) == .Some(1)
+    // One that is on the display is left where it is, and so is one of another size.
+    assert l.among([.Some(other), .Some(box(0.0, 125.0, 900.0, 600.0))]) is .None
+    assert l.among([.Some(box(-400.0, 125.0, 500.0, 600.0))]) is .None
+}

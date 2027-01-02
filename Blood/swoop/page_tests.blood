@@ -1,0 +1,45 @@
+/// Which web addresses a model may open. Every answer here is the one of the Swift original.
+namespace swoop
+
+fn page_of(said: str) -> str { match page(said) { .Some(found) => "${found.address} ${found.host}", .None => "no" } }
+
+test "web addresses" {
+    for (said, found) in [
+        ("https://example.com", "https://example.com example.com")
+        ("example.com/a b", "https://example.com/a%20b example.com")
+        ("  https://example.com/a?q=x y#z ", "https://example.com/a?q=x%20y#z example.com")
+        ("http://EXAMPLE.com:080/", "http://EXAMPLE.com:080/ EXAMPLE.com")
+        ("localhost:3000", "https://localhost:3000 localhost")
+        ("https://é.example/ü?ä", "https://xn--9ca.example/%C3%BC?%C3%A4 xn--9ca.example")
+        ("https://[::1]:8080/", "https://[::1]:8080/ ::1")
+        ("https://a..b/", "https://a..b/ a..b")
+        ("https://example.com/%20é", "https://example.com/%2520%C3%A9 example.com")
+    ] { assert page_of(said) == found }
+}
+
+test "addresses that are not for the web, or carry a name and a password" {
+    for said in [
+        "ftp://example.com", "file:///etc/passwd", "javascript:alert(1)", "https://user:pw@example.com/", "https://", "https:///path", "mailto:a@b.c", ""
+    ] { assert page_of(said) == "no" }
+}
+
+test "two hyphens in the third and fourth place of a part" {
+    // A sign beyond the first 65,536 takes two places.
+    for said in ["https://ab--é.com", "https://\u{1F600}--y.com", "https://é-.com", "https://-é.com"] { assert page_of(said) == "no" }
+    assert page_of("https://a\u{1F600}--z.com") == "https://xn--a--z-v973c.com xn--a--z-v973c.com"
+    assert page_of("https://ab--cd.com") == "https://ab--cd.com ab--cd.com"
+}
+
+test "a name that holds a sign nobody sees is no name" {
+    for sign in ["\u{115F}", "\u{1160}", "\u{17B4}", "\u{1806}", "\u{180E}", "\u{2061}", "\u{206A}", "\u{206F}", "\u{3164}", "\u{FFA0}", "\u{1D173}"] {
+        assert page_of("https://exam${sign}ple.com/") == "no"
+        assert page_of("example.com$sign") == "no"
+    }
+    // These two have always been left out of a name without a word.
+    assert page_of("https://exam\u{200B}ple.com/") == "https://example.com/ example.com"
+    assert page_of("https://exam\u{AD}ple.com/") == "https://example.com/ example.com"
+}
+
+test "a wide wave in a name is a wave" {
+    assert page_of("https://a\u{FF5E}b.com/") == "https://a~b.com/ a~b.com"
+}

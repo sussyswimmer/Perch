@@ -1,0 +1,269 @@
+/// A whole request over the bridge: the model's answers are written by hand, the loop and the Mac are played,
+/// and what lies between them is real. No deed reaches the Mac without the yes it needs.
+namespace hand_mac
+
+/// The Mac of a test, and all that was done to it.
+struct Stage {
+    answers: Vec<str> = []
+    under: hand.Under = hand.Under {}
+    log: Vec<str> = []
+    /// The person stops it when a line beginning with this is written.
+    stop_on: str = ""
+}
+
+priv fn write(stage: u64, stop: mac.Halt, line: str) needs { mac_input.Threads } {
+    let ends = held<Stage, bool>(stage, { mut t => t.log.push(line.clone()); t.stop_on != "" && line.starts_with(t.stop_on) }) ?? false
+    if ends { stop.raise() }
+}
+
+priv fn screen() -> hand.Glass { hand.Glass { id: 7, area: swoop.Area { x: 0.0, y: 0.0, width: 400.0, height: 300.0 } } }
+
+/// The person's side is that of `Body`. What macOS would do is written down.
+layer OnStage(stage: u64, run: u64, bridge: u64, stop: mac.Halt, turn: mac.Turn, door: mac.Door): hand.Machine needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
+    fn stopped() -> bool { stop.is_raised() }
+    fn waits() -> bool { held<Bridge, bool>(bridge, { mut b => b.waits }) ?? false }
+    fn unread() -> bool { held<Bridge, bool>(bridge, { mut b => !b.words.is_empty() }) ?? false }
+    fn heard() -> Vec<str> { held<Bridge, Vec<str>>(bridge, { mut b => std.mem.replace(mut b.words, []) }) ?? [] }
+    fn show(step: str) { let _ = tell_loop(bridge, run, door, .Step { run, text: step.clone() }) }
+    fn put(question: str, kind: swoop.Kind) -> hand.Reply { put_question(bridge, run, stop, door, question, kind) }
+    fn now() -> f64 { clock() }
+    fn sleep(seconds: f64) {}
+    fn date() -> str { "Friday, January 1, 2027 at 9:41 AM" }
+    fn trusted() -> bool { true }
+    fn sees() -> bool { true }
+    fn locked() -> bool { false }
+    fn secure() -> bool { false }
+    fn front() -> Option<hand.Front> { .Some(hand.Front { pid: 50, app: "com.apple.mail", name: "Mail" }) }
+    fn own_pid() -> i32 { 1 }
+    fn title(pid: i32) -> str { "Inbox" }
+    fn under(at: swoop.Spot) -> hand.Under { held<Stage, hand.Under>(stage, { mut t => t.under.clone() }) ?? hand.Under {} }
+    fn fields(app: hand.Front) -> hand.Fields { hand.Fields {} }
+    fn is_perch(at: swoop.Spot) -> bool { ask_for_perch(bridge, stop, door, at) }
+    fn middle(pid: i32) -> Option<swoop.Spot> { .Some(swoop.Spot { x: 100.0, y: 100.0 }) }
+    fn glass(at: swoop.Spot) -> Option<hand.Glass> { .Some(screen()) }
+    fn glass_of(id: u32) -> hand.Glass { screen() }
+    fn wake(pid: i32) -> bool { true }
+    fn let_sleep(pids: [i32]) { for pid in pids { write(stage, stop, "sleep $pid") } }
+    fn picture(display: u32, part: Option<swoop.Area>, size: hand.Size) -> hand.Taken { .Made(swoop.Picture { jpeg: [1u8, 2u8, 3u8], width: 400, height: 300 }) }
+    fn square() -> Option<swoop.Picture> { .None }
+    fn close_folder() -> bool { take_away(bridge, run, stop, door, .Folder) }
+    fn hide_launcher() -> bool { take_away(bridge, run, stop, door, .Launcher) }
+    fn owner(code: u16, mods: swoop.Mods) -> Option<str> { .None }
+    fn take_turn() -> bool { wait_for_turn(turn, stop) }
+    fn give_turn() { turn.give() }
+    fn pointer() -> swoop.Spot { swoop.Spot { x: 200.0, y: 200.0 } }
+    fn point(at: swoop.Spot) { let _ = tell_loop(bridge, run, door, .Point { run, x: at.x, y: at.y }) }
+    fn aside(on: bool) { step_aside(bridge, run, stop, door, on) }
+    fn mouse(beat: hand.Mouse) { write(stage, stop, match beat.beat { .Moved => "move", .Dragged => "drag", .Down => "down", .Up => "up" }) }
+    fn scroll(at: swoop.Spot, down: i32, across: i32, mods: swoop.Mods) { write(stage, stop, "scroll") }
+    fn code(sign: str) -> Option<u16> { .None }
+    fn press(code: u16, mods: swoop.Mods) { write(stage, stop, "press") }
+    fn key(code: u16, down: bool, mods: swoop.Mods) { write(stage, stop, "key") }
+    fn insert(text: str) { write(stage, stop, "insert $text") }
+    fn open_page(address: str) -> bool { write(stage, stop, "page $address"); true }
+    fn open_app(name: str) -> hand.Opened { open_by_name(bridge, run, stop, door, name) }
+    fn carry(request: swoop.Request, key: std.Redacted<str>) -> swoop.Answer fails { swoop.Halt } {
+        write(stage, stop, "send")
+        let next = held<Stage, Option<str>>(stage, { mut t => if t.answers.is_empty() { Option<str>.None } else { .Some(t.answers.remove(0) ?? "") } }) ?? .None
+        let .Some(text) = next else { fail swoop.Halt.Network { text: "The Internet connection appears to be offline." } }
+        swoop.Answer { status: 200, body: std.bytes.of_str(text) }
+    }
+}
+
+priv fn using(name: str, input: str) -> str { "{\"id\":\"m1\",\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"$name\",\"input\":$input}]}" }
+priv fn says(text: str) -> str { "{\"id\":\"m2\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}" }
+priv const AT: str = r#"{"coordinate":[10,20]}"#
+
+priv fn named(label: str) -> hand.Under { hand.Under { thing: .Some(swoop.Thing { role: "AXButton", label: label.clone(), app: "com.apple.mail", app_name: "Mail" }) } }
+
+/// What the person does when a question comes up.
+enum Person { Replies(hand.Reply), Stops, Never }
+
+/// What came of a request: how it ended, what was done, what was asked, and what the loop was told.
+struct Came { end: hand.End, text: str, log: Vec<str>, asked: u64, told: Vec<hand.Msg> }
+
+fn Came.deeds(c: Came) -> str { std.text.join([line.clone() for line in c.log if line != "send" && line != "move" && !line.starts_with("sleep")], ", ") }
+
+/// Goes through a request on a worker, and plays the loop until it is over.
+fn request(g: Ground, start: hand.Start, stage: u64, person: Person, perch: bool) -> Came needs { mac_input.Threads, mac.Pipe, std.sys.Clock, std.tasks.Tasks } {
+    let (asked, told): (u64, Vec<hand.Msg>) = (0, [])
+    let came: (hand.End, str) = (.Stopped, "")
+    let _ = take_hands(g.bridge, start.run)
+    scope {
+        let worker = fork { on_stage(g, start, stage) }
+        while held<Bridge, bool>(g.bridge, { mut b => b.busy }) ?? false {
+            for m in hear_worker(g.bridge, { _x, _y => perch }) {
+                told.push(m.clone())
+                match m {
+                    .Asks { number, .. } => {
+                        asked += 1
+                        match person {
+                            .Replies(reply) => { let _ = held<Bridge, ()>(g.bridge, { mut b => b.reply = .Some((number, reply.clone())) }) }
+                            .Stops => g.stop.raise()
+                            .Never => {}
+                        }
+                    }
+                    .Aside { on, .. } => if on { let _ = held<Bridge, ()>(g.bridge, { mut b => b.aside = true }) }
+                    _ => {}
+                }
+            }
+            let _ = mac_input.Threads.rest(1000)
+        }
+        came = std.tasks.Task.join_ok(move worker)
+    }
+    let log = held<Stage, Vec<str>>(stage, { mut t => t.log.clone() }) ?? []
+    Came { end: came.0, text: came.1.clone(), log, asked, told }
+}
+
+priv fn on_stage(g: Ground, start: hand.Start, stage: u64) -> (hand.End, str) needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
+    let came: (hand.End, str) = (.Stopped, "")
+    provide { OnStage(stage, start.run, g.bridge, g.stop, g.turn, g.door) } { came = carry_out(start, g.bridge, std.Redacted.new<str>("test-key")) }
+    give_hands(g.bridge)
+    came
+}
+
+priv fn ask_once(person: Person, perch: bool, move stage: Stage) -> Came needs { mac_input.Threads, mac.Pipe, std.sys.Clock, std.tasks.Tasks } {
+    let g = Ground.new(4)
+    request(g, a_start(4), box_of<Stage>(move stage), person, perch)
+}
+
+test "Send is pressed after the yes that came over the bridge, and not before" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let yes = ask_once(.Replies(.Yes), false, Stage { under: named("Send"), answers: [using("left_click", AT), says("Sent.")] })
+        assert yes.asked == 1 && yes.deeds() == "down, up"
+        assert yes.end == .Done && yes.text == "Sent."
+        let no = ask_once(.Replies(.No), false, Stage { under: named("Send"), answers: [using("left_click", AT), says("Not sent.")] })
+        assert no.asked == 1 && no.deeds() == ""
+        let words = ask_once(.Replies(.Words { text: "Add Ann first" }), false, Stage { under: named("Send"), answers: [using("left_click", AT), says("Ok.")] })
+        assert words.asked == 1 && words.deeds() == ""
+    }
+}
+
+/// The line that types for the rest of Perch has the keys when the request wants to click.
+priv fn while_typing(stage: u64, g: Ground, stops: bool) -> Came needs { mac_input.Threads, mac.Pipe, std.sys.Clock, std.tasks.Tasks } {
+    let came: Option<Came> = .None
+    let _ = g.turn.take()
+    scope {
+        let worker = fork { request(g, a_start(4), stage, .Never, false) }
+        // Long enough for it to come to the click.
+        for _ in 0..60 { let _ = mac_input.Threads.rest(1000) }
+        assert (held<Stage, bool>(stage, { mut t => t.log.contains("down") }) ?? true) == false
+        if stops { g.stop.raise() } else { g.turn.give() }
+        came = .Some(std.tasks.Task.join_ok(move worker))
+    }
+    if stops { g.turn.give() }
+    came ?? Came { end: .Stopped, text: "never came back", log: [], asked: 0, told: [] }
+}
+
+test "a click waits until the line has typed, and the keys are free again after" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        let came = while_typing(box_of<Stage>(Stage { answers: [using("left_click", AT), says("Done.")] }), g, false)
+        assert came.deeds() == "down, up" && came.end == .Done
+        assert g.turn.take()
+    }
+}
+
+test "stopped while it waits for the keys, it ends at once and has clicked nothing" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        let came = while_typing(box_of<Stage>(Stage { answers: [using("left_click", AT), says("Done.")] }), g, true)
+        assert came.deeds() == "" && came.end == .Stopped
+        assert g.turn.take()
+    }
+}
+
+test "a stop while the question stands ends the request, and nothing was pressed" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let came = ask_once(.Stops, false, Stage { under: named("Send"), answers: [using("left_click", AT), says("Sent.")] })
+        assert came.end == .Stopped && came.asked == 1 && came.deeds() == ""
+    }
+}
+
+test "a stop in the middle of a step keeps the rest of it away" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        // While the pointer is on its way.
+        let way = ask_once(.Never, false, Stage { under: named("Reply"), stop_on: "move", answers: [using("left_click", AT), says("Ok.")] })
+        assert way.end == .Stopped && way.deeds() == ""
+        // With the button down: it comes up again.
+        let down = ask_once(.Never, false, Stage { under: named("Reply"), stop_on: "down", answers: [using("left_click", AT), says("Ok.")] })
+        assert down.end == .Stopped && down.deeds() == "down, up"
+        // While the model thinks: what it answers is not done any more.
+        let late = ask_once(.Never, false, Stage { under: named("Reply"), stop_on: "send", answers: [using("left_click", AT), says("Ok.")] })
+        assert late.end == .Stopped && late.deeds() == ""
+    }
+}
+
+test "an app that was asked to name its windows is let off when the request is over" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        for stop_on in ["", "down"] {
+            let came = ask_once(.Never, false, Stage { under: named("Reply"), stop_on: stop_on.clone(), answers: [using("left_click", AT), says("Ok.")] })
+            assert came.log[came.log.len() - 1] == "sleep 50"
+        }
+    }
+}
+
+test "what the loop calls Perch's own is not clicked" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let came = ask_once(.Never, true, Stage { under: named("Reply"), answers: [using("left_click", AT), says("Ok.")] })
+        assert came.asked == 0 && came.deeds() == ""
+        let free = ask_once(.Never, false, Stage { under: named("Reply"), answers: [using("left_click", AT), says("Ok.")] })
+        assert free.asked == 0 && free.deeds() == "down, up"
+        // The ring, and the box out of the way for the click and back again.
+        assert free.told.any({ m => m is .Point { run: 4, .. } })
+        let ways = [if m is .Aside { on, .. } { on } else { false } for m in free.told if m is .Aside { .. }]
+        assert ways == [true, false]
+    }
+}
+
+test "a talk is gone on with by the same model for a while, unless it was to be forgotten" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        let _ = request(g, a_start(4), box_of<Stage>(Stage { answers: [says("It is Friday.")] }), .Never, false)
+        let first = messages(g.bridge)
+        assert first.len() == 2
+
+        begin_on(g.bridge, a_start(5), Seen {}, [], 9)
+        let _ = request(g, hand.Start { goes_on: true, ..a_start(5) }, box_of<Stage>(Stage { answers: [says("Saturday.")] }), .Never, false)
+        let second = messages(g.bridge)
+        assert second.len() == 4 && second[0] == first[0]
+
+        // The switch for asking was turned meanwhile, so it starts anew.
+        begin_on(g.bridge, a_start(6), Seen {}, [], 9)
+        let _ = request(g, a_start(6), box_of<Stage>(Stage { answers: [says("Sunday.")] }), .Never, false)
+        assert messages(g.bridge).len() == 2
+
+        // Swoop was switched off while it ran.
+        begin_on(g.bridge, a_start(7), Seen {}, [], 9)
+        let _ = held<Bridge, ()>(g.bridge, { mut b => b.keeps = false })
+        let _ = request(g, a_start(7), box_of<Stage>(Stage { answers: [says("Monday.")] }), .Never, false)
+        assert messages(g.bridge).is_empty()
+    }
+}
+
+priv fn messages(bridge: u64) -> Vec<str> needs { mac_input.Threads } {
+    held<Bridge, Vec<str>>(bridge, { mut b => match b.talk { .Some(t) => t.messages.clone(), .None => [] } }) ?? []
+}
+
+test "the key is in nothing that is kept, told or shown" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        // The second request finds no network.
+        let came = request(g, a_start(4), box_of<Stage>(Stage { under: named("Reply"), answers: [using("left_click", AT)] }), .Never, false)
+        assert came.end == .Failed && came.text.contains("offline") && !came.text.contains("test-key")
+        assert !messages(g.bridge).any({ m => m.contains("test-key") })
+        for m in came.told { assert !"$m".contains("test-key") }
+    }
+}
+
+test "how a model names places is learned once" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        let model = swoop.Service.Deepseek.models()[0]
+        let _ = held<Bridge, ()>(g.bridge, { mut b => b.aims = [(model.id(), .Thousandths)] })
+        let came = request(g, hand.Start { model, ..a_start(4) }, box_of<Stage>(Stage {}), .Never, false)
+        // It got as far as the person's own request. There is no square here to learn from.
+        assert came.text.contains("offline")
+        assert held<Bridge, bool>(g.bridge, { mut b => b.aims.len() == 1 && b.aims[0].1 == .Thousandths }) == .Some(true)
+    }
+}

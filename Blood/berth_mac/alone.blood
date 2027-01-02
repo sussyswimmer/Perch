@@ -1,0 +1,33 @@
+/// One Perch at a time. macOS brings the running one to the front when Perch is opened again, but not for
+/// another copy of the app or `open -n`.
+namespace berth_mac
+
+pub shareable extern service Copies {
+    fn own_pid() -> i32 = "getpid"
+    @objc_class("NSRunningApplication") fn cls() -> objc.ObjcClass
+    @objc("runningApplicationsWithBundleIdentifier:") fn with_id(c: objc.ObjcClass, id: mac.Obj) -> mac.Obj
+    @objc("processIdentifier") fn pid(app: mac.Obj) -> i32
+    @objc("isTerminated") fn is_gone(app: mac.Obj) -> bool
+    @objc("isFinishedLaunching") fn is_up(app: mac.Obj) -> bool
+}
+
+/// Another running copy.
+@derive(Copy, Eq, Show)
+struct Copy { pid: i32, up: bool }
+
+/// Whether this copy is to end, because another one was there before it. Ask at the start, before the first
+/// window and after `welcome_mac.take_over`, which waits for the copy that an update replaces.
+pub fn is_second_copy() -> bool needs { Copies, mac.Apps, mac.Text, mac.Value, mac.Pool } {
+    mac.pooled() {
+        let id = mac.own_bundle_id()
+        // A build outside a bundle has no name to look for.
+        if id == "" { return false }
+        let .Some(name) = mac.ns(id) else { return false }
+        let me = Copies.own_pid()
+        let all = mac.items_of(.Some(Copies.with_id(Copies.cls(), name)))
+        comes_after(me, [Copy { pid: Copies.pid(app), up: Copies.is_up(app) } for app in all if Copies.pid(app) != me && !Copies.is_gone(app)])
+    }
+}
+
+/// Two that start together must not both give way: then the one with the lower number stays.
+fn comes_after(me: i32, others: [Copy]) -> bool { others.any({ other => other.up || other.pid < me }) }

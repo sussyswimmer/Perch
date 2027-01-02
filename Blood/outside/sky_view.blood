@@ -1,0 +1,253 @@
+/// The weather as a tile and as a card.
+namespace outside
+
+/// The label of a weather tile that is written as a sentence.
+pub const SENTENCE: str = "sentence"
+
+/// How often the sun moves along its path.
+const SUN_STEP: u64 = 600_000u64
+
+priv fn whole_of(x: f64) -> str { "${x.round().to_i64()}" }
+
+priv fn percent(x: Option<f64>) -> str { match x { .Some(n) => "${whole_of(n)}%", .None => "–" } }
+
+priv fn Report.wind_text(r: Report) -> str { "${whole_of(r.wind)}${if r.imperial { " mph" } else { " km/h" }}" }
+
+/// One ink, never the system's colored weather symbols.
+priv fn icon<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, key: str, code: i64, day: bool, size: f32) {
+    glyph(mut v, key, condition(code, day).1, size * t.u(), t.fg())
+}
+
+/// The place, on one line. A long name is cut short instead of pushing the readings out of the tile.
+priv fn city<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, name: str, room: f32) { line(t, mut v, "city", name, 9.5, t.dim(), .Semibold, room) }
+
+fn weather_tip(s: State) -> str { match s.sky.report { .Some(r) => "${r.city}: ${condition(r.code, r.day).0}", .None => "Weather" } }
+
+fn weather_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    t.shell(mut v, "weather", one.size.units()) { mut v =>
+        let room = (t.h * one.size.units()).round().to_f32()
+        if s.sky.report is .Some(r) {
+            if one.label == .Some(SENTENCE) && one.size != .Compact { sentence(r, one.size == .Wide, t, room, mut v) }
+            else { match one.size {
+                .Compact => v.col("compact", ui.Box { w: .Hug, gap: t.u(), align: .Center }) { mut v =>
+                    icon(t, mut v, "icon", r.code, r.day, 15.0)
+                    t.text(mut v, "temp", degrees(r.temp), 15.0, t.fg(), .Bold)
+                }
+                .Medium => medium(r, t, room, mut v)
+                .Wide => wide(r, t, p, w, room, mut v)
+            } }
+        } else {
+            v.col("none", ui.Box { w: .Fill, gap: 2.0 * t.u(), align: .Center, pad: ui.Insets.xy(4.0 * t.u(), 0.0) }) { mut v =>
+                glyph(mut v, "cloud", "cloud", 13.0 * t.u(), t.dim())
+                lines(mut v, "why", s.sky.problem ?? "Loading…", ui.Font { align: .Center, ..t.type_of(8.5, .Semibold) }, t.fg(), .Fill)
+            }
+        }
+    }
+    v.on_click(wrap(.OpenWeather))
+    v.describe_label(weather_tip(s))
+}
+
+priv fn medium<M: std.Storable>(r: Report, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    v.col("medium", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0 * u, 0.0) }) { mut v =>
+        city(t, mut v, r.city, room - 20.0 * u)
+        // Hard frost and great heat take more room. Both figures then become smaller together: text
+        // without enough room would push its degree sign to a line of its own.
+        let (temp, range) = (degrees(r.temp), "↑${degrees(r.high)} ↓${degrees(r.low)}")
+        let taken = v.measure_text(temp, t.type_of(23.0, .Bold)) + v.measure_text(range, even(t.type_of(8.0, .Semibold)))
+        let part = if taken > 0.0 { ((room - 34.0 * u) / taken).min(1.0).max(0.6) } else { 1.0 }
+        v.row("row", ui.Box { w: .Fill, gap: 6.0 * u, align: .Center }) { mut v =>
+            t.text(mut v, "temp", temp, 23.0 * part, t.fg(), .Bold)
+            v.spacer("space", .Fill, .Hug)
+            v.col("side", ui.Box { w: .Hug, gap: u, align: .End }) { mut v =>
+                icon(t, mut v, "icon", r.code, r.day, 14.0)
+                figures(t, mut v, "range", range, 8.0 * part, t.dim(), .Semibold)
+            }
+        }
+    }
+}
+
+priv fn wide<M: std.Storable>(r: Report, t: film.Tile, p: prefs.Table, w: world.World, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    let full = full_clock(p, w.here)
+    let hours = std.num.min<u64>(r.hours.len(), 3)
+    // What the readings at the right leave to the words.
+    let figure = v.measure_text("10AM", even(t.type_of(7.0, .Semibold))).max(18.0 * u)
+    let left = room - 18.0 * u - 40.0 * u - 14.0 * u - figure * hours.to_f32() - 6.0 * u * (hours.to_f32() - 1.0).max(0.0)
+    v.row("wide", ui.Box { w: .Fill, gap: 7.0 * u, align: .Center, pad: ui.Insets.xy(9.0 * u, 0.0) }) { mut v =>
+        v.col("now", ui.Box { w: .Fill, gap: -1.0 * u }) { mut v =>
+            city(t, mut v, r.city, left)
+            v.row("row", ui.Box { w: .Hug, gap: 4.0 * u, align: .Center }) { mut v =>
+                t.text(mut v, "temp", degrees(r.temp), 21.0, t.fg(), .Bold)
+                icon(t, mut v, "icon", r.code, r.day, 13.0)
+            }
+            let note = "${condition(r.code, r.day).0} · Feels ${degrees(r.feels)}"
+            let font = fitting(mut v, note, 8.0 * u, .Medium, left, 0.7)
+            let shown = film.fitted(mut v, note, font.size_pt, .Medium, left)
+            v.text("note", shown, v.style(ui.Style { color: .Some(t.dim()), font }))
+        }
+        v.col("sun", ui.Box { w: .Hug, gap: 2.0 * u, align: .Center }) { mut v =>
+            sun_path(r, t, w.now(), ui.Size { w: 40.0 * u, h: 19.0 * u }, mut v)
+            figures(t, mut v, "wind", r.wind_text(), 7.5, t.dim(), .Semibold)
+        }
+        v.row("hours", ui.Box { w: .Hug, gap: 6.0 * u, align: .Center }) { mut v =>
+            for i in 0..hours {
+                let hour = r.hours[i]
+                v.col_ix(i, ui.Box { w: .Hug, gap: 2.0 * u, align: .Center }) { mut v =>
+                    figures(t, mut v, "at", hour_name(r, hour.at, full, ""), 7.0, t.dim(), .Semibold)
+                    v.row("icon", ui.Box { w: .Hug, h: pt(12.0 * u), align: .Center }) { mut v => icon(t, mut v, "sign", hour.code, hour.day, 10.0) }
+                    figures(t, mut v, "temp", degrees(hour.temp), 9.0, t.fg(), .Bold)
+                }
+            }
+        }
+    }
+}
+
+/// An hour on the clock of the city: "3PM", or "15" where the clock counts to 24.
+fn hour_name(r: Report, at: f64, full: bool, gap: str) -> str {
+    let h = hands_at(r.zone(), at, full)
+    if h.half.is_empty() { h.hour } else { "${h.hour}${gap}${h.half}" }
+}
+
+/// The weather as one sentence: the readings in the text color, the words between them dimmer.
+priv fn sentence<M: std.Storable>(r: Report, large: bool, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    let parts: Vec<(str, bool)> = []
+    for (text, strong) in [
+        (degrees(r.temp), true), ("now in", false), (r.city.clone(), true), ("feels", false)
+        ("${degrees(r.feels)} ${condition(r.code, r.day).0}", true)
+    ] { for word in text.split(" ") { if !word.is_empty() { parts.push((word.clone(), strong)) } } }
+    let side: f32 = if large { 20.0 } else { 14.0 }
+    let space = room - (26.0 + side * 1.35) * u
+    let size: f32 = if large { 14.0 } else { 11.5 }
+    // Smaller type where the sentence would not fit: three lines, and no higher than the tile.
+    let least = size * 0.6
+    let rows = broken(mut v, parts, t, size, space)
+    while size > least && (rows.len() > 3 || rows.len().to_f32() * size * 1.2 * u > t.h.to_f32() - 8.0 * u) {
+        size = (size - 0.5).max(least)
+        rows = broken(mut v, parts, t, size, space)
+    }
+    let gap = v.measure_text("a b", t.type_of(size, .Bold)) - v.measure_text("ab", t.type_of(size, .Bold))
+    v.row("sentence", ui.Box { w: .Fill, gap: 6.0 * u, align: .Center, pad: ui.Insets.xy(10.0 * u, 0.0) }) { mut v =>
+        v.col("words", ui.Box { w: .Fill }) { mut v =>
+            for i in 0..rows.len() {
+                v.row_ix(i, ui.Box { w: .Hug, gap }) { mut v =>
+                    for k in rows[i].0..rows[i].1 {
+                        v.text("word-${k}", parts[k].0, v.style(ui.Style { color: .Some(if parts[k].1 { t.fg() } else { t.dim() }), font: t.type_of(size, .Bold) }))
+                    }
+                }
+            }
+        }
+        icon(t, mut v, "icon", r.code, r.day, side)
+    }
+}
+
+/// Where the lines of a sentence begin and end.
+priv fn broken<M: std.Storable>(mut v: ui.View<M>, parts: [(str, bool)], t: film.Tile, size: f32, room: f32) -> Vec<(u64, u64)> {
+    let font = t.type_of(size, .Bold)
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let text = ""
+    for i in 0..parts.len() {
+        let longer = if text == "" { parts[i].0.clone() } else { "${text} ${parts[i].0}" }
+        if i > from && v.measure_text(longer, font) > room {
+            out.push((from, i))
+            from = i
+            text = parts[i].0.clone()
+        } else { text = longer }
+    }
+    out.push((from, parts.len()))
+    out
+}
+
+/// The sun's path from sunrise to sunset as a dotted arc, with the sun where it is now.
+priv fn sun_path<M: std.Storable>(r: Report, t: film.Tile, now: f64, size: ui.Size, mut v: ui.View<M>) {
+    let (dim, faint, ink) = (t.dim(), t.faint(), t.fg())
+    let dot = 5.0 * t.u()
+    let part: f64 = match (r.sunrise, r.sunset) { (.Some(rise), .Some(set)) => if set > rise { (now - rise) / (set - rise) } else { 0.0 }, _ => 0.0 }
+    v.canvas_static("path", size) { mut c =>
+        let radius = (size.w / 2.0).min(size.h) - 2.0
+        let center = ui.canvas.Pt.new(size.w / 2.0, size.h - 1.0)
+        let pi: f32 = 3.1415927
+        let pen = ui.canvas.StrokeStyle { width: 1.2, ink: dim, caps: ui.CAP_ROUND }
+        let along: f32 = 0.0
+        while along < pi * radius {
+            let a = pi + along / radius
+            c.line(ui.canvas.Pt.new(center.x + a.cos() * radius, center.y + a.sin() * radius), ui.canvas.Pt.new(center.x + (a + 0.1 / radius).cos() * radius, center.y + (a + 0.1 / radius).sin() * radius), pen)
+            along = along + 3.1
+        }
+        c.line(ui.canvas.Pt.new(0.0, center.y), ui.canvas.Pt.new(size.w, center.y), ui.canvas.StrokeStyle { width: 1.0, ink: faint })
+        if part > 0.0 && part < 1.0 {
+            let a = pi * (1.0 - part.to_f32())
+            let at = ui.canvas.Pt.new(center.x + a.cos() * radius, center.y - a.sin() * radius)
+            c.line(at, ui.canvas.Pt.new(at.x + 0.01, at.y), ui.canvas.StrokeStyle { width: dot, ink, caps: ui.CAP_ROUND })
+        }
+    }
+    v.describe_label("Daylight")
+}
+
+// The card, 328 by 280.
+
+pub const SKY_CARD: ui.Size = ui.Size { w: 328.0, h: 280.0 }
+
+fn weather_card<M: std.Storable>(s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let t = card_tile(w)
+    let .Some(r) = s.sky.report else {
+        v.row("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => words(mut v, "why", s.sky.problem ?? "Loading…", 13.0, t.dim(), .Medium) }
+        return
+    }
+    let full = full_clock(p, w.here)
+    v.col("weather", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.col("header", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            let name = film.fitted(mut v, r.city, 13.0, .Semibold, SKY_CARD.w - 32.0)
+            words(mut v, "city", name, 13.0, t.fg(), .Semibold)
+            v.row("row", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
+                outline(t, mut v, "icon", r.code, r.day, 27.0)
+                v.text("temp", degrees(r.temp), v.style(ui.Style { color: .Some(t.fg()), font: ui.Font { tabular_digits: true, letter_spacing: -0.5, ..film.type_of(31.0, .Semibold) } }))
+                v.spacer("space", .Fill, .Hug)
+                v.col("side", ui.Box { w: .Hug, gap: 2.0, align: .End }) { mut v =>
+                    words(mut v, "sky", condition(r.code, r.day).0, 13.0, t.fg(), .Medium)
+                    words(mut v, "range", "↑ ${degrees(r.high)}  ↓ ${degrees(r.low)}", 11.0, t.dim())
+                }
+            }
+        }
+        v.col("cells", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+            v.row("one", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+                cell(t, mut v, "Feels Like", degrees(r.feels), "thermometer.medium")
+                cell(t, mut v, "Humidity", percent(r.humidity), "humidity")
+                cell(t, mut v, "Rain", percent(r.rain), "cloud.rain")
+            }
+            v.row("two", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+                cell(t, mut v, if r.wind_from is .Some(from) { "Wind ${compass(from)}" } else { "Wind" }, r.wind_text(), "wind")
+                cell(t, mut v, "UV Index", if r.uv is .Some(uv) { whole_of(uv) } else { "–" }, "sun.max")
+                cell(t, mut v, "Sunset", if r.sunset is .Some(at) { clock(r.zone(), at, full) } else { "–" }, "sunset")
+            }
+        }
+        v.row("hours", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(pane_of(t, 12.0)) }) { mut v =>
+            for i in 0..std.num.min<u64>(r.hours.len(), 7) {
+                let hour = r.hours[i]
+                v.col_ix(i, ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                    words(mut v, "at", hour_name(r, hour.at, full, " "), 9.5, t.dim())
+                    v.row("icon", ui.Box { w: .Hug, h: pt(15.0), align: .Center }) { mut v => outline(t, mut v, "sign", hour.code, hour.day, 13.0) }
+                    words(mut v, "temp", degrees(hour.temp), 11.0, t.fg(), .Semibold)
+                }
+            }
+        }
+    }
+}
+
+/// Drawn in outline on the card, where there is room for it.
+priv fn outline<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, key: str, code: i64, day: bool, size: f32) { glyph(mut v, key, condition(code, day).1.replace(".fill", ""), size, t.fg()) }
+
+priv fn cell<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, title: str, value: str, symbol: str) {
+    // Three to a row, each with 9 on both sides, the symbol and the space before it.
+    let room: f32 = (SKY_CARD.w - 32.0 - 14.0) / 3.0 - 18.0 - 18.0 - 4.0
+    v.row(symbol, ui.Box { w: .Fill, h: pt(44.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(pane_of(t)) }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.text("title", title, v.style(ui.Style { color: .Some(t.dim()), font: fitting(mut v, title, 10.0, .Regular, room, 0.8) }))
+            v.text("value", value, v.style(ui.Style { color: .Some(t.fg()), font: even(fitting(mut v, value, 11.5, .Semibold, room, 0.8)) }))
+        }
+        glyph(mut v, "symbol", symbol, 13.0, t.dim())
+    }
+    v.describe_label("${title} ${value}")
+}

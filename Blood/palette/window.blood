@@ -1,0 +1,361 @@
+/// The launcher's window: how it opens, what is listed in it, and how its pages change.
+namespace palette
+
+/// Seconds after the last letter until files are searched for.
+priv const SEARCH_WAIT: f64 = 0.22
+/// Apps are read again when the list is older than this.
+priv const APPS_AGE: f64 = 120.0
+/// Ports are read at most this often.
+priv const PORTS_AGE: f64 = 4.0
+/// Files under the other results.
+priv const FILES_ON_ROOT: u64 = 4
+
+/// What is known of the files quicklinks open. A path nobody looked for yet counts as there.
+layer Known(home: str, missing: Vec<str>): launcher.Disk {
+    fn expanded(path: str) -> str { if path == "~" || path.starts_with("~/") { "${home}${path[1..path.len()]}" } else { path.clone() } }
+    fn is_there(path: str) -> bool { !missing.contains(path) }
+}
+
+fn State.missing(s: State) -> Vec<str> { [p.clone() for p in s.looked if !s.there.contains(p)] }
+
+/// What is wrong with a quicklink, or nothing.
+pub fn State.link_problem(s: State, link: launcher.Shortcut, w: world.World) -> Option<str> {
+    provide { Known(w.home.clone(), s.missing()) } { link.problem() }
+}
+
+// The commands
+
+fn State.kit(s: State, b: Beside, p: prefs.Table, w: world.World) -> launcher.Kit {
+    launcher.Kit {
+        clipboard: p.flag(prefs.LAUNCHER_CLIPBOARD), history: b.history || w.demo
+        notes: w.demo || (p.flag(prefs.LAUNCHER_ENABLED) && s.memory.is_on("notes"))
+        sheets: b.sheets, film: b.film, undo: b.undo, swoop: b.swoop
+        model: if b.chat.is_on() { .Some(b.chat.name.clone()) } else { .None }
+        links: s.links.clone(), commands: s.commands.clone()
+        places: [f.clone() for f in b.places], features: [f.clone() for f in b.features]
+    }
+}
+
+/// Makes the list of commands again: a switch, a quicklink or another part of Perch changed.
+fn State.read_entries(mut s: State, b: Beside, p: prefs.Table, w: world.World) {
+    s.commands = launcher.quick_commands(b.more)
+    let kit = s.kit(b, p, w)
+    s.every = launcher.all_entries(kit, { link => s.link_problem(link, w) is .None })
+    s.pool.entries = launcher.entries_on(s.every, s.memory)
+}
+
+/// The name of an app by its path, or nothing when it is not here.
+fn State.app_name(s: State, path: str, w: world.World) -> Option<str> {
+    for a in s.pool.apps { if a.path == path { return .Some(a.name.clone()) } }
+    for a in w.apps { if a.path == path { return .Some(a.name.clone()) } }
+    .None
+}
+
+/// The row for an id that was kept, or nothing when there is no such thing now.
+fn State.row_of(s: State, id: str, w: world.World) -> Option<launcher.Row> { s.pool.row(id, "", { path => s.app_name(path, w) }) }
+
+/// The title of anything that has an id, also of what is switched off.
+pub fn State.title_of(s: State, id: str) -> str {
+    launcher.title_of(id, s.every, { path => for a in s.pool.apps { if a.path == path { return a.name.clone() } }; launcher.file_name(path) })
+}
+
+// Open and closed
+
+fn State.read_apps(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.apps_at = w.now()
+    s.awaits_apps = true
+    act(mut out, .ReadApps)
+}
+
+fn State.show(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.shown { return }
+    let now = w.now()
+    if s.pool.apps.is_empty() || now - s.apps_at > APPS_AGE { s.read_apps(w, mut out) }
+    if s.emoji.is_empty() && !s.reads_emoji { s.reads_emoji = true; act(mut out, .ReadEmoji) }
+    s.front = w.front_app()
+    s.pool.running = [a.path.clone() for a in w.apps if a.path != ""]
+    s.look_at_links(w, mut out)
+    s.read_entries(b, p, w)
+    if s.memory.is_on(launcher.Page.Schedule.id()) { act(mut out, .LookAtCalendars { force: false }) }
+    s.chatting = false
+    s.page = .None
+    s.prompt = .None
+    s.form = .None
+    s.panel = .None
+    s.recording = .None
+    s.toast = .None
+    s.filter = .Recent
+    s.loading = false
+    s.files = []
+    s.facts = .None
+    s.facts_for = ""
+    s.query = ""
+    s.at = 0
+    s.copied_until = 0.0
+    s.dressed = false
+    s.frame = window_place(w.display_at_pointer())
+    s.shown = true
+    out.push(.Lists)
+    out.push(.Chat(.Opened))
+    s.rebuild(b, p, w)
+    s.focus += 1
+}
+
+fn State.hide(mut s: State, mut out: Vec<Ask>) {
+    if !s.shown { return }
+    s.shown = false
+    s.dressed = false
+    // A second click may be on its way, and finds no row any more.
+    s.rows = []
+    s.stop_search(mut out)
+    out.push(.Chat(.Closed))
+    s.stop_recording(mut out)
+    s.panel = .None
+    s.menus = []
+    s.windows = []
+    s.facts = .None
+    s.facts_for = ""
+    s.toast = .None
+    s.copied_until = 0.0
+}
+
+fn State.open(mut s: State, page: launcher.Page, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.stop_search(mut out)
+    s.chatting = false
+    s.form = .None
+    s.panel = .None
+    s.page = .Some(page)
+    s.prompt = .None
+    s.files = []
+    s.loading = false
+    s.at = 0
+    s.query = ""
+    match page {
+        .Schedule => act(mut out, .LookAtCalendars { force: true })
+        .Menu => if b.trusted && s.front is .Some(app) {
+            s.loading = true
+            act(mut out, .ReadMenus { pid: app.pid })
+        }
+        .Windows => {
+            s.loading = true
+            act(mut out, .ReadWindows)
+        }
+        .Files => s.find_files("", w, mut out)
+        _ => {}
+    }
+    s.rebuild(b, p, w)
+    s.focus += 1
+}
+
+/// Back to the search over everything.
+priv fn State.pop_page(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.stop_search(mut out)
+    s.page = .None
+    s.files = []
+    s.menus = []
+    s.windows = []
+    s.loading = false
+    s.at = 0
+    s.query = ""
+    s.rebuild(b, p, w)
+}
+
+fn State.back(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.form is .Some(_) { s.close_form(b, p, w) } else if s.chatting { s.leave_chat(b, p, w, mut out) } else if s.prompt is .Some(_) { s.end_prompt(b, p, w) } else if s.page is .Some(_) { s.pop_page(b, p, w, mut out) }
+    s.focus += 1
+}
+
+fn State.escape(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.query != "" { s.typed_text("", b, p, w, mut out) } else if s.page is .Some(_) { s.pop_page(b, p, w, mut out) } else { s.hide(mut out) }
+}
+
+fn State.close_form(mut s: State, b: Beside, p: prefs.Table, w: world.World) {
+    s.form = .None
+    s.after_look = .None
+    s.read_entries(b, p, w)
+    s.refresh(b, p, w)
+    s.focus += 1
+}
+
+fn State.leave_chat(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    out.push(.Chat(.Forget))
+    s.chatting = false
+    s.query = ""
+    s.at = 0
+    s.refresh(b, p, w)
+}
+
+fn State.end_prompt(mut s: State, b: Beside, p: prefs.Table, w: world.World) {
+    let Some(asked) = s.prompt.take() else { return }
+    s.query = asked.before.clone()
+    s.refresh(b, p, w)
+}
+
+fn State.start_prompt(mut s: State, move prompt: launcher.Prompt, move wanted: Wanted) {
+    s.panel = .None
+    s.prompt = .Some(Prompting { prompt, wanted, before: s.query.clone() })
+    s.query = ""
+    s.focus += 1
+}
+
+// Typing
+
+fn State.typed_text(mut s: State, text: str, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.query == text { return }
+    s.query = text.clone()
+    if s.chatting || s.prompt is .Some(_) || s.form is .Some(_) { return }
+    s.search_at = 0.0
+    // What an older search finds is for other words.
+    s.search += 1
+    s.at = 0
+    s.panel = .None
+    let typed = s.typed()
+    if s.page is .Some(page) {
+        if page == .Files {
+            s.files = if typed == "" { [] } else { launcher.kept_files(s.files, typed) }
+            s.search_at = w.now() + SEARCH_WAIT
+        }
+    } else if typed == "" {
+        s.files = []
+        s.stop_search(mut out)
+    } else {
+        s.files = launcher.kept_files(s.files, typed)
+        if launcher.asks_for_files(typed, s.memory) { s.search_at = w.now() + SEARCH_WAIT } else { s.stop_search(mut out) }
+        out.push(.Sum { text: typed.clone() })
+        if s.memory.is_on(launcher.UTILITIES) && launcher.port_in(typed) is .Some(_) && w.now() - s.ports_at >= PORTS_AGE {
+            s.ports_at = w.now()
+            act(mut out, .ReadPorts)
+        }
+    }
+    s.rebuild(b, p, w)
+}
+
+/// The wait after the last letter is over.
+fn State.search_now(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.search_at = 0.0
+    if s.shown && !s.chatting { s.find_files(s.typed(), w, mut out) }
+}
+
+priv fn State.find_files(mut s: State, text: str, w: world.World, mut out: Vec<Ask>) {
+    if w.demo { return }
+    s.search += 1
+    let on_page = s.page == Option.Some(launcher.Page.Files)
+    if on_page && s.files.is_empty() { s.loading = true }
+    act(mut out, .FindFiles { id: s.search, text: text.clone(), limit: if on_page { launcher.FILES_ON_PAGE } else { FILES_ON_ROOT }, recent: on_page && text == "" })
+}
+
+/// Files were found. An answer for an older search changes nothing.
+fn State.found_files(mut s: State, id: u64, paths: [str], b: Beside, p: prefs.Table, w: world.World) {
+    if id != s.search || !s.shown || s.chatting { return }
+    let on_page = s.page == Option.Some(launcher.Page.Files)
+    s.loading = false
+    s.files = launcher.file_rows(paths, if on_page { launcher.FILES_ON_PAGE } else { FILES_ON_ROOT }, on_page && s.typed() == "", on_page, w.home)
+    s.refresh(b, p, w)
+}
+
+fn State.stop_search(mut s: State, mut out: Vec<Ask>) {
+    s.search_at = 0.0
+    // The answer of a search that runs is for a number nobody waits for.
+    s.search += 1
+    act(mut out, .StopFiles)
+}
+
+// The rows
+
+/// The rows again, with the same one picked where it is still there.
+fn State.refresh(mut s: State, b: Beside, p: prefs.Table, w: world.World) {
+    if !s.shown || s.chatting || s.prompt is .Some(_) { return }
+    let before = s.rows.clone()
+    let at = s.at
+    s.rebuild(b, p, w)
+    s.at = launcher.kept_choice(before, at, s.rows)
+    // The open actions belong to one row. They go where it goes, and go away with it.
+    if s.panel is .None || at >= before.len() { return }
+    let id = before[at].id.clone()
+    if s.at < s.rows.len() && s.rows[s.at].id == id { return }
+    if s.rows.find_index({ r => r.id == id }) is .Some(i) { s.at = i } else { s.panel = .None }
+}
+
+fn State.rebuild(mut s: State, b: Beside, p: prefs.Table, w: world.World) {
+    // The pictures Perch takes of itself have fixed rows.
+    if w.demo { return }
+    let typed = s.typed()
+    let now = w.now()
+    s.rows = match s.page {
+        .Some(.Clipboard) => if b.history { launcher.clip_rows(s.lists.clips, s.filter, typed, w.here) } else { [] }
+        .Some(.Emoji) => launcher.emoji_rows(s.emoji, s.memory.recent_emoji, typed)
+        .Some(.Files) => s.files.clone()
+        .Some(.Schedule) => launcher.event_rows(s.schedule.events, typed, w.here)
+        .Some(.Menu) => launcher.menu_rows(s.menus, s.front_name(), typed)
+        .Some(.Windows) => launcher.window_rows(s.windows, typed)
+        .Some(.Notes) => launcher.note_rows(s.lists.notes, typed, w.here)
+        .Some(.Quicklinks) => launcher.link_rows(s.links, typed)
+        .Some(.Sheets) => [r.clone() for r in launcher.sheet_rows(s.lists.sheets) if typed == "" || launcher.holds_any_case(r.title, typed)]
+        .None => if typed == "" {
+            launcher.home_rows(s.pool, s.schedule.up_next(now), w.here, s.memory, { path => s.app_name(path, w) })
+        } else {
+            let answer: Option<launcher.Answer> = if s.answer_for == typed { s.answer.clone() } else { .None }
+            let found = launcher.Found { answer, ports: [o.clone() for o in s.ports], files: s.files.clone(), clips: s.lists.clips.clone() }
+            launcher.search(typed, s.kit(b, p, w), s.pool, s.emoji, found, s.memory, now)
+        }
+    }
+    if s.at >= s.rows.len() { s.at = 0 }
+}
+
+fn State.front_name(s: State) -> Option<str> { if s.front is .Some(a) { .Some(a.name.clone()) } else { .None } }
+
+// What was worked out
+
+/// The calculator had its say. Only then the Mac is asked for dates, places and words.
+fn State.summed(mut s: State, text: str, sum: Option<launcher.Sum>, dated: Option<launcher.Sum>, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.page is .Some(_) || text != s.typed() { return }
+    let found = launcher.sum_answer(text, w.here, mut s.rates, { _ => sum.clone() })
+    if s.rates.take_request() { act(mut out, .FetchRates) }
+    let letters = launcher.count(text)
+    if found is .None && letters >= 4 && letters < 80 { act(mut out, .Answer { typed: text.clone(), dated: dated.clone() }) }
+    s.answer = found
+    s.answer_for = text.clone()
+    s.refresh(b, p, w)
+}
+
+fn State.answered(mut s: State, text: str, answer: Option<launcher.Answer>, b: Beside, p: prefs.Table, w: world.World) {
+    if answer is .None || s.page is .Some(_) || text != s.typed() { return }
+    s.answer = answer.clone()
+    s.answer_for = text.clone()
+    s.refresh(b, p, w)
+}
+
+fn State.rates_came(mut s: State, answer: Option<str>, w: world.World, mut out: Vec<Ask>) {
+    let .Some(text) = answer else { s.rates.failed(); return }
+    if !s.rates.took(text, w.now()) { return }
+    s.save_rates(mut out)
+    if s.shown && s.page is .None && s.typed() != "" && !s.chatting { out.push(.Sum { text: s.typed() }) }
+}
+
+// The actions
+
+/// What the actions depend on besides the row.
+fn State.scene(s: State, b: Beside, w: world.World) -> launcher.Scene {
+    launcher.Scene {
+        page: s.page, front: s.front_name(), model: b.chat.name.clone(), history: b.history || w.demo
+        calendars: s.schedule.access, trusted: b.trusted || w.demo, empty: s.rows.is_empty(), loading: s.loading
+        no_notes: s.lists.notes.is_empty(), no_sheets: s.lists.sheets.is_empty()
+    }
+}
+
+/// What can be done now: with the picked row, and on the page.
+pub fn State.actions(s: State, b: Beside, w: world.World) -> Vec<launcher.Action> { launcher.actions_now(s.picked(), s.scene(b, w), s.pool, s.memory) }
+
+/// The list of actions can be opened.
+fn State.has_actions(s: State, b: Beside, w: world.World) -> bool { !s.chatting && s.form is .None && s.prompt is .None && !s.actions(b, w).is_empty() }
+
+// Quicklinks to files
+
+/// Asks which of the files and folders that quicklinks open are there.
+fn State.look_at_links(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let paths: Vec<str> = []
+    for l in s.links {
+        if provide { Known(w.home.clone(), []) } { l.link("", { => "" }) } is .Some(.File(path)) { paths.push(path) }
+    }
+    if !paths.is_empty() { act(mut out, .LookAt { paths }) }
+}

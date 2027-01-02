@@ -1,0 +1,23 @@
+/// Moving the windows of other apps on a Mac: the tap for clicks and drags, the work on windows, and the
+/// windows of the ring and the preview.
+Package {
+    name: "windowing_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", caps: [.Fs], allow_ffi: true }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "windowing", caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    // The functions of the window server that bring one window forward are found by name. The next is the
+    // callback of the tap. The last is for the tests, which stand in for the window library.
+    ffi: Ffi { symbols: ["@indirect", "perch_windowing_event", "blood_mac_nswindow"] }
+}

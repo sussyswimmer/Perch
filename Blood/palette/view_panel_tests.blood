@@ -1,0 +1,100 @@
+/// The three pages of the panel: what they say, and what a click in them asks for.
+namespace palette
+
+priv fn busy_tasks() -> Tasks {
+    Tasks {
+        list: [
+            Process { id: 80, name: "Kept", load: 1.25, memory: 2_147_483_648 }
+            Process { id: 50, name: "Safari", load: 0.071, memory: 524_288_000 }
+        ]
+        ports: [launcher.Port { port: 3000, pid: 50, command: "node", address: "*" }, launcher.Port { port: 5432, pid: 80, command: "postgres", address: "127.0.0.1" }]
+        read: true
+    }
+}
+
+priv fn page_open(name: str) -> Stage needs { layout.Ids } { let h = Stage { t: open(), page: name.clone() }; h.t.s.tasks = busy_tasks(); h }
+priv fn page_id(name: str) -> ui.Id { ui.key("panel").child(name).child("page") }
+
+test "a process shows what it uses, and its button opens the ways to end it" {
+    provide { Ids.Counting } {
+        let h = page_open("processes")
+        for text in ["Kept", "No. 80  \u{b7}  2.0 GB", "125%", "No. 50  \u{b7}  500 MB", "7%"] { assert h.words().contains(text) }
+        assert h.labels().contains("Stop Safari")
+        assert h.click(page_id("processes").child("list").child("process 50").child("stop")) == ["stop menu 50"]
+        assert h.write(page_id("processes").child("search").child("field"), "saf") == ["find saf"]
+        h.t.s.tasks.query = "saf"
+        assert h.words().contains("Safari") && !h.words().contains("Kept")
+    }
+}
+
+test "the ways to end a process stand in the order of the Mac app, each with its own message" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.StopMenu(50))
+        let lines: Vec<str> = []
+        for a in out { if a is .Menu(entries) { for e in entries { lines.push(match e { .Item(one) => "${one.title}: ${name_of(one.msg)}", _ => "line" }) } } }
+        assert lines == ["Quit: quit 50", "Force Quit: force 50", "Force Quit with What It Started: tree 50", "line", "Quit and Open Again: again 50"]
+    }
+}
+
+test "the processes say when they are being read, when none has the name, and what the last try came to" {
+    provide { Ids.Counting } {
+        let h = page_open("processes")
+        h.t.s.tasks = Tasks { loading: true }
+        assert h.words().contains("Reading\u{2026}")
+        h.t.s.tasks.loading = false
+        assert h.words().contains("Nothing has that name.")
+        h.t.s.tasks.note = .Some("Safari quit.")
+        assert h.words().contains("Safari quit.")
+    }
+}
+
+test "a port says who can reach it, and Stop asks for that port" {
+    provide { Ids.Counting } {
+        let h = page_open("ports")
+        for text in ["LISTENING", "3000", "node", "Open to the network", "5432", "postgres", "This Mac only"] { assert h.words().contains(text) || h.words().contains("Listening") && text == "LISTENING" }
+        assert h.labels().contains("Stop node on port 3000")
+        assert h.click(page_id("ports").child("listening").child("list").child("port 5432 80").child("stop")) == ["free 5432"]
+        h.t.s.tasks.ports = []
+        assert h.words().contains("No open ports")
+        h.t.s.tasks.loading = true
+        assert h.words().contains("Reading\u{2026}")
+    }
+}
+
+test "a disk image can be installed, but no second one while one is under way" {
+    provide { Ids.Counting } {
+        let h = page_open("images")
+        assert h.words().contains("No disk images") && h.has(ui.key("panel").child("images").child("card tool.dmgInstall"))
+        h.t.s.tools.images = ["/Users/ann/Downloads/One.dmg", "/Users/ann/Downloads/Two.dmg"]
+        let list = page_id("images").child("downloads").child("list")
+        let (one, two) = (list.child("image /Users/ann/Downloads/One.dmg").child("install"), list.child("image /Users/ann/Downloads/Two.dmg").child("install"))
+        assert h.click(one) == ["install /Users/ann/Downloads/One.dmg"]
+        assert h.labels().contains("Install One.dmg")
+        h.t.s.tools.installing = .Some("/Users/ann/Downloads/Two.dmg")
+        assert h.click(one) == [] && h.click(two) == []
+        assert h.words().contains("Installing\u{2026}")
+        h.t.s.tools.image_note = .Some("One is in Applications.")
+        assert h.words().contains("One is in Applications.")
+    }
+}
+
+test "a page is as high as what is in it" {
+    provide { Ids.Counting } {
+        for name in ["processes", "ports", "images"] {
+            for full in [false, true] {
+                let h = page_open(name)
+                h.high = 2000.0
+                if !full { h.t.s.tasks = Tasks {} } else { h.t.s.tools.images = ["/a/One.dmg", "/a/Two.dmg", "/a/Three.dmg"] }
+                let Some(r) = h.scene().rect_of(ui.key("panel").child(name)) else { std.test.fail_msg("no page $name"); return }
+                let off = r.h.to_f64() - panel_page_height(name, h.t.s)
+                if off > 3.0 || off < -3.0 { std.test.fail_msg("$name, full $full: drawn ${r.h}, said ${panel_page_height(name, h.t.s)}") }
+            }
+        }
+        assert panel_page_height("weather", State {}) == 0.0
+    }
+}
+
+test "memory is told in whole megabytes, then in tenths of a gigabyte" {
+    for (bytes, want) in [(0.0f64, "0 MB"), (1048576.0 * 499.6, "500 MB"), (1073741824.0, "1.0 GB"), (1073741824.0 * 12.34, "12.3 GB"), (1073741824.0 * 128.0, "128 GB")] { assert memory_text(bytes) == want }
+}

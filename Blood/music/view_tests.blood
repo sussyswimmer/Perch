@@ -1,0 +1,174 @@
+namespace music
+
+priv struct Seen { s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, heard: Vec<Msg> = [] }
+
+priv fn seen(size: layout.Size, s: State, h: f64 = 56.0) -> Seen {
+    Seen { s: s.clone(), one: layout.Tile { id: "m", kind: .Music, size, label: .None }, t: film.Tile.new(layout.palette("Dark"), h), p: prefs.Table.new(), w: world.World.new(1000.0) }
+}
+
+priv fn draws(s: Seen, mut v: ui.View<Msg>) { tile(s.s, s.one, s.t, s.p, s.w, film.Pictures {}, mut v, { move m => m }) }
+
+priv fn hears(mut s: Seen, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if m is .Lift(l) { s.s.lift = .Some(l.clone()) }
+    s.heard.push(move m)
+    c
+}
+
+/// Presses the tile at a place, goes to another, and lets go.
+priv fn hand(mut s: Seen, from: (f32, f32), to: (f32, f32)) {
+    let w = ui.Scene.open<Msg>(256, 260.0, 120.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    w.input_with(mut s, .Down { x: from.0, y: from.1 }, draws, hears)
+    if from != to { w.input_with(mut s, .Move { x: to.0, y: to.1 }, draws, hears) }
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    w.input_with(mut s, .Up { x: to.0, y: to.1 }, draws, hears)
+}
+
+test "a click on the tile does one thing, once" {
+    let playing = demo(world.World.new(1000.0))
+    let cover = seen(.Compact, playing)
+    hand(mut cover, (20.0, 20.0), (20.0, 20.0))
+    assert cover.heard == [Msg.Act { at: "m", act: .Player(.Toggle) }]
+    // The four buttons of the wide tile stand at its end.
+    let wide = seen(.Wide, playing)
+    hand(mut wide, (218.0, 17.0), (218.0, 17.0))
+    assert wide.heard.len() == 1
+    assert wide.heard[0] is .Act { at: _, act: _ }
+}
+
+test "the names of the players stay on one line, and the note inside the medium tile" {
+    let s = seen(.Medium, State {}, 52.0)
+    let w = ui.Scene.open<Msg>(256, 260.0, 120.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    let line = ui.key("floats").child("place").child("grown").child("music").child("layers").child("idle")
+    let Option.Some(names) = w.rect_of(line.child("words").child("players")) else { assert false; return }
+    let Option.Some(note) = w.rect_of(line.child("note")) else { assert false; return }
+    let Option.Some(all) = w.rect_of(line) else { assert false; return }
+    // A second line would make it twice as high: a line of this type is 11 points.
+    assert names.h < 12.0 && note.x >= all.x && names.x > note.x + note.w
+}
+
+test "a tile that is pulled up far enough floats, and no button of it is pressed" {
+    let playing = demo(world.World.new(1000.0))
+    let s = seen(.Compact, playing)
+    hand(mut s, (20.0, 50.0), (22.0, 2.0))
+    assert s.heard.len() == 2
+    assert s.heard[0] is .Lift(_)
+    assert s.heard[1] is .Drop
+}
+
+test "only a pull away from the bar counts, and a small one is a click" {
+    let s = State {}
+    let one = layout.Tile { id: "m", kind: .Music, size: .Medium, label: .None }
+    let click = Option<Msg>.Some(Msg.Float)
+    assert s.pulled(one, false, click, .Move, 2.0, -8.0) is .None
+    assert s.pulled(one, false, click, .Move, 2.0, -20.0) is .Some(.Lift(_))
+    assert s.pulled(one, false, click, .Move, 2.0, 20.0) is .None
+    assert s.pulled(one, false, click, .Move, 30.0, -20.0) is .None
+    // The card of the notch goes down.
+    assert s.pulled(one, true, click, .Move, 2.0, 20.0) is .Some(.Lift(_))
+}
+
+test "the menus of the tiles" {
+    let p = prefs.Table.new()
+    let music = layout.Tile { id: "m", kind: .Music, size: .Medium, label: .None }
+    assert titles(tile_menu(music, false, p)) == ["Full-Screen Player", "Float on the Desktop"]
+    assert titles(tile_menu(music, true, p)) == ["Style", "Full Art", "Art Beside", "Light Card", "Record", "Record and Sleeve", "Glow", "-", "Float on the Desktop", "Full-Screen Player"]
+    let weeks = layout.Tile { id: "l", kind: .Listening, size: .Medium, label: .None }
+    assert tile_menu(weeks, false, p) == [film.item("Show Last Week", Msg.Mark { id: "l", label: .Some("last") })]
+    weeks.label = .Some("last")
+    assert tile_menu(weeks, false, p) == [film.item("Show This Week", Msg.Mark { id: "l", label: .None })]
+}
+
+priv fn titles(menu: Vec<film.Entry<Msg>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in menu {
+        match e {
+            .Title(t) => out.push(t.clone())
+            .Item(i) => out.push(i.title.clone())
+            .Line => out.push("-")
+            .Sub { title, items: _ } => out.push(title.clone())
+        }
+    }
+    move out
+}
+
+test "the lists of the settings mark what is saved" {
+    let p = prefs.Table.new()
+    for l in [List.Tile, List.Card, List.Floating, List.Player] { assert l.menu(p).len() == l.options().len() }
+    // Nobody chose yet: the tile wears the color of the cover, unless an early version was told not to.
+    assert List.Tile.chosen(p) == 1
+    p.apply(prefs.turn(prefs.MUSIC_TINT, false))
+    assert List.Tile.chosen(p) == 0
+    p.apply(prefs.word(prefs.MUSIC_STYLE, "dark"))
+    assert List.Tile.chosen(p) == 2
+    p.apply(prefs.word(prefs.MUSIC_STYLE, "no such style"))
+    assert List.Tile.chosen(p) == 0
+}
+
+test "the tile wears the color of the cover until somebody chooses otherwise" {
+    let p = prefs.Table.new()
+    let s = State {}
+    s.media.loaded = true
+    s.media.tint = .Some(layout.Rgb { r: 0.8, g: 0.2, b: 0.2 })
+    let t = film.Tile.new(layout.palette("Dark"), 56.0)
+    assert s.paint_of(t, p).1
+    p.apply(prefs.word(prefs.MUSIC_STYLE, "plain"))
+    assert !s.paint_of(t, p).1
+}
+
+test "the popovers grow with the queue" {
+    let s = State {}
+    assert s.queue_size() == (304.0, 58.0)
+    assert demo(world.World.new(1000.0)).queue_size() == (304.0, 140.0)
+}
+
+/// The tips of what is drawn, in the order of its parts.
+priv fn tips(s: Seen, draw: |Seen, mut ui.View<Msg>| -> ()) -> Vec<str> {
+    let w = ui.Scene.open<Msg>(1024, 400.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, mut v) })
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
+test "the buttons of the players have their tips" {
+    let playing = demo(world.World.new(1000.0))
+    let song = "${playing.media.title} by ${playing.media.artist}"
+    let shuffle = if playing.shuffle { "Turn Shuffle Off" } else { "Turn Shuffle On" }
+    let play = if playing.media.playing { "Pause" } else { "Play" }
+    assert tips(seen(.Wide, playing), draws) == ["Open the full-screen player", song.clone(), shuffle.clone(), play.clone(), "Previous Track", "Next Track"]
+    assert tips(seen(.Medium, playing), draws) == [song.clone()]
+    let one = layout.Tile { id: "m", kind: .Music, size: .Compact, label: .None }
+    assert tip(playing, one) == song && tip(playing, layout.Tile { size: .Wide, ..one }) == ""
+    let card = tips(seen(.Wide, playing), { s, mut v => card("music", s.s, s.t, s.w, film.Pictures {}, mut v, { move m => m }) })
+    assert card == ["Volume", shuffle.clone(), "Previous Track", play, "Next Track", "Full-Screen Player", "Show Lyrics"]
+    let queue = tips(seen(.Wide, playing), { s, mut v => queue_list(s.s, mut v, 280.0, { move m => m }) })
+    assert queue.len() == playing.spotify.tracks.len() && queue.all({ t => t == "Skip to this track" })
+    // The cards of the notch.
+    assert tips(seen(.Compact, playing, 150.0), draws) == [song.clone()]
+    assert tips(seen(.Wide, playing, 150.0), draws).contains(shuffle)
+}
+
+test "a card in the notch knows when the pointer is on it" {
+    let s = seen(.Compact, demo(world.World.new(1000.0)), 150.0)
+    let w = ui.Scene.open<Msg>(256, 260.0, 260.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    w.input_with(mut s, .Move { x: 70.0, y: 70.0 }, draws, hears)
+    assert s.heard == [Msg.Over { id: "m" }]
+    s.s.over = "m"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    w.input_with(mut s, .Move { x: 72.0, y: 72.0 }, draws, hears)
+    assert s.heard.len() == 1
+    w.input_with(mut s, .Move { x: 240.0, y: 240.0 }, draws, hears)
+    assert s.heard.len() == 2 && s.heard[1] == Msg.Over { id: "" }
+}

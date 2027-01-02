@@ -1,0 +1,69 @@
+/// What the tests on a real Mac share. Every one works in a folder of its own, which it takes away again.
+namespace mac_screen
+
+shareable extern service Trial {
+    @objc("writeToFile:atomically:") fn write(data: mac.Obj, path: mac.Obj, whole: bool) -> bool
+}
+
+/// An empty folder for one test.
+fn trial_folder(name: str) -> str needs { Work } {
+    let path = "/tmp/perch-mac-screen/${name}"
+    remove_file(path)
+    let _ = make_folder(path)
+    path
+}
+
+/// The next note, or nothing after ten seconds.
+fn wait_for(box: mac.Inbox) -> Option<mac.Note> needs { mac.Pipe, mac.Queue, std.Unsafe } {
+    let got = box.take()
+    for _ in 0..500 {
+        if got is .None {
+            mac.let_run(0.02)
+            got = box.take()
+        }
+    }
+    got
+}
+
+/// True when a framework keeps exactly this text under the name.
+fn says(path: std.ffi.CStr, name: std.ffi.CStr, text: str) -> bool needs { Work } { mac.str_of(named(path, name)) == text }
+
+@target(os: "macos")
+test "the names Perch writes are the ones macOS knows" {
+    provide { Work } {
+        let cg = CORE_GRAPHICS
+        assert says(cg, c"kCGColorSpaceSRGB", "kCGColorSpaceSRGB") && named(cg, c"kCGPDFContextTitle") is .Some(_)
+        let io = c"/System/Library/Frameworks/ImageIO.framework/ImageIO"
+        assert says(io, c"kCGImageSourceCreateThumbnailFromImageAlways", "kCGImageSourceCreateThumbnailFromImageAlways")
+        assert says(io, c"kCGImageSourceCreateThumbnailWithTransform", "kCGImageSourceCreateThumbnailWithTransform")
+        assert says(io, c"kCGImageSourceShouldCacheImmediately", "kCGImageSourceShouldCacheImmediately")
+        assert says(io, c"kCGImageSourceThumbnailMaxPixelSize", "kCGImageSourceThumbnailMaxPixelSize")
+        assert says(io, c"kCGImageDestinationLossyCompressionQuality", "kCGImageDestinationLossyCompressionQuality")
+        assert says(io, c"kCGImagePropertyOrientation", "Orientation") && says(io, c"kCGImagePropertyPixelWidth", "PixelWidth")
+        assert says(io, c"kCGImagePropertyPixelHeight", "PixelHeight") && says(io, c"kCGImagePropertyDPIWidth", "DPIWidth")
+        assert says(io, c"kCGImagePropertyGIFDictionary", "{GIF}") && says(io, c"kCGImagePropertyPNGDictionary", "{PNG}")
+        assert says(io, c"kCGImagePropertyWebPDictionary", "{WebP}") && says(io, c"kCGImagePropertyHEICSDictionary", "{HEICS}")
+        assert says(io, c"kCGImagePropertyAPNGUnclampedDelayTime", "UnclampedDelayTime")
+        assert says(io, c"kCGImagePropertyAPNGDelayTime", "DelayTime") && says(io, c"kCGImagePropertyAPNGLoopCount", "LoopCount")
+    }
+}
+
+@target(os: "macos")
+test "the names of AppKit and AVFoundation" {
+    provide { Work } {
+        let kit = c"/System/Library/Frameworks/AppKit.framework/AppKit"
+        assert says(kit, c"NSPasteboardTypeString", TEXT) && says(kit, c"NSPasteboardTypeRTF", RICH_TEXT) && says(kit, c"NSPasteboardTypeHTML", HTML)
+        assert says(kit, c"NSPasteboardTypePNG", PNG) && says(kit, c"NSPasteboardTypeTIFF", TIFF) && says(kit, c"NSPasteboardTypeFileURL", FILE)
+        assert says(kit, c"NSPasteboardNameDrag", DRAG_BOARD)
+        assert says(kit, c"NSPasteboardURLReadingFileURLsOnlyKey", "NSPasteboardURLReadingFileURLsOnlyKey")
+        assert says(kit, c"NSWorkspaceDesktopImageScalingKey", "NSWorkspaceDesktopImageScalingKey")
+        assert says(kit, c"NSWorkspaceDesktopImageAllowClippingKey", "NSWorkspaceDesktopImageAllowClippingKey")
+        assert says(kit, c"NSFontAttributeName", "NSFont") && says(kit, c"NSForegroundColorAttributeName", "NSColor")
+        assert says(kit, c"NSKernAttributeName", "NSKern") && says(kit, c"NSParagraphStyleAttributeName", "NSParagraphStyle")
+        let av = c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation"
+        assert says(av, c"AVMediaTypeVideo", "vide") && says(av, c"AVFileTypeMPEG4", "public.mpeg-4")
+        assert says(av, c"AVLayerVideoGravityResizeAspectFill", "AVLayerVideoGravityResizeAspectFill")
+        for s in [MovieSize.Small, MovieSize.Medium, MovieSize.Large] { assert s.preset().starts_with("AVAssetExportPreset") }
+        assert says(av, c"AVAssetExportPreset1280x720", MovieSize.Medium.preset())
+    }
+}

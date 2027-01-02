@@ -1,0 +1,149 @@
+/// The search over everything, and the rows before anything is typed.
+namespace launcher
+
+priv const APPS: [(str, str); 4] = [("/Applications/Safari.app", "Safari"), ("/Applications/Slack.app", "Slack"), ("/Applications/Notes.app", "Notes"), ("/System/Applications/Mail.app", "Mail")]
+
+fn full_pool(memory: Memory) -> Pool {
+    Pool { entries: entries_on(all_entries(full_kit(), { _ => true }), memory), apps: [App { path: p.clone(), name: n.clone() } for (p, n) in APPS], running: ["/Applications/Safari.app"] }
+}
+
+priv fn rows_for(typed: str, found: Found, memory: Memory) -> Vec<Row> { search(typed, full_kit(), full_pool(memory), all_emoji(english_regions()), found, memory, MONDAY) }
+
+priv fn ids_for(typed: str) -> Vec<str> { [r.id.clone() for r in rows_for(typed, Found {}, Memory.new())] }
+
+priv fn clip(id: str, kind: ClipKind, text: str) -> Clip { Clip { id: id.clone(), kind, text: .Some(text.clone()), date: MONDAY } }
+
+test "an app comes before a command of the same worth" {
+    let ids = ids_for("notes")
+    assert ids[0] == "app./Applications/Notes.app"
+    assert ids.contains("act.notes.toggle")
+}
+
+test "at most nine hits are shown, with what else the words are for" {
+    let rows = rows_for("s", Found {}, Memory.new())
+    assert rows.len() == 9
+    assert rows.all({ r => r.section == "Results" })
+    let rows = rows_for("sa", Found {}, Memory.new())
+    assert rows[0].title == "Safari"
+    assert rows[0].running
+    let last = [r.id.clone() for r in rows if r.section == "Use “sa” with…"]
+    assert last.len() == 6
+    assert last[3..6].to_vec() == ["use.files", "use.ask", "use.swoop"]
+}
+
+test "the keyword of a quicklink puts its search first" {
+    let .Some(google) = find_keyword("g") else { assert false; return }
+    let rows = rows_for("g swift packages", Found {}, Memory.new())
+    assert rows[0].id == "web.${google.id}"
+    assert rows[0].title == "Search Google for “swift packages”"
+    assert rows[0].target == .Quicklink(google.clone(), .Some("swift packages"))
+    // It is not offered a second time below.
+    assert !rows.any({ r => r.id == "use.${google.id}" })
+    let m = Memory.new()
+    m.set_on(false, "link.${google.id}")
+    assert !rows_for("g swift packages", Found {}, m).any({ r => r.id == "web.${google.id}" })
+}
+
+priv fn find_keyword(keyword: str) -> Option<Shortcut> {
+    for l in standard_shortcuts() { if l.keyword == keyword { return .Some(l.clone()) } }
+    .None
+}
+
+test "a thing used more comes before its equal" {
+    let m = Memory.new()
+    for _ in 0..3 { m.used("app./Applications/Slack.app", MONDAY - 60.0) }
+    let rows = rows_for("s", Found {}, m)
+    assert rows[0].title == "Slack"
+    assert ids_for("s")[0] == "app./Applications/Safari.app"
+}
+
+test "an alias finds its row" {
+    let m = Memory.new()
+    m.set_alias("zz", "app./System/Applications/Mail.app")
+    assert rows_for("zz", Found {}, m)[0].title == "Mail"
+}
+
+test "a question mark asks the model and nothing else" {
+    let rows = rows_for("? why \"; rm -rf ~", Found {}, Memory.new())
+    assert rows.len() == 1
+    assert rows[0].title == "Ask Opus"
+    assert rows[0].target == .Ask("why \"; rm -rf ~")
+    assert rows_for("?", Found {}, Memory.new()).len() == 0
+}
+
+test "a colon finds emoji and nothing else" {
+    let rows = rows_for(":rocket", Found {}, Memory.new())
+    assert rows[0].id == "emoji.🚀"
+    assert rows.len() <= 9
+    assert rows.all({ r => r.section == "Emoji" })
+    let m = Memory.new()
+    m.set_on(false, "page.emoji")
+    assert !rows_for(":rocket", Found {}, m).any({ r => r.section == "Emoji" })
+}
+
+test "the answer is first, then a timer, then a port" {
+    let answer = Answer { text: "5", detail: "2+3 =", copy: "5" }
+    assert rows_for("2+3", Found { answer: .Some(answer.clone()) }, Memory.new())[0].target == .Answer(answer)
+    let row = rows_for("timer 90", Found {}, Memory.new())[0].clone()
+    assert row.title == "Start 1 Hour 30 Minute Timer"
+    assert row.target == .Action("timer.5400")
+    let ports = [Port { port: 3000, pid: 42, command: "node", address: "*" }, Port { port: 80, pid: 1, command: "httpd", address: "*" }].to_vec()
+    let row = rows_for("port 3000", Found { ports }, Memory.new())[0].clone()
+    assert row.title == "Quit node"
+    assert row.detail == "Process 42 on *"
+    assert row.target == .Action("port.3000.42")
+    let m = Memory.new()
+    m.set_on(false, UTILITIES)
+    assert !rows_for("timer 90", Found {}, m).any({ r => r.id == "timer" })
+}
+
+test "two copies that hold the words are shown, and no pictures" {
+    let clips = [clip("1", .Image, "hello"), clip("2", .Text, "say HELLO"), clip("3", .File, "hello"), clip("4", .Link, "https://hello.com"), clip("5", .Text, "hello again")].to_vec()
+    let found = [r.id.clone() for r in rows_for("hello", Found { clips }, Memory.new()) if r.section == "Clipboard"]
+    assert found == ["clip.2", "clip.4"]
+}
+
+test "⌘1 to ⌘6 open what is switched on" {
+    let m = Memory.new()
+    let titles = [r.id.clone() for r in quick_rows(full_pool(m))]
+    assert titles == ["page.clipboard", "page.files", "page.emoji", "act.chat", "page.schedule", "act.notes.toggle"]
+    m.set_on(false, "page.files")
+    let quick = quick_rows(full_pool(m))
+    assert quick[1].id == "page.emoji"
+    assert quick.len() == 6
+    assert quick_number(quick, "page.emoji") == .Some(2)
+    assert quick_number(quick, "page.files") == .None
+    for (code, place) in [(18u32, 0u64), (19, 1), (20, 2), (21, 3), (23, 4), (22, 5)] { assert quick_place(code) == .Some(place) }
+    assert quick_place(26) == .None
+}
+
+priv fn home(memory: Memory, next: Option<Event>) -> Vec<Row> {
+    home_rows(full_pool(memory), next, sample_here(), memory, { p => if p.starts_with("/Applications/") { .Some(file_name(p)) } else { .None } })
+}
+
+test "before anything is typed the favorites come first, and nothing is there twice" {
+    let m = Memory.new()
+    m.toggle_favorite("cmd.sleep")
+    m.toggle_favorite("app./Gone.app")
+    m.toggle_favorite("page.emoji")
+    m.used("app./Applications/Slack.app", MONDAY)
+    m.used("cmd.sleep", MONDAY)
+    let rows = home(m, .None)
+    assert ["${r.section}: ${r.title}" for r in rows[0..3]] == ["Favorites: Sleep", "Favorites: Search Emoji & Symbols", "Suggestions: Slack"]
+    assert rows[3].section == "Commands"
+    let seen: Vec<str> = []
+    for r in rows { assert !seen.contains(r.id); seen.push(r.id.clone()) }
+}
+
+test "a call about to start is offered" {
+    let s = Schedule.new()
+    s.show_demo(sample_here())
+    let e = s.events[0].clone()
+    let rows = home(Memory.new(), .Some(e.clone()))
+    assert rows[0].id == "next.demo1"
+    assert plain(rows[0].detail) == "10:00 AM to 11:00 AM"
+    assert rows[0].target == .Event(e.clone())
+    let m = Memory.new()
+    m.set_on(false, "page.schedule")
+    assert !home(m, .Some(e)).any({ r => r.section == "Up Next" })
+}

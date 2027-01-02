@@ -1,0 +1,90 @@
+/// What is playing with everything a player shows of it, and what its buttons ask for.
+namespace tracks
+
+pub const SPOTIFY: str = "com.spotify.client"
+pub const MUSIC: str = "com.apple.Music"
+
+@derive(Eq, Show)
+pub struct Now {
+    pub media: world.Media = world.Media {}
+    pub shuffle: bool = false
+    /// Whether the track is a favorite. None where the player does not say, as Spotify.
+    pub liked: Option<bool> = Option.None
+    /// How loud the player itself is, from 0 to 100.
+    pub volume: f64 = 50.0
+    pub lyrics: Lyrics = Lyrics {}
+    /// What comes next can be shown: Spotify plays, and Perch is signed in there.
+    pub queue: bool = false
+    /// The sleep timer runs.
+    pub sleeping: bool = false
+    /// The cover blurred and with stronger colours, for a backdrop.
+    pub glow: Option<world.Held> = Option.None
+    /// The title from before this one, and how many titles there were: a new one pushes the old one out.
+    pub before: str = ""
+    pub turn: u32 = 0
+}
+
+/// The name of a player, or empty.
+pub fn player_name(bundle_id: str) -> str { if bundle_id == SPOTIFY { "Spotify" } else if bundle_id == MUSIC { "Music" } else { "" } }
+
+/// What a click on one of the pieces asks for. Whoever shows the piece does it: a `Player` goes out as
+/// `world.Ask.Media`, the rest opens something of the feature it belongs to.
+@derive(Copy, Eq, Show)
+pub enum Act {
+    Player(world.MediaAct)
+    /// The playhead is held at this second of the track. None lets it go without moving it; with a
+    /// move the `Seek` comes instead.
+    Scrub(Option<f64>)
+    /// Shows the lyrics, or hides them.
+    Lyrics(bool)
+    FullScreen
+    Volume
+    Outputs
+    Sleep
+    Queue
+}
+
+/// Minutes and seconds, as the players write them: "7:05", "72:00".
+pub fn clock(seconds: f64) -> str {
+    let total = seconds.max(0.0).floor().to_i64()
+    let rest = total % 60
+    if rest < 10 { "${total / 60}:0${rest}" } else { "${total / 60}:${rest}" }
+}
+
+/// The looks of a music card.
+@derive(Copy, Eq, Show)
+pub enum CardStyle { FullArt, ArtSide, Light, Vinyl, Sleeve, Glow }
+
+pub const CARD_STYLES: [CardStyle; 6] = [.FullArt, .ArtSide, .Light, .Vinyl, .Sleeve, .Glow]
+
+/// The word it is saved as.
+pub fn CardStyle.name(s: CardStyle) -> str {
+    match s { .FullArt => "fullArt", .ArtSide => "artSide", .Light => "light", .Vinyl => "vinyl", .Sleeve => "sleeve", .Glow => "glow" }
+}
+
+pub fn CardStyle.title(s: CardStyle) -> str {
+    match s { .FullArt => "Full Art", .ArtSide => "Art Beside", .Light => "Light Card", .Vinyl => "Record", .Sleeve => "Record and Sleeve", .Glow => "Glow" }
+}
+
+pub fn CardStyle.of(name: str) -> Option<CardStyle> {
+    for s in CARD_STYLES { if s.name() == name { return .Some(s) } }
+    .None
+}
+
+/// The looks of the full-screen player.
+@derive(Copy, Eq, Show)
+pub enum PlayerStyle { Vinyl, FullArt, Particles, Glow }
+
+pub const PLAYER_STYLES: [PlayerStyle; 4] = [.Vinyl, .FullArt, .Particles, .Glow]
+
+/// The word it is saved as.
+pub fn PlayerStyle.name(s: PlayerStyle) -> str { match s { .Vinyl => "vinyl", .FullArt => "fullArt", .Particles => "particles", .Glow => "glow" } }
+
+pub fn PlayerStyle.title(s: PlayerStyle) -> str {
+    match s { .Vinyl => "Record", .FullArt => "Full Screen Art", .Particles => "Particles", .Glow => "Glowing Beats" }
+}
+
+pub fn PlayerStyle.of(name: str) -> Option<PlayerStyle> {
+    for s in PLAYER_STYLES { if s.name() == name { return .Some(s) } }
+    .None
+}

@@ -1,0 +1,296 @@
+/// What this feature shows in the settings: the pages "Windows" and "Tools", and the page of the panel.
+namespace windowing
+
+priv const RAISED: film.Ground = film.RAISED
+
+priv fn points(x: f64) -> str { "${x.round().to_i64()} pt" }
+
+/// The cards of the page "Windows" below the one of the window switcher. `turn` is what a changed
+/// switch sends, by the name it has in the settings.
+pub fn pane<M: std.Storable>(s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    let on = p.flag(prefs.RING_ENABLED)
+    let hold = hold_of(p)
+    film.card(mut v, "ring switch", "Window Ring") { mut v =>
+        film.toggle_row(mut v, "on", "Move windows with the ring", "", on, turn("ring", !on))
+        if on && !s.may.trusted && s.known {
+            note_row(mut v, "access", "Perch cannot move windows without the Accessibility permission.", "Allow Accessibility\u{2026}", wrap(.AllowControl))
+        }
+    }
+    if !on && !w.demo { return }
+    film.card(mut v, "ring", "Ring") { mut v =>
+        film.choice_row(mut v, "hold", "Hold", "", hold.1, wrap(.Choices(.Hold)))
+        if hold.0 == "function" && s.may.globe != 0 {
+            note_row(mut v, "globe", "Let go of 🌐 alone and macOS also ${globe_words(s.may.globe)}", "Keyboard Settings\u{2026}", wrap(.OpenKeyboard))
+        }
+        let wait = p.number(prefs.RING_DELAY)
+        slide(mut v, "delay", "Wait before showing", wait, "${(wait * 1000.0).round().to_i64()} ms", 0.0, 0.5, prefs.RING_DELAY, wrap)
+        film.choice_row(mut v, "middle", "Middle of the ring", "", middle_title(p), wrap(.Choices(.Middle)))
+        switch_row(mut v, "show", "Show the ring", prefs.RING_SHOW, p, wrap)
+        switch_row(mut v, "preview", "Show where the window will land", prefs.RING_PREVIEW, p, wrap)
+        switch_row(mut v, "under", "Move the window under the pointer", prefs.RING_UNDER_POINTER, p, wrap)
+        switch_row(mut v, "display", "Go to the display with the pointer", prefs.RING_POINTER_DISPLAY, p, wrap)
+        switch_row(mut v, "tick", "Tick on the trackpad", prefs.RING_HAPTICS, p, wrap)
+    }
+    let keys = keys_of(p)
+    film.card(mut v, "keys", "Keys While ${hold.2} Is Held") { mut v =>
+        for g in Group.values() { s.group_row(g, keys, mut v, wrap) }
+        film.plain_row(mut v, "standard") { mut v => film.button(mut v, "restore", "Restore the Standard Keys", RAISED, film.ButtonSpec {}, wrap(.StandardKeys)) }
+    }
+    film.card(mut v, "dragging", "Dragging") { mut v =>
+        let drag = p.flag(prefs.TILING_DRAG)
+        film.toggle_row(mut v, "snap", "Snap a window dragged to an edge", "", drag, turn("tiling.drag", !drag))
+        if s.may.edge.exists && drag { s.edge_rows(p, mut v, wrap) }
+        switch_row(mut v, "own size", "Back to its own size when dragged away", prefs.RING_RESTORE_ON_DRAG, p, wrap)
+    }
+    film.card(mut v, "layout", "Layout") { mut v =>
+        let (gap, round, peek) = (p.number(prefs.TILING_GAP), p.number(prefs.RING_PREVIEW_RADIUS), p.number(prefs.RING_STASH_PEEK))
+        slide(mut v, "gap", "Gap", gap, points(gap), 0.0, 20.0, prefs.TILING_GAP, wrap)
+        slide(mut v, "corners", "Corners of the preview", round, points(round), 0.0, 24.0, prefs.RING_PREVIEW_RADIUS, wrap)
+        slide(mut v, "stash", "Stashed window showing", peek, points(peek), 6.0, 60.0, prefs.RING_STASH_PEEK, wrap)
+        switch_row(mut v, "dock", "Stop above Perch's dock", prefs.TILING_ABOVE_DOCK, p, wrap)
+        let glide = p.flag(prefs.TILING_ANIMATE)
+        film.toggle_row(mut v, "glide", "Glide windows into place", "", glide, turn("tiling.animate", !glide))
+    }
+}
+
+/// macOS has edge tiling of its own from version 15. Two things that pull at one window are worse
+/// than either, so Perch waits until that of the system is off.
+priv fn State.edge_rows<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if s.may.edge.on {
+        film.plain_row(mut v, "edge") { mut v =>
+            v.col("is on", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                warning(mut v, "note", "macOS edge tiling is on, so dragging is left to macOS", .Fill)
+                v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    film.button(mut v, "off", "Turn It Off for Me", RAISED, film.ButtonSpec {}, wrap(.EdgeOff))
+                    film.button(mut v, "where", "Show Me Where\u{2026}", RAISED, film.ButtonSpec {}, wrap(.EdgeGuide))
+                }
+            }
+        }
+    } else if p.flag(prefs.TILING_TURNED_OFF_SYSTEM) {
+        film.plain_row(mut v, "edge back") { mut v =>
+            v.row("line", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+                film.button(mut v, "on", "Turn It Back On", RAISED, film.ButtonSpec {}, wrap(.EdgeOn))
+            }
+        }
+    }
+}
+
+priv fn switch_row<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, flag: prefs.Flag, p: prefs.Table, wrap: |move Msg| -> M) {
+    let on = p.flag(flag)
+    film.toggle_row(mut v, key, title, "", on, wrap(.Set(prefs.turn(flag, !on))))
+}
+
+priv fn slide<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, value: f64, text: str, min: f64, max: f64, number: prefs.Number, wrap: |move Msg| -> M) {
+    film.slider_row(mut v, key, title, "", value, text, film.Scale { min, max }, { x => wrap(.Set(prefs.number(number, x))) })
+}
+
+/// A line that warns.
+priv fn warning<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, w: ui.Sizing) {
+    v.row(key, ui.Box { w, h: .Hug, gap: 6.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+        film.symbol(mut v, "symbol", "exclamationmark.triangle.fill", 10.5, RAISED)
+        film.words(mut v, "text", text, 11.5, RAISED, film.SECONDARY)
+    }
+}
+
+/// A warning with the button that puts it right.
+priv fn note_row<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, title: str, move msg: M) {
+    let g = film.open_row(mut v, key)
+    warning(mut v, "note", text, .Fill)
+    film.button(mut v, "do", title, RAISED, film.ButtonSpec {}, move msg)
+    v.end(move g)
+}
+
+// The keys of the ring.
+
+priv fn State.group_row<M: std.Storable>(s: State, g: Group, keys: Keys, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.plain_row(mut v, "group ${g.title()}") { mut v =>
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            film.label(mut v, "title", g.title(), RAISED)
+            for a in g.actions() { s.key_row(a, keys, mut v, wrap) }
+        }
+    }
+}
+
+priv fn State.key_row<M: std.Storable>(s: State, a: Action, keys: Keys, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.row(a.id(), ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        glyph(mut v, a, 20.0, 14.0, RAISED, film.WHITE, film.SECONDARY)
+        film.words(mut v, "title", a.title(), 13.0, RAISED)
+        v.spacer("between", .Fill, .Fixed { pt: 1.0 })
+        let key = keys.key(a)
+        let recording = if s.recording is .Some(r) { r.action == a } else { false }
+        let text = "None"
+        if key is .Some(k) { text = k.display(s.board) }
+        let says = if key is .Some(_) { "${a.title()}. Keys ${text}" } else { "${a.title()}. No keys" }
+        if recording && s.recording is .Some(r) { text = r.label(s.board) }
+        let set = key is .Some(_)
+        let strength = if set || recording { 1.0 } else { film.SECONDARY }
+        let look = ui.Style {
+            bg: .Some(RAISED.white(if recording { film.SELECTED } else { film.HOVER })), radius: film.RADIUS_S, squircle: true, border_w: 1.0
+            border: .Some(RAISED.white(if recording { 1.0 } else { film.STRONG })), transition: film.ease()
+        }
+        v.row("keys", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+            film.words(mut v, "text", text, 12.0, RAISED, strength, if set && !recording { .Semibold } else { .Regular })
+        }
+        v.on_click(wrap(.Record(a)))
+        v.describe_label(says)
+        film.tip(mut v, if recording { "Esc cancels" } else { "Click, then press one key or two together" })
+        if set && !recording {
+            small(mut v, "remove", "xmark", 10.0, 16.0, "Remove the keys", wrap(.ClearKeys(a)))
+        } else {
+            v.rect("no cross", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } })
+            v.decorative()
+        }
+    }
+}
+
+priv fn small<M: std.Storable>(mut v: ui.View<M>, key: str, symbol: str, size: f32, side: f32, name: str, move msg: M) {
+    let look = ui.Style { radius: film.RADIUS_XS, hover_bg: .Some(RAISED.white(film.HOVER)), transition: film.ease() }
+    v.row(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        film.symbol(mut v, "symbol", symbol, size, RAISED, film.SECONDARY, 3u8)
+    }
+    v.on_click(move msg)
+    v.describe_label(name)
+    film.tip(mut v, name)
+}
+
+// The page "Tools".
+
+/// The first four switches of its card "Windows". The card itself is drawn by who owns the rest of it.
+pub fn window_rows<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, turn: |str, bool| -> M) {
+    let (quits, fills, hides, cycles) = (p.flag(prefs.WINDOWS_QUIT_ON_CLOSE), p.flag(prefs.WINDOWS_MAXIMIZE), p.flag(prefs.WINDOWS_DOCK_MINIMIZE), p.flag(prefs.WINDOWS_DOCK_CYCLE))
+    film.toggle_row(mut v, "quit on close", "Quit an app when its last window closes", "", quits, turn("tool.quitOnClose", !quits))
+    film.toggle_row(mut v, "maximize", "Green button fills the screen", "", fills, turn("tool.maximize", !fills))
+    film.toggle_row(mut v, "dock minimize", "Dock click minimizes", "", hides, turn("tool.dockMinimize", !hides))
+    film.toggle_row(mut v, "dock cycle", "Dock click goes round the windows", "", cycles, turn("tool.dockCycle", !cycles))
+}
+
+/// Its cards "Window Buttons", "Moving Windows" and "Apps to Leave Alone", which follow on it.
+pub fn tools_part<M: std.Storable>(s: State, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    film.card(mut v, "window buttons", "Window Buttons") { mut v =>
+        let (yellow, red, kept) = (p.flag(prefs.WINDOWS_YELLOW_HIDES), p.flag(prefs.WINDOWS_RED_HIDES), p.flag(prefs.WINDOWS_RED_BLOCKED))
+        film.toggle_row(mut v, "yellow", "Yellow button hides the app", "", yellow, turn("tool.yellowHides", !yellow))
+        film.toggle_row(mut v, "red", "Red button hides chosen apps after the last window", "", red, turn("tool.redHides", !red))
+        if red { s.app_rows("Apps that hide", prefs.WINDOWS_RED_HIDES_APPS.key, p, pics, mut v, wrap) }
+        film.toggle_row(mut v, "kept", "Red button does nothing in chosen apps", "", kept, turn("tool.redBlocked", !kept))
+        if kept { s.app_rows("Apps that stay open", prefs.WINDOWS_RED_BLOCKED_APPS.key, p, pics, mut v, wrap) }
+    }
+    film.card(mut v, "moving windows", "Moving Windows") { mut v =>
+        let (drag, back) = (p.flag(prefs.WINDOWS_MODIFIER_DRAG), p.flag(prefs.WINDOWS_UNMINIMIZE))
+        film.toggle_row(mut v, "drag", "Move and size windows with keys held", "", drag, turn("tool.modifierDrag", !drag))
+        if drag {
+            film.choice_row(mut v, "keys", "Keys to hold", "", pull_title(p.whole(prefs.WINDOWS_DRAG_MODS)), wrap(.Choices(.DragKeys)))
+            switch_row(mut v, "forward", "Bring the window forward", prefs.WINDOWS_DRAG_RAISE, p, wrap)
+            film.plain_row(mut v, "size") { mut v => film.status_line(mut v, "how", "arrow.up.left.and.arrow.down.right", "Add ⇧ to change the size") }
+        }
+        film.toggle_row(mut v, "back", "Coming back to an app brings back its minimized windows", "", back, turn("tool.unminimize", !back))
+        if back { film.choice_row(mut v, "which", "Bring back", "", bring_title(p.flag(prefs.WINDOWS_UNMINIMIZE_ALL)), wrap(.Choices(.BringBack))) }
+    }
+    film.card(mut v, "leave alone", "Apps to Leave Alone", { mut v =>
+        film.plain_row(mut v, "lines") { mut v =>
+            v.col("all", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                let lines = id_lines(p.word(prefs.WINDOWS_LEAVE_ALONE))
+                for i in 0..lines.len() {
+                    film.field(mut v, "line $i", "Apps to leave alone", " ", lines[i], film.FieldSpec { size: 12.0 }, { move text => wrap(.Set(prefs.word(prefs.WINDOWS_LEAVE_ALONE, with_line(lines, i, text)))) })
+                }
+            }
+        }
+    }, "One bundle ID per line")
+}
+
+/// The lines of a list with an empty one to write on at its end.
+fn id_lines(text: str) -> Vec<str> {
+    let lines = prefs.split_lines(text)
+    if lines.is_empty() || lines[lines.len() - 1] != "" { lines.push("") }
+    lines
+}
+
+/// The list after one of its lines was changed. A line that was emptied stays until the last ones go.
+fn with_line(lines: [str], i: u64, text: str) -> str {
+    let out = [if j == i { text.clone() } else { lines[j].clone() } for j in 0..lines.len()]
+    while !out.is_empty() && out[out.len() - 1] == "" { out.truncate(out.len() - 1) }
+    std.text.join(out, "\n")
+}
+
+priv fn icon_name(path: str) -> str { "windowing app $path" }
+
+priv fn State.app_rows<M: std.Storable>(s: State, title: str, key: str, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    for id in apps_in(p, key) { s.app_row(id, key, pics, mut v, wrap) }
+    film.action_row(mut v, "add $key", title, "", "Add App\u{2026}", wrap(.AddApp { key: key.clone() }))
+}
+
+priv fn State.app_row<M: std.Storable>(s: State, id: str, key: str, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.plain_row(mut v, "$key $id") { mut v =>
+        v.row("app", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let name = id.clone()
+            if s.apps.find({ a => a.id == id }) is .Some(a) {
+                name = a.name.clone()
+                if film.picture(mut v, "icon", pics, icon_name(a.path)) { v.decorative() }
+            }
+            film.words(mut v, "name", name, 13.5, RAISED)
+            v.spacer("between", .Fill, .Fixed { pt: 1.0 })
+            small(mut v, "remove", "minus", 12.0, 24.0, "Remove ${name}", wrap(.DropApp { key: key.clone(), id: id.clone() }))
+        }
+    }
+}
+
+/// The pictures of the page "Tools": the icons of the apps on its lists.
+pub fn pictures(s: State) -> Vec<film.Want> {
+    if !s.in_sight { return [] }
+    [film.Want { name: icon_name(a.path), source: .Icon { path: a.path.clone() }, w: 18.0, h: 18.0 } for a in s.apps if a.path != ""]
+}
+
+// The page "layout" of the menu bar panel.
+
+priv const CELL: f32 = 108.0
+
+/// How a button of the panel answers the pointer.
+priv fn touch(radius: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(RAISED.fill()), radius, squircle: true, transition: film.ease(), border_w: 1.0, border: .Some(RAISED.white(film.HAIRLINE))
+        hover_bg: .Some(RAISED.white(film.HOVER)), pressed_bg: .Some(RAISED.white(film.SELECTED)), hover_border: .Some(RAISED.white(film.STRONG))
+    }
+}
+
+/// What the page wants to be tall, with the gap of 12 between its two parts.
+pub fn page_height() -> f64 {
+    let rows = ((in_panel().len() + 2) / 3).to_f64()
+    22.0 + rows * 64.0 + (rows - 1.0) * 6.0 + 12.0 + 44.0
+}
+
+/// It is 336 wide, as every page of the panel.
+pub fn page<M: std.Storable>(mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.col("window in front", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => film.label(mut v, "title", "Move the window in front", film.GROUND) }
+        v.col("cells", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            let all = in_panel()
+            let i = 0u64
+            while i < all.len() {
+                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    for k in i..(i + 3) { if k < all.len() { cell(mut v, all[k], wrap(.Act(all[k]))) } }
+                }
+                i += 3
+            }
+        }
+    }
+    v.row("keys", ui.Box { w: .Fill, h: .Hug, min_h: 44.0, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 8.0), style: v.style(touch(film.RADIUS_L)) }) { mut v =>
+        let look = ui.Style { bg: .Some(film.LIFTED.fill()), radius: film.corner(28.0), squircle: true, border_w: 1.0, border: .Some(film.LIFTED.white(film.HAIRLINE)) }
+        v.row("glyph", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+            film.symbol(mut v, "symbol", "keyboard", 12.9, film.LIFTED, film.SECONDARY)
+        }
+        film.words(mut v, "title", "Window ring and its keys", 13.0, RAISED, 1.0, .Medium)
+        v.spacer("space", .Fill, .Hug)
+        film.symbol(mut v, "chevron", "chevron.right", 10.0, RAISED, film.LABEL, 2u8)
+    }
+    v.on_click(wrap(.OpenSettings))
+    v.describe_label("Window ring and its keys")
+}
+
+priv fn cell<M: std.Storable>(mut v: ui.View<M>, a: Action, move msg: M) {
+    let b = ui.Box { w: .Fixed { pt: CELL }, h: .Fixed { pt: 64.0 }, gap: 5.0, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(touch(film.RADIUS_M)) }
+    v.col(a.id(), b) { mut v =>
+        v.row("sign", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => film.symbol(mut v, "symbol", a.symbol(), 16.0, RAISED, 1.0, 2u8) }
+        v.text("title", a.title(), v.style(ui.Style { color: .Some(film.paint(film.INK)), font: film.type_centered(11.0, .Medium) }))
+    }
+    v.on_click(move msg)
+    v.describe_label(a.title())
+}

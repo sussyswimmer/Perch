@@ -1,0 +1,138 @@
+/// Joining pictures of one area into one long picture while what is under it scrolls up.
+///
+/// Each new picture is laid over the last one row by row until the rows agree, and the rows that came
+/// into view are added at the bottom. Bars that stay in place at the top and the bottom are left out
+/// of the comparison and appear once. Only grey values are looked at here: whoever holds the pictures
+/// cuts them as `Stitcher.step` says.
+namespace shots
+
+/// Grey values to a row.
+pub const COLUMNS: u64 = 16
+/// The long picture ends here.
+pub const TALLEST: u64 = 20_000
+priv const SAME: i64 = 32
+priv const EDGE: i64 = 48
+
+@derive(Copy, Eq, Show)
+pub enum Step {
+    /// The picture everything is laid on. What was joined before is gone.
+    First
+    /// So many rows over the bar at the bottom are new.
+    Added { rows: u64 }
+    Same
+    /// Six pictures in a row did not fit anywhere.
+    Lost
+    /// As `Added`, and now it is long enough.
+    Full { rows: u64 }
+}
+
+@derive(Eq, Show)
+pub struct Stitcher {
+    pub width: u64 = 0
+    /// The height of one picture.
+    pub frame: u64 = 0
+    /// The height of all of it.
+    pub tall: u64 = 0
+    /// The rows at the top and the bottom that stay in place, known since the first match.
+    pub header: u64 = 0
+    pub footer: u64 = 0
+    fixed: bool = false
+    misses: u32 = 0
+    /// The grey values of the last picture that fitted, the top row first.
+    rows: Vec<u8> = []
+}
+
+/// The grey values of a picture: each the average of its part of a row.
+pub fn grey_rows(rgba: [u8], width: u64, height: u64) -> Vec<u8> {
+    if width == 0 || rgba.len() < width * height * 4 { return [] }
+    let out: Vec<u8> = []
+    for y in 0..height {
+        for c in 0..COLUMNS {
+            let from = c * width / COLUMNS
+            let to = std.num.max((c + 1) * width / COLUMNS, from + 1)
+            let sum: u64 = 0
+            for x in from..std.num.min(to, width) {
+                let i = (y * width + x) * 4
+                sum += rgba[i].to_u64() * 2126 + rgba[i + 1].to_u64() * 7152 + rgba[i + 2].to_u64() * 722
+            }
+            let count = std.num.max(std.num.min(to, width) - from, 1) * 10_000
+            out.push(((sum + count / 2) / count).to_u8())
+        }
+    }
+    out
+}
+
+priv fn differ(a: [u8], ya: u64, b: [u8], yb: u64) -> i64 {
+    let sum: i64 = 0
+    for i in 0..COLUMNS { sum += (a[ya * COLUMNS + i].to_i64() - b[yb * COLUMNS + i].to_i64()).abs() }
+    sum
+}
+
+@derive(Copy, Eq, Show)
+priv struct Fit { shift: u64, header: u64 = 0, footer: u64 = 0 }
+
+/// The next picture, as the grey values of its rows.
+pub fn Stitcher.add(mut s: Stitcher, width: u64, height: u64, move rows: Vec<u8>) -> Step {
+    if height == 0 || rows.len() != height * COLUMNS { return .Same }
+    if s.frame != height || s.width != width || s.rows.is_empty() {
+        s = Stitcher { width, frame: height, tall: height, misses: s.misses, rows: move rows }
+        return .First
+    }
+    let .Some(found) = s.find(rows) else {
+        s.misses += 1
+        return if s.misses >= 6 { .Lost } else { .Same }
+    }
+    if found.shift == 0 { return .Same }
+    s.misses = 0
+    if !s.fixed {
+        s.header = found.header
+        s.footer = found.footer
+        s.fixed = true
+    }
+    s.rows = move rows
+    s.tall += found.shift
+    if s.tall >= TALLEST { .Full { rows: found.shift } } else { .Added { rows: found.shift } }
+}
+
+/// How far the new picture has moved up. Nothing when it fits nowhere or says too little.
+priv fn Stitcher.find(s: Stitcher, new: [u8]) -> Option<Fit> {
+    let h = s.frame
+    // Rows that did not move: the whole picture, or bars at the edges.
+    let top: u64 = 0
+    while top < h && differ(s.rows, top, new, top) <= SAME { top += 1 }
+    if top == h { return .Some(Fit { shift: 0 }) }
+    let bottom: u64 = 0
+    while bottom < h - top && differ(s.rows, h - 1 - bottom, new, h - 1 - bottom) <= SAME { bottom += 1 }
+    let head = if s.fixed { s.header } else { std.num.min(top, h * 4 / 10) }
+    let foot = if s.fixed { s.footer } else { std.num.min(bottom, h * 4 / 10) }
+    if h < head + foot + 48 { return .None }
+    let band = h - head - foot
+    // A band of one flat color says nothing about how far it moved.
+    let edges: u64 = 0
+    for y in head..h - foot - 1 { if differ(new, y, new, y + 1) > EDGE { edges += 1 } }
+    if edges < 6 { return .None }
+    let overlap = std.num.max(24, band / 8)
+    let step: u64 = if band > 600 { 2 } else { 1 }
+    let best: i64 = -1
+    let best_shift: u64 = 0
+    for shift in 1..band - overlap + 1 {
+        let count = ((band - shift + step - 1) / step).to_i64()
+        // Per row, no worse than the best so far and no worse than what counts as a match.
+        let limit = if best < 0 { EDGE * count } else { std.num.min(best * count, EDGE * count) }
+        let total: i64 = 0
+        let row = head
+        while row < h - foot - shift {
+            total += differ(new, row, s.rows, row + shift)
+            if total > limit { break }
+            row += step
+        }
+        if total > limit { continue }
+        let mean = total / std.num.max(count, 1)
+        if best < 0 || mean < best {
+            best = mean
+            best_shift = shift
+            if mean == 0 { break }
+        }
+    }
+    if best_shift > 0 { .Some(Fit { shift: best_shift, header: head, footer: foot }) } else { .None }
+}

@@ -1,0 +1,7 @@
+/// Finding and ranking what was typed in the Launcher, its small sums and dates, snippets, quick commands
+/// and text tools. Pure: the lists to search come from the caller.
+Package {
+    name: "launcher"
+    version: "0.1.0"
+    deps: [Dep { name: "almanac", caps: [.Fs] }, Dep { name: "time", source: .Blood, caps: [.Fs] }]
+}

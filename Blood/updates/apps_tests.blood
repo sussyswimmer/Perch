@@ -1,0 +1,159 @@
+namespace updates.apps_tests
+
+const MAC: (i64, i64, i64) = (15, 0, 0)
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn probe() -> updates.Probe {
+    updates.Probe { path: "/Applications/iTerm.app", name: "iTerm", bundle_id: "com.googlecode.iterm2", short: "3.5.10", build: .Some("350"), feed: .Some("https://example.com/feed.xml") }
+}
+
+priv fn feed(attributes: str) -> Vec<u8> { bytes("<rss><item><enclosure ${attributes}/></item></rss>") }
+
+/// The latest version an appcast offers, or "none".
+priv fn latest(p: updates.Probe, attributes: str) -> str {
+    let .Some(u) = updates.from_feed(p, 200, feed(attributes).view_of(), MAC) else { return "none" }
+    u.latest
+}
+
+test "the address of an appcast is asked over https" {
+    assert updates.feed_address(" https://example.com/a b.xml\t") == Option.Some("https://example.com/a%20b.xml")
+    assert updates.feed_address("http://example.com:80/a?b=c#d") == Option.Some("https://example.com:80/a?b=c#d")
+    // The server's name loses its escapes on the way to https, and the port its zeros.
+    for (http, https) in [
+        ("http://%65xample.com/%41", "https://example.com/%41"), ("http://example.com:/a", "https://example.com/a"), ("http://u%40@example.com:080", "https://u%40@example.com:80")
+        ("http://%C3%BC.com/", "https://xn--tda.com/"), ("http://[::1]:/", "https://[::1]:/"), ("http:a", "https:a")
+    ] {
+        assert updates.feed_address(http) == Option.Some(https.clone())
+    }
+    assert updates.feed_address("http://a%2Fb.com/").is_none() && updates.feed_address("http://a%FFb.com/").is_none()
+    for bad in ["", "feed.xml", "ftp://example.com/a", "file:///a", "HTTPS://example.com/a", "https://exa mple.com/a"] {
+        assert updates.feed_address(bad).is_none()
+    }
+}
+
+test "each app is asked about at one place" {
+    let p = probe()
+    assert p.ask() == updates.Ask.Feed { url: "https://example.com/feed.xml" }
+    p.from_store = true
+    assert p.ask() == updates.Ask.Store { url: "https://itunes.apple.com/lookup?bundleId=com.googlecode.iterm2&entity=macSoftware" }
+    p.cask = .Some("iterm2")
+    assert p.ask() is .Brew
+    assert updates.Probe { path: "", name: "", bundle_id: "", short: "" }.ask() is .Nobody
+    assert updates.store_address("a b&c=d/é") == "https://itunes.apple.com/lookup?bundleId=a%20b%26c%3Dd/%C3%A9&entity=macSoftware"
+}
+
+test "a Sparkle app is behind by its build number when both have one" {
+    let p = probe()
+    assert latest(p, "sparkle:version=\"351\" sparkle:shortVersionString=\"3.5.11\"") == "3.5.11"
+    assert latest(p, "sparkle:version=\"350\" sparkle:shortVersionString=\"3.5.11\"") == "none"
+    assert latest(p, "sparkle:version=\"351\"") == "351"
+    assert latest(p, "sparkle:shortVersionString=\"3.5.11\"") == "3.5.11"
+    assert latest(p, "sparkle:shortVersionString=\"3.5.9\"") == "none"
+    p.build = .None
+    assert latest(p, "sparkle:version=\"351\" sparkle:shortVersionString=\"3.5.9\"") == "none"
+    assert latest(p, "sparkle:version=\"351\"") == "351"
+}
+
+test "an answer that is not a whole appcast offers nothing" {
+    let good = feed("sparkle:version=\"351\"")
+    assert updates.from_feed(probe(), 200, good.view_of(), MAC).is_some()
+    for status in [0i64, 201, 301, 404, 500] { assert updates.from_feed(probe(), status, good.view_of(), MAC).is_none() }
+    for n in 0..good.len() { assert updates.from_feed(probe(), 200, good.view_of()[0..n], MAC).is_none() }
+}
+
+test "the App Store's answer" {
+    let found = updates.from_store(probe(), bytes("{\"resultCount\":1,\"results\":[{\"version\":\"3.5.11\",\"trackId\":424389933}]}").view_of())
+    assert found is .Some(u) && u.latest == "3.5.11" && u.store_page() == Option.Some("macappstore://apps.apple.com/app/id424389933")
+    let unnumbered = updates.from_store(probe(), bytes("{\"results\":[{\"version\":\"4\",\"trackId\":\"1\"}]}").view_of())
+    assert unnumbered is .Some(u) && u.store_page().is_none()
+    for bad in [
+        ""
+        "{}"
+        "[]"
+        "{\"results\":[]}"
+        "{\"results\":[1]}"
+        "{\"results\":[{\"version\":4}]}"
+        "{\"results\":[{\"version\":\"3.5.10\"}]}"
+        "{\"results\":[{\"version\":\"3.5.11\"},null]}"
+        "{\"results\":[{\"version\":\"3.5.11\"}"
+    ] {
+        assert updates.from_store(probe(), bytes(bad).view_of()).is_none()
+    }
+}
+
+const BREW: str = "Warning: something\n{\"formulae\":[{\"name\":\"git\",\"installed_versions\":[\"2.40\",\"2.41\"],\"current_version\":\"2.42\"}],\"casks\":[{\"name\":\"docker\",\"installed_versions\":\"4.36.0\",\"current_version\":\"4.37.1\"},{\"installed_versions\":\"1\"},{\"name\":\"zoom\"}]}"
+
+test "what Homebrew says is out of date" {
+    let all = updates.outdated(BREW)
+    assert all.len() == 3
+    assert all[0] == updates.BrewPackage { name: "git", installed: "2.41", latest: "2.42", cask: false }
+    assert all[1] == updates.BrewPackage { name: "docker", installed: "4.36.0", latest: "4.37.1", cask: true }
+    assert all[2] == updates.BrewPackage { name: "zoom", installed: "", latest: "", cask: true }
+    assert updates.outdated("").is_empty() && updates.outdated("Error: no").is_empty() && updates.outdated(BREW[0..BREW.len() - 1].clone()).is_empty()
+}
+
+test "Homebrew's packages are matched with its apps only" {
+    let docker = probe()
+    docker.cask = .Some("docker")
+    let git = probe()
+    git.cask = .Some("git")
+    let found = updates.from_brew([probe(), git, docker], BREW)
+    assert found.len() == 1 && found[0].installed == "4.36.0" && found[0].latest == "4.37.1" && found[0].cask == Option.Some("docker")
+}
+
+test "the list is looked at again after twelve hours or when asked" {
+    let a = updates.AppUpdater {}
+    assert a.status() == "Updates" && a.empty() == " " && a.can_check() && a.checked(0.0, "").is_none()
+    assert a.begin(false, 1000.0) == Option.Some(1)
+    assert a.begin(true, 1000.0).is_none() && a.status() == "Checking for updates" && a.empty() == "Checking" && !a.can_check()
+    assert a.finish(1, updates.demo_updates(), 1010.0).is_none()
+    assert a.status() == "5 updates" && a.casks().len() == 2 && a.all_title() == Option.Some("Update All with Homebrew…")
+    assert a.checked(1069.9, "1 minute ago") == Option.Some("Checked just now")
+    assert a.checked(1070.0, "1 minute ago") == Option.Some("Checked 1 minute ago")
+    assert a.begin(false, 1010.0 + 43199.0).is_none()
+    assert a.begin(false, 1010.0 + 43200.0) == Option.Some(2)
+    // An answer to an older question changes nothing.
+    assert a.finish(1, [], 1.0).is_none() && a.checking && a.updates.len() == 5
+}
+
+test "once a week Perch says how many apps are behind" {
+    let a = updates.AppUpdater {}
+    let now = 1_700_000_000.0
+    assert a.begin_weekly(false, .None, now).is_none()
+    assert a.begin_weekly(true, .Some(now - 604_800.0), now).is_none()
+    assert a.begin_weekly(true, .Some(now - 604_801.0), now) == Option.Some(1)
+    assert a.begin_weekly(true, .None, now).is_none()
+    assert a.finish(1, [updates.demo_updates()[0].clone()], now) == Option.Some(updates.Notice { symbol: "arrow.down.app.fill", title: "1 app update", detail: "In Perch Cleaner", hold: 6.0 })
+    assert a.status() == "1 update" && a.all_title().is_none()
+    assert a.begin_weekly(true, .None, now) == Option.Some(2)
+    assert a.finish(2, [], now).is_none() && a.empty() == "Every app is up to date" && a.status() == "0 updates"
+    // The notice is for the weekly check alone.
+    assert a.begin(true, now) == Option.Some(3) && a.finish(3, updates.demo_updates(), now).is_none()
+}
+
+test "Homebrew runs after a question that names the command" {
+    let a = updates.AppUpdater { updates: updates.demo_updates() }
+    assert a.upgrade([updates.demo_updates()[2].clone()], true).is_none() && a.upgrade(a.casks().view_of(), false).is_none()
+    let .Some(one) = a.upgrade([updates.demo_updates()[0].clone()], true) else { assert false; return }
+    assert one.title == "Update Docker with Homebrew?" && one.text == "brew upgrade --cask docker" && one.arguments == ["upgrade", "--cask", "docker"]
+    let .Some(both) = a.upgrade(a.casks().view_of(), true) else { assert false; return }
+    assert both.title == "Update 2 apps with Homebrew?" && both.text == "brew upgrade --cask docker zoom"
+    a.begin_upgrade()
+    assert a.status() == "Homebrew is updating" && a.upgrade(a.casks().view_of(), true).is_none() && !a.can_check()
+    a.finish_upgrade(both, 1)
+    assert a.note == Option.Some("Homebrew could not update them. Try it in Terminal.") && a.updates.len() == 5
+    a.finish_upgrade(one, 0)
+    assert a.note == Option.Some("Docker is up to date.") && a.updates.len() == 4
+    a.finish_upgrade(both, 0)
+    assert a.note == Option.Some("2 apps are up to date.") && a.casks().is_empty() && a.updates.len() == 3
+}
+
+test "the words of a row" {
+    let all = updates.demo_updates()
+    assert all[0].action_title() == "Update…" && all[0].source.title() == "Homebrew"
+    assert all[1].action_title() == "App Store" && all[1].source.title() == "App Store"
+    assert all[2].action_title() == "Open iTerm" && all[2].source.title() == "Its own updater"
+    updates.sort_updates(mut all, { a, b => b.cmp(a) })
+    assert all[0].name == "iTerm" && all[4].name == "Docker"
+}

@@ -1,0 +1,35 @@
+/// The cases of `--swoop-check`: what is there, what is missing, and one picture.
+namespace swoop
+
+fn checked_picture(move play: Play) -> ((str, u8), str) {
+    let shared: std.sync.Shared<std.sync.Mutex<Play>> = std.sync.Shared.new_mutex(move play)
+    let told = provide { Hands.Played(shared) } { check_picture() }
+    let done = shared.with_mutex { mut p => std.text.join(p.done, ", ") }
+    std.sync.Shared.release_mutex(move shared)
+    (told, done)
+}
+
+test "what is there and what is missing" {
+    assert check_lines(Allowed { accessibility: true, screen_recording: false, microphone: true }, [.Openai], .Sol, true) == [
+        "accessibility: yes, screen recording: no, microphone: yes"
+        "keys: Claude no, ChatGPT yes, DeepSeek no"
+        "model: gpt-6.2-sol, speech model: yes"
+    ]
+    assert check_lines(Allowed { accessibility: false, screen_recording: true, microphone: false }, [.Claude, .Deepseek], .Opus, false) == [
+        "accessibility: no, screen recording: yes, microphone: no"
+        "keys: Claude yes, ChatGPT no, DeepSeek yes"
+        "model: claude-opus-5-6, speech model: no"
+    ]
+}
+
+test "one picture, and nothing is clicked, typed or sent" {
+    let (told, done) = checked_picture(Play {})
+    assert told == ("picture: 1440 by 900, 0 KB in 250 ms", 0u8)
+    assert done == "look"
+}
+
+test "no picture" {
+    let (told, done) = checked_picture(Play { blind: true })
+    assert told == ("picture: The screen could not be seen.", 1u8)
+    assert done == "look"
+}

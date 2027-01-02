@@ -1,0 +1,87 @@
+/// The key held while speaking, for dictation and for Swoop: whether it is down, and whether anything
+/// was pressed with it. A key or a click while it is held makes it a shortcut, not speech.
+namespace mac_input
+
+@derive(Copy, Eq, Show)
+pub struct TalkRules {
+    pub on: bool = false
+    pub trigger: Trigger = .RightCommand
+}
+
+pub struct Talk {
+    pub who: Talker
+    pub rules: TalkRules = TalkRules {}
+    /// A take is being recorded, so Return and Esc belong to it.
+    pub recording: bool = false
+    priv was_down: bool = false
+    priv holding: bool = false
+    priv interrupted: bool = false
+    /// Return and Esc that were taken, so that their let-go is kept from the app too.
+    priv taken: std.Set<u16> = std.Set.new()
+}
+
+priv fn Talk.say(t: Talk, what: TalkSaid, mut out: Vec<Act>) { tell(.Talk { who: t.who, what }, mut out) }
+
+/// Keys went by unseen: only a new press starts a take.
+pub fn Talk.reset(mut t: Talk, flags: u64, mut out: Vec<Act>) {
+    t.holding = false
+    t.interrupted = false
+    t.was_down = t.rules.trigger.down(flags)
+    t.taken.clear()
+    t.say(.Interrupted, mut out)
+}
+
+/// The tap was replaced, and the key can have been let go between the old one and the new one. While it is
+/// still down the take goes on: it is often Swoop's own work that has the tap replaced.
+pub fn Talk.remade(mut t: Talk, flags: u64, mut out: Vec<Act>) {
+    if t.holding && !t.rules.trigger.may_be_down(flags) { t.reset(flags, mut out) }
+    t.was_down = t.rules.trigger.down(flags) || (t.was_down && t.rules.trigger.may_be_down(flags))
+}
+
+/// True keeps the event from the app: only Return and Esc during a take.
+pub fn Talk.see(mut t: Talk, e: Event, mut out: Vec<Act>) -> bool {
+    if !t.rules.on { return false }
+    match e.kind {
+        mac.FLAGS_CHANGED => { t.modifiers(e, mut out); false }
+        mac.KEY_DOWN => t.key(e, mut out)
+        mac.KEY_UP => t.taken.remove(e.code)
+        mac.LEFT_DOWN | mac.RIGHT_DOWN => { t.interrupt(mut out); false }
+        _ => false
+    }
+}
+
+priv fn Talk.interrupt(mut t: Talk, mut out: Vec<Act>) {
+    if !t.holding || t.interrupted { return }
+    t.interrupted = true
+    t.say(.Interrupted, mut out)
+}
+
+priv fn Talk.modifiers(mut t: Talk, e: Event, mut out: Vec<Act>) {
+    let down = t.rules.trigger.down(e.flags)
+    let clean = t.rules.trigger.clean(e.flags)
+    if down && !t.was_down && !t.holding {
+        t.holding = true
+        t.interrupted = !clean
+        if clean { t.say(.Pressed, mut out) }
+    } else if down && !clean {
+        t.interrupt(mut out)
+    } else if !down && t.holding {
+        t.holding = false
+        if !t.interrupted { t.say(.Released, mut out) }
+        t.interrupted = false
+    }
+    t.was_down = down
+}
+
+priv fn Talk.key(mut t: Talk, e: Event, mut out: Vec<Act>) -> bool {
+    // Return held down repeats; the repeats go nowhere either.
+    if e.again && t.taken.contains(e.code) { return true }
+    t.taken.remove(e.code)
+    if t.recording && (e.code is KEY_RETURN | KEY_ENTER | KEY_ESCAPE) {
+        t.taken.insert(e.code)
+        t.say(if e.code == KEY_ESCAPE { .Cancel } else { .Enter }, mut out)
+        return true
+    }
+    t.interrupt(mut out)
+    false
+}

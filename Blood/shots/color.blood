@@ -1,0 +1,89 @@
+/// The colors picked from the screen: how each is written, and the list of the last ones.
+namespace shots
+
+@derive(Copy, Eq, Show)
+pub enum ColorForm { Hex, Rgb, Hsl, Oklch, SwiftUI, AppKit }
+
+pub const COLOR_FORMS: [ColorForm; 6] = [.Hex, .Rgb, .Hsl, .Oklch, .SwiftUI, .AppKit]
+
+pub fn ColorForm.id(f: ColorForm) -> str {
+    match f { .Hex => "hex", .Rgb => "rgb", .Hsl => "hsl", .Oklch => "oklch", .SwiftUI => "swiftUI", .AppKit => "appKit" }
+}
+
+pub fn ColorForm.title(f: ColorForm) -> str {
+    match f { .Hex => "Hex", .Rgb => "RGB", .Hsl => "HSL", .Oklch => "OKLCH", .SwiftUI => "SwiftUI", .AppKit => "NSColor" }
+}
+
+priv const FORM: prefs.Word = prefs.Word { key: "color.format", fallback: "" }
+priv const RECENT: prefs.Word = prefs.Word { key: "color.recent", fallback: "" }
+/// So many colors are kept.
+const KEPT_COLORS: u64 = 12
+
+pub fn color_form(p: prefs.Table) -> ColorForm {
+    let id = p.word(FORM)
+    for f in COLOR_FORMS { if f.id() == id { return f } }
+    .Hex
+}
+
+pub fn with_form(f: ColorForm) -> prefs.Change { prefs.word(FORM, f.id()) }
+
+/// The last ones as hex, the newest first.
+pub fn recent_colors(p: prefs.Table) -> Vec<str> { prefs.split_list(p.word(RECENT)) }
+
+/// The list with this color in front.
+pub fn with_color(p: prefs.Table, hex: str) -> prefs.Change {
+    let list = recent_colors(p)
+    list.retain({ c => c != hex })
+    list.insert(0, hex.clone()) catch { _ => {} }
+    while list.len() > KEPT_COLORS { list.pop() catch { _ => break } }
+    prefs.word(RECENT, std.text.join(list, ","))
+}
+
+priv fn whole(x: f64) -> i64 { std.f64.round(x).to_i64() }
+
+priv fn three(x: f64) -> str { std.text.fmt_f64_fixed(x, 3) }
+
+/// A color in the words of the chosen form.
+pub fn color_text(hex: str, form: ColorForm) -> str {
+    let c = layout.Rgb.hex(hex)
+    match form {
+        .Hex => hex.clone()
+        .Rgb => "rgb(${whole(c.r * 255.0)}, ${whole(c.g * 255.0)}, ${whole(c.b * 255.0)})"
+        .Hsl => hsl(c)
+        .Oklch => oklch(c)
+        .SwiftUI => "Color(red: ${three(c.r)}, green: ${three(c.g)}, blue: ${three(c.b)})"
+        .AppKit => "NSColor(srgbRed: ${three(c.r)}, green: ${three(c.g)}, blue: ${three(c.b)}, alpha: 1)"
+    }
+}
+
+priv fn hsl(c: layout.Rgb) -> str {
+    let high = c.r.max(c.g).max(c.b)
+    let low = c.r.min(c.g).min(c.b)
+    let light = (high + low) / 2.0
+    let hue = 0.0
+    let saturation = 0.0
+    if high != low {
+        let spread = high - low
+        saturation = if light > 0.5 { spread / (2.0 - (high + low)) } else { spread / (high + low) }
+        hue = if high == c.r { (c.g - c.b) / spread + (if c.g < c.b { 6.0 } else { 0.0 }) } else if high == c.g { (c.b - c.r) / spread + 2.0 } else { (c.r - c.g) / spread + 4.0 }
+        hue = hue / 6.0
+    }
+    "hsl(${whole(hue * 360.0)}, ${whole(saturation * 100.0)}%, ${whole(light * 100.0)}%)"
+}
+
+priv fn linear(c: f64) -> f64 { if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) } }
+
+/// sRGB to OKLab to OKLCH, the way CSS writes it.
+priv fn oklch(c: layout.Rgb) -> str {
+    let (r, g, b) = (linear(c.r), linear(c.g), linear(c.b))
+    let l = std.f64.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = std.f64.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = std.f64.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    let light = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    let chroma = std.f64.sqrt(a * a + bb * bb)
+    let hue = if chroma < 0.0001 { 0.0 } else { std.f64.atan2(bb, a) * 180.0 / std.f64.PI }
+    if hue < 0.0 { hue = hue + 360.0 }
+    "oklch(${std.text.fmt_f64_fixed(light * 100.0, 1)}% ${std.text.fmt_f64_fixed(chroma, 3)} ${std.text.fmt_f64_fixed(hue, 1)})"
+}

@@ -1,0 +1,305 @@
+/// The light Markdown of an answer: what is bold, leaning, struck out, code or a link. Headings, lists
+/// and every line break stay as they were written. And how it all breaks into lines.
+namespace assistant
+
+@derive(Eq, Show)
+pub struct Span {
+    pub text: str
+    pub bold: bool = false
+    pub leaning: bool = false
+    pub struck: bool = false
+    pub code: bool = false
+    /// Where it leads. Only web pages: an answer cannot hide a file or an app behind a word.
+    pub link: Option<str> = .None
+}
+
+fn Span.with(r: Span, text: str) -> Span { Span { text: text.clone(), bold: r.bold, leaning: r.leaning, struck: r.struck, code: r.code, link: r.link.clone() } }
+
+fn Span.looks_like(r: Span, o: Span) -> bool { r.bold == o.bold && r.leaning == o.leaning && r.struck == o.struck && r.code == o.code && r.link == o.link }
+
+pub fn runs(text: str) -> Vec<Span> {
+    let all: Vec<Span> = []
+    read_runs(text, Span { text: "" }, 0, mut all)
+    all
+}
+
+priv fn add(mut all: Vec<Span>, like: Span, text: str) {
+    if text == "" { return }
+    if !all.is_empty() && all[all.len() - 1].looks_like(like) { all[all.len() - 1].text.push(text); return }
+    all.push(like.with(text))
+}
+
+/// How deep marks may stand in each other. A text made to go deeper is shown as it is.
+priv const DEEPEST: u64 = 12
+
+priv fn read_runs(s: str, like: Span, depth: u64, mut all: Vec<Span>) {
+    let from: u64 = 0
+    let at: u64 = 0
+    // A mark without its end is looked for once and not again at each later place.
+    let lonely: Vec<str> = []
+    while at < s.len() {
+        let c = s[at..at + 1 + more_bytes(s, at)]
+        if c == "\\" && at + 1 < s.len() && is_mark(s, at + 1) {
+            add(mut all, like, s[from..at].clone())
+            add(mut all, like, s[at + 1..at + 2].clone())
+            at += 2
+            from = at
+            continue
+        }
+        if depth < DEEPEST && find_part(s, at, mut lonely) is .Some(part) {
+            add(mut all, like, s[from..at].clone())
+            let inner = s[part.from..part.to].clone()
+            let look = like.with("")
+            match part.mark {
+                .Code => { look.code = true; add(mut all, look, code_text(inner)) }
+                .Bold => { look.bold = true; read_runs(inner, look, depth + 1, mut all) }
+                .Leaning => { look.leaning = true; read_runs(inner, look, depth + 1, mut all) }
+                .Struck => { look.struck = true; read_runs(inner, look, depth + 1, mut all) }
+                .Link(address) => { look.link = if web_host(address) is .Some(_) { .Some(address.clone()) } else { .None }; read_runs(inner, look, depth + 1, mut all) }
+            }
+            at = part.after
+            from = at
+            continue
+        }
+        // A run of the same sign that began nothing is skipped whole.
+        let step = if c == "`" || c == "*" || c == "_" || c == "~" { sign_run(s, at) } else { c.len() }
+        at += step
+    }
+    add(mut all, like, s[from..].clone())
+}
+
+priv enum Mark { Code, Bold, Leaning, Struck, Link(str) }
+priv struct Part { mark: Mark, from: u64, to: u64, after: u64 }
+
+/// How many bytes after this one belong to the same character.
+priv fn more_bytes(s: str, at: u64) -> u64 {
+    let n: u64 = 0
+    while at + n + 1 < s.len() && !s.is_char_boundary(at + n + 1) { n += 1 }
+    n
+}
+
+priv fn byte_at(s: str, at: u64) -> u8 { if at < s.len() { s.byte(at) } else { 0 } }
+
+priv fn is_mark(s: str, at: u64) -> bool {
+    let b = byte_at(s, at)
+    b >= 33 && b <= 47 || b >= 58 && b <= 64 || b >= 91 && b <= 96 || b >= 123 && b <= 126
+}
+
+/// How often the sign at this place stands there in a row.
+priv fn sign_run(s: str, at: u64) -> u64 {
+    let n: u64 = 1
+    while byte_at(s, at + n) == byte_at(s, at) { n += 1 }
+    n
+}
+
+priv fn is_blank(b: u8) -> bool { b == 0 || b == 32 || b == 9 || b == 10 || b == 13 }
+priv fn is_word(b: u8) -> bool { b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 128 }
+
+priv fn find_part(s: str, at: u64, mut lonely: Vec<str>) -> Option<Part> {
+    match byte_at(s, at) {
+        96 => code_part(s, at, mut lonely)
+        42 | 95 | 126 => styled_part(s, at, mut lonely)
+        91 => link_part(s, at)
+        60 => address_part(s, at)
+        _ => .None
+    }
+}
+
+priv fn code_part(s: str, at: u64, mut lonely: Vec<str>) -> Option<Part> {
+    let n = sign_run(s, at)
+    let fence = s[at..at + n]
+    if lonely.contains(fence) { return .None }
+    let i = at + n
+    while i < s.len() {
+        if byte_at(s, i) != 96 { i += 1; continue }
+        let m = sign_run(s, i)
+        if m == n { return .Some(Part { mark: .Code, from: at + n, to: i, after: i + n }) }
+        i += m
+    }
+    lonely.push(fence.clone())
+    .None
+}
+
+/// Code may begin with a sign when a space stands around it. Several lines stay as they are.
+priv fn code_text(s: str) -> str {
+    if s.len() > 2 && s.starts_with(" ") && s.ends_with(" ") && index(s, "\n") is .None && launcher.trim(s) != "" { s[1..s.len() - 1].clone() } else { s.clone() }
+}
+
+priv fn styled_part(s: str, at: u64, mut lonely: Vec<str>) -> Option<Part> {
+    let sign = byte_at(s, at)
+    let n = sign_run(s, at)
+    let before = if at == 0 { 0u8 } else { byte_at(s, at - 1) }
+    if is_blank(byte_at(s, at + n)) || sign == 95 && is_word(before) { return .None }
+    // Three signs are bold and leaning at once; the inner pair is read on the next turn.
+    let wide: u64 = if sign == 126 { if n != 2 { return .None } else { 2 } } else if n >= 2 { 2 } else { 1 }
+    let fence = s[at..at + wide]
+    if lonely.contains(fence) { return .None }
+    let i = at + n
+    while i < s.len() {
+        let b = byte_at(s, i)
+        if b == 92 { i += 2; continue }
+        if b == 96 {
+            let none: Vec<str> = []
+            if code_part(s, i, mut none) is .Some(code) { i = code.after } else { i += sign_run(s, i) }
+            continue
+        }
+        if b != sign { i += 1; continue }
+        let m = sign_run(s, i)
+        let ends = !is_blank(byte_at(s, i - 1)) && (sign != 95 || !is_word(byte_at(s, i + m)))
+        // A single sign is not the end of a pair, and a pair not that of a single one.
+        if ends && (m == wide || m >= 3) {
+            let mark: Mark = if sign == 126 { .Struck } else if wide == 2 { .Bold } else { .Leaning }
+            let to = i + m - wide
+            return .Some(Part { mark, from: at + wide, to, after: i + m })
+        }
+        i += m
+    }
+    lonely.push(fence.clone())
+    .None
+}
+
+priv fn link_part(s: str, at: u64) -> Option<Part> {
+    let i = at + 1
+    let open: u64 = 1
+    while i < s.len() && open > 0 {
+        let b = byte_at(s, i)
+        if b == 10 && byte_at(s, i + 1) == 10 || i - at > 2_000 { return .None }
+        if b == 92 { i += 2; continue }
+        if b == 91 { open += 1 }
+        if b == 93 { open -= 1 }
+        i += 1
+    }
+    if open > 0 || byte_at(s, i) != 40 { return .None }
+    let to = i + 1
+    let depth: u64 = 1
+    while to < s.len() {
+        let b = byte_at(s, to)
+        if b == 10 { return .None }
+        if b == 40 { depth += 1 }
+        if b == 41 { depth -= 1; if depth == 0 { break } }
+        to += 1
+    }
+    if depth > 0 { return .None }
+    // A title may stand behind the address.
+    let given = launcher.trim(s[i + 1..to])
+    let address = launcher.trim(given[0..index(given, " ") ?? given.len()])
+    .Some(Part { mark: .Link(address), from: at + 1, to: i - 1, after: to + 1 })
+}
+
+priv fn address_part(s: str, at: u64) -> Option<Part> {
+    let end = at + 1 + index(s[at + 1..], ">")?
+    let address = s[at + 1..end]
+    if web_host(address) is .None || index(address, " ") is .Some(_) { return .None }
+    .Some(Part { mark: .Link(address.clone()), from: at + 1, to: end, after: end + 1 })
+}
+
+// --- Lines ---
+
+/// Breaks the runs into lines of at most `room`, between words where it can. Spaces at the start of a
+/// written line stay, those a line breaks at do not show.
+pub fn broken(all: [Span], room: f32, wide: |str, Span| -> f32) -> Vec<Vec<Span>> {
+    let lines: Vec<Vec<Span>> = []
+    let line: Vec<Span> = []
+    let used: f32 = 0.0
+    // Parts of a word can differ in look, so a word is put down whole only once its end is known.
+    let word: Vec<Span> = []
+    let word_w: f32 = 0.0
+    for r in all {
+        for (i, piece) in parts_of(r.text) {
+            if piece == "\n" || piece.starts_with(" ") || piece == "\t" {
+                for one in word { add(mut line, one, one.text) }
+                used += word_w
+                word = []
+                word_w = 0.0
+                if piece == "\n" { lines.push(line.clone()); line = []; used = 0.0; continue }
+                let w = wide(piece, r)
+                // Behind a full line a space needs no room.
+                add(mut line, r, piece)
+                used += w
+                continue
+            }
+            let w = wide(piece, r)
+            if used > 0.0 && used + word_w + w > room { lines.push(ended(line)); line = []; used = 0.0 }
+            if word_w + w > room {
+                // A word longer than a line is cut where the line ends.
+                for one in word { add(mut line, one, one.text) }
+                used = word_w
+                word = []
+                word_w = 0.0
+                let rest = piece.clone()
+                while rest != "" {
+                    let (fits, fits_w) = head(rest, r, room - used, { s, like => wide(s, like) })
+                    if fits == "" && used > 0.0 { lines.push(line.clone()); line = []; used = 0.0; continue }
+                    add(mut line, r, fits)
+                    used += fits_w
+                    rest = rest[fits.len()..].clone()
+                    if rest != "" { lines.push(line.clone()); line = []; used = 0.0 }
+                }
+                continue
+            }
+            word.push(r.with(piece))
+            word_w += w
+        }
+    }
+    for one in word { add(mut line, one, one.text) }
+    lines.push(line)
+    lines
+}
+
+/// The line without the spaces it ends with.
+priv fn ended(line: [Span]) -> Vec<Span> {
+    let all = [one.clone() for one in line]
+    while !all.is_empty() {
+        let last = all.len() - 1
+        let cut = all[last].text.trim_end()
+        if cut != "" { all[last].text = cut.clone(); return all }
+        all.truncate(last)
+    }
+    all
+}
+
+/// As much of a word as fits, at least one character when there is a whole line for it.
+priv fn head(s: str, like: Span, room: f32, wide: |str, Span| -> f32) -> (str, f32) {
+    let at: u64 = 0
+    let w: f32 = 0.0
+    while at < s.len() {
+        let next = std.text.next_grapheme(s, at)
+        let more = wide(s[at..next].clone(), like)
+        if w + more > room && (at > 0 || room < 40.0) { break }
+        w += more
+        at = next
+    }
+    (s[0..at].clone(), w)
+}
+
+/// Words, spaces and line breaks, in order.
+priv fn parts_of(s: str) -> Vec<(u64, str)> {
+    let all: Vec<(u64, str)> = []
+    let from: u64 = 0
+    while from < s.len() {
+        let b = byte_at(s, from)
+        let to = from + 1
+        if b == 32 { while byte_at(s, to) == 32 { to += 1 } }
+        if b != 32 && b != 10 && b != 9 { while to < s.len() && byte_at(s, to) != 32 && byte_at(s, to) != 10 && byte_at(s, to) != 9 { to += 1 } }
+        all.push((from, s[from..to].clone()))
+        from = to
+    }
+    all
+}
+
+/// The runs of each written line.
+fn paragraphs(all: [Span]) -> Vec<Vec<Span>> {
+    let out: Vec<Vec<Span>> = [[]]
+    for r in all {
+        let rest = r.text.clone()
+        while index(rest, "\n") is .Some(at) {
+            let last = out.len() - 1
+            if at > 0 { out[last].push(r.with(rest[0..at].clone())) }
+            out.push([])
+            rest = rest[at + 1..].clone()
+        }
+        let last = out.len() - 1
+        if rest != "" { out[last].push(r.with(rest)) }
+    }
+    out
+}

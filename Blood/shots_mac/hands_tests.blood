@@ -1,0 +1,202 @@
+/// What the loop's half keeps in mind, and what the workers do with pixels and files. The tests for
+/// macOS itself run only there.
+namespace shots_mac
+
+priv fn no_door() -> mac.Door { mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 } }
+
+priv fn none_out() -> mac.Out<shots.Msg, Job> { mac.Out.new<shots.Msg, Job>() }
+
+fn lies_there(box: u64) -> bool { std.hot.try_with_box<mac_screen.Picture, bool>(box, { _p => true }) ?? false }
+
+priv fn one_display() -> world.World {
+    let w = world.World.new(1_767_961_800.0)
+    w.displays = [
+        place.Display { id: 7, name: "One", frame: place.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 }, visible: place.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 770.0 } }
+        place.Display { id: 9, name: "Two", frame: place.Rect { x: 1000.0, y: 0.0, w: 600.0, h: 400.0 }, visible: place.Rect { x: 1000.0, y: 0.0, w: 600.0, h: 400.0 } }
+    ]
+    w
+}
+
+/// A picture whose rows say where they come from.
+priv fn rows_picture(from: u64, high: u64, wide: u64 = 4) -> mac_screen.Picture {
+    let rgba: Vec<u8> = []
+    for y in from..from + high { for x in 0..wide {
+        for part in 0..3 { rgba.push(((y * 7919 + x * x * 104_729 + y * y * 31 + part) / 7 % 251).to_u8()) }
+        rgba.push(255)
+    } }
+    mac_screen.Picture { width: wide, height: high, rgba: move rgba }
+}
+
+test "a picture stays while something shows it, a pin has it or a job reads it, and goes a while after" {
+    let h = Hands {}
+    let box = boxed(rows_picture(0, 2))
+    h.pictures = [Kept { box }]
+    assert h.unused([box], 100.0).is_empty() && h.pictures == [Kept { box }]
+    // A job reads it.
+    let one = h.lend(world.Held { number: box, serial: 1 })
+    assert one.box == box && h.unused([], 200.0).is_empty() && h.pictures[0].idle is .None
+    one.done.raise()
+    assert h.unused([], 300.0).is_empty() && h.uses.is_empty() && h.pictures[0].idle == .Some(300.0)
+    assert h.unused([], 300.0 + LINGER - 0.1).is_empty() && lies_there(box)
+    // It is shown again in the meantime, and the time starts anew.
+    assert h.unused([box], 310.0).is_empty() && h.unused([], 320.0).is_empty()
+    assert h.unused([], 320.0 + LINGER) == [box] && h.pictures.is_empty()
+    free(box)
+    assert !lies_there(box)
+    free(box)
+    free(0)
+}
+
+test "a picture that is being saved outlives the end of Perch, and the others go" {
+    let h = Hands {}
+    let (saved, other) = (boxed(rows_picture(0, 2)), boxed(rows_picture(0, 2)))
+    h.pictures = [Kept { box: saved }, Kept { box: other }]
+    let one = h.lend(world.Held { number: saved, serial: 1 })
+    h.let_all_go()
+    assert lies_there(saved) && !lies_there(other) && h.pictures.is_empty()
+    one.done.raise()
+    free(saved)
+}
+
+test "a picture that only a pin had goes with it, and one that is shown elsewhere stays" {
+    let h = Hands {}
+    let (pinned, last) = (boxed(rows_picture(0, 2)), boxed(rows_picture(0, 2)))
+    h.pictures = [Kept { box: pinned }, Kept { box: last }]
+    let s = shots.State {}
+    s.last = .Some(shots.Shot { picture: world.Held { number: last, serial: 2 }, w: 4, h: 2, scale: 1.0 })
+    h.let_go(last, s)
+    assert lies_there(last)
+    h.let_go(pinned, s)
+    assert !lies_there(pinned) && h.pictures == [Kept { box: last }]
+    // A number that is not one of ours is left alone.
+    let strange = boxed(rows_picture(0, 1))
+    h.let_go(strange, s)
+    assert lies_there(strange)
+    free(strange)
+    free(last)
+}
+
+test "every new picture has a number of its own" {
+    let h = Hands {}
+    assert h.next_serial(3) == 1 && h.next_serial(1) == 4 && h.next_serial(1) == 5
+}
+
+test "the windows there should be: one cover for each display, and the others while they are needed" {
+    let (s, w) = (shots.State {}, one_display())
+    assert wanted_windows(s, w).is_empty()
+    assert is_cover(.Cover { id: 7 }) && !is_cover(.Hud)
+    let d = shots.demo(w, world.Held { number: 1, serial: 1 })
+    assert wanted_windows(d, w) == [.Picker, .Hud, .Editor { id: 1 }]
+    d.choice = .Some(shots.Choice { turn: 1 })
+    d.picker = .None
+    assert wanted_windows(d, w) == [.Cover { id: 7 }, .Cover { id: 9 }, .Hud, .Editor { id: 1 }]
+    d.scroll = .Some(shots.Scroll { turn: 1, display: w.displays[0].clone() })
+    assert wanted_windows(d, w).contains(.Outline) && wanted_windows(d, w).contains(.Bar)
+}
+
+test "the cover under the pointer gets the keys, or the first one" {
+    let w = one_display()
+    assert front_cover(w.displays, place.Point { x: 1100.0, y: 50.0 }) == .Some(.Cover { id: 9 })
+    assert front_cover(w.displays, place.Point { x: 10.0, y: 50.0 }) == .Some(.Cover { id: 7 })
+    assert front_cover(w.displays, place.Point { x: -500.0, y: 50.0 }) == .Some(.Cover { id: 7 })
+    assert front_cover([], place.Point { x: 0.0, y: 0.0 }) is .None
+}
+
+test "only the tool's own windows are left out of a picture, and only line and bar while it scrolls" {
+    assert is_own(.Cover { id: 7 }, false) && is_own(.Picker, false) && is_own(.Hud, false) && is_own(.Outline, false) && is_own(.Bar, false)
+    assert is_own(.Outline, true) && is_own(.Bar, true) && !is_own(.Hud, true) && !is_own(.Cover { id: 7 }, true)
+    assert !is_own(.Editor { id: 1 }, false) && !is_own(.Editor { id: 1 }, true)
+}
+
+test "a capture that scrolls has one box, and a new one drops the old" {
+    let (h, out) = (Hands {}, none_out())
+    let first = h.roll_of(4, mut out)
+    assert first != 0 && h.roll_of(4, mut out) == first && out.jobs.is_empty() && out.long.is_empty()
+    let second = h.roll_of(5, mut out)
+    assert second != 0 && second != first
+    assert out.jobs.len() + out.long.len() == 1
+    for job in out.long { assert job is .DropRoll(box) && box == first }
+    let _ = std.hot.try_box_drop<Roll>(first)
+    let _ = std.hot.try_box_drop<Roll>(second)
+}
+
+test "what takes time has the long lane" {
+    let out = none_out()
+    send(.ListWindows { turn: 1, high: 800.0 }, mut out)
+    send(.FindLatest { chosen: "", home: "/Users/a" }, mut out)
+    assert out.jobs.len() == 1 && out.long.len() == 1 && out.jobs[0] is .ListWindows { .. } && out.long[0] is .FindLatest { .. }
+}
+
+test "the color under the loupe as six digits" {
+    assert hex_of(1.0, 0.5, 0.0) == "#FF8000" && hex_of(0.0, 0.0, 0.0) == "#000000" && hex_of(1.0, 1.0, 1.0) == "#FFFFFF"
+    assert hex_of(0.0392, 2.0, -1.0) == "#0AFF00"
+}
+
+test "the page says which keys macOS has" {
+    let p = prefs.Table.new()
+    let apples = [k.usual() for k in shots.KEYS]
+    let (taken, all) = about_keys(p, apples)
+    assert all && taken == shots.KEYS.any({ k => shots.combo(p, k) is .Some(c) && apples.contains(c) })
+    let (none, some) = about_keys(p, [])
+    assert !none && !some
+}
+
+test "the menu of a pin" {
+    let menu = pin_menu()
+    assert menu.len() == 5 && menu[3] == .Line
+}
+
+test "windows one can pick: no small, clear or own ones, and none of the desktop" {
+    let whole = place.Rect { x: 10.0, y: 20.0, w: 300.0, h: 200.0 }
+    let rows = [
+        mac_windows.WindowRow { id: 1, pid: 5, frame: whole }
+        mac_windows.WindowRow { id: 2, pid: 99, frame: whole }
+        mac_windows.WindowRow { id: 3, pid: 5, frame: whole, layer: 25 }
+        mac_windows.WindowRow { id: 4, pid: 5, frame: whole, alpha: 0.0 }
+        mac_windows.WindowRow { id: 5, pid: 5, frame: place.Rect { w: 59.0, ..whole } }
+        mac_windows.WindowRow { id: 6, pid: 5, frame: place.Rect { h: 39.0, ..whole } }
+        mac_windows.WindowRow { id: 7, pid: 6, frame: place.Rect { w: 60.0, h: 40.0, ..whole } }
+    ]
+    let seen = listed(rows, 99, 800.0)
+    assert [s.id for s in seen] == [1, 7]
+    assert seen[0].at == place.Rect { x: 10.0, y: 580.0, w: 300.0, h: 200.0 }
+}
+
+test "the pictures of a page that scrolls become one" {
+    let r = Roll {}
+    let high: u64 = 120
+    assert Roll.whole(Roll {}) is .None
+    let first = rows_picture(0, high, 32)
+    assert r.add(first, shots.grey_rows(first.rgba, 32, high)) is .First
+    assert r.add(first, shots.grey_rows(first.rgba, 32, high)) is .Same
+    let next = rows_picture(30, high, 32)
+    assert r.add(next, shots.grey_rows(next.rgba, 32, high)) == .Added { rows: 30 }
+    let .Some(all) = Roll.whole(move r) else { assert false; return }
+    assert all == rows_picture(0, high + 30, 32)
+}
+
+test "a job always gives its picture back, also when the picture is gone" {
+    let lent_out = mac.Halt.new()
+    let one = Lent { box: 0, done: lent_out }
+    assert Job.Copy { picture: one, scale: 2.0 }.reads() is .Some(x) && x == one
+    assert Job.Pixelate { id: 1, picture: one, serial: 1 }.reads() is .Some(_) && Job.ReadText { picture: one }.reads() is .Some(_)
+    assert Job.ListWindows { turn: 1, high: 1.0 }.reads() is .None && Job.DropRoll(1).reads() is .None
+    lent_out.raise()
+    assert lent_out.is_raised()
+}
+
+test "a picture nobody can hear of is dropped" {
+    provide { mac.Pipe } {
+        assert handed(rows_picture(0, 2), no_door()) == 0
+        assert shot_from(.Some(rows_picture(0, 2)), 2.0, .None, 1, no_door()) is .None
+        assert shot_from(.None, 2.0, .None, 1, no_door()) is .None
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 3 }
+        let .Some(shot) = shot_from(.Some(rows_picture(0, 2)), 2.0, .None, 6, door) else { assert false; return }
+        assert shot.w == 4 && shot.h == 2 && shot.scale == 2.0 && shot.picture.serial == 6 && lies_there(shot.picture.number)
+        let .Some(n) = box.take() else { assert false; return }
+        assert n.area() == 3 && n.mark() == MADE && n.b.to_u64() == shot.picture.number
+        free(shot.picture.number)
+    }
+}

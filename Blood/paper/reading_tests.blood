@@ -1,0 +1,177 @@
+/// Sheets read with their answers, and what is copied and saved of them.
+namespace paper
+
+priv fn engine() -> tally.Engine {
+    let rates: Map<str, f64> = Map.new()
+    let known: Vec<(str, f64)> = [("USD", 1.0), ("EUR", 0.92), ("GBP", 0.79), ("JPY", 150.0), ("VND", 25_400.0)]
+    for (code, rate) in known { rates.insert(code.clone(), rate) }
+    tally.Engine { rates, format: tally.Format { locale: tally.Locale.en_us() }, definitions: tally.Definitions.none(), now: 1_790_000_000.0, zone: world.World.new(1_790_000_000.0).here.zone.clone(), seed: 7 }
+}
+
+priv fn read_whole(s: Sheet) -> Reading {
+    let e = engine()
+    let e = tally.Engine { format: tally.Format { notation: s.notation, ..e.format.clone() }, ..e }
+    s.reading(e, e.evaluate(s.inputs(), tally.Definitions.none(), { _q => .None }))
+}
+
+priv fn trip() -> Sheet needs { layout.Ids } {
+    let s = Sheet.new("# Trip <1>\nFlights: $$1,240\nnights = 4\nhotel nights x $$180\nsubtotal\n---\n// paid at the border\nVisa: $$25 #fees\n", 0.0)
+    let id = s.lines[4].id.clone()
+    s.lines.push(Line.new("Each: ${tally.reference_text(id)} / 2"))
+    s.lines.push(Line.new(""))
+    s
+}
+
+priv fn padded_to(text: str, answer: str) -> str { "$text${std.text.repeat(" ", 22 - text.len())}$answer" }
+
+/// A letter is half as wide as it is high, and a line as high as the letters with a quarter more.
+priv fn measure(w: Words, width: f64) -> (f64, f64) {
+    let (all, high): (f64, f64) = (0.0, 0.0)
+    for piece in w.pieces {
+        let size = match piece.face { .Heading => 20.0, .Small => 8.0, .Caption => 10.0, _ => 14.0 }
+        all += letters(piece.text).to_f64() * size / 2.0
+        high = high.max(size * 1.25)
+    }
+    if width <= 0.0 || all <= width || !w.wraps { return (all, high) }
+    (width, high * (all / width).ceil())
+}
+priv fn fonts() -> Fonts { Fonts { line: 18.0, strong_above: 14.0, caption_above: 10.0 } }
+
+test "a sheet reads as its window shows it" {
+    provide { Counting } {
+        let r = read_whole(trip())
+        assert r.title == "Trip <1>"
+        let answers: Vec<str> = [row.answer.clone() ?? "none" for row in r.rows]
+        let want: Vec<str> = ["none", "$$1,240.00", "4", "$$720.00", "$$1,960.00", "none", "none", "$$25.00", "none", "$$980.00", "none"]
+        assert answers == want
+        // A reference is written as the answer it shows.
+        assert r.rows[9].text == "Each: $$1,960.00 / 2"
+        let .Some(total) = r.total else { assert false; return }
+        assert total.name == "Total" && total.answer.starts_with("$$")
+    }
+}
+
+test "lines are copied with their answers in a column" {
+    provide { Counting } {
+        let r = read_whole(trip())
+        let all = r.as_text(.None, true).split("\n")
+        assert all.len() == 12
+        assert all[0] == "# Trip <1>" && all[1] == padded_to("Flights: $$1,240", "$$1,240.00") && all[5] == "---"
+        assert all[9] == padded_to("Each: $$1,960.00 / 2", "$$980.00") && all[10] == "" && all[11].starts_with(padded_to("Total", "$$"))
+        // Chosen lines go without the foot, and so does a sheet that shows none.
+        let some = r.as_text(.Some(Lines { from: 1, to: 4 }), true)
+        assert some == "${padded_to("Flights: $$1,240", "$$1,240.00")}\n${padded_to("nights = 4", "4")}\n${padded_to("hotel nights x $$180", "$$720.00")}"
+        assert !r.as_text(.None, false).contains("Total")
+    }
+}
+
+test "a page for a browser escapes the text and holds no marks" {
+    provide { Counting } {
+        let r = read_whole(trip())
+        let page = r.as_page(true)
+        assert page.contains("<title>Trip &lt;1&gt;</title>") && page.contains("Trip &lt;1&gt;</th>")
+        assert !page.contains("{ref:") && !page.contains(tally.REFERENCE_MARK) && !page.contains("<script")
+        assert page.contains("<td class=\"a\">$$1,960.00</td>") && page.contains("<tr class=\"s\">") && page.contains("<tfoot>")
+        assert !r.as_page(false).contains("<tfoot>")
+    }
+}
+
+test "file names and headings from a title" {
+    assert file_name("Trip: a/b\n") == "Trip a b" && file_name(" .. ") == "Sheet" && file_name("") == "Sheet"
+    assert heading_text("## Plan C#  ") == "Plan C#" && heading_text("#") == ""
+}
+
+test "a sheet goes onto as many pages as it needs, each with its number" {
+    provide { Counting } {
+        let text = "item 1: $$1"
+        for i in 2..141 { text = "$text\nitem $i: $$$i" }
+        let long = Sheet { notation: false, ..Sheet.new(text, 0.0) }
+        let pages = read_whole(long).pages(true, 612.0, 792.0, fonts(), measure)
+        assert pages.len() >= 3
+        let (numbers, answers): (Vec<str>, u64) = ([], 0)
+        for page in pages {
+            for m in page {
+                if m is .Words { words, y, height, .. } {
+                    assert y >= 0.0 && y + height <= 792.0
+                    if words.pieces[0].face is .Small { numbers.push(words.pieces[0].text.clone()) }
+                    if words.right { answers += 1 }
+                }
+            }
+        }
+        let n = pages.len()
+        assert numbers.len() == n && numbers[0] == "1 / $n" && numbers[n - 1] == "$n / $n"
+        // Every answer and the total at the foot stand on the right.
+        assert answers == 140 + 1
+        let one = read_whole(trip()).pages(true, 612.0, 792.0, fonts(), measure)
+        assert one.len() == 1 && !one[0].any({ m => m is .Words { words, .. } && words.pieces[0].face is .Small })
+    }
+}
+
+test "a picture is as wide as its lines need and holds no more than it can" {
+    provide { Counting } {
+        let r = read_whole(trip())
+        // The empty line at its end is left out.
+        let .Some(whole) = r.shot(.None, true, fonts(), measure) else { assert false; return }
+        let .Some(part) = r.shot(.Some(Lines { from: 1, to: 4 }), true, fonts(), measure) else { assert false; return }
+        assert whole.rows == 10 && whole.asked == 10 && whole.width > 150.0
+        assert part.rows == 3 && part.height > 30.0 && part.height < whole.height
+        // A short line with a long answer.
+        let .Some(lone) = read_whole(Sheet { notation: false, ..Sheet.new("a: $$1,234,567,890,123.45", 0.0) }).shot(.None, false, fonts(), measure) else { assert false; return }
+        assert lone.width >= 48.0 + 120.0 + 21.0 * 7.0
+        let text = "item 1: $$1"
+        for i in 2..901 { text = "$text\nitem $i: $$$i" }
+        let .Some(tall) = read_whole(Sheet.new(text, 0.0)).shot(.None, true, fonts(), measure) else { assert false; return }
+        assert tall.asked == 900 && tall.rows > 100 && tall.rows < 900 && tall.height <= 8000.0
+        assert !tall.marks.any({ m => m is .Words { words, .. } && words.pieces[0].text == "Total" })
+        assert read_whole(Sheet.new("\n\n", 0.0)).shot(.None, true, fonts(), measure) is .None
+    }
+}
+
+test "a sheet has a name, and counts the lines that say something" {
+    provide { Counting } {
+        assert Sheet.new("\n  \n## Plan  \nrent 900\n---\n\n", 0.0).title() == "Plan"
+        assert Sheet.new("rent: 900", 0.0).title() == "rent: 900"
+        assert Sheet.new("  \n", 0.0).title() == NEW_SHEET && Sheet.new("  \n", 0.0).is_blank()
+        assert Sheet.new("rent 900", 0.0).count_text() == "1 line" && Sheet.new("rent 900\n\nfood 20", 0.0).count_text() == "2 lines"
+    }
+}
+
+test "lines keep their ids while other lines come and go" {
+    provide { Counting } {
+        let s = Sheet.new("a 1\nb 2\nc 3\nb 2", 0.0)
+        let ids: Vec<str> = [l.id.clone() for l in s.lines]
+        // A line between them.
+        let more = lines_for("a 1\nnew\nb 2\nc 3\nb 2", s.lines)
+        assert more[0].id == ids[0] && more[2].id == ids[1] && more[3].id == ids[2] && more[4].id == ids[3] && !s.lines.any({ l => l.id == more[1].id })
+        // A changed line stays the line it was.
+        let other = lines_for("a 1\nb 20\nc 3\nb 2", s.lines)
+        assert [l.id.clone() for l in other] == ids && other[1].text == "b 20"
+        // A line that is gone takes its id with it.
+        let less = lines_for("a 1\nc 3\nb 2", s.lines)
+        assert [l.id.clone() for l in less] == [ids[0].clone(), ids[2].clone(), ids[3].clone()]
+    }
+}
+
+priv fn when_ago(ago: f64) -> str {
+    let now = 1_790_000_000.0
+    when_text(now - ago - FIRST_DAY, world.World.new(now).here)
+}
+
+test "when a sheet was last written in" {
+    assert when_ago(0.0).contains(":") && when_ago(86_400.0) == "Yesterday"
+    assert when_ago(3.0 * 86_400.0).ends_with("day") && when_ago(3.0 * 86_400.0) != "Yesterday"
+    assert !when_ago(40.0 * 86_400.0).contains("20") || when_ago(40.0 * 86_400.0).len() <= 6
+    assert when_ago(800.0 * 86_400.0).contains("202")
+}
+
+test "a word can be finished as a name, a unit or a tag" {
+    provide { Counting } {
+        let texts = ["Rent Share = 300", "total = ", "RENT share = 4", "food 20 #Home", "walk 3 #home #Trip", "1 day in h"]
+        let inputs = [tally.LineInput { id: "$i", text: texts[i].clone(), references: [] } for i in 0..texts.len()]
+        let results = engine().evaluate(inputs, tally.Definitions.none(), { _q => .None })
+        let names = names_for(texts, results, ["Wage", "rent share"], ["sprint"])
+        assert names.contains("Rent Share") && names.contains("Wage") && names.contains("sprint") && names.contains("#Home") && names.contains("#Trip")
+        assert !names.contains("RENT share") && !names.contains("rent share") && !names.contains("#home") && !names.contains("total")
+        assert in_order(["b two", "A one", "a  One"]) == ["A one", "b two"]
+    }
+}

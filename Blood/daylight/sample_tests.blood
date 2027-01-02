@@ -1,0 +1,68 @@
+/// Zones, dates and ranges for the tests. The zones follow the rules their real ones follow in 2026.
+namespace daylight
+
+const NEW_YORK: str = "EST5EDT,M3.2.0,M11.1.0"
+const LONDON: str = "GMT0BST,M3.5.0/1,M10.5.0"
+const HO_CHI_MINH: str = "<+07>-7"
+const LORD_HOWE: str = "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0"
+const BEIRUT: str = "EET-2EEST,M3.5.0/0,M10.5.0/0"
+const SANTIAGO: str = "<-04>4<-03>,M9.1.6/24,M4.1.6/24"
+const TROLL: str = "<+00>0<+02>-2,M3.5.0/1,M10.5.0/3"
+
+/// Ids in order: new-1, new-2.
+layer Ids.Counting: Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "new-${count.fetch_add(1, .Relaxed) + 1}" }
+}
+
+/// A zone that follows a rule in every year.
+fn zone(rule: str) -> time.TimeZone {
+    let block = Vec.zeroed_u8(44)
+    block.put_u32_be(0, 0x545a_6966)
+    block[4] = '2'
+    block.put_u32_be(36, 1)
+    block.put_u32_be(40, 2)
+    for _ in 0..6 { block.push(0) }
+    block.push_bytes(b"X\0")
+    let file = block.clone()
+    file.push_bytes(block.view_of())
+    file.push_str("\n${rule}\n")
+    time.TimeZone.parse(file.view_of()) catch { _ => time.TimeZone.utc() }
+}
+
+/// The instant a clock in a zone reads "2026-06-01 13:00". The first one where it reads that twice.
+fn at(z: time.TimeZone, text: str) -> std.time.Timestamp {
+    let shown = unix(utc("${text}:00"))
+    match z.resolve_local(shown) {
+        .Unique(info) => at_unix(shown - info.offset_secs.to_i64())
+        .Ambiguous { earlier, .. } => at_unix(shown - earlier.offset_secs.to_i64())
+        .Gap { .. } => at_unix(0)
+    }
+}
+
+fn utc(text: str) -> std.time.Timestamp {
+    std.time.parse_rfc3339("${std.text.replace(text, " ", "T")}Z") catch { _ => at_unix(0) }
+}
+
+/// An instant as a clock in the zone shows it, with its weekday: "Mon 2026-06-01 13:00:00".
+fn shown(z: time.TimeZone, t: std.time.Timestamp) -> str {
+    let (h, m, s) = wall_clock(z, t)
+    "${weekday_at(z, t).title(ENGLISH_DAYS)[0..3]} ${day_key(z, t)} ${two_digits(h)}:${two_digits(m)}:${two_digits(s)}"
+}
+
+fn hours(start: str, end: str) -> Span {
+    let none = ClockTime { hour: 0, minute: 0 }
+    Span { start: clock_time(start) ?? none, end: clock_time(end) ?? none }
+}
+
+fn range(id: str, start: str, end: str) -> Range { Range { id: id.clone(), name: id.clone(), every_day: hours(start, end) } }
+
+/// Monday 9:00 to 17:00, Tuesday off, and no hours on the other days.
+fn mondays() -> Range {
+    let r = Range { id: "mondays", name: "Mondays", same_every_day: false }
+    r.per_day.insert(Weekday.Monday.number(), hours("9:00", "17:00"))
+    r.per_day.insert(Weekday.Tuesday.number(), Span { on: false })
+    r
+}
+
+fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.000000001 }

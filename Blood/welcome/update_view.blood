@@ -1,0 +1,105 @@
+/// What the update window shows, and the two blocks of Settings > General.
+namespace welcome
+
+pub const UPDATE_WIDTH: f64 = 520.0
+
+const UPDATE_BAND: f32 = 72.0
+const UPDATE_ROOM: f32 = 400.0
+const NOTES: f32 = 170.0
+/// The height of one line of its text, which the window opens with before the Mac has measured.
+const ONE_LINE: f64 = 16.0
+
+/// The text of the update window that can take more than one line.
+pub fn State.update_wrapped(s: State) -> Wrapped {
+    let pane = s.updater.pane()
+    Wrapped { text: pane.text.clone(), size: 13.0, room: (if pane.warning { UPDATE_ROOM - SIGN_ROOM } else { UPDATE_ROOM }).to_f64() }
+}
+
+/// The height of the update window for the height of its text, which is not there when it is empty.
+pub fn State.update_height(s: State, text: f64) -> f64 {
+    let pane = s.updater.pane()
+    // The parts of the column, 10 points apart.
+    let (tall, parts): (f64, f64) = (22.0, 1.0)
+    if !pane.text.is_empty() { tall += text; parts += 1.0 }
+    if pane.amount is .Some(_) { tall += 2.0 + 14.0; parts += 2.0 }
+    if !pane.notes.is_empty() { tall += NOTES.to_f64(); parts += 1.0 }
+    if !pane.left.is_empty() || !pane.right.is_empty() { tall += 32.0; parts += 1.0 }
+    UPDATE_BAND.to_f64() + 4.0 + std.f64.max(tall + 10.0 * (parts - 1.0), 64.0) + 20.0
+}
+
+priv fn press(p: updates.Press) -> Msg {
+    match p {
+        .Close => .Closed(.Update)
+        .Skip => .Skip
+        .Install => .Install
+        .Cancel => .Cancel
+        .OpenPage { url } => .OpenRelease { url: url.clone() }
+    }
+}
+
+priv fn answer(mut v: ui.View<Msg>, b: updates.Button) {
+    let kind: film.ButtonKind = match b.weight { .Quiet => .Quiet, .Secondary => .Secondary, .Primary => .Primary }
+    // Named by its title: one whose title changes in place keeps its old place.
+    film.button(mut v, b.title, b.title, film.GROUND, film.ButtonSpec { kind }, press(b.press))
+}
+
+/// How much of the download has come: a white line along a hairline.
+priv fn amount_line(mut v: ui.View<Msg>, a: updates.Amount) {
+    let part = (a.part ?? 0.0).clamp(0.0, 1.0).to_f32()
+    v.stack("line", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.GROUND.white(film.HAIRLINE)) }) }) { mut v =>
+        if part > 0.0 {
+            let style = v.style(ui.Style { corners: .Capsule, bg: .Some(film.paint(film.INK)), animate: true, transition: film.ease() })
+            v.rect("part", ui.Box { w: .Fixed { pt: UPDATE_ROOM * part }, h: .Fill, style })
+        }
+    }
+    let (name, value) = a.spoken()
+    v.describe_label(if value.is_empty() { name } else { "${name}, ${value}" })
+}
+
+fn State.draw_update(s: State, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let pane = s.updater.pane()
+    for b in pane.left { shortcut(mut v, b) }
+    for b in pane.right { shortcut(mut v, b) }
+    v.col("update", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+        band(mut v, pics, UPDATE_BAND, .Update)
+        v.row("content", ui.Box { w: .Fill, h: .Hug, gap: 16.0, pad: ui.Insets { left: 20.0, top: 4.0, right: 20.0, bottom: 20.0 } }) { mut v =>
+            app_icon(mut v, s.start.app)
+            v.col("column", ui.Box { w: .Fixed { pt: UPDATE_ROOM }, h: .Hug, gap: 10.0 }) { mut v =>
+                v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+                    film.heading(mut v, "text", film.fitted(mut v, pane.title, 18.0, .Semibold, UPDATE_ROOM), 18.0)
+                }
+                if !pane.text.is_empty() {
+                    if pane.warning { warning(mut v, "text", pane.text, 13.0, film.GROUND, film.SECONDARY, "exclamationmark.triangle") } else {
+                        v.text_box("text", pane.text, .Fill, .Hug, v.style(ui.Style { color: .Some(film.GROUND.white(film.SECONDARY)), font: film.type_of(13.0) }))
+                    }
+                }
+                if pane.amount is .Some(a) {
+                    amount_line(mut v, a)
+                    v.row("amount", ui.Box { w: .Fill, h: .Fixed { pt: 14.0 }, align: .Center }) { mut v => film.number(mut v, "text", a.text, 11.0, film.GROUND, film.SECONDARY) }
+                }
+                if !pane.notes.is_empty() {
+                    v.col("notes", ui.Box { w: .Fill, h: .Fixed { pt: NOTES }, style: v.style(film.pane_style(film.RAISED)) }) { mut v =>
+                        v.scroll("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                            prose(mut v, "text", pane.notes, Prose { size: 13.0, room: UPDATE_ROOM - 26.0, page: false, on: film.RAISED })
+                        }
+                    }
+                }
+                if !pane.left.is_empty() || !pane.right.is_empty() {
+                    v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                        for i in 0..pane.left.len() { answer(mut v, pane.left[i]) }
+                        v.spacer("space", .Fill, .Hug)
+                        for i in 0..pane.right.len() { answer(mut v, pane.right[i]) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn shortcut(mut v: ui.View<Msg>, b: updates.Button) {
+    match b.key {
+        .Return => v.key(.Enter, ui.Mods {}, press(b.press))
+        .Escape => v.key(.Escape, ui.Mods {}, press(b.press))
+        .NoKey => {}
+    }
+}

@@ -1,0 +1,22 @@
+/// The places it stays out of: password managers, and the windows in which macOS asks for a password or a
+/// permission. They are left out of the pictures, and no click or key goes to them.
+namespace swoop
+
+priv const CLOSED: [str; 15] = [
+    "com.1password.1password", "com.agilebits.onepassword7", "com.agilebits.onepassword-osx", "com.bitwarden.desktop", "org.keepassxc.keepassxc"
+    "com.dashlane.dashlanephonefinal", "com.dashlane.dashlane", "com.lastpass.lastpass", "me.proton.pass.electron", "ch.protonmail.pass"
+    "com.apple.keychainaccess", "com.apple.passwords", "com.apple.securityagent", "com.apple.localauthentication.uiagent"
+    "com.apple.usernotificationcenter"
+]
+
+priv const CLOSED_NAMES: [str; 11] = [
+    "1password", "bitwarden", "keepass", "dashlane", "lastpass", "proton pass", "keychain access", "passwords", "securityagent", "coreautha"
+    "usernotificationcenter"
+]
+
+/// By the app's bundle ID and its name.
+pub fn is_closed(app: str, name: str) -> bool {
+    if among(lower(app), CLOSED) { return true }
+    let title = lower(name)
+    CLOSED_NAMES.any { c => title == c || begins(title, "${c} ") || (c != "passwords" && begins(title, c)) }
+}

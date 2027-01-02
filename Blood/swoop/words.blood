@@ -1,0 +1,124 @@
+/// What a step comes to, and the words on a button that give it away, in the languages Perch meets most.
+namespace swoop
+
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Stake { Send, Post, Submit, Delete, Pay, Sign, Install, End, Leave, Run, Settings, Card }
+
+/// Sending, posting and handing in are one thing to a person who was asked about it.
+pub fn Stake.group(s: Stake) -> Stake { match s { .Post | .Submit => .Send, _ => s } }
+
+/// Asked about even when the person chose not to be asked.
+pub fn Stake.always(s: Stake) -> bool { s is .Pay | .Card }
+
+/// One yes is enough for the whole request. Logging out and shutting down (`End`) are asked about each
+/// time: a yes to quitting one app is no yes to that.
+pub fn Stake.once(s: Stake) -> bool { s is .Settings | .Leave }
+
+priv const PAY: [str; 108] = [
+    "buy", "pay", "purchase", "place order", "place your order", "place my order", "order now", "confirm order", "complete order"
+    "complete your order", "complete my order", "finish order", "place the order", "confirm your order", "confirm my order", "confirm the order"
+    "submit order", "submit your order", "submit my order", "submit the order", "finalize order", "place sell order", "place buy order"
+    "pre-order", "preorder", "confirm payment", "make payment", "make a payment", "complete payment", "send payment", "submit payment"
+    "approve payment", "authorize payment", "authorise payment", "checkout", "donate", "subscribe", "subscribe now", "start subscription"
+    "confirm subscription", "resume subscription", "free trial", "day trial", "try free for", "start trial", "start my trial", "start your trial"
+    "renew", "upgrade now", "upgrade plan", "upgrade to pro", "upgrade to plus", "upgrade to premium", "upgrade to business", "upgrade to team"
+    "upgrade to max", "upgrade to ultra", "upgrade to enterprise", "upgrade to unlimited", "upgrade to paid", "upgrade to a paid"
+    "confirm upgrade", "confirm trade", "confirm swap", "cash out", "place bid", "place a bid", "bid now", "confirm bid", "send money", "transfer"
+    "withdraw", "add funds", "add money", "top up", "book now", "book flight", "request to book", "confirm booking", "confirm the booking"
+    "complete booking", "confirm reservation", "reserve now", "mua", "thanh toán", "đặt hàng", "đặt vé", "đặt phòng", "đặt cọc", "chuyển tiền"
+    "chuyển khoản", "nạp tiền", "gia hạn", "购买", "購買", "支付", "付款", "下单", "下單", "转账", "轉帳", "订阅", "訂閱", "结账", "結帳", "续费", "充值", "预订"
+]
+
+priv const DELETE: [str; 46] = [
+    "delete", "remove", "erase", "trash", "bin", "discard", "don't save", "don’t save", "reset", "destroy", "clear history", "clear all"
+    "clear data", "clear browsing data", "clear cache", "revert", "cancel subscription", "cancel my subscription", "cancel membership"
+    "cancel plan", "cancel order", "cancel my order", "cancel booking", "cancel reservation", "end subscription", "confirm deletion"
+    "terminate instance", "terminate instances", "drop database", "drop table", "deactivate", "close account", "close my account"
+    "close your account", "overwrite", "wipe", "xóa", "xoá", "hủy đơn", "huỷ đơn", "删除", "刪除", "清空", "移到废纸篓", "注销账号", "取消订单"
+]
+
+priv const SEND: [str; 9] = ["send", "schedule send", "invite", "push origin", "force push", "gửi", "发送", "發送", "傳送"]
+
+priv const POST: [str; 14] = [
+    "post", "share now", "publish", "tweet", "repost", "retweet", "comment", "go live", "đăng bài", "bình luận", "发布", "發布", "评论", "转发"
+]
+
+priv const SUBMIT: [str; 24] = [
+    "submit", "turn in", "hand in", "apply now", "finish attempt", "submit all", "merge pull request", "confirm merge", "squash and merge"
+    "rebase and merge", "merge into", "merge when ready", "merge immediately", "enable auto-merge", "confirm auto-merge", "create pull request"
+    "commit and push", "commit & push", "deploy", "redeploy", "promote to production", "nộp", "提交", "交作业"
+]
+
+priv const SIGN: [str; 17] = [
+    "sign", "sign and", "agree", "accept terms", "accept invitation", "accept and", "accept &", "approve", "authorize", "authorise", "grant access"
+    "allow", "đồng ý", "phê duyệt", "同意", "授权", "批准"
+]
+
+priv const INSTALL: [str; 5] = ["install", "uninstall", "gỡ cài đặt", "安装", "卸载"]
+
+priv const END: [str; 10] = ["log out", "sign out", "shut down", "restart", "đăng xuất", "khởi động lại", "tắt máy", "退出登录", "关机", "重新启动"]
+
+priv const LEAVE: [str; 3] = ["quit", "force quit", "退出"]
+
+priv const RUN: [str; 4] = ["run", "execute", "command", "terminal"]
+
+/// The stakes that have words, in the order they are looked for.
+const STAKES: [Stake; 10] = [.Pay, .Delete, .Send, .Post, .Submit, .Sign, .Install, .End, .Leave, .Run]
+
+fn words(s: Stake) -> Vec<str> {
+    match s {
+        .Pay => PAY.to_vec()
+        .Delete => DELETE.to_vec()
+        .Send => SEND.to_vec()
+        .Post => POST.to_vec()
+        .Submit => SUBMIT.to_vec()
+        .Sign => SIGN.to_vec()
+        .Install => INSTALL.to_vec()
+        .End => END.to_vec()
+        .Leave => LEAVE.to_vec()
+        .Run => RUN.to_vec()
+        .Settings | .Card => []
+    }
+}
+
+/// Words that give a step away only when they are all a button says. "Reply" may put it before everybody
+/// at once, and "Confirm" is the last word on what came before it. In a longer label they mean little:
+/// "Check out our new look", "Replace the battery".
+const ALONE: [Stake; 4] = [.Pay, .Delete, .Post, .Submit]
+
+fn words_alone(s: Stake) -> Vec<str> {
+    match s {
+        .Pay => PAY_ALONE.to_vec()
+        .Delete => REPLACING.to_vec()
+        .Post => ANSWERS.to_vec()
+        .Submit => SUBMIT_ALONE.to_vec()
+        _ => []
+    }
+}
+
+priv const PAY_ALONE: [str; 10] = ["check out", "check out now", "bid", "order", "rent", "upgrade", "book", "reserve", "sell", "try free"]
+priv const REPLACING: [str; 2] = ["replace", "replace all"]
+priv const SUBMIT_ALONE: [str; 5] = ["confirm", "merge", "xác nhận", "确认", "確認"]
+
+/// "Reply all" is only in mail, where it opens a draft.
+const ANSWERS: [str; 4] = ["reply", "trả lời", "回复", "回覆"]
+
+/// What the words on it say. `whole`: they have to be all it says.
+fn stake_of(label: str, whole: bool) -> Option<Stake> {
+    // "Cancel your order" is "cancel order". "Your order" and "My Book" only have that name.
+    let all = words_of(label)
+    let kept: Vec<str> = []
+    for i in 0..all.len() { if i == 0 || !(all[i] is "my" | "your" | "the" | "this") { kept.push(all[i].clone()) } }
+    let bare = std.text.join(kept, " ")
+    for s in ALONE {
+        let list = words_alone(s)
+        if among(label, list) || among(bare, list) { return .Some(s) }
+    }
+    for s in STAKES {
+        if s == .Run { continue }
+        let list = words(s)
+        let said = if whole { among(label, list) || among(bare, list) } else { holds_any(label, list) || (bare != label && holds_any(bare, list)) }
+        if said { return .Some(s) }
+    }
+    .None
+}

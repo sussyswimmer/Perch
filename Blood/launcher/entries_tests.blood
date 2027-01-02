@@ -1,0 +1,81 @@
+/// What the search can find, and what each switch turns off.
+namespace launcher
+
+/// A launcher with everything in it.
+fn full_kit() -> Kit {
+    Kit {
+        clipboard: true, history: true, notes: true, sheets: true, film: true, undo: true, swoop: true, model: .Some("Opus")
+        links: standard_shortcuts(), commands: quick_commands([])
+        places: [Feature { id: "left", title: "Left Half", symbol: "rectangle.lefthalf.filled" }]
+        features: [Feature { id: "tool.color", title: "Pick a Color", symbol: "eyedropper", keywords: ["color", "picker"] }]
+    }
+}
+
+priv fn entry_ids(kit: Kit) -> Vec<str> { [e.id.clone() for e in all_entries(kit, { l => l.id != "broken" })] }
+
+test "parts that are off have no entries" {
+    let none = entry_ids(Kit {})
+    for id in ["page.clipboard", "page.notes", "page.sheets", "act.notes.new", "act.tally.open", "act.film", "act.ai.undo", "act.chat", "act.swoop.ask", "cmd.sleep"] {
+        assert !none.contains(id)
+        assert entry_ids(full_kit()).contains(id)
+    }
+    for id in ["page.files", "page.emoji", "act.settings", "act.quicklink.new", "act.util.uuid"] { assert none.contains(id) }
+}
+
+test "no two entries have one id" {
+    let seen: Vec<str> = []
+    for id in entry_ids(full_kit()) {
+        assert !seen.contains(id)
+        seen.push(id.clone())
+    }
+}
+
+test "a quicklink with a fault is not found" {
+    let kit = Kit { links: [Shortcut { id: "broken", keyword: "b", name: "B", url: "javascript:alert(1)" }, Shortcut { id: "ok", keyword: "", name: "Site", url: "https://a.com" }] }
+    let ids = entry_ids(kit)
+    assert !ids.contains("link.broken")
+    assert ids.contains("link.ok")
+}
+
+test "a switch turns off its command, and a part all of its own" {
+    let all = all_entries(full_kit(), { _ => true })
+    let m = Memory.new()
+    m.set_on(false, "cmd.sleep")
+    m.set_on(false, WINDOWS)
+    m.set_on(false, ASKING)
+    m.set_on(false, UTILITIES)
+    let on = [e.id.clone() for e in entries_on(all, m)]
+    for id in ["cmd.sleep", "tile.left", "act.util.uuid"] { assert !on.contains(id) }
+    assert !on.any({ id => starts(id, "ai.") })
+    for id in ["cmd.lock", "act.chat", "act.settings"] { assert on.contains(id) }
+}
+
+test "the gray words after a name say where it is from" {
+    for (id, source) in [
+        ("tile.left", "Window Management"), ("act.util.uuid", "Utilities"), ("ai.fix", "AI"), ("act.chat", "AI"), ("act.notes.new", "Floating Notes"), ("act.swoop.ask", "Swoop")
+        ("act.tally.open", "Perch"), ("act.tally.new", "Calculator"), ("link.1", "Quicklinks"), ("cmd.sleep", "System"), ("page.emoji", "Emoji Picker"), ("feature.x", "Perch")
+    ] { assert source_of(id) == source }
+}
+
+test "the name of a kept row" {
+    let all = all_entries(full_kit(), { _ => true })
+    assert title_of("cmd.sleep", all, { p => p.clone() }) == "Sleep"
+    assert title_of("app./Applications/Safari.app", all, { p => file_name(p) }) == "Safari"
+    assert title_of("gone", all, { p => p.clone() }) == "gone"
+}
+
+priv fn in_folder(path: str) -> Vec<str> {
+    match path {
+        "/Applications" => ["Zed.app", "Adobe", ".hidden", "notes.txt", "café.app"]
+        "/Applications/Adobe" => ["Draw.app"]
+        "/System/Applications" => ["Café.app", "Mail.app"]
+        "/Users/max/Applications" => ["Mine.app"]
+        _ => []
+    }
+}
+
+test "the apps are found one folder down, each once, with the names Finder shows" {
+    let apps = find_apps("/Users/max", { p => in_folder(p) }, { p => if p.ends_with("Mail.app") { "Post" } else { file_name(p) } })
+    assert [a.name.clone() for a in apps] == ["Zed", "café", "Café", "Post", "Mine", "Draw", "Finder"]
+    assert apps[5].path == "/Applications/Adobe/Draw.app"
+}

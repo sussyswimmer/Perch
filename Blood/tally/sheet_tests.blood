@@ -1,0 +1,258 @@
+/// A sheet as a whole: the figure at its foot, references, the definition sheet, decimal places, the
+/// clock of another place, the spans the editor colours, and How to Use.
+namespace tally
+
+fn bare() -> tally.Engine { let e = engine(true); e.rates = Map.new(); e }
+
+fn lines(texts: [str]) -> Vec<tally.LineInput> { [tally.LineInput { id: "$i", text: texts[i].clone() } for i in 0..texts.len()] }
+
+/// Evaluates lines with no definition sheet and no world clock.
+fn read(e: tally.Engine, texts: [str]) -> Vec<tally.LineResult> {
+    e.evaluate(lines(texts).view_of(), tally.Definitions.none(), { _ => .None })
+}
+
+/// The answers, one to a line, with "-" for none.
+fn answers(results: [tally.LineResult]) -> str {
+    let out: Vec<str> = []
+    for r in results { out.push(r.answer.clone() ?? "-") }
+    std.text.join(out, " | ")
+}
+
+fn foot(e: tally.Engine, results: [tally.LineResult], mode: tally.TotalMode) -> str {
+    if e.summary(results, mode) is .Some(shown) { shown.answer.clone() } else { "-" }
+}
+
+test "the foot of a sheet leaves out subtotals and lengths among money" {
+    let e = engine(true)
+    let found = read(e, ["$$10", "$$20", "subtotal", "+ $$30", "5 km", "discount = 10%", "$$40"])
+    assert foot(e, found.view_of(), .Sum) == "$$100.00"
+    assert foot(e, found.view_of(), .Average) == "$$25.00"
+    assert foot(e, found.view_of(), .Count) == "5"
+    assert foot(e, found.view_of(), .Median) == "$$25.00"
+    assert e.summary([], .Sum) is .None
+}
+
+test "two currencies add up only with rates" {
+    let mixed = ["$$1,240", "€45", "subtotal"]
+    let known = read(engine(true), mixed)
+    assert foot(engine(true), known.view_of(), .Sum) == "€1,185.80"
+    assert known[2].answer == .Some("€1,185.80")
+    let unknown = read(bare(), mixed)
+    assert unknown[2].answer is .None
+    assert foot(bare(), unknown.view_of(), .Sum) == "-"
+    assert foot(bare(), unknown.view_of(), .Average) == "-"
+    assert foot(bare(), unknown.view_of(), .Median) == "-"
+    assert foot(bare(), unknown.view_of(), .Count) == "2"
+}
+
+test "one currency and ratios of prices add up without rates" {
+    assert foot(bare(), read(bare(), ["€10", "€5"]).view_of(), .Sum) == "€15.00"
+    assert foot(bare(), read(bare(), ["$$240 / $$60", "€90 / €30"]).view_of(), .Sum) == "7"
+}
+
+fn said(found: Option<tally.LineResult>) -> str { if found is .Some(line) { line.answer.clone() ?? "-" } else { "-" } }
+
+/// The id of a line of a test sheet.
+fn id(n: u64) -> str { "00000000-0000-4000-8000-00000000000${"0123456789ABCDEF"[n..n + 1]}" }
+
+/// Lines by id, each written as a sheet stores it.
+fn stored(given: [(u64, str)]) -> Vec<tally.LineInput> {
+    let out: Vec<tally.LineInput> = []
+    for part in given {
+        let split = tally.split_references(part.1)
+        out.push(tally.LineInput { id: id(part.0), text: split.text, references: split.references })
+    }
+    out
+}
+
+fn linked(given: [(u64, str)]) -> str {
+    answers(engine(true).evaluate(stored(given).view_of(), tally.Definitions.none(), { _ => .None }).view_of())
+}
+
+fn total(given: [(u64, str)]) -> str {
+    let e = engine(true)
+    foot(e, e.evaluate(stored(given).view_of(), tally.Definitions.none(), { _ => .None }).view_of(), .Sum)
+}
+
+fn at(n: u64) -> str { tally.reference_text(id(n)) }
+
+test "a reference shows the answer of its line, wherever the line goes" {
+    let using = "${at(1)} + ${at(0)}"
+    assert linked([(0, "Flights: $$1,240"), (1, "4 nights x $$180"), (2, using.clone())]) == "$$1,240.00 | $$720.00 | $$1,960.00"
+    assert linked([(0, "Flights: $$1,240"), (3, "1"), (4, "2"), (5, "3"), (6, "4"), (7, "5"), (1, "4 nights x $$180"), (2, using.clone())]).ends_with("| $$1,960.00")
+    // Lines above both of them.
+    assert linked([(3, "1"), (4, "2"), (0, "Flights: $$1,240"), (5, "3"), (1, "4 nights x $$180"), (2, using.clone())]).ends_with("| $$1,960.00")
+    assert linked([(0, "Flights: $$1,240"), (3, "1"), (1, "5 nights x $$180"), (2, using.clone())]).ends_with("| $$2,140.00")
+    // The line is gone.
+    assert linked([(0, "Flights: $$1,240"), (2, using.clone())]) == "$$1,240.00 | -"
+    // The line is below.
+    assert linked([(0, "${at(1)} + 1"), (1, "10")]) == "- | 10"
+}
+
+test "a reference keeps units, goes on into the next line and can be named" {
+    assert linked([(0, "5 km"), (1, "${at(0)} in m")]) == "5 km | 5,000 m"
+    assert linked([(0, "5 km"), (1, at(0)), (2, "+ 2 km")]) == "5 km | 5 km | 7 km"
+    assert linked([(0, "5 km"), (1, "run = ${at(0)} x 2"), (2, "run")]) == "5 km | 10 km | 10 km"
+}
+
+test "stored references read back as marks, and anything else stays text" {
+    let split = tally.split_references("a ${at(1)} b ${at(1)} {ref:nope} {ref:")
+    assert split.text == "a ${tally.REFERENCE_MARK} b ${tally.REFERENCE_MARK} {ref:nope} {ref:"
+    assert split.references == [id(1), id(1)]
+    assert at(1) == "{ref:00000000-0000-4000-8000-000000000001}"
+    // A mark already in the text has no line behind it.
+    assert tally.split_references("x ${tally.REFERENCE_MARK} ${at(0)}").text == "x  ${tally.REFERENCE_MARK}"
+}
+
+test "unlinking writes the whole figure, which reads back as the same answer" {
+    let e = engine(true)
+    let big = read(e, ["VND 25,400 x 45"])
+    let .Some(amount) = big[0].amount.clone() else { assert false; return }
+    let .Some(literal) = e.literal(amount) else { assert false; return }
+    assert literal == "₫1,143,000"
+    assert read(e, [literal])[0].answer == big[0].answer
+}
+
+test "the total takes the line that uses a reference, not the line it uses" {
+    assert total([(0, "$$1,240"), (1, "${at(0)} / 2")]) == "$$620.00"
+    assert linked([(0, "$$10"), (1, "$$20"), (2, "subtotal"), (3, "${at(2)} + ${at(1)}")]) == "$$10.00 | $$20.00 | $$10.00 | $$30.00"
+    assert total([(0, "$$1,240"), (1, "$$5 + $$3 // was ${at(0)}")]) == "$$1,248.00"
+}
+
+test "a sheet reads as its window shows it" {
+    assert linked([
+        (0, "# Trip <1>"), (1, "Flights: $$1,240"), (2, "nights = 4"), (3, "hotel nights x $$180"), (4, "subtotal"), (5, "---")
+        (6, "// paid at the border"), (7, "Visa: $$25 #fees"), (8, ""), (9, "Each: ${at(4)} / 2"), (10, "")
+    ]) == "- | $$1,240.00 | 4 | $$720.00 | $$1,960.00 | - | - | $$25.00 | - | $$980.00 | -"
+}
+
+fn defined() -> tally.Definitions {
+    engine(true).definitions_from(lines(["# Definitions", "rate = $$50", "1 sprint = 2 weeks", "a dozen = 12", "release = 3 sprints", "tax = 8%"]).view_of(), { _ => .None })
+}
+
+test "the definition sheet gives its names and units to other sheets" {
+    let e = engine(true)
+    let source = lines(["# Definitions", "rate = $$50", "1 sprint = 2 weeks", "a dozen = 12", "release = 3 sprints", "tax = 8%"])
+    let own = e.evaluate(source.view_of(), e.unit_definitions(source.view_of()), { _ => .None })
+    assert answers(own.view_of()) == "- | $$50.00 | 2 weeks | 12 | 3 sprints | 8%"
+    let sheet = lines(["rate x 8", "3 sprints in days", "2 dozen + 6", "2 dozen x $$3", "release in days", "$$200 + tax", "rate = $$10", "rate x 2", "---", "rate x 2"])
+    let found = e.evaluate(sheet.view_of(), defined(), { _ => .None })
+    assert answers(found.view_of()) == "$$400.00 | 42 days | 30 | $$72.00 | 42 days | $$216.00 | $$10.00 | $$20.00 | - | $$100.00"
+    let plain = read(e, ["rate x 8", "3 sprints in days"])
+    assert plain[0].answer is .None
+    assert plain[1].answer != .Some("42 days")
+    let counted = lines(["rate x 8", "$$100"])
+    assert foot(e, e.evaluate(counted.view_of(), defined(), { _ => .None }).view_of(), .Sum) == "$$500.00"
+}
+
+test "the Launcher knows the names of the definition sheet" {
+    let e = engine(false)
+    assert e.answer("rate x 2") is .None
+    e.definitions = defined()
+    assert said(e.answer("rate x 2")) == "$$100.00"
+}
+
+fn placed(text: str, places: i64) -> str {
+    let found = engine(true).evaluate([tally.LineInput { id: "0", text: text.clone(), decimals: .Some(places) }], tally.Definitions.none(), { _ => .None })
+    found[0].answer.clone() ?? "-"
+}
+
+test "decimal places of one line change what it shows, not what it adds" {
+    assert placed("10 / 3", 4) == "3.3333"
+    assert placed("12", 2) == "12.00"
+    assert placed("2.6 km", 0) == "3 km"
+    assert placed("$$1,234.56", 0) == "$$1,235"
+    assert placed("$$5", 3) == "$$5.000"
+    assert placed("50% of 3", 1) == "1.5"
+    assert placed("12.345%", 1) == "12.3%"
+    let mixed = [
+        tally.LineInput { id: "0", text: "$$10.004", decimals: .Some(3) }, tally.LineInput { id: "1", text: "$$1" }
+        tally.LineInput { id: "2", text: "total", decimals: .Some(1) }
+    ]
+    assert answers(engine(true).evaluate(mixed, tally.Definitions.none(), { _ => .None }).view_of()) == "$$10.004 | $$1.00 | $$11.0"
+}
+
+test "a name on a line carries what it stands for" {
+    let given = lines(["monthly rent = $$1,900", "monthly rent x 12", "rate x 2"])
+    let found = engine(true).evaluate(given.view_of(), defined(), { _ => .None })
+    let first = found[1].values[0].clone()
+    assert first.text == "$$1,900.00"
+    assert first.at == 0
+    assert first.len == 12
+    assert found[2].values[0].text == "$$50.00"
+}
+
+test "only a question about the clock of another place goes to the world clock" {
+    let given = lines(["time in Tokyo", "3pm London in Tokyo", "Time spent: 3 hours", "9am + 30 min in total"])
+    let found = engine(true).evaluate(given.view_of(), tally.Definitions.none(), { question =>
+        if question.ends_with("tokyo") { .Some(tally.PlaceTime { text: "Tokyo: $question", copy: "11:00 PM" }) } else { .None }
+    })
+    assert answers(found.view_of()) == "Tokyo: time in tokyo | Tokyo: 3pm london in tokyo | 3 h | 9:30 AM"
+    assert found[0].copy == .Some("11:00 PM")
+}
+
+test "a sum with a date is the Launcher's last resort" {
+    let e = engine(false)
+    assert e.answer("June 20 + 3 weeks") is .None
+    assert said(e.date_answer("June 20 + 3 weeks")) == "11 July"
+    assert e.date_answer("2 + 2") is .None
+    assert e.date_answer("June 20") is .None
+}
+
+/// The text that starts at a UTF-16 offset and has a length in UTF-16 units.
+fn covered(text: str, span: tally.Span) -> str {
+    let marks = glyphs(text)
+    let from = marks.find_index({ mark => mark.unit.to_u64() == span.at }) ?? 0
+    let to = marks.find_index({ mark => mark.unit.to_u64() == span.at + span.len }) ?? 0
+    text[marks[from].at.to_u64()..marks[to].at.to_u64()].clone()
+}
+
+/// The coloured spans of a line in order: what they cover and what they are.
+fn colours(text: str) -> str {
+    let spans = read(engine(true), [text.clone()])[0].tokens.clone()
+    spans.sort_by_key({ span => span.at })
+    let parts = ["${covered(text, span)}:${span.kind.name()}" for span in spans]
+    std.text.join(parts, "|")
+}
+
+test "spans count UTF-16 units, as the editor does" {
+    assert colours("😀 tea: 5 km + 3 // ok") == "😀 tea::label|5:number|km:unit|+:op|3:number|// ok:note"
+    let found = read(engine(true), ["😀 5"])
+    assert found[0].tokens == [tally.Span { at: 3, len: 1, kind: .Number }]
+}
+
+test "How to Use shows the answers of its own sheet" {
+    let found = tally.example(tally.Locale.en_us(), NOW, time.TimeZone.utc())
+    let shown: Vec<str> = []
+    for line in found.lines { shown.push(line.answer.clone() ?? "-") }
+    assert std.text.join(shown, " | ") == "- | $$1,240.00 | 4 | $$720.00 | $$1,960.00 | $$2,116.80 | 3.11 mi | 11 July | 12:15 PM"
+    assert found.total == .Some("$$2,116.80")
+}
+
+test "How to Use reads where a comma is the decimal mark" {
+    let found = tally.example(tally.Locale.de_de(), NOW, time.TimeZone.utc())
+    for i in 1..found.lines.len() { assert found.lines[i].answer is .Some(_) }
+    assert found.total is .Some(_)
+}
+
+test "an accent belongs to its letter, however it is written" {
+    // A name typed with one code point is found when typed with two.
+    assert answers(read(engine(true), ["caf\u{E9} = $$5", "cafe\u{301} x 2"]).view_of()) == "$$5.00 | $$10.00"
+    // A unit of the sheet shows as it was typed, and the two forms are one unit.
+    assert answers(read(engine(true), ["100 km / 50u\u{308}x/h"]).view_of()) == "2 km/u\u{308}x/h"
+    // An accent makes the mark of a reference into another character, a joiner does not.
+    assert tally.split_references("a${tally.REFERENCE_MARK}\u{301}b").text == "a${tally.REFERENCE_MARK}\u{301}b"
+    assert tally.split_references("a${tally.REFERENCE_MARK}\u{200D}b").text == "a\u{200D}b"
+}
+
+test "a large number half way between two takes the even digit" {
+    let e = engine(true)
+    let found = read(e, ["5172500000000000", "24605000000000000000", "1000500000000000", "1001500000000000", "1000500000000001", "-5172500000000000"])
+    assert answers(found.view_of()) == "5.172e+15 | 2.46e+19 | 1e+15 | 1.002e+15 | 1.001e+15 | -5.172e+15"
+}
+
+test "an angle too large for hours, minutes and seconds is written in hours" {
+    let e = engine(true)
+    let found = read(e, ["1e15 degrees in hours", "1e18 degrees in hours", "1e30 degrees in hours", "-1e18 degrees in hours"])
+    assert answers(found.view_of()) == "66666666666666h 40m 0s | 6.667e+16h | 6.667e+28h | -6.667e+16h"
+}

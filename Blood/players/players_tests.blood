@@ -1,0 +1,288 @@
+namespace players
+
+fn display(id: u32, x: f64, w: f64, h: f64) -> place.Display {
+    place.Display { id, uuid: "display ${id}", name: "Display", frame: place.Rect { x, y: 0.0, w, h }, visible: place.Rect { x, y: 80.0, w, h: h - 105.0 }, scale: 2.0 }
+}
+
+fn desk() -> world.World {
+    let w = world.World.new(1_000.0)
+    w.dir = "/Users/me/Library/Application Support/Perch"
+    w.displays = [display(1, 0.0, 1440.0, 900.0), display(2, 1440.0, 1920.0, 1080.0)]
+    w
+}
+
+/// `mouse` is where the pointer really is, when the app has not followed it there.
+priv struct Play { s: State, p: prefs.Table, w: world.World, mouse: Option<place.Point> = Option.None }
+
+fn play() -> Play { Play { s: State.new(), p: prefs.Table.new(), w: desk() } }
+
+/// Sends a message and writes every setting it changes into the table, as the app does. Where the pointer
+/// is, is answered at once, as the Mac does.
+fn Play.tell(mut t: Play, move msg: Msg) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(mut t.s, move msg, t.p, t.w, mut out)
+    if out.any({ a => a == .FindPointer }) {
+        out.retain({ a => a != .FindPointer })
+        update(mut t.s, .OpenAt(t.mouse ?? t.w.pointer), t.p, t.w, mut out)
+    }
+    for one in out { if one is .Shared(.Set(change)) { t.p.apply(change.clone()) } }
+    out
+}
+
+fn asks(out: [Ask], one: Ask) -> bool { out.any({ a => a == one }) }
+fn notice(out: [Ask]) -> str {
+    for one in out { if one is .Shared(.Tell { title, detail, seconds, .. }) { return "${title}/${detail}/${seconds.to_i64()}" } }
+    ""
+}
+
+// The full screen player.
+
+test "the full screen player fills the display under the pointer" {
+    let t = play()
+    t.w.pointer = place.Point { x: 2_000.0, y: 500.0 }
+    let out = t.tell(.Open)
+    assert out == [Ask.Watch { who: "player", on: true }]
+    assert t.s.fills()
+    assert t.s.big is .Some(b) && b.display == 2 && b.frame.x == 1440.0
+    assert t.tell(.Open).is_empty()
+}
+
+test "it opens where the pointer is, not where the app saw it last" {
+    let t = play()
+    t.w.pointer = place.Point { x: 100.0, y: 500.0 }
+    t.mouse = .Some(place.Point { x: 2_000.0, y: 500.0 })
+    let asks: Vec<Ask> = []
+    update(mut t.s, .Open, t.p, t.w, mut asks)
+    assert asks == [Ask.FindPointer] && t.s.big is .None
+    let _ = t.tell(.Open)
+    assert t.s.big is .Some(b) && b.display == 2
+    // Used on the floating player it is the same.
+    let other = play()
+    other.w.pointer = place.Point { x: 2_000.0, y: 500.0 }
+    other.mouse = .Some(place.Point { x: 100.0, y: 500.0 })
+    let _ = other.tell(.Act { at: .Float, act: .FullScreen })
+    assert other.s.big is .Some(c) && c.display == 1
+}
+
+test "it fades before its window goes, and comes back while it does" {
+    let t = play()
+    let _ = t.tell(.Open)
+    let _ = t.tell(.Dressed(.Player))
+    assert t.tell(.Close) == [Ask.Watch { who: "player", on: false }]
+    assert !t.s.fills() && t.s.big is .Some(_)
+    assert t.tell(.Close).is_empty()
+    let _ = t.tell(.Tick)
+    assert t.s.big is .Some(_)
+    t.w.here.now = 1_001.0
+    let _ = t.tell(.Tick)
+    assert t.s.big is .None && !t.s.is_dressed(.Player)
+    let _ = t.tell(.Open)
+    let _ = t.tell(.Close)
+    let _ = t.tell(.Open)
+    assert t.s.fills()
+}
+
+test "it goes when its display goes, and grows with it" {
+    let t = play()
+    let _ = t.tell(.Open)
+    t.w.displays = [display(1, 0.0, 1280.0, 800.0)]
+    let _ = t.tell(.News(.Displays))
+    assert t.s.fills() && t.s.big is .Some(b) && b.frame.w == 1280.0
+    t.w.displays = [display(7, 0.0, 1280.0, 800.0)]
+    let _ = t.tell(.News(.Displays))
+    assert !t.s.fills()
+}
+
+test "one panel at a time stands beside it" {
+    let t = play()
+    let _ = t.tell(.Open)
+    assert t.tell(.Beside(.Queue)) == [Ask.LoadQueue]
+    assert t.tell(.Beside(.Week)).is_empty()
+    assert t.s.big is .Some(b) && b.side == .Some(Side.Week)
+    let _ = t.tell(.Beside(.Week))
+    assert t.s.big is .Some(c) && c.side is .None
+}
+
+// The desktop picture.
+
+test "the picture from before the first one is written down before anything changes" {
+    let t = play()
+    let _ = t.tell(.Open)
+    let _ = t.tell(.Wallpaper)
+    assert t.s.big is .Some(a) && a.note == "This track has no artwork"
+    t.w.media.cover = .Some(world.Held { number: 5, serial: 1 })
+    let out = t.tell(.Wallpaper)
+    let file = "/Users/me/Library/Application Support/Perch/Wallpapers/perch-1000.png"
+    assert out == [Ask.DrawWallpaper { display: 1, cover: world.Held { number: 5, serial: 1 }, w: 2880.0, h: 1800.0, file: file.clone() }]
+    assert t.s.big is .Some(b) && b.note == "Drawing the wallpaper…"
+    let done = t.tell(.Drawn { display: 1, file: .Some(file.clone()), now: .Some("/System/Library/Desktop Pictures/Sonoma.heic") })
+    assert done == [Ask.Shared(.Set(prefs.word(WALLPAPER, "/System/Library/Desktop Pictures/Sonoma.heic"))), Ask.SetWallpaper { display: 1, file }]
+    assert t.s.big is .Some(c) && c.note == "Wallpaper set. The arrow in the bar puts the earlier one back."
+}
+
+test "a picture of Perch's own, or a second one, never takes the place of the earlier one" {
+    let t = play()
+    let _ = t.tell(.Open)
+    let own = "${wall_folder(t.w)}/perch-1.png"
+    assert t.tell(.Drawn { display: 1, file: .Some("a"), now: .Some(own) }) == [Ask.SetWallpaper { display: 1, file: "a" }]
+    assert !has_wallpaper(t.p)
+    let _ = t.tell(.Drawn { display: 1, file: .Some("a"), now: .Some("/first.png") })
+    let _ = t.tell(.Drawn { display: 1, file: .Some("b"), now: .Some("/second.png") })
+    assert t.p.word(WALLPAPER) == "/first.png"
+}
+
+test "a picture that was not drawn changes nothing" {
+    let t = play()
+    let _ = t.tell(.Open)
+    assert t.tell(.Drawn { display: 1, file: .None, now: .Some("/first.png") }).is_empty()
+    assert !has_wallpaper(t.p)
+    assert t.s.big is .Some(b) && b.note == "Perch could not draw the wallpaper"
+}
+
+test "the earlier picture comes back once, and stays known while its file is gone" {
+    let t = play()
+    let _ = t.tell(.Open)
+    assert t.tell(.PutBack).is_empty()
+    assert t.s.big is .Some(a) && a.note == "There is no earlier wallpaper"
+    t.p.set_word(WALLPAPER, "/first.png")
+    assert t.tell(.PutBack) == [Ask.RestoreWallpaper { file: "/first.png" }]
+    assert t.tell(.WentBack { file: "/first.png", found: false }).is_empty()
+    assert has_wallpaper(t.p)
+    assert t.s.big is .Some(b) && b.note == "The earlier picture is no longer at /first.png"
+    let _ = t.tell(.WentBack { file: "/first.png", found: true })
+    assert !has_wallpaper(t.p)
+    assert t.s.big is .Some(c) && c.note == "The earlier wallpaper is back."
+}
+
+test "a note goes after its time" {
+    let t = play()
+    let _ = t.tell(.Open)
+    let _ = t.tell(.PutBack)
+    t.w.here.now = 1_003.0
+    let _ = t.tell(.Tick)
+    assert t.s.big is .Some(a) && a.note != ""
+    t.w.here.now = 1_003.5
+    let _ = t.tell(.Tick)
+    assert t.s.big is .Some(b) && b.note == ""
+}
+
+test "only Perch's own older pictures are removed, and never the one in use" {
+    let names = ["perch-5.png", "holiday.png", "perch-1.png", "perch-4.png", "perch-3.png", "perch-2.png", ".DS_Store"]
+    assert old_walls(names, "perch-5.png") == ["perch-1.png"]
+    assert old_walls(names, "perch-1.png") == ["perch-2.png"]
+    assert old_walls(["holiday.png", "perch-1.png"], "perch-2.png").is_empty()
+}
+
+// The floating player.
+
+test "the floating player opens where it was, or under the pointer" {
+    let all = desk().displays
+    let corner = float_frame(.Kept, .None, all[0], all)
+    assert corner == place.Rect { x: 1440.0 - 240.0 - 24.0, y: 875.0 - 368.0 - 24.0, w: 240.0, h: 368.0 }
+    // A lower window of an older build keeps its top left corner.
+    assert float_frame(.Kept, .Some(place.Rect { x: 100.0, y: 300.0, w: 240.0, h: 300.0 }), all[0], all) == place.Rect { x: 100.0, y: 232.0, w: 240.0, h: 368.0 }
+    // The display it was on is gone.
+    assert float_frame(.Kept, .Some(place.Rect { x: 9_000.0, y: 300.0, w: 240.0, h: 368.0 }), all[0], all) == place.Rect { x: 600.0, y: 293.5, w: 240.0, h: 368.0 }
+    assert float_frame(.At(place.Point { x: 1_500.0, y: 500.0 }), .None, all[0], all) == place.Rect { x: 1448.0, y: 316.0, w: 240.0, h: 368.0 }
+    assert float_frame(.At(place.Point { x: 720.0, y: 890.0 }), .None, all[0], all).far() == 867.0
+}
+
+test "the floating player is asked for, sent somewhere and put away" {
+    let t = play()
+    assert t.tell(.Float) == [Ask.Watch { who: "float", on: true }]
+    assert t.tell(.Float).is_empty()
+    assert t.s.float == .Some(Float { spot: .Kept, sent: 1 })
+    t.w.pointer = place.Point { x: 10.0, y: 20.0 }
+    assert t.tell(.FloatHere).is_empty()
+    let _ = t.tell(.FloatHere)
+    assert t.s.float == .Some(Float { spot: .At(place.Point { x: 10.0, y: 20.0 }), sent: 3 })
+    let _ = t.tell(.Dressed(.Float))
+    assert t.tell(.FloatToggle) == [Ask.Watch { who: "float", on: false }]
+    assert !t.s.floats() && !t.s.is_dressed(.Float)
+    assert t.tell(.Away).is_empty()
+    let _ = t.tell(.FloatToggle)
+    assert t.s.floats()
+}
+
+test "what is used on a player goes to the music, and full screen opens here" {
+    let t = play()
+    assert t.tell(.Act { at: .Float, act: .Player(.Next) }) == [Ask.Act { at: "float", act: .Player(.Next) }]
+    assert t.tell(.Act { at: .Float, act: .FullScreen }) == [Ask.Watch { who: "player", on: true }]
+    assert t.s.fills()
+}
+
+test "the menu of the floating player marks its style" {
+    let t = play()
+    let out = t.tell(.FloatMenu)
+    assert out.len() == 1
+    assert out[0] is .Menu(items) && items.len() == tracks.CARD_STYLES.len() + 3
+    if out[0] is .Menu(items) {
+        for one in items { if one is .Item(i) { assert i.checked == (i.title == tracks.CardStyle.Vinyl.title()) } }
+    }
+}
+
+// The lock screen.
+
+test "the card shows while the Mac is locked, and only then is anything read for it" {
+    let t = play()
+    t.w.locked = true
+    assert t.tell(.News(.Locked)) == [Ask.Watch { who: "lockScreen", on: true }]
+    assert t.s.shows_lock(t.p, t.w)
+    assert t.tell(.Saver(true)) == [Ask.Watch { who: "lockScreen", on: false }]
+    assert !t.s.shows_lock(t.p, t.w)
+    assert t.tell(.Saver(false)) == [Ask.Watch { who: "lockScreen", on: true }]
+    assert t.tell(.Session(false)) == [Ask.Watch { who: "lockScreen", on: false }]
+    assert t.tell(.Session(true)) == [Ask.Watch { who: "lockScreen", on: true }]
+    t.w.locked = false
+    assert t.tell(.News(.Unlocked)) == [Ask.Watch { who: "lockScreen", on: false }]
+    assert !t.s.shows_lock(t.p, t.w)
+}
+
+test "nothing is read for the card while the displays sleep, but it stays" {
+    let t = play()
+    t.w.locked = true
+    let _ = t.tell(.News(.Locked))
+    assert t.tell(.News(.ScreensOff)) == [Ask.Watch { who: "lockScreen", on: false }]
+    assert t.s.shows_lock(t.p, t.w)
+    assert t.tell(.News(.ScreensOn)) == [Ask.Watch { who: "lockScreen", on: true }]
+}
+
+test "the card stays away when it is switched off or has no way onto the lock screen" {
+    let t = play()
+    t.w.locked = true
+    t.p.set_flag(prefs.LOCK_SCREEN_MUSIC, false)
+    assert !t.s.shows_lock(t.p, t.w)
+    t.p.set_flag(prefs.LOCK_SCREEN_MUSIC, true)
+    let _ = t.tell(.Dressed(.Lock))
+    let _ = t.tell(.NoLock)
+    assert !t.s.shows_lock(t.p, t.w) && !t.s.is_dressed(.Lock)
+    let _ = t.tell(.News(.Unlocked))
+    assert t.s.shows_lock(t.p, t.w)
+}
+
+test "the card shows on the desktop for five seconds" {
+    let t = play()
+    assert t.tell(.Preview) == [Ask.Watch { who: "lockScreen", on: true }]
+    assert t.s.shows_lock(t.p, t.w)
+    t.w.here.now = 1_005.0
+    let _ = t.tell(.Tick)
+    assert !t.s.shows_lock(t.p, t.w)
+}
+
+test "on the lock screen only the plain keys of a player work" {
+    let t = play()
+    for act in [tracks.Act.Volume, tracks.Act.Outputs, tracks.Act.Sleep, tracks.Act.Queue, tracks.Act.FullScreen, tracks.Act.Player(.Love), tracks.Act.Player(.Open), tracks.Act.Player(.Volume(0.5))] {
+        assert t.tell(.Act { at: .Lock, act }).is_empty()
+    }
+    assert !t.s.fills()
+    assert t.tell(.Act { at: .Lock, act: .Player(.Toggle) }) == [Ask.Act { at: "lockScreen", act: .Player(.Toggle) }]
+}
+
+test "the card's places" {
+    let screen = place.Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 }
+    assert lock_frame(screen, .Wide, .Clock) == place.Rect { x: 490.0, y: 494.0, w: 460.0, h: 136.0 }
+    assert lock_frame(screen, .Tall, .TopLeft) == place.Rect { x: 48.0, y: 460.0, w: 240.0, h: 368.0 }
+    assert lock_frame(screen, .Wide, .TopRight) == place.Rect { x: 932.0, y: 692.0, w: 460.0, h: 136.0 }
+    assert lock_frame(screen, .Tall, .BottomLeft) == place.Rect { x: 48.0, y: 48.0, w: 240.0, h: 368.0 }
+    assert lock_frame(screen, .Wide, .BottomRight) == place.Rect { x: 932.0, y: 48.0, w: 460.0, h: 136.0 }
+}

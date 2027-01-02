@@ -1,0 +1,226 @@
+/// The tools for links, the clipboard and disk images.
+namespace palette
+
+/// Names that only follow a person around. A question mark and these may go.
+priv const TRACKERS: str = "fbclid gclid gclsrc dclid gbraid wbraid msclkid yclid twclid ttclid igshid igsh mc_eid mc_cid _hsenc _hsmi hsctatracking mkt_tok vero_id vero_conv oly_anon_id oly_enc_id s_cid wickedid srsltid _ga _gl ref_src ref_url si feature share_id sxsrf ved ei spm scm trk trkinfo li_fat_id rdt_cid cmpid ncid soc_src soc_trk xtor"
+priv const TRACKER_STARTS: [str; 8] = ["utm_", "pk_", "piwik_", "mtm_", "hsa_", "pf_rd_", "pd_rd_", "__hs"]
+/// These mean something elsewhere, so they go only from links of these sites.
+priv const NARROW: [str; 5] = ["si", "feature", "ved", "ei", "sxsrf"]
+priv const SHARE_SITES: [str; 5] = ["youtube.com", "youtu.be", "spotify.com", "music.apple.com", "google.com"]
+
+/// The link without its tracking parameters, or nothing when the text is no link or has none.
+pub fn clean_link(text: str) -> Option<str> {
+    let link = launcher.trim_lines(text)
+    if launcher.count(link) >= 4096 || launcher.letters(link).any({ l => l == " " || l == "\t" || l == "\n" || l == "\r" }) { return .None }
+    let low = launcher.lower(link)
+    if !low.starts_with("http://") && !low.starts_with("https://") { return .None }
+    let hash = place_of(link, "#") ?? link.len()
+    let Some(mark) = place_of(link, "?") else { return .None }
+    if mark > hash { return .None }
+    let host = host_of(low)
+    let shares = SHARE_SITES.any({ s => host == s || host.ends_with(".${s}") })
+    let parts = std.text.split(link[mark + 1..hash].clone(), "&")
+    let kept = [p.clone() for p in parts if !is_tracker(p, shares)]
+    if kept.len() == parts.len() { return .None }
+    let query = if kept.is_empty() { "" } else { "?${std.text.join(kept, "&")}" }
+    .Some("${link[0..mark]}${query}${link[hash..link.len()]}")
+}
+
+/// The host of an address in small letters, without a name, a password or a port.
+priv fn host_of(low: str) -> str {
+    let Some(start) = place_of(low, "//") else { return "" }
+    let rest = low[start + 2..low.len()].clone()
+    let end = rest.len()
+    for stop in ["/", "?", "#"] { if place_of(rest, stop) is .Some(i) { end = std.num.min(end, i) } }
+    let host = rest[0..end].clone()
+    if last_place_of(host, "@") is .Some(i) { host = host[i + 1..host.len()].clone() }
+    if last_place_of(host, ":") is .Some(i) { host = host[0..i].clone() }
+    host
+}
+
+priv fn is_tracker(part: str, shares: bool) -> bool {
+    let raw = part[0..place_of(part, "=") ?? part.len()].clone()
+    let name = launcher.lower(launcher.unescape(raw) ?? raw)
+    if has(NARROW, name) { return shares }
+    std.text.split(TRACKERS, " ").contains(name) || TRACKER_STARTS.any({ s => name.starts_with(s) })
+}
+
+/// What a look at the clipboard found.
+@derive(Eq, Show)
+pub struct Board {
+    pub count: i64
+    pub text: Option<str> = .None
+    /// It holds files.
+    pub files: bool = false
+    /// A password manager, or someone who wants no history of it, wrote it.
+    pub secret: bool = false
+}
+
+pub struct Tools {
+    /// The clipboard's count at the last look and when it changed.
+    pub seen: Option<i64> = .None
+    pub changed_at: f64 = 0.0
+    /// Perch emptied it. Nothing to empty until something is copied again, which was never at the start.
+    pub emptied: bool = true
+    pub looking: bool = false
+    pub look_at: f64 = 0.0
+    /// The link that was cleaned last, and what the button came to.
+    pub last: Option<str> = .None
+    pub note: Option<str> = .None
+
+    pub images: Vec<str> = []
+    /// Images that were there at the first look are not news.
+    pub known: Option<Vec<str>> = .None
+    pub installing: Option<str> = .None
+    pub image_note: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub enum ToolMsg {
+    /// The tools were switched on or off as a whole, or one of them was.
+    Apply
+    Board(Board)
+    CleanNow
+    PastePlain
+    PlainDone(bool)
+    /// Perch changed the clipboard, which has this count now. No news for the next look.
+    Replaced(i64)
+    /// The key that renames, pressed in the Finder.
+    Rename
+    /// The folder Downloads changed, or the page with the images came into sight.
+    LookForImages
+    Images(Vec<str>)
+    Install(str)
+    Landed { path: str, result: Landed }
+}
+
+pub const PLAIN_KEY: str = "tool.pastePlain"
+pub const RENAME_KEY: str = "tool.rename"
+/// Seconds between two looks at the clipboard.
+priv const LOOK_EVERY: f64 = 0.6
+priv const WHY_PASTE: str = "To paste for you, Perch has to press ⌘V, and macOS allows that only with Accessibility."
+priv const FINDER: str = "com.apple.finder"
+
+pub fn Tools.is_waiting(t: Tools) -> bool { t.look_at > 0.0 }
+
+/// Whether Perch looks at the clipboard at all.
+pub fn watches_clipboard(p: prefs.Table) -> bool { p.flag(prefs.FILES_CLEAN_URL) || p.flag(prefs.FILES_CLEAR_CLIPBOARD) }
+
+pub fn watches_images(p: prefs.Table) -> bool { p.flag(prefs.FILES_DMG_INSTALL) }
+
+@derive(Eq, Show, std.Json)
+struct SavedKey { code: u32, mods: u32 }
+
+pub fn Tools.update(mut t: Tools, move msg: ToolMsg, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .Apply => t.apply(p, w, mut out)
+        .Board(board) => t.saw(board, p, w.now(), mut out)
+        .CleanNow => act(mut out, .ReadCopied { why: .Clean })
+        .PastePlain => {
+            if b.trusted { act(mut out, .PastePlain) } else { act(mut out, .AskForAccess { why: WHY_PASTE }) }
+        }
+        .PlainDone(pasted) => if !pasted { act(mut out, .Beep) }
+        .Replaced(count) => if t.seen is .Some(_) { t.seen = .Some(count) }
+        .Rename => if p.flag(prefs.FILES_RENAME_KEY) && b.trusted && in_finder(w) { act(mut out, .PressReturn) }
+        .LookForImages => act(mut out, .ReadImages)
+        .Images(paths) => t.found(paths, p, mut out)
+        .Install(path) => {
+            if t.installing is .Some(_) { return }
+            t.installing = .Some(path.clone())
+            t.image_note = .None
+            act(mut out, .Install { path, trash: p.flag(prefs.FILES_DMG_TRASH) })
+        }
+        .Landed { path, result } => {
+            if t.installing != Option.Some(path.clone()) { return }
+            t.installing = .None
+            let note = landed_note(result)
+            let done = result is .Done { app: _, trashed: _ }
+            t.image_note = .Some(note.clone())
+            act(mut out, .ReadImages)
+            shared(mut out, .Tell { source: "tools", symbol: if done { "checkmark.circle.fill" } else { "exclamationmark.triangle.fill" }, title: if done { "Installed" } else { "Not installed" }, detail: note, seconds: 5.0 })
+            if result == .NotOpened || result == .NoApp || result == .ManyApps { act(mut out, .OpenImage { path }) }
+        }
+    }
+}
+
+priv fn in_finder(w: world.World) -> bool { w.front_app() is .Some(a) && a.bundle_id == FINDER }
+
+/// What the installation came to, in a sentence.
+pub fn landed_note(l: Landed) -> str {
+    match l {
+        .NotOpened => "The image did not open. It may ask for a license or a password; open it yourself."
+        .NoApp => "There is no app in the image, so it was opened instead."
+        .ManyApps => "There is more than one app in the image, so it was opened instead."
+        .Running(app) => "Quit ${app} first, then install again."
+        .Kept(app) => "The ${app} in Applications could not be moved to the Trash."
+        .NotCopied(app) => "${app} could not be copied to Applications."
+        .Done { app, trashed } => "${app} is in Applications.${if trashed { " The image went to the Trash." } else { "" }}"
+    }
+}
+
+/// Begins or ends the watches that are switched on or off now.
+priv fn Tools.apply(mut t: Tools, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !watches_clipboard(p) || w.demo {
+        t.seen = .None
+        t.look_at = 0.0
+        t.looking = false
+    } else if t.look_at == 0.0 && !t.looking {
+        t.looking = true
+        act(mut out, .LookAtClipboard)
+    }
+    if watches_images(p) && !w.demo { if t.known is .None { act(mut out, .ReadImages) } } else { t.known = .None }
+}
+
+pub fn Tools.tick(mut t: Tools, now: f64, mut out: Vec<Ask>) {
+    // A clock that is a little early does not wait for its next beat.
+    if t.look_at == 0.0 || now + 0.05 < t.look_at { return }
+    t.look_at = 0.0
+    t.looking = true
+    act(mut out, .LookAtClipboard)
+}
+
+priv fn Tools.saw(mut t: Tools, board: Board, p: prefs.Table, now: f64, mut out: Vec<Ask>) {
+    if !t.looking { return }
+    t.looking = false
+    t.look_at = now + LOOK_EVERY
+    let Some(seen) = t.seen else { t.seen = .Some(board.count); t.changed_at = now; return }
+    if seen == board.count {
+        // Nothing was copied for the time set: what is there is taken away.
+        if p.flag(prefs.FILES_CLEAR_CLIPBOARD) && !t.emptied && now - t.changed_at > p.number(prefs.FILES_CLEAR_AFTER).max(1.0) * 60.0 {
+            t.emptied = true
+            act(mut out, .ClearClipboard { count: seen })
+        }
+        return
+    }
+    t.seen = .Some(board.count)
+    t.changed_at = now
+    t.emptied = false
+    if !p.flag(prefs.FILES_CLEAN_URL) || board.files || board.secret { return }
+    if board.text is .Some(text) && clean_link(text) is .Some(cleaned) { t.replace(cleaned, board.count, mut out) }
+}
+
+priv fn Tools.replace(mut t: Tools, cleaned: str, count: i64, mut out: Vec<Ask>) {
+    t.last = .Some(cleaned.clone())
+    act(mut out, .ReplaceLink { text: cleaned.clone(), count })
+}
+
+/// The text for `CleanNow`.
+fn Tools.clean(mut t: Tools, text: str, mut out: Vec<Ask>) {
+    if text == "" { t.note = .Some("There is no text on the clipboard."); return }
+    let Some(cleaned) = clean_link(text) else { t.note = .Some("Nothing to take out: no link with tracking parameters is on the clipboard."); return }
+    t.replace(cleaned, -1, mut out)
+    t.note = .Some("Cleaned: ${cleaned}")
+}
+
+/// A new image in Downloads is told of once.
+priv fn Tools.found(mut t: Tools, paths: [str], p: prefs.Table, mut out: Vec<Ask>) {
+    t.images = paths.to_vec()
+    if !watches_images(p) { return }
+    let Some(known) = t.known.clone() else { t.known = .Some(paths.to_vec()); return }
+    for path in paths {
+        if known.contains(path) { continue }
+        known.push(path.clone())
+        shared(mut out, .Tell { source: "tools", symbol: "shippingbox.fill", title: launcher.file_name(path), detail: "Install it from the Perch panel, under Tools", seconds: 5.0 })
+    }
+    t.known = .Some(known)
+}

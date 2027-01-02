@@ -1,0 +1,35 @@
+/// The places a converter and the clock card show.
+namespace clocks
+
+/// A card lists at most this many cities beside home.
+pub const MOST_PLACES: u64 = 4
+
+/// The cities of a label as the card lists them.
+fn card_places(a: Atlas, label: str, w: world.World) -> Vec<globe.WorldPlace> { first_ones(a.cities(label, w), MOST_PLACES) }
+
+/// Puts a place where the chosen city stood, or in front of the others: the first ones are on the tile.
+pub fn chosen_place(list: [globe.WorldPlace], target: Option<u64>, place: globe.WorldPlace) -> Vec<globe.WorldPlace> {
+    let out: Vec<globe.WorldPlace> = []
+    let at: u64 = if target is .Some(i) && i < list.len() { i } else { list.len() }
+    if at == list.len() { out.push(place.clone()) }
+    for i in 0..list.len() {
+        // The same place twice says nothing new.
+        if i == at { out.push(place.clone()) } else if list[i].name != place.name || list[i].zone != place.zone { out.push(list[i].clone()) }
+    }
+    first_ones(out, MOST_PLACES)
+}
+
+/// How far a place is from here at a moment, and the weekday when it is another one: "+3h · Tue".
+pub fn difference(a: Atlas, place: globe.WorldPlace, at: f64, w: world.World) -> str {
+    let .Some(zone) = a.zone(place.zone) else { return "" }
+    let second = at.to_i64()
+    let minutes = (almanac.offset(zone, second) - almanac.offset(w.here.zone, second)) / 60
+    let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60)
+    let text = if minutes == 0 { "Same time" } else {
+        "${if minutes < 0 { "−" } else { "+" }}$hours${if rest == 0 { "" } else { ":${almanac.padded(rest, 2)}" }}h"
+    }
+    let there = almanac.wall(zone, at).day
+    if there == almanac.wall(w.here.zone, at).day { text } else { "$text · ${w.here.dates.short_days[(almanac.week_day(there) - 1).to_u64()]}" }
+}
+
+fn first_ones(list: [globe.WorldPlace], most: u64) -> Vec<globe.WorldPlace> { [list[i].clone() for i in 0..std.num.min(list.len(), most)] }

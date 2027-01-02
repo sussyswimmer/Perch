@@ -1,0 +1,18 @@
+/// When the music has to look again. It has no window of its own; its views stand in those of others.
+namespace music
+
+/// The timers. Nothing runs while nobody can see or count the music.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    if s.pace(p, w) is .Some(seconds) { sh.every("music ${seconds.to_i64()}", std.time.millis((seconds * 1000.0).to_i64()), wrap(.Tick)) }
+    if s.hears_on(p, w) { sh.every("music log", std.time.seconds(5), wrap(.Count)) }
+    if s.moves(p, w) { sh.every("music moves", std.time.millis(300), wrap(.Beat)) }
+    // Each of these comes once: its name changes with the time it waits for, and then nobody asks for it.
+    if !s.media.playing && s.beside { later(s.rest_until, "rests", w, mut sh, wrap(.Rested)) }
+    if s.spotify.step_at > 0.0 { sh.every("music step ${s.spotify.step_at}", wait(s.spotify.step_at, w), wrap(.Step)) }
+}
+
+priv fn wait(at: f64, w: world.World) -> std.time.Duration { std.time.millis(std.f64.max(((at - w.now()) * 1000.0).ceil(), 1.0).to_i64()) }
+
+priv fn later<W: std.Copy + std.Eq, M>(at: f64, name: str, w: world.World, mut sh: runner.Shell<W, M>, move msg: M) {
+    if at > w.now() { sh.every("music ${name} ${at}", wait(at, w), move msg) }
+}

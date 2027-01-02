@@ -1,0 +1,162 @@
+/// The window for the icon of one app or folder: its icon with what is known about it, and for a
+/// folder a maker below.
+namespace library
+
+const PICKER_W: f32 = 620.0
+/// Where the icon stands in the window, for files that are dropped on it.
+pub const ICON_AT: place.Rect = place.Rect { x: 24.0, y: 40.0, w: 88.0, h: 88.0 }
+const SIDE_OF_ICON: f64 = 88.0
+const PREVIEW: f32 = 168.0
+
+/// An app has the header alone, a folder the folder maker under it too.
+pub fn Picker.size(p: Picker) -> ui.Size { ui.Size { w: PICKER_W, h: if p.folder { 640.0 } else { 170.0 } } }
+
+fn State.draw_picker(s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    v.col("picker", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+        v.stack("top", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            carried(mut v, .Icon)
+            s.picker_head(p, w, pics, mut v)
+        }
+        if s.picker.folder {
+            film.rule(mut v, "rule", film.GROUND)
+            v.scroll("maker", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(24.0) }) { mut v => s.maker(pics, mut v) }
+        }
+    }
+}
+
+priv fn State.picker_head(s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let on = film.GROUND
+    let path = s.picker.path
+    let name = s.name(path)
+    let pad = ui.Insets { left: 20.0, top: 36.0, right: 24.0, bottom: 14.0 }
+    v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Center, pad }) { mut v =>
+        // The outline while a file is held over the icon stands 4 points off it.
+        let edge = if s.picker.aimed { film.paint(film.INK) } else { ui.Color.clear() }
+        let ring = v.style(ui.Style { border_w: 1.0, border: .Some(edge), radius: film.corner(96.0), squircle: true, transition: film.ease() })
+        v.col("ring", ui.Box { w: .Fixed { pt: 96.0 }, h: .Fixed { pt: 96.0 }, pad: ui.Insets.all(4.0), style: ring }) { mut v =>
+            s.draw_icon(PICKED, path, SIDE_OF_ICON, w, pics, mut v)
+            v.describe_image("Icon of ${name}")
+        }
+        // Only the first move over the icon says so: it plays once, and the pointer does not draw the
+        // windows again and again.
+        let known = s.over.any({ n => n == PICKED })
+        v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev => match ev.kind {
+            .Move => if known { .Pass } else { .Send(.Over { name: PICKED, path: path.clone() }) }
+            .Leave => .Send(.Away { name: PICKED })
+            _ => .Pass
+        } })
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            let title = film.fitted(mut v, name, 20.0, .Semibold, PICKER_W - 24.0 - 88.0 - 18.0 - 24.0)
+            film.heading(mut v, "name", title, 20.0)
+            v.describe_heading()
+            s.picker_status(p, mut v)
+            v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+                let spec = film.ButtonSpec { height: 24.0 }
+                film.button(mut v, "choose", "Choose File…", on, spec, .ChooseFile)
+                film.button(mut v, "paste", "Paste", on, film.ButtonSpec { height: 24.0, enabled: s.picker.can_paste }, .Paste)
+                if s.is_own(path, p) { film.button(mut v, "reset", "Reset", on, spec, .ResetIcon { path: path.clone() }) }
+            }
+        }
+    }
+}
+
+priv fn State.picker_status(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
+    let on = film.GROUND
+    let path = s.picker.path
+    if s.note(path) is .Some(note) {
+        let symbol = if note.warning { "exclamationmark.triangle.fill" } else if note.busy { "hourglass" } else { "checkmark" }
+        let strength = if note.warning { 1.0 } else { film.SECONDARY }
+        v.row("note", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            film.symbol(mut v, "symbol", symbol, 12.0, on, strength)
+            film.words(mut v, "text", note.text, 12.0, on, strength)
+        }
+        v.describe_live_polite()
+        return
+    }
+    let text = match s.source(path, p) {
+        // An icon from a source Perch no longer has reads as Custom alone.
+        .Some(source) => if source == "Custom" { source } else { "Custom · ${source}" }
+        .None => if is_app(path) { "The app's own icon" } else { "The folder's own icon" }
+    }
+    film.words(mut v, "status", text, 12.0, on, film.SECONDARY)
+}
+
+priv fn State.maker(s: State, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let on = film.GROUND
+    let made = s.picker.made
+    v.row("maker", ui.Box { w: .Fill, h: .Hug, gap: 23.0 }) { mut v =>
+        v.col("left", ui.Box { w: .Fixed { pt: PREVIEW }, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+            v.col("preview", ui.Box { w: .Fixed { pt: PREVIEW }, h: .Fixed { pt: PREVIEW } }) { mut v =>
+                if film.picture(mut v, "picture", pics, "made") { v.describe_image("Folder preview") }
+            }
+            film.button(mut v, "use", "Use This Folder", on, film.ButtonSpec { enabled: !made.is_plain() }, .UseFolder)
+        }
+        v.col("right", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            label_row(mut v, "color", "Color", 13.0)
+            v.row("colors", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                for i in 0..FOLDER_COLOURS.len() { swatch(mut v, i, made.colour == i) }
+            }
+            v.spacer("space", .Fill, .Fixed { pt: 13.0 })
+            label_row(mut v, "symbol", "Symbol", 16.0)
+            v.col("symbols", ui.Box { w: .Hug, h: .Hug, gap: 6.0, pad: ui.Insets { left: 3.0, bottom: 16.0 } }) { mut v =>
+                // 8 in a row, "no symbol" before the others.
+                for row in 0..(FOLDER_SYMBOLS.len() + 8) / 8 {
+                    v.row_at("line", row, ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                        for i in row * 8..row * 8 + 8 {
+                            if i <= FOLDER_SYMBOLS.len() { symbol_choice(mut v, if i == 0 { "" } else { FOLDER_SYMBOLS[i - 1] }, made.symbol) }
+                        }
+                    }
+                }
+            }
+            v.row("emoji", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets { left: 3.0 } }) { mut v =>
+                film.label(mut v, "label", "Emoji", on)
+                film.field(mut v, "field", "Emoji", "😀", made.emoji, film.FieldSpec { w: .Fixed { pt: 56.0 } }, { move text => .Emoji(move text) })
+            }
+        }
+    }
+}
+
+priv fn label_row(mut v: ui.View<Msg>, key: str, text: str, below: f32) {
+    v.row("label-${key}", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 3.0, bottom: below } }) { mut v => film.label(mut v, "text", text, film.GROUND) }
+}
+
+/// A color for the folder. The chosen one has a ring 3 points off it.
+priv fn swatch(mut v: ui.View<Msg>, i: u64, chosen: bool) {
+    let (title, r, g, b) = FOLDER_COLOURS[i]
+    let edge = if chosen { film.paint(film.INK) } else { ui.Color.clear() }
+    let ring = v.style(ui.Style { border_w: 1.0, border: .Some(edge), radius: film.RADIUS_S + 3.0, squircle: true })
+    v.col("color-${title}", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, pad: ui.Insets.all(3.0), style: ring }) { mut v =>
+        let fill = film.Ground { color: layout.Rgb { r, g, b } }
+        v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(fill.fill()), border_w: 1.0, border: .Some(fill.white(film.HAIRLINE)), radius: film.RADIUS_S, squircle: true }) })
+    }
+    v.on_click(.Colour(i))
+    v.describe_radio(chosen)
+    v.describe_label(title)
+}
+
+/// A symbol for the folder. An empty name is for none.
+priv fn symbol_choice(mut v: ui.View<Msg>, name: str, made: str) {
+    let on = film.GROUND
+    let chosen = name == made
+    let look = ui.Style {
+        radius: film.RADIUS_S, squircle: true, border_w: 1.0
+        bg: .Some(if chosen { on.white(film.SELECTED) } else { ui.Color.clear() })
+        border: .Some(if chosen { film.paint(film.INK) } else { on.white(film.HAIRLINE) })
+    }
+    v.row(if name.is_empty() { "none" } else { "symbol-${name}" }, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        if name.is_empty() { film.symbol(mut v, "symbol", "nosign", 13.0, on, film.SECONDARY) } else { film.symbol(mut v, "symbol", name, 13.0, on, 1.0, 2u8) }
+    }
+    v.on_click(.Symbol(name.clone()))
+    v.describe_radio(chosen)
+    v.describe_label(if name.is_empty() { "No symbol" } else { name })
+}
+
+/// The pictures of the window for an icon.
+fn State.picker_wants(s: State, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    let all = s.icon_wants(PICKED, s.picker.path, SIDE_OF_ICON, p, w)
+    let held = s.picker.preview
+    if s.picker.folder && held.number != 0 {
+        all.push(film.Want { name: "made", source: .Held { number: held.number, serial: held.serial }, w: PREVIEW.to_f64(), h: PREVIEW.to_f64() })
+    }
+    all
+}

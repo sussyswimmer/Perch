@@ -1,0 +1,317 @@
+/// The work on the windows of other apps. Every question to an app waits for that app, so none of it runs on
+/// the loop.
+namespace windowing_mac
+
+pub layer Work = { mac_windows.ForWorkers, mac_windows.Glider, mac_input.Work, mac_system.Facts }
+
+/// Milliseconds between two looks at the pointer: while the ring is open, and while a window follows it.
+priv const RING_STEP: i64 = 16
+priv const PULL_STEP: i64 = 6
+/// Seconds an app has to say which windows it has when nobody waits for the answer.
+priv const SLOW: f64 = 2.0
+
+pub enum Job {
+    /// Where is the window of this order? `front` is the app in front.
+    Find { who: windowing.Who, order: windowing.Order, front: i32, table: Table }
+    /// `serial` is the number of this move among those of the window. An older one is dropped.
+    Move { key: u64, serial: u64, from: place.Rect, to: place.Rect, animated: bool, fps: i64, table: Table }
+    Put { key: u64, to: place.Rect, table: Table }
+    SetFull { key: u64, on: bool, table: Table }
+    Minimize { key: u64, table: Table }
+    Hide { pid: i32 }
+    Raise { key: u64, pid: i32, front: bool, table: Table }
+    Activate { pid: i32 }
+    ActivateOther { pid: i32 }
+
+    /// The pointer as AppKit counts, in `x` and `y`, and its point from the top left in `top`.
+    RingFind { hold: i64, under: bool, x: f64, y: f64, top: f64, front: i32, table: Table }
+    Follow { halt: mac.Halt }
+    Pull { serial: i64, shared: u64 }
+
+    DragWindow { x: f64, y: f64, table: Table }
+    DragFrame { key: u64, table: Table }
+
+    StashAt { key: u64, out: bool, table: Table }
+    Recover(Vec<windowing.Lost>)
+    Release { all: Vec<windowing.Stashed>, table: Table }
+
+    Tidy { what: windowing.Tidy, front: i32 }
+    LastLook { pid: i32 }
+    ComeBack { pid: i32, every: bool }
+    Watch { pid: i32, watches: u64, door: mac.Door }
+    WatchWindow { pid: i32, window: mac_windows.Element, watches: u64 }
+
+    DockTile { click: windowing.DockClick, rules: windowing.DockRules, front: bool }
+    DockMiddle { pid: i32, how: windowing.Middle }
+    /// `code` is the key that types an n.
+    NewWindow { pid: i32, code: u16 }
+
+    Green { key: u64, pid: i32, table: Table }
+    SetEdge(bool)
+    Names(Vec<str>)
+}
+
+pub fn work(job: Job, _door: mac.Door, tell: |move windowing.Msg|) needs { Work, std.Unsafe, std.sys.Clock } {
+    match job {
+        .Find { who, order, front, table } => tell(.Found { order, found: find(who, front, table) })
+        .Move { key, serial, from, to, animated, fps, table } => if table.is_wanted(key, serial) {
+            if move_window(key, from, to, animated, fps, table) is .Some(msg) { tell(move msg) }
+        }
+        // The glider, so that a glide still on its way does not pull the window back.
+        .Put { key, to, table } => if (with(table, key) { w => mac_windows.Glider.glide(w, to, to, false, 60) }) is .None { tell(.Gone { key }) }
+        .SetFull { key, on, table } => { let _ = with(table, key) { w => w.fill_screen(on) } }
+        .Minimize { key, table } => { let _ = with(table, key) { w => w.minimize(true) } }
+        .Hide { pid } => { let _ = mac_windows.hide_app(pid, true) }
+        .Raise { key, pid, front, table } => {
+            let _ = with(table, key) { w => w.raise() }
+            if front { mac_windows.bring_to_front(pid) }
+        }
+        .Activate { pid } => { let _ = mac_windows.activate_app(pid, false) }
+        .ActivateOther { pid } => activate_other(pid)
+        .RingFind { hold, under, x, y, top, front, table } => tell(.RingOn { hold, window: window_for_ring(under, x, top, front, table), x, y })
+        .Follow { halt } => follow(halt, tell)
+        .Pull { serial, shared } => pull(serial, shared)
+        .DragWindow { x, y, table } => tell(.DragWindow(window_at(x, y, table)))
+        .DragFrame { key, table } => tell(.DragFrame((with(table, key) { w => w.frame() }) ?? .None))
+        .StashAt { key, out, table } => if stash_at(key, out, table) is .Some(msg) { tell(move msg) }
+        .Recover(all) => {
+            let left = [l for l in all if !recover(l)]
+            tell(.Recovered { asked: all.clone(), left })
+        }
+        .Release { all, table } => for e in all { if move_window(e.key, e.shown, e.shown, false, 60, table) is .Some(msg) { tell(move msg) } }
+        .Tidy { what, front } => tidy(what, front)
+        .LastLook { pid } => last_look(pid)
+        .ComeBack { pid, every } => come_back(pid, every)
+        .Watch { pid, watches, door } => if watch(pid, watches, door) { tell(.Opened { pid }) }
+        .WatchWindow { pid, window, watches } => watch_window(pid, window, watches)
+        .DockTile { click, rules, front } => if dock_tile(click, rules, front) { tell(.DockDone { click: click.clone() }) }
+        .DockMiddle { pid, how } => dock_middle(pid, how)
+        .NewWindow { pid, code } => {
+            mac_windows.bring_to_front(pid)
+            std.sys.Clock.sleep(std.time.millis(200))
+            // The keys go to whoever is in front, so it has to be this app.
+            if mac_windows.front_app() == pid { mac_input.press(code, mac_input.COMMAND) }
+        }
+        .Green { key, pid, table } => if (with(table, key) { w => table.meet(w, pid) }) is .Some(.Some(win)) { tell(.Green(win)) }
+        .SetEdge(on) => {
+            set_edge(on)
+            tell(.May(look()))
+        }
+        .Names(ids) => tell(.Names(names_of(ids)))
+    }
+}
+
+/// Does something with a window of the table. None when the table does not have it any more.
+priv fn with<R: std.Storable>(table: Table, key: u64, what: |mac_windows.Element| -> R) -> Option<R> needs { TableWork, mac.Pool } {
+    let w = table.find(key)?
+    let out = mac.pooled() { what(w) }
+    w.let_go()
+    .Some(out)
+}
+
+priv fn is_gone(w: mac_windows.Element) -> bool needs { mac_windows.Reach } {
+    let (said, _) = w.ask("AXRole")
+    said == .Gone
+}
+
+priv fn find(who: windowing.Who, front: i32, table: Table) -> windowing.Found needs { Work, std.Unsafe } {
+    if !mac_windows.is_trusted() { return .NoAccess }
+    let found: Option<windowing.Window> = match who {
+        .Known(key) => (with(table, key) { w => table.meet(w, w.pid()) }) ?? .None
+        // Perch's own windows stay where they are.
+        .Front => if front <= 0 || front == mac_windows.Shared.me() { .None } else {
+            match mac_windows.focused_window(front, mac_windows.PATIENCE) { .Some(w) => table.meet(w, front), .None => .None }
+        }
+    }
+    match found { .Some(win) => .Window(win), .None => .Nothing }
+}
+
+/// Takes a window on its way. One that gives no answer is not taken for one that arrived.
+priv fn move_window(key: u64, from: place.Rect, to: place.Rect, animated: bool, fps: i64, table: Table) -> Option<windowing.Msg> needs { Work, std.Unsafe } {
+    let answer = with<Option<windowing.Msg>>(table, key) { w =>
+        match mac_windows.Glider.glide(w, from, to, animated, fps) {
+            // Another move of this window goes on from where it was.
+            .TakenOver => .None
+            .Landed { frame } => match frame {
+                .Some(took) => .Some(.Landed { key, to, took })
+                .None => if is_gone(w) { .Some(.Gone { key }) } else { .Some(.Unseen { key, to }) }
+            }
+        }
+    }
+    match answer { .Some(msg) => msg, .None => .Some(.Gone { key }) }
+}
+
+/// The first window of another app, as the one in front is about to go to an edge.
+priv fn activate_other(pid: i32) needs { mac_windows.ForWorkers } {
+    let mine = mac_windows.Shared.me()
+    let rows = mac_windows.window_rows(.OnScreenNoDesktop) ?? []
+    let next = rows.find({ r => r.layer == 0 && r.pid != pid && r.pid != mine && r.frame.w > 120.0 && r.frame.h > 80.0 })
+    if next is .Some(row) { let _ = mac_windows.activate_app(row.pid, false) }
+}
+
+priv fn window_at(x: f64, y: f64, table: Table) -> Option<windowing.Window> needs { Work, std.Unsafe } {
+    let w = mac_windows.window_under(x, y)?
+    table.meet(w, w.pid())
+}
+
+/// A window in a Space of its own cannot be moved, and then the ring does not open.
+priv fn window_for_ring(under: bool, x: f64, top: f64, front: i32, table: Table) -> Option<windowing.Window> needs { Work, std.Unsafe } {
+    if under { return window_at(x, top, table) }
+    match find(.Front, front, table) { .Window(win) => .Some(win), _ => .None }
+}
+
+/// Tells where the pointer is, as often as it moves.
+priv fn follow(halt: mac.Halt, tell: |move windowing.Msg|) needs { mac_windows.Mouse, mac.Pool, std.sys.Clock } {
+    let last: Option<(f64, f64)> = .None
+    while !halt.is_raised() {
+        let at = mac.pooled() { mac_windows.mouse_now() }
+        if last != .Some((at.x, at.y)) {
+            last = .Some((at.x, at.y))
+            tell(.Pointer { x: at.x, y: at.y })
+        }
+        std.sys.Clock.sleep(std.time.millis(RING_STEP))
+    }
+}
+
+/// A window that follows the pointer, from the first step to the moment the keys are let go.
+priv fn pull(serial: i64, shared: u64) needs { Work, std.Unsafe, std.sys.Clock } {
+    let held: Option<(mac_windows.Element, windowing.Anchor)> = .None
+    let raise = surely<Shared, bool>(shared, { mut s => s.wire.rules.pull_raise }) ?? false
+    while true {
+        match surely<Shared, windowing.Pull>(shared, { mut s => s.wire.pull(serial) }) ?? .Over {
+            .Over => break
+            .Still => std.sys.Clock.sleep(std.time.millis(PULL_STEP))
+            .To { x, y, sizing } => held = mac.pooled() {
+                match held {
+                    // Over the desktop or over a window that fills its Space there is nothing to take yet.
+                    .None => take_hold(x, y, sizing, raise)
+                    .Some((w, anchor)) => .Some((w, pull_on(w, anchor, x, y, sizing)))
+                }
+            }
+        }
+    }
+    if held is .Some((w, _)) { w.let_go() }
+}
+
+priv fn take_hold(x: f64, y: f64, sizing: bool, raise: bool) -> Option<(mac_windows.Element, windowing.Anchor)> needs { Work, std.Unsafe } {
+    let w = mac_windows.window_under(x, y)?
+    let frame = w.frame()?
+    if w.is_full_screen() { return .None }
+    if raise { w.raise() }
+    .Some((w.keep(), windowing.Anchor.at(frame, x, y, sizing)))
+}
+
+/// One step. Gives what the next one starts from.
+priv fn pull_on(w: mac_windows.Element, anchor: windowing.Anchor, x: f64, y: f64, sizing: bool) -> windowing.Anchor needs { Work, std.Unsafe } {
+    if anchor.is_stale(sizing) { return match w.frame() { .Some(frame) => windowing.Anchor.at(frame, x, y, sizing), .None => anchor } }
+    if anchor.frame_at(x, y) is .Some(to) { if sizing { w.set_frame(to) } else { let _ = w.set_place(to.x, to.y) } }
+    anchor
+}
+
+/// An app that is busy gives no answer, and that is not the same as a window that is gone.
+priv fn stash_at(key: u64, out: bool, table: Table) -> Option<windowing.Msg> needs { Work, std.Unsafe } {
+    let answer = with<Option<windowing.Msg>>(table, key) { w =>
+        match w.frame() {
+            .Some(frame) => .Some(.StashAt { key, out, frame })
+            .None => if is_gone(w) { .Some(.Gone { key }) } else { .None }
+        }
+    }
+    match answer { .Some(msg) => msg, .None => .Some(.Gone { key }) }
+}
+
+/// Brings a window back that was left at the edge of a display. False when it is still there.
+priv fn recover(l: windowing.Lost) -> bool needs { Work, std.Unsafe } {
+    if l.pid <= 0 || l.pid == mac_windows.Shared.me() { return true }
+    let took: Option<place.Rect> = mac.pooled() {
+        let windows = mac_windows.windows_of(l.pid, SLOW)
+        match l.among([w.frame() for w in windows]) {
+            .Some(i) => {
+                windows[i].set_frame(l.shown)
+                windows[i].frame()
+            }
+            .None => .None
+        }
+    }
+    !still_waits(l, took)
+}
+
+/// Whether a window is still at the edge. Its app says where it went, and when the app says nothing, the list of
+/// all windows does, which macOS has without asking the app.
+fn still_waits(l: windowing.Lost, took: Option<place.Rect>) -> bool needs { mac_windows.Lists, mac_windows.Shared, mac.Value, mac.Text, mac.Pool } {
+    if took is .Some(frame) { return l.waits_at(frame) }
+    let .Some(rows) = mac_windows.window_rows(.All) else { return true }
+    rows.any({ r => r.pid == l.pid && l.waits_at(r.frame) })
+}
+
+priv fn minimize_all(windows: [mac_windows.Element], on: bool) needs { mac_windows.Reach } { for w in windows { let _ = w.minimize(on) } }
+
+priv fn tidy(what: windowing.Tidy, front: i32) needs { Work, std.Unsafe } {
+    let mine = mac_windows.Shared.me()
+    let focused: Option<mac_windows.Element> = if front > 0 && what != .HideAll { mac_windows.focused_window(front, mac_windows.PATIENCE) } else { .None }
+    let pids = [a.pid for a in mac_windows.all_apps() if a.kind == .Regular && a.pid > 0 && a.pid != mine]
+    // The app in front can be one without a place in the Dock.
+    if (what is .Isolate | .MinimizeAppOthers) && front > 0 && front != mine && !pids.contains(front) { pids.push(front) }
+    for pid in pids { mac.pooled() { tidy_app(pid, what.chore(pid == front, front > 0, focused is .Some(_)), focused) } }
+}
+
+priv fn tidy_app(pid: i32, chore: windowing.Chore, focused: Option<mac_windows.Element>) needs { Work, std.Unsafe } {
+    match chore {
+        .Nothing => {}
+        .Hide => { let _ = mac_windows.hide_app(pid, true) }
+        .MinimizeEvery => minimize_all(mac_windows.standard_windows(pid, SLOW), true)
+        .MinimizeRest => for w in mac_windows.standard_windows(pid, SLOW) { if !is_one(w, focused) { let _ = w.minimize(true) } }
+        .BringBack => for w in mac_windows.standard_windows(pid, SLOW) { if w.is_minimized() { let _ = w.minimize(false) } }
+    }
+}
+
+priv fn is_one(w: mac_windows.Element, other: Option<mac_windows.Element>) -> bool needs { mac.Value } { match other { .Some(o) => w.is(o), .None => false } }
+
+/// The app is asked to quit only when it lists no window and macOS knows of none on any Space. It is asked
+/// the ordinary way, so unsaved work is still asked about.
+priv fn last_look(pid: i32) needs { Work, std.Unsafe } {
+    if !mac_windows.are_spaces_known() { return }
+    let .Some(app) = mac_windows.app_with(pid) else { return }
+    if app.kind != .Regular || app.hidden || pid == mac_windows.Shared.me() { return }
+    let listed = mac.pooled() { mac_windows.windows_of(pid, SLOW).len() }
+    if listed == 0 && windowing.is_last_gone(listed, mac_windows.has_window(pid)) { let _ = mac_windows.quit_app(pid) }
+}
+
+priv fn come_back(pid: i32, every: bool) needs { Work, std.Unsafe } {
+    mac.pooled() {
+        let windows = mac_windows.standard_windows(pid, SLOW)
+        for i in windowing.comes_back([w.is_minimized() for w in windows], every) { if every { let _ = windows[i].minimize(false) } else { windows[i].raise() } }
+    }
+}
+
+/// True when the click also opens the app.
+priv fn dock_tile(click: windowing.DockClick, rules: windowing.DockRules, front: bool) -> bool needs { Work, std.Unsafe } {
+    mac.pooled() {
+        let windows = mac_windows.standard_windows(click.pid, SLOW)
+        do_deed(windowing.dock_deed(rules, [w.is_minimized() for w in windows], front), windows, click.pid)
+    }
+}
+
+priv fn dock_middle(pid: i32, how: windowing.Middle) needs { Work, std.Unsafe } {
+    // The ordinary way to quit: the app still asks about unsaved work.
+    if how == .Quit {
+        let _ = mac_windows.quit_app(pid)
+        return
+    }
+    mac.pooled() {
+        let windows = mac_windows.standard_windows(pid, SLOW)
+        let _ = do_deed(windowing.middle_deed(how, [w.is_minimized() for w in windows]), windows, pid)
+    }
+}
+
+priv fn do_deed(deed: windowing.DockDeed, windows: [mac_windows.Element], pid: i32) -> bool needs { Work, std.Unsafe } {
+    match deed {
+        .Open => return true
+        .BringBack | .BringBackAndOpen => minimize_all(windows, false)
+        .MinimizeAll => minimize_all(windows, true)
+        .Raise(i) => {
+            windows[i].raise()
+            mac_windows.bring_to_front(pid)
+        }
+    }
+    deed == .BringBackAndOpen
+}

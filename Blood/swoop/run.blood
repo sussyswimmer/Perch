@@ -1,0 +1,288 @@
+/// One request of the person, from their words to the end: it asks the model, does what it answers, shows it what
+/// became of that, and asks again. What it does on the Mac and over the network goes through `Hands`.
+namespace swoop
+
+/// Why a step of the hands came to nothing.
+@derive(Eq, Show)
+pub enum Halt {
+    /// It was not done, and this is why. The model is told, or the person when no call was being done.
+    No { text: str }
+    /// It cannot go on at all, whoever asked for the step. The person is told why.
+    Over { text: str }
+    /// The person stopped it all.
+    Stopped
+    /// The network failed. Sending is tried again.
+    Network { text: str }
+    /// Anything else that failed.
+    Odd { text: str }
+}
+
+/// What a service answered. `retry_after` is its header of that name.
+pub struct Answer { pub status: i64, pub retry_after: Option<str> = .None, pub body: Vec<u8> }
+
+/// The Mac, the network and the person, as the loop sees them.
+pub service Hands {
+    /// The screen now, or a part of the last picture up close.
+    fn look(box: Option<Vec<f64>>) -> Picture fails { Halt }
+    /// What is in front, in a line for the model.
+    fn scene() -> str
+    /// Does one thing and says how it went. Fails with `No` when it was not done.
+    fn act(act: Act) -> str fails { Halt }
+    /// What it is at.
+    fn show(step: str)
+    /// Puts a yes or no to the person.
+    fn agrees(words: str) -> bool fails { Halt }
+    /// A white picture of `TARGET_WIDTH` by `TARGET_HEIGHT` with the red `SQUARE` in it, to learn a model's aim by.
+    fn target() -> Picture fails { Halt }
+    /// Sends a request and waits for the answer. `Request.signed` gives the headers with the key in them.
+    fn carry(request: Request, key: std.Redacted<str>) -> Answer fails { Halt }
+    fn rest(nanoseconds: u64) fails { Halt }
+    /// True once the person has stopped it.
+    fn stopped() -> bool
+    /// What the person said since the last time this was asked. It is handed over once.
+    fn take() -> Vec<str>
+    /// Now, in seconds.
+    fn now() -> f64
+}
+
+@derive(Eq, Show)
+pub enum Ending { Done { text: str }, Failed { text: str }, Stopped }
+
+/// One request can take this many turns. A person says when to go on after that.
+pub const LONGEST: u64 = 60
+
+pub struct Run {
+    pub talk: Talk
+    /// How this model names a place, once it was learned. Keep it for the next run with the same model.
+    pub known: Option<Aim> = .None
+    /// The pause before each next try, in seconds.
+    pub waits: Vec<f64> = [2.0, 6.0, 15.0]
+    /// The pause after a click before the next picture.
+    pub settle: f64 = 0.6
+}
+
+/// Does what the person asks.
+pub fn Run.go(mut run: Run, words: str, key: std.Redacted<str>) -> Ending needs { Hands } {
+    run.turns(words, key) catch {
+        Halt.No { text } | Halt.Over { text } => .Failed { text }
+        Halt.Stopped => .Stopped
+        Halt.Network { text } | Halt.Odd { text } => if Hands.stopped() { .Stopped } else {
+            .Failed { text: "No answer from ${run.talk.model.service().title()}. $text" }
+        }
+    }
+}
+
+priv fn check() needs { Hands } fails { Halt } { if Hands.stopped() { fail Halt.Stopped } }
+
+priv fn refuse(text: str) -> Halt { .No { text: text.clone() } }
+
+priv fn Run.turns(mut run: Run, words: str, key: std.Redacted<str>) -> Ending needs { Hands } fails { Halt } {
+    if run.talk.model.service() == .Deepseek && run.talk.messages.is_empty() { run.talk.aim = run.learn_aim(key)? }
+    let scene = Hands.scene()
+    let first = run.see()?
+    run.talk.say([words.clone(), "$scene${run.talk.measure()}"], .Some(first), Hands.now())
+    for _ in 0..LONGEST {
+        check()?
+        if run.talk.is_full() { return .Failed { text: "This has become too long to go on with. Ask again to begin anew." } }
+        let reply = answer(mut run.talk, run.waits, key)?
+        if !reply.note.is_empty() && !reply.calls.is_empty() { Hands.show(reply.note) }
+        if reply.stop == "max_tokens" { return .Failed { text: "The answer was cut off before it was whole." } }
+        if reply.calls.is_empty() {
+            let late = Hands.take()
+            if late.is_empty() { return .Done { text: reply.text } }
+            // Something was said at the last moment, so it is not over.
+            let picture = run.see()?
+            run.talk.say(late, .Some(picture), Hands.now())
+            continue
+        }
+        let changed = run.perform(reply.calls)?
+        let news = Hands.take()
+        // A step was held back for what they said, after others were done: the model has to see where it is.
+        let picture: Option<Picture> = if changed && !news.is_empty() { .Some(run.see()?) } else { .None }
+        run.talk.say(news, picture, Hands.now())
+    }
+    .Failed { text: "It took $LONGEST steps and is not finished. Ask it to go on if it should." }
+}
+
+priv fn Run.see(mut run: Run) -> Picture needs { Hands } fails { Halt } {
+    let picture = Hands.look(.None)?
+    run.talk.screen = .Some(picture.clone())
+    picture
+}
+
+/// Where the first click in an answer is, when it names a place.
+priv fn first_click(reply: Reply) -> Option<Spot> {
+    for call in reply.calls {
+        if call.name != "left_click" { continue }
+        let pair = call.input.get_view("coordinate")?
+        if !pair.is_array() || pair.len() != 2 { return .None }
+        return .Some(Spot { x: number(pair.at_view(0)?)?, y: number(pair.at_view(1)?)? })
+    }
+    .None
+}
+
+/// Shows the model a square and has it say where to click. Nothing is clicked. A model that cannot find the
+/// square does not get the pointer.
+priv fn Run.learn_aim(mut run: Run, key: std.Redacted<str>) -> Aim needs { Hands } fails { Halt } {
+    if run.known is .Some(known) { return known }
+    let model = run.talk.model
+    let title = model.service().title()
+    Hands.show("Checking $title's aim")
+    for _ in 0..2 {
+        let test_talk = Talk.new(model, true, .Thousandths, Hands.now())
+        let square = Hands.target()?
+        test_talk.say(
+            ["This is a test picture, not the screen. Call left_click once, on the middle of the red square, and do nothing else."]
+            .Some(square), Hands.now()
+        )
+        let reply = answer(mut test_talk, run.waits, key)?
+        let .Some(place) = first_click(reply) else { continue }
+        let .Some(found) = aim(place) else { continue }
+        run.known = .Some(found)
+        return found
+    }
+    fail refuse("$title missed a test square twice, so it was not given the pointer. Try again, or choose another model in Settings, Swoop.")
+}
+
+/// Does the calls of one answer in their order. The first that fails ends it. True when the screen has changed
+/// since the last picture.
+priv fn Run.perform(mut run: Run, calls: [Call]) -> bool needs { Hands } fails { Halt } {
+    let failed = false
+    let stale = false
+    for call in calls { run.approve(call)? }
+    for call in calls {
+        check()?
+        if failed {
+            run.talk.result(call, Outcome { text: "Not executed: an earlier computer action in this turn failed.", failed: true })
+            continue
+        }
+        let came = match call.batch {
+            .Some(batch) => perform_batch(batch, mut stale)?
+            .None => run.perform_one(call, mut stale)?
+        }
+        if came.failed { failed = true }
+        run.talk.result(call, came)
+    }
+    if !(run.talk.wants_picture() || (stale && !failed)) { return stale }
+    if stale { Hands.rest((run.settle * 1_000_000_000.0).to_u64())? }
+    let picture = run.see()?
+    run.talk.attach(picture)
+    false
+}
+
+priv fn step(of: std.json.Value, mut stale: bool) needs { Hands } fails { Halt } {
+    check()?
+    let .Some(found) = (action(of) catch { No { text } => fail refuse(text) }) else { return }
+    Hands.show(found.caption())
+    let _ = Hands.act(found)?
+    stale = true
+}
+
+/// Several actions that came as one call.
+priv fn perform_batch(batch: [std.json.Value], mut stale: bool) -> Outcome needs { Hands } fails { Halt } {
+    for i in 0..batch.len() {
+        step(batch[i], mut stale) catch {
+            Halt.No { text } => {
+                let count = if batch.len() == 1 { "The action was not done. " } else { "Of the ${batch.len()} actions, $i were done. The next was not, and none after it. " }
+                return Outcome { text: "$count$text", failed: true }
+            }
+            other => fail other
+        }
+    }
+    Outcome {}
+}
+
+priv fn Run.attempt(mut run: Run, call: Call, mut stale: bool) -> Outcome needs { Hands } fails { Halt } {
+    let found = act(call, run.talk.grid()) catch { No { text } => fail refuse(text) }
+    match found {
+        .Look => {
+            let picture = run.see()?
+            stale = false
+            Outcome { picture: .Some(picture) }
+        }
+        .Zoom { box } => Outcome { picture: .Some(Hands.look(.Some(box.clone()))?) }
+        _ => {
+            Hands.show(found.caption())
+            let text = Hands.act(found)?
+            if found.changes() { stale = true }
+            Outcome { text }
+        }
+    }
+}
+
+priv fn Run.perform_one(mut run: Run, call: Call, mut stale: bool) -> Outcome needs { Hands } fails { Halt } {
+    run.attempt(call, mut stale) catch {
+        Halt.No { text } => Outcome { text, failed: true }
+        other => fail other
+    }
+}
+
+/// One service can hold a call back until a person has looked at it. A no ends the request.
+priv fn Run.approve(run: Run, call: Call) needs { Hands } fails { Halt } {
+    if call.checks.is_empty() { return }
+    let why = [text_of(one, "message") for one in call.checks]
+    why.retain({ line => !line.is_empty() })
+    let all = std.text.join(why, " ")
+    let middle = if all.is_empty() { "" } else { "$all " }
+    if !Hands.agrees("${run.talk.model.service().company()} wants you to look before this goes on. ${middle}Go on?")? {
+        fail refuse("You did not let it go on.")
+    }
+}
+
+priv fn pause(seconds: f64, service: Service) needs { Hands } fails { Halt } {
+    Hands.show("Waiting for ${service.title()}")
+    Hands.rest((seconds * 1_000_000_000.0).to_u64())?
+}
+
+/// What an answer that is an error says about itself.
+priv struct Fault { code: str = "", broke: bool = false, message: Option<str> = .None }
+
+priv fn fault_in(body: [u8]) -> Fault {
+    let .Some(root) = read_object(body) else { return Fault {} }
+    let .Some(error) = object_at(root, "error") else { return Fault {} }
+    let code = match object_at(error, "details") { .Some(details) => text_of(details, "error_code"), .None => "" }
+    // One service says the same for too many requests and for no money left.
+    let kind = "${text_of(error, "type")} ${text_of(error, "code")}"
+    let broke = ["insufficient_quota", "credit_balance", "_limit_exceeded"].any { sign => seek(kind, sign, 0) is .Some(_) }
+    Fault { code, broke, message: text_at(error, "message") }
+}
+
+/// Asks for the next answer, and asks again when the service was only busy.
+priv fn answer(mut talk: Talk, waits: [f64], key: std.Redacted<str>) -> Reply needs { Hands } fails { Halt } {
+    let service = talk.model.service()
+    let title = service.title()
+    let tries: u64 = 0
+    loop {
+        check()?
+        let came = Hands.carry(talk.request(), key) catch {
+            halt => {
+                if Hands.stopped() { fail Halt.Stopped }
+                if !(halt is .Network { text: _ }) || tries >= waits.len() { fail halt }
+                pause(waits[tries], service)?
+                tries += 1
+                continue
+            }
+        }
+        check()?
+        if came.status == 200 {
+            let .Some(reply) = Reply.read(came.body, service) else { fail refuse("$title's answer could not be read.") }
+            if reply.stop == "refusal" {
+                if talk.declined() { continue }
+                fail refuse("$title declined to do this.")
+            }
+            if reply.stop == "failed" { fail refuse("$title did not finish its answer. Try again in a moment.") }
+            talk.heard(reply, Hands.now())
+            return reply
+        }
+        let fault = fault_in(came.body)
+        if talk.refused(fault.code) { continue }
+        if ((came.status == 429 && !fault.broke) || came.status >= 500) && tries < waits.len() {
+            let asked = match came.retry_after { .Some(after) => double(after) ?? 0.0, .None => 0.0 }
+            let wait = if asked >= waits[tries] { asked } else { waits[tries] }
+            pause(if wait > 60.0 { 60.0 } else { wait }, service)?
+            tries += 1
+            continue
+        }
+        fail refuse(problem(service, if fault.broke { 402 } else { came.status }, fault.message))
+    }
+}

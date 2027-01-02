@@ -1,0 +1,268 @@
+/// Metal: the graphics processor, what draws with it, and pictures as it wants them.
+namespace mac_views
+
+/// The graphics processor and everything compiled for it, as numbers. Made once with `gpu` and kept
+/// for as long as Perch runs; views keep copies of it.
+@derive(Copy, Eq, Show)
+pub struct Gpu {
+    device: i64 = 0
+    queue: i64 = 0
+    lines: i64 = 0
+    glass: i64 = 0
+    sampler: i64 = 0
+}
+
+/// A block of a texture: where it starts and how large it is, in pixels.
+@repr(C) @derive(Copy, Eq)
+struct Region { x: u64 = 0, y: u64 = 0, z: u64 = 0, width: u64, height: u64, depth: u64 = 1 }
+
+@repr(C) @derive(Copy, Eq, Show)
+struct Scissor { x: u64, y: u64, width: u64, height: u64 }
+
+@repr(C) @derive(Copy, Eq)
+struct Clear { red: f64 = 0.0, green: f64 = 0.0, blue: f64 = 0.0, alpha: f64 = 0.0 }
+
+@repr(C) @derive(Copy, Eq)
+struct Rate { least: f32, most: f32, liked: f32 }
+
+/// Shared with the workers: a device, its queue and its pipelines may be used from any thread, and a
+/// frame's buffer, target and encoder stay with the one that made them.
+pub shareable extern service Metals {
+    fn device() -> Option<mac.Obj> = "MTLCreateSystemDefaultDevice"
+    @objc("newCommandQueue") fn queue(d: mac.Obj) -> Option<mac.Obj>
+    @objc("newLibraryWithSource:options:error:") fn library(d: mac.Obj, source: mac.Obj, options: Option<mac.Obj>, problem: u64) -> Option<mac.Obj>
+    @objc("newFunctionWithName:") fn function(l: mac.Obj, name: mac.Obj) -> Option<mac.Obj>
+    @objc_class("MTLRenderPipelineDescriptor") fn plan_cls() -> objc.ObjcClass
+    @objc("setVertexFunction:") fn set_vertex(plan: mac.Obj, f: mac.Obj)
+    @objc("setFragmentFunction:") fn set_fragment(plan: mac.Obj, f: mac.Obj)
+    @objc("colorAttachments") fn colors(o: mac.Obj) -> mac.Obj
+    @objc("objectAtIndexedSubscript:") fn slot(list: mac.Obj, ix: u64) -> mac.Obj
+    @objc("setPixelFormat:") fn set_format(o: mac.Obj, kind: u64)
+    @objc("newRenderPipelineStateWithDescriptor:error:") fn pipeline(d: mac.Obj, plan: mac.Obj, problem: u64) -> Option<mac.Obj>
+    @objc_class("MTLSamplerDescriptor") fn sampling_cls() -> objc.ObjcClass
+    @objc("setMinFilter:") fn set_min(s: mac.Obj, kind: u64)
+    @objc("setMagFilter:") fn set_mag(s: mac.Obj, kind: u64)
+    @objc("setMipFilter:") fn set_mip(s: mac.Obj, kind: u64)
+    @objc("newSamplerStateWithDescriptor:") fn sampler(d: mac.Obj, s: mac.Obj) -> Option<mac.Obj>
+    @objc("hasUnifiedMemory") fn shares_memory(d: mac.Obj) -> bool
+
+    @objc_class("MTLTextureDescriptor") fn shape_cls() -> objc.ObjcClass
+    @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") fn shape(c: objc.ObjcClass, kind: u64, width: u64, height: u64, small: bool) -> mac.Obj
+    @objc("setUsage:") fn set_use(s: mac.Obj, bits: u64)
+    @objc("setStorageMode:") fn set_memory(s: mac.Obj, kind: u64)
+    @objc("newTextureWithDescriptor:") fn texture(d: mac.Obj, s: mac.Obj) -> Option<mac.Obj>
+    @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") fn fill_numbers(t: mac.Obj, move at: Region, level: u64, @ptr data: [f32], row: u64)
+    @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") fn fill_pixels(t: mac.Obj, move at: Region, level: u64, data: u64, row: u64)
+    @objc("getBytes:bytesPerRow:fromRegion:mipmapLevel:") fn read(t: mac.Obj, @ptr mut out: [u8], row: u64, move at: Region, level: u64)
+    @objc("width") fn width(t: mac.Obj) -> u64
+    @objc("height") fn height(t: mac.Obj) -> u64
+
+    @objc("commandBuffer") fn commands(q: mac.Obj) -> Option<mac.Obj>
+    @objc_class("MTLRenderPassDescriptor") fn pass_cls() -> objc.ObjcClass
+    @objc("renderPassDescriptor") fn pass(c: objc.ObjcClass) -> mac.Obj
+    @objc("setTexture:") fn set_target(slot: mac.Obj, t: mac.Obj)
+    @objc("setLoadAction:") fn set_load(slot: mac.Obj, kind: u64)
+    @objc("setStoreAction:") fn set_store(slot: mac.Obj, kind: u64)
+    @objc("setClearColor:") fn set_clear(slot: mac.Obj, move c: Clear)
+    @objc("renderCommandEncoderWithDescriptor:") fn encoder(b: mac.Obj, pass: mac.Obj) -> Option<mac.Obj>
+    @objc("setRenderPipelineState:") fn use_pipeline(e: mac.Obj, p: mac.Obj)
+    @objc("setFragmentBytes:length:atIndex:") fn give_numbers(e: mac.Obj, @ptr data: [f32], bytes: u64, ix: u64)
+    @objc("setFragmentTexture:atIndex:") fn give_texture(e: mac.Obj, t: mac.Obj, ix: u64)
+    @objc("setFragmentSamplerState:atIndex:") fn give_sampler(e: mac.Obj, s: mac.Obj, ix: u64)
+    @objc("setScissorRect:") fn set_scissor(e: mac.Obj, move r: Scissor)
+    @objc("drawPrimitives:vertexStart:vertexCount:") fn draw(e: mac.Obj, kind: u64, first: u64, count: u64)
+    @objc("endEncoding") fn end(e: mac.Obj)
+    @objc("blitCommandEncoder") fn copier(b: mac.Obj) -> Option<mac.Obj>
+    @objc("generateMipmapsForTexture:") fn make_small(copier: mac.Obj, t: mac.Obj)
+    @objc("synchronizeResource:") fn bring_back(copier: mac.Obj, t: mac.Obj)
+    @objc("presentDrawable:") fn present(b: mac.Obj, drawable: mac.Obj)
+    @objc("commit") fn commit(b: mac.Obj)
+    @objc("waitUntilCompleted") fn wait(b: mac.Obj)
+
+    @objc_class("CAMetalLayer") fn layer_cls() -> objc.ObjcClass
+    @objc("setDevice:") fn set_device(l: mac.Obj, d: mac.Obj)
+    @objc("setColorspace:") fn set_space(l: mac.Obj, s: Option<mac.Obj>)
+    @objc("setFramebufferOnly:") fn set_show_only(l: mac.Obj, on: bool)
+    @objc("setOpaque:") fn set_solid(l: mac.Obj, on: bool)
+    @objc("setMaximumDrawableCount:") fn set_count(l: mac.Obj, n: u64)
+    @objc("setAllowsNextDrawableTimeout:") fn set_gives_up(l: mac.Obj, on: bool)
+    @objc("setDrawableSize:") fn set_size(l: mac.Obj, move s: objc.CgSize)
+    @objc("drawableSize") fn size(l: mac.Obj) -> objc.CgSize
+    @objc("nextDrawable") fn drawable(l: mac.Obj) -> Option<mac.Obj>
+    @objc("texture") fn texture_of(drawable: mac.Obj) -> mac.Obj
+    fn space_named(name: mac.Obj) -> Option<mac.Obj> = "CGColorSpaceCreateWithName"
+    fn plain_space() -> Option<mac.Obj> = "CGColorSpaceCreateDeviceRGB"
+}
+
+pub extern service Pixels {
+    @objc("CGImageForProposedRect:context:hints:") fn flat(picture: mac.Obj, rect: u64, context: u64, hints: u64) -> Option<mac.Obj>
+    fn width(image: mac.Obj) -> u64 = "CGImageGetWidth"
+    fn height(image: mac.Obj) -> u64 = "CGImageGetHeight"
+    fn canvas(data: u64, width: u64, height: u64, bits: u64, row: u64, space: mac.Obj, info: u32) -> Option<mac.Obj> = "CGBitmapContextCreate"
+    fn data(canvas: mac.Obj) -> u64 = "CGBitmapContextGetData"
+    fn row(canvas: mac.Obj) -> u64 = "CGBitmapContextGetBytesPerRow"
+    fn set_care(canvas: mac.Obj, kind: i32) = "CGContextSetInterpolationQuality"
+    fn draw(canvas: mac.Obj, move r: objc.CgRect, image: mac.Obj) = "CGContextDrawImage"
+    fn let_go(o: mac.Obj) = "CFRelease"
+}
+
+const BGRA: u64 = 80
+const RGBA: u64 = 70
+const TWO_FLOATS: u64 = 105
+/// The largest side a picture or view may have here. Every Mac can do twice that.
+const LONGEST: u64 = 8192
+
+/// Finds the graphics processor and compiles both shaders for it. Nothing on a Mac without one.
+/// Waits, for a tenth of a second or more, so it belongs on a worker; call it once and keep it.
+pub fn gpu() -> Option<Gpu> needs { Metals, mac.Class, mac.Value, mac.Text, mac.Pool } {
+    mac.pooled() {
+        let .Some(d) = Metals.device() else { return .None }
+        let .Some(q) = Metals.queue(d) else { mac.Value.release(d); return .None }
+        let out = Gpu {
+            device: d.number()
+            queue: q.number()
+            lines: new_pipeline(d, LINES_SHADER, "lf_vertex", "lf_fragment")
+            glass: new_pipeline(d, GLASS_SHADER, "glassVertex", "glassFragment")
+            sampler: new_sampler(d)
+        }
+        .Some(out)
+    }
+}
+
+/// True when the line field can be drawn. Without it the lines stay away and nothing else changes.
+pub fn Gpu.has_lines(g: Gpu) -> bool { g.lines != 0 }
+/// True when the glass arrival can be drawn. Without it the comet plays instead.
+pub fn Gpu.has_glass(g: Gpu) -> bool { g.glass != 0 && g.sampler != 0 }
+
+fn new_pipeline(d: mac.Obj, source: str, vertex: str, fragment: str) -> i64 needs { Metals, mac.Class, mac.Value, mac.Text } {
+    let .Some(library) = Metals.library(d, word(source), .None, 0) else { return 0 }
+    let (v, f) = (Metals.function(library, word(vertex)), Metals.function(library, word(fragment)))
+    let out = match (v, f) { (.Some(a), .Some(b)) => planned(d, a, b), _ => 0 }
+    for o in [v, f, .Some(library)] { if o is .Some(x) { mac.Value.release(x) } }
+    out
+}
+
+fn planned(d: mac.Obj, vertex: mac.Obj, fragment: mac.Obj) -> i64 needs { Metals, mac.Class, mac.Value } {
+    let plan = mac.Class.fresh(Metals.plan_cls())
+    Metals.set_vertex(plan, vertex)
+    Metals.set_fragment(plan, fragment)
+    Metals.set_format(Metals.slot(Metals.colors(plan), 0), BGRA)
+    let made = Metals.pipeline(d, plan, 0)
+    mac.Value.release(plan)
+    match made { .Some(p) => p.number(), .None => 0 }
+}
+
+fn new_sampler(d: mac.Obj) -> i64 needs { Metals, mac.Class, mac.Value } {
+    let s = mac.Class.fresh(Metals.sampling_cls())
+    Metals.set_min(s, 1)
+    Metals.set_mag(s, 1)
+    Metals.set_mip(s, 2)
+    let made = Metals.sampler(d, s)
+    mac.Value.release(s)
+    match made { .Some(o) => o.number(), .None => 0 }
+}
+
+/// A new texture, owned by the caller. Memory is shared where the processors share it.
+fn new_texture(d: mac.Obj, kind: u64, width: u64, height: u64, small: bool, use_for: u64) -> Option<mac.Obj> needs { Metals } {
+    if width == 0 || height == 0 || width > LONGEST || height > LONGEST { return .None }
+    let s = Metals.shape(Metals.shape_cls(), kind, width, height, small)
+    Metals.set_use(s, use_for)
+    Metals.set_memory(s, if Metals.shares_memory(d) { 0 } else { 1 })
+    Metals.texture(d, s)
+}
+
+fn srgb() -> Option<mac.Obj> needs { Metals, mac.Text, mac.Value } {
+    match Metals.space_named(word("kCGColorSpaceSRGB")) { .Some(s) => .Some(s), .None => Metals.plain_space() }
+}
+
+/// A clear layer that Metal draws into, kept until the loop is done with this turn.
+fn metal_layer(d: mac.Obj) -> mac.Obj needs { Metals, Layers, Pixels, mac.Text, mac.Value } {
+    let l = Layers.make(Metals.layer_cls())
+    Metals.set_device(l, d)
+    Metals.set_format(l, BGRA)
+    let space = srgb()
+    Metals.set_space(l, space)
+    if space is .Some(s) { Pixels.let_go(s) }
+    Metals.set_show_only(l, true)
+    Metals.set_solid(l, false)
+    Metals.set_count(l, 2)
+    Metals.set_gives_up(l, true)
+    l
+}
+
+/// Starts drawing into a texture that is cleared first.
+fn open_pass(commands: mac.Obj, target: mac.Obj) -> Option<mac.Obj> needs { Metals } {
+    let pass = Metals.pass(Metals.pass_cls())
+    let slot = Metals.slot(Metals.colors(pass), 0)
+    Metals.set_target(slot, target)
+    Metals.set_load(slot, 2)
+    Metals.set_clear(slot, Clear {})
+    Metals.set_store(slot, 1)
+    Metals.encoder(commands, pass)
+}
+
+/// One picture drawn off the screen: rows from the top, four bytes a pixel in the order blue,
+/// green, red, alpha, with the colors already multiplied by alpha. `paint` draws into the texture.
+fn drawn_off_screen(g: Gpu, width: u64, height: u64, paint: |mac.Obj, mac.Obj| -> ()) -> Option<Vec<u8>> needs { Metals, mac.Value } {
+    let .Some(d) = mac.Obj.of(g.device) else { return .None }
+    let .Some(q) = mac.Obj.of(g.queue) else { return .None }
+    let .Some(target) = new_texture(d, BGRA, width, height, false, 1 | 4) else { return .None }
+    let .Some(commands) = Metals.commands(q) else { mac.Value.release(target); return .None }
+    paint(commands, target)
+    if !Metals.shares_memory(d) { if Metals.copier(commands) is .Some(c) { Metals.bring_back(c, target); Metals.end(c) } }
+    Metals.commit(commands)
+    Metals.wait(commands)
+    let out: Vec<u8> = [0u8 for _ in 0..width * height * 4]
+    Metals.read(target, mut out, width * 4, Region { width, height }, 0)
+    mac.Value.release(target)
+    .Some(out)
+}
+
+/// A picture as a texture with smaller copies of itself, for drawing it out of focus. It is drawn
+/// again in plain color first: a picture can come in many layouts, and Metal reads some of them
+/// wrongly. Owned by the caller.
+fn picture_texture(g: Gpu, p: Picture) -> Option<mac.Obj> needs { Metals, Pixels, Layers, mac.Value, mac.Text } {
+    let .Some(d) = mac.Obj.of(g.device) else { return .None }
+    let .Some(held) = p.load() else { return .None }
+    let out = match flat_picture(held) { .Some(image) => texture_from(g, d, image), .None => Option.None }
+    mac.Value.release(held)
+    out
+}
+
+/// The CGImage inside an NSImage, or the object itself when it is one.
+fn flat_picture(o: mac.Obj) -> Option<mac.Obj> needs { Pixels, Layers, mac.Value } {
+    if mac.Value.is_kind(o, Layers.picture_cls()) { Pixels.flat(o, 0, 0, 0) } else { .Some(o) }
+}
+
+/// The size a picture is drawn at: its own, or smaller with the same proportions.
+pub fn texture_size(width: u64, height: u64) -> (u64, u64) {
+    let most = std.num.max(width, height)
+    if most <= 4096 { return (width, height) }
+    (std.num.max(width * 4096 / most, 1), std.num.max(height * 4096 / most, 1))
+}
+
+fn texture_from(g: Gpu, d: mac.Obj, image: mac.Obj) -> Option<mac.Obj> needs { Metals, Pixels, mac.Value, mac.Text } {
+    let (width, height) = texture_size(Pixels.width(image), Pixels.height(image))
+    if width == 0 || height == 0 { return .None }
+    let .Some(space) = srgb() else { return .None }
+    // Eight bits each of red, green, blue and alpha, multiplied by alpha.
+    let canvas = Pixels.canvas(0, width, height, 8, 0, space, 1)
+    Pixels.let_go(space)
+    let .Some(c) = canvas else { return .None }
+    Pixels.set_care(c, 3)
+    Pixels.draw(c, objc.CgRect.new(0.0, 0.0, width.to_f64(), height.to_f64()), image)
+    let made = new_texture(d, RGBA, width, height, true, 1)
+    if made is .Some(t) {
+        if Pixels.data(c) != 0 { Metals.fill_pixels(t, Region { width, height }, 0, Pixels.data(c), Pixels.row(c)) }
+        make_small(g, t)
+    }
+    Pixels.let_go(c)
+    made
+}
+
+fn make_small(g: Gpu, t: mac.Obj) needs { Metals } {
+    let .Some(q) = mac.Obj.of(g.queue) else { return }
+    let .Some(commands) = Metals.commands(q) else { return }
+    if Metals.copier(commands) is .Some(c) { Metals.make_small(c, t); Metals.end(c) }
+    Metals.commit(commands)
+}

@@ -1,0 +1,143 @@
+/// One look at the Mac, and the last minute of them.
+namespace gauges
+
+/// An app and what it takes: bytes of memory, or a part of one processor core.
+@derive(Eq, Show)
+pub struct Load {
+    pub name: str
+    pub path: str
+    pub value: f64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Battery {
+    /// 0 to 1.
+    pub level: f64
+    pub charging: bool = false
+    pub plugged: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Reading {
+    /// The load of all cores together and of each, 0 to 1.
+    pub cpu: f64 = 0.0
+    pub cores: Vec<f64> = []
+    pub memory_used: f64 = 0.0
+    pub memory_total: f64 = 0.0
+    /// None on a Mac that does not say.
+    pub gpu: Option<f64> = Option.None
+    pub temperature: Option<f64> = Option.None
+    /// Turns a minute of each fan, and the most one of them can do.
+    pub fans: Vec<f64> = []
+    pub fan_most: f64 = 0.0
+    /// How hot macOS finds the Mac: 0 normal, 1 warm, 2 hot, 3 too hot.
+    pub heat: i64 = 0
+    pub disk_free: f64 = 0.0
+    pub disk_total: f64 = 0.0
+    pub battery: Option<Battery> = Option.None
+    /// Bytes a second.
+    pub down: f64 = 0.0
+    pub up: f64 = 0.0
+    /// The three apps that take the most.
+    pub top_memory: Vec<Load> = []
+    pub top_work: Vec<Load> = []
+}
+
+/// The part of the memory in use.
+pub fn Reading.memory(r: Reading) -> f64 { if r.memory_total > 0.0 { r.memory_used / r.memory_total } else { 0.0 } }
+
+/// The mean of the fans.
+pub fn Reading.fan(r: Reading) -> Option<f64> {
+    if r.fans.is_empty() { return .None }
+    let sum = 0.0
+    for f in r.fans { sum += f }
+    .Some(sum / r.fans.len().to_f64())
+}
+
+/// The part of the startup disk in use.
+pub fn Reading.disk_used(r: Reading) -> f64 { if r.disk_total > 0.0 { 1.0 - r.disk_free / r.disk_total } else { 0.0 } }
+
+/// The readings of the last minute, the oldest first.
+@derive(Eq, Show)
+pub struct Past {
+    pub cpu: Vec<f64> = []
+    pub gpu: Vec<f64> = []
+    pub memory: Vec<f64> = []
+    pub temperature: Vec<f64> = []
+    pub down: Vec<f64> = []
+    pub up: Vec<f64> = []
+}
+
+priv fn add(mut list: Vec<f64>, value: f64) {
+    list.push(value)
+    while list.len() > film.HISTORY { let _ = list.try_remove(0) }
+}
+
+pub fn Past.learn(mut p: Past, r: Reading) {
+    add(mut p.cpu, r.cpu)
+    add(mut p.gpu, r.gpu ?? 0.0)
+    add(mut p.memory, r.memory())
+    add(mut p.temperature, r.temperature ?? 0.0)
+    add(mut p.down, r.down)
+    add(mut p.up, r.up)
+}
+
+/// A disk, a stick or a share.
+@derive(Eq, Show)
+pub struct Volume {
+    pub path: str
+    pub name: str
+    pub total: i64
+    pub free: i64
+    pub inside: bool = false
+    pub ejectable: bool = false
+}
+
+/// The full share of it, 0 to 1.
+pub fn Volume.used(v: Volume) -> f64 { if v.total > 0 { (v.total - v.free).to_f64() / v.total.to_f64() } else { 0.0 } }
+
+/// What the battery says about its age.
+@derive(Copy, Eq, Show)
+pub struct Health {
+    pub cycles: Option<i64> = Option.None
+    /// What it still holds of what it held when it was new.
+    pub health: Option<f64> = Option.None
+    pub temperature: Option<f64> = Option.None
+    /// Until it is full, or empty.
+    pub minutes_left: Option<i64> = Option.None
+    /// What goes in, or with a minus what goes out.
+    pub watts: Option<f64> = Option.None
+}
+
+/// A keyboard, mouse or trackpad and how full its battery is, in percent.
+@derive(Eq, Show)
+pub struct Gadget {
+    pub name: str
+    pub percent: i64
+}
+
+/// What only the panel of the menu bar shows.
+@derive(Eq, Show)
+pub struct Facts {
+    /// 1 normal, 2 high, 4 critical.
+    pub pressure: i64 = 1
+    /// When the Mac was started, or 0.
+    pub started: f64 = 0.0
+    pub volumes: Vec<Volume> = []
+    pub health: Health = Health {}
+    pub gadgets: Vec<Gadget> = []
+    /// On the local network.
+    pub address: Option<str> = Option.None
+}
+
+/// A connected display.
+@derive(Eq, Show)
+pub struct Screen {
+    pub id: u32
+    pub name: str
+    /// "2560 × 1664, 60 Hz"
+    pub detail: str
+    pub inside: bool = false
+    /// None when its brightness cannot be set.
+    pub brightness: Option<f64> = Option.None
+}

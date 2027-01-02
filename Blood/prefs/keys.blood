@@ -1,0 +1,325 @@
+/// Every setting of Perch: its name in the user's defaults and what it is until the user changes
+/// it. The names and defaults are those of the Swift app, so settings carry over.
+namespace prefs
+
+/// The dock, its menu bar icon, weather and cleaning.
+pub const ICON_SIZE: Number = Number { key: "iconSize", fallback: 52.0 }
+pub const SPACING: Number = Number { key: "spacing", fallback: 8.0 }
+pub const MAGNIFY: Flag = Flag { key: "magnify", fallback: true }
+pub const MAGNIFY_SCALE: Number = Number { key: "magnifyScale", fallback: 1.3 }
+pub const BOTTOM_GAP: Number = Number { key: "bottomGap", fallback: 8.0 }
+pub const INDICATORS: Flag = Flag { key: "indicators", fallback: true }
+/// The one switch for the whole dock. Off puts the system Dock back and hides Perch.
+pub const DOCK_ENABLED: Flag = Flag { key: "dockEnabled", fallback: true }
+pub const AUTOHIDE: Flag = Flag { key: "autohide", fallback: false }
+/// A dock on every display, each with a Space of its own.
+pub const PER_DISPLAY: Flag = Flag { key: "perDisplay", fallback: true }
+/// Seconds Perch waits after the pointer leaves before it slides away.
+pub const HIDE_DELAY: Number = Number { key: "hideDelay", fallback: 0.3 }
+/// On by default: a second dock under Perch is never what anyone wants.
+pub const HIDE_NATIVE_DOCK: Flag = Flag { key: "hideNativeDock", fallback: true }
+pub const SHOW_RUNNING: Flag = Flag { key: "showRunning", fallback: false }
+pub const PREVIEWS: Flag = Flag { key: "previews", fallback: true }
+/// A widget of the dock grows into a card with more to read while the pointer rests on it.
+pub const HOVER_CARDS: Flag = Flag { key: "hoverCards", fallback: true }
+/// Perch answers ⌘ Tab with pictures of the open windows, in place of the system's row of icons.
+pub const SWITCHER: Flag = Flag { key: "switcher", fallback: true }
+/// The icon in the menu bar. With it off, opening Perch again brings up Settings.
+pub const MENU_BAR_ICON: Flag = Flag { key: "menuBarIcon", fallback: true }
+/// Adds up how long each app is in front, for the Screen Time tile.
+pub const SCREEN_TIME_ENABLED: Flag = Flag { key: "screenTime.enabled", fallback: true }
+pub const SHOW_SPACES: Flag = Flag { key: "showSpaces", fallback: true }
+pub const SPACE_KEYS: Word = Word { key: "spaceKeys", fallback: "controlCommand" }
+pub const CLOCK_FORMAT: Word = Word { key: "clockFormat", fallback: "system" }
+pub const ANALOG_SECONDS: Flag = Flag { key: "analogSeconds", fallback: true }
+pub const MEDIA_HIDE_IDLE: Flag = Flag { key: "mediaHideIdle", fallback: false }
+pub const MUSIC_TINT: Flag = Flag { key: "musicTint", fallback: true }
+pub const MUSIC_STYLE: Word = Word { key: "musicStyle", fallback: "" }
+/// Empty means the city this Mac's time zone is named after.
+pub const WEATHER_CITY: Word = Word { key: "weatherCity", fallback: "" }
+/// "auto", "metric" or "imperial".
+pub const WEATHER_UNITS: Word = Word { key: "weatherUnits", fallback: "auto" }
+/// Off until asked for: macOS then asks whether Perch may know where the Mac is.
+pub const WEATHER_USE_LOCATION: Flag = Flag { key: "weatherUseLocation", fallback: false }
+/// Paths the cleanup always skips, with everything below them, one on a line.
+pub const CLEANUP_IGNORE: Word = Word { key: "cleanup.ignore", fallback: "" }
+
+/// The window ring, tiling, the launcher, answers, captures, Finder and dictation.
+pub const RING_ENABLED: Flag = Flag { key: "ring.enabled", fallback: true }
+/// A RingTrigger: the key held for the ring.
+pub const RING_TRIGGER: Word = Word { key: "ring.trigger", fallback: "rightOption" }
+/// Seconds the trigger is held before the ring shows. A quick press is let through untouched.
+pub const RING_DELAY: Number = Number { key: "ring.delay", fallback: 0.15 }
+pub const RING_SHOW: Flag = Flag { key: "ring.show", fallback: true }
+pub const RING_PREVIEW: Flag = Flag { key: "ring.preview", fallback: true }
+/// The WindowAction of the middle of the ring; empty for nothing.
+pub const RING_CENTER: Word = Word { key: "ring.center", fallback: "maximize" }
+pub const RING_UNDER_POINTER: Flag = Flag { key: "ring.underPointer", fallback: false }
+pub const RING_POINTER_DISPLAY: Flag = Flag { key: "ring.pointerDisplay", fallback: true }
+pub const RING_HAPTICS: Flag = Flag { key: "ring.haptics", fallback: true }
+/// A window Perch placed takes its own size back when it is dragged away.
+pub const RING_RESTORE_ON_DRAG: Flag = Flag { key: "ring.restoreOnDrag", fallback: true }
+/// Points of a stashed window left showing at the edge.
+pub const RING_STASH_PEEK: Number = Number { key: "ring.stashPeek", fallback: 18.0 }
+/// The corner of the pane that shows where a window will land: a pane's, unless another is set.
+pub const RING_PREVIEW_RADIUS: Number = Number { key: "ring.previewRadius", fallback: 12.0 }
+pub const TILING_DRAG: Flag = Flag { key: "tiling.drag", fallback: true }
+pub const TILING_GAP: Number = Number { key: "tiling.gap", fallback: 0.0 }
+/// Tiled windows stop above Perch's dock instead of running under it.
+pub const TILING_ABOVE_DOCK: Flag = Flag { key: "tiling.aboveDock", fallback: true }
+/// A tiled window glides to its place instead of jumping there.
+pub const TILING_ANIMATE: Flag = Flag { key: "tiling.animate", fallback: true }
+/// True when Perch switched the system's own edge tiling off, so it knows to put it back.
+pub const TILING_TURNED_OFF_SYSTEM: Flag = Flag { key: "tiling.turnedOffSystem", fallback: false }
+pub const LAUNCHER_ENABLED: Flag = Flag { key: "launcher.enabled", fallback: false }
+pub const LAUNCHER_GUIDE_SHOWN: Flag = Flag { key: "launcher.guideShown", fallback: false }
+pub const LAUNCHER_CLIPBOARD: Flag = Flag { key: "launcher.clipboard", fallback: true }
+pub const SNIPPETS_ENABLED: Flag = Flag { key: "snippets.enabled", fallback: false }
+/// "claude" or "deepseek". The keys themselves are in the Keychain, never here.
+pub const AI_PROVIDER: Word = Word { key: "ai.provider", fallback: "claude" }
+pub const AI_CLAUDE_MODEL: Word = Word { key: "ai.claudeModel", fallback: "claude-opus-5-5" }
+pub const AI_DEEPSEEK_MODEL: Word = Word { key: "ai.deepseekModel", fallback: "deepseek-flash" }
+/// Tab and a question mark in the launcher send the words to the model.
+pub const AI_ENABLED: Flag = Flag { key: "ai.enabled", fallback: true }
+pub const SHOTS_ENABLED: Flag = Flag { key: "shots.enabled", fallback: false }
+/// Empty means the folder macOS saves its own screenshots to.
+pub const SHOTS_FOLDER: Word = Word { key: "shots.folder", fallback: "" }
+pub const SHOTS_HISTORY: Flag = Flag { key: "shots.history", fallback: true }
+/// The screen stands still while an area is chosen.
+pub const SHOTS_FREEZE: Flag = Flag { key: "shots.freeze", fallback: true }
+pub const FINDER_CUT: Flag = Flag { key: "finder.cut", fallback: false }
+pub const FINDER_NEW_FILE: Flag = Flag { key: "finder.newFile", fallback: false }
+pub const SHORTCUTS_ENABLED: Flag = Flag { key: "shortcuts.enabled", fallback: false }
+pub const DICTATION_ENABLED: Flag = Flag { key: "dictation.enabled", fallback: false }
+/// A RingTrigger: the key held while speaking.
+pub const DICTATION_KEY: Word = Word { key: "dictation.key", fallback: "rightCommand" }
+
+/// The menu bar panel and the small tools for windows, mouse, keys, files, sound and energy.
+pub const PANEL_ENABLED: Flag = Flag { key: "panel.enabled", fallback: true }
+pub const PANEL_TAB: Word = Word { key: "panel.tab", fallback: "system" }
+/// Tabs taken out of the strip, as a list with commas.
+pub const PANEL_HIDDEN: Word = Word { key: "panel.hidden", fallback: "" }
+pub const AWAKE_DISPLAY: Flag = Flag { key: "awake.display", fallback: true }
+pub const WINDOWS_QUIT_ON_CLOSE: Flag = Flag { key: "windows.quitOnClose", fallback: false }
+pub const WINDOWS_MAXIMIZE: Flag = Flag { key: "windows.maximize", fallback: false }
+pub const WINDOWS_DOCK_MINIMIZE: Flag = Flag { key: "windows.dockMinimize", fallback: false }
+pub const WINDOWS_DOCK_CYCLE: Flag = Flag { key: "windows.dockCycle", fallback: false }
+pub const WINDOWS_FOCUS_FOLLOWS: Flag = Flag { key: "windows.focusFollows", fallback: false }
+pub const WINDOWS_FOCUS_DELAY: Number = Number { key: "windows.focusDelay", fallback: 0.2 }
+/// Bundle identifiers of apps the window fixes never touch, one on a line.
+pub const WINDOWS_LEAVE_ALONE: Word = Word { key: "windows.leaveAlone", fallback: "" }
+pub const MOUSE_INVERT: Flag = Flag { key: "mouse.invert", fallback: false }
+pub const MOUSE_SIDEWAYS: Flag = Flag { key: "mouse.sideways", fallback: false }
+/// "option", "control", "command" or "shift".
+pub const MOUSE_SIDEWAYS_KEY: Word = Word { key: "mouse.sidewaysKey", fallback: "option" }
+pub const MOUSE_SMOOTH: Flag = Flag { key: "mouse.smooth", fallback: false }
+pub const MOUSE_LINEAR: Flag = Flag { key: "mouse.linear", fallback: false }
+pub const MOUSE_LINES: Number = Number { key: "mouse.lines", fallback: 3.0 }
+pub const MOUSE_SIDE_BUTTONS: Flag = Flag { key: "mouse.sideButtons", fallback: false }
+pub const MOUSE_BUTTON_KEYS: Flag = Flag { key: "mouse.buttonKeys", fallback: false }
+pub const MOUSE_CLICK_FILTER: Flag = Flag { key: "mouse.clickFilter", fallback: false }
+/// Milliseconds.
+pub const MOUSE_CLICK_GAP: Number = Number { key: "mouse.clickGap", fallback: 40.0 }
+pub const KEYS_DEBOUNCE: Flag = Flag { key: "keys.debounce", fallback: false }
+/// Milliseconds.
+pub const KEYS_DEBOUNCE_GAP: Number = Number { key: "keys.debounceGap", fallback: 30.0 }
+pub const KEYS_SUPER: Flag = Flag { key: "keys.super", fallback: false }
+/// "capsLock", "rightCommand", "rightOption" or "rightControl".
+pub const KEYS_SUPER_KEY: Word = Word { key: "keys.superKey", fallback: "capsLock" }
+/// Carbon modifier bits, as KeyCombo has them.
+pub const KEYS_SUPER_MODS: Whole = Whole { key: "keys.superMods", fallback: 6912 }
+pub const KEYS_QUIT_HOLD: Flag = Flag { key: "keys.quitHold", fallback: false }
+pub const KEYS_CLOSE_HOLD: Flag = Flag { key: "keys.closeHold", fallback: false }
+pub const KEYS_HOLD_TIME: Number = Number { key: "keys.holdTime", fallback: 0.7 }
+pub const FILES_PASTE_PLAIN: Flag = Flag { key: "files.pastePlain", fallback: false }
+pub const FILES_CLEAN_URL: Flag = Flag { key: "files.cleanURL", fallback: false }
+pub const FILES_RENAME_KEY: Flag = Flag { key: "files.renameKey", fallback: false }
+pub const FILES_DMG_INSTALL: Flag = Flag { key: "files.dmgInstall", fallback: false }
+pub const FILES_DMG_TRASH: Flag = Flag { key: "files.dmgTrash", fallback: true }
+pub const FILES_CLEAR_CLIPBOARD: Flag = Flag { key: "files.clearClipboard", fallback: false }
+/// Minutes.
+pub const FILES_CLEAR_AFTER: Number = Number { key: "files.clearAfter", fallback: 10.0 }
+pub const SOUND_MIXER: Flag = Flag { key: "sound.mixer", fallback: false }
+pub const SOUND_OUTPUT_KEY: Flag = Flag { key: "sound.outputKey", fallback: false }
+pub const SOUND_PRIORITY: Flag = Flag { key: "sound.priority", fallback: false }
+pub const SOUND_MIC_KEY: Flag = Flag { key: "sound.micKey", fallback: false }
+pub const SOUND_MUSIC_BLOCK: Flag = Flag { key: "sound.musicBlock", fallback: false }
+pub const ENERGY_BLUETOOTH_SLEEP: Flag = Flag { key: "energy.bluetoothSleep", fallback: false }
+pub const FINDER_RETURN_OPENS: Flag = Flag { key: "finder.returnOpens", fallback: false }
+pub const FINDER_DELETE_TRASH: Flag = Flag { key: "finder.deleteTrash", fallback: false }
+pub const FINDER_DELETE_BACK: Flag = Flag { key: "finder.deleteBack", fallback: false }
+pub const FINDER_ESC_UP: Flag = Flag { key: "finder.escUp", fallback: false }
+pub const FINDER_PASTE_AS_FILE: Flag = Flag { key: "finder.pasteAsFile", fallback: false }
+pub const FINDER_REOPEN_TAB: Flag = Flag { key: "finder.reopenTab", fallback: false }
+pub const FINDER_MIDDLE_CLICK: Flag = Flag { key: "finder.middleClick", fallback: false }
+pub const FINDER_FIT_COLUMNS: Flag = Flag { key: "finder.fitColumns", fallback: false }
+/// Columns are fitted each time a folder opens in column view, not only on the key.
+pub const FINDER_FIT_AUTO: Flag = Flag { key: "finder.fitAuto", fallback: false }
+pub const FINDER_NEW_WINDOW: Flag = Flag { key: "finder.newWindow", fallback: false }
+pub const FINDER_QUIT_CLOSES: Flag = Flag { key: "finder.quitCloses", fallback: false }
+pub const FINDER_VISOR: Flag = Flag { key: "finder.visor", fallback: false }
+pub const FINDER_TERMINAL_VISOR: Flag = Flag { key: "finder.terminalVisor", fallback: false }
+/// The bundle ID of the terminal app the terminal key shows and hides.
+pub const FINDER_TERMINAL_APP: Word = Word { key: "finder.terminalApp", fallback: "com.apple.Terminal" }
+pub const FINDER_INVERT: Flag = Flag { key: "finder.invert", fallback: false }
+pub const FINDER_MOVE_COPY: Flag = Flag { key: "finder.moveCopy", fallback: false }
+pub const WINDOWS_UNMINIMIZE: Flag = Flag { key: "windows.unminimize", fallback: false }
+/// True brings back every minimized window of the app, false only the one minimized last.
+pub const WINDOWS_UNMINIMIZE_ALL: Flag = Flag { key: "windows.unminimizeAll", fallback: true }
+pub const WINDOWS_YELLOW_HIDES: Flag = Flag { key: "windows.yellowHides", fallback: false }
+pub const WINDOWS_RED_HIDES: Flag = Flag { key: "windows.redHides", fallback: false }
+/// Bundle IDs whose red button hides the app when it closes the last window, one on a line.
+pub const WINDOWS_RED_HIDES_APPS: Word = Word { key: "windows.redHidesApps", fallback: "" }
+pub const WINDOWS_RED_BLOCKED: Flag = Flag { key: "windows.redBlocked", fallback: false }
+/// Bundle IDs whose red button does nothing without ⌥, one on a line.
+pub const WINDOWS_RED_BLOCKED_APPS: Word = Word { key: "windows.redBlockedApps", fallback: "" }
+pub const WINDOWS_MODIFIER_DRAG: Flag = Flag { key: "windows.modifierDrag", fallback: false }
+/// Carbon modifier bits, as KeyCombo has them.
+pub const WINDOWS_DRAG_MODS: Whole = Whole { key: "windows.dragMods", fallback: 6144 }
+pub const WINDOWS_DRAG_RAISE: Flag = Flag { key: "windows.dragRaise", fallback: true }
+pub const WINDOWS_DOCK_MIDDLE: Flag = Flag { key: "windows.dockMiddle", fallback: false }
+/// "minimize", "cycle" or "quit".
+pub const WINDOWS_DOCK_MIDDLE_ACTION: Word = Word { key: "windows.dockMiddleAction", fallback: "quit" }
+pub const WINDOWS_DOCK_SHIFT_NEW: Flag = Flag { key: "windows.dockShiftNew", fallback: false }
+pub const WINDOWS_DOCK_FOLDER_REVEAL: Flag = Flag { key: "windows.dockFolderReveal", fallback: false }
+pub const WINDOWS_DOCK_FINDER_ALT: Flag = Flag { key: "windows.dockFinderAlt", fallback: false }
+/// The path of the file manager that a click on Finder's tile opens instead.
+pub const WINDOWS_DOCK_FINDER_APP: Word = Word { key: "windows.dockFinderApp", fallback: "" }
+pub const APPS_AUTO_QUIT: Flag = Flag { key: "apps.autoQuit", fallback: false }
+/// The rules, as JSON: AutoQuitRule.
+pub const APPS_AUTO_QUIT_RULES: Word = Word { key: "apps.autoQuitRules", fallback: "" }
+/// Bundle IDs that Quit All leaves open, one on a line.
+pub const APPS_QUIT_EXCLUDE: Word = Word { key: "apps.quitExclude", fallback: "" }
+pub const APPS_DMG_LICENSE: Flag = Flag { key: "apps.dmgLicense", fallback: false }
+pub const KEYS_DOUBLE_TAP: Flag = Flag { key: "keys.doubleTap", fallback: false }
+pub const KEYS_SHIFT_GUARD: Flag = Flag { key: "keys.shiftGuard", fallback: false }
+pub const KEYS_CAPS_NO_DELAY: Flag = Flag { key: "keys.capsNoDelay", fallback: false }
+pub const KEYS_KEYBOARD_LIGHT: Flag = Flag { key: "keys.keyboardLight", fallback: false }
+pub const SCREEN_TRANSLATE_KEY: Flag = Flag { key: "screen.translateKey", fallback: false }
+pub const SCREEN_QR_KEY: Flag = Flag { key: "screen.qrKey", fallback: false }
+pub const SOUND_MEDIA_TARGET: Flag = Flag { key: "sound.mediaTarget", fallback: false }
+/// "music", "spotify" or "podcasts".
+pub const SOUND_MEDIA_APP: Word = Word { key: "sound.mediaApp", fallback: "music" }
+pub const SOUND_MUTE_TYPING: Flag = Flag { key: "sound.muteTyping", fallback: false }
+/// Seconds after the last key before the microphone comes back.
+pub const SOUND_MUTE_TYPING_DELAY: Number = Number { key: "sound.muteTypingDelay", fallback: 0.8 }
+pub const SOUND_VOLUME_CAP: Flag = Flag { key: "sound.volumeCap", fallback: false }
+pub const SOUND_VOLUME_CAP_LEVEL: Number = Number { key: "sound.volumeCapLevel", fallback: 40.0 }
+pub const SOUND_INPUT_KEY: Flag = Flag { key: "sound.inputKey", fallback: false }
+pub const SHOTS_AUTO_EDIT: Flag = Flag { key: "shots.autoEdit", fallback: false }
+pub const SHOTS_POINTER: Flag = Flag { key: "shots.pointer", fallback: false }
+pub const SHOTS_ARCHIVE: Flag = Flag { key: "shots.archive", fallback: false }
+pub const SHOTS_ARCHIVE_DAYS: Number = Number { key: "shots.archiveDays", fallback: 14.0 }
+/// "editor", "quicklook" or "app".
+pub const SHOTS_OPEN_LATEST: Word = Word { key: "shots.openLatest", fallback: "editor" }
+pub const FILES_CLEAR_ON_LOCK: Flag = Flag { key: "files.clearOnLock", fallback: false }
+pub const FILES_NO_UNIVERSAL_CLIPBOARD: Flag = Flag { key: "files.noUniversalClipboard", fallback: false }
+pub const MOUSE_CENTER_ON_WAKE: Flag = Flag { key: "mouse.centerOnWake", fallback: false }
+pub const MOUSE_AUTO_HIDE: Flag = Flag { key: "mouse.autoHide", fallback: false }
+/// Seconds without a move before the pointer hides.
+pub const MOUSE_AUTO_HIDE_AFTER: Number = Number { key: "mouse.autoHideAfter", fallback: 3.0 }
+pub const MOUSE_TRACKPAD_MIDDLE: Flag = Flag { key: "mouse.trackpadMiddle", fallback: false }
+pub const MOUSE_MIDDLE_FINGERS: Number = Number { key: "mouse.middleFingers", fallback: 3.0 }
+pub const NOTIFY_HIDE_SHORTCUTS_BANNERS: Flag = Flag { key: "notify.hideShortcutsBanners", fallback: false }
+pub const FILES_AIRDROP_MOVE: Flag = Flag { key: "files.airdropMove", fallback: false }
+/// Empty means a folder named AirDrop in the home folder.
+pub const FILES_AIRDROP_FOLDER: Word = Word { key: "files.airdropFolder", fallback: "" }
+pub const FILES_AIRDROP_NO_FINDER: Flag = Flag { key: "files.airdropNoFinder", fallback: false }
+pub const FILES_AIRDROP_TARGET: Flag = Flag { key: "files.airdropTarget", fallback: false }
+pub const FILES_AIRDROP_DEVICE: Word = Word { key: "files.airdropDevice", fallback: "" }
+pub const FILES_DOWNLOADS_ARCHIVE: Flag = Flag { key: "files.downloadsArchive", fallback: false }
+pub const FILES_DOWNLOADS_DAYS: Number = Number { key: "files.downloadsDays", fallback: 30.0 }
+pub const FILES_ICS_OPEN: Flag = Flag { key: "files.icsOpen", fallback: false }
+pub const FILES_ICS_STRIP_ALARMS: Flag = Flag { key: "files.icsStripAlarms", fallback: false }
+pub const SYSTEM_NO_TEXT_CLIPPINGS: Flag = Flag { key: "system.noTextClippings", fallback: false }
+pub const APPS_SAFARI_DELETE_NAV: Flag = Flag { key: "apps.safariDeleteNav", fallback: false }
+pub const APPS_TEXT_EDIT_BLANK: Flag = Flag { key: "apps.textEditBlank", fallback: false }
+pub const TOOLS_COLOR_KEY: Flag = Flag { key: "tools.colorKey", fallback: false }
+pub const TOOLS_CAMERA_KEY: Flag = Flag { key: "tools.cameraKey", fallback: false }
+pub const TOOLS_TALLY_KEY: Flag = Flag { key: "tools.tallyKey", fallback: false }
+pub const TALLY_ENABLED: Flag = Flag { key: "tally.enabled", fallback: true }
+pub const TALLY_FLOATING: Flag = Flag { key: "tally.floating", fallback: false }
+pub const TALLY_TOTAL: Flag = Flag { key: "tally.total", fallback: true }
+pub const TALLY_DIVIDERS: Flag = Flag { key: "tally.dividers", fallback: true }
+pub const MONITOR_READOUTS: Flag = Flag { key: "monitor.readouts", fallback: false }
+pub const MONITOR_READOUT_KINDS: Word = Word { key: "monitor.readoutKinds", fallback: "cpu,memory" }
+pub const MONITOR_ALERTS: Flag = Flag { key: "monitor.alerts", fallback: false }
+pub const MONITOR_ALERT_CPU: Number = Number { key: "monitor.alertCPU", fallback: 90.0 }
+pub const MONITOR_ALERT_TEMP: Number = Number { key: "monitor.alertTemp", fallback: 95.0 }
+pub const MONITOR_ALERT_DISK: Number = Number { key: "monitor.alertDisk", fallback: 10.0 }
+
+/// The notch.
+pub const NOTCH_ENABLED: Flag = Flag { key: "notch.enabled", fallback: true }
+/// False keeps the panel on the built-in display only.
+pub const NOTCH_ALL_SCREENS: Flag = Flag { key: "notch.allScreens", fallback: true }
+pub const NOTCH_OPEN_ON_HOVER: Flag = Flag { key: "notch.openOnHover", fallback: true }
+/// Seconds the pointer rests on the pill before the panel opens.
+pub const NOTCH_OPEN_DELAY: Number = Number { key: "notch.openDelay", fallback: 0.12 }
+/// Size of the pill on a display without a notch.
+pub const NOTCH_ISLAND_WIDTH: Number = Number { key: "notch.islandWidth", fallback: 180.0 }
+pub const NOTCH_ISLAND_HEIGHT: Number = Number { key: "notch.islandHeight", fallback: 26.0 }
+/// Dims the screen behind the open panel.
+pub const NOTCH_DIM: Flag = Flag { key: "notch.dim", fallback: true }
+pub const NOTCH_SHOW_MUSIC: Flag = Flag { key: "notch.showMusic", fallback: true }
+pub const NOTCH_SHOW_TIMER: Flag = Flag { key: "notch.showTimer", fallback: true }
+pub const NOTCH_SHOW_DAYLIGHT: Flag = Flag { key: "notch.showDaylight", fallback: false }
+/// The mark beside the pill for running Claude Code sessions.
+pub const NOTCH_SHOW_CLAUDE: Flag = Flag { key: "notch.showClaude", fallback: true }
+/// The tabs taken out of the open panel: their raw values with commas between.
+pub const NOTCH_HIDDEN_TABS: Word = Word { key: "notch.hiddenTabs", fallback: "" }
+pub const NOTCH_NOTICE_POWER: Flag = Flag { key: "notch.noticePower", fallback: true }
+pub const NOTCH_NOTICE_AUDIO: Flag = Flag { key: "notch.noticeAudio", fallback: true }
+/// Off until asked for: watching Downloads makes macOS ask for access to that folder.
+pub const NOTCH_NOTICE_DOWNLOADS: Flag = Flag { key: "notch.noticeDownloads", fallback: false }
+/// The particles of the full-screen player follow the real sound. Needs Screen Recording.
+pub const MUSIC_REAL_SOUND: Flag = Flag { key: "music.realSound", fallback: false }
+/// Off until the user starts it in the Clipboard tab.
+pub const CLIPS_ENABLED: Flag = Flag { key: "clips.enabled", fallback: false }
+pub const CLIPS_SCREENSHOTS: Flag = Flag { key: "clips.screenshots", fallback: false }
+/// Puts each screenshot macOS saves on the pasteboard too. Works without the history.
+pub const CLIPS_COPY_SCREENSHOTS: Flag = Flag { key: "clips.copyScreenshots", fallback: false }
+/// Off by default: loading a preview opens the copied address, which can use up a one-time link.
+pub const CLIPS_LINK_PREVIEWS: Flag = Flag { key: "clips.linkPreviews", fallback: false }
+/// Control-Option-Command-T picks text off the screen.
+pub const TEXT_GRAB_KEY: Flag = Flag { key: "textGrab.key", fallback: true }
+/// Writes what played to the listening log.
+pub const MUSIC_LOG: Flag = Flag { key: "music.log", fallback: true }
+pub const MUSIC_CARD_STYLE: Word = Word { key: "music.cardStyle", fallback: "fullArt" }
+pub const MUSIC_FLOAT_STYLE: Word = Word { key: "music.floatStyle", fallback: "vinyl" }
+pub const MUSIC_PLAYER_STYLE: Word = Word { key: "music.playerStyle", fallback: "vinyl" }
+
+/// Everything with a store of its own.
+pub const CARRIER_ENABLED: Flag = Flag { key: "carrier.enabled", fallback: false }
+pub const CARRIER_EFFECT: Flag = Flag { key: "carrier.effect", fallback: true }
+pub const CARRIER_SHELF: Flag = Flag { key: "carrier.shelf", fallback: true }
+/// Empty means Pictures/Perch in the home folder, which macOS does not ask about.
+pub const CARRIER_FOLDER: Word = Word { key: "carrier.folder", fallback: "" }
+/// The code holds the number address of this Mac in place of its name.
+pub const CARRIER_BY_ADDRESS: Flag = Flag { key: "carrier.byAddress", fallback: false }
+pub const CARRIER_KEY: Word = Word { key: "carrier.key", fallback: "" }
+pub const LOCK_SCREEN_MUSIC: Flag = Flag { key: "lockScreen.music", fallback: true }
+pub const LOCK_SCREEN_STYLE: Word = Word { key: "lockScreen.style", fallback: "artSide" }
+pub const LOCK_SCREEN_SHAPE: Word = Word { key: "lockScreen.shape", fallback: "wide" }
+pub const LOCK_SCREEN_PLACE: Word = Word { key: "lockScreen.place", fallback: "clock" }
+pub const MUSIC_SONG_THEME: Flag = Flag { key: "music.songTheme", fallback: false }
+pub const PANEL_CLOSED_GROUPS: Word = Word { key: "panel.closedGroups", fallback: "tool.mouse,tool.keyboard,tool.files,tool.sound,tool.energy,tool.keys" }
+pub const SWOOP_ENABLED: Flag = Flag { key: "swoop.enabled", fallback: false }
+pub const SWOOP_MODEL: Word = Word { key: "swoop.model", fallback: "claude-opus-5-6" }
+pub const SWOOP_ASKS: Flag = Flag { key: "swoop.asks", fallback: true }
+pub const SWOOP_TALK: Flag = Flag { key: "swoop.talk", fallback: true }
+/// A RingTrigger: the key held while speaking.
+pub const SWOOP_TALK_KEY: Word = Word { key: "swoop.talkKey", fallback: "controlOption" }
+pub const TALLY_SIDEBAR: Flag = Flag { key: "tally.sidebar", fallback: true }
+pub const UPDATES_AUTOMATIC: Flag = Flag { key: "updates.automatic", fallback: true }
+pub const UPDATES_CHECKED_AT: Number = Number { key: "updates.checkedAt", fallback: 0.0 }
+pub const UPDATES_SKIPPED: Word = Word { key: "updates.skipped", fallback: "" }
+pub const WHATS_NEW_AUTOMATIC: Flag = Flag { key: "whatsNew.automatic", fallback: true }
+/// The Perch film plays on the first run and after an update (App.swift, IntroFilm.swift). The
+/// key keeps its first name, so a switch turned off stays off.
+pub const WHATS_NEW_FILM: Flag = Flag { key: "whatsNew.film", fallback: true }
+pub const WHEEL_ENABLED: Flag = Flag { key: "wheel.enabled", fallback: false }
+/// The cities of the plain clocks. A Time Converter keeps its own in its label.
+pub const WORLD_CITIES: Word = Word { key: "world.cities", fallback: "" }
+/// The look of a portal, and whether each new one takes another.
+pub const PORTAL_STYLE: Word = Word { key: "portal.style", fallback: "courier" }
+pub const PORTAL_SHUFFLE: Flag = Flag { key: "portal.shuffle", fallback: false }

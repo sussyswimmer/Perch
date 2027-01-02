@@ -1,0 +1,45 @@
+namespace updates.notes_tests
+
+priv fn shown(text: str) -> str {
+    std.text.join([
+        "${if r.strong { "B" } else { "" }}${if r.emphasis { "I" } else { "" }}${if r.code { "C" } else { "" }}${if r.strike { "S" } else { "" }}[${r.text}]${if r.link is .Some(l) { "(${l})" } else { "" }}"
+        for r in updates.rich(text)
+    ], "")
+}
+
+test "headings become bold lines and list marks become bullets" {
+    assert updates.notes_text("## New\n- The dock remembers each display\n- **Faster** notch panel\n\n## Fixed\n* Clipboard")
+        == "**New**\n• The dock remembers each display\n• **Faster** notch panel\n\n**Fixed**\n• Clipboard"
+    assert updates.notes_text("\r\n  ### Spaced \t\r\n   - in\r\n#\r\n end \r\n\r\n") == "**Spaced**\n• in\n\n end"
+    assert updates.notes_text("-no list\n*also none\n- ") == "-no list\n*also none\n•"
+    assert updates.notes_text("") == "" && updates.notes_text(" \n\t\u{2028}") == ""
+}
+
+test "a mark with an accent is no mark" {
+    assert updates.notes_text("#\u{301} a") == "#\u{301} a"
+    assert updates.notes_text("x\n \u{308}- a") == "x\n \u{308}- a"
+    assert updates.notes_text("x\n- \u{308}a") == "x\n- \u{308}a"
+}
+
+test "a return and a line feed are one line end" {
+    assert updates.notes_text("a\r\n- b\rc\n\r\n# d") == "a\n• b\rc\n\n**d**"
+    // With a second return before it, or an accent after it, it is a character inside its line.
+    assert updates.notes_text("# a\r\r\n- b") == "**a\r\n- b**"
+    assert updates.notes_text("# a\r\n\u{301}\r\n- b") == "**a\r\n\u{301}**\n• b"
+    assert updates.notes_text("🐦é\r\n🐦") == "🐦é\n🐦"
+}
+
+test "bold, code and links inside a line are kept as runs" {
+    assert shown("a **b** `c` *d*") == "[a ]B[b][ ]C[c][ ]I[d]"
+    assert shown("see [Perch](https://example.com/a) now") == "[see ][Perch](https://example.com/a)[ now]"
+    assert shown("https://example.com/b and <https://example.com/c>") == "[https://example.com/b](https://example.com/b)[ and ][https://example.com/c](https://example.com/c)"
+    assert shown("~~old~~ new") == "S[old][ new]"
+    assert shown("") == ""
+}
+
+test "blanks and line ends stay as they are" {
+    assert shown("**New**\n• one\n• two  \n\n    three\n") == "B[New][\n• one\n• two  \n\n    three\n]"
+    assert shown("# not a heading\n- not a list\n1. none") == "[# not a heading\n- not a list\n1. none]"
+    assert shown("**a\n\nb**") == "B[a\n\nb]"
+    assert shown("`a\nb`\u{c}c") == "C[a\nb][\u{c}c]"
+}

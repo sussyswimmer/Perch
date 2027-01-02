@@ -1,0 +1,218 @@
+/// The links that change the ranges: `perch://daylight/on`, `off`, `set` and `add`.
+namespace daylight
+
+/// A link to Daylight taken apart.
+@derive(Eq, Show)
+pub struct Link {
+    /// What to do, in small letters and without the slashes around it.
+    pub command: str
+    /// The values by name. The last counts when a name is there twice.
+    pub items: std.BTreeMap<str, str>
+}
+
+/// What a link comes to.
+@derive(Eq, Show)
+pub enum Outcome {
+    NewRanges { ranges: Vec<Range> }
+    NewOneOffs { list: Vec<OneOff> }
+    /// The link asks for something Daylight cannot do. The text tells how to write it.
+    Complaint { detail: str }
+    Nothing
+}
+
+/// At most so many one-off ranges are kept, so a link opened again and again cannot pile them up.
+pub const MOST_ONE_OFFS: u64 = 20
+
+/// Takes a link apart, or `None` when it is no link to Daylight.
+pub fn read_link(text: str) -> Option<Link> {
+    let .Some(rest) = after_scheme(text) else { return .None }
+    if !rest.starts_with("//") { return .None }
+    let body = rest[2..].clone()
+    let host_end = first_of(body, "/?#", 0)
+    if !is_daylight(body[0..host_end]) { return .None }
+    let path_end = first_of(body, "?#", host_end)
+    let coded_path = body[host_end..path_end].clone()
+    let path = plain(coded_path, "/") ?? ""
+    let items: std.BTreeMap<str, str> = std.BTreeMap.new()
+    if path_end < body.len() && body.byte(path_end) == '?' {
+        let query = body[path_end + 1..first_of(body, "#", path_end)].clone()
+        // One character a link may not hold makes every percent sign of the query an ordinary one.
+        let coded = is_coded(query, "/?")
+        for part in std.text.split(query, "&") {
+            let cut = first_of(part, "=", 0)
+            if cut == part.len() { continue }
+            let name = if coded { decoded(part[0..cut]) ?? "" } else { part[0..cut].clone() }
+            let value: Option<str> = if coded { decoded(part[cut + 1..]) } else { .Some(part[cut + 1..].clone()) }
+            if value is .Some(v) { items.insert(name.lower(), trim_blanks(v)) }
+        }
+    }
+    .Some(Link { command: std.text.trim_bytes(path, |b| b == '/').lower(), items })
+}
+
+/// The text after the scheme and its colon, or all of it when there is no scheme.
+priv fn after_scheme(text: str) -> Option<str> {
+    let end = first_of(text, ":/?#", 0)
+    if end == text.len() || text.byte(end) != ':' { return .Some(text.clone()) }
+    if end == 0 { return .None }
+    for i in 0..end {
+        let b = text.byte(i)
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        let other = (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.'
+        if !letter && (i == 0 || !other) { return .None }
+    }
+    .Some(text[end + 1..].clone())
+}
+
+/// True when the part of a link between the slashes names Daylight, whatever user or port it has.
+priv fn is_daylight(authority: str) -> bool {
+    let at: u64 = 0
+    for i in 0..authority.len() { if authority.byte(i) == '@' { at = i + 1 } }
+    let host = authority[at..].clone()
+    let end = first_of(host, ":", 0)
+    for i in end + 1..host.len() { if host.byte(i) < '0' || host.byte(i) > '9' { return false } }
+    let name = host[0..end].clone()
+    if !name.is_ascii() {
+        // Wide letters and the like count as the plain ones.
+        name = std.url.domain_to_ascii(name) catch { _ => return false }
+    } else if name.starts_with("[") && name.ends_with("]") {
+        name = name[1..name.len() - 1].clone()
+    }
+    (plain(name, "") ?? "").lower() == "daylight"
+}
+
+/// A part of a link as the person wrote it. `None` when the percent signs do not make up text.
+priv fn plain(part: str, also: str) -> Option<str> { if is_coded(part, also) { decoded(part) } else { .Some(part.clone()) } }
+
+/// True when a part has only the characters a link may hold, and two hex digits after each percent sign.
+priv fn is_coded(part: str, also: str) -> bool {
+    for i in 0..part.len() {
+        let b = part.byte(i)
+        if b == '%' {
+            if i + 2 >= part.len() || !is_hex(part.byte(i + 1)) || !is_hex(part.byte(i + 2)) { return false }
+        } else if !is_link_byte(b) && first_of(also, "${std.text.from_scalar(b.to_u32())}", 0) == also.len() {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_hex(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+priv fn is_link_byte(b: u8) -> bool {
+    if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') { return true }
+    match b {
+        '-' | '.' | '_' | '~' | '!' | '$' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | ';' | '=' | ':' | '@' => true
+        _ => false
+    }
+}
+
+priv fn decoded(part: str) -> Option<str> {
+    let out = ""
+    std.url.decode_segment(part, mut out) catch { _ => return .None }
+    .Some(out)
+}
+
+/// Where the first of some characters is, from `start` on, or the length of the text.
+priv fn first_of(text: str, marks: str, start: u64) -> u64 {
+    for i in start..text.len() {
+        for m in 0..marks.len() { if text.byte(i) == marks.byte(m) { return i } }
+    }
+    text.len()
+}
+
+/// Weekdays from "mon,tue,wed" or "all", in the order of the week.
+pub fn read_days_list(text: str) -> Option<Vec<Weekday>> {
+    let words = [trim_blanks(w) for w in std.text.split(text.lower(), ",") if w != ""]
+    if words.len() == 1 && words[0] == "all" { return .Some(Weekday.values()) }
+    let named: Vec<Weekday> = []
+    for word in words {
+        let .Some(day) = Weekday.values().find(|d| d.code() == first_letters(word, 3)) else { return .None }
+        named.push(day)
+    }
+    if named.len() == 0 { .None } else { .Some([d for d in Weekday.values() if named.contains(d)]) }
+}
+
+/// The first `count` letters of a text, each with its accents.
+priv fn first_letters(text: str, count: u64) -> str {
+    let at: u64 = 0
+    for _ in 0..count { if at < text.len() { at = std.text.next_grapheme(text, at) } }
+    text[0..at].clone()
+}
+
+/// Works out what a link asks for at `t`. `id` names the range an `add` makes.
+pub fn Link.outcome(link: Link, ranges: [Range], one_offs: [OneOff], id: str, zone: time.TimeZone, t: std.time.Timestamp) -> Outcome {
+    match link.command {
+        "on" | "off" => link.turned(ranges)
+        "set" => link.set_hours(ranges)
+        "add" => link.added(one_offs, id, zone, t)
+        _ => .Complaint { detail: "Use on, off, set or add" }
+    }
+}
+
+/// The place of the range a link names.
+priv fn Link.named(link: Link, ranges: [Range]) -> Option<u64> {
+    let .Some(name) = link.items.get_cloned("range") else { return .None }
+    ranges.find_index(|r| same_name(r.name, name))
+}
+
+priv fn Link.unknown(link: Link) -> Outcome {
+    .Complaint { detail: "No range is named ${link.items.get_cloned("range") ?? "in the link"}" }
+}
+
+priv fn Link.clock(link: Link, key: str) -> Option<ClockTime> { clock_time(link.items.get_cloned(key) ?? "") }
+
+priv fn Link.turned(link: Link, ranges: [Range]) -> Outcome {
+    let .Some(at) = link.named(ranges) else { return link.unknown() }
+    let out = ranges.to_vec()
+    out[at].enabled = link.command == "on"
+    .NewRanges { ranges: out }
+}
+
+priv fn Link.set_hours(link: Link, ranges: [Range]) -> Outcome {
+    let .Some(at) = link.named(ranges) else { return link.unknown() }
+    let wrong: Outcome = .Complaint { detail: "Give start and end as 09:00 and 17:30" }
+    let .Some(start) = link.clock("start") else { return wrong }
+    let .Some(end) = link.clock("end") else { return wrong }
+    let .Some(days) = read_days_list(link.items.get_cloned("days") ?? "all") else { return .Complaint { detail: "Give days as mon,tue,wed or all" } }
+    let span = Span { on: true, start, end }
+    let out = ranges.to_vec()
+    let range = out[at].clone()
+    if days.len() == Weekday.count() {
+        range.same_every_day = true
+        range.every_day = span
+    } else {
+        if range.same_every_day {
+            // The days not named keep the hours they had.
+            for day in Weekday.values() { range.per_day.insert(day.number(), range.every_day) }
+            range.same_every_day = false
+        }
+        for day in days { range.per_day.insert(day.number(), span) }
+    }
+    out[at] = range
+    .NewRanges { ranges: out }
+}
+
+priv fn Link.added(link: Link, one_offs: [OneOff], id: str, zone: time.TimeZone, t: std.time.Timestamp) -> Outcome {
+    let wrong: Outcome = .Complaint { detail: "Give start and end as 19:00 and 21:00" }
+    let .Some(start) = link.clock("start") else { return wrong }
+    let .Some(end) = link.clock("end") else { return wrong }
+    let today = start_of_day(zone, t)
+    let .Some((from, to)) = stretch(zone, today, start, end) else { return .Nothing }
+    if to.ns <= t.ns {
+        // Today's has passed, so it is for tomorrow.
+        if stretch(zone, add_days(zone, today, 1), start, end) is .Some((later_from, later_to)) { from = later_from; to = later_to }
+    }
+    let name = first_letters(link.items.get_cloned("name") ?? "", 40)
+    let list = [o.clone() for o in one_offs if o.end.ns > t.ns]
+    list.push(OneOff { id: id.clone(), name: if name == "" { "Range" } else { name }, start: from, end: to })
+    let extra = list.len() - std.num.min(list.len(), MOST_ONE_OFFS)
+    .NewOneOffs { list: list[extra..].to_vec() }
+}
+
+/// The instants of two clock times on a day, the end on the next day when it is not after the start.
+priv fn stretch(zone: time.TimeZone, day: std.time.Timestamp, start: ClockTime, end: ClockTime) -> Option<(std.time.Timestamp, std.time.Timestamp)> {
+    let .Some(from) = at_clock(zone, day, start.hour, start.minute) else { return .None }
+    let end_day = if end.minutes() <= start.minutes() { add_days(zone, day, 1) } else { day }
+    let .Some(to) = at_clock(zone, end_day, end.hour, end.minute) else { return .None }
+    .Some((from, to))
+}

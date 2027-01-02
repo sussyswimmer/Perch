@@ -1,0 +1,41 @@
+/// The clipboard as the history looks at it.
+namespace clips_mac
+
+const PNG: str = "public.png"
+
+/// Marks are read before anything else, and what they forbid is never asked for: see `clips.look`.
+/// `board` is the clipboard, or one of a test's own.
+pub layer OnBoard(board: mac_screen.Board): clips.Board needs { mac_screen.Work, std.sys.Fs } {
+    fn count() -> i64 { mac_screen.board_count(board) }
+    fn types() -> Vec<str> { mac_screen.board_types(board) }
+    fn files() -> Vec<str> { mac_screen.board_files(board) }
+    fn text() -> Option<str> { mac_screen.board_text(board) }
+    fn png(most: u64) -> Option<Vec<u8>> { board_png(board, most) }
+    fn keep(path: str, bytes: [u8]) -> bool {
+        let (dir, name) = parted(path)
+        clips.keep_file(dir, name, bytes)
+    }
+}
+
+/// A PNG on the board stays as it is, with its colours and its density. Any other picture becomes one.
+priv fn board_png(board: mac_screen.Board, most: u64) -> Option<Vec<u8>> needs { mac_screen.Work } {
+    if mac_screen.board_data(board, PNG, most) is .Some(bytes) && is_picture(bytes) { return .Some(bytes.clone()) }
+    let .Some(p) = mac_screen.board_picture(board, 0, most) else { return .None }
+    let made = mac_screen.encode(p, mac_screen.Writing {})
+    if made.is_empty() { .None } else { .Some(move made) }
+}
+
+/// True when macOS can read the bytes as a picture. A few pixels are enough to tell.
+fn is_picture(bytes: [u8]) -> bool needs { mac_screen.Work } { mac_screen.read_bytes(bytes, 16) is .Some(_) }
+
+/// The folder and the name of a path.
+fn parted(path: str) -> (str, str) {
+    let parts = path.split("/")
+    let name = parts.pop() catch { _ => "" }
+    (std.text.join(parts, "/"), name.clone())
+}
+
+/// The kinds of data on the clipboard decide whether {clipboard} may be filled at all.
+fn filled(text: str, here: almanac.Here, id: str) -> str needs { mac_screen.Work } {
+    launcher.expand(text, here, { || id.clone() }, { || launcher.copied_text(mac_screen.board_types(.Clipboard), { || mac_screen.board_text(.Clipboard) }) })
+}

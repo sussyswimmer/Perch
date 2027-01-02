@@ -1,0 +1,24 @@
+/// Made-up content for pictures of Perch.
+namespace players
+
+/// The players on the first display of `w`, and three apps in the mixer.
+pub fn State.demo(w: world.World) -> State {
+    let d = w.first_display()
+    let (music, safari, podcasts) = ("/System/Applications/Music.app", "/Applications/Safari.app", "/System/Applications/Podcasts.app")
+    State {
+        big: .Some(Big { display: d.id, frame: d.frame }), float: .Some(Float {}), lock: Lock { until: w.now() + 3600.0 }
+        mix: Mixer {
+            voices: [
+                Voice { path: music.clone(), name: "Music", playing: true }
+                Voice { path: safari.clone(), name: "Safari", playing: true }
+                Voice { path: podcasts.clone(), name: "Podcasts" }
+            ]
+            sound: Reading {
+                outputs: [Device { id: 1, uid: "BuiltInSpeakerDevice", name: "MacBook Pro Speakers" }, Device { id: 2, uid: "Headphones", name: "AirPods Pro" }]
+                inputs: [Device { id: 3, uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone" }]
+                output: 1, input: 3
+            }
+            levels: [Level { path: music.clone(), level: 1.6 }, Level { path: podcasts.clone(), level: 0.35 }], pinned: [music.clone()], seen: true
+        }
+    }
+}

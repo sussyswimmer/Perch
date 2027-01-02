@@ -1,0 +1,47 @@
+namespace daylight
+
+fn time_read(text: str) -> str { match clock_time(text) { .Some(t) => "${t.hour}:${t.minute}", .None => "none" } }
+
+test "a clock time is read with one or two digits for the hour and two for the minute" {
+    assert time_read("9:00") == "9:0"
+    assert time_read("09:05") == "9:5"
+    assert time_read(" 17:30 ") == "17:30"
+    assert time_read("+9:00") == "9:0"
+    for wrong in ["", "9", "9:5", "9:005", "24:00", "23:60", "-1:00", "9:00:00", "9:00 PM", "nine:00"] { assert time_read(wrong) == "none" }
+}
+
+test "a weekday has a number, a code for links and a name" {
+    assert [d.number() for d in Weekday.values()] == [1, 2, 3, 4, 5, 6, 7]
+    assert std.text.join([d.code() for d in Weekday.values()], ",") == "sun,mon,tue,wed,thu,fri,sat"
+    assert Weekday.Sunday.title(ENGLISH_DAYS) == "Sunday"
+    assert Weekday.Saturday.title(["CN", "T2", "T3", "T4", "T5", "T6", "T7"]) == "T7"
+}
+
+test "the editor lists the week from Sunday or from Monday" {
+    assert std.text.join([d.code() for d in week(true)], " ") == "sun mon tue wed thu fri sat"
+    assert std.text.join([d.code() for d in week(false)], " ") == "mon tue wed thu fri sat sun"
+}
+
+test "an end at or before the start is on the next day" {
+    assert hours("21:00", "02:00").overnight()
+    assert hours("09:00", "09:00").overnight()
+    assert !hours("09:00", "09:01").overnight()
+}
+
+test "a new range is a workday from nine to five on every day" {
+    let r = Range { id: "r" }
+    assert r.name == "Workday"
+    assert r.span(.Sunday) == .Some(hours("09:00", "17:00"))
+    assert mondays().span(.Monday) is .Some(_)
+    assert mondays().span(.Tuesday) is .None
+    assert mondays().span(.Sunday) is .None
+}
+
+test "a new id is a fresh UUID in capitals" {
+    provide { std.sys.Host, Ids.Live } {
+        let (a, b) = (Ids.next(), Ids.next())
+        assert a.len() == 36
+        assert a != b
+        assert a == a.upper()
+    }
+}

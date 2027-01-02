@@ -1,0 +1,197 @@
+/// The question to the provider, the person's files, and the assistants' settings. A worker does it.
+namespace assistant_mac
+
+pub layer Work = { Calls, std.Unsafe, std.sys.Fs, std.sys.Process, std.sys.Clock }
+/// One by one and not `mac_system.Work`: that one has `objc.Runtime` too, which no worker may use.
+layer Calls = {
+    mac_windows.ForWorkers, mac_screen.Work, mac_system.Keychain, mac_system.Optional, mac_system.Region, mac_system.Files, mac_system.Movers, mac_system.Trash
+    mac_system.Scripts, mac_system.Dates, mac_system.Names, mac_system.Memory, mac_system.Web, mac_system.Urls, mac_system.Processes
+    mac_system.Kettle, mac_system.Signals, mac_system.Ears, mac_system.Words, mac_system.Writers, mac.Queue, mac.Pipe, mac.Kinds, mac.Class
+}
+
+pub enum Job {
+    /// `stop` is raised when nobody waits for the answer any more.
+    Send { id: u64, provider: assistant.Provider, request: assistant.Request, stop: mac.Halt }
+    Look { id: u64, at: assistant.Place, names: Vec<str>, home: str }
+    Do { id: u64, deed: assistant.Deed, home: str }
+    Quit(Vec<i32>)
+    PutBack(assistant.Record)
+    LookForKey(assistant.Provider)
+    DropKey(assistant.Provider)
+    LookAtLinks { home: str, claude: str, program: str }
+    /// `fresh` is a name no other file has.
+    Link { client: assistant.Client, on: bool, home: str, claude: str, program: str, fresh: str }
+    Answer { asked: str, around: assistant.Around, icons: assistant.Icons }
+}
+
+priv const SHORTCUTS: str = "/usr/bin/shortcuts"
+priv const SHORTCUT_TIME: f64 = 120.0
+priv const LIST_TIME: f64 = 15.0
+priv const SCRIPTS: str = "/usr/bin/osascript"
+priv const SCRIPT_TIME: f64 = 60.0
+/// The side of an icon an assistant looks at.
+priv const LOOK_SIDE: u64 = 256
+
+pub fn work(job: Job, _door: mac.Door, tell: |move assistant.Msg|) needs { Work } {
+    match job {
+        .Send { id, provider, request, stop } => send(id, provider, request, stop, tell)
+        .Look { id, at, names, home } => tell(.Found { id, names: assistant.present(at, names, home) })
+        .Do { id, deed, home } => do_it(id, deed, home, tell)
+        .Quit(pids) => for pid in pids { let _ = mac_windows.quit_app(pid) }
+        .PutBack(record) => tell(.Undone(assistant.put_back(record, { from, to => mac_system.move_item(from, to) })))
+        .LookForKey(provider) => tell(.HasKey { provider, saved: has_key(provider) })
+        .DropKey(provider) => {
+            let _ = mac_system.forget_secret(assistant.KEYS, provider.account())
+            tell(.HasKey { provider, saved: has_key(provider) })
+        }
+        .LookAtLinks { home, claude, program } => {
+            tell(.Connected([c for c in assistant.clients() if assistant.known_to(c, home, claude) == .Some(program.clone())]))
+        }
+        .Link { client, on, home, claude, program, fresh } => link(client, on, home, claude, program, fresh, tell)
+        .Answer { asked, around, icons } => {
+            let deal = assistant.hear_knock(asked, around, icons, { path => mac_screen.holds_picture(path) })
+            if deal is .Picture { path, name, own, reply } { deal = with_icon(path, name, own, reply) }
+            tell(.Dealt { asked: asked.clone(), deal })
+        }
+    }
+}
+
+priv fn has_key(provider: assistant.Provider) -> bool needs { Work } { mac_system.has_secret(assistant.KEYS, provider.account()) }
+
+// --- The answer -----------------------------------------------------------------------------------
+
+/// The key is read here, goes out as a header, and is in nothing that is told or kept.
+priv fn send(id: u64, provider: assistant.Provider, request: assistant.Request, stop: mac.Halt, tell: |move assistant.Msg|) needs { Work } {
+    let .Some(key) = mac_system.read_secret(assistant.KEYS, provider.account()) else {
+        if !stop.is_raised() { tell(.Broke { id, why: provider.no_key() }) }
+        return
+    }
+    let headers = [(name.clone(), value.clone()) for (name, value) in request.headers]
+    headers.push(provider.key_header(key))
+    let asked = mac_system.Ask {
+        url: request.url.clone(), method: "POST", headers, body: std.bytes.of_str(request.body), patience: assistant.PATIENCE, private: true
+    }
+    let reading = assistant.Reading.of(provider)
+    let got = mac_system.fetch_lines(asked, { || stop.is_raised() }, { line =>
+        if stop.is_raised() { return false }
+        for piece in reading.take(line) { tell(.Heard { id, piece: piece.clone() }) }
+        !reading.is_over()
+    })
+    if stop.is_raised() { return }
+    // Once the answer is whole it does not matter how the connection ended: Perch hung up itself.
+    if !reading.is_over() {
+        if got.status != 0 && got.status != 200 {
+            tell(.Broke { id, why: provider.refusal(got.status, first_text(got.body)) })
+            return
+        }
+        if got.trouble is .Some(trouble) { tell(.Broke { id, why: assistant.no_answer(trouble.text) }); return }
+    }
+    let (rest, end) = reading.finish()
+    for piece in rest { tell(.Heard { id, piece: piece.clone() }) }
+    match end {
+        .Ok(answer) => tell(.Replied { id, answer })
+        .Err(why) => tell(.Broke { id, why })
+    }
+}
+
+/// The start of what a server wrote, enough to read why it refused.
+fn first_text(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), assistant.MOST_REFUSAL.to_u64())]) }
+
+// --- What the model may do --------------------------------------------------------------------------
+
+priv fn do_it(id: u64, deed: assistant.Deed, home: str, tell: |move assistant.Msg|) needs { Work } {
+    let done = match deed {
+        .ListFiles { at } => assistant.Handled { outcome: list_files(at, home) }
+        .MoveFiles { at, names, to } => assistant.move_files(at, names, to, home, { from, into => mac_system.move_item(from, into) })
+        .TrashFiles { at, names } => assistant.trash_files(at, names, home, { path => to_trash(path) })
+        .RunShortcut { name } => assistant.Handled { outcome: run_shortcut(name) }
+        .RunScript { script, why } => {
+            let (ok, said) = told_by(mac_system.run_within(SCRIPTS, ["-e", script.clone()], SCRIPT_TIME))
+            assistant.Handled { outcome: if ok { assistant.script_ran(why, said) } else { assistant.script_failed(said) } }
+        }
+        .SetVolume { percent } => {
+            if !mac_system.run_script("set volume output volume ${percent}").ok { tell(.VolumeFailed) }
+            assistant.Handled { outcome: assistant.volume_set(percent) }
+        }
+        // The rest is the launcher's to do, or was refused before it came here.
+        _ => return
+    }
+    tell(.Did { id, outcome: done.outcome.clone(), record: done.record.clone() })
+}
+
+/// Where it lies in the Trash, and nothing when it is still where it was.
+priv fn to_trash(path: str) -> Option<str> needs { Work } {
+    let t = mac_system.move_to_trash(path)
+    if t.ok { .Some(t.place.clone()) } else { .None }
+}
+
+/// What a program said, or why there was no program.
+fn told_by(ran: mac_system.Ran) -> (bool, str) { (ran.status == 0, if ran.status == -1 { ran.why.clone() } else { ran.out.clone() }) }
+
+priv fn run_shortcut(name: str) -> launcher.Outcome needs { Work } {
+    let (ok, said) = told_by(mac_system.run_within(SHORTCUTS, ["run", name.clone()], SHORTCUT_TIME))
+    if ok { return assistant.shortcut_ran(name, said) }
+    let (_, all) = told_by(mac_system.run_within(SHORTCUTS, ["list"], LIST_TIME))
+    assistant.shortcut_failed(said, all)
+}
+
+priv fn list_files(at: assistant.Place, home: str) -> launcher.Outcome needs { Work } {
+    let .Some(folder) = at.checked(home) else { return assistant.bad_place() }
+    let .Some(all) = mac_system.folder_facts(folder) else { return assistant.unread(at) }
+    all.sort_by({ a, b => mac_system.finder_order(a.name, b.name) })
+    let days = mac_system.date_writer(.Pattern { pattern: "yyyy-MM-dd" })
+    let items = [item_of(one, days) for one in all]
+    if days is .Some(w) { w.end() }
+    assistant.listing(at, items)
+}
+
+priv fn item_of(f: mac_system.FileFacts, days: Option<mac_system.DateWriter>) -> assistant.Item needs { Work } {
+    let day: Option<str> = match (days, f.modified) { (.Some(w), .Some(at)) => .Some(w.text(at)), _ => .None }
+    let size: Option<str> = match f.size { .Some(bytes) => .Some(mac_system.size_text(bytes)), .None => .None }
+    as_item(f.name, f.folder && !f.package, f.type_text, size, day)
+}
+
+/// How a thing in a folder is told of: a folder has no size, and a file without a kind goes by its ending.
+fn as_item(name: str, folder: bool, kind: str, size: Option<str>, day: Option<str>) -> assistant.Item {
+    let ending = std.path.extension(name) ?? ""
+    let kind_told = if folder { "folder" } else if kind != "" { kind.clone() } else if ending != "" { ending.clone() } else { "file" }
+    assistant.Item { name: name.clone(), folder, kind: kind_told, size: if folder { .None } else { size.clone() }, day: day.clone() }
+}
+
+// --- Assistants -------------------------------------------------------------------------------------
+
+/// Puts the icon into the reply: the one Perch shows, or else the one macOS has.
+priv fn with_icon(path: str, name: str, own: Option<str>, reply: str) -> assistant.Deal needs { Work } {
+    let picture: Option<mac_screen.Picture> = match own { .Some(file) => mac_screen.read_picture(file, LOOK_SIDE), .None => .None }
+    if picture is .None { picture = mac_screen.file_icon(path, LOOK_SIDE) }
+    let .Some(p) = picture else { return .Say(assistant.no_picture(name)) }
+    let png = mac_screen.encode(p, mac_screen.Writing {})
+    .Say(if png.is_empty() { assistant.no_picture(name) } else { assistant.with_picture(reply, png) })
+}
+
+priv fn link(client: assistant.Client, on: bool, home: str, claude: str, program: str, fresh: str, tell: |move assistant.Msg|) needs { Work } {
+    let place: Option<str> = .None
+    let note = match client {
+        .ChatGpt => assistant.write_codex(on, program, home)
+        .ClaudeCode => {
+            let (said, told) = run_claude(on, home, claude, program, fresh)
+            place = told
+            said
+        }
+    }
+    let settings = place ?? claude.clone()
+    tell(.Linked { client, on, note, known: assistant.known_to(client, home, settings) == .Some(program.clone()), place })
+}
+
+/// Claude Code writes its own settings all the time, so its own command changes them. Also gives the
+/// place of those settings, when the command told it.
+priv fn run_claude(on: bool, home: str, claude: str, program: str, fresh: str) -> (str, Option<str>) needs { Work } {
+    // A file and not a pipe: a login file of the person can start something that keeps a pipe open.
+    let file = "${mac_system.temporary_folder()}/perch-${fresh}"
+    defer std.sys.Fs.remove(file) catch { _ => () }
+    let ran = mac_system.run_quietly("/bin/zsh", ["-lc", assistant.claude_script(on), program.clone(), file.clone()], home, assistant.CLAUDE_TIME)
+    if ran.status == -1 { return ("Perch could not run claude: ${ran.why}", .None) }
+    let told = assistant.told_place(std.sys.Fs.read_text(file) catch { _ => "" })
+    let known = assistant.known_to(.ClaudeCode, home, told ?? claude.clone()) == .Some(program.clone())
+    (assistant.claude_note(on, ran.status, known), told)
+}

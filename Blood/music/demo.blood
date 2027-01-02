@@ -1,0 +1,22 @@
+/// Contents for pictures of the app, without a player.
+namespace music
+
+/// The cover of the demo: whoever shows the pictures holds `tracks.demo_cover` under this number.
+pub const DEMO_COVER: u64 = 7001
+
+/// A song that plays, its lyrics, and two weeks of listening. Without a held cover the number is `DEMO_COVER`.
+pub fn demo(w: world.World, cover: Option<world.Held> = .None) -> State {
+    let now = tracks.demo_now(w.now(), .Some(cover ?? world.Held { number: DEMO_COVER, serial: 1 }))
+    let this = Week {
+        artists: [Heard { name: "Marconi Union", seconds: 9_240.0 }, Heard { name: "Nils Frahm", seconds: 5_100.0 }, Heard { name: "Hania Rani", seconds: 2_760.0 }]
+        tracks: [Heard { name: "Weightless · Marconi Union", seconds: 2_880.0 }, Heard { name: "Says · Nils Frahm", seconds: 2_100.0 }, Heard { name: "Glass · Hania Rani", seconds: 1_320.0 }]
+        total: 18_540.0
+    }
+    let last = Week { artists: [Heard { name: "Hania Rani", seconds: 7_380.0 }, Heard { name: "Marconi Union", seconds: 3_960.0 }], tracks: [Heard { name: "Glass · Hania Rani", seconds: 3_000.0 }], total: 12_060.0 }
+    State {
+        key: "demo", media: now.media.clone(), shuffle: now.shuffle, liked: now.liked, volume: now.volume, lyrics: now.lyrics.clone(), lyrics_key: "demo"
+        glow: now.glow.clone(), this_week: this, last_week: last, installed: tracks.MUSIC
+        sounds: Sounds { playing: true, sound: .Waves }
+        spotify: Spotify { connected: true, tracks: [Track { id: "1", name: "Says", artist: "Nils Frahm" }, Track { id: "2", name: "Glass", artist: "Hania Rani" }, Track { id: "3", name: "Silver Lining", artist: "Marconi Union" }] }
+    }
+}

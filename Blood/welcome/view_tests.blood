@@ -1,0 +1,195 @@
+/// The windows, clicked and typed into as a person would, and their heights against what is drawn.
+namespace welcome
+
+const DRAWN: f64 = 1_794_561_600.0
+
+struct Shown { s: State, l: layout.Layout, p: prefs.Table, w: world.World, win: Win, pics: film.Pictures = film.Pictures {}, said: Vec<Msg> = [], h: f32 = 0.0 }
+
+fn open_window(win: Win) -> Shown {
+    let t = Shown { s: demo(), l: layout.Layout { spaces: [layout.Space { id: "s", pinned: [], tiles: [layout.Tile { id: "t", kind: .Trash, size: .Compact }], look: layout.palette("Graphite") }], current: 0, displays: std.BTreeMap.new() }, p: prefs.Table.new(), w: world.World.new(DRAWN), win }
+    match win { .FirstRun => t.s.first = true, .Update => t.s.updating = true, .News => t.s.page = .Some("2.3.0") }
+    t
+}
+
+priv fn drawn(t: Shown, mut v: ui.View<Msg>) {
+    draw(t.win, t.s, t.l, t.p, t.w, t.pics, "⌃⌥N", mut v, { move m => move m }, { _one, move _t, mut v => v.rect("tile", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 } }) })
+}
+
+priv fn heard(mut t: Shown, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { t.said.push(move m); c }
+
+priv fn Shown.scene(t: Shown) -> ui.Scene<Msg> {
+    let size = t.s.size_of(t.win)
+    let w = ui.Scene.open<Msg>(8192, size.w, if t.h > 0.0 { t.h } else { size.h })
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, drawn)
+    w
+}
+
+/// Where the part or picture a screen reader calls `name` lies.
+priv fn place_of<M>(w: ui.Scene<M>, name: str) -> Option<ui.Rect> {
+    for mark in w.slab.v.decl.marks {
+        if (mark.extra != ui.engine.MARK_LABEL && mark.extra != ui.engine.MARK_IMAGE) || mark.value_len == 0 { continue }
+        let from = mark.value_at.to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[from..from + mark.value_len.to_u64()])
+        if (std.text.from_utf8(letters) ?? "") == name { return .Some(ui.engine.a11y_node_rect(w.slab.v.decl, w.slab.shown, mark.node.to_u64())) }
+    }
+    .None
+}
+
+/// What a click on the part with this name says.
+priv fn Shown.click(mut t: Shown, name: str) -> Vec<Msg> {
+    let w = t.scene()
+    let .Some(r) = place_of(w, name) else { return [] }
+    t.said = []
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    w.input_with(mut t, .Down { x, y }, drawn, heard)
+    w.input_with(mut t, .Up { x, y }, drawn, heard)
+    t.said.clone()
+}
+
+priv fn Shown.press(mut t: Shown, key: ui.KeyIn) -> Vec<Msg> {
+    let w = t.scene()
+    t.said = []
+    w.input_with(mut t, .Key { key, mods: ui.Mods {} }, drawn, heard)
+    t.said.clone()
+}
+
+test "the first run says what is chosen and goes on with Return" {
+    let t = open_window(.FirstRun)
+    assert t.click("Deep Work") == [Msg.Choose { id: "Deep Work" }]
+    assert t.click("As it is") == [Msg.Choose { id: AS_IT_IS }]
+    assert t.click("Continue") == [Msg.Next]
+    assert t.press(.Enter) == [Msg.Next]
+    assert t.click("Back").is_empty()
+    t.s.step = 1
+    assert t.click("Hide it until the pointer reaches the bottom edge").len() == 1
+    assert t.click("Back") == [Msg.Back]
+    t.s.step = 2
+    assert t.click("Open Settings") == [Msg.OpenSettings]
+    assert t.click("Done") == [Msg.Next]
+}
+
+test "the cards of the first run stand in two columns inside the window" {
+    let t = open_window(.FirstRun)
+    let w = t.scene()
+    let names = ["As it is", "Deep Work", "Daybreak", "Listening Room"]
+    for i in 0..4 {
+        let r = place_of(w, names[i]) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert r.x == if i % 2 == 0 { 32.0f32 } else { 317.0f32 }
+        assert r.w == CARD && r.y > FIRST_BAND && r.y + r.h < FIRST_SIZE.h - 56.0
+    }
+    assert t.s.staged(t.l).len() == 4
+    t.s.step = 1
+    assert t.s.staged(t.l).is_empty()
+}
+
+test "the window of an update is as high as what is in it" {
+    let t = open_window(.Update)
+    for (_, phase) in updates.demo_phases() {
+        t.s.updater.phase = phase.clone()
+        t.h = 900.0
+        let w = t.scene()
+        let content = w.rect_of(ui.key("window").child("update").child("content")) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        let column = ui.key("window").child("update").child("content").child("column").child("text")
+        let text = w.rect_of(column) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert content.h > 60.0
+        assert (content.y + content.h).to_f64() == t.s.update_height(text.h.to_f64())
+    }
+}
+
+test "the keys and buttons of an update" {
+    let t = open_window(.Update)
+    let phases = updates.demo_phases()
+    t.s.updater.phase = phases[0].1.clone()
+    assert t.click("Install and Relaunch") == [Msg.Install] && t.press(.Enter) == [Msg.Install]
+    assert t.click("Later") == [Msg.Closed(.Update)] && t.press(.Escape) == [Msg.Closed(.Update)]
+    assert t.click("Skip This Version") == [Msg.Skip]
+    t.s.updater.phase = phases[1].1.clone()
+    assert t.click("Cancel") == [Msg.Cancel] && t.press(.Enter).is_empty()
+    t.s.updater.phase = phases[2].1.clone()
+    assert t.click("Open Download Page") == [Msg.OpenRelease { url: updates.PAGE }]
+    t.s.updater.phase = phases[3].1.clone()
+    assert t.press(.Enter) == [Msg.Closed(.Update)]
+}
+
+test "the page of a version opens the others and closes with Return and Escape" {
+    let t = open_window(.News)
+    t.h = 1600.0
+    assert t.click("2.2.0, Folders in the dock") == [Msg.ShowPage { version: "2.2.0" }]
+    assert t.click("2.1.0, Listening Room") == [Msg.ShowPage { version: "2.1.0" }]
+    assert t.click("Done") == [Msg.Closed(.News)]
+    assert t.press(.Enter) == [Msg.Closed(.News)] && t.press(.Escape) == [Msg.Closed(.News)]
+}
+
+test "the lines of a page lie behind the three buttons of the window" {
+    let page = ui.key("window").child("news").child("page 2.3.0")
+    let w = open_window(.News).scene()
+    assert w.rect_of(page) is .Some(all) && all.y == 0.0
+    assert w.rect_of(page.child("band")) is .Some(band) && band.y == 0.0 && band.h == 176.0
+}
+
+test "a picture of a page stands only once it is there, in the room of its row" {
+    let t = open_window(.News)
+    t.s.start.pages = [updates.Article { version: "2.3.0", title: "Pictures", folder: "/p", hero: .Some("hero.png"), hero_alt: .Some("The dock"), blocks: [updates.Block { images: .Some(["a.png", "b.png"]), alt: .Some("Two tiles") }] }]
+    let wants = pictures(.News, t.s)
+    assert wants.len() == 4
+    assert wants[1].source == film.Source.File { path: "/p/hero.png" } && wants[1].w == 648.0
+    assert wants[2].w == 318.0 && wants[3].w == 318.0
+    t.h = 1600.0
+    assert place_of(t.scene(), "The dock") is .None
+    for i in 1..4 { t.pics.shown.push(film.Shown { name: wants[i].name.clone(), id: ui.ImageId { raw: i.to_u32() }, w: wants[i].w, h: 200.0 }) }
+    let w = t.scene()
+    assert place_of(w, "The dock") is .Some(_)
+    assert (place_of(w, "Two tiles") ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }).h == 200.0
+}
+
+priv fn lines_of(text: str, room: f32) -> Vec<str> {
+    [std.text.join([p.text.clone() for p in line], "") for line in broken(updates.rich(text), room, { t, look => (t.len() * if look.strong { 12 } else { 10 }).to_f32() })]
+}
+
+test "a text of several looks breaks between words" {
+    assert lines_of("Hold **the key**, then let go.", 1000.0) == ["Hold the key, then let go."]
+    let lines = lines_of("Hold **the key**, then let go.", 150.0)
+    assert lines.len() > 1
+    for line in lines { assert !line.starts_with(",") && !line.starts_with(" ") }
+    assert words_of("a  b\n c ") == ["a  ", "b", "\n", " ", "c "]
+}
+
+test "the day of a version stands in the language of the Mac, without the day of the week" {
+    let w = world.World.new(DRAWN)
+    assert long_form("EEEE, MMMM d, y") == "MMMM d, y"
+    assert long_form("EEEE, d. MMMM y") == "d. MMMM y"
+    assert long_form("y MMMM d, EEEE") == "y MMMM d"
+    for hours in [0i32, 13, -11] {
+        w.here.zone = time.TimeZone.fixed(hours * 3600, "X")
+        assert day_text(w, updates.Article { version: "1", date: .Some("2026-12-27"), title: "", folder: "" }.day() ?? std.time.Date { year: 1970, month: 1, day: 1 }, "MMMM d, y") == "December 27, 2026"
+    }
+}
+
+/// The timers that run, by their names, and how many windows are open.
+priv fn Shown.runs(t: Shown) -> (Vec<str>, u64) {
+    let sh = runner.Shell.new<Win, Msg>()
+    windows(t.s, t.w, mut sh, { q => q }, { move m => m })
+    ([std.text.from_utf8(sh.name_bytes[one.name_off..one.name_off + one.name_len].to_vec()) ?? "" for one in sh.everies], sh.items.len())
+}
+
+test "one clock a hour runs, and only until the first look another" {
+    let t = open_window(.News)
+    t.s.page = .None
+    t.s.begun = false
+    assert t.runs() == (Vec<str>.new(), 0)
+    t.s.begun = true
+    assert t.runs() == (["welcome hour"], 0)
+    t.s.looked = false
+    assert t.runs().0.len() == 2
+    t.s.looked = true
+    t.s.page = .Some("2.3.0")
+    assert t.runs() == (["welcome hour"], 1)
+    t.w.demo = true
+    assert t.runs() == (Vec<str>.new(), 1)
+}
+
+test "a window leaves room around it" {
+    assert news_height(1100.0) == 900.0 && news_height(800.0) == 740.0 && news_height(500.0) == NEWS_LEAST
+}

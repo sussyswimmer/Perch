@@ -1,0 +1,305 @@
+/// What happens to the tweaks, and what they want done. Everything here is decided without macOS.
+namespace tweaks
+
+priv const NOTICES_WHY: str = "To reach Notification Center and the menu bar, Perch has to read and press their buttons, and macOS allows that only with Accessibility."
+priv const NOTES_WHY: str = "To press Copy Link in Notes, Perch has to read its menus, and macOS allows that only with Accessibility."
+pub const MAIL: str = "com.apple.mail"
+pub const NOTES: str = "com.apple.Notes"
+
+/// Seconds from the first news of Finder's windows until they are looked at, so that a folder that opens
+/// is read once.
+priv const FINDER_REST: f64 = 0.35
+
+priv fn say(mut out: Vec<Ask>, symbol: str, title: str, detail: str = "", seconds: f64 = 3.5) {
+    out.push(.Shared(.Tell { source: "tweaks", symbol: symbol.clone(), title: title.clone(), detail: detail.clone(), seconds }))
+}
+
+priv fn set(mut out: Vec<Ask>, move change: prefs.Change) { out.push(.Shared(.Set(move change))) }
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(n) => s.heard(move n, p, w, mut out)
+        .Here { me } => s.me = me
+        .May(may) => s.may = may
+        .Act { id, front } => s.act(id, front, p, w, mut out)
+        .Set(change) => set(mut out, move change)
+        .AllowControl => out.push(.AllowControl)
+        .Told { notice, seconds } => say(mut out, notice.symbol, notice.title, notice.detail, seconds)
+        .Level { keyboard, level } => out.push(.Shared(.Tell {
+            source: if keyboard { "keyboard" } else { "volume" }, symbol: if keyboard { "light.max" } else { "speaker.wave.2.fill" }, title: ""
+            detail: "${level.clamp(0.0, 1.0)}", seconds: if keyboard { 1.4 } else { 1.6 }
+        }))
+        .PaneShown { pane } => {
+            s.page = move pane
+            if s.page == "finder" && s.runs(w) { out.push(.Do(.ReadExtension)) }
+            if s.page == "tools" && s.runs(w) { out.push(.SeeBluetooth) }
+        }
+        .Names(apps) => s.apps = move apps
+        .Dressed(win) => if !s.dressed.contains(win) { s.dressed.push(win) }
+        .SignShown { text, seconds } => {
+            s.signs += 1
+            s.sign = .Some(Sign { text: move text, from: w.now(), seconds, number: s.signs })
+        }
+        .Look => {}
+        .SignOver { number } => if s.sign is .Some(sign) && sign.number == number { s.sign = .None }
+        .SignAway => s.sign = .None
+        .Caps(caps) => s.caps = move caps
+
+        .LookUnused => if s.runs(w) && p.flag(prefs.APPS_AUTO_QUIT) && !quit_rules(p).is_empty() { out.push(.Do(.Use)) }
+        .InUse { camera, listening } => {
+            if !s.runs(w) || !p.flag(prefs.APPS_AUTO_QUIT) { return }
+            let apps = s.unused.sweep(quit_rules(p), w, camera, listening)
+            if !apps.is_empty() { out.push(.Do(.Leave(move apps))) }
+        }
+        .Listed(names) => if s.runs(w) && drop_rules(p, true).any() {
+            for name in s.downloads.listed(move names) { out.push(.Do(.Settle { name: name.clone() })) }
+        }
+        .Arrived { name, airdrop } => s.arrived(name, airdrop, p, w, mut out)
+        .LookDownloads => s.put_away(p, w, mut out)
+
+        .Chosen { what, picked } => if picked is .Some(one) { s.chosen(move what, move one, p, w, mut out) }
+        .Import { app, file } => out.push(.Do(.Import { app: move app, file: move file }))
+        .Reset(app) => out.push(.Do(.Reset(move app)))
+        .Selected { copy, paths } => {
+            if paths.is_empty() { say(mut out, "folder", "Nothing is selected in Finder") } else { out.push(.Choose(.MoveTo { copy, paths: move paths })) }
+        }
+        .NewFileAsked { text, idle } => if s.file_to_make(text, idle, p, w) is .Some(made) { out.push(.Do(.MakeFile(move made))) }
+        .FinderNews => if s.look_at is .None && s.runs(w) && s.may && wants_windows(p) { s.look_at = .Some(w.now() + FINDER_REST) }
+        .LookFinder => s.look_at_finder(p, w, mut out)
+        .FinderWindows(answer) => s.closed.sample(answer)
+        .Extension(state) => s.extension = state
+        .Bluetooth(can) => s.bluetooth = can
+        .TurnNewFile(on) => {
+            set(mut out, prefs.turn(prefs.FINDER_NEW_FILE, on))
+            s.new_file = .Some(on)
+            if s.runs(w) { out.push(.Do(.TurnExtension { on })) }
+        }
+        .OpenExtensions => out.push(.Shared(.OpenAddress("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")))
+
+        .Grabbed(lines) => s.tell_codes(lines, mut out)
+        .Codes(found) => if found is .Some(codes) { s.tell_codes(codes, mut out) } else { say(mut out, "qrcode", "No picture on the clipboard") }
+        .MailLink(id) => if mail_link(id) is .Some(link) {
+            out.push(.Shared(.Copy(link)))
+            say(mut out, "envelope.fill", "Copied the message link")
+        } else { say(mut out, "envelope", "No message selected in Mail") }
+
+        .Pressed { code, mods } => s.pressed(code, mods, mut out)
+        // Answers for an earlier combination come too late.
+        .Own { serial, names } => if s.inspector is .Some(i) && i.serial == serial { s.inspector = .Some(Inspector { own: move names, ..i.clone() }) }
+        .Users { serial, system, names } => if s.inspector is .Some(i) && i.serial == serial { s.inspector = .Some(Inspector { system, users: move names, searching: false, ..i.clone() }) }
+        .CloseInspector => {
+            s.inspector = .None
+            s.dressed.retain({ d => d != Win.Inspector })
+        }
+
+        .Choices(c) => out.push(.Menu(s.choices(c, p)))
+        .AddRule => out.push(.Choose(.Rule))
+        .AddStay => out.push(.Choose(.Stays))
+        .ChooseFolder => out.push(.Choose(.AirDropFolder))
+        .RuleHides { id, hide } => set(mut out, rules_change([if r.id == id { QuitRule { hide, ..r.clone() } } else { r.clone() } for r in quit_rules(p)]))
+        .RuleMinutes { id, minutes } => set(mut out, rules_change([if r.id == id { QuitRule { minutes: minutes.clamp(5.0, 480.0), ..r.clone() } } else { r.clone() } for r in quit_rules(p)]))
+        .RemoveRule { id } => set(mut out, rules_change([r.clone() for r in quit_rules(p) if r.id != id]))
+        .RemoveStay { id } => set(mut out, prefs.word(prefs.APPS_QUIT_EXCLUDE, std.text.join([one.clone() for one in app_list(p.word(prefs.APPS_QUIT_EXCLUDE)) if one != id], "\n")))
+    }
+}
+
+priv fn State.heard(mut s: State, move n: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match n {
+        .Started => {
+            s.started = true
+            s.new_file = .Some(p.flag(prefs.FINDER_NEW_FILE))
+            if w.front_app() is .Some(app) { s.came(app, p, w, mut out) }
+            s.put_away(p, w, mut out)
+        }
+        .Settings => {
+            if !drop_rules(p, true).any() { s.downloads.forget() }
+            let on = p.flag(prefs.FINDER_NEW_FILE)
+            if s.runs(w) && s.new_file != .Some(on) {
+                s.new_file = .Some(on)
+                out.push(.Do(.TurnExtension { on }))
+            }
+            s.put_away(p, w, mut out)
+        }
+        .Front => if w.front_app() is .Some(app) { s.came(app, p, w, mut out) }
+        .Locked | .Sleep => if s.runs(w) && p.flag(prefs.FILES_CLEAR_CLIPBOARD) && p.flag(prefs.FILES_CLEAR_ON_LOCK) { out.push(.Do(.ClearClipboard { quiet: true })) }
+        .ScreensOn | .Unlocked => if s.runs(w) {
+            if p.flag(prefs.SOUND_VOLUME_CAP) { out.push(.Do(.CapVolume { most: p.number(prefs.SOUND_VOLUME_CAP_LEVEL).clamp(0.0, 100.0) / 100.0 })) }
+            if p.flag(prefs.MOUSE_CENTER_ON_WAKE) { out.push(.Do(.Center)) }
+        }
+        _ => {}
+    }
+}
+
+/// Another app is in front.
+priv fn State.came(mut s: State, app: world.App, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if app.pid == s.me { return }
+    let before: i32 = if s.fronts.is_empty() { 0 } else { s.fronts[0] }
+    // Both begin to count now: the one in front, and the one that was until now.
+    if w.app(before) is .Some(old) { s.unused.saw(old.bundle_id, w.now()) }
+    s.unused.saw(app.bundle_id, w.now())
+    let fronts: Vec<i32> = [app.pid]
+    for pid in s.fronts { if pid != app.pid && fronts.len() < 8 { fronts.push(pid) } }
+    s.fronts = move fronts
+    if app.bundle_id != FINDER || !s.runs(w) { return }
+    let rules = drop_rules(p, true)
+    let back: i32 = if rules.keep_finder && before != app.pid { s.downloads.finder_came(before, w.now()) } else { 0 }
+    if back != 0 { s.go_back(back, w, mut out) } else if p.flag(prefs.FINDER_NEW_WINDOW) { out.push(.Do(.EnsureWindow)) }
+}
+
+/// Finder came to the front by itself, because something arrived. Whoever was there gets the front again.
+priv fn State.go_back(s: State, pid: i32, w: world.World, mut out: Vec<Ask>) {
+    if w.front_app() is .Some(front) && front.bundle_id == FINDER && w.app(pid) is .Some(_) { out.push(.Do(.GoBack { pid })) }
+}
+
+// MARK: Downloads
+
+priv fn State.arrived(mut s: State, name: str, airdrop: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !s.runs(w) { return }
+    let rules = drop_rules(p, true)
+    match landing(name, airdrop, rules, in_full(p.word(prefs.FILES_AIRDROP_FOLDER), w.home)) {
+        .Into(folder) => out.push(.Do(.MoveIn { name: name.clone(), folder: move folder }))
+        .Invite => out.push(.Do(.Invite { name: name.clone(), without_alarms: p.flag(prefs.FILES_ICS_STRIP_ALARMS) }))
+        .Nothing => {}
+    }
+    if airdrop {
+        let back = s.downloads.delivered(rules, w.now())
+        if back != 0 { s.go_back(back, w, mut out) }
+    }
+}
+
+priv fn State.put_away(s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !s.runs(w) || !sweep_is_due(p, w.now()) { return }
+    set(mut out, prefs.number(SWEPT, w.now()))
+    out.push(.Do(.PutAway { days: p.number(prefs.FILES_DOWNLOADS_DAYS) }))
+}
+
+// MARK: Finder
+
+/// A file that the menu of Finder's extension asks for. Any program can send such a word, so it counts only
+/// while the switch is on, Finder is in front and somebody has just used the mouse or the keyboard.
+priv fn State.file_to_make(mut s: State, text: str, idle: f64, p: prefs.Table, w: world.World) -> Option<NewFile> {
+    if !s.runs(w) || !p.flag(prefs.FINDER_NEW_FILE) || idle >= MENU_REST { return .None }
+    let .Some(front) = w.front_app() else { return .None }
+    if front.bundle_id != FINDER { return .None }
+    let made = new_file_of(text)?
+    if s.requests.lets_in(w.now()) { .Some(move made) } else { .None }
+}
+
+priv fn State.look_at_finder(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.look_at = .None
+    if !s.runs(w) || !s.may { return }
+    let in_front = if w.front_app() is .Some(app) { app.bundle_id == FINDER } else { false }
+    if in_front && p.flag(prefs.FINDER_FIT_COLUMNS) && p.flag(prefs.FINDER_FIT_AUTO) { out.push(.Do(.Fit { quiet: true })) }
+    if p.flag(prefs.FINDER_REOPEN_TAB) { out.push(.Do(.ListWindows)) }
+}
+
+// MARK: Codes
+
+priv fn State.tell_codes(s: State, found: [str], mut out: Vec<Ask>) {
+    let _ = s.started
+    let .Some((notice, text)) = codes_notice(each_once(found)) else { return say(mut out, "qrcode", "No code found", "Nothing was copied") }
+    out.push(.Shared(.Copy(text)))
+    say(mut out, notice.symbol, notice.title, notice.detail, 5.0)
+}
+
+// MARK: The inspector
+
+priv fn State.pressed(mut s: State, code: u16, mods: u32, mut out: Vec<Ask>) {
+    if s.inspector is .None { return }
+    let .Some(combo) = launcher.Combo.pressed(code.to_u32(), mods) else { return }
+    s.asked += 1
+    let serial = s.asked
+    s.inspector = .Some(Inspector { combo: .Some(combo), serial, searching: s.may })
+    out.push(.WhoHas { serial, combo })
+    out.push(.Do(.FindUsers { serial, combo }))
+}
+
+// MARK: Commands
+
+priv fn State.act(mut s: State, id: str, front: [i32], p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.demo && id != "tweak.inspector" { return }
+    match id {
+        "quitothers" => {
+            let fronts = if front.len() == 0 { s.fronts.clone() } else { front.to_vec() }
+            if others(fronts, p, w, s.me) is .Some(pids) { out.push(.Do(.Leave([Leave { pid, hide: false } for pid in pids]))) }
+            else { say(mut out, "xmark.rectangle.portrait.fill", "No app is in front", "So nothing was quit") }
+        }
+        "exportsettings" => out.push(.Choose(.Export))
+        "importsettings" => out.push(.Choose(.File))
+        "resetpermissions" => out.push(.Choose(.Reset))
+
+        "tweak.finderVisor" | "key.finderVisor" => out.push(.Do(.ToggleApp { bundle: FINDER }))
+        "tweak.terminalVisor" | "key.terminalVisor" => out.push(.Do(.ToggleApp { bundle: p.word(prefs.FINDER_TERMINAL_APP) }))
+        "finderInvert" | "key.invert" => out.push(.Do(.Invert))
+        "finderMoveTo" | "key.moveTo" => out.push(.Do(.Select { copy: false }))
+        "finderCopyTo" | "key.copyTo" => out.push(.Do(.Select { copy: true }))
+        "finderFit" | "key.fitColumns" => out.push(.Do(.Fit { quiet: false }))
+        // A folder that is gone by now comes back here, and the one before it is taken.
+        "finderReopen" => if s.closed.take() is .Some(path) { out.push(.Do(.OpenWindow { path })) } else { say(mut out, "macwindow", "No closed Finder window to reopen") }
+
+        "tweak.qrScreen" | "key.qr" => out.push(.Grab { hint: "Drag over a code · Esc to cancel" })
+        "tweak.qrClipboard" => out.push(.Do(.ReadCodes))
+        "tweak.inspector" => if s.inspector is .None { s.inspector = .Some(Inspector {}) }
+
+        "clearclipboard" => out.push(.Do(.ClearClipboard { quiet: false }))
+        "centerpointer" => out.push(.Do(.Center))
+        "key.hidePointer" => out.push(.HidePointer)
+        "key.input" => out.push(.Do(.NextInput))
+        "key.lightUp" => out.push(.Do(.Light { up: true }))
+        "key.lightDown" => out.push(.Do(.Light { up: false }))
+
+        "clearnotifications" => s.with_access(NOTICES_WHY, .ClearNotices, mut out)
+        "topnotification" => s.with_access(NOTICES_WHY, .TopNotice, mut out)
+        "nowplayingmenu" => s.with_access(NOTICES_WHY, .OpenMenuItem(now_playing_item()), mut out)
+        "passwordsmenu" => s.with_access(NOTICES_WHY, .OpenMenuItem(passwords_item()), mut out)
+        "weathermenu" => s.with_access(NOTICES_WHY, .OpenMenuItem(weather_item()), mut out)
+
+        "flushdns" => out.push(.Do(.FlushNames))
+        "hidemyemail" | "privaterelay" => out.push(.Shared(.OpenAddress("x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings:icloud")))
+        "vpnsettings" => out.push(.Shared(.OpenAddress("x-apple.systempreferences:com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension")))
+        "maillink" => out.push(.Do(.MailLink))
+        "noteslink" => if w.runs(NOTES) { s.with_access(NOTES_WHY, .NotesLink, mut out) } else { say(mut out, "note.text", "Notes is not open") }
+        _ => {}
+    }
+}
+
+/// Does something that needs Accessibility, or explains why it does.
+priv fn State.with_access(s: State, why: str, move work: Work, mut out: Vec<Ask>) {
+    if s.may { out.push(.Do(move work)); return }
+    out.push(.Question(film.Question {
+        title: "Perch needs Accessibility for this", detail: why.clone()
+        answers: [film.Answer { title: "Continue", msg: .Some(.AllowControl) }, film.Answer { title: "Not Now" }]
+    }))
+}
+
+/// An app, a file or a folder was chosen.
+priv fn State.chosen(s: State, move what: Choosing, move one: Named, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let _ = (s.started, w.demo)
+    match move what {
+        .Rule => {
+            let rules = quit_rules(p)
+            if one.id == "" || rules.any({ r => r.bundle == one.id }) { return }
+            rules.push(QuitRule { id: one.id.clone(), bundle: one.id.clone(), name: one.name.clone(), minutes: 30.0, hide: false })
+            set(mut out, rules_change(rules))
+        }
+        .Stays => {
+            let ids = app_list(p.word(prefs.APPS_QUIT_EXCLUDE))
+            if one.id == "" || ids.contains(one.id) { return }
+            ids.push(one.id.clone())
+            set(mut out, prefs.word(prefs.APPS_QUIT_EXCLUDE, std.text.join(ids, "\n")))
+        }
+        .AirDropFolder => set(mut out, prefs.word(prefs.FILES_AIRDROP_FOLDER, one.path))
+        .Export => if one.id != "" { out.push(.Choose(.SaveAs { app: move one })) }
+        .SaveAs { app } => out.push(.Do(.Export { app: move app, file: one.path.clone() }))
+        .File => out.push(.Choose(.Into { file: one.path.clone() }))
+        .Into { file } => if one.id != "" {
+            let (title, detail) = import_question(one.name, file)
+            out.push(.Question(film.Question { title, detail, answers: [film.Answer { title: "Replace", msg: .Some(.Import { app: move one, file: move file }) }, film.Answer { title: "Cancel" }] }))
+        }
+        .Reset => if one.id != "" {
+            let (title, detail) = reset_question(one.name)
+            out.push(.Question(film.Question { title, detail, answers: [film.Answer { title: "Reset", msg: .Some(.Reset(move one)) }, film.Answer { title: "Cancel" }] }))
+        }
+        .MoveTo { copy, paths } => out.push(.Do(.Move { copy, paths: move paths, folder: one.path.clone() }))
+    }
+}

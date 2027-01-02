@@ -1,0 +1,66 @@
+/// What the loop's half keeps in mind. The tests for macOS itself run only there.
+namespace trays_mac
+
+priv fn hands() -> Hands { Hands { door: mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 } } }
+
+priv fn world_now() -> world.World {
+    let w = world.World.new(1767961800.5)
+    w.home = "/Users/ada"
+    w.dir = "/Users/ada/Library/Application Support/Perch"
+    w
+}
+
+test "a folder that changes while it is read is read once more, and not once for each change" {
+    let (h, w) = (hands(), world_now())
+    let out = mac.Out.new<trays.Msg, Job>()
+    for _ in 0..4 { h.read(w, mut out) }
+    assert out.jobs.len() == 1 && out.jobs[0] is .ReadSessions { dir, now } && dir == w.dir && now == w.now()
+    assert h.reading && h.read_again
+}
+
+test "a small picture is kept while its file is on the shelf, and its box goes with it" {
+    let h = hands()
+    h.asked = [Asked { number: 7, path: "/a/one.png" }, Asked { number: 8, path: "/a/two.png" }]
+    let out = mac.Out.new<trays.Msg, Job>()
+    let box = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    let late = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    assert box != 0 && late != 0
+    h.hold(7, box, mut out)
+    assert out.heard == [trays.Msg.Thumb(trays.Thumb { path: "/a/one.png", number: box, serial: 7 })]
+    h.forget(["/a/one.png"])
+    assert is_there(box) && h.asked.is_empty()
+    // Its file was taken from the shelf while it was drawn.
+    h.hold(8, late, mut out)
+    assert out.heard.len() == 1 && !is_there(late) && is_there(box)
+    h.forget([])
+    assert !is_there(box) && h.pictures.is_empty()
+}
+
+fn is_there(box: u64) -> bool { std.hot.try_with_box<mac_screen.Picture, bool>(box, { _p => true }) ?? false }
+
+test "the numbers of pictures stay within the marks, and no two jobs have the same hidden name" {
+    let (h, w) = (hands(), world_now())
+    assert h.word(w) != h.word(w)
+    h.last = ROUND - 1
+    assert PICTURES + h.number() < 0x100_0000 && h.number() == 1
+    assert film_name("/a/Trip.mov", "9-1") == "/a/.perch-9-1.mp4"
+}
+
+test "a drag tells once what it is over, and its files where they are let go" {
+    let h = hands()
+    h.panel = Panel { host: 1, x: 100.0, y: 40.0 }
+    let out = mac.Out.new<trays.Msg, Job>()
+    let way: [(f64, f64); 4] = [(110.0, 50.0), (112.0, 50.0), (168.0, 50.0), (400.0, 60.0)]
+    for (x, y) in way { let _ = h.told(mac_menus.Drag { phase: .Moved, x, y }, mut out) }
+    assert out.heard == [trays.Msg.Over(.Some(.Tool(.RemoveBackground))), trays.Msg.Over(.None), trays.Msg.Over(.Some(.Files))]
+    out.heard = []
+    let all: Vec<mac_menus.Load> = [mac_menus.Load { file: "/a" }, mac_menus.Load { text: "no file" }, mac_menus.Load { file: "/b" }]
+    let _ = h.told(mac_menus.Drag { phase: .Dropped, x: 400.0, y: 60.0, items: all.clone() }, mut out)
+    assert out.heard == [trays.Msg.Over(.None), trays.Msg.Drop { at: .Files, files: ["/a", "/b"] }]
+    out.heard = []
+    // Above the tab nothing takes them, and a text is not a file.
+    let _ = h.told(mac_menus.Drag { phase: .Dropped, x: 400.0, y: 20.0, items: all }, mut out)
+    let _ = h.told(mac_menus.Drag { phase: .Dropped, x: 400.0, y: 60.0, items: [mac_menus.Load { text: "no file" }] }, mut out)
+    let _ = h.told(mac_menus.Drag { phase: .Left, x: 0.0, y: 0.0 }, mut out)
+    assert out.heard.is_empty()
+}

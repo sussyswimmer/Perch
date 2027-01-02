@@ -1,0 +1,58 @@
+namespace launcher
+
+test "letters are what a reader counts, not code points" {
+    assert count("e\u{301}") == 1
+    assert count("👨‍👩‍👧") == 1
+    assert count("\r\n") == 1
+    assert first("e\u{301}a\u{301}x", 2) == "e\u{301}a\u{301}"
+    assert last("abc", 2) == "bc"
+    assert last("abc", 9) == "abc"
+    assert after("app.x", 4) == "x"
+    assert after("ab", 9) == ""
+}
+
+test "text is the same when it reads the same" {
+    assert same("é", "e\u{301}")
+    assert !same("é", "e")
+    assert starts("école", "e\u{301}")
+    // A mark that joins the letter before makes another letter of it.
+    assert !starts("e\u{301}cole", "e")
+    assert ends("cafe\u{301}", "é")
+    assert !ends("cafe\u{301}", "\u{301}")
+    assert holds("un café noir", "cafe\u{301}")
+    assert !holds("abc", "abd")
+    assert holds_any_case("My Café", "CAFÉ")
+}
+
+test "gaps are trimmed from the ends only" {
+    assert trim(" \t a b \u{A0}") == "a b"
+    assert trim("\n a \n") == "\n a \n"
+    assert trim_lines("\r\n \u{2028} a\nb \n") == "a\nb"
+    assert trim("   ") == ""
+}
+
+test "words have no empty ones between them" {
+    assert words("--a- b--", { c => c == " " || c == "-" }) == ["a", "b"]
+    assert words("", { c => c == " " }).len() == 0
+}
+
+test "every place of a part is swapped" {
+    assert swapped("a{x}b{x}", "{x}", "<>") == "a<>b<>"
+    assert swapped("aaa", "aa", "b") == "ba"
+    assert swapped("abc", "z", "b") == "abc"
+    // What is put in is not searched again.
+    assert swapped("{x}", "{x}", "{x}{x}") == "{x}{x}"
+}
+
+test "case follows Unicode, not the alphabet of English" {
+    // The last sigma of a word is not its own letter here, as in Swift.
+    assert lower("ÀÉ İ ΟΔΟΣ") == "àé i\u{307} οδοσ"
+    assert upper("straße ŉ") == "STRASSE ʼN"
+    assert title_case("hello wORLD o'neil 2nd-place ß ǆ") == "Hello World O'neil 2Nd-Place Ss ǅ"
+}
+
+test "text is in the order of its letters" {
+    assert order("a", "b") == .Less
+    assert order("B", "a") == .Less
+    assert order("é", "e\u{301}") == .Equal
+}

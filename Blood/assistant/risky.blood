@@ -1,0 +1,55 @@
+/// Whether an AppleScript can do what cannot be taken back: deleting outside the Trash, admin rights,
+/// disks, start-up items, shutting down, restarting, logging out, emptying the Trash, piping a download
+/// into a shell. It only changes the words of the question, which comes either way.
+namespace assistant
+
+/// In these, "<" and ">" are the edge of a word, "~" is at least one blank and "?" any number of them.
+priv const RISKS: [str; 25] = [
+    "<rm~", "<rmdir>", "<srm>", "<shred>", "<unlink>", "<sudo>", "administrator~privileges", "<diskutil>", "<mkfs", "<dd~if="
+    "<shutdown>", "<shut~down>", "<reboot>", "<restart>", "<halt>", "<log?out>", "<launchctl>", "<csrutil>", "<nvram>", "<chown>"
+    "<empty~trash>", "<empty~the~trash>", "<defaults~delete", "<tmutil~delete", "<security~delete"
+]
+priv const DOWNLOADS: [str; 2] = ["<curl>", "<wget>"]
+priv const SHELLS: [str; 3] = ["?sh>", "?bash>", "?zsh>"]
+
+pub fn is_risky(script: str) -> bool {
+    let all = std.bytes.of_str(script.lower())
+    for at in 0..all.len() {
+        if RISKS.any({ one => match_end(all, at, one) is .Some(_) }) { return true }
+        for one in DOWNLOADS { if match_end(all, at, one) is .Some(end) && feeds_shell(all, end) { return true } }
+    }
+    false
+}
+
+/// Whether the rest of the line sends what comes into a shell.
+priv fn feeds_shell(all: [u8], from: u64) -> bool {
+    for at in from..all.len() {
+        if all[at] == 10 { return false }
+        if all[at] == 124 && SHELLS.any({ one => match_end(all, at + 1, one) is .Some(_) }) { return true }
+    }
+    false
+}
+
+/// Where a pattern that begins here ends, or nothing when it does not fit.
+priv fn match_end(all: [u8], from: u64, pattern: str) -> Option<u64> {
+    let at = from
+    for c in std.bytes.of_str(pattern) {
+        if c == 60 || c == 62 {
+            if is_wordy(all, at) == (at > 0 && is_wordy(all, at - 1)) { return .None }
+        } else if c == 126 || c == 63 {
+            let start = at
+            while at < all.len() && (all[at] == 32 || (all[at] >= 9 && all[at] <= 13)) { at += 1 }
+            if c == 126 && at == start { return .None }
+        } else {
+            if at >= all.len() || all[at] != c { return .None }
+            at += 1
+        }
+    }
+    .Some(at)
+}
+
+priv fn is_wordy(all: [u8], at: u64) -> bool {
+    if at >= all.len() { return false }
+    let c = all[at]
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95
+}

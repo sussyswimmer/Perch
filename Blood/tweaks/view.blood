@@ -1,0 +1,133 @@
+/// The sign over the dock and the window of the inspector.
+namespace tweaks
+
+priv const SIGN_W: f64 = 380.0
+priv const SIGN_H: f64 = 64.0
+/// How long the sign stays after its bar is full.
+priv const SIGN_REST: f64 = 0.1
+/// How often the bar of the sign grows a little, in milliseconds.
+priv const GROW_MS: i64 = 33
+/// How often Perch looks whether it was given the permission, in milliseconds.
+priv const WATCH_MS: i64 = 2000
+/// How often it looks for apps that nobody used, and for old downloads.
+priv const UNUSED_MS: i64 = 30_000
+priv const DOWNLOADS_MS: i64 = 3_600_000
+
+/// How much of the bar is there, from 0 to 1.
+fn Sign.grown(s: Sign, now: f64) -> f64 { if s.seconds <= 0.0 { 1.0 } else { ((now - s.from) / s.seconds).clamp(0.0, 1.0) } }
+
+/// Where the sign stands: in the middle of the display with the pointer, over its dock.
+pub fn sign_place(w: world.World) -> place.Rect {
+    let area = w.display_at_pointer().visible
+    place.Rect { x: area.x + (area.w - SIGN_W) / 2.0, y: area.y + area.h * 0.16, w: SIGN_W, h: SIGN_H }
+}
+
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.sign is .Some(sign) {
+        let f = place.flip(sign_place(w), w.first_display().frame.h)
+        let visible = s.dressed.contains(.Sign) || w.demo
+        let kind = runner.WindowKind.OverlayHud {
+            size: ui.Size { w: SIGN_W.to_f32(), h: SIGN_H.to_f32() }, origin: .Some(runner.Point.new(f.x.to_f32(), f.y.to_f32())), ignores_mouse: true, visible
+        }
+        sh.window_with(win(.Sign), "Perch", runner.WindowSpec { kind, theme: .Dark, capacity: 64 })
+        if !w.demo {
+            if sign.grown(w.now()) < 1.0 { sh.every("tweaks sign grows", std.time.millis(GROW_MS), wrap(.Look)) }
+            // A new sign starts the timer anew.
+            sh.every("tweaks sign ${sign.number}", std.time.millis(((sign.seconds + SIGN_REST) * 1000.0).ceil().max(1.0).to_i64()), wrap(.SignOver { number: sign.number }))
+        }
+    }
+    if s.inspector is .Some(_) {
+        sh.window_with(win(.Inspector), "Shortcut Inspector", runner.WindowSpec {
+            kind: .Standard { initial_size: INSPECTOR, min: .Some(INSPECTOR) }, theme: .Dark, capacity: 256
+        })
+        sh.on_close(wrap(.CloseInspector))
+    }
+    if !s.runs(w) { return }
+    // The same turn of the loop lets the Mac half see whether the extension was switched on in System Settings.
+    if !w.asleep && (!s.may && wants_access(p) || s.page == "finder") { sh.every("tweaks watch", std.time.millis(WATCH_MS), wrap(.Look)) }
+    if s.look_at is .Some(at) { sh.every("tweaks finder $at", std.time.millis(((at - w.now()) * 1000.0).ceil().max(1.0).to_i64()), wrap(.LookFinder)) }
+    if p.flag(prefs.APPS_AUTO_QUIT) && !quit_rules(p).is_empty() { sh.every("tweaks unused", std.time.millis(UNUSED_MS), wrap(.LookUnused)) }
+    if p.flag(prefs.FILES_DOWNLOADS_ARCHIVE) { sh.every("tweaks downloads", std.time.millis(DOWNLOADS_MS), wrap(.LookDownloads)) }
+}
+
+/// `k` is the keyboard in use, for the names of the keys.
+pub fn draw<M: std.Storable>(win: Win, s: State, w: world.World, k: launcher.Keyboard, mut v: ui.View<M>) {
+    match win {
+        .Sign => if s.sign is .Some(sign) { sign.draw(w, mut v) }
+        .Inspector => if s.inspector is .Some(i) { i.draw(k, mut v) }
+    }
+}
+
+priv fn Sign.draw<M: std.Storable>(s: Sign, w: world.World, mut v: ui.View<M>) {
+    let room: f32 = 324.0
+    v.col("all", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        let pad = ui.Insets { left: 18.0, top: 14.0, right: 18.0, bottom: 14.0 }
+        v.col("sign", ui.Box { w: .Fixed { pt: 360.0 }, h: .Hug, gap: 8.0, align: .Center, style: v.style(film.pane_style(film.GROUND, film.RADIUS_L, pad)) }) { mut v =>
+            film.words(mut v, "text", film.fitted(mut v, s.text, 13.0, .Semibold, room), 13.0, film.GROUND, 1.0, .Semibold)
+            v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.HAIRLINE)), corners: .Capsule, clip_children: true }) }) { mut v =>
+                let grown = if w.demo { 0.6 } else { s.grown(w.now()) }
+                if grown > 0.0 { v.rect("full", ui.Box { w: .Fixed { pt: room * grown.to_f32() }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(film.paint(film.INK)) }) }) }
+                v.decorative()
+            }
+        }
+        v.describe_label(s.text)
+    }
+}
+
+/// The bar with the three buttons, which SwiftUI keeps free above what the inspector shows.
+const TITLE_BAR: f32 = 28.0
+const INSPECTOR: ui.Size = ui.Size { w: 420.0, h: TITLE_BAR + 300.0 }
+
+/// What the inspector found, a line for each.
+fn Inspector.lines(i: Inspector, k: launcher.Keyboard) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in i.own { out.push("Perch: $name") }
+    if i.system { out.push("macOS: a system shortcut") }
+    if i.combo is .Some(c) && c.common_meaning(k) is .Some(text) { out.push("Most apps: $text") }
+    for user in i.users { out.push(user.clone()) }
+    out
+}
+
+priv fn Inspector.draw<M: std.Storable>(i: Inspector, k: launcher.Keyboard, mut v: ui.View<M>) {
+    let on = film.GROUND
+    let pad = ui.Insets { left: 20.0, top: TITLE_BAR + 18.0, right: 20.0, bottom: 16.0 }
+    v.col("all", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad, style: v.style(ui.Style { bg: .Some(on.fill()) }) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+            film.heading(mut v, "combo", if i.combo is .Some(c) { c.display(k) } else { "Press a key combination" }, 26.0)
+        }
+        film.rule(mut v, "rule", on)
+        if i.combo is .None { return }
+        let lines = i.lines(k)
+        if lines.is_empty() && !i.searching { film.words(mut v, "none", "Nothing open uses it", 13.0, on, film.SECONDARY) }
+        v.scroll("found", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            for n in 0..lines.len() { film.words(mut v, "line $n", lines[n], 13.0, on) }
+            if i.searching {
+                v.row("reading", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.spinner(mut v, "wait", 14.0, on.white(film.SECONDARY))
+                    film.words(mut v, "text", "Reading the menus of open apps", 13.0, on, film.SECONDARY)
+                }
+            }
+        }
+    }
+}
+
+// Made-up content, for pictures and for the demo of the app.
+
+pub fn demo_sign(now: f64) -> State { State { started: true, sign: .Some(Sign { text: "Hold ⌘Q to quit Safari", from: now, seconds: 0.7 }) } }
+
+pub fn demo_inspector(searching: bool) -> State {
+    let combo = launcher.Combo { code: 40, mods: launcher.COMMAND }
+    let users: Vec<str> = if searching { [] } else { ["Notes: Link", "Safari: Search the Web", "Calendar: Show Invitations"] }
+    State { started: true, may: true, inspector: .Some(Inspector { combo: .Some(combo), own: ["Launcher"], users, searching }) }
+}
+
+/// The settings with a few apps on their lists.
+pub fn demo_settings() -> State {
+    State {
+        started: true, may: true, extension: .On
+        apps: [
+            Named { id: "com.apple.Terminal", name: "Terminal", path: "" }, Named { id: "com.apple.Safari", name: "Safari", path: "" }
+            Named { id: "com.apple.Notes", name: "Notes", path: "" }
+        ]
+    }
+}

@@ -1,0 +1,91 @@
+namespace daylight
+
+test "the tile fills up to three cities with defaults that are not there yet" {
+    assert zones_to_add([], "Asia/Ho_Chi_Minh") == ["Europe/London", "America/New_York", "Asia/Tokyo"]
+    assert zones_to_add(["Asia/Tokyo"], "Europe/London") == ["America/New_York", "America/Los_Angeles"]
+    assert zones_to_add(["a", "b", "c", "d"], "") == []
+    assert (cities_shown(true), cities_shown(false)) == (3, 2)
+}
+
+test "the menu marks the city a place is, and none for a place from the globe" {
+    assert chosen_city("Asia/Kolkata", "Mumbai") == "Asia/Kolkata"
+    assert chosen_city("Asia/Kolkata", "Delhi") == ""
+    assert CITIES.len() == 21
+}
+
+test "dragging moves by quarter hours from where it began" {
+    let c = Converter {}
+    assert c.drag(12.0, 1.0)
+    assert c.offset == 30
+    // Not far enough for another step.
+    assert !c.drag(12.4, 1.0)
+    assert c.drag(-5.0, 1.0)
+    assert c.offset == -15
+    c.end_drag()
+    assert c.drag(10.0, 2.0)
+    assert c.offset == 0
+}
+
+test "half a step of a drag counts as a whole one, both ways" {
+    for (width, minutes) in [(2.4f64, 0i64), (2.5, 15), (12.5, 45), (-2.5, -15), (-12.5, -45)] {
+        let c = Converter {}
+        c.drag(width, 1.0)
+        assert c.offset == minutes
+    }
+}
+
+test "the tile moves two days at the most" {
+    let c = Converter {}
+    assert c.drag(100_000.0, 1.0)
+    assert c.offset == 2_880
+    assert !c.move_by(1)
+    assert c.back_to_now()
+    assert !c.back_to_now()
+}
+
+test "scrolling carries on until it makes a step" {
+    let c = Converter {}
+    assert !c.scroll(Scroll { x: 0.0, y: 5.0, precise: true })
+    assert c.scroll(Scroll { x: 0.0, y: 5.0, precise: true })
+    assert c.offset == 15
+    c.end_scroll()
+    assert !c.scroll(Scroll { x: 0.0, y: 7.9, precise: true })
+    assert c.scroll(Scroll { x: 0.0, y: 0.1, precise: true })
+}
+
+test "fingers up or right move it later, whichever way the content goes" {
+    for (x, y, natural) in [(0.0f64, 16.0f64, false), (-16.0, 0.0, false), (0.0, -16.0, true), (16.0, 0.0, true)] {
+        let c = Converter {}
+        assert c.scroll(Scroll { x, y, natural, precise: true })
+        assert c.offset == 30
+    }
+    // A wheel counts lines, ten points each.
+    let c = Converter {}
+    assert c.scroll(Scroll { x: 0.0, y: -1.0 })
+    assert c.offset == -15
+}
+
+test "away from now the time stands on a quarter hour" {
+    let now = utc("2026-06-01 09:07:30")
+    assert Converter {}.target(now) == now
+    assert Converter { offset: 30 }.target(now) == utc("2026-06-01 09:30:00")
+    assert Converter { offset: -15 }.target(now) == utc("2026-06-01 08:45:00")
+}
+
+test "the first line tells how far it has moved" {
+    assert [offset_text(m) for m in [15i64, -15, 120, 150, -2_880]] == ["+15M", "−15M", "+2H", "+2H 30M", "−48H"]
+    assert Converter { offset: 15 }.name("Hanoi", true) == "+15M"
+    assert Converter { offset: 15 }.name("Johannesburg", false) == "Joburg"
+    assert Converter {}.name("Ho Chi Minh City", true) == "HCMC"
+    assert Converter {}.name("Hanoi", true) == "Hanoi"
+}
+
+test "a city shows its weekday when it is not today there" {
+    let (here, there) = (zone(HO_CHI_MINH), zone(NEW_YORK))
+    let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let morning = utc("2026-06-01 02:00:00")
+    assert other_day(there, morning, here, morning, names) == .Some("SUN")
+    assert other_day(here, morning, here, morning, names) is .None
+    let evening = utc("2026-06-01 13:00:00")
+    assert other_day(there, evening, here, evening, names) is .None
+}

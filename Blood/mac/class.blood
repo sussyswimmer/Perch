@@ -1,0 +1,32 @@
+/// Objective-C classes made in Blood: the delegates and targets macOS calls back.
+///
+/// A class is a parent, a name and a few methods whose bodies are `@c_fn` functions. What an object
+/// has to remember hangs on it as named numbers, so a callback finds its data without touching memory.
+namespace mac
+
+pub shareable extern service Class {
+    fn pair(parent: objc.ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<objc.ObjcClass> = "objc_allocateClassPair"
+    fn register(c: objc.ObjcClass) = "objc_registerClassPair"
+    fn add_act(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_ask(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_know(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(Obj, objc.ObjcSel) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn attach(o: Obj, key: objc.ObjcSel, value: Obj, policy: u64) = "objc_setAssociatedObject"
+    fn attached(o: Obj, key: objc.ObjcSel) -> Option<Obj> = "objc_getAssociatedObject"
+    /// The same as in `objc.Runtime`, which no worker may use. Any thread may ask for a name.
+    fn selector(name: std.ffi.CStr) -> objc.ObjcSel = "sel_registerName"
+    @objc("new") fn fresh(c: objc.ObjcClass) -> Obj
+    @objc("respondsToSelector:") fn responds(o: Obj, s: objc.ObjcSel) -> bool
+}
+
+priv const RETAIN: u64 = 1
+
+pub fn known_class(name: std.ffi.CStr) -> Option<objc.ObjcClass> needs { objc.Runtime } { objc.Runtime.get_class(name) }
+
+/// Remembers `value` on `o` under `name`.
+pub fn remember(o: Obj, name: std.ffi.CStr, value: i64) needs { Class, Value } {
+    Class.attach(o, Class.selector(name), int(value), RETAIN)
+}
+
+pub fn recall(o: Obj, name: std.ffi.CStr) -> i64 needs { Class, Value } {
+    match Class.attached(o, Class.selector(name)) { .Some(n) => Value.i64_of(n), .None => 0 }
+}

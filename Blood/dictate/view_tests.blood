@@ -1,0 +1,103 @@
+/// The pill and the page under a pointer, and the numbers behind the lines.
+namespace dictate
+
+priv struct Held { s: State, p: prefs.Table, w: world.World, got: Vec<Msg> = [] }
+
+priv fn heard(mut h: Held, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { h.got.push(move m); c }
+priv fn page(h: Held, mut v: ui.View<Msg>) { pane("dictation", h.s, h.p, h.w, mut v, { move m => m }) }
+
+priv fn sit() -> Held {
+    let w = world.World.new(1_794_561_600.0)
+    w.demo = true
+    let p = prefs.Table.new()
+    // The window ring has the same key, so the page warns of it.
+    p.set_flag(prefs.RING_ENABLED, true)
+    p.set_word(prefs.RING_TRIGGER, "rightCommand")
+    Held { s: demo(w), p, w }
+}
+
+priv fn click(mut h: Held, x: f32, y: f32) -> Vec<Msg> {
+    let g = ui.Scene.open<Msg>(1024, 543.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = g.step_with(h, mut sh, ui.OutlineText {}, page)
+    g.input_with(mut h, .Down { x, y }, page, heard)
+    g.input_with(mut h, .Up { x, y }, page, heard)
+    std.mem.replace(mut h.got, [])
+}
+
+test "every control of the page does what it says" {
+    let h = sit()
+    assert click(mut h, 482.0, 27.0) == [Msg.Turn(true)]
+    assert click(mut h, 460.0, 125.0) == [Msg.Remove]
+    assert click(mut h, 424.0, 222.0) == [Msg.KeyMenu]
+    assert click(mut h, 492.0, 518.0) == [Msg.OpenAddress("https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3")]
+    assert click(mut h, 492.0, 568.0) == [Msg.OpenAddress("https://huggingface.co/moondream/parakeet-ultra")]
+    assert click(mut h, 492.0, 618.0) == [Msg.OpenAddress("https://huggingface.co/FluidInference/parakeet-ultra-coreml")]
+    assert click(mut h, 460.0, 667.0) == [Msg.OpenLicense]
+    h.s.model = .Missing
+    h.s.stand = Stand { installed: false, trusted: false, microphone: .NotAsked }
+    assert click(mut h, 460.0, 125.0) == [Msg.Fetch]
+    assert click(mut h, 462.0, 370.0) == [Msg.AskMicrophone]
+    assert click(mut h, 462.0, 420.0) == [Msg.AskTrust]
+    h.s.stand.microphone = .Refused
+    assert click(mut h, 462.0, 370.0) == [Msg.OpenMicrophone]
+    h.s.model = .Downloading(0.5)
+    assert click(mut h, 460.0, 125.0) == [Msg.CancelFetch]
+    h.s.model = .Failed("No")
+    assert click(mut h, 460.0, 174.0) == [Msg.Fetch]
+}
+
+test "the lines follow the voice, and a pulse runs along them while words are written" {
+    // Worked out by hand from the formulas at the time 0.
+    let quiet = Voice { level: 0.0 }
+    for i in 0..LINES { assert quiet.height(i) == 0.14 }
+    let loud = Voice { level: 1.0 }
+    assert (loud.height(5) - (0.72 + 0.28 * (8.5f64).sin())).abs() < 0.000001
+    assert (loud.height(0) - (0.4 + 0.6 * (std.f64.PI / 22.0).sin()) * 0.72).abs() < 0.000001
+    // After a quarter of a second the pulse stands on the first line, and after 17 steps it is back.
+    for at in [0.25f64, 0.25 + 17.0 / 12.0] {
+        let writing = Voice { writing: true, at }
+        assert (writing.height(0) - 0.88).abs() < 0.000001 && (writing.height(1) - (0.18 + 0.7 * (-0.4f64).exp())).abs() < 0.000001
+    }
+}
+
+test "the pill stands above the dock on the first display, and low on the others" {
+    let w = world.World.new(0.0)
+    let p = prefs.Table.new()
+    p.set_flag(prefs.DOCK_ENABLED, true)
+    p.set_flag(prefs.AUTOHIDE, false)
+    let first = place.Display { id: 1, frame: place.Rect { w: 1441.0, h: 900.0 }, visible: place.Rect { w: 1441.0, h: 875.0 } }
+    let second = place.Display { id: 2, frame: place.Rect { x: 1441.0, y: -100.0, w: 1920.0, h: 1080.0 }, visible: place.Rect { x: 1441.0, y: -60.0, w: 1920.0, h: 1000.0 } }
+    w.displays = [first.clone(), second.clone()]
+    w.bar.rect = place.Rect { x: 300.0, y: 8.0, w: 800.0, h: 72.0 }
+    assert pill_place(first, p, w) == place.Rect { x: 461.0, y: 84.0, w: 520.0, h: 80.0 }
+    assert pill_place(second, p, w) == place.Rect { x: 2141.0, y: -56.0, w: 520.0, h: 80.0 }
+    p.set_flag(prefs.AUTOHIDE, true)
+    assert pill_place(first, p, w).y == 4.0
+    p.set_flag(prefs.AUTOHIDE, false)
+    w.bar.away = true
+    assert pill_place(first, p, w).y == 4.0
+    w.bar.away = false
+    p.set_flag(prefs.DOCK_ENABLED, false)
+    assert pill_place(first, p, w).y == 4.0
+}
+
+test "a screen reader hears what the pill shows" {
+    let told = [f.told() for f in faces()]
+    assert told == ["Listening, into Notes", "Listening, into Notes, press Return to paste", "Writing, into Notes", "Done, into Notes"]
+    assert Face { phase: .Listening }.told() == "Listening"
+}
+
+test "nothing moves while nobody can see it" {
+    let w = world.World.new(0.0)
+    let s = demo(w)
+    assert s.beats(w)
+    s.pill.up = false
+    assert !s.beats(w)
+    s.pill.up = true
+    s.phase = .Idle
+    assert !s.beats(w)
+    s.phase = .Writing
+    w.asleep = true
+    assert s.beats(w) == false
+}

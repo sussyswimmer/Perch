@@ -1,0 +1,78 @@
+namespace mac_views
+
+test "places in the text count the way macOS counts, also behind a smiley" {
+    assert units_of("") == 0
+    assert units_of("naïve 日本") == 8
+    assert units_of("😀a") == 3
+    assert line_starts("") == [0]
+    assert line_starts("😀\nab\n\nc") == [0, 3, 6, 7]
+}
+
+test "a place falls on the line it stands on" {
+    let starts = line_starts("one\ntwo\n\nlast")
+    for (place, line) in [(0u64, 0u64), (3, 0), (4, 1), (7, 1), (8, 2), (9, 3), (13, 3), (999, 3)] {
+        assert line_at(starts, place) == line
+    }
+    assert line_at([], 5) == 0
+}
+
+test "a line's range leaves its newline out" {
+    let text = "one\n\nlast"
+    let (starts, total) = (line_starts(text), units_of(text))
+    assert line_range(starts, 0, total) == .Some(Range { start: 0, count: 3 })
+    assert line_range(starts, 1, total) == .Some(Range { start: 4, count: 0 })
+    assert line_range(starts, 2, total) == .Some(Range { start: 5, count: 4 })
+    assert line_range(starts, 3, total) == .None
+    // Starts kept from before the text got shorter.
+    assert line_range(starts, 2, 2) == .Some(Range { start: 2, count: 0 })
+}
+
+test "a selection that ends behind a newline leaves the next line alone" {
+    let starts = line_starts("one\ntwo\nthree")
+    assert lines_touched(starts, Range { start: 1, count: 0 }) == .None
+    assert lines_touched(starts, Range { start: 0, count: 4 }) == .Some((0, 1))
+    assert lines_touched(starts, Range { start: 0, count: 5 }) == .Some((0, 2))
+    assert lines_touched(starts, Range { start: 5, count: 8 }) == .Some((1, 3))
+}
+
+test "text from other apps gets newlines and no stray marks" {
+    assert clean_lines("a\r\nb\rc\u{2028}d\u{2029}e\u{0085}f") == "a\nb\nc\nd\ne\nf"
+    assert clean_lines("a${CHIP_MARK}b\0c") == "abc"
+    assert clean_lines("as it was\n") == "as it was\n"
+    assert !needs_cleaning("plain\ntext") && needs_cleaning("old\rMac") && needs_cleaning("a\0")
+}
+
+test "the chips of a line are found where they stand" {
+    assert marks_in("a $CHIP_MARK 😀$CHIP_MARK") == [2, 6]
+    assert marks_in("none").is_empty()
+}
+
+test "a changed line has another number and the others keep theirs" {
+    let (a, b) = (line_sums("rent 900\nfood 300\n"), line_sums("rent 900\nfood 301\n"))
+    assert a.len() == 3 && b.len() == 3
+    assert a[0] == b[0] && a[1] != b[1] && a[2] == b[2]
+}
+
+test "answers stay with their lines while new ones are worked out" {
+    let old: Vec<u64> = [1, 2, 3, 4]
+    // Nothing changed; one edited; one added between; the second taken out; two new at the end.
+    assert follow(old, old) == [.Some(0), .Some(1), .Some(2), .Some(3)]
+    assert follow(old, [1, 9, 3, 4]) == [.Some(0), .Some(1), .Some(2), .Some(3)]
+    assert follow(old, [1, 2, 9, 3, 4]) == [.Some(0), .Some(1), .None, .Some(2), .Some(3)]
+    assert follow(old, [1, 3, 4]) == [.Some(0), .Some(2), .Some(3)]
+    assert follow(old, [1, 2, 3, 4, 5, 6]) == [.Some(0), .Some(1), .Some(2), .Some(3), .None, .None]
+    assert follow([], [1, 2]) == [.None, .None]
+    assert follow(old, []).is_empty()
+}
+
+test "the same line written twice does not confuse what stays" {
+    assert follow([7, 7], [7, 7, 7]) == [.Some(0), .Some(1), .None]
+    assert follow([7, 7, 7], [7]) == [.Some(0)]
+}
+
+test "a heading starts with a hash and a space" {
+    assert is_heading("# Trip") && is_heading("  # Trip") && is_heading("#")
+    assert !is_heading("#trip 40") && !is_heading("12 # x") && !is_heading("")
+    assert heading_marks("# Trip") == 2
+    assert heading_marks("Trip") == 0
+}

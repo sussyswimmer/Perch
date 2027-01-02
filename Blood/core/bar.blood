@@ -1,0 +1,138 @@
+/// The bar, the pointer and the popovers, as every feature sees them.
+namespace core
+
+/// A click on the button of an open popover closes it from outside first. So soon after that the button
+/// does not open it again.
+priv const SAME_CLICK: f64 = 0.25
+/// The app waits while a menu is open. A look at the pointer from right before it opened is known after
+/// that, but with the time it was made, which is never this long after the menu was asked for.
+priv const MENU_LEAST: f64 = 0.1
+
+/// The features that have to know where the pointer is, and the popover that closes with a click beside it.
+pub fn State.needs_pointer(s: State) -> bool {
+    s.dock.needs_pointer(s.prefs) || s.world.popover is .Some(_)
+        || s.hover.needs_pointer(s.world) || library.needs_pointer(s.library, s.world) || music.needs_pointer(s.music, s.world) || notch.needs_pointer(s.notch, s.world)
+        || windowing.needs_pointer(s.windowing, s.world) || berth.needs_pointer(s.berth, s.prefs)
+}
+
+/// A menu opens at the pointer. One that opens out of the popover or the panel is a part of it, and
+/// what is clicked there is no click beside it.
+fn State.menu_opens(mut s: State) {
+    let (x, y) = (s.world.pointer.x, s.world.pointer.y)
+    let panel = s.library.panel.open && s.library.panel.rect.holds(x, y)
+    if panel || s.world.popover is .Some(p) && p.rect.holds(x, y) { s.menu_at = s.world.now() }
+}
+
+fn State.look_at_pointer(mut s: State, x: f64, y: f64, pressed: bool, clicks: u64) needs { layout.Ids } {
+    if s.menu_at != 0.0 && s.world.now() - s.menu_at > MENU_LEAST {
+        s.menu_at = 0.0
+        s.clicks = .None
+        s.library.panel.clicks = .None
+    }
+    s.world.pointer = place.Point { x, y }
+    s.world.pressed = pressed
+    s.world.clicks = clicks
+    s.to_dock(.Pointer { x, y })
+    if s.world.popover is .Some(p) {
+        let before = s.clicks
+        s.clicks = .Some(clicks)
+        if before is .Some(n) && n != clicks && !p.rect.holds(x, y) { s.close_popover() }
+    }
+    s.hear(.Pointer)
+}
+
+/// Writes down where the bars and their pieces are, and tells the features when something moved. True when
+/// there was something to tell.
+fn State.see_bar(mut s: State) -> bool needs { layout.Ids } {
+    let (now, more) = (s.bar(), s.berth.bars(s.dock, s.prefs))
+    if now == s.world.bar && more == s.world.bars { return false }
+    let hover = now.over != s.world.bar.over || [b.over.clone() for b in more] != [b.over.clone() for b in s.world.bars]
+    let moved = at_rest(now) != at_rest(s.world.bar) || [at_rest(b) for b in more] != [at_rest(b) for b in s.world.bars]
+    s.world.bar = move now
+    s.world.bars = move more
+    if moved {
+        s.follow_popover()
+        s.hear(.Bar)
+    }
+    if hover { s.hear(.Hover) }
+    true
+}
+
+/// A bar without what the pointer does on it.
+priv fn at_rest(b: world.Bar) -> world.Bar { world.Bar { over: "", aim: "", ..b.clone() } }
+
+/// A part of a window on the screen. `corner` is the window's upper left one.
+priv fn on_screen(r: ui.Rect, corner: place.Point) -> place.Rect {
+    place.Rect { x: corner.x + r.x.to_f64(), y: corner.y - (r.y + r.h).to_f64(), w: r.w.to_f64(), h: r.h.to_f64() }
+}
+
+priv fn State.spot(s: State, one: dock.Piece, rect: place.Rect) -> world.Spot {
+    let spot = world.Spot { id: one.id.clone(), kind: one.kind, path: one.path.clone(), rect }
+    // Before the app behind the path was looked up there is only the path, and that is no name.
+    if one.kind == .App && s.dock.names.contains(one.path) { spot.bundle_id = s.dock.bundle(one.path); spot.name = s.dock.name(one.path) }
+    spot
+}
+
+/// The upper left corner of the dock's window on the screen.
+priv fn State.corner(s: State) -> place.Point {
+    let all = s.world.first_display().frame
+    let size = s.dock.window_size(s.prefs)
+    place.Point { x: all.x + ((all.w.to_f32() - size.w) / 2.0).to_f64(), y: all.y + size.h.to_f64() }
+}
+
+/// True while something stands over the numbered keys of the Spaces. They make room for every card, and
+/// for a preview or a popover where it would lie on them.
+fn State.covers_keys(s: State) -> bool {
+    if s.hover.is_up() { return true }
+    let keys = on_screen(s.dock.keys_place(s.prefs), s.corner())
+    if s.world.popover is .Some(p) && p.rect.shared(keys) > 0.0 { return true }
+    if s.hover.preview_rect(s.prefs, s.world) is .Some(r) { r.shared(keys) > 0.0 } else { false }
+}
+
+priv fn State.bar(s: State) -> world.Bar {
+    let corner = s.corner()
+    let (pieces, bar, radius) = s.dock.pieces(s.prefs)
+    // A dock that is switched off has no tiles to see: what feeds them rests, and what hangs on one closes.
+    if !s.prefs.flag(prefs.DOCK_ENABLED) {
+        return world.Bar { rect: on_screen(bar, corner), radius, side: s.dock.icon_size(s.prefs), look: .Some(s.dock.look()), away: true }
+    }
+    world.Bar {
+        rect: on_screen(bar, corner), radius, side: s.dock.icon_size(s.prefs), look: .Some(s.dock.look())
+        spots: [s.spot(one, on_screen(one.rect, corner)) for one in pieces]
+        left_out: [one.kind for one in s.dock.layout.tiles() if !pieces.any({ p => p.id == one.id })]
+        over: s.dock.over.clone(), aim: s.dock.aim.clone(), away: s.dock.hidden, busy: s.dock.editing || s.dock.drag is .Some(_)
+    }
+}
+
+fn State.toggle_popover(mut s: State, name: str, by: world.Anchor, w: f64, h: f64) needs { layout.Ids } {
+    if s.world.shows(name) { s.close_popover(); return }
+    if s.closed == name && s.world.now() - s.closed_at < SAME_CLICK { return }
+    s.close_popover()
+    s.clicks = .None
+    s.put_popover(name, by, w, h)
+}
+
+/// Puts the popover where it belongs, or closes it when what it hangs on is gone.
+fn State.put_popover(mut s: State, name: str, by: world.Anchor, w: f64, h: f64) needs { layout.Ids } {
+    let Option.Some(rect) = s.world.popover_place(by, w, h) else { s.close_popover(); return }
+    let next = world.Popover { name: name.clone(), by: by.clone(), rect }
+    if s.world.popover == .Some(next.clone()) { return }
+    s.world.popover = .Some(move next)
+    s.dock.held = true
+    s.redraw = true
+    s.hear(.Popover)
+}
+
+priv fn State.follow_popover(mut s: State) needs { layout.Ids } {
+    if s.world.popover.clone() is .Some(p) { s.put_popover(p.name, p.by, p.rect.w, p.rect.h) }
+}
+
+fn State.close_popover(mut s: State) needs { layout.Ids } {
+    let Option.Some(p) = s.world.popover.clone() else { return }
+    s.closed = p.name.clone()
+    s.closed_at = s.world.now()
+    s.world.popover = .None
+    s.dock.held = false
+    s.redraw = true
+    s.hear(.Popover)
+}

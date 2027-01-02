@@ -1,0 +1,194 @@
+/// Dates and times of day in a line: "June 20th, 2027", "20 June", "2026-06-20", "next friday",
+/// "9:30am".
+namespace tally
+
+fn Reader.moment(mut r: Reader, at: f64, kind: Moment, from: u64, to: u64) -> Option<u64> {
+    r.add(.Moment(Amount.at(at, kind)), from, to)
+    r.colour(from, to, .Number)
+    .Some(to)
+}
+
+/// A time of day today.
+fn Reader.time(mut r: Reader, e: Engine, second: i64, from: u64, to: u64) -> Option<u64> {
+    r.moment(time_of_day(e.zone, wall(e.zone, e.now).day, second).to_f64(), .Time, from, to)
+}
+
+/// A word that is a date or a time, or starts one. None when it does not, so "may" stays a word
+/// unless a day follows it.
+fn Reader.date_words(mut r: Reader, e: Engine, i: u64) -> Option<u64> {
+    if i > 0 && (r.is_letter(i - 1) || r.is_digit(i - 1)) { return .None }
+    // Most words are not dates: the first letters rule them out before the word is copied.
+    if i + 2 >= r.end || !starts_date(r.code(i), r.code(i + 1), r.code(i + 2)) { return .None }
+    let j = r.letters_end(i)
+    let first = r.low_slice(i, j)
+    if !is_date_word(first) || j < r.end && (r.is_digit(j) || is_apostrophe(r.code(j))) { return .None }
+    let today = start_of_day(e.zone, e.now)
+    match first {
+        "today" => return r.moment(today, .Day, i, j)
+        "tomorrow" => return r.moment(moved(e.zone, today, .Days, 1), .Day, i, j)
+        "yesterday" => return r.moment(moved(e.zone, today, .Days, -1), .Day, i, j)
+        "now" => return r.moment(e.now, .Both, i, j)
+        "noon" | "midday" => return r.moment(today + 43200.0, .Time, i, j)
+        "midnight" => return r.moment(today, .Time, i, j)
+        // "next friday" is the first one after today, "last friday" the one before, "this friday"
+        // today or after.
+        "next" | "last" | "this" => {
+            let start = r.after_spaces(j)
+            let stop = r.letters_end(start)
+            let weekday = weekday_word(r.low_slice(start, stop))?
+            let direction: Direction = if first == "next" { .After } else if first == "last" { .Before } else { .OnOrAfter }
+            return r.moment(nearest(e.zone, weekday, today, direction), .Day, i, stop)
+        }
+        _ => {}
+    }
+    if weekday_word(first) is .Some(weekday) { return r.moment(nearest(e.zone, weekday, today, .OnOrAfter), .Day, i, j) }
+    let month = month_word(first)?
+    let k = r.after_spaces(j)
+    let stop = std.num.min(r.digits_end(k), k + 3)
+    if stop == k { return .None }
+    let day = r.whole_number(k, stop)
+    if day < 1 || day > 31 { return .None }
+    k = r.after_ordinal(stop)
+    if k < r.end && (r.is_letter(k) || r.is_digit(k) || r.code(k) == r.decimal || r.code(k) == ':') { return .None }
+    r.day(e, .None, month, day, i, k)
+}
+
+/// A day of a month, in the year written after it or else this year.
+fn Reader.day(mut r: Reader, e: Engine, year: Option<i64>, month: i64, day: i64, from: u64, to: u64) -> Option<u64> {
+    let stop = to
+    let shown = year ?? Civil.from_days(wall(e.zone, e.now).day).year
+    if year is .None && r.year_after(to) is .Some(found) {
+        shown = found.year
+        stop = found.stop
+    }
+    let at = day_of(e.zone, shown, month, day)?
+    r.moment(at, .Day, from, stop)
+}
+
+/// "2026-06-20", "20 June", "9:30am", "14:45", "3pm": a date or a time that starts with digits.
+fn Reader.date_digits(mut r: Reader, e: Engine, i: u64) -> Option<u64> {
+    if i > 0 && (r.is_letter(i - 1) || r.is_digit(i - 1) || r.code(i - 1) == r.decimal || r.code(i - 1) == r.group) { return .None }
+    let j = r.digits_end(i)
+    // ISO 8601: 2026-06-20
+    if j - i == 4 && j + 5 < r.end && r.code(j) == '-' && r.has_two_digits(j + 1) && r.code(j + 3) == '-' && r.has_two_digits(j + 4)
+        && !(j + 6 < r.end && r.is_digit(j + 6)) {
+        let (month, day) = (r.whole_number(j + 1, j + 3), r.whole_number(j + 4, j + 6))
+        if day_of(e.zone, r.whole_number(i, j), month, day) is .Some(at) { return r.moment(at, .Day, i, j + 6) }
+    }
+    if j - i > 2 || j >= r.end { return .None }
+    let first = r.whole_number(i, j)
+    if r.code(j) != ':' {
+        // A plain number is the usual case: only a colon, am or pm, or a month can follow a date's digits.
+        let at = r.after_spaces(r.after_ordinal(j))
+        if at >= r.end || at - j > 4 || !can_follow_day(r.code(at)) { return .None }
+    } else if j + 2 < r.end && r.has_two_digits(j + 1) && !(j + 3 < r.end && r.is_digit(j + 3)) {
+        // A clock time: 9:30, 14:45:10, 9:30am, 9:30 pm.
+        let (k, hour) = (j + 3, first)
+        let minute = r.whole_number(j + 1, j + 3)
+        let second: i64 = 0
+        if k + 2 < r.end && r.code(k) == ':' && r.has_two_digits(k + 1) && !(k + 3 < r.end && r.is_digit(k + 3)) {
+            second = r.whole_number(k + 1, k + 3)
+            k += 3
+        }
+        if r.meridiem(k) is .Some(half) {
+            if hour < 1 || hour > 12 { return .None }
+            hour = hour % 12 + half.hours
+            k = half.stop
+        }
+        if hour > 23 || minute > 59 || second > 59 { return .None }
+        if k < r.end && (r.is_letter(k) || r.is_digit(k) || r.code(k) == ':') { return .None }
+        return r.time(e, hour * 3600 + minute * 60 + second, i, k)
+    }
+    // 3pm, 3 pm
+    if first >= 1 && first <= 12 && r.meridiem(j) is .Some(half) { return r.time(e, (first % 12 + half.hours) * 3600, i, half.stop) }
+    // 20 June, 20th June 2027. "dec" after a number is "as dec", not December.
+    if first < 1 || first > 31 { return .None }
+    let start = r.after_spaces(r.after_ordinal(j))
+    let stop = r.letters_end(start)
+    let word = r.low_slice(start, stop)
+    if word == "dec" || stop < r.end && r.is_digit(stop) { return .None }
+    r.day(e, .None, month_word(word)?, first, i, stop)
+}
+
+fn Reader.has_two_digits(r: Reader, i: u64) -> bool { i + 1 < r.end && r.is_digit(i) && r.is_digit(i + 1) }
+
+/// The number a few digits make.
+fn Reader.whole_number(r: Reader, from: u64, to: u64) -> i64 {
+    let out: i64 = 0
+    for i in from..to { out = out * 10 + (r.code(i) - 48).to_i64() }
+    out
+}
+
+/// Past the "th" of "20th", when that is all the letters there.
+fn Reader.after_ordinal(r: Reader, i: u64) -> u64 {
+    let stop = r.letters_end(i)
+    if stop == i + 2 && is_ordinal(r.low_slice(i, stop)) { stop } else { i }
+}
+
+@derive(Copy)
+priv struct Year {
+    year: i64
+    stop: u64
+}
+
+/// A year written after a day, with or without a comma: "June 20, 2027".
+fn Reader.year_after(r: Reader, i: u64) -> Option<Year> {
+    let j = r.after_spaces(if i < r.end && r.code(i) == ',' { i + 1 } else { i })
+    if r.digits_end(j) != j + 4 { return .None }
+    if j + 4 < r.end && (r.is_letter(j + 4) || r.code(j + 4) == r.decimal) { return .None }
+    let year = r.whole_number(j, j + 4)
+    if year >= 1900 && year <= 2200 { .Some(Year { year, stop: j + 4 }) } else { .None }
+}
+
+/// The half of the day: none or twelve hours to add.
+@derive(Copy)
+priv struct Half {
+    hours: i64
+    stop: u64
+}
+
+/// "am" or "pm", after at most one space: "9:30am", "3 pm", "5 p.m.".
+fn Reader.meridiem(r: Reader, i: u64) -> Option<Half> {
+    let j = if i < r.end && r.code(i) == ' ' { i + 1 } else { i }
+    if j >= r.end { return .None }
+    let hours: i64 = match r.code(j) {
+        'a' | 'A' => 0
+        'p' | 'P' => 12
+        _ => return .None
+    }
+    let dotted = j + 1 < r.end && r.code(j + 1) == '.'
+    let k = if dotted { j + 2 } else { j + 1 }
+    if k >= r.end || r.code(k) != 'm' && r.code(k) != 'M' { return .None }
+    k += 1
+    if dotted && k < r.end && r.code(k) == '.' { k += 1 }
+    if k < r.end && (r.is_letter(k) || r.is_digit(k)) { return .None }
+    .Some(Half { hours, stop: k })
+}
+
+/// The letters an am, a pm or a month can start with.
+priv fn can_follow_day(code: u32) -> bool {
+    match code | 0x20 {
+        'a' | 'p' | 'j' | 'f' | 'm' | 's' | 'o' | 'n' | 'd' => code < 128
+        _ => false
+    }
+}
+
+/// Whether three letters start a word of the calendar.
+priv fn starts_date(a: u32, b: u32, c: u32) -> bool {
+    if a > 127 || b > 127 || c > 127 { return false }
+    STARTS.contains((a | 0x20) << 16 | (b | 0x20) << 8 | c | 0x20)
+}
+
+priv const DATE_STARTS: str = "jan feb mar apr may jun jul aug sep oct nov dec sun mon tue wed thu fri sat tod tom yes now noo mid nex las thi"
+
+priv fn first_letters() -> std.Set<u32> {
+    let out = std.Set.new<u32>()
+    for word in move std.text.split(DATE_STARTS, " ") {
+        let code: u32 = 0
+        for c in word.chars() { let letter: u32 = c; code = code << 8 | letter }
+        out.insert(code)
+    }
+    out
+}
+
+priv const STARTS: std.Set<u32> = first_letters()

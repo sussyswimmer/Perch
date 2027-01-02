@@ -1,0 +1,213 @@
+/// Native text fields, for the places where `ui`'s own field is not enough.
+///
+/// Used for: API keys (a secure field: no copying, no screen readers reading it out, secure keyboard
+/// entry while it has the keys), the launcher's search (it has to have the keys before the first
+/// frame is drawn and work with input methods), and dialogs of macOS that take a view of ours.
+namespace mac_views
+
+@derive(Copy, Eq, Show)
+pub enum FieldKind { Plain, Secure, Search }
+
+@derive(Copy, Eq, Show)
+pub enum Cutting { Head, Tail, None }
+
+/// How a field looks. The launcher's and the settings' have no frame of their own, since `ui` draws
+/// one around them; a dialog's has the system's.
+pub struct FieldSpec {
+    pub kind: FieldKind = .Plain
+    pub text: str = ""
+    pub hint: str = ""
+    pub hint_ink: Ink = Ink { alpha: 0.36 }
+    pub face: Face = Face {}
+    /// Nothing takes the system's own color, for a field with a frame in a dialog.
+    pub ink: Option<Ink> = .Some(Ink {})
+    pub framed: bool = false
+    pub cut: Cutting = .Head
+    /// What VoiceOver calls it.
+    pub label: str = ""
+    /// Keys the app acts on instead of the field. Return always comes as `Sent`.
+    pub keys: Vec<Key> = []
+}
+
+pub extern service Fields {
+    @objc_class("NSTextField") fn cls() -> objc.ObjcClass
+    @objc_class("NSSecureTextField") fn secure_cls() -> objc.ObjcClass
+    @objc_class("NSSearchField") fn search_cls() -> objc.ObjcClass
+    @objc("setBordered:") fn set_edge(f: mac.Obj, on: bool)
+    @objc("setBezeled:") fn set_bezel(f: mac.Obj, on: bool)
+    @objc("setDrawsBackground:") fn set_ground(f: mac.Obj, on: bool)
+    @objc("setFocusRingType:") fn set_ring(f: mac.Obj, kind: u64)
+    @objc("setFont:") fn set_font(f: mac.Obj, font: mac.Obj)
+    @objc("setTextColor:") fn set_ink(f: mac.Obj, color: mac.Obj)
+    @objc("setLineBreakMode:") fn set_cut(f: mac.Obj, kind: u64)
+    @objc("cell") fn cell(f: mac.Obj) -> Option<mac.Obj>
+    @objc("setUsesSingleLineMode:") fn set_single(cell: mac.Obj, on: bool)
+    @objc("setScrollable:") fn set_scrolls(cell: mac.Obj, on: bool)
+    @objc("setEditable:") fn set_open(f: mac.Obj, on: bool)
+    @objc("setSelectable:") fn set_selectable(f: mac.Obj, on: bool)
+    @objc("setEnabled:") fn set_live(f: mac.Obj, on: bool)
+    @objc("setStringValue:") fn set_text(f: mac.Obj, text: mac.Obj)
+    @objc("stringValue") fn text(f: mac.Obj) -> mac.Obj
+    @objc("setPlaceholderAttributedString:") fn set_hint(f: mac.Obj, rich: mac.Obj)
+    @objc("setPlaceholderString:") fn set_plain_hint(f: mac.Obj, text: mac.Obj)
+    @objc("currentEditor") fn editor(f: mac.Obj) -> Option<mac.Obj>
+    @objc("hasMarkedText") fn composing(editor: mac.Obj) -> bool
+    @objc("selectText:") fn select_all(f: mac.Obj, sender: Option<mac.Obj>)
+    @objc("setSelectedRange:") fn select(editor: mac.Obj, move r: Range)
+    @objc("setDelegate:") fn set_ear(f: mac.Obj, ear: Option<mac.Obj>)
+    @objc("setTarget:") fn set_target(f: mac.Obj, ear: Option<mac.Obj>)
+    @objc("setAction:") fn set_action(f: mac.Obj, s: objc.ObjcSel)
+    fn name_of(s: objc.ObjcSel) -> Option<std.ffi.CStr> = "sel_getName"
+    @c_symbol("perch_ear_changed") fn changed() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_ear_entered") fn entered() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_ear_left") fn left() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_ear_cleared") fn cleared() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_ear_key") fn key() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, objc.ObjcSel) -> bool>
+}
+
+/// A stretch of text in the units macOS counts text in (UTF-16).
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Range { pub start: u64 = 0, pub count: u64 = 0 }
+
+@c_fn("perch_ear_changed")
+pub fn ear_changed(me: mac.Obj, _cmd: objc.ObjcSel, _note: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, mac.Pipe, objc.Runtime } { line_of(me).say(.Changed, 0) }
+}
+
+@c_fn("perch_ear_entered")
+pub fn ear_entered(me: mac.Obj, _cmd: objc.ObjcSel, _note: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, mac.Pipe, objc.Runtime } { line_of(me).say(.Entered, 0) }
+}
+
+@c_fn("perch_ear_left")
+pub fn ear_left(me: mac.Obj, _cmd: objc.ObjcSel, _note: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, mac.Pipe, objc.Runtime } { line_of(me).say(.Left, 0) }
+}
+
+@c_fn("perch_ear_cleared")
+pub fn ear_cleared(me: mac.Obj, _cmd: objc.ObjcSel, _sender: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, mac.Pipe, objc.Runtime } { line_of(me).say(.Cleared, 0) }
+}
+
+@c_fn("perch_ear_key")
+pub fn ear_key(me: mac.Obj, _cmd: objc.ObjcSel, _field: Option<mac.Obj>, _editor: Option<mac.Obj>, command: objc.ObjcSel) -> bool {
+    provide { Fields, mac.Class, mac.Value, mac.Pipe, objc.Runtime } { take_key(me, command, true) }
+}
+
+/// Tells the loop of a key it asked for. False leaves the key to the text view.
+fn take_key(ear: mac.Obj, command: objc.ObjcSel, sends: bool) -> bool needs { Fields, mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+    let .Some(name) = Fields.name_of(command) else { return false }
+    let .Some(k) = key_named(name.to_str() ?? "") else { return false }
+    if sends && k == .Return { line_of(ear).say(.Sent, 0); return true }
+    if !among(k, mac.recall(ear, c"perchKeys")) { return false }
+    line_of(ear).say(.Pressed, std.arena.Ordinal.index(k).to_i64())
+    true
+}
+
+fn ear_class() -> Option<objc.ObjcClass> needs { Fields, Papers, Kinds, Later, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchEar") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Later.cls(), c"PerchEar") else { return .None }
+    let _ = Kinds.add_with(made, sel(c"controlTextDidChange:"), Fields.changed(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"controlTextDidBeginEditing:"), Fields.entered(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"controlTextDidEndEditing:"), Fields.left(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"searchFieldDidEndSearching:"), Fields.cleared(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchChanged:"), Fields.changed(), c"v@:@")
+    let _ = Kinds.add_field_command(made, sel(c"control:textView:doCommandBySelector:"), Fields.key(), c"B@:@@:")
+    let _ = Kinds.add_with(made, sel(c"textDidChange:"), Fields.changed(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"textDidBeginEditing:"), Fields.entered(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"textDidEndEditing:"), Fields.left(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchResized:"), Papers.resized(), c"v@:@")
+    let _ = Kinds.add_command(made, sel(c"textView:doCommandBySelector:"), Papers.command(), c"B@:@:")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Gives a field its listener, which lives as long as the field does.
+fn give_ear(f: mac.Obj, l: Line) -> Option<mac.Obj> needs { Fields, Papers, Kinds, Later, mac.Class, mac.Value, objc.Runtime } {
+    let .Some(c) = ear_class() else { return .None }
+    let ear = mac.Class.fresh(c)
+    tie(ear, l)
+    mac.Class.attach(f, sel(c"perchEar"), ear, 1)
+    mac.Value.release(ear)
+    .Some(ear)
+}
+
+/// A new field, not yet in a window. Its notes (`Changed`, `Entered`, `Left`, `Sent`, `Cleared`,
+/// `Pressed`) come to `box` marked `mark`; read the text with `text_of`. For the loop only.
+pub fn field(spec: FieldSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs { Fields, Papers, Faces, Views, Layers, Kinds, Later, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let kind = match spec.kind { .Plain => Fields.cls(), .Secure => Fields.secure_cls(), .Search => Fields.search_cls() }
+    let f = Views.init(Views.alloc(kind), objc.CgRect.zero())
+    let .Some(ear) = give_ear(f, line_to(box, mark)) else { mac.Value.release(f); return .None }
+    Fields.set_ear(f, .Some(ear))
+    // The clear button empties a search field without a change note; its action covers that.
+    if spec.kind == .Search {
+        Fields.set_target(f, .Some(ear))
+        Fields.set_action(f, sel(c"perchChanged:"))
+    }
+    dress_field(f, spec)
+    let v = native(f)
+    set_field_keys(v, spec.keys)
+    set_text(v, spec.text)
+    if spec.label != "" { name_view(v, spec.label) }
+    .Some(v)
+}
+
+fn dress_field(f: mac.Obj, spec: FieldSpec) needs { Fields, Faces, Views, Layers, mac.Value, mac.Text } {
+    if !spec.framed {
+        Fields.set_edge(f, false)
+        Fields.set_bezel(f, false)
+        Fields.set_ground(f, false)
+        Fields.set_ring(f, 1)
+    }
+    Fields.set_font(f, spec.face.font())
+    if spec.ink is .Some(i) { Fields.set_ink(f, color_of(i)) }
+    // Cutting at the head keeps the end of a long search in sight, where the caret is.
+    Fields.set_cut(f, match spec.cut { .Head => 3, .Tail => 4, .None => 2 })
+    if Fields.cell(f) is .Some(c) {
+        Fields.set_single(c, true)
+        Fields.set_scrolls(c, true)
+    }
+    set_hint(native(f), spec.hint, if spec.framed { Option.None } else { Option.Some((spec.face, spec.hint_ink)) })
+}
+
+/// The gray words of an empty field, with a look of their own or the system's. For the loop only.
+pub fn set_hint(v: Native, text: str, look: Option<(Face, Ink)>) needs { Fields, Faces, Views, Layers, mac.Value, mac.Text } {
+    let .Some(f) = v.obj() else { return }
+    match look {
+        .Some(l) => Fields.set_hint(f, rich(text, l.0, l.1))
+        .None => Fields.set_plain_hint(f, word(text))
+    }
+}
+
+/// Which keys the app acts on from now on. For the loop only.
+pub fn set_field_keys(v: Native, keys: [Key]) needs { mac.Class, mac.Value, objc.Runtime } {
+    let .Some(f) = v.obj() else { return }
+    if mac.Class.attached(f, sel(c"perchEar")) is .Some(ear) { mac.remember(ear, c"perchKeys", bits_of(keys)) }
+}
+
+/// What the field holds. Do not keep a secure field's text longer than it takes to store it.
+/// For the loop only.
+pub fn text_of(v: Native) -> str needs { Fields, mac.Text } {
+    match v.obj() { .Some(f) => mac.str_of(.Some(Fields.text(f))), .None => "" }
+}
+
+/// Puts text in a field, without a note. Nothing happens when it is there already or while an
+/// input method is in the middle of a word. For the loop only.
+pub fn set_text(v: Native, text: str) needs { Fields, mac.Text, mac.Value } {
+    let .Some(f) = v.obj() else { return }
+    if composing(v) || mac.str_of(.Some(Fields.text(f))) == text { return }
+    if mac.ns(text) is .Some(t) { Fields.set_text(f, t) }
+}
+
+/// True while an input method holds letters that are not text yet. Keys belong to it until then.
+/// For the loop only.
+pub fn composing(v: Native) -> bool needs { Fields } {
+    let .Some(f) = v.obj() else { return false }
+    match Fields.editor(f) { .Some(e) => Fields.composing(e), .None => false }
+}
+
+/// Selects all of a field's text and gives it the keys. For the loop only.
+pub fn select_field(v: Native) needs { Fields } { if v.obj() is .Some(f) { Fields.select_all(f, .None) } }
+
+/// Turns a field on or off. For the loop only.
+pub fn enable_field(v: Native, on: bool) needs { Fields } { if v.obj() is .Some(f) { Fields.set_live(f, on) } }

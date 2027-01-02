@@ -1,0 +1,45 @@
+/// What the launcher has to know of the Mac before it decides anything: Perch's own process, the app
+/// whose menus are shown, the Accessibility permission and the keyboard.
+namespace palette_mac
+
+pub shareable extern service Bars {
+    @objc("menuBarOwningApplication") fn owner(w: mac.Obj) -> Option<mac.Obj>
+}
+
+/// The app copies these into `palette.Beside` before every message of the launcher.
+@derive(Eq, Show)
+pub struct Near {
+    /// Perch itself, and the app whose menus are in the menu bar; 0 when there is none.
+    pub me: i32 = 0
+    pub menus: i32 = 0
+    /// Perch has Accessibility.
+    pub trusted: bool = false
+    pub keyboard: launcher.Keyboard = launcher.Keyboard.us()
+    /// The keys macOS holds for itself.
+    pub held: Vec<launcher.Combo> = []
+}
+
+/// What each key types, and the keys of macOS. Read seldom: it asks for each of the keys.
+@derive(Eq, Show)
+struct Keys { keyboard: launcher.Keyboard, held: Vec<launcher.Combo> }
+
+fn Keys.none() -> Keys { Keys { keyboard: launcher.Keyboard.us(), held: [] } }
+
+fn read_keys() -> Keys needs { Loop } {
+    Keys {
+        keyboard: keyboard_of(mac_input.typed_keys())
+        held: launcher.held_by_system([launcher.SystemKey { on: s.on, code: s.code, mods: s.mods } for s in mac_input.system_shortcuts()])
+    }
+}
+
+/// Without a layout of macOS the US one stands in, so that every key still has a name.
+fn keyboard_of(move typed: Vec<str>) -> launcher.Keyboard { if typed.is_empty() { launcher.Keyboard.us() } else { launcher.Keyboard { typed } } }
+
+/// A few small questions, so it can be asked before every message.
+pub fn near(h: Hands) -> Near needs { Loop } {
+    Near { me: mac_system.own_pid(), menus: menu_owner(), trusted: mac_windows.is_trusted(), keyboard: h.keys.keyboard.clone(), held: h.keys.held.clone() }
+}
+
+priv fn menu_owner() -> i32 needs { Loop } {
+    mac.pooled({ || match Bars.owner(mac.Workspace.shared(mac.Workspace.cls())) { .Some(app) => mac.Workspace.pid(app), .None => 0 } })
+}

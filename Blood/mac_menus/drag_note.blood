@@ -1,0 +1,87 @@
+/// What travels in a drag, and how a drag over one of Perch's windows is told to the loop.
+namespace mac_menus
+
+pub const FILE_TYPE: str = "public.file-url"
+pub const LINK_TYPE: str = "public.url"
+pub const TEXT_TYPE: str = "public.utf8-plain-text"
+
+/// One thing in a drag. An app gives as many forms of it as it has: a file, its address, its words.
+@derive(Eq, Show)
+pub struct Load {
+    /// The path of a file or folder.
+    pub file: str = ""
+    pub link: str = ""
+    pub text: str = ""
+    /// Forms only Perch knows: the name of the form, and its text.
+    pub own: Vec<Form> = []
+}
+
+@derive(Eq, Show)
+pub struct Form { pub kind: str, pub text: str }
+
+pub fn Load.form(l: Load, kind: str) -> Option<str> {
+    for f in l.own { if f.kind == kind { return .Some(f.text.clone()) } }
+    .None
+}
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Phase {
+    Entered
+    Moved
+    /// The drag left the window, or the user gave it up.
+    Left
+    Dropped
+}
+
+/// A drag over one of Perch's windows.
+@derive(Eq, Show)
+pub struct Drag {
+    pub phase: Phase
+    /// Where the pointer is, in points from the window's upper left corner.
+    pub x: f64
+    pub y: f64
+    /// It began in one of Perch's own windows.
+    pub from_perch: bool = false
+    /// What is in it. Only `Entered` and `Dropped` tell, and `Entered` tells of the first 50 things.
+    pub items: Vec<Load> = []
+}
+
+/// A phase, a place and a mark fit into one number: 8 bits for the phase and the mark, and 27 for
+/// each part of the place, in steps of 1/64 point. That reaches a million points each way.
+priv const STEPS: f64 = 64.0
+priv const WIDE: i64 = 134_217_728
+priv const HALF: i64 = 67_108_864
+const FROM_PERCH: i64 = 16
+
+fn steps(v: f64) -> i64 {
+    if !v.is_finite() { return HALF }
+    (v * STEPS).round().clamp(-67_108_864.0, 67_108_863.0).to_i64() + HALF
+}
+
+fn points(v: i64) -> f64 { (v - HALF).to_f64() / STEPS }
+
+fn pack_place(mark: i64, x: f64, y: f64) -> i64 { (steps(x) * WIDE + steps(y)) * 256 + mark }
+
+/// The mark and the place in a packed number.
+fn unpack_place(n: i64) -> (i64, f64, f64) {
+    if n < 0 { return (0, 0.0, 0.0) }
+    let place = n / 256
+    (n % 256, points(place / WIDE), points(place % WIDE))
+}
+
+fn drag_mark(phase: Phase, from_perch: bool) -> i64 { phase_number(phase) + if from_perch { FROM_PERCH } else { 0 } }
+
+priv fn phase_number(p: Phase) -> i64 { match p { .Entered => 0, .Moved => 1, .Left => 2, .Dropped => 3 } }
+fn phase_of(n: i64) -> Phase { match n % 16 { 0 => .Entered, 1 => .Moved, 3 => .Dropped, _ => .Left } }
+
+/// What macOS may do with a drop: copy the thing, move it, or make a link to it.
+const COPY: u64 = 1
+
+/// What Perch answers a drag with. It asks for a copy, and where the other app offers none, for the
+/// first thing it does offer. 0 turns the drag away.
+pub fn drop_answer(takes: bool, offered: u64) -> u64 {
+    if !takes || offered == 0 { return 0 }
+    if offered & COPY != 0 { return COPY }
+    // The lowest bit that is set.
+    offered ^ (offered & (offered - 1))
+}

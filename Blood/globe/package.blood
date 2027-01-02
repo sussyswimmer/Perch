@@ -1,0 +1,4 @@
+/// The dotted globe: land, cities, zones, day and night, and turning a place into a point on the
+/// disk. With it the dot font, the numeral clock's face, Perch's mark as an outline, and reading
+/// the weather. Nothing here draws, asks the network or reads the clock.
+Package { name: "globe", version: "0.1.0" }

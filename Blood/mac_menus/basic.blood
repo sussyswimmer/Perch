@@ -1,0 +1,97 @@
+/// Small things every file of this package uses.
+namespace mac_menus
+
+/// A place on the screens as macOS counts it: points from the lower left corner of the screen with
+/// the menu bar, upwards.
+@derive(Copy, Eq, Show)
+pub struct Area { pub x: f64 = 0.0, pub y: f64 = 0.0, pub width: f64 = 0.0, pub height: f64 = 0.0 }
+
+/// A point further out than any desk of screens has is a mistake in a sum, and AppKit stops the
+/// app for a number that is not one.
+priv const FAR: f64 = 1_000_000.0
+
+fn sound(v: f64) -> bool { v.is_finite() && v.abs() <= FAR }
+
+/// True when macOS can be given this area.
+pub fn Area.usable(a: Area) -> bool {
+    sound(a.x) && sound(a.y) && sound(a.width) && sound(a.height) && a.width >= 0.0 && a.height >= 0.0
+}
+
+/// The same place counted from the top of the screen with the menu bar, downwards, and back again.
+/// `screen` is the height of that screen.
+pub fn Area.turned(a: Area, screen: f64) -> Area { Area { y: screen - a.y - a.height, ..a } }
+
+fn rect(a: Area) -> objc.CgRect { objc.CgRect.new(a.x, a.y, a.width, a.height) }
+fn area(r: objc.CgRect) -> Area { Area { x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height } }
+
+pub extern service Basic {
+    @objc_class("NSColor") fn color_cls() -> objc.ObjcClass
+    @objc_class("NSFont") fn font_cls() -> objc.ObjcClass
+    @objc_class("NSImage") fn image_cls() -> objc.ObjcClass
+    @objc_class("NSEvent") fn event_cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(c: objc.ObjcClass, name: mac.Obj, says: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("initWithData:") fn image_of(a: mac.Obj, data: mac.Obj) -> Option<mac.Obj>
+    @objc("setSize:") fn set_size(image: mac.Obj, move size: objc.CgSize)
+    @objc("size") fn size(image: mac.Obj) -> objc.CgSize
+    @objc("setTemplate:") fn set_template(image: mac.Obj, on: bool)
+    @objc("currentEvent") fn event(app: mac.Obj) -> Option<mac.Obj>
+    @objc("type") fn event_type(e: mac.Obj) -> u64
+    @objc("modifierFlags") fn event_keys(e: mac.Obj) -> u64
+    @objc("mouseLocation") fn mouse(c: objc.ObjcClass) -> objc.CgPoint
+    @objc("pressedMouseButtons") fn buttons(c: objc.ObjcClass) -> u64
+    @objc("activateIgnoringOtherApps:") fn activate(app: mac.Obj, over_others: bool)
+    @objc("contentView") fn content(w: mac.Obj) -> Option<mac.Obj>
+    @objc("bounds") fn bounds(v: mac.Obj) -> objc.CgRect
+    @objc("isFlipped") fn flipped(v: mac.Obj) -> bool
+    @objc("isVisible") fn visible(w: mac.Obj) -> bool
+    @objc("localizedDescription") fn why(error: mac.Obj) -> Option<mac.Obj>
+}
+
+fn sel(name: std.ffi.CStr) -> objc.ObjcSel needs { objc.Runtime } { objc.Runtime.sel_register(name) }
+
+fn the_app() -> mac.Obj needs { mac.Windows } { mac.Windows.app(mac.Windows.app_cls()) }
+
+/// A symbol of the system's own set. An unknown name gives no picture.
+fn symbol_image(name: str) -> Option<mac.Obj> needs { Basic, mac.Text } {
+    if name.is_empty() { return .None }
+    let .Some(n) = mac.ns(name) else { return .None }
+    Basic.symbol(Basic.image_cls(), n, .None)
+}
+
+/// A picture from the bytes of an image file. It belongs to the caller, who releases it.
+fn image_from(bytes: [u8], width: f64, height: f64, template: bool) -> Option<mac.Obj> needs { Basic, mac.Value } {
+    if bytes.len() == 0 { return .None }
+    let .Some(image) = Basic.image_of(Basic.alloc(Basic.image_cls()), mac.data_of(bytes)) else { return .None }
+    if sound(width) && sound(height) && width > 0.0 && height > 0.0 { Basic.set_size(image, objc.CgSize.new(width, height)) }
+    Basic.set_template(image, template)
+    .Some(image)
+}
+
+/// A point given from the upper left corner of `v`, in the coordinates of `v`.
+fn inside(v: mac.Obj, x: f64, y: f64) -> objc.CgPoint needs { Basic } {
+    if Basic.flipped(v) { objc.CgPoint.new(x, y) } else { objc.CgPoint.new(x, Basic.bounds(v).size.height - y) }
+}
+
+/// Writes a note whose `b` is an object the receiver will release. A full inbox drops the note, and
+/// then the object is let go here.
+fn hand_over(box: mac.Inbox, tag: u32, a: i64, held: Option<mac.Obj>) needs { mac.Pipe, mac.Value } {
+    let b: i64 = match held { .Some(o) => mac.Value.retain(o).number(), .None => 0 }
+    if box.put(mac.Note { kind: .Job, tag, a, b }) { return }
+    if held is .Some(o) { mac.Value.release(o) }
+}
+
+/// The texts a note brought along. Ends the note's list, so ask once.
+fn carried(note: mac.Note) -> Vec<str> needs { mac.Value, mac.Text } {
+    let .Some(list) = mac.Obj.of(note.b) else { return [] }
+    let out = mac.texts_of(.Some(list))
+    mac.Value.release(list)
+    out
+}
+
+/// A list of texts for macOS.
+fn text_list(texts: [str]) -> mac.Obj needs { mac.Value, mac.Text } {
+    let out: Vec<mac.Obj> = []
+    for t in texts { if mac.ns(t) is .Some(o) { out.push(o) } }
+    mac.array_of(out)
+}

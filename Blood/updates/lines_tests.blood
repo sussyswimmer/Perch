@@ -1,0 +1,58 @@
+/// The cases of `--update-check`, `--update-verify`, `--update-test` and `--updates-check`.
+namespace updates.lines_tests
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn checked(answer: updates.Answer, refusal: Option<str>) -> Vec<str> { updates.check_lines("0.5.0", "/Applications/Perch.app", answer, refusal) }
+
+test "--update-check" {
+    let r = updates.Release { version: "0.6.0", download: .Some("https://x.test/Perch.zip"), size: 84_000_000 }
+    assert checked(.Newest { release: r.clone() }, .None) == ["this copy: 0.5.0 at /Applications/Perch.app", "newest release: 0.6.0, https://x.test/Perch.zip, 84000000 bytes, newer: it would be offered", "can install in place"]
+    r.version = "0.5"
+    r.download = .None
+    r.size = 0
+    assert checked(.Newest { release: r }, .Some("No.")) == ["this copy: 0.5.0 at /Applications/Perch.app", "newest release: 0.5, no Perch.zip, 0 bytes, not newer: up to date", "cannot install here: No."]
+    assert checked(.Nothing, .None) == ["this copy: 0.5.0 at /Applications/Perch.app", "no release on GitHub", "can install in place"]
+    assert checked(updates.unreachable(), .None) == ["this copy: 0.5.0 at /Applications/Perch.app", "check failed: GitHub could not be reached.", "can install in place"]
+}
+
+test "--update-verify" {
+    assert updates.verify_line(.None) == "passes: valid signature, same signer, same bundle identifier"
+    assert updates.verify_line(.Some("The download is not Perch.")) == "The download is not Perch."
+}
+
+test "--update-test" {
+    let good = "{\"tag_name\":\"v0.6.0\",\"assets\":[{\"name\":\"Perch.zip\",\"browser_download_url\":\"file:///tmp/Perch.zip\"}]}"
+    let .Ok(r) = updates.test_release(bytes(good).view_of(), "/tmp/r.json", .None) else {
+        assert false
+        return
+    }
+    assert updates.test_line(r, .None, "/tmp/Perch.app") == "installed 0.6.0 at /tmp/Perch.app"
+    assert updates.test_line(r, .Some("cancelled"), "/tmp/Perch.app") == "not installed: cancelled"
+    assert updates.test_release(bytes(good).view_of(), "/tmp/r.json", .Some("No.")) == Result.Err("cannot install here: No.")
+    for bad in ["", "{\"tag_name\":\"v0.6.0\"}", "{\"draft\":true,${good[1..good.len()]}"] {
+        assert updates.test_release(bytes(bad).view_of(), "/tmp/r.json", .None) == Result.Err("no release with a Perch.zip link in /tmp/r.json")
+    }
+}
+
+test "--updates-check counts the apps asked over the network" {
+    let feed = updates.Probe { path: "/a", name: "A", bundle_id: "a", short: "1", feed: .Some("https://x.test/a.xml") }
+    let store = updates.Probe { path: "/b", name: "B", bundle_id: "b", short: "1", from_store: true }
+    let brew = updates.Probe { path: "/c", name: "C", bundle_id: "c", short: "1", cask: .Some("c") }
+    let nobody = updates.Probe { path: "/d", name: "D", bundle_id: "d", short: "1" }
+    assert updates.updates_line([feed, store, brew, nobody], 1, 1.25) == "4 apps, 2 asked over the network, 1 updates, 1.2 s"
+}
+
+test "--whats-new-shot" {
+    assert updates.no_pages_line(.None) == "no pages in the app" && updates.no_pages_line(.Some("/x")) == "no pages in /x"
+    assert updates.pages_line(22, "/tmp/shots") == "wrote 22 pages to /tmp/shots"
+}
+
+test "the flags of the checks" {
+    assert updates.command(["Perch", "--update-check"]) == Option.Some(updates.Command.Check)
+    assert updates.command(["Perch", "--update-test", "/tmp/r.json"]) == Option.Some(updates.Command.Install { release: "/tmp/r.json" })
+    assert updates.command(["Perch", "--update-verify", "/x", "--update-shot", "/y"]) == Option.Some(updates.Command.Verify { app: "/x" })
+    for bare in ["--update-verify", "--update-test", "--relaunch-test", "--update-shot", "--updates-check"] { assert updates.command(["Perch", bare.clone()]).is_none() }
+    assert updates.pages_command(["Perch", "--whats-new-shot", "/x"]) == Option.Some("/x")
+    assert updates.probe_command(["Perch", "--after-update", "5", "--relaunch-probe", "/x"]) == Option.Some("/x")
+}

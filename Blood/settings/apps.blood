@@ -1,0 +1,90 @@
+/// The apps in the dock as the Apps pane shows them: one list of apps and gaps, with the widgets
+/// between them left where they are.
+namespace settings
+
+@derive(Eq, Show)
+pub struct Installed { pub name: str, pub path: str, pub bundle_id: str = "" }
+
+/// The panes with a list of the apps of this Mac. The pane "Apps" has the id "layout", and "Behavior"
+/// the id "dock", as in the Swift app.
+pub fn lists_apps(pane: str) -> bool { pane is "layout" | "icons" }
+
+pub fn listed_tiles(l: layout.Layout) -> Vec<layout.Tile> { [t.clone() for t in l.tiles() if t.kind.is_app_or_gap()] }
+
+/// Two paths are the same app when the path is the same, or the app's own name for itself.
+pub fn same_app(a: str, b: str, apps: [Installed]) -> bool {
+    if a == b { return true }
+    let .Some(one) = apps.find({ x => x.path == a }) else { return false }
+    let .Some(two) = apps.find({ x => x.path == b }) else { return false }
+    one.bundle_id != "" && one.bundle_id == two.bundle_id
+}
+
+priv fn is_app(t: layout.Tile, path: str, apps: [Installed]) -> bool {
+    if t.kind != .App { return false }
+    if t.path is .Some(p) { same_app(p, path, apps) } else { false }
+}
+
+/// Whether the app has a tile of its own or is in a group of the dock that shows now.
+pub fn has_app(l: layout.Layout, path: str, apps: [Installed]) -> bool {
+    l.tiles().any({ t => is_app(t, path, apps) || (t.kind == .AppGroup && (t.paths ?? []).any({ p => same_app(p, path, apps) })) })
+}
+
+/// Adds an app as a tile of its own, unless it is in the dock. False when nothing changed.
+pub fn keep_app(mut l: layout.Layout, path: str, apps: [Installed]) -> bool needs { layout.Ids } {
+    if !path.ends_with(".app") || has_app(l, path, apps) { return false }
+    l.add(layout.Tile.app(path))
+}
+
+/// Takes an app out: its own tile, and its place in every group.
+pub fn drop_app(mut l: layout.Layout, path: str, apps: [Installed]) {
+    for t in l.tiles() {
+        if is_app(t, path, apps) { let _ = l.remove(t.id) }
+        if t.kind == .AppGroup && t.paths is .Some(inside) {
+            let kept: Vec<str> = [p.clone() for p in inside if !same_app(p, path, apps)]
+            if kept.len() != inside.len() { let _ = l.replace(layout.Tile { paths: .Some(move kept), ..t.clone() }) }
+        }
+    }
+}
+
+/// Adds a gap after a tile, or after the last app. Gives the id of the new one.
+pub fn add_gap(mut l: layout.Layout, after: str, style: layout.Gap) -> str needs { layout.Ids } {
+    let gap = layout.Tile.gap(style)
+    let id = gap.id.clone()
+    if l.tile(after) is .Some(_) { l.add_after(gap, after) } else { let _ = l.add(gap) }
+    id
+}
+
+/// Moves a row of the list to another place in it. The widgets between the apps keep their places.
+pub fn move_row(mut l: layout.Layout, id: str, to: u64) -> bool {
+    let all = l.tiles()
+    let slots: Vec<u64> = [i for i in 0..all.len() if all[i].kind.is_app_or_gap()]
+    let order: Vec<layout.Tile> = [all[i].clone() for i in slots]
+    let .Some(from) = order.find_index({ t => t.id == id }) else { return false }
+    if to >= order.len() || to == from { return false }
+    let moved = order.remove(from) catch { _ => return false }
+    order.insert(to, move moved) catch { _ => return false }
+    for i in 0..slots.len() { all[slots[i]] = order[i].clone() }
+    l.spaces[l.current].tiles = move all
+    true
+}
+
+/// Puts the apps of the system Dock in place of the apps and gaps of this Space.
+pub fn take_dock(mut l: layout.Layout, entries: [str]) needs { layout.Ids } {
+    let made = layout.solo_tiles(entries)
+    let all = l.tiles()
+    let at = all.find_index({ t => t.kind.is_app_or_gap() })
+        ?? all.find_index({ t => t.kind is .ActiveApps | .Downloads | .Shelf | .Shortcuts | .Trash })
+        ?? all.len()
+    let out: Vec<layout.Tile> = []
+    for i in 0..all.len() + 1 {
+        if i == at { for t in made { out.push(t.clone()) } }
+        if i < all.len() && !all[i].kind.is_app_or_gap() { out.push(all[i].clone()) }
+    }
+    l.spaces[l.current].tiles = move out
+}
+
+/// The installed apps with these letters in their name, in the order of the list.
+pub fn matching_apps(apps: [Installed], query: str) -> Vec<Installed> {
+    let wanted = launcher.trim(query)
+    [a.clone() for a in apps if wanted == "" || found_in(a.name, wanted)]
+}

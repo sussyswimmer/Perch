@@ -1,0 +1,26 @@
+namespace mac_system
+
+@target(os: "macos")
+test "three readings on a worker give sane numbers" {
+    provide { Sensing, std.tasks.PoolTasks } {
+        let s = sampler()
+        let first = s.sample([])
+        assert first.cpu == 0.0 && first.flow == Flow {}
+        assert first.memory_total > first.memory_used && first.memory_used > 0
+        assert first.disk_total > 0 && first.disk_free > 0
+        assert first.thermal >= 0 && first.thermal <= 3
+        let apps = [("System", "/usr"), ("Apps", "/Applications")]
+        let _ = s.sample(apps)
+        std.sys.Clock.sleep(std.time.millis(700))
+        let (back, last) = scope {
+            let job = fork { let kept: Sampler = s.clone()
+                let got = kept.sample([("System", "/usr"), ("Apps", "/Applications")])
+                (kept, got) }
+            std.tasks.Task.join_ok(move job)
+        }
+        assert last.cores.len() == first.cores.len() && last.cpu > 0.0 && last.cpu <= 1.0
+        assert last.disk_total == first.disk_total
+        assert last.top_memory.len() <= 2
+        back.end()
+    }
+}

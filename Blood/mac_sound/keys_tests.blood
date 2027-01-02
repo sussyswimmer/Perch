@@ -1,0 +1,41 @@
+namespace mac_sound
+
+test "a system event names its key" {
+    assert key_of((16 << 16) | 0xA00) == SystemKey { code: 16, down: true, repeated: false }
+    assert key_of((17 << 16) | 0xA01) == SystemKey { code: 17, down: true, repeated: true }
+    assert key_of((20 << 16) | 0xB00) == SystemKey { code: 20, down: false, repeated: false }
+    assert key_of(0) == SystemKey { code: 0, down: false, repeated: false }
+}
+
+test "play, next, previous and winding are media keys" {
+    for code in [16i64, 17, 18, 19, 20] { assert is_media_key(code) }
+    for code in [0i64, 1, 7, 15, 21] { assert !is_media_key(code) }
+    assert command_of_key(16) == .Some(.PlayPause)
+    assert command_of_key(17) == .Some(.Next)
+    assert command_of_key(19) == .Some(.Next)
+    assert command_of_key(18) == .Some(.Previous)
+    assert command_of_key(20) == .Some(.Previous)
+    assert command_of_key(0) is .None
+}
+
+test "Music counts as opened by a key for two seconds" {
+    assert opened_by_key(101.9, 100.0)
+    assert !opened_by_key(102.0, 100.0)
+    assert !opened_by_key(1000.0, 0.0)
+}
+
+test "the battery of headphones is the mean of both ears" {
+    let report = r#"{"SPBluetoothDataType":[{"controller_properties":{"controller_state":"attrib_on"},
+        "device_connected":[{"Desk Mouse":{"device_batteryLevelMain":"12%"}},{"My Pods":{"device_batteryLevelCase":"3%","device_batteryLevelLeft":"80%","device_batteryLevelRight":"90%"}}],
+        "device_not_connected":[{"Old Pods":{"device_batteryLevelMain":"40%"}}]}]}"#
+    assert battery_in(report, "My Pods") is .Some(x) && (x - 0.85).abs() < 1e-9
+    assert battery_in(report, "Desk Mouse") is .Some(x) && (x - 0.12).abs() < 1e-9
+    assert battery_in(report, "Old Pods") is .None
+    assert battery_in(report, "Nobody") is .None
+}
+
+test "a report that says nothing useful gives no battery" {
+    for report in ["", "{}", "[]", "{\"SPBluetoothDataType\":{}}", "{\"SPBluetoothDataType\":[{}]}", "{\"SPBluetoothDataType\":[{\"device_connected\":[{\"a\":{\"device_batteryLevelMain\":\"full\"}}]}]}", "{\"SPBluetoothDataType\":[{\"device_connected\":[{\"a\":3}]}]}"] {
+        assert battery_in(report, "a") is .None
+    }
+}

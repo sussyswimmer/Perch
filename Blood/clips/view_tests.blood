@@ -1,0 +1,150 @@
+/// The drawn tab, the sheet and the fields under a pointer and a keyboard.
+namespace clips
+
+priv struct Held { s: State, p: prefs.Table, w: world.World, got: Vec<Msg> = [] }
+
+priv fn heard(mut h: Held, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    h.got.push(m.clone())
+    match m {
+        .Press => { h.s.pulled = false }
+        .From { .. } | .To { .. } => if h.s.grab.clone() is .Some(g) {
+            if m is .From { x, y } { h.s.grab = .Some(Grab { start: .Some(place.Point { x, y }), ..g }) }
+        }
+        _ => {}
+    }
+    c
+}
+
+priv fn tab_scene(h: Held, mut v: ui.View<Msg>) { tab("clips", h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+
+priv fn sheet_scene(h: Held, mut v: ui.View<Msg>) { draw(.Grab, h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+
+priv fn list_scene(h: Held, mut v: ui.View<Msg>) {
+    clip_list(clip_rows(h.s, h.w, .Recent, ""), 0, 0.0, 280.0, 200.0, film.Pictures {}, mut v, { i => .Star { id: "${i}" } }, { by => .Slide { cards: false, by: by.to_f64(), most: 0.0 } })
+}
+
+priv fn shown_off() -> Held {
+    let w = world.World.new(1_794_561_600.0)
+    w.demo = true
+    w.dir = "/tmp/none"
+    let p = prefs.Table.new()
+    p.set_flag(prefs.CLIPS_ENABLED, true)
+    Held { s: demo(w), p, w }
+}
+
+priv fn scene(h: Held, wide: f32, high: f32, drawn: |Held, mut ui.View<Msg>|) -> ui.Scene<Msg> {
+    let g = ui.Scene.open<Msg>(1024, wide, high)
+    let sh = ui.FakeShell {}
+    let _ = g.step_with(h, mut sh, ui.OutlineText {}, drawn)
+    g
+}
+
+/// Where the middle of the card of the clip at this place is.
+priv fn card_middle(h: Held, at: u64) -> (f32, f32) {
+    let x: f32 = 0.0
+    let all = shown(h.s.clips, h.s.filter)
+    for i in 0..at { x += card_wide(all[i]) + 8.0 }
+    (x + card_wide(all[at]) / 2.0, 112.0 - CARD_H / 2.0 - 4.0)
+}
+
+test "a click on a card copies it, also when the pointer slips a little, and a drag pulls it out" {
+    let all = shown(shown_off().s.clips, .Of(.Recent))
+    for (slip, copies) in [(0.0f32, true), (3.0, true), (30.0, false)] {
+        let h = shown_off()
+        h.s.over = ""
+        let g = scene(h, 756.0, 112.0, tab_scene)
+        let (x, y) = card_middle(h, 1)
+        g.input_with(mut h, .Down { x, y }, tab_scene, heard)
+        g.input_with(mut h, .Move { x: x + slip, y }, tab_scene, heard)
+        g.input_with(mut h, .Up { x: x + slip, y }, tab_scene, heard)
+        let copied = h.got.count({ m => m == Msg.Copy { id: all[1].id.clone(), then: .Card } })
+        let pulled = h.got.any({ m => m == Msg.Drag { id: all[1].id.clone() } })
+        assert copied == (if copies { 1 } else { 0 }) && pulled == !copies
+    }
+}
+
+test "the wheel moves the cards, and only as far as there are some" {
+    let h = shown_off()
+    let g = scene(h, 756.0, 112.0, tab_scene)
+    g.input_with(mut h, .Wheel { x: 300.0, y: 70.0, dx: -60.0, dy: 0.0, precise: true }, tab_scene, heard)
+    assert h.got.any({ m => m is .Slide { cards: true, .. } })
+    for (by, left, to) in [(-60.0f64, 0.0f64, 60.0f64), (60.0, 30.0, 0.0), (-900.0, 0.0, 200.0)] { assert slid(left - by, 200.0) == to }
+}
+
+test "Esc ends the box, and a drag over the sheet draws it" {
+    let h = shown_off()
+    h.s.grab = .Some(Grab { tag: "", hint: launcher.GRAB_HINT.clone(), codes: false })
+    let g = scene(h, 600.0, 400.0, sheet_scene)
+    g.input_with(mut h, .Down { x: 100.0, y: 90.0 }, sheet_scene, heard)
+    g.input_with(mut h, .Move { x: 220.0, y: 190.0 }, sheet_scene, heard)
+    g.input_with(mut h, .Up { x: 220.0, y: 190.0 }, sheet_scene, heard)
+    assert h.got == [Msg.From { x: 100.0, y: 90.0 }, .To { x: 220.0, y: 190.0 }, .Drawn]
+    h.got = []
+    g.input_with(mut h, .Key { key: .Escape, mods: ui.Mods {} }, sheet_scene, heard)
+    assert h.got == [Msg.Cancel]
+}
+
+test "the launcher is told which row was clicked" {
+    let h = shown_off()
+    let g = scene(h, 280.0, 200.0, list_scene)
+    for (y, row) in [(45.0f32, "0"), (26.0 + 38.0 + 34.0 + 19.0, "1")] {
+        h.got = []
+        g.input_with(mut h, .Down { x: 100.0, y }, list_scene, heard)
+        g.input_with(mut h, .Up { x: 100.0, y }, list_scene, heard)
+        assert h.got == [Msg.Star { id: row.clone() }]
+    }
+}
+
+test "the launcher's list scrolls no further than the chosen row needs" {
+    let h = shown_off()
+    let rows = clip_rows(h.s, h.w, .Recent, "")
+    let last = rows.len() - 1
+    assert list_slid(rows, 0, 200.0, 90.0) == 0.0
+    assert list_slid(rows, last, 200.0, 0.0) == list_most(rows, 200.0)
+    let at = list_slid(rows, 3, 200.0, 0.0)
+    assert at > 0.0 && list_slid(rows, 3, 200.0, at) == at && list_slid(rows, 3, 2000.0, 0.0) == 0.0
+    assert list_slid([], 4, 200.0, 50.0) == 0.0 && list_most([], 200.0) == 0.0
+}
+
+test "line breaks of a snippet survive its field of one line" {
+    for text in ["plain", "a\nb", "\n", "a \u{23CE} sign\nand a break", "both \u{23CE} and \u{21B5}\n."] { assert from_field(in_field(text), text) == text }
+    assert from_field("${in_field("a\nb")}c", "a\nb") == "a\nbc"
+}
+
+test "the age of a clip is said in the largest whole unit" {
+    for (gone, text) in [(0.0f64, "0s ago"), (59.9, "59s ago"), (60.0, "1m ago"), (3599.0, "59m ago"), (3600.0, "1h ago"), (86399.0, "23h ago"), (172800.0, "2d ago"), (-5.0, "0s ago")] {
+        assert ago(1000.0, 1000.0 + gone) == text
+    }
+}
+
+test "the facts of a clip, and none that says nothing" {
+    let here = world.World.new(1_794_561_600.0).here
+    let base = Clip { id: "a", kind: .Text, text: .Some("two  words\nand three"), app: .Some("/Applications/Pages.app"), date: 1_794_561_600.0 }
+    assert [d.name.clone() for d in details(base, here)] == ["Kind", "Copied From", "Copied", "Characters", "Words"]
+    assert details(base, here)[1].value == "Pages" && details(base, here)[3].value == "20" && details(base, here)[4].value == "4"
+    let long = details(Clip { full: .Some("a.txt"), pinned: true, ..base.clone() }, here)
+    assert [d.name.clone() for d in long] == ["Kind", "Copied From", "Copied", "Characters", "Pinned"] && long[3].value == "Over 20,000, all of them kept"
+    let file = details(Clip { id: "b", kind: .File, paths: .Some(["/tmp/a b.pdf"]), date: 0.0 }, here)
+    assert [d.name.clone() for d in file] == ["Kind", "Copied", "Name"] && file[2].value == "a b.pdf"
+    // A color or a link has no count of words.
+    assert details(Clip { kind: .Color, text: .Some("#112233"), ..base.clone() }, here).len() == 3
+}
+
+test "the picture of a file is asked for once, and let go when another clip is chosen" {
+    let w = world.World.new(0.0)
+    w.dir = "/tmp/none"
+    let p = prefs.Table.new()
+    let s = State { loaded: true, clips: [Clip { id: "f", kind: .File, paths: .Some(["/tmp/a.pdf"]), date: 0.0 }, Clip { id: "t", kind: .Text, text: .Some("x"), date: 0.0 }] }
+    let one = world.Held { number: 4, serial: 1 }
+    provide { layout.Ids = layout.Ids.Live, std.sys.Random = std.sys.Random.Live } {
+        let steps: Vec<(Msg, Vec<Ask>)> = [
+            (.Chosen(.Some("f")), [.Glance { path: "/tmp/a.pdf" }]), (.Chosen(.Some("f")), []), (.Glanced { path: "/tmp/a.pdf", held: one }, [])
+            (.Chosen(.Some("t")), [.LetGo(one)]), (.Glanced { path: "/tmp/a.pdf", held: one }, [.LetGo(one)]), (.Chosen(.None), [])
+        ]
+        for (msg, asks) in steps {
+            let out: Vec<Ask> = []
+            update(mut s, msg.clone(), p, w, mut out)
+            assert out == asks
+        }
+    }
+}

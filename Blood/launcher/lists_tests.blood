@@ -1,0 +1,136 @@
+/// The pages and the arrow keys.
+namespace launcher
+
+priv fn copy_of(id: str, kind: ClipKind, text: str, age: f64) -> Clip { Clip { id: id.clone(), kind, text: .Some(text.clone()), date: MONDAY - age } }
+
+priv fn clips() -> Vec<Clip> {
+    let pinned = copy_of("p", .Text, "kept", 900000.0)
+    pinned.pinned = true
+    [
+        copy_of("1", .Text, "\n  first line\nsecond", 60.0), Clip { title: .Some("A page"), ..copy_of("2", .Link, "https://a.com", 90000.0) }
+        copy_of("3", .Color, "#FF0000", 900000.0), pinned, Clip { text: .None, paths: ["/a/x.txt", "/a/y.txt"], ..copy_of("4", .File, "", 60.0) }
+        Clip { text: .None, paths: ["/a/shot.png"], ..copy_of("5", .Screenshot, "", 60.0) }, copy_of("6", .Text, "  ", 60.0)
+    ]
+}
+
+priv fn told(rows: [Row]) -> Vec<str> { ["${r.section}: ${r.title}" for r in rows] }
+
+test "the copies are in groups, the pinned ones first" {
+    assert told(clip_rows(clips(), .Recent, "", sample_here())) == ["Pinned: kept", "Today: first line", "Yesterday: A page", "Earlier: #FF0000", "Today: 2 files", "Today: shot.png", "Today: Empty"]
+}
+
+test "a copy is found by its text, its title and its files" {
+    for (typed, id) in [("SECOND", "clip.1"), ("a page", "clip.2"), ("y.txt", "clip.4"), ("shot", "clip.5")] {
+        let rows = clip_rows(clips(), .Recent, typed, sample_here())
+        assert rows.len() == 1
+        assert rows[0].id == id
+    }
+}
+
+test "each filter shows one kind, and ⌘P goes through all" {
+    assert told(clip_rows(clips(), .Colors, "", sample_here())) == ["Earlier: #FF0000"]
+    let f = ClipFilter.Recent
+    let seen: Vec<str> = []
+    for _ in 0..8 { seen.push(f.title().clone()); f = f.next() }
+    assert seen == ["Recent", "Text", "Code", "Links", "Images", "Screenshots", "Files", "Colors"]
+    assert f == .Recent
+}
+
+test "the emoji used last come first" {
+    let all = all_emoji(english_regions())
+    let rows = emoji_rows(all, ["🚀"], "")
+    assert told(rows[0..2]) == ["Recent: Rocket", "All: Grinning Face"]
+    assert rows[0].id == "recent.🚀"
+    assert emoji_rows(all, ["🚀"], "rocket")[0].section == "All"
+}
+
+test "the calendar page" {
+    let s = Schedule.new()
+    s.show_demo(sample_here())
+    let rows = event_rows(s.events, "", sample_here())
+    assert told(rows[2..4]) == ["Today: Swim training", "Tomorrow: Debate prep"]
+    assert [r.kind.clone() for r in rows] == ["Call", "", "", "Call", ""]
+    assert plain(rows[0].detail) == "10:00 AM"
+    assert event_rows(s.events, "SWIM", sample_here()).len() == 1
+}
+
+priv fn menu(title: str, path: str) -> MenuEntry { MenuEntry { id: title.clone(), title: title.clone(), path: path.clone(), keys: "⌘X", element: 1 } }
+
+test "menu commands are grouped by menu, and found by name before path" {
+    let menus = [menu("Open", "File"), menu("PDF", "File › Export"), menu("Exports", "View")]
+    assert told(menu_rows(menus, .None, "")) == ["File: Open", "File: PDF", "View: Exports"]
+    assert told(menu_rows(menus, .Some("/A.app"), "export")) == ["Results: Exports", "Results: PDF"]
+    assert menu_rows(menus, .Some("/A.app"), "open")[0].icon == .File("/A.app")
+}
+
+test "windows and apps without one" {
+    let list = [Window { id: "1", pid: 5, app: "Safari", title: "News", is_window: true }, Window { id: "2", pid: 6, app: "Mail", title: "", is_window: false }]
+    assert told(window_rows(list, "")) == ["Windows: News", "Open Apps Without a Window: Mail"]
+    assert window_rows(list, "safari").len() == 1
+    assert window_rows(list, "mail")[0].detail == ""
+}
+
+test "quicklinks are found by name, address and keyword" {
+    for typed in ["goog", "google.com/search", "G"] { assert link_rows(standard_shortcuts(), typed).any({ r => r.title == "Google" }) }
+    assert link_rows([Shortcut { id: "1", keyword: "", name: "", url: "https://a.com" }], "")[0].title == "https://a.com"
+}
+
+test "hidden files and the Library are left out" {
+    let paths = ["/Users/max/.secret", "/Users/max/Library/x", "/Users/max/a/b.txt", "/Users/max/c.txt", "/Users/max/d.txt"]
+    let rows = file_rows(paths, 2, false, false, "/Users/max")
+    assert ["${r.title} in ${r.detail}" for r in rows] == ["b.txt in ~/a", "c.txt in ~"]
+    assert file_rows(paths, 2, true, true, "/Users/max")[0].section == "Used This Week"
+    assert [r.title.clone() for r in kept_files(rows, "B.T")] == ["b.txt"]
+    assert kept_files(rows, " ").len() == 0
+}
+
+test "the folder of a file" {
+    for (path, place) in [
+        ("/Users/max", "/Users"), ("/Users/max/a/b.txt", "~/a"), ("/x", "/"), ("/a b/ee", "/a b"), ("/Applications/A.app", "/Applications")
+        // The Swift app shortens this one too.
+        ("/Users/maxine/x", "~ine")
+    ] { assert place_in(path, "/Users/max") == place }
+    for (path, name) in [("/a/b/", "b"), ("/", "/"), ("a", "a"), ("", "")] { assert file_name(path) == name }
+}
+
+test "files are looked for from two letters on" {
+    let m = Memory.new()
+    assert asks_for_files("ab", m)
+    for typed in ["a", " a ", "?ab", ":ab", ""] { assert !asks_for_files(typed, m) }
+    m.set_on(false, "page.files")
+    assert !asks_for_files("ab", m)
+}
+
+test "the list goes round and the emoji page does not" {
+    assert stepped(3, 2, false, .None) == 0
+    assert stepped(3, 0, true, .None) == 2
+    assert stepped(3, 2, false, .Some(.Emoji)) == 2
+    assert stepped(3, 0, true, .Some(.Emoji)) == 0
+    assert stepped(3, 1, false, .Some(.Files)) == 2
+    assert stepped(0, 0, false, .None) == 0
+}
+
+/// Groups of squares, such as 3 in the first and 10 in the second.
+priv fn squares(groups: [u64]) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for g in 0..groups.len() { for _ in 0..groups[g] { out.push(Row { id: "${out.len()}", section: "${g}", title: "", icon: .Symbol(""), target: .Action("") }) } }
+    out
+}
+
+test "up and down keep the column in the grid" {
+    let rows = squares([10, 3, 20])
+    for (at, below) in [(0u64, 8u64), (1, 9), (2, 9), (7, 9), (8, 10), (9, 11), (10, 13), (12, 15), (13, 21), (29, 29), (32, 32), (24, 32)] { assert grid_step(rows, at, true) == below }
+    for (at, above) in [(0u64, 0u64), (8, 0), (9, 1), (10, 8), (12, 9), (13, 10), (20, 12), (21, 13)] { assert grid_step(rows, at, false) == above }
+    assert grid_step([], 0, true) == 0
+}
+
+test "the chosen row stays chosen when the list is made again (seed)" (seed: u64) {
+    let before = squares([6])
+    let at = seed % 6
+    let after_it = [r.clone() for r in squares([6]) if r.id != "0"]
+    let now = kept_choice(before, at, after_it)
+    // The first row is where the list starts, so it is not held on to.
+    assert now == if at == 0 { 0 } else { at - 1 }
+    assert kept_choice(before, 5, squares([2])) == 1
+    assert kept_choice(before, 5, []) == 0
+}

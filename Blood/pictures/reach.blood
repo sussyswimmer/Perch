@@ -1,0 +1,39 @@
+/// The ring of the windows with what it shows on the screen, the box of Swoop in each of its faces, and
+/// the pages of both in the settings and in the panel.
+namespace pictures
+
+fn reaches(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    let s = demo()
+    let here = place.Rect { w: 1280.0, h: 800.0 }
+    s.world.displays = [place.Display { id: 1, frame: here, visible: here }]
+    s.windowing = windowing.demo_ring(.Some(.Left), .Some(3.1))
+    good = draw(.Windowing(.Ring), "${dir}/ring.png", mut s) && good
+    s.windowing = windowing.demo_preview()
+    good = draw(.Windowing(.Preview), "${dir}/ring_preview.png", mut s) && good
+    s.windowing = windowing.State {}
+
+    s.prefs.set_flag(prefs.SWOOP_ENABLED, true)
+    let faces = hand.faces()
+    for i in 0..faces.len() {
+        s.hand = faces[i].clone()
+        good = draw(.Hand(.Box), "${dir}/swoop_${i}.png", mut s) && good
+    }
+    s.hand = hand.demo(s.world)
+    s.hand.ring = .Some(hand.Ring { x: 400.0, y: 300.0, until: NOW + 1.0 })
+    good = draw(.Hand(.Ring), "${dir}/swoop_ring.png", mut s) && good
+
+    s.hand = hand.demo(s.world)
+    s.windowing = windowing.demo_settings(true)
+    s.prefs.set_flag(prefs.RING_ENABLED, true)
+    s.settings = settings.State.demo()
+    for id in ["windows", "swoop"] {
+        s.settings.router.go(id)
+        good = draw(.Settings(.Window), "${dir}/settings_${id}.png", mut s) && good
+    }
+    s.settings = settings.State {}
+    s.library = library.State.demo()
+    s.prefs.apply(prefs.word(prefs.PANEL_TAB, "tools"))
+    s.library.panel.page = .Some(.Layout)
+    draw(.Library(.Panel), "${dir}/panel_layout.png", mut s) && good
+}

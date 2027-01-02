@@ -1,0 +1,75 @@
+/// Drawing that several of the tiles share.
+namespace clocks
+
+/// The strength of a lit dot, and of one that is out.
+const LIT: f64 = 0.72
+const OUT: f64 = 0.05
+/// The most lines one canvas takes.
+const LINES: u64 = 256
+
+fn points(size: f32) -> ui.Sizing { .Fixed { pt: size } }
+
+fn mono(t: film.Tile, size: f32, weight: film.Weight) -> ui.Font { ui.Font { tabular_digits: true, ..t.type_of(size, weight) } }
+
+/// Figures of one width, so a clock does not jiggle. With `room` a longer text gets smaller type,
+/// down to `least` of its size.
+fn figures<M>(t: film.Tile, mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight = .Bold, room: f32 = 0.0, least: f32 = 0.7) {
+    let font = mono(t, size, weight)
+    if room > 0.0 {
+        let wide = v.measure_text(text, font)
+        if wide > room { font = mono(t, size * std.num.clamp(room / wide, least, 1.0), weight) }
+    }
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font }))
+}
+
+/// A line of text in a box of its own height, for lines that stand closer than their type would.
+fn tight<M>(t: film.Tile, mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight, high: f32) {
+    v.row(key, ui.Box { w: .Hug, h: points(high * t.u()), align: .Center, justify: .Center }) { mut v => figures(t, mut v, "text", text, size, color, weight) }
+}
+
+fn glyph<M>(t: film.Tile, mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 2u8, wide: f32 = 0.0) {
+    let side = (if wide > 0.0 { wide } else { size * 1.3 }) * t.u()
+    film.glyph(mut v, key, name, ui.Size { w: side, h: size * 1.3 * t.u() }, ui.IconSpec { weight, pt_size: size * t.u() }, v.style(ui.Style { color: .Some(color) }))
+    v.decorative()
+}
+
+/// A symbol in a line of text that stands on one baseline. Its middle is at half the height of a capital
+/// letter of its own size, where the symbols of macOS have theirs.
+fn glyph_in_line<M>(t: film.Tile, mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, wide: f32) {
+    let high = size * 1.3
+    v.stack(key, ui.Box { w: points(wide * t.u()), h: points(high * t.u()) }) { mut v =>
+        // The first child says where the baseline of the whole is.
+        v.spacer("line", .Fill, points((high / 2.0 + size * HALF_CAPITAL) * t.u()))
+        glyph(t, mut v, "symbol", name, size, color, 2u8, wide)
+    }
+}
+
+/// Half the height of a capital letter of the type of macOS, for one point of its size.
+const HALF_CAPITAL: f32 = 0.352
+
+/// Round dots in a box: lines of no length with round ends.
+fn dots<M>(mut v: ui.View<M>, key: str, wide: f32, high: f32, field: globe.Dots, lit: ui.Color, unlit: ui.Color, mark: ui.Color) {
+    let all: Vec<(globe.Xy, ui.Color)> = [(at, unlit) for at in field.unlit]
+    for at in field.lit { all.push((at, lit)) }
+    if field.marked is .Some(at) { all.push((at, mark)) }
+    let half = field.width / 2.0
+    v.stack(key, ui.Box { w: points(wide), h: points(high) }) { mut v =>
+        for part in 0..(all.len() + LINES - 1) / LINES {
+            v.canvas_static("part$part", ui.Size { w: wide, h: high }) { mut c =>
+                for i in part * LINES..std.num.min(all.len(), (part + 1) * LINES) {
+                    let (at, ink) = all[i]
+                    disc(mut c, at.x + half, at.y + half, field.width, ink)
+                }
+            }
+            v.decorative()
+        }
+    }
+}
+
+fn disc(mut c: ui.canvas.Ctx, x: f64, y: f64, width: f64, ink: ui.Color) {
+    let (a, b): (f32, f32) = (x.to_f32(), y.to_f32())
+    c.line(ui.canvas.Pt.new(a - 0.005, b), ui.canvas.Pt.new(a + 0.005, b), ui.canvas.StrokeStyle { width: width.to_f32(), ink, caps: ui.CAP_ROUND })
+}
+
+/// The space between what stands before it and after it.
+fn push_apart<M>(mut v: ui.View<M>, key: str, least: f32 = 0.0) { v.rect(key, ui.Box { w: .Fill, h: points(1.0), pad: ui.Insets { left: least } }); v.decorative() }

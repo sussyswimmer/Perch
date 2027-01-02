@@ -1,0 +1,100 @@
+/// The list of windows of ⌘ Tab, the pill of the dictation, and the pages of the settings for these and
+/// for the pictures from a phone.
+namespace pictures
+
+struct Art { rgba: Vec<u8>, wide: u64, high: u64 }
+
+/// Draws a window together with the pictures it asks for, made by `paint`.
+fn draw_with(win: core.Win, path: str, mut s: core.State, paint: |film.Want| -> Option<Art>) -> bool needs { ui.WindowHost, layout.Ids } {
+    let r = runner.Runner.open_headless<core.Win, core.Msg>()
+    defer r.close()
+    for _ in 0..3 { let _ = r.next(mut s, core.shell, core.draw, core.update) }
+    let here = film.Pictures {}
+    for (its, wants) in core.wanted(s) {
+        if its != win { continue }
+        for want in wants {
+            let Option.Some(art) = paint(want) else { continue }
+            let id = ui.ImageId.none()
+            r.with_window(win) { mut w => id = w.upload_image(art.rgba, art.wide, art.high) }
+            let k = std.f64.min(want.w / art.wide.to_f64(), want.h / art.high.to_f64())
+            here.shown.push(film.Shown { name: want.name.clone(), id, w: art.wide.to_f64() * k, h: art.high.to_f64() * k })
+        }
+    }
+    s.pictures = [(win, here)]
+    r.invalidate_all()
+    for _ in 0..3 { let _ = r.next(mut s, core.shell, core.draw, core.update) }
+    let saved = false
+    r.with_window(win) { mut w => saved = w.screenshot(path) }
+    saved
+}
+
+/// A colored square in the place of an icon.
+fn square(path: str) -> Art {
+    let px: Vec<u8> = []
+    let n = path.len().to_i64()
+    for y in 0..64i64 { for x in 0..64i64 {
+        px.push((n * 37 % 200 + 40).to_u8())
+        px.push((n * 91 % 200 + 40).to_u8())
+        px.push(200)
+        px.push(if x > 4 && x < 59 && y > 4 && y < 59 { 255 } else { 0 })
+    } }
+    Art { rgba: px, wide: 64, high: 64 }
+}
+
+/// What looks like the code of a link and leads nowhere.
+fn code() -> Art {
+    let px: Vec<u8> = []
+    for y in 0..248 { for x in 0..248 {
+        let on = (x / 8 * 7 + y / 8 * 5 + (x / 8) * (y / 8)) % 3 == 0
+        for _ in 0..3 { px.push(if on { 0u8 } else { 255u8 }) }
+        px.push(255u8)
+    } }
+    Art { rgba: px, wide: 248, high: 248 }
+}
+
+/// An arrival at rest, by the number it is held under.
+fn arrival(number: u64, wide: u64, arts: carrier.Arts) -> Art {
+    let style = carrier.STYLES[number - 1]
+    let p = carrier.paint(carrier.arrival(style, carrier.Room.small(carrier.STAND_WIDE, carrier.STAND_HIGH)), style.poster(), wide, arts)
+    Art { rgba: p.rgba.clone(), wide: p.wide, high: p.high }
+}
+
+priv const CODE_NUMBER: u64 = 9
+
+fn sessions(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    for (name, seen, twins) in [("switcher", true, false), ("switcher_icons", false, false), ("switcher_twins", true, true)] {
+        let s = demo()
+        s.switcher = switcher.demo(seen, twins)
+        for i in 0..s.switcher.entries.len() {
+            if seen && s.switcher.entries[i].is_window() { s.switcher.entries[i].picture = .Some(world.Held { number: i + 1, serial: 1 }) }
+        }
+        let list = s.switcher.clone()
+        good = draw_with(.Switcher(.Panel), "${dir}/${name}.png", mut s, { want => match want.source {
+            .Held { number, .. } => if switcher.demo_picture(list, number - 1, twins) is .Some(p) { .Some(Art { rgba: p.0.clone(), wide: p.1, high: p.2 }) } else { .None }
+            .Icon { path } => .Some(square(path))
+            _ => .None
+        } }) && good
+    }
+    let spoken = demo()
+    spoken.world.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { w: 1440.0, h: 870.0 } }]
+    spoken.dictate = dictate.demo(spoken.world)
+    good = draw(.Dictate(.Pill(1)), "${dir}/dictation_pill.png", mut spoken) && good
+    let s = filled([.Shelf])
+    s.settings = settings.State.demo()
+    s.dictate = dictate.demo(s.world)
+    s.carrier = carrier.State.demo(NOW)
+    for i in 0..carrier.STYLES.len() { s.carrier.posters.push((carrier.STYLES[i], world.Held { number: i + 1, serial: 1 })) }
+    s.carrier.code.picture = world.Held { number: CODE_NUMBER, serial: 1 }
+    for flag in [prefs.CARRIER_ENABLED, prefs.WHEEL_ENABLED, prefs.DICTATION_ENABLED] { s.prefs.set_flag(flag, true) }
+    s.prefs.set_word(prefs.CARRIER_KEY, "00112233445566778899aabbccddeeff")
+    let arts = carrier.Arts.small(carrier.STAND_WIDE * 2.0, carrier.STAND_HIGH * 2.0)
+    for id in ["windows", "dictation", "carrier", "portal", "wheel"] {
+        s.settings.router.go(id)
+        s.pictures = []
+        good = draw_with(.Settings(.Window), "${dir}/settings_${id}.png", mut s, { want =>
+            if want.source is .Held { number, .. } { if number == CODE_NUMBER { .Some(code()) } else if number <= 5 { .Some(arrival(number, (want.w * 2.0).to_u64(), arts)) } else { .None } } else { .None }
+        }) && good
+    }
+    good
+}

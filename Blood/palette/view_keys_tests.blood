@@ -1,0 +1,157 @@
+/// The keys as they come into the window.
+namespace palette
+
+/// The keys that are pressed while the field has the cursor.
+priv fn Stage.keys(mut h: Stage, keys: [ui.Input]) -> Vec<str> {
+    let all: Vec<ui.Input> = [.Focus { id: field_id(h.t.s) }]
+    for k in keys { all.push(k.clone()) }
+    h.give(all)
+}
+
+priv fn press(key: ui.KeyIn) -> ui.Input { .Key { key } }
+priv fn press_cmd(key: ui.KeyIn) -> ui.Input { .Key { key, mods: ui.Mods { cmd: true } } }
+priv const K: ui.KeyIn = .Char { ch: 107 }
+priv const ONE: ui.KeyIn = .Char { ch: 49 }
+
+test "the arrows, Return and Escape go to the list, and letters to the field" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        assert h.keys([press(.Down)]) == ["step false"]
+        assert h.keys([press(.Up)]) == ["step true"]
+        assert h.keys([press(.Escape)]) == ["escape"]
+        assert h.keys([press(.Tab)]) == ["tab"]
+        assert h.keys([press_cmd(K)]) == ["actions"]
+        assert h.keys([press(.Left)]) == []
+        assert h.keys([.Commit { text: "s" }]) == ["typed s"]
+        assert h.keys([press(.Space)]) == ["typed  "]
+        // Return is the key of the first action, Command and a digit that of a row before anything is typed.
+        let first = h.t.s.actions(h.t.b, h.t.w)[0].deed.clone()
+        assert h.keys([press(.Enter)]) == ["do $first"]
+        assert h.keys([press_cmd(ONE)]) == ["perform"]
+    }
+}
+
+/// The window as it lives: what is heard happens, and the field gets the cursor when it asks for it.
+priv fn lives(mut h: Stage, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    h.heard.push(name_of(m))
+    let calls = h.t.s.field_calls()
+    provide { Ids.Counting } { h.t.send(move m) }
+    if h.t.s.field_calls() != calls { c.focus(field_id(h.t.s)) }
+    move c
+}
+
+priv fn Stage.live(mut h: Stage, events: [ui.Input]) -> Vec<str> {
+    let g = h.scene()
+    h.heard = []
+    g.input_with(mut h, .Focus { id: field_id(h.t.s) }, stage_drawn, lives)
+    for e in events { g.input_with(mut h, e, stage_drawn, lives) }
+    std.mem.replace(mut h.heard, [])
+}
+
+test "a click leaves the keys with the field" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        // Beside the buttons, where nothing is.
+        let (x, y) = (360.0f32, HIGH - 20.0)
+        assert h.live([.Down { x, y }, .Up { x, y }, press(.Down), press_cmd(K), press(.Down), .Commit { text: "co" }]) == [
+            "lost cursor", "step false", "actions", "panel step false", "filter co"
+        ]
+        // Beside the card, which closes it. The click still counts, and the next key belongs to the list.
+        assert h.live([.Down { x: 100.0, y: 150.0 }, .Up { x: 100.0, y: 150.0 }, press(.Down)]) == ["lost cursor", "close", "step false"]
+        assert h.t.s.at == 2
+    }
+}
+
+test "what was typed stays when the cursor comes back, and the next letter follows it" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.send(.Typed("sa"))
+        let (x, y) = (360.0f32, HIGH - 20.0)
+        assert h.live([.Down { x, y }, .Up { x, y }, .Commit { text: "f" }]) == ["lost cursor", "typed saf"]
+        assert h.t.s.query == "saf"
+    }
+}
+
+test "the field is called once more when the window is there" {
+    provide { Ids.Counting } {
+        let t = open()
+        let (focus, calls) = (t.s.focus, t.s.field_calls())
+        t.send(.Dressed)
+        assert t.s.dressed && t.s.focus == focus && t.s.field_calls() == calls + 1
+        t.send(.Hide)
+        let held = t.s.field_calls()
+        t.send(.Dressed)
+        assert !t.s.dressed && t.s.field_calls() == held
+    }
+}
+
+test "the cursor that was lost brings no window to the front, and a form keeps its own" {
+    provide { Ids.Counting } {
+        let t = open()
+        let (focus, calls) = (t.s.focus, t.s.field_calls())
+        t.send(.LostCursor)
+        assert t.s.focus == focus && t.s.field_calls() == calls + 1
+        t.send(.OpenNamed { page: "quicklinks", text: "" })
+        t.send(.Do(.NewLink))
+        let held = t.s.field_calls()
+        t.send(.LostCursor)
+        assert t.s.field_calls() == held
+        t.send(.Hide)
+        t.s.form = .None
+        t.send(.LostCursor)
+        assert t.s.field_calls() == held
+    }
+}
+
+test "the list of actions takes every key, and a hot key that is recorded does too" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.send(.TogglePanel)
+        assert h.keys([.Commit { text: "s" }]) == ["filter s"]
+        assert h.keys([press(.Space)]) == ["filter  "]
+        h.t.send(.PanelFilter("se"))
+        assert h.keys([press(.Backspace)]) == ["filter s"]
+        assert h.keys([press(.Escape)]) == ["close"] && h.keys([press_cmd(K)]) == ["close"]
+        h.t.send(.ClosePanel)
+        h.t.s.recording = .Some(Recording { id: "x", title: "Safari" })
+        assert h.keys([press_cmd(K)]) == ["recorded 40 256"]
+        assert h.keys([.Key { key: .F { n: 5u8 } }]) == ["recorded 96 0"]
+        assert h.keys([.Commit { text: "s" }]) == ["beep"]
+        assert h.keys([press(.Escape)]) == ["stop recording"]
+    }
+}
+
+test "a form is left with Escape and sent with Command and Return, whatever has the cursor" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        let before = h.t.s.field_calls()
+        let bar = field_id(h.t.s)
+        h.t.send(.Do(.NewLink))
+        assert h.t.s.form is .Some(_)
+        // The first field takes the cursor at once, and the search bar takes it back afterwards.
+        assert h.t.s.field_calls() > before && field_id(h.t.s) != bar
+        let into: ui.Input = .Focus { id: field_id(h.t.s) }
+        assert h.give([into.clone(), press(.Escape)]) == ["back"] && h.give([into.clone(), press_cmd(.Enter)]) == ["submit"]
+        assert h.give([into, press(.Down)]) == []
+        // Nothing has it.
+        assert h.give([press(.Escape)]) == ["back"] && h.give([press_cmd(.Enter)]) == ["submit"]
+        let held = h.t.s.field_calls()
+        h.t.send(.Back)
+        assert h.t.s.field_calls() > held && field_id(h.t.s) == bar
+    }
+}
+
+test "a letter key is found by what it writes" {
+    let us = launcher.Keyboard.us()
+    let french = launcher.Keyboard.us()
+    // A and Q change places, and the digits need Shift.
+    french.typed[0] = "q"
+    french.typed[12] = "a"
+    french.typed[18] = "&"
+    french.typed.push("1")
+    let russian = launcher.Keyboard { typed: ["ф", "ы", "в"] }
+    let a: ui.KeyIn = .Char { ch: 97 }
+    assert code_of(a, us) == 0 && code_of(a, french) == 12 && code_of(a, russian) == 0
+    for k in [us.clone(), french, russian] { assert code_of(K, k) == 40 && code_of(ONE, k) == 18 }
+    assert code_of(.Char { ch: 0x4E00 }, us) == 0xFFFF && code_of(.F { n: 12u8 }, us) == 111 && code_of(.F { n: 13u8 }, us) == 0xFFFF
+}

@@ -1,0 +1,137 @@
+/// Who can be asked, each with the person's own key, and what is asked of them.
+namespace assistant
+
+@derive(Copy, Eq, Show)
+pub enum Provider { Claude, DeepSeek }
+
+/// The Keychain service the keys are kept under. Swoop uses the same items.
+pub const KEYS: str = "dev.perch.Perch.ai"
+
+/// DeepSeek names that its API no longer lists. A setting that still holds one gets the default.
+priv const RETIRED: [str; 2] = ["deepseek-chat", "deepseek-reasoner"]
+
+/// Claude models that take a fallback model when a request is declined.
+priv const WITH_FALLBACK: [str; 5] = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"]
+/// Parts of the names of models that do not know how much to think.
+priv const WITHOUT_EFFORT: [str; 3] = ["haiku-4", "sonnet-4-5", "claude-3"]
+
+/// The same for every question of a conversation, so the provider can reuse what it read.
+pub const PLACE: str = "You answer inside a small launcher window on a Mac. Give the answer first, then only what is needed to trust or use it: a few short sentences or a short list. Use plain text with at most light Markdown (bold, inline code, short lists). No headings and no tables."
+
+/// What the bytes of a refusal are read for; more is not kept.
+pub const MOST_REFUSAL: i64 = 20_000
+/// Seconds without a word from the service.
+pub const PATIENCE: f64 = 120.0
+
+pub fn chosen(p: prefs.Table) -> Provider { provider_named(p.word(prefs.AI_PROVIDER)) }
+
+pub fn provider_named(name: str) -> Provider { if name == "deepseek" { .DeepSeek } else { .Claude } }
+
+/// The name in the settings, and of the key in the Keychain.
+pub fn Provider.account(v: Provider) -> str { match v { .Claude => "claude", .DeepSeek => "deepseek" } }
+pub fn Provider.title(v: Provider) -> str { match v { .Claude => "Claude", .DeepSeek => "DeepSeek" } }
+pub fn Provider.company(v: Provider) -> str { match v { .Claude => "Anthropic", .DeepSeek => "DeepSeek" } }
+pub fn Provider.key_page(v: Provider) -> str { match v { .Claude => "https://platform.claude.com/settings/keys", .DeepSeek => "https://platform.deepseek.com/api_keys" } }
+/// What the Keychain shows the key as.
+pub fn Provider.key_label(v: Provider) -> str { "Perch AI key (${v.title()})" }
+
+fn Provider.model_word(v: Provider) -> prefs.Word { match v { .Claude => prefs.AI_CLAUDE_MODEL, .DeepSeek => prefs.AI_DEEPSEEK_MODEL } }
+pub fn Provider.usual_model(v: Provider) -> str { v.model_word().fallback.clone() }
+
+pub fn Provider.model(v: Provider, p: prefs.Table) -> str {
+    let typed = launcher.trim(p.word(v.model_word()))
+    if typed == "" || (v == .DeepSeek && RETIRED.any({ one => one == launcher.lower(typed) })) { v.usual_model() } else { typed }
+}
+
+/// A question for a service, whole but for the key: that one is only added where it is sent.
+@derive(Eq, Show)
+pub struct Request {
+    pub url: str
+    pub headers: Vec<(str, str)>
+    pub body: str
+}
+
+/// What a model is told of the tools it has.
+@derive(Eq, Show)
+pub struct Tools {
+    /// The titles of the launcher commands it may run.
+    pub commands: Vec<str>
+    pub asks: bool
+}
+
+/// The header a service reads the key from.
+pub fn Provider.key_header(v: Provider, key: str) -> (str, str) {
+    match v { .Claude => ("x-api-key", key.clone()), .DeepSeek => ("Authorization", "Bearer ${key}") }
+}
+
+/// `messages` are the conversation as the service wants it sent back, each in JSON.
+pub fn Provider.request(v: Provider, model: str, messages: [str], tools: Option<Tools>) -> Request {
+    let system = if tools is .Some(_) { "${PLACE} ${MAY_ACT}" } else { PLACE.clone() }
+    let sent = [read(one) ?? .Null for one in messages]
+    match v { .Claude => ask_claude(model, system, sent, tools), .DeepSeek => ask_deepseek(model, system, sent, tools) }
+}
+
+priv fn ask_claude(model: str, system: str, sent: [std.json.Value], tools: Option<Tools>) -> Request {
+    let headers: Vec<(str, str)> = [("Content-Type", "application/json"), ("anthropic-version", "2026-10-21")]
+    let fields: Vec<(str, std.json.Value)> = [("model", text(model)), ("max_tokens", whole(64_000)), ("stream", yes(true)), ("system", text(system)), ("messages", list(sent))]
+    if tools is .Some(t) { fields.push(("tools", claude_tools(t.commands, t.asks))) }
+    // A launcher answer should come quickly: the model thinks as little as the question allows.
+    if !WITHOUT_EFFORT.any({ part => index(model, part) is .Some(_) }) { fields.push(("output_config", table([("effort", text("low"))]))) }
+    // When the model declines a request for policy reasons, the API may hand it to another model.
+    if WITH_FALLBACK.any({ one => one == model }) {
+        fields.push(("fallbacks", text("default")))
+        headers.push(("anthropic-beta", "server-side-fallback-2026-07-01"))
+    }
+    Request { url: "https://api.anthropic.com/v1/messages", headers, body: table(fields).encode() }
+}
+
+priv fn ask_deepseek(model: str, system: str, sent: [std.json.Value], tools: Option<Tools>) -> Request {
+    let messages: Vec<std.json.Value> = [table([("role", text("system")), ("content", text(system))])]
+    // DeepSeek wants the thinking of earlier replies sent back when the request has tools, and has
+    // no use for it otherwise.
+    for one in sent { messages.push(if tools is .Some(_) { one.clone() } else { without_field(one, "reasoning_content") }) }
+    let fields: Vec<(str, std.json.Value)> = [("model", text(model)), ("stream", yes(true)), ("messages", list(messages))]
+    if tools is .Some(t) { fields.push(("tools", deepseek_tools(t.commands, t.asks))) }
+    Request { url: "https://api.deepseek.com/chat/completions", headers: [("Content-Type", "application/json")], body: table(fields).encode() }
+}
+
+pub fn question_message(question: str) -> str { table([("role", text("user")), ("content", text(question))]).encode() }
+
+/// What a tool call came to, as each service wants it sent back.
+pub fn Provider.result_messages(v: Provider, done: [(Call, launcher.Outcome)]) -> Vec<str> {
+    if v == .DeepSeek {
+        return [table([("role", text("tool")), ("tool_call_id", text(one.0.id)), ("content", text(one.1.text))]).encode() for one in done]
+    }
+    // All of them in one message, each under the id of its call.
+    let blocks: Vec<std.json.Value> = []
+    for one in done {
+        let block: Vec<(str, std.json.Value)> = [("type", text("tool_result")), ("tool_use_id", text(one.0.id)), ("content", text(one.1.text))]
+        if one.1.failed { block.push(("is_error", yes(true))) }
+        blocks.push(table(block))
+    }
+    [table([("role", text("user")), ("content", list(blocks))]).encode()]
+}
+
+pub fn Provider.no_key(v: Provider) -> str { "No API key for ${v.title()} yet. Add one in Settings, Launcher." }
+
+/// An answer that is not a stream, in words the person can act on.
+pub fn Provider.refusal(v: Provider, status: i64, body: str) -> str {
+    let name = v.title()
+    if status == 0 { return "No answer from ${name}." }
+    let detail = text_in(table_in(read(body) ?? .Null, "error"), "message")
+    match status {
+        401 => "${name} did not accept the API key. Check it in Settings, Launcher."
+        402 => "The ${name} account has no credit left."
+        403 => "${name} refused the request: ${detail ?? "the key may not have access to this model."}"
+        404 => "${name} does not know that model name. Check it in Settings, Launcher."
+        429 => "${name} is limiting requests for this key. Try again in a moment."
+        _ => if status >= 500 && status <= 599 {
+            "${name} is busy right now. Try again in a moment."
+        } else {
+            "${name} answered with an error (${status})${match detail { .Some(why) => ": ${why}", .None => "." }}"
+        }
+    }
+}
+
+/// The connection broke, in macOS's words.
+pub fn no_answer(why: str) -> str { "No answer: ${why}" }

@@ -1,0 +1,204 @@
+/// The weather's words and symbols, the city and units to ask for, and when to ask again.
+namespace globe
+
+/// A kind of weather: its name and its symbol in Apple's set.
+@derive(Eq, Show)
+pub struct Condition {
+    pub name: str
+    pub symbol: str
+}
+
+/// From the first to the last code of the World Meteorological Organization's list: the name, the
+/// symbol by day and by night.
+priv const CONDITIONS: [(i64, i64, str, str, str); 11] = [
+    (0, 0, "Clear", "sun.max.fill", "moon.stars.fill"),
+    (1, 2, "Partly cloudy", "cloud.sun.fill", "cloud.moon.fill"),
+    (3, 3, "Cloudy", "cloud.fill", "cloud.fill"),
+    (45, 45, "Fog", "cloud.fog.fill", "cloud.fog.fill"),
+    (48, 48, "Fog", "cloud.fog.fill", "cloud.fog.fill"),
+    (51, 57, "Drizzle", "cloud.drizzle.fill", "cloud.drizzle.fill"),
+    (61, 67, "Rain", "cloud.rain.fill", "cloud.rain.fill"),
+    (71, 77, "Snow", "cloud.snow.fill", "cloud.snow.fill"),
+    (80, 82, "Showers", "cloud.heavyrain.fill", "cloud.heavyrain.fill"),
+    (85, 86, "Snow showers", "cloud.snow.fill", "cloud.snow.fill"),
+    (95, 99, "Thunder", "cloud.bolt.rain.fill", "cloud.bolt.rain.fill"),
+]
+
+/// The name and symbol of a weather code. One that is not known is cloudy.
+pub fn condition(code: i64, day: bool) -> Condition {
+    for (from, to, name, by_day, by_night) in CONDITIONS {
+        if code >= from && code <= to { return Condition { name: name.clone(), symbol: (if day { by_day } else { by_night }).clone() } }
+    }
+    Condition { name: "Cloudy", symbol: "cloud.fill" }
+}
+
+pub fn Report.condition(r: Report) -> Condition { condition(r.code, r.day) }
+
+/// The symbol of a tile with no report, over the problem or `LOADING`.
+pub const NO_REPORT_SYMBOL: str = "cloud"
+pub const LOADING: str = "Loading…"
+
+pub fn degrees(value: f64) -> str { "${rounded(value)}°" }
+
+/// The nearest whole number, halves away from zero. A number too large for one stays at the largest.
+priv fn rounded(value: f64) -> i64 { value.round().max(-9000000000000000.0).min(9000000000000000.0).to_i64() }
+
+pub fn Report.wind_text(r: Report) -> str { "${rounded(r.wind)}${if r.imperial { " mph" } else { " km/h" }}" }
+
+/// The day's highest and lowest, for the medium tile.
+pub fn Report.range_text(r: Report) -> str { "↑${degrees(r.high)} ↓${degrees(r.low)}" }
+
+/// The line under the temperature of the wide tile.
+pub fn Report.feels_text(r: Report) -> str { "${r.condition().name} · Feels ${degrees(r.feels)}" }
+
+/// The weather as one sentence, in parts: the readings, and the words between them, which are dimmer.
+pub fn Report.sentence(r: Report) -> Vec<(str, bool)> {
+    [(degrees(r.temp), false), (" now in ", true), (r.city.clone(), false), (" feels ", true), ("${degrees(r.feels)} ${r.condition().name}", false)]
+}
+
+/// The tile's tooltip.
+pub fn weather_help(report: Option<Report>) -> str {
+    let .Some(r) = report else { return "Weather" }
+    "${r.city}: ${r.condition().name}"
+}
+
+/// A tile saved with this label shows the sentence, unless it is compact.
+pub const SENTENCE_LABEL: str = "sentence"
+
+/// The tile's menu. The last two name the style it changes to.
+pub const REFRESH_NOW: str = "Refresh Now"
+pub const CHOOSE_CITY: str = "Choose City…"
+pub const TO_STANDARD: str = "Standard Style"
+pub const TO_SENTENCE: str = "Sentence Style"
+
+/// The sun's path from sunrise to sunset: half a circle over the horizon, which runs the width of the
+/// view at the height of the middle. y runs down.
+@derive(Copy, Eq, Show)
+pub struct SunPath {
+    pub middle: Xy
+    pub radius: f64
+}
+
+/// The path is dotted, with round ends: dots so long, gaps so long, in a line so wide.
+pub const PATH_DOT: f64 = 0.1
+pub const PATH_GAP: f64 = 3.0
+pub const PATH_LINE: f64 = 1.2
+pub const HORIZON_LINE: f64 = 1.0
+/// The width of the sun in units of the tile.
+pub const SUN_WIDTH: f64 = 5.0
+/// Seconds between two drawings of the path.
+pub const PATH_EVERY: f64 = 600.0
+pub const PATH_LABEL: str = "Daylight"
+
+pub fn sun_path(width: f64, height: f64) -> SunPath {
+    SunPath { middle: Xy { x: width / 2.0, y: height - 1.0 }, radius: (width / 2.0).min(height) - 2.0 }
+}
+
+/// The middle of the sun on its path, or `None` by night and where the day's length is not known.
+pub fn SunPath.sun(p: SunPath, r: Report, now: f64) -> Option<Xy> {
+    let .Some(rise) = r.sunrise else { return .None }
+    let .Some(set) = r.sunset else { return .None }
+    if set <= rise { return .None }
+    let part = (now - rise.to_f64()) / (set - rise).to_f64()
+    if part <= 0.0 || part >= 1.0 { return .None }
+    let angle = std.f64.PI * (1.0 - part)
+    .Some(Xy { x: p.middle.x + std.f64.cos(angle) * p.radius, y: p.middle.y - std.f64.sin(angle) * p.radius })
+}
+
+/// The city to show: the one typed in Settings, else the city this Mac's time zone is named after.
+pub fn city_query(typed: str, zone: str) -> str {
+    let trimmed = ""
+    let spaces = ""
+    for c in typed.chars() {
+        if is_space(c) {
+            if trimmed != "" { spaces.push_char(c) }
+            continue
+        }
+        trimmed.push(spaces)
+        spaces = ""
+        trimmed.push_char(c)
+    }
+    if trimmed != "" { return trimmed }
+    let last = ""
+    for part in std.text.split(zone, "/") { if part != "" { last = part.clone() } }
+    std.text.replace(last, "_", " ")
+}
+
+/// A space within a line: a tab, or any of the blanks of Unicode, the one without a width too.
+priv fn is_space(c: u32) -> bool {
+    c == '\t' || c == ' ' || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200B) || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+/// True for Fahrenheit and miles. `setting` is the one in Settings, `us` whether this Mac measures
+/// the American way.
+pub fn imperial(setting: str, us: bool) -> bool {
+    match setting {
+        "imperial" => true
+        "metric" => false
+        _ => us
+    }
+}
+
+/// What the weather tiles show, and what it was asked for.
+@derive(Eq, Show)
+pub struct Weather {
+    pub report: Option<Report> = .None
+    /// Why there is no report, in words for the tile.
+    pub problem: Option<str> = .None
+    /// A request is under way.
+    pub loading: bool = false
+    /// When the report was asked for, in seconds since 1970, or `None` to ask at the next look.
+    fetched: Option<f64> = .None
+    fetched_for: str = ""
+}
+
+/// Seconds between two looks at whether to ask, and the seconds the timer may be late.
+pub const LOOK_EVERY: f64 = 60.0
+pub const LOOK_LATE: f64 = 10.0
+/// Seconds a report stays good.
+priv const GOOD_FOR: f64 = 900.0
+
+/// What a report is for: the place the Mac is at, or else the city, and the units.
+pub fn weather_key(here: Option<Fix>, query: str, imperial: bool) -> str {
+    let place = if here is .Some(h) { "@${decimals(h.latitude, 2)},${decimals(h.longitude, 2)}" } else { query.clone() }
+    "${place}${if imperial { "|i" } else { "|m" }}"
+}
+
+/// True when it is time to ask: the report is older than 15 minutes, or made for another city or unit.
+/// The caller sets `loading` when it asks. `force` is for Refresh Now.
+pub fn Weather.due(w: Weather, key: str, now: f64, force: bool) -> bool {
+    if w.loading { return false }
+    let old = if w.fetched is .Some(at) { now - at > GOOD_FOR } else { true }
+    force || key != w.fetched_for || old
+}
+
+/// Takes in the report asked for under `key`.
+pub fn Weather.arrived(mut w: Weather, key: str, report: Report, now: f64) {
+    w = Weather { report: .Some(report.clone()), problem: .None, loading: false, fetched: .Some(now), fetched_for: key.clone() }
+}
+
+/// Takes in a request that came to nothing. A report for another place or unit goes; one for the same
+/// stays.
+pub fn Weather.failed(mut w: Weather, key: str, why: Problem) {
+    if w.fetched_for != key { w.report = .None }
+    match why {
+        .Named(text) => w.problem = .Some(text.clone())
+        .Unreadable => {
+            w.problem = .Some(NO_CONNECTION)
+            // Try again in a minute rather than in fifteen.
+            w.fetched = .None
+        }
+    }
+    w.loading = false
+}
+
+/// A fixed report for pictures of the app. `midnight` is the start of this day.
+pub fn demo_report(move city: Option<str>, now: i64, midnight: i64, offset: i64) -> Report {
+    Report {
+        city: city ?? "Lisbon", temp: 17.0, feels: 16.0, wind: 12.0, code: 1, day: true, high: 19.0, low: 12.0
+        sunrise: .Some(midnight + 7 * 3600 + 32 * 60)
+        sunset: .Some(midnight + 17 * 3600 + 16 * 60)
+        hours: [Hour { time: now + i.to_i64() * 3600, temp: 17.0 - i.to_f64(), code: if i > 2 { 61 } else { 2 }, day: i < 3 } for i in 1..=7]
+        offset, imperial: false, humidity: .Some(60.0), wind_from: .Some(270.0), rain: .Some(10.0), uv: .Some(3.0)
+    }
+}

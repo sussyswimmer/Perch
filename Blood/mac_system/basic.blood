@@ -1,0 +1,29 @@
+/// What nearly every call in this package needs: objects, text, named constants, and a pool for
+/// what macOS leaves behind.
+namespace mac_system
+
+/// For any thread.
+pub layer Basic = { mac.Value, mac.Text, mac.Pool, mac.Loader, Memory }
+
+priv const FOUNDATION: std.ffi.CStr = c"/System/Library/Frameworks/Foundation.framework/Foundation"
+
+/// What a dictionary holds under a key that macOS names with a constant.
+priv fn named_entry(table: Option<mac.Obj>, framework: std.ffi.CStr, key: std.ffi.CStr) -> Option<mac.Obj> needs { Basic } {
+    let .Some(d) = table else { return .None }
+    let .Some(k) = constant(framework, key) else { return .None }
+    mac.Value.get(d, k)
+}
+
+/// Releases a Create or Copy result once its text is taken.
+priv fn taken_text(o: Option<mac.Obj>) -> str needs { Basic } {
+    let .Some(held) = o else { return "" }
+    let text = mac.str_of(o)
+    mac.Value.release(held)
+    text
+}
+
+/// A number in a dictionary, whole or not.
+priv fn entry_real(table: Option<mac.Obj>, key: str) -> Option<f64> needs { Basic } {
+    let .Some(o) = mac.entry(table, key) else { return .None }
+    if mac.Value.is_kind(o, mac.Value.number_cls()) { .Some(mac.Value.f64_of(o)) } else { .None }
+}

@@ -1,0 +1,27 @@
+/// Sound: devices and levels, one app's sound, chimes and noise, the microphone, and what is playing.
+Package {
+    name: "mac_sound"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "mac", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "AudioObject*", "AudioDevice*", "AudioHardware*", "CMIOObject*", "AudioQueue*", "ExtAudioFile*",
+            "AEDeterminePermissionToAutomateTarget", "proc_pidpath", "getpid",
+            "calloc", "free", "memcpy", "dispatch_time", "dispatch_after_f", "localizedDescription", "objc_sync_enter", "objc_sync_exit",
+            "@indirect", "_Block_copy", "perch_sound_*",
+            "NS*", "AV*", "init*", "set*", "stringValue", "alloc", "play", "stop", "data",
+            "executeAndReturnError:", "descriptorWithBundleIdentifier:", "aeDesc", "UUID", "UUIDString",
+            "soundNamed:", "errorWithDomain:code:userInfo:", "authorizationStatusForMediaType:",
+            "requestAccessForMediaType:completionHandler:", "runningApplicationWithProcessIdentifier:",
+            "runningApplicationsWithBundleIdentifier:",
+            "removeObserver:", "eventWithCGEvent:", "subtype", "data1", "userInfo", "type", "isPlaying", "lastPathComponent",
+            "stringByDeletingPathExtension",
+            // Only the tests ask these.
+            "isPrivate", "isMuted", "name", "otherEvent*", "CGEvent",
+        ]
+        macos: Link { frameworks: ["AppKit", "CoreAudio", "AudioToolbox", "AVFoundation", "CoreMediaIO", "CoreServices"] }
+    }
+}

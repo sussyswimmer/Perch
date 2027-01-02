@@ -1,0 +1,114 @@
+/// The key that opens the launcher, the keys of single rows, and what is set for a row.
+namespace palette
+
+/// Gives every key. Whether the system has it free is told later, with `Msg.KeyRefused`.
+layer Given: launcher.Keys {
+    fn held() -> Vec<launcher.Combo> { [] }
+    fn take(combo: launcher.Combo, number: u32) -> bool { true }
+    fn let_go(number: u32) {}
+}
+
+/// Asks for the keys the launcher needs now, if they are not those it has. A key is held only for a
+/// row that is there and switched on, so none swallows a press that does nothing.
+fn State.sync_keys(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.read_entries(b, p, w)
+    let keys: Vec<HotKey> = []
+    s.combo = .None
+    if p.flag(prefs.LAUNCHER_ENABLED) {
+        let combo = launcher.launcher_key(b.held)
+        keys.push(HotKey { id: LAUNCHER_KEY, combo, title: "Launcher" })
+        s.combo = .Some(combo)
+        for (id, own) in s.memory.hotkeys.entries_cloned() {
+            if s.memory.is_on(id) && s.row_of(id, w) is .Some(_) { keys.push(HotKey { id: "${ROW_KEY}${id}", combo: own, title: s.title_of(id) }) }
+        }
+    }
+    if keys == s.keys_sent { return }
+    s.keys_sent = keys.clone()
+    out.push(.Keys { head: LAUNCHER_KEY, keys })
+}
+
+/// Gives a row a key, or takes it away.
+fn State.set_key(mut s: State, id: str, combo: Option<launcher.Combo>, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.stop_recording(mut out)
+    let before = s.memory.hotkeys.get_cloned(id)
+    let title = s.title_of(id)
+    let note = provide { Given } {
+        let keys = launcher.Hotkeys.new()
+        for t in b.others { let _ = keys.set(t.title, .Some(t.combo), t.title) }
+        for k in s.keys_sent { let _ = keys.set(k.id, .Some(k.combo), k.title) }
+        launcher.change_hotkey(combo, id, title, p.flag(prefs.LAUNCHER_ENABLED), b.held, b.keyboard, mut s.memory, mut keys)
+    }
+    if s.memory.hotkeys.get_cloned(id) != before {
+        s.save_hotkeys(mut out)
+        if combo is .Some(c) { s.new_key = .Some(NewKey { id: id.clone(), combo: c, before }) }
+        s.sync_keys(b, p, w, mut out)
+    }
+    s.key_note = .Some(note.clone())
+    s.say(note, w)
+}
+
+/// The system did not give a key. A key that was just chosen makes room for the one before.
+fn State.key_refused(mut s: State, name: str, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(made) = s.new_key.clone() else { return }
+    if name != "${ROW_KEY}${made.id}" { return }
+    s.new_key = .None
+    s.memory.set_hotkey(made.before, made.id)
+    s.save_hotkeys(mut out)
+    s.sync_keys(b, p, w, mut out)
+    let note = "${made.combo.display(b.keyboard)} cannot be taken"
+    s.key_note = .Some(note.clone())
+    s.say(note, w)
+}
+
+fn State.hotkey(mut s: State, name: str, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if name == PLAIN_KEY { s.tools.update(.PastePlain, b, p, w, mut out); return }
+    if name == RENAME_KEY { s.tools.update(.Rename, b, p, w, mut out); return }
+    if !p.flag(prefs.LAUNCHER_ENABLED) { return }
+    if name == LAUNCHER_KEY { if s.shown { s.hide(mut out) } else { s.show(b, p, w, mut out) }; return }
+    if !name.starts_with(ROW_KEY) { return }
+    // A switch may have taken the row away since the key was given.
+    s.read_entries(b, p, w)
+    if s.row_of(name[ROW_KEY.len()..name.len()], w) is .Some(row) { s.perform(row, b, p, w, mut out) } else { s.sync_keys(b, p, w, mut out) }
+}
+
+/// Switches a command or a page on or off.
+fn State.set_command(mut s: State, id: str, on: bool, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.memory.set_on(on, id)
+    s.save_disabled(mut out)
+    s.sync_keys(b, p, w, mut out)
+}
+
+/// Takes away the star, the alias and the key of a row.
+fn State.forget_row(mut s: State, id: str, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.memory.is_favorite(id) { s.memory.toggle_favorite(id); s.save_favorites(mut out) }
+    if s.memory.aliases.get_cloned(id) is .Some(_) { s.memory.set_alias("", id); s.save_aliases(mut out) }
+    if s.memory.hotkeys.get_cloned(id) is .Some(_) { s.memory.set_hotkey(.None, id); s.save_hotkeys(mut out) }
+    s.sync_keys(b, p, w, mut out)
+}
+
+/// How to give ⌘ Space to the launcher. Shown by itself once, when the launcher is first turned on
+/// while Spotlight still has the key.
+fn State.guide(mut s: State, forced: bool, b: Beside, p: prefs.Table, mut out: Vec<Ask>) {
+    if !forced && (p.flag(prefs.LAUNCHER_GUIDE_SHOWN) || !b.held.any({ c => c == launcher.SPOTLIGHT })) { return }
+    shared(mut out, .Set(prefs.turn(prefs.LAUNCHER_GUIDE_SHOWN, true)))
+    let q = launcher.spotlight_guide()
+    let ask = film.Question { title: q.question, detail: q.detail, calm: true, answers: [film.Answer { title: q.button, msg: Option.Some(Msg.KeyboardSettings) }, film.Answer { title: "Later" }] }
+    out.push(.Question { ask, quiet: false })
+}
+
+// The quicklinks in Settings
+
+fn State.change_link(mut s: State, at: u64, part: LinkPart, text: str, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if at >= s.links.len() { return }
+    match part {
+        .Keyword => s.links[at].keyword = text.clone()
+        .Name => s.links[at].name = text.clone()
+        .Address => { s.links[at].url = text.clone(); s.look_at_links(w, mut out) }
+    }
+    s.links_changed(b, p, w, mut out)
+}
+
+fn State.links_changed(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.save_links(mut out)
+    s.sync_keys(b, p, w, mut out)
+}

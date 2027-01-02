@@ -1,0 +1,81 @@
+namespace tweaks
+
+fn all_on() -> prefs.Table {
+    let p = prefs.Table.new()
+    for flag in [prefs.WINDOWS_FOCUS_FOLLOWS, prefs.MOUSE_AUTO_HIDE, prefs.SOUND_MUTE_TYPING, prefs.APPS_DMG_LICENSE, prefs.NOTIFY_HIDE_SHORTCUTS_BANNERS, prefs.FILES_AIRDROP_TARGET] { p.set_flag(flag, true) }
+    p.set_word(prefs.FILES_AIRDROP_DEVICE, "Phone")
+    p
+}
+
+test "nothing is looked at while nothing is on, in the demo, or while the Mac sleeps" {
+    let w = world.World.new(0.0)
+    assert !watching(prefs.Table.new(), w, true).any()
+    assert watching(all_on(), w, true).any()
+    w.asleep = true
+    assert !watching(all_on(), w, true).any()
+    w.asleep = false
+    w.demo = true
+    assert !watching(all_on(), w, true).any()
+}
+
+test "without the permission only the pointer is looked at, which needs none" {
+    let it = watching(all_on(), world.World.new(0.0), false)
+    assert it.hide == .Some(3.0) && it.focus == .None && it.typing == .None && !it.licenses && !it.banners && it.airdrop == ""
+}
+
+test "the delays keep their floors" {
+    let p = all_on()
+    p.set_number(prefs.WINDOWS_FOCUS_DELAY, 0.0)
+    p.set_number(prefs.MOUSE_AUTO_HIDE_AFTER, 0.0)
+    p.set_number(prefs.SOUND_MUTE_TYPING_DELAY, 0.0)
+    let it = watching(p, world.World.new(0.0), true)
+    assert it.focus == .Some(0.05) && it.hide == .Some(1.0) && it.typing == .Some(0.2)
+}
+
+test "each glance has its own rest, and only the wanted ones come" {
+    let w = Watching { focus: .Some(0.2), banners: true }
+    let r = Rhythm {}
+    assert r.due(w, 10.0) == [.Focus, .Banners]
+    assert r.due(w, 10.05).is_empty()
+    assert r.due(w, 10.125) == [.Focus]
+    assert r.due(w, 11.0) == [.Focus, .Banners]
+    assert r.rest(w, 11.0, 5.0) > 0.09 && r.rest(w, 11.0, 5.0) < 0.11
+    assert r.rest(Watching {}, 11.0, 5.0) == 5.0
+    // A clock that was set back.
+    assert r.due(w, 3.0) == [.Focus, .Banners]
+}
+
+test "a window gets the keys once for each rest of the pointer" {
+    let f = Follower {}
+    assert !f.step(50.0, 50.0, 0.2, 1.0)
+    assert !f.step(50.5, 50.5, 0.2, 1.1)
+    assert f.step(50.0, 50.0, 0.2, 1.25)
+    assert !f.step(50.0, 50.0, 0.2, 9.0)
+    assert !f.step(52.0, 50.0, 0.2, 9.1)
+    assert f.step(52.0, 50.0, 0.2, 9.4)
+}
+
+test "a pointer that never moved chooses no window" {
+    let f = Follower {}
+    assert !f.step(0.5, 0.5, 0.2, 100.0)
+}
+
+test "a drag, an open panel, an app on the list and the window with the keys are left alone" {
+    let w = Watching { leave_alone: ["game"] }
+    assert takes_keys(w, false, false, true, "mail") && takes_keys(w, false, false, true, "")
+    assert !takes_keys(w, true, false, true, "mail") && !takes_keys(w, false, true, true, "mail") && !takes_keys(w, false, false, false, "mail") && !takes_keys(w, false, false, true, "game")
+    assert !takes_keys(Watching { panel: true }, false, false, true, "mail")
+}
+
+test "the microphone comes back a moment after the last key, and only when Perch took it" {
+    let h = Hush {}
+    assert h.typed(1.0) && !h.is_over(.Some(0.8), 99.0)
+    h.muted = true
+    assert !h.typed(2.0) && !h.is_over(.Some(0.8), 2.5) && h.is_over(.Some(0.8), 2.9)
+    // Switched off meanwhile: at once.
+    assert h.is_over(.None, 2.1)
+}
+
+test "a microphone that nobody uses or that is off already is not touched" {
+    assert may_mute(true, false) && !may_mute(false, false) && !may_mute(true, true)
+}

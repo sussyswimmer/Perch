@@ -1,0 +1,196 @@
+/// The settings window: a sidebar with every pane and a search, a header with the pane's name, and
+/// the pane itself below it.
+namespace settings
+
+pub const SIZE: ui.Size = ui.Size { w: 840.0, h: 800.0 }
+pub const LEAST: ui.Size = ui.Size { w: 840.0, h: 460.0 }
+
+/// The strip with the three window buttons, and the pane's name below it.
+const TITLE_BAR: f32 = 52.0
+const HEADER: f32 = 118.0
+const SIDEBAR_W: f32 = 240.0
+pub const DETAIL_W: f32 = 599.0
+/// What a card is wide.
+pub const CONTENT_W: f32 = 543.0
+
+const ROW: f32 = 38.0
+const GROUP_TOP: f32 = 18.0
+const GROUP_LINE: f32 = 13.0
+const GROUP_FOOT: f32 = 6.0
+
+@derive(Copy, Eq, Show)
+pub enum Win { Window }
+
+/// How often the keys of Perch are held against those of macOS, as people change them meanwhile.
+const KEYS_AGAIN: i64 = 4
+
+/// The window while it is open, and a look at the Mac every two seconds while a pane shows some of it.
+/// The keys are looked at with the window closed as well.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if !w.asleep && !s.keys.perch.is_empty() { sh.every("settings keys", std.time.seconds(KEYS_AGAIN), wrap(.LookAtKeys)) }
+    if s.own_track.again != 0.0 { sh.every("settings own", std.time.seconds(1), wrap(.OwnAgain)) }
+    if !s.open { return }
+    // An empty toolbar makes the bar with the three buttons as tall as that of System Settings.
+    let kind = runner.WindowKind.Standard { initial_size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo, toolbar: .Unified {} }
+    sh.window_with(win(.Window), "Perch Settings", runner.WindowSpec { kind, theme: .Dark })
+    sh.on_close(wrap(.Close))
+    if looks_again(s.router.pane) && !w.asleep { sh.every("settings look", std.time.seconds(2), wrap(.Look)) }
+}
+
+/// The name the search field and the list of panes have in the window.
+priv fn column_id() -> ui.Id { ui.key("all").child("window").child("side").child("column") }
+
+pub fn search_id() -> ui.Id { column_id().child("find").child("search").child("text") }
+
+pub fn side_id() -> ui.Id { column_id().child("panes") }
+
+/// What the rest of Perch lends to the window: the panes of other features by their id, and what a
+/// tile of the dock shows.
+pub fn draw<M: std.Storable>(_win: Win, s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, pane: |str, mut ui.View<M>| -> (), tile: |layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let here = pane_info(s.router.pane)
+    v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+            v.scope("side", { move m => wrap(move m) }, { mut v => s.sidebar(mut v) })
+            v.rect("rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.HAIRLINE)) }) })
+            v.decorative()
+            v.col("detail", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.scope("head", { move m => wrap(move m) }, { mut v => header(here, pics, mut v) })
+                // Each pane has a name of its own, so it opens at its top.
+                v.col("pane-${here.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if is_own(here.id) {
+                        s.own_pane(here.id, p, w, pics, mut v, { move m => wrap(move m) }, { id, mut v => pane(id, mut v) }, { one, move t, mut v => tile(one, move t, mut v) })
+                    } else { pane(here.id, mut v) }
+                }
+            }
+        }
+        // import
+        if s.import is .Some(i) { v.scope("import", { move m => wrap(move m) }, { mut v => import_sheet(i, s.keys.keyboard(), mut v) }) }
+    }
+}
+
+priv fn ground(mut v: ui.View<Msg>) {
+    v.rect("ground", ui.Box { w: .Fill, h: .Fill })
+    v.on_drag({ ev => if ev.kind == .Start { .Some(.Carry) } else { .None } })
+    v.decorative()
+}
+
+// The sidebar
+
+/// From where to where the row of a pane goes in the list of the sidebar.
+pub fn side_place(pane: str) -> (f64, f64) {
+    let y = 4.0
+    for g in SIDEBAR {
+        let label = (GROUP_TOP + GROUP_LINE + GROUP_FOOT).to_f64()
+        if g.0 != "" { y += label + 2.0 }
+        for id in std.text.split(g.1, " ") {
+            if id == pane { return (y, ROW.to_f64()) }
+            y += ROW.to_f64() + 2.0
+        }
+    }
+    (0.0, ROW.to_f64())
+}
+
+priv fn State.sidebar(s: State, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 119u32 }, cmd, .Close)
+    v.key(.Char { ch: 102u32 }, cmd, .Find)
+    v.key(.Char { ch: 91u32 }, cmd, .Back)
+    v.key(.Char { ch: 93u32 }, cmd, .Forward)
+    for i in 0..9 { v.key(.Char { ch: 49u32 + i.to_u32() }, cmd, .Go { pane: PANES[i].0.clone() }) }
+    v.col("column", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Fill }) { mut v =>
+        v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_BAR } }) { mut v => ground(mut v) }
+        v.row("find", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 12.0, right: 12.0, bottom: 8.0 } }) { mut v =>
+            film.search_field(mut v, "search", "Search settings", s.query, { move text => .Query { text: move text } }, .Submit)
+        }
+        if launcher.trim(s.query) == "" { s.pane_list(mut v) } else { s.result_list(mut v) }
+    }
+}
+
+const LIST_PAD: ui.Insets = ui.Insets { left: 10.0, top: 4.0, right: 10.0, bottom: 18.0 }
+
+priv fn State.pane_list(s: State, mut v: ui.View<Msg>) {
+    v.scroll("panes", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: LIST_PAD }) { mut v =>
+        for g in SIDEBAR {
+            if g.0 != "" {
+                v.row("group-${g.0}", ui.Box { w: .Fill, h: .Fixed { pt: GROUP_TOP + GROUP_LINE + GROUP_FOOT }, align: .End, pad: ui.Insets { left: 10.0, bottom: GROUP_FOOT } }) { mut v => film.label(mut v, "text", g.0, film.GROUND) }
+            }
+            for id in std.text.split(g.1, " ") {
+                let pane = pane_info(id)
+                side_row(mut v, "pane-${id}", pane, pane.title, "", id == s.router.pane, ROW)
+                v.on_click(.Go { pane: id.clone() })
+                v.on_key(.Up, ui.Mods {}, .Step { by: -1 })
+                v.on_key(.Down, ui.Mods {}, .Step { by: 1 })
+                v.describe_radio(id == s.router.pane)
+                v.describe_label(pane.title)
+                film.tip(mut v, pane.summary)
+            }
+        }
+    }
+}
+
+priv fn State.result_list(s: State, mut v: ui.View<Msg>) {
+    let found = hits(s.query)
+    v.scroll("results", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets { top: 6.0, ..LIST_PAD } }) { mut v =>
+        if found.is_empty() {
+            v.row("none", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(8.0) }) { mut v => film.words(mut v, "text", "No results", 13.0, film.GROUND, film.SECONDARY) }
+        }
+        for i in 0..found.len() {
+            let hit = found[i]
+            let pane = pane_info(hit.pane)
+            let below = if hit.text == pane.title { "" } else { pane.title.clone() }
+            side_row(mut v, "hit-${i}", pane, hit.text, below, hit.pane == s.router.pane, 40.0)
+            v.on_click(.Go { pane: hit.pane.clone() })
+            v.describe_radio(hit.pane == s.router.pane)
+            v.describe_label(if below == "" { hit.text.clone() } else { "${hit.text}, in ${pane.title}" })
+        }
+    }
+}
+
+/// What the parts of a row of the sidebar stand on. The one that is open has a fill, on which they are as
+/// strong as the others are on the window.
+fn row_ground(chosen: bool) -> film.Ground { if chosen { film.GROUND.under(film.WHITE, film.SELECTED) } else { film.GROUND } }
+
+priv fn side_row(mut v: ui.View<Msg>, key: str, pane: Pane, title: str, below: str, chosen: bool, height: f32) {
+    let on = row_ground(chosen)
+    let look = ui.Style {
+        radius: film.RADIUS_M, squircle: true, transition: film.ease()
+        bg: .Some(if chosen { on.fill() } else { ui.Color.clear() })
+        hover_bg: .Some(if chosen { on.fill() } else { on.white(film.HOVER) })
+    }
+    // A name of a setting is always in the full ink, a pane only while it is open.
+    let strength = if chosen || below != "" || height > ROW { 1.0 } else { film.SECONDARY }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: height }, gap: 10.0, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(look) }) { mut v =>
+        let side: f32 = 26.0
+        let box_style = v.style(ui.Style { radius: film.corner(side), squircle: true, border_w: 1.0, border: .Some(on.veil(film.WHITE, film.HAIRLINE)) })
+        v.row("badge", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: box_style }) { mut v => film.symbol(mut v, "symbol", pane.symbol, side * 0.46, on) }
+        v.decorative()
+        let name = film.fitted(mut v, title, 13.5, .Medium, SIDEBAR_W - 20.0 - 14.0 - side - 10.0)
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            film.words(mut v, "title", name, 13.5, on, strength, .Medium)
+            if below != "" { film.words(mut v, "pane", below, 11.5, on, film.SECONDARY) }
+        }
+    }
+}
+
+// The header
+
+pub const HEAD_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, light: .Pointer, rest: 0.13, mirror: true }
+
+priv fn header(here: Pane, pics: film.Pictures, mut v: ui.View<Msg>) {
+    v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER } }) { mut v =>
+        if film.picture(mut v, "lines", pics, "head") { v.decorative() }
+        ground(mut v)
+        v.row("title", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .End, pad: ui.Insets { left: film.FORM_MARGIN, bottom: 18.0 } }) { mut v =>
+            v.row("symbol", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center }) { mut v => film.symbol(mut v, "symbol", here.outline(), 22.0, film.GROUND) }
+            film.heading(mut v, "name", here.title, 26.0)
+        }
+    }
+}
+
+/// The pictures the window shows.
+pub fn pictures(_win: Win, s: State, w: world.World) -> Vec<film.Want> {
+    let all = [film.lines_wanted("head", HEAD_LINES, DETAIL_W.to_f64(), HEADER.to_f64())]
+    if s.wallpaper is .Some(path) && shows_dock(s.router.pane) { all.push(s.wall_wanted(path, w)) }
+    if s.router.pane == "general" && s.facts.app != "" { all.push(film.Want { name: "icon", source: .Icon { path: s.facts.app.clone() }, w: 96.0, h: 96.0, fit: .Inside }) }
+    all
+}

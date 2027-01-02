@@ -1,0 +1,139 @@
+/// Courier: a gate of dots opens at the right edge, and the bird of Perch's mark carries the picture in
+/// on a string, holds it up, lets go of it under the notch and flies on.
+namespace carrier
+
+/// The bird stands on a grid of this many cells.
+const BIRD_WIDE: f64 = 16.0
+const BIRD_HIGH: f64 = 11.0
+
+/// The size of a cell of the bird, in points.
+fn bird_cell(u: f64) -> f64 { if u < 0.4 { 13.0 * u } else { (13.0 * u).round().max(5.0) } }
+
+pub fn bird_size(u: f64) -> (f64, f64) { (BIRD_WIDE * bird_cell(u), BIRD_HIGH * bird_cell(u)) }
+
+/// A point of a curve with one bend, and the part of it that runs from its start to `s`.
+fn bent(from: place.Point, bend: place.Point, to: place.Point, s: f64) -> place.Point {
+    let (a, b, c) = ((1.0 - s) * (1.0 - s), 2.0 * (1.0 - s) * s, s * s)
+    pt(a * from.x + b * bend.x + c * to.x, a * from.y + b * bend.y + c * to.y)
+}
+
+fn Set.courier(mut b: Set) {
+    let (u, wide, high) = (b.r.u, b.r.wide, b.r.high)
+    // Rings of dots around a point on the right edge, half of it off the screen.
+    let gate = pt(wide, high * 0.54)
+    b.gate(gate)
+
+    let cell = bird_cell(u)
+    let (bw, bh) = bird_size(u)
+    let (_, ch) = b.r.card()
+    let cord = 44.0 * u
+    let from = pt(wide + 260.0 * u, gate.y)
+    let hold = pt(wide / 2.0, high / 2.0 + (bh + cord + ch) / 2.0 - bh / 2.0)
+    // Out of the gate, down a little, up to the middle.
+    let bend = pt(wide * 0.8, high * 0.4)
+    let (takeoff, flying) = (0.3f64, 1.15f64)
+    let flight = [bent(from, bend, hold, 1.0 - (1.0 - step.to_f64() / 48.0).pow(3.0)) for step in 0..49]
+    let hang = bh / 2.0 + cord
+
+    // Dots stay behind where the bird has been.
+    for i in 0..24 {
+        let s = (i + 1).to_f64() / 25.0
+        let point = bent(from, bend, hold, s)
+        let side = (7.0 + (i % 3).to_f64() * 4.0) * u
+        // The same scatter every time, so the trail looks placed and not random.
+        let scatter = ((i * 37) % 23).to_f64() - 11.0
+        let dot = b.add(Piece { x: point.x + scatter * 1.2 * u, y: point.y + (scatter * 2.4 + 30.0) * u, w: side, h: side, fill: .Some(ink([AMBER, PALE, SKY][i % 3])), opacity: 0.0 })
+        let passed = takeoff + flying * (1.0 - (1.0 - s).pow(1.0 / 3.0)) + 0.06
+        b.s.key(dot, .Opacity, [0.0, 1.0, 1.0, 0.0], passed, 0.85, [0.0, 0.12, 0.5, 1.0])
+        b.s.key(dot, .Scale, [0.3, 1.4, 1.0], passed, 0.4, [0.0, 0.3, 1.0])
+    }
+
+    b.hang(pt(from.x, from.y - hang), 1.0, 0)
+    b.write(hold.y - hang - ch - 36.0 * u)
+    let bird = b.add(Piece { shape: .Picture { art: .Bird, part: whole(), whole: false }, x: from.x, y: from.y, w: bw, h: bh, beats: .Flap })
+    let line = b.add(Piece {
+        parent: bird, ax: 0.0, ay: 0.0
+        shape: .Lines { runs: [[pt(bw / 2.0, cell * 0.5), pt(bw / 2.0, -cord)]], wide: (2.0 * u).max(1.5), ink: ink(PALE, 0.85), round: false, dash: [] }
+    })
+
+    b.s.lead(bird, .Place, flight, takeoff, flying, [], .Even)
+    b.s.lead(b.card, .Place, [pt(p.x, p.y - hang) for p in flight], takeoff, flying, [], .Even)
+    b.s.key(bird, .Turn, [0.1, -0.06, 0.0], takeoff, flying, [0.0, 0.6, 1.0])
+    // The card swings behind the bird, then settles.
+    b.s.key(b.card, .Turn, [0.0, 0.3, 0.2, -0.11, 0.05, 0.0], takeoff, 1.65, [0.0, 0.22, 0.58, 0.78, 0.92, 1.0], .Even)
+
+    let landed = takeoff + flying
+    for id in [bird, b.card] { b.s.key(id, .ShiftY, [0.0, 7.0 * u, 0.0, -5.0 * u, 0.0], landed, b.leave - landed, [], .Both) }
+    b.speak(landed)
+
+    // The picture goes up into the notch, the bird flies on.
+    b.s.key(line, .Opacity, [1.0, 0.0], b.leave, 0.06, [], .Out, .After)
+    b.swallow(pt(hold.x, hold.y - hang))
+    let (bow, end) = (pt(wide * 0.28, hold.y - 30.0 * u), pt(-wide * 0.12, high * 0.88))
+    b.s.lead(bird, .Place, evenly([bent(hold, bow, end, i.to_f64() / 48.0) for i in 0..49]), b.leave, 0.85, [], .In, .After)
+    b.s.key(bird, .Turn, [0.0, -0.3], b.leave, 0.5, [], .Out, .After)
+}
+
+/// The same way in steps of one length, as the system moves a layer along a path.
+fn evenly(points: [place.Point]) -> Vec<place.Point> {
+    let n = points.len()
+    let far: Vec<f64> = [0.0]
+    for i in 1..n { far.push(far[i - 1] + ((points[i].x - points[i - 1].x).pow(2.0) + (points[i].y - points[i - 1].y).pow(2.0)).sqrt()) }
+    let out: Vec<place.Point> = []
+    let at: u64 = 1
+    for i in 0..n {
+        let want = far[n - 1] * i.to_f64() / (n - 1).to_f64()
+        while at < n - 1 && far[at] < want { at += 1 }
+        let step = far[at] - far[at - 1]
+        let part = if step > 0.0 { ((want - far[at - 1]) / step).clamp(0.0, 1.0) } else { 1.0 }
+        let (a, b) = (points[at - 1], points[at])
+        out.push(pt(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part))
+    }
+    out
+}
+
+fn Set.gate(mut b: Set, at: place.Point) {
+    let (u, wide) = (b.r.u, b.r.wide)
+    let glow = b.light(at, 1500.0 * u, AMBER, SKY, 0.75, 0.3)
+    b.s.key(glow, .Opacity, [0.0, 1.0], 0.05, 0.4)
+    b.s.key(glow, .Scale, [0.35, 1.0], 0.05, 0.5)
+    b.s.key(glow, .Opacity, [1.0, 0.0], 1.3, 0.6, [], .Out, .After)
+
+    // A thin ring runs out from the gate as it opens, and another as it shuts.
+    for (begins, hex, scale) in [(0.02f64, AMBER, (0.05f64, 1.0f64)), (1.28, PALE, (0.5, 1.15))] {
+        let wave = b.add(Piece { shape: .Ring { inset: 4.0 * u, wide: 3.0 * u, ink: ink(hex) }, x: at.x, y: at.y, w: 1240.0 * u, h: 1240.0 * u, opacity: 0.0 })
+        b.s.key(wave, .Opacity, [0.0, 0.9, 0.0], begins, 0.75, [0.0, 0.15, 1.0])
+        b.s.key(wave, .Scale, [scale.0, scale.1], begins, 0.75)
+    }
+
+    // Lines of dots stream out of the gate, the wind the bird rides in on.
+    for i in 0..10 {
+        let length = (240.0 + ((i * 53) % 5).to_f64() * 60.0) * u
+        let y = at.y + (i.to_f64() - 4.5) * 64.0 * u + ((i * 29) % 17).to_f64() * u
+        let streak = b.add(Piece {
+            shape: .Lines { runs: [[pt(0.0, 0.0), pt(length, 0.0)]], wide: (4.0 + (i % 2).to_f64() * 2.0) * u, ink: ink(if i % 3 == 0 { SKY } else { PALE }, 0.6), round: true, dash: [0.01, 14.0 * u] }
+            x: wide, y, ax: 0.0, ay: 0.0, opacity: 0.0
+        })
+        let begins = 0.22 + 0.07 * i.to_f64()
+        b.s.key(streak, .X, [wide, wide * 0.12 - length], begins, 0.8, [], .In)
+        b.s.key(streak, .Opacity, [0.0, 1.0, 1.0, 0.0], begins, 0.8, [0.0, 0.15, 0.6, 1.0])
+    }
+
+    let hexes = [AMBER, PALE, SKY, AMBER, 0x2F8FCCu32, PALE, SKY]
+    for i in 0..7 {
+        let n = i.to_f64()
+        let radius = (150.0 + 66.0 * n) * u
+        let dot = (14.0 - 1.3 * n) * u
+        let dots = std.num.max((TURN * radius / (dot * 2.7)).round().to_i64(), 12)
+        let side = (radius + dot) * 2.0
+        let ring = b.add(Piece { shape: .Copies { count: dots, dx: 0.0, dy: 0.0, turn: TURN / dots.to_f64(), delay: 1.2 / dots.to_f64() }, x: at.x, y: at.y, w: side, h: side, opacity: 0.0 })
+        // A wave of light runs round each ring.
+        let _ = b.add(Piece { parent: ring, x: side / 2.0 + radius, y: side / 2.0, w: dot, h: dot, corner: dot / 2.0, fill: .Some(ink(hexes[i])), beats: .Twinkle })
+        let wait = 0.045 * n
+        b.s.key(ring, .Opacity, [0.0, 1.0], wait, 0.22)
+        b.s.key(ring, .Scale, [0.2, 1.08, 1.0], wait, 0.5, [0.0, 0.7, 1.0])
+        b.s.key(ring, .Turn, [0.0, if i % 2 == 0 { 1.1 } else { -1.1 }], 0.0, 2.2, [], .Even)
+        b.s.key(ring, .Opacity, [1.0, 0.0], 1.3 + wait, 0.45, [], .Out, .After)
+        b.s.key(ring, .Scale, [1.0, 1.3], 1.3 + wait, 0.45, [], .In, .After)
+    }
+}

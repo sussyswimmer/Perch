@@ -1,0 +1,200 @@
+/// Perch as an app and as a process, asked of a real Mac. The tests run outside any app bundle, so
+/// what only a bundle may do has to say no.
+namespace mac_menus
+
+extern service Child {
+    @objc("processIdentifier") fn pid(task: mac.Obj) -> i32
+    @objc_class("NSWindow") fn window_cls() -> objc.ObjcClass
+    @objc("initWithContentRect:styleMask:backing:defer:") fn window(a: mac.Obj, move at: objc.CgRect, style: u64, backing: u64, later: bool) -> mac.Obj
+    @objc("isHidden") fn hidden(v: mac.Obj) -> bool
+    @objc("isEnabled") fn works(v: mac.Obj) -> bool
+    @objc("setReleasedWhenClosed:") fn set_ends_closed(w: mac.Obj, on: bool)
+}
+
+@target(os: "macos")
+test "the standing of the app changes and changes back" {
+    provide { All } {
+        let was = standing_now()
+        assert set_standing(.Accessory) && standing_now() == .Accessory
+        let _ = set_standing(was)
+        assert !perch_is_active()
+    }
+}
+
+@target(os: "macos")
+test "the app is either light or dark" {
+    provide { All } {
+        let .Some(look) = AppItself.look(the_app()) else { assert false; return }
+        let nearest = mac.str_of(AppItself.nearest(look, text_list([Look.Light.name(), Look.Dark.name()])))
+        assert nearest == if is_dark() { Look.Dark.name() } else { Look.Light.name() }
+    }
+}
+
+@target(os: "macos")
+test "speaking and tapping do no harm where nobody listens" {
+    provide { All } {
+        say("Perch", true)
+        say("", false)
+        tap_finger()
+        let _ = reduces_motion()
+        let _ = voice_over_is_on()
+    }
+}
+
+@target(os: "macos")
+test "the screen of a Mac at work is not locked, and somebody logged in at a time that can be" {
+    provide { All, std.Unsafe } {
+        assert !screen_is_locked()
+        let found = last_login()
+        // 1577836800 is the first second of 2020. A record read from a wrong place would be far off.
+        assert found is .None || found is .Some(at) && at > 1_577_836_800 && at < 4_102_444_800
+    }
+}
+
+@target(os: "macos")
+test "a panel gets a close button and keeps its frame, and a place is kept under a name" {
+    provide { Child, All } {
+        let _ = the_app()
+        let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(40.0, 50.0, 360.0, 420.0), 0, 2, false)
+        Child.set_ends_closed(w, false)
+        let was = area(mac.Windows.frame(w))
+        give_bar(w)
+        assert area(mac.Windows.frame(w)) == was
+        assert Own.style(w) & (TITLED | CLOSABLE | RESIZABLE | UNDER_BAR) == TITLED | CLOSABLE | RESIZABLE | UNDER_BAR
+        let hidden = [if Own.bar_button(w, which) is .Some(b) { Child.hidden(b) } else { true } for which in [0u64, 1, 2]]
+        assert hidden == [false, true, true]
+        assert !Own.in_system_dock(w)
+        // A window that never had a place under a name stays where it is.
+        assert !Own.recall_frame(w, mac.ns("PerchNeverThere") ?? w) && area(mac.Windows.frame(w)) == was
+        mac.Value.release(w)
+    }
+}
+
+@target(os: "macos")
+test "a window with one size has a grey green button, and a grey yellow one if it is not to be put away" {
+    provide { Child, All } {
+        let _ = the_app()
+        let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(40.0, 50.0, 360.0, 420.0), TITLED | CLOSABLE | SMALL | RESIZABLE | UNDER_BAR, 2, false)
+        Child.set_ends_closed(w, false)
+        let was = area(mac.Windows.frame(w))
+        assert lit(w) == [true, true, true]
+        take_buttons(w, false)
+        assert lit(w) == [true, true, false]
+        take_buttons(w, true)
+        assert lit(w) == [true, false, false] && area(mac.Windows.frame(w)) == was
+        mac.Value.release(w)
+    }
+}
+
+/// Which of the three buttons of a bar can be pressed.
+priv fn lit(w: mac.Obj) -> Vec<bool> needs { Child, Own } {
+    [if Own.bar_button(w, which) is .Some(b) { Child.works(b) } else { false } for which in [0u64, 1, 2]]
+}
+
+@target(os: "macos")
+test "a place on the screen has a window or none" {
+    provide { Child, All } {
+        assert window_at(100.0, 100.0, 0) is .None || window_at(100.0, 100.0, 0) is .Some(n) && n > 0
+        assert window_at(std.f64.NAN, 0.0, 0) is .None
+    }
+}
+
+@target(os: "macos")
+test "without a finger on the button there is no press to drag with" {
+    provide { Child, All } {
+        let w = Child.window(Basic.alloc(Child.window_cls()), rect(Area { width: 200.0, height: 100.0 }), 0, 2, true)
+        Child.set_ends_closed(w, false)
+        assert Basic.buttons(Basic.event_cls()) & 1 != 0 || press_in(w) is .None
+        mac.Value.release(w)
+    }
+}
+
+@target(os: "macos")
+test "this process is known by its name, and the first process is not Perch" {
+    provide { All } {
+        let me = Copies.own_pid()
+        let name = mac.str_of(Copies.own_name(Copies.info(Copies.info_cls())))
+        // macOS keeps the first 32 letters of a process's name for others to read.
+        assert !name_of_process(me).is_empty() && name.starts_with(name_of_process(me))
+        assert !is_perch(1) && !is_perch(0) && !is_perch(-1)
+        assert !stop_copy(me, false) && !stop_copy(1, true)
+        assert !other_copy(0)
+    }
+}
+
+/// Starts a program that ends by itself after a fifth of a second.
+fn short_child() -> Option<mac.Obj> needs { Reopening, mac.Class, mac.Value, mac.Text } {
+    let .Some(url) = mac.file_url("/bin/sleep") else { return .None }
+    let task = mac.Class.fresh(Reopening.task_cls())
+    Reopening.set_program(task, url)
+    Reopening.set_arguments(task, text_list(["0.2"]))
+    let error: Option<mac.Obj> = .None
+    if Reopening.run(task, mut error) { .Some(task) } else { .None }
+}
+
+@target(os: "macos")
+test "the end of another process is told" {
+    provide { Child, All, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(task) = short_child() else { assert false; return }
+        let pid = Child.pid(task)
+        let .Some(watch) = watch_exit(pid, 14, box) else { assert false; return }
+        assert wait_for(box) is .Some(n) && n.kind == .Job && n.tag == 14
+        watch.stop()
+        mac.Value.release(task)
+        assert watch_exit(0, 14, box) is .None && watch_exit(-3, 14, box) is .None
+    }
+}
+
+@target(os: "macos")
+test "a signal to quit becomes a note" {
+    provide { All, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let watch = watch_signals(15, box)
+        assert Copies.send(Copies.own_pid(), SIGHUP) == 0
+        assert wait_for(box) == .Some(mac.Note { kind: .Job, tag: 15, a: SIGHUP.to_i64() })
+        watch.stop()
+    }
+}
+
+@target(os: "macos")
+test "a program starts, and one that is not there does not" {
+    provide { All } {
+        assert start_program("/usr/bin/true", [])
+        assert !start_program("/perch/no/such/program", [])
+        assert !own_path().is_empty()
+    }
+}
+
+@target(os: "macos")
+test "an app that is not there is told as not opened" {
+    provide { All, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        assert open_copy("/perch/No Such.app", ["--relaunched-from", "1"], 16, box)
+        assert wait_for(box) == .Some(mac.Note { kind: .Job, tag: 16 })
+    }
+}
+
+@target(os: "macos")
+test "outside a bundle there is no login item and no notification" {
+    provide { All } {
+        let box = mac.Inbox { reader: -1, writer: -1 }
+        assert !opens_at_login()
+        assert !ask_to_notify(17, box)
+        assert !notify("test", "Perch", "words")
+        take_back(["test"])
+    }
+}
+
+@target(os: "macos")
+test "the space above the lock screen is made and taken away" {
+    provide { All, std.Unsafe } {
+        assert has_lock_space()
+        let .Some(space) = make_lock_space() else { assert false; return }
+        assert space.among([space.id.to_i64()]) && space.connection != 0
+        space.remove()
+    }
+}

@@ -1,0 +1,125 @@
+namespace palette
+
+const PS: str = "    1     0   0.1  12000 root             /sbin/launchd\n  612     1  42.0 1300000 ann              /Applications/Safari.app/Contents/MacOS/Safari\n  701   612  18.5  410000 ann              /opt/home brew/bin/node\n  702   701   0.0    1000 ann              /bin/sh\n  703   702   0.0    2000 ann              Perch\n  388     1  18.5  500000 _windowserver    /System/Library/WindowServer\n  not a row\n\n"
+const LSOF: str = "p701\ncnode\nf21\nn*:3000\nf22\nn[::1]:3000\nf23\nn127.0.0.1:9000\np820\ncpostgres\nn[::1]:5432\n"
+
+priv fn here() -> Tasks { Tasks { list: processes_in(PS), ports: ports_in(LSOF), read: true } }
+priv fn after(mut t: Tasks, move m: TaskMsg, now: f64 = 100.0) -> Vec<Ask> { let out: Vec<Ask> = []; t.update(move m, 7, now, mut out); out }
+
+test "the lines of ps, the busiest first and then the largest" {
+    let all = processes_in(PS)
+    same("order", "${[p.id for p in all]}", "[612, 388, 701, 1, 703, 702]")
+    assert all[0] == Process { id: 612, parent: 1, name: "Safari", path: "/Applications/Safari.app/Contents/MacOS/Safari", user: "ann", load: 0.42, memory: 1_331_200_000 }
+    assert all[2].path == "/opt/home brew/bin/node" && all[2].name == "node"
+    assert processes_in("").is_empty()
+}
+
+test "a port is listed once for a process, the lowest first" {
+    let all = ports_in(LSOF)
+    same("ports", "${["${p.port} ${p.pid} ${p.command} ${p.address}" for p in all]}", "[3000 701 node *, 5432 820 postgres [::1], 9000 701 node 127.0.0.1]")
+    assert ports_in("").is_empty() && ports_in("nnonsense\nn*:*\n").is_empty()
+}
+
+test "a process is found by its name, its path or its number" {
+    let t = here()
+    t.query = " SAF "
+    assert [p.id for p in t.found()] == [612i32]
+    t.query = "701"
+    assert [p.id for p in t.found()] == [701i32]
+    t.query = "windowserver"
+    assert [p.id for p in t.found()] == [388i32]
+    t.query = ""
+    assert t.found().len() == 6
+}
+
+test "what holds the session, and Perch, is ended by no way at all" {
+    let t = here()
+    for pid in [1i32, 388, 703] {
+        let _ = after(mut t, .Look)
+        t.loading = false
+        assert acts(after(mut t, .Quit(pid))).is_empty()
+        assert t.note is .Some(a) && a.contains(" is left alone: stopping it would end your session or Perch itself.")
+        t.note = .None
+        assert acts(after(mut t, .ForceQuit(pid))).is_empty() && t.note is .Some(_)
+        t.note = .None
+        assert acts(after(mut t, .ForceQuitTree(pid))).is_empty() && t.note is .Some(_)
+        t.note = .None
+        assert acts(after(mut t, .Restart(pid))).is_empty() && t.note is .Some(_)
+    }
+    // Perch by its number, whatever it is called.
+    t.list.push(Process { id: 7, name: "helper" })
+    assert acts(after(mut t, .ForceQuit(7))).is_empty()
+    for name in ["loginwindow", "WindowServer", "launchd", "kernel_task", "Perch"] { assert Process { id: 99, name: name.clone() }.is_guarded(7) }
+    assert !Process { id: 99, name: "node" }.is_guarded(7)
+}
+
+test "a process and what it started end from the bottom, without what is guarded" {
+    let t = here()
+    same("tree", "${t.tree(612)}", "[703, 702, 701, 612]")
+    assert acts(after(mut t, .ForceQuitTree(612))) == [Act.KillTree { pid: 612, pids: [702, 701, 612] }]
+    let _ = after(mut t, .TreeKilled { pid: 612, count: 3 })
+    assert t.note == Option.Some("Force quit Safari and what it started: 3 of 4.")
+}
+
+test "processes that name each other as parent have an end" {
+    let t = Tasks { list: [Process { id: 20, parent: 21, name: "a" }, Process { id: 21, parent: 20, name: "b" }] }
+    assert t.tree(20).len() <= 66
+}
+
+test "an app is asked, anything else gets a signal, and the lists are read again" {
+    let t = here()
+    assert acts(after(mut t, .Quit(701))) == [Act.AskToQuit { pid: 701, parent: 612 }]
+    assert acts(after(mut t, .Replied { pid: 701, reply: .NoApp })) == [Act.Send { pid: 701, signal: .Quit }]
+    let out = after(mut t, .Signalled { pid: 701, signal: .Quit, sent: true })
+    assert t.note == Option.Some("Asked node to quit.") && shares(out).is_empty() && t.is_waiting()
+    let later: Vec<Ask> = []
+    t.tick(100.5, mut later)
+    assert later.is_empty()
+    t.tick(100.7, mut later)
+    assert acts(later) == [Act.ReadProcesses, Act.ReadPorts] && !t.is_waiting()
+}
+
+test "what came of it is said in words" {
+    let t = here()
+    let said = ""
+    for (reply, sentence) in [(Reply.Asked, "Asked Safari to quit."), (Reply.Refused, "Safari could not be asked to quit. Force Quit ends it, without saving.")] {
+        let _ = after(mut t, .Replied { pid: 612, reply })
+        said = t.note ?? ""
+        same("reply", said, sentence)
+    }
+    let _ = after(mut t, .Signalled { pid: 1, signal: .Kill, sent: false })
+    assert t.note == Option.Some("launchd belongs to root, and macOS did not let Perch stop it.")
+    let _ = after(mut t, .Signalled { pid: 701, signal: .Kill, sent: true })
+    assert t.note == Option.Some("Force quit node.")
+    let _ = after(mut t, .Reopening { pid: 612, found: true })
+    assert t.note == Option.Some("Restarting Safari.")
+    t.note = .None
+    let _ = after(mut t, .Reopening { pid: 701, found: false })
+    assert t.note == Option.Some("node is not an app, so there is nothing to open again.")
+}
+
+test "the lists are read once at a time, and ports that someone else asked for do not end that" {
+    let t = Tasks {}
+    assert acts(after(mut t, .Look)) == [Act.ReadProcesses, Act.ReadPorts]
+    assert after(mut t, .Look).is_empty() && t.loading
+    let _ = after(mut t, .Ports(LSOF))
+    let _ = after(mut t, .Ports(LSOF))
+    assert t.loading && !t.read
+    let _ = after(mut t, .List(PS))
+    assert !t.loading && t.read
+}
+
+test "the pages of the panel read only when they come into sight" {
+    provide { Ids.Counting } {
+        let t = closed()
+        assert acts(t.ask(.PanelTab(.Some("processes")))) == [Act.ReadProcesses, Act.ReadPorts]
+        t.send(.Task(.List(PS)))
+        t.send(.Task(.Ports(LSOF)))
+        assert t.ask(.PanelTab(.Some("processes"))).is_empty()
+        assert acts(t.ask(.PanelTab(.Some("ports")))) == [Act.ReadProcesses, Act.ReadPorts]
+        assert acts(t.ask(.PanelTab(.Some("disks")))) == [Act.ReadImages] && acts(t.ask(.PanelTab(.Some("images")))) == [Act.ReadImages]
+        assert t.ask(.PanelTab(.Some("media"))).is_empty() && t.ask(.PanelTab(.None)).is_empty()
+        t.w.demo = true
+        assert t.ask(.PanelTab(.Some("images"))).is_empty()
+    }
+}

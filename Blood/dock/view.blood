@@ -1,0 +1,394 @@
+/// The bar as it is drawn.
+namespace dock
+
+pub const PAD_X: f32 = 10.0
+pub const PAD_TOP: f32 = 8.0
+pub const PAD_BOTTOM: f32 = 11.0
+/// Room beside the bar, for an icon that grows at its end.
+pub const MARGIN_X: f32 = 24.0
+/// Width of a bar with nothing in it.
+priv const EMPTY_BAR: f64 = 230.0
+/// The widest name above an icon.
+priv const BUBBLE: f32 = 260.0
+/// How a piece goes back to its place when it is let go, and how the others make room.
+priv const SETTLE: ui.Transition = .Curve(motion.Spring { duration: 0.3, bounce: 0.1 })
+
+/// Room above the bar for an icon that grows and for its name.
+pub fn headroom(p: prefs.Table, h: f64) -> f32 {
+    ((if p.flag(prefs.MAGNIFY) { h * (p.number(prefs.MAGNIFY_SCALE) - 1.0) } else { 0.0 }) + 36.0).to_f32()
+}
+
+/// The bar's own width.
+pub fn bar_width(places: [Place]) -> f32 {
+    if places.is_empty() { return EMPTY_BAR.to_f32() + 2.0 * PAD_X }
+    let end = places[places.len() - 1]
+    (end.x + end.w).to_f32() + PAD_X
+}
+
+/// The size of the window: the bar and the room around it.
+pub fn State.window_size(s: State, p: prefs.Table) -> ui.Size {
+    let h = s.icon_size(p)
+    ui.Size {
+        w: (s.strip_width(p, bar_width(s.places(p, h))) + 2.0 * MARGIN_X).min(s.screen.w)
+        h: headroom(p, h) + bar_height(h) + p.number(prefs.BOTTOM_GAP).to_f32()
+    }
+}
+
+priv fn bar_height(h: f64) -> f32 { h.to_f32() + PAD_TOP + PAD_BOTTOM }
+
+/// The bar's color: one grey in the quiet looks, one or two colors in the vivid ones.
+priv fn bar_style(look: layout.Look, h: f64) -> ui.Style {
+    let full = layout.Rgb.hex(look.bar_hex)
+    let top = if look.is_vivid() { full } else { full.greyed() }
+    let under = film.Ground { color: top }
+    let ink = if top.luminance() > 0.5 { film.BLACK } else { film.WHITE }
+    let s = ui.Style {
+        bg: .Some(under.fill()), radius: (look.radius * h / 56.0).to_f32(), squircle: true
+        border_w: 1.0, border: .Some(under.ink(ink, look.border.clamp(0.0, 0.4)))
+    }
+    if look.is_vivid() && look.bar_hex2 is .Some(low) {
+        s.gradient = .Some(ui.Gradient { from: under.fill(), to: film.paint(layout.Rgb.hex(low)), vertical: true })
+    }
+    s
+}
+
+/// A box that puts its content `x` from the left and `y` from the top of the window.
+priv fn at(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y } } }
+
+/// Where the bar is in its window.
+@derive(Copy)
+struct Frame { h: f64, left: f32, top: f32, wide: f32, strip: f32, window: ui.Size }
+
+fn Frame.strip_left(f: Frame) -> f32 { (f.window.w - f.strip) / 2.0 }
+
+fn State.frame(s: State, p: prefs.Table, places: [Place], h: f64) -> Frame {
+    let wide = bar_width(places)
+    let window = s.window_size(p)
+    Frame { h, left: (window.w - wide) / 2.0, top: headroom(p, h), wide, strip: s.strip_width(p, wide), window }
+}
+
+/// The parts of the window that take clicks: always, and only while the pointer comes from there.
+/// The rest is clear and belongs to what lies behind.
+pub fn State.solid(s: State, p: prefs.Table) -> (ui.Rect, ui.Rect) {
+    let h = s.icon_size(p)
+    let f = s.frame(p, s.places(p, h), h)
+    let bar = ui.Rect { x: f.left, y: f.top, w: f.wide, h: bar_height(h) }
+    let strip = ui.Rect { x: f.strip_left(), y: f.top - STRIP_GAP - STRIP, w: f.strip, h: STRIP_GAP + STRIP }
+    if s.editing { return (ui.Rect { h: strip.h + bar.h, ..strip }, strip) }
+    let up = (s.grown(p, h) - PAD_TOP).max(if p.flag(prefs.SHOW_SPACES) { strip.h } else { 0.0 })
+    (bar, ui.Rect { y: f.top - up, h: up, ..strip })
+}
+
+/// A piece of the bar and its place in the window.
+pub struct Piece { pub id: str, pub kind: layout.Kind, pub path: str, pub rect: ui.Rect }
+
+/// Everything on the bar but the lines between its parts, and the bar itself with the round of its
+/// corners.
+pub fn State.pieces(s: State, p: prefs.Table) -> (Vec<Piece>, ui.Rect, f64) {
+    let h = s.icon_size(p)
+    let places = s.places(p, h)
+    let f = s.frame(p, places, h)
+    let out: Vec<Piece> = []
+    for one in places {
+        let (kind, path) = match one.what {
+            .App(path) => (layout.Kind.App, path.clone())
+            .Gap(_) => (layout.Kind.Spacer, "")
+            .Tile(t) => (t.kind, t.path.clone() ?? "")
+            .Divider => continue
+        }
+        out.push(Piece { id: one.id.clone(), kind, path, rect: ui.Rect { x: f.left + one.x.to_f32(), y: f.top + PAD_TOP, w: one.w.to_f32(), h: h.to_f32() } })
+    }
+    (move out, ui.Rect { x: f.left, y: f.top, w: f.wide, h: bar_height(h) }, s.look().radius * h / 56.0)
+}
+
+/// The piece of the bar under a point of the window.
+pub fn State.piece_at(s: State, p: prefs.Table, x: f64, y: f64) -> Option<Place> {
+    let h = s.icon_size(p)
+    let places = s.places(p, h)
+    let f = s.frame(p, places, h)
+    if y < f.top.to_f64() { return .None }
+    let inside = x - f.left.to_f64()
+    for one in places { if inside >= one.x && inside < one.x + one.w { return .Some(one.clone()) } }
+    .None
+}
+
+/// Draws the dock. `tile` draws every tile that is neither an app, a gap nor a link.
+pub fn view<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    view_with(s, p, mut v, wrap, tile, { _id, path, side, style, mut v => plain_icon(path, side, style, mut v) }, { one, t, mut v => plain_link(one, t, mut v) })
+}
+
+/// The same where the person's own icons and the pictures of the sites are known. `icon` draws the one of
+/// an app as large as it is told and calls it "icon", `link` the face of a link's tile.
+pub fn view_with<M: std.Storable>(
+    s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()
+    icon: |str, str, f64, ui.Style, mut ui.View<M>| -> (), link: |layout.Tile, film.Tile, mut ui.View<M>| -> ()
+) {
+    let h = s.icon_size(p)
+    let look = s.look()
+    let t = film.Tile.new(look, h)
+    let places = s.places(p, h)
+    let f = s.frame(p, places, h)
+    let inside = v.hovered() != ui.NO_KEY
+    v.stack("dock", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let bar = v.style(bar_style(look, h))
+        v.col("under", at(f.left, f.top)) { mut v =>
+            v.rect("bar", ui.Box { w: .Fixed { pt: f.wide }, h: .Fixed { pt: bar_height(h) }, style: bar })
+            v.on_right_click(wrap(.Menu { id: "" }))
+        }
+        if places.is_empty() {
+            v.row("empty", ui.Box { w: .Fixed { pt: f.window.w }, h: .Fixed { pt: f.top + bar_height(h) }, align: .Center, justify: .Center, pad: ui.Insets { top: f.top } }) { mut v =>
+                t.text(mut v, "words", "Right-click here to add widgets", 12.0, t.shade(0.7), .Medium)
+            }
+        }
+        s.strip(p, f, inside, mut v, wrap)
+        let over: Option<u64> = .None
+        let held: Option<u64> = .None
+        for i in 0..places.len() {
+            // The piece in the hand goes last, over all the others.
+            if s.drag is .Some(d) && d.live && d.id == places[i].id { held = .Some(i); continue }
+            if s.piece(p, t, f, places[i], mut v, wrap, { move one, move t, mut v => tile(move one, move t, mut v) }, icon, link) { over = .Some(i) }
+        }
+        if held is .Some(i) { let _ = s.piece(p, t, f, places[i], mut v, wrap, { move one, move t, mut v => tile(move one, move t, mut v) }, icon, link) }
+        if over is .Some(i) && held is .None && !s.editing && s.piece_name(places[i], p) is .Some(name) {
+            bubble(name, f.left + (places[i].x + places[i].w / 2.0).to_f32(), f.window.w, f.top + PAD_TOP - s.grown(p, h) - 30.0, mut v)
+        }
+        if s.drag is .Some(d) && d.removing && held is .Some(i) {
+            bubble("Remove", f.left + (places[i].x + places[i].w / 2.0 + d.offset()).to_f32(), f.window.w, f.top + PAD_TOP - 35.0, mut v)
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
+        let id = match ev.kind {
+            .Move => if s.piece_at(p, ev.x.to_f64(), ev.y.to_f64()) is .Some(one) { one.id } else { "" }
+            _ => ""
+        }
+        if id == s.over { .Pass } else { .Send(wrap(.Over { id })) }
+    })
+}
+
+/// How much taller an icon is under the pointer.
+priv fn State.grown(s: State, p: prefs.Table, h: f64) -> f32 {
+    if s.grows(p) { (h * (p.number(prefs.MAGNIFY_SCALE) - 1.0)).to_f32() } else { 0.0 }
+}
+
+priv fn State.grows(s: State, p: prefs.Table) -> bool { p.flag(prefs.MAGNIFY) && !s.still && !s.editing && !(s.drag is .Some(_)) }
+
+/// The name that floats over a piece under the pointer. An open app shows its windows there instead.
+priv fn State.piece_name(s: State, one: Place, p: prefs.Table) -> Option<str> {
+    match one.what {
+        .App(path) => if path == "" || (p.flag(prefs.PREVIEWS) && s.app(path) is .Some(_)) { .None } else { .Some(s.name(path)) }
+        .Tile(t) => if t.kind == .Link { .Some(film.link_name(t)) } else { .None }
+        _ => .None
+    }
+}
+
+/// One piece of the bar at its place, or where the hand holds it. True while the pointer is on an
+/// icon that shows its name.
+priv fn State.piece<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, f: Frame, one: Place, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> (), icon: |str, str, f64, ui.Style, mut ui.View<M>| -> (), link: |layout.Tile, film.Tile, mut ui.View<M>| -> ()) -> bool {
+    let side = f.h.to_f32()
+    let w = one.w.to_f32()
+    let x = f.left + one.x.to_f32()
+    let y = f.top + PAD_TOP
+    let faded: f32 = 1.0
+    let move_in = if s.still { ui.Transition.Snap } else { SETTLE }
+    if s.drag is .Some(d) && d.live && d.id == one.id {
+        x = (x + d.offset().to_f32()).clamp(0.0, (f.window.w - w).max(0.0))
+        y -= 5.0
+        if d.removing { faded = 0.4 }
+        move_in = .Snap
+    }
+    let over = false
+    v.col(one.id, at(x, y)) { mut v =>
+        let body = v.style(ui.Style { animate: true, transition: move_in, opacity: faded })
+        v.stack("piece", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: side + PAD_BOTTOM }, style: body }) { mut v =>
+            match one.what {
+                .App(path) => if path == "" { s.no_app(t, one.id, mut v, wrap) } else { over = s.icon(p, t, one.id, path, mut v, wrap, icon) }
+                .Gap(g) => s.gap(t, one.id, g, w, mut v, wrap)
+                .Divider => divider(t, mut v)
+                .Tile(kept) => if kept.kind == .Link { over = s.link(p, t, kept, mut v, wrap, link) } else {
+                    v.col("tile", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: side } }) { mut v => tile(kept.clone(), t.clone(), mut v) }
+                    v.on_right_click(wrap(.Menu { id: one.id.clone() }))
+                    s.aimed(t, kept, w, mut v)
+                }
+            }
+            if s.editing && !(one.what is .Divider) && s.can_drag(one.id) { s.cover(t, one, w, mut v, wrap) }
+        }
+    }
+    if s.editing && s.can_drag(one.id) { s.minus(one, x - 9.0, y - 9.0, move_in, mut v, wrap) }
+    over
+}
+
+/// The outline around a tile while files are held over it. The shelf and the folders show it themselves.
+priv fn State.aimed<M: std.Storable>(s: State, t: film.Tile, one: layout.Tile, w: f32, mut v: ui.View<M>) {
+    if one.kind != .Trash && one.kind != .AppGroup { return }
+    let seen = v.spring("aim", if s.aim == one.id { 1.0 } else { 0.0 }, motion.LEAD)
+    if seen < 0.01 { return }
+    let look = v.style(ui.Style { border_w: 1.0, border: .Some(t.bar.ink(t.ink(), 0.6)), radius: t.radius(), squircle: true, opacity: seen })
+    v.rect("aimed", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: t.h.to_f32() }, style: look })
+}
+
+/// Messages of a press that can become a drag. The control keeps its click for the keyboard and for
+/// screen readers, which send no press.
+priv fn held<M: std.Storable>(mut v: ui.View<M>, id: str, wrap: |move Msg| -> M) {
+    v.on_drag({ ev => .Some(wrap(match ev.kind {
+        .Start => .Press { id: id.clone() }
+        .Move => .Pull { dx: ev.dx.to_f64(), dy: ev.dy.to_f64() }
+        .End => .LetGo
+        .Cancel => .Cancel
+    })) })
+}
+
+/// What lies over a tile while the dock is edited: an outline, and no clicks for what is below.
+priv fn State.cover<M: std.Storable>(s: State, t: film.Tile, one: Place, w: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let edge = if one.what is .Gap(_) { ui.Style {} } else {
+        ui.Style { border_w: 1.0, border: .Some(t.bar.ink(t.ink(), 0.45)), radius: t.radius(), squircle: true }
+    }
+    let look = v.style(edge)
+    v.rect("cover", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: t.h.to_f32() }, style: look })
+    held(mut v, one.id, { move m => wrap(move m) })
+    v.on_right_click(wrap(.Menu { id: one.id.clone() }))
+    v.describe_label(s.title(one))
+}
+
+/// What a piece is called where its name is read out.
+priv fn State.title(s: State, one: Place) -> str {
+    match one.what {
+        .App(path) => if path == "" { "App" } else { s.name(path) }
+        .Gap(_) => "Spacer"
+        .Divider => ""
+        .Tile(t) => t.kind.info().title
+    }
+}
+
+/// The button that takes a tile out of the dock, over its upper left corner. It can be hit a little
+/// outside its disc.
+priv fn State.minus<M: std.Storable>(s: State, one: Place, x: f32, y: f32, move_in: ui.Transition, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let ink = film.Ground { color: film.INK }
+    let disc = ui.Style { bg: .Some(film.paint(film.INK)), border_w: 0.5, border: .Some(ink.black(0.25)), radius: 8.5 }
+    v.col("${one.id}:minus", at(x.max(0.0), y)) { mut v =>
+        let hit = v.style(ui.Style { animate: true, transition: move_in })
+        v.row("hit", ui.Box { w: .Fixed { pt: 25.0 }, h: .Fixed { pt: 25.0 }, align: .Center, justify: .Center, style: hit }) { mut v =>
+            v.row("disc", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center, style: v.style(disc) }) { mut v =>
+                film.dark_glyph(mut v, "symbol", "minus", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 3u8, pt_size: 9.0 })
+            }
+        }
+        v.on_click(wrap(.Remove { id: one.id.clone() }))
+        v.describe_label("Remove ${s.title(one)}")
+    }
+}
+
+/// The line before the open apps that have no place in the dock.
+priv fn divider<M>(t: film.Tile, mut v: ui.View<M>) {
+    v.row("divider", ui.Box { w: .Fixed { pt: DIVIDER.to_f32() }, h: .Fixed { pt: t.h.to_f32() }, align: .Center, justify: .Center }) { mut v => t.line(mut v, 0.25) }
+}
+
+/// A gap: nothing, or a line. While the dock is edited a dashed outline shows where it is.
+priv fn State.gap<M: std.Storable>(s: State, t: film.Tile, id: str, g: layout.Gap, w: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let h = t.h.to_f32()
+    v.rect("room", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } })
+    held(mut v, id, { move m => wrap(move m) })
+    v.on_right_click(wrap(.Menu { id: id.clone() }))
+    v.describe_label("Spacer")
+    t.gap(mut v, w, g is .Line, s.editing)
+}
+
+priv fn plain_icon<M>(path: str, side: f64, style: ui.Style, mut v: ui.View<M>) {
+    let look = v.style(style)
+    v.icon_styled("icon", path, ui.Size { w: side.to_f32(), h: side.to_f32() }, ui.IconSpec { kind: .File, tint: .Native {} }, look)
+}
+
+/// An app: its icon, growing under the pointer, and a dot while it runs. True while the pointer is on it.
+priv fn State.icon<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, id: str, path: str, mut v: ui.View<M>, wrap: |move Msg| -> M, face: |str, str, f64, ui.Style, mut ui.View<M>| -> ()) -> bool {
+    let side = t.h.to_f32()
+    let over = v.is_hovered(v.scope_id().child("icon"))
+    let grown = if over && s.grows(p) { p.number(prefs.MAGNIFY_SCALE).to_f32() } else { 1.0 }
+    let scale = v.spring("grow", grown, motion.REFLOW)
+    let faded: f32 = if s.is_launching(path) { 0.45 } else { 1.0 }
+    face(id, path, t.h, ui.Style { opacity: faded, pressed_opacity: .Some(0.6), scale, anchor_y: 1.0 }, mut v)
+    v.on_click(wrap(.Open { path: path.clone() }))
+    held(mut v, id, { move m => wrap(move m) })
+    v.on_right_click(wrap(.Menu { id: id.clone() }))
+    v.describe_label(s.name(path))
+    if p.flag(prefs.INDICATORS) && s.app(path) is .Some(_) {
+        let ink = t.bar.ink(t.ink(), if s.is_front(path) { 0.95 } else { 0.55 })
+        v.col("below", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side + PAD_BOTTOM }, align: .Center, pad: ui.Insets { top: side + 3.0 } }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(ink), radius: 2.0 }) })
+        }
+    }
+    over
+}
+
+/// An app's tile that was given no app yet.
+priv fn State.no_app<M: std.Storable>(s: State, t: film.Tile, id: str, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let _ = s
+    t.shell(mut v, "tile", 1.0, { mut v =>
+        let ink = v.style(ui.Style { color: .Some(t.dim()) })
+        let u = t.u()
+        v.icon_styled("plus", "plus", ui.Size { w: 15.0 * u, h: 15.0 * u }, ui.IconSpec { weight: 2u8, pt_size: 12.0 * u }, ink)
+        t.text(mut v, "words", "Choose app", 7.5, t.dim(), .Medium)
+    })
+    v.on_click(wrap(.ChooseApp { id: id.clone() }))
+    held(mut v, id, { move m => wrap(move m) })
+    v.on_right_click(wrap(.Menu { id: id.clone() }))
+    v.describe_label("Choose app")
+}
+
+/// A web address on its tile, which grows under the pointer like an icon.
+priv fn State.link<M: std.Storable>(s: State, p: prefs.Table, t: film.Tile, kept: layout.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M, face: |layout.Tile, film.Tile, mut ui.View<M>| -> ()) -> bool {
+    let h = t.h.to_f32()
+    let over = v.is_hovered(v.scope_id().child("link"))
+    let scale = v.spring("grow", if over && s.grows(p) { p.number(prefs.MAGNIFY_SCALE).to_f32() } else { 1.0 }, motion.REFLOW)
+    let whole = v.style(ui.Style { scale, anchor_y: 1.0, pressed_opacity: .Some(0.6) })
+    v.stack("link", ui.Box { w: .Fixed { pt: h }, h: .Fixed { pt: h }, style: whole }) { mut v => face(kept, t, mut v) }
+    v.on_click(wrap(.Follow { id: kept.id.clone() }))
+    held(mut v, kept.id, { move m => wrap(move m) })
+    v.on_right_click(wrap(.Menu { id: kept.id.clone() }))
+    v.describe_label("Link: ${film.link_name(kept)}")
+    film.tip(mut v, film.address(kept.path ?? "") ?? "Click to set the address")
+    over
+}
+
+/// The first letter of a link's name on a tile, with a small arrow so that it is not taken for an app.
+priv fn plain_link<M: std.Storable>(kept: layout.Tile, t: film.Tile, mut v: ui.View<M>) {
+    let h = t.h.to_f32()
+    let side = h * 0.84
+    let plate = v.style(ui.Style { bg: .Some(t.fill()), border_w: 1.0, border: .Some(t.edge()), radius: film.corner(side), squircle: true })
+    v.col("middle", at(h * 0.08, h * 0.08)) { mut v =>
+        v.row("plate", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: plate }) { mut v =>
+            if film.address(kept.path ?? "") is .Some(_) {
+                t.text(mut v, "letter", first_sign(film.link_name(kept)), h * 0.44 / t.u(), t.fg(), .Bold)
+            } else {
+                let ink = v.style(ui.Style { color: .Some(t.dim()) })
+                film.glyph(mut v, "plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)
+            }
+        }
+    }
+    let far = h * (0.08 + 0.84 + 0.05 - 0.26)
+    let disc = v.style(ui.Style { bg: .Some(film.LIFTED.fill()), border_w: 1.0, border: .Some(film.LIFTED.white(film.HAIRLINE)), radius: h * 0.13 })
+    v.col("corner", at(far, far)) { mut v =>
+        v.row("disc", ui.Box { w: .Fixed { pt: h * 0.26 }, h: .Fixed { pt: h * 0.26 }, align: .Center, justify: .Center, style: disc }) { mut v =>
+            film.symbol(mut v, "arrow", "arrow.up.right", h * 0.13, film.LIFTED, 1.0, 3u8)
+        }
+    }
+}
+
+/// The first letter or digit, as a capital.
+priv fn first_sign(name: str) -> str {
+    for c in name.chars() {
+        if std.text.is_alphanumeric(c) {
+            let sign = ""
+            std.text.push_char(mut sign, c)
+            return sign.upper()
+        }
+    }
+    "#"
+}
+
+/// A name centred on `middle`, kept inside the window.
+priv fn bubble<M>(name: str, middle: f32, room: f32, y: f32, mut v: ui.View<M>) {
+    let x = middle - BUBBLE / 2.0
+    v.col("name", at(x.max(0.0), y.max(0.0))) { mut v =>
+        v.row("line", ui.Box { w: .Fixed { pt: BUBBLE + x.min(0.0) * 2.0 - (x + BUBBLE - room).max(0.0) * 2.0 }, h: .Hug, justify: .Center }) { mut v =>
+            film.name_bubble(mut v, "pane", name)
+        }
+    }
+}

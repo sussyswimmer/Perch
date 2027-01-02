@@ -1,0 +1,142 @@
+namespace gauges
+
+/// A page drawn on paper: what its controls say is kept in `heard`.
+struct Desk { page: str, s: State, p: prefs.Table = prefs.Table.new(), heard: Vec<Msg> = [], opened: Vec<str> = [] }
+
+enum Said { Ours(Msg), Page(str) }
+
+fn paint(d: Desk, mut v: ui.View<Said>) {
+    let w = world.World.new(1000.0)
+    if d.page == "card" { card(d.s, w, mut v, { move m => Said.Ours(move m) }) }
+    else if d.page == "pane" { pane(d.p, mut v, { move c => Said.Ours(.Wish(.Set(move c))) }) }
+    else {
+        // The outermost part fills its window, so a tab stands in one of its own.
+        v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            panel_tab(d.page, d.s, d.p, w, Beside {}, mut v, { move m => Said.Ours(move m) }, { name => Said.Page(name.clone()) })
+        }
+    }
+}
+
+fn keep(mut d: Desk, move said: Said, move cmds: ui.Cmds<Said>) -> ui.Cmds<Said> {
+    match move said { .Ours(m) => d.heard.push(move m), .Page(name) => d.opened.push(move name) }
+    move cmds
+}
+
+/// Presses these places one after the other, each on the page as it was.
+priv fn pressed(mut d: Desk, size: ui.Size, places: [(f32, f32)]) {
+    let w = ui.Scene.open<Said>(1024, size.w, size.h)
+    let sh = ui.FakeShell {}
+    for (x, y) in places {
+        w.step_with(d, mut sh, ui.OutlineText {}, paint)
+        w.input_with(mut d, .Move { x, y }, paint, keep)
+        w.input_with(mut d, .Down { x, y }, paint, keep)
+        w.input_with(mut d, .Up { x, y }, paint, keep)
+    }
+}
+
+/// The tips of a page, in the order of its parts.
+priv fn tips(d: Desk) -> Vec<str> {
+    let w = ui.Scene.open<Said>(1024, WIDE, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, paint)
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
+test "the buttons of the tabs that are a symbol alone have a tip" {
+    let s = State.demo(1000.0)
+    assert tips(Desk { page: "awake", s: s.clone() }) == ["Keep Awake in Settings"]
+    assert tips(Desk { page: "system", s: s.clone() }) == ["Readings and alerts in Settings"]
+    assert tips(Desk { page: "network", s: s.clone() }) == ["Readings in Settings"]
+    assert tips(Desk { page: "disks", s: s.clone() }) == ["Alerts in Settings", "Eject Archive"]
+    assert tips(Desk { page: "power", s }) == ["Alerts in Settings"]
+}
+
+test "a reading of the card is picked when it has a past" {
+    let d = Desk { page: "card", s: State.demo(1000.0) }
+    // The graphics, the fan, and the upload.
+    pressed(mut d, CARD, [(214.0, 168.0), (214.0, 224.0), (214.0, 280.0)])
+    assert d.heard == [Msg.Pick(.Gpu), .Pick(.Upload)]
+}
+
+test "the line of a graph can be read on every look" {
+    for look in layout.palettes() {
+        let t = film.Tile.new(look)
+        let (_, colorful, _) = t.accent().hsb()
+        assert colorful > 0.1 || contrast(line(t), t.bar.color) >= 4.5
+    }
+}
+
+test "the settings of the panel" {
+    let d = Desk { page: "pane", s: State {} }
+    let size = ui.Size { w: 620.0, h: 1260.0 }
+    pressed(mut d, size, [(559.0, 27.0), (559.0, 175.0)])
+    assert d.heard == [Msg.Wish(.Set(prefs.turn(prefs.PANEL_ENABLED, false))), .Wish(.Set(prefs.word(prefs.PANEL_HIDDEN, "mixer")))]
+}
+
+test "the last tab cannot be taken away" {
+    let d = Desk { page: "pane", s: State {} }
+    d.p.set_word(prefs.PANEL_HIDDEN, "awake,system,network,disks,power,tools,controls")
+    let size = ui.Size { w: 620.0, h: 1260.0 }
+    pressed(mut d, size, [(559.0, 175.0), (559.0, 125.0)])
+    assert d.heard == [Msg.Wish(.Set(prefs.word(prefs.PANEL_HIDDEN, "system,network,disks,power,tools,controls")))]
+    assert is_last_tab("mixer", ["awake", "system", "network", "disks", "power", "tools", "controls"])
+    // Where every tab is hidden the panel shows the controls.
+    assert is_last_tab("controls", [t.0.clone() for t in PANEL_TABS])
+    assert !is_last_tab("awake", [t.0.clone() for t in PANEL_TABS])
+    assert !is_last_tab("awake", [])
+}
+
+test "a list keeps its order and takes new names at its end" {
+    assert listed(["cpu", "memory"], "battery", true) == "cpu,memory,battery"
+    assert listed(["cpu", "memory"], "cpu", false) == "memory"
+    assert listed(["cpu"], "cpu", false) == ""
+}
+
+test "the tabs of the panel answer" {
+    let room = ui.Size { w: WIDE, h: 800.0 }
+    let d = Desk { page: "awake", s: State.demo(1000.0) }
+    pressed(mut d, room, [(100.0, 50.0), (100.0, 326.0)])
+    assert d.heard == [Msg.ToggleAwake, .SleepDisplays]
+    let power = Desk { page: "power", s: State.demo(1000.0) }
+    pressed(mut power, room, [(100.0, 227.0), (316.0, 8.0)])
+    assert power.heard == [Msg.LowPower, .Wish(.Settings { pane: "panel" })]
+    let disks = Desk { page: "disks", s: State.demo(1000.0) }
+    pressed(mut disks, room, [(314.0, 125.0), (100.0, 235.0), (100.0, 290.0)])
+    assert disks.heard == [Msg.Eject { path: "/Volumes/Archive" }, .Wish(.Cleaner { page: "" })]
+    assert disks.opened == ["images"]
+}
+
+test "what closes the panel" {
+    assert Msg.closes_panel(.SleepDisplays)
+    assert Msg.closes_panel(.Wish(.Settings { pane: "tools" }))
+    assert !Msg.closes_panel(.Wish(.Set(prefs.turn(prefs.AWAKE_DISPLAY, false))))
+    assert !Msg.closes_panel(.ToggleAwake)
+}
+
+test "the tabs are as tall as they say" {
+    let demo = State.demo(1000.0)
+    let bare = State { test_failed: true }
+    let awake = State { screens: [Screen { id: 2, name: "Studio Display", detail: "5120 × 2880, 60 Hz" }], ..State.demo(1000.0) }
+    awake.awake = Awake { on: true, length: .Some(60), until: 4600.0 }
+    let off: Vec<str> = []
+    for s in [demo.clone(), bare, awake] {
+        for name in TABS {
+            let w = ui.Scene.open<Said>(1024, WIDE, 2000.0)
+            let sh = ui.FakeShell {}
+            // As narrow as the system font, so that each text stays on its line.
+            let _ = w.step_with(Desk { page: name.clone(), s: s.clone() }, mut sh, ui.OutlineText { advance: 6.5 }, paint)
+            let drawn = (w.rect_of(ui.key("root").child("gauges")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)).h
+            let said = Tall { line: 16.0 / 13.0 }.tab(name, s, Beside {})
+            if (drawn - said).abs() > 0.1 { off.push("${name}: drawn ${drawn}, said ${said}") }
+        }
+    }
+    assert off == []
+    assert tab_height("disks", demo, Beside { images: .Some(2) }) > tab_height("disks", demo, Beside {})
+}

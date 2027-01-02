@@ -1,0 +1,208 @@
+/// What is read of other apps, on a desktop that is written down here.
+namespace hand_mac
+
+/// A thing in a window. Its number is its place in the list, from 1 on.
+struct Made {
+    pid: i32 = 50, text: Vec<(str, str)> = [], up: i64 = 0, title: i64 = 0, children: Vec<i64> = []
+    focus: i64 = 0, window: i64 = 0, standard: i64 = 0, busy: bool = false
+}
+
+struct Desktop {
+    /// The windows now, and what they are each time after they were listed.
+    rows: Vec<mac_windows.WindowRow> = [], later: Vec<Vec<mac_windows.WindowRow>> = [], things: Vec<Made> = []
+    /// What macOS finds at any place, and what it finds in the app that is asked.
+    at: i64 = 0, at_in: i64 = 0
+    /// The element of every app.
+    app: i64 = 0
+}
+
+priv fn thing(n: i64) -> Option<mac_windows.Element> { match mac.Obj.of(n) { .Some(obj) => .Some(mac_windows.Element { obj }), .None => .None } }
+
+priv fn made(d: u64, e: mac_windows.Element) -> Made needs { mac_input.Threads } {
+    let at = e.obj.number()
+    held<Desktop, Made>(d, { mut it => it.things[at.to_u64() - 1].clone() }) ?? Made {}
+}
+
+layer Drawn(d: u64): Sights needs { mac_input.Threads } {
+    fn me() -> i32 { 1 }
+    fn rows() -> Vec<mac_windows.WindowRow> { held<Desktop, Vec<mac_windows.WindowRow>>(d, { mut it => { let now = it.rows.clone(); if !it.later.is_empty() { it.rows = it.later.remove(0) ?? [] }; now } }) ?? [] }
+    fn app(pid: i32) -> (str, str) {
+        match pid { 50 => ("com.apple.mail", "Mail"), 60 => ("com.1password.1password", "1Password"), _ => ("", "") }
+    }
+    fn element(pid: i32) -> Option<mac_windows.Element> { thing(held<Desktop, i64>(d, { mut it => it.app }) ?? 0) }
+    fn at(x: f64, y: f64) -> Option<mac_windows.Element> { thing(held<Desktop, i64>(d, { mut it => it.at }) ?? 0) }
+    fn at_in(pid: i32, x: f64, y: f64) -> Option<mac_windows.Element> { thing(held<Desktop, i64>(d, { mut it => it.at_in }) ?? 0) }
+    fn pid(e: mac_windows.Element) -> i32 { made(d, e).pid }
+    fn text(e: mac_windows.Element, name: str) -> Option<str> {
+        for (key, value) in made(d, e).text { if key == name { return .Some(value.clone()) } }
+        .None
+    }
+    fn other(e: mac_windows.Element, name: str) -> Option<mac_windows.Element> {
+        let m = made(d, e)
+        match name { "AXParent" => thing(m.up), "AXTitleUIElement" => thing(m.title), "AXFocusedWindow" => thing(m.window), "AXDefaultButton" => thing(m.standard), _ => .None }
+    }
+    fn asked(e: mac_windows.Element, name: str) -> (Option<mac_windows.Element>, bool) {
+        let m = made(d, e)
+        (if name == "AXFocusedUIElement" { thing(m.focus) } else { .None }, m.busy)
+    }
+    fn children(e: mac_windows.Element, most: u64) -> Vec<mac_windows.Element> {
+        let out: Vec<mac_windows.Element> = []
+        for n in made(d, e).children { if out.len() < most && thing(n) is .Some(it) { out.push(it) } }
+        out
+    }
+    fn trusted() -> bool { true }
+    fn display_at(x: f64, y: f64) -> Option<u32> { .None }
+    fn bounds(display: u32) -> place.Rect { place.Rect {} }
+    fn wake(pid: i32) -> bool { false }
+    fn rest(pid: i32) {}
+}
+
+priv fn row(id: u32, pid: i32, owner: str) -> mac_windows.WindowRow { mac_windows.WindowRow { id, pid, owner: owner.clone(), frame: place.Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 } } }
+priv fn words(role: str, pairs: [(str, str)]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("AXRole", role.clone())]
+    for (a, b) in pairs { out.push((a.clone(), b.clone())) }
+    out
+}
+priv const HERE: swoop.Spot = swoop.Spot { x: 10.0, y: 20.0 }
+
+priv fn under(move d: Desktop) -> hand.Under needs { mac_input.Threads } {
+    let box = box_of<Desktop>(move d)
+    let out = hand.Under {}
+    provide { Drawn(box) } { out = look_under(HERE) }
+    out
+}
+
+priv fn keys(move d: Desktop) -> hand.Fields needs { mac_input.Threads } {
+    let box = box_of<Desktop>(move d)
+    let out = hand.Fields {}
+    provide { Drawn(box) } { out = look_at_keys(50) }
+    out
+}
+
+priv fn label(u: hand.Under) -> (str, str) { match u.thing { .Some(t) => (t.role.clone(), t.label.clone()), .None => ("", "") } }
+
+test "a window of a password manager closes the place, also when its app will not say" {
+    provide { mac_input.Threads } {
+        assert under(Desktop { rows: [row(3, 60, "1Password")], at: 0 }).closed
+        // Its window is not in the list, but the element is the app's.
+        assert under(Desktop { rows: [], at: 1, things: [Made { pid: 60, text: words("AXButton", []) }] }).closed
+        assert !under(Desktop { rows: [row(3, 50, "Mail"), row(4, 60, "1Password")], at: 1, things: [Made { text: words("AXButton", []) }] }).closed
+    }
+}
+
+test "a clear pane of Perch is looked through" {
+    provide { mac_input.Threads } {
+        let things = [Made { pid: 1, text: words("AXWindow", []) }, Made { text: words("AXButton", [("AXTitle", "Send")]) }]
+        let rows = [row(1, 1, "Perch"), row(2, 9, "Window Server"), row(3, 50, "Mail")]
+        assert label(under(Desktop { rows: rows.to_vec(), at: 1, at_in: 2, things: things.to_vec() })) == ("AXButton", "Send")
+        // Nothing but the desktop is below.
+        assert under(Desktop { rows: [row(1, 1, "Perch")], at: 1, things: things.to_vec() }) == hand.Under {}
+    }
+}
+
+test "the words on a button are taken for the button" {
+    provide { mac_input.Threads } {
+        let things = [
+            Made { text: words("AXStaticText", [("AXValue", "Delete")]), up: 2 }
+            Made { text: words("AXGroup", []), up: 3 }
+            Made { text: words("AXButton", []) }
+        ]
+        assert label(under(Desktop { rows: [row(3, 50, "Mail")], at: 1, things: things.to_vec() })) == ("AXButton", "Delete")
+    }
+}
+
+priv fn first(things: [Made]) -> swoop.Thing needs { mac_input.Threads } {
+    under(Desktop { rows: [row(3, 50, "Mail")], at: 1, things: things.to_vec() }).thing.clone() ?? swoop.Thing {}
+}
+
+test "a thing is called what the person reads on it" {
+    provide { mac_input.Threads } {
+        assert first([Made { text: words("AXButton", [("AXTitle", "Send"), ("AXDescription", "Send"), ("AXHelp", "Sends it")]) }]).label == "Send"
+        assert first([Made { text: words("AXButton", [("AXTitle", "Send"), ("AXDescription", "to Ann")]) }]).label == "Send to Ann"
+        assert first([Made { text: words("AXCheckBox", []), title: 2 }, Made { text: words("AXStaticText", [("AXValue", "Urgent")]) }]).label == "Urgent"
+        let inside = [Made { text: words("AXButton", []), children: [2, 3] }, Made { text: words("AXImage", [("AXDescription", "Bin")]) }, Made { text: words("AXStaticText", [("AXValue", "Delete")]) }]
+        assert first(inside).label == "Bin Delete"
+        assert first([Made { text: words("AXButton", [("AXHelp", "Sends it")]) }]).label == "Sends it"
+        assert first([Made { text: words("AXButton", [("AXSubrole", "AXSwitch")]) }]).role == "AXSwitch"
+        let item = first([Made { text: words("AXMenuItem", [("AXTitle", "Quit Mail"), ("AXMenuItemCmdChar", "Q")]) }])
+        assert item.label == "Quit Mail" && item.hint == "Q" && item.app == "com.apple.mail" && item.app_name == "Mail"
+    }
+}
+
+test "what the person wrote in a field is not its name" {
+    provide { mac_input.Threads } {
+        let field = first([Made { text: words("AXTextField", [("AXValue", "4111 1111"), ("AXPlaceholderValue", "Card number"), ("AXIdentifier", "card")]) }])
+        assert field.label == "" && field.hint == "Card number card" && !field.secure
+        assert first([Made { text: words("AXTextField", [("AXSubrole", "AXSecureTextField")]) }]).secure
+    }
+}
+
+test "what the keys go to, and the button Return presses" {
+    provide { mac_input.Threads } {
+        let things = [
+            Made { focus: 2, window: 3 }
+            Made { text: words("AXTextArea", [("AXTitle", "Message")]) }
+            Made { text: words("AXWindow", []), standard: 4 }
+            Made { text: words("AXButton", [("AXTitle", "Send")]) }
+        ]
+        let got = keys(Desktop { app: 1, things: things.to_vec() })
+        let (.Some(focus), .Some(standard)) = (got.focus.clone(), got.standard.clone()) else { assert false; return }
+        assert focus.label == "Message" && focus.role == "AXTextArea" && standard.label == "Send" && !got.silent
+        // An app that is too busy to say is told apart from one where nothing has the keys.
+        assert keys(Desktop { app: 1, things: [Made { busy: true, window: 2 }, Made { standard: 2 }] }) == hand.Fields { silent: true }
+        assert keys(Desktop { app: 1, things: [Made {}] }) == hand.Fields {}
+    }
+}
+
+test "no picture shows a window of a closed app" {
+    provide { mac_input.Threads } {
+        let box = box_of<Desktop>(Desktop { rows: [row(3, 50, "Mail"), row(4, 60, "1Password"), row(5, 60, "1Password"), row(6, 77, "Window Server")] })
+        provide { Drawn(box) } { assert closed_windows() == .Some([4, 5]) }
+    }
+}
+
+test "without a list of the windows nobody knows what is closed" {
+    provide { mac_input.Threads } {
+        let box = box_of<Desktop>(Desktop { rows: [] })
+        provide { Drawn(box) } { assert closed_windows() is .None }
+        // A click there might land on a password manager that gives no element.
+        let got = under(Desktop { rows: [], at: 1, things: [Made { text: words("AXButton", [("AXTitle", "Reply")]) }] })
+        assert got.unknown && got.thing is .None
+        assert !under(Desktop { rows: [row(3, 50, "Mail")], at: 1, things: [Made { text: words("AXButton", []) }] }).unknown
+    }
+}
+
+/// A desktop whose windows change each time they are listed.
+priv fn pictured(lists: [Vec<mac_windows.WindowRow>]) -> (Option<Vec<u32>>, u64) needs { mac_input.Threads } {
+    let box = box_of<Desktop>(Desktop { rows: lists[0].clone(), later: lists[1..lists.len()].to_vec() })
+    let taken: u64 = 0
+    let got: Option<Vec<u32>> = .None
+    provide { Drawn(box) } {
+        got = match without_closed<Vec<u32>>([9], { hiding => { taken += 1; .Some(hiding.to_vec()) } }) { .Made(hidden) => .Some(hidden), _ => .None }
+    }
+    (got, taken)
+}
+
+test "a password manager that opens while the picture is taken is not in it" {
+    provide { mac_input.Threads } {
+        let (before, after) = ([row(3, 50, "Mail")], [row(4, 60, "1Password"), row(3, 50, "Mail")])
+        assert pictured([before.to_vec(), before.to_vec()]) == (.Some([9]), 1)
+        assert pictured([after.to_vec(), after.to_vec()]) == (.Some([9, 4]), 1)
+        assert pictured([before.to_vec(), after.to_vec(), after.to_vec()]) == (.Some([9, 4]), 2)
+        // Without a list before or after it there is no picture.
+        assert pictured([[], before.to_vec()]) == (.None, 0)
+        assert pictured([before.to_vec(), []]) == (.None, 1)
+    }
+}
+
+test "an app is where its largest window is" {
+    provide { mac_input.Threads } {
+        let large = mac_windows.WindowRow { frame: place.Rect { x: 100.0, y: 50.0, w: 400.0, h: 300.0 }, ..row(3, 50, "Mail") }
+        let small = mac_windows.WindowRow { frame: place.Rect { x: 900.0, y: 50.0, w: 50.0, h: 50.0 }, ..row(4, 50, "Mail") }
+        let bar = mac_windows.WindowRow { layer: 25, ..row(5, 50, "Mail") }
+        let box = box_of<Desktop>(Desktop { rows: [bar, small.clone(), large] })
+        provide { Drawn(box) } { assert middle_of(50) == .Some(swoop.Spot { x: 300.0, y: 200.0 }) && middle_of(51) is .None }
+        let only = box_of<Desktop>(Desktop { rows: [small] })
+        provide { Drawn(only) } { assert middle_of(50) is .None }
+    }
+}

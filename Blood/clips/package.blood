@@ -1,0 +1,19 @@
+/// The clipboard history, the snippets that expand while typing, and text read from the screen: what is
+/// kept, what never is, and how it looks.
+Package {
+    name: "clips"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "film" }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+}

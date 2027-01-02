@@ -1,0 +1,66 @@
+/// Times as the weather answer writes them, and time zones that are only an offset.
+namespace globe
+
+/// The moment of "2026-01-31T07:45" in a place so many seconds east of Greenwich, or `None` for
+/// anything that is no date and time. Spaces around the numbers are allowed.
+pub fn read_time(text: str, offset: i64) -> Option<i64> {
+    let bytes = std.bytes.of_str(text)
+    let at: u64 = 0
+    let numbers: Vec<i64> = []
+    // What may stand after each number.
+    for after in ["-/", "-/", "T", ":.", ""] {
+        while at < bytes.len() && bytes[at] == ' ' { at += 1 }
+        let start = at
+        let value: i64 = 0
+        while at < bytes.len() && bytes[at] >= '0' && bytes[at] <= '9' && at - start < 9 {
+            value = value * 10 + (bytes[at] - '0').to_i64()
+            at += 1
+        }
+        if at == start { return .None }
+        numbers.push(value)
+        while after != "T" && at < bytes.len() && bytes[at] == ' ' { at += 1 }
+        if after == "" { break }
+        if at == bytes.len() || !std.bytes.of_str(after)[0..].any({ b => b == bytes[at] }) { return .None }
+        at += 1
+    }
+    let (year, month, day) = (numbers[0], numbers[1], numbers[2])
+    if at != bytes.len() || year < 1 || year > 9999 || month < 1 || month > 12 || numbers[3] > 23 || numbers[4] > 59 { return .None }
+    let of_year = std.time.Month(month.to_u8())
+    if day < 1 || day > std.time.days_in_month(year.to_i32(), of_year).to_i64() { return .None }
+    let days = std.time.days_from_civil(std.time.Date { year: year.to_i32(), month: of_year, day: std.time.Day(day.to_u8()) })
+    .Some(days * 86400 + numbers[3] * 3600 + numbers[4] * 60 - offset)
+}
+
+/// The seconds east of Greenwich of a zone that is only an offset: "GMT", or "GMT" or "UTC" with a
+/// sign and "9", "09", "0930", "9:30" or "09:30", up to 18 hours. The globe names places at sea this
+/// way. `None` for every other name: those are zones to look up.
+pub fn fixed_offset(zone: str) -> Option<i64> {
+    if !std.text.starts_with(zone, "GMT") && !std.text.starts_with(zone, "UTC") { return .None }
+    let bytes = std.bytes.of_str(zone)
+    if bytes.len() == 3 { return .Some(0) }
+    if bytes[3] != '+' && bytes[3] != '-' { return .None }
+    let rest = bytes[4..]
+    // Where the hours end.
+    let end = match rest.find_index({ b => b == ':' }) {
+        .Some(colon) => colon
+        .None => std.num.min(2, rest.len())
+    }
+    let colon = end < rest.len() && rest[end] == ':'
+    let after = rest[end + (if colon { 1 } else { 0 })..]
+    if end == 0 || end > 2 || (colon || after.len() > 0) && after.len() != 2 { return .None }
+    let (Some(hours), Some(minutes)) = (digits(rest[..end]), digits(after)) else { return .None }
+    let seconds = hours * 3600 + minutes * 60
+    // Written in full ("09:75"), the minutes are not held to an hour.
+    if seconds > 18 * 3600 || minutes > 59 && !(colon && end == 2) { return .None }
+    .Some(if bytes[3] == '-' { -seconds } else { seconds })
+}
+
+/// The number that digits alone spell, and 0 for none.
+priv fn digits(text: [u8]) -> Option<i64> {
+    let value: i64 = 0
+    for b in text {
+        if b < '0' || b > '9' { return .None }
+        value = value * 10 + (b - '0').to_i64()
+    }
+    .Some(value)
+}

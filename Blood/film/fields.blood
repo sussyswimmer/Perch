@@ -1,0 +1,145 @@
+/// What a person types into or drags: text fields, the search field, the slider, the stepper, the
+/// check box.
+namespace film
+
+/// The look of a text field: a well with a hairline edge. An empty field shows its hint in the
+/// quieter white.
+priv fn field_style(empty: bool, size: f32, radius: f32, pad: ui.Insets, bare: bool) -> ui.Style {
+    let base = ui.Style {
+        radius, squircle: true, pad, font: type_of(size, .Regular), caret_ink: .Some(paint(INK))
+        color: .Some(if empty { WELL.white(LABEL) } else { paint(INK) })
+    }
+    if bare { return ui.Style { bg: .Some(ui.Color.clear()), ..base } }
+    ui.Style { bg: .Some(WELL.fill()), border_w: 1.0, border: .Some(WELL.white(HAIRLINE)), hover_border: .Some(WELL.white(STRONG)), transition: ease(), ..base }
+}
+
+@derive(Copy)
+pub struct FieldSpec {
+    pub w: ui.Sizing = .Fill
+    pub height: f32 = 24.0
+    pub size: f32 = 13.0
+    /// Without the well, for a field that stands in a box of its own.
+    pub bare: bool = false
+    pub enabled: bool = true
+}
+
+/// One line of text. `name` is what a screen reader says, `hint` what stands there while it is empty.
+pub fn field<Msg>(mut v: ui.View<Msg>, key: str, name: str, hint: str, value: str, spec: FieldSpec, send: |move str| -> Msg) {
+    let pad = ui.Insets.xy(if spec.bare { 0.0 } else { 7.0 }, 0.0)
+    let look = field_style(value.is_empty(), spec.size, control_radius(spec.height), pad, spec.bare)
+    if !spec.enabled {
+        v.row(key, ui.Box { w: spec.w, h: .Fixed { pt: spec.height }, align: .Center, style: v.style(ui.Style { hover_border: .None, ..look }) }) { mut v =>
+            words(mut v, "text", if value.is_empty() { hint } else { value }, spec.size, WELL, DISABLED.to_f64())
+        }
+        v.describe(ui.DISABLED, "")
+        v.describe_label(name)
+        return
+    }
+    let style = v.style(look)
+    v.field(key, if hint.is_empty() { name } else { hint }, value, ui.FieldSpec { w: spec.w, h: .Fixed { pt: spec.height }, style }, send)
+    v.describe_label(name)
+}
+
+/// The search field of a list: a magnifier, the text, and a cross that empties it. Return sends
+/// `submit`, Escape empties the field.
+pub fn search_field<Msg>(mut v: ui.View<Msg>, key: str, name: str, value: str, send: |move str| -> Msg, move submit: Msg, height: f32 = 32.0) {
+    let look = ui.Style { border_w: 1.0, border: .Some(WELL.white(HAIRLINE)), bg: .Some(WELL.fill()), radius: control_radius(height), squircle: true, pad: ui.Insets { left: 9.0, top: 0.0, right: 5.0, bottom: 0.0 } }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: height }, gap: 6.0, align: .Center, style: v.style(look) }) { mut v =>
+        symbol(mut v, "glass", "magnifyingglass", 13.0, WELL, SECONDARY)
+        field(mut v, "text", name, "Search", value, FieldSpec { height: height - 4.0, size: 13.5, bare: true }, send)
+        v.on_key(.Enter, ui.Mods {}, move submit)
+        v.on_key(.Escape, ui.Mods {}, send(""))
+        if !value.is_empty() { icon_button(mut v, "empty", "xmark.circle.fill", "Clear", WELL, 22.0, send("")) }
+    }
+}
+
+/// From where to where a slider or a stepper goes, and in what steps.
+@derive(Copy)
+pub struct Scale {
+    pub min: f64 = 0.0
+    pub max: f64 = 1.0
+    /// 0 for no steps.
+    pub step: f64 = 0.0
+    pub w: f32 = 180.0
+    pub enabled: bool = true
+}
+
+/// The nearest value the scale has.
+pub fn Scale.snap(s: Scale, x: f64) -> f64 {
+    let within = x.clamp(s.min, s.max)
+    if s.step <= 0.0 { return within }
+    (s.min + ((within - s.min) / s.step).round() * s.step).clamp(s.min, s.max)
+}
+
+pub fn Scale.ratio(s: Scale, x: f64) -> f64 { if s.max > s.min { ((x - s.min) / (s.max - s.min)).clamp(0.0, 1.0) } else { 0.0 } }
+
+/// The value `n` steps on: a twentieth of the way where the scale has no steps.
+pub fn Scale.moved(s: Scale, x: f64, n: f64) -> f64 { s.snap(x + n * (if s.step > 0.0 { s.step } else { (s.max - s.min) / 20.0 })) }
+
+/// As wide as the knob of a slider of macOS.
+const KNOB: f32 = 20.0
+
+/// A track with a knob to drag. The arrow keys move it by one step while it has the keyboard.
+pub fn slider<Msg>(mut v: ui.View<Msg>, key: str, name: str, value: f64, on: Ground, scale: Scale, send: |f64| -> Msg) {
+    let ratio = scale.ratio(value).to_f32()
+    let travel = scale.w - KNOB
+    // Mixed colors rather than an opacity: the track would show through a knob that fades.
+    let (line, ink) = if scale.enabled { (on.white(0.16), paint(INK)) } else { (on.white(0.064), on.ink(INK, 0.4)) }
+    v.stack(key, ui.Box { w: .Fixed { pt: scale.w }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        v.row("track", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            v.rect("done", ui.Box { w: .Fixed { pt: travel * ratio + KNOB * 0.5 }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(ink) }) })
+            v.rect("rest", ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(line) }) })
+        }
+        v.row("knobs", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: travel * ratio, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            v.rect("knob", ui.Box { w: .Fixed { pt: KNOB }, h: .Fixed { pt: KNOB }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) })
+        }
+        let hold = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        if !scale.enabled {
+            v.col("hold", ui.Box { w: .Fill, h: .Fill, style: hold }) { mut _v => () }
+            v.describe(ui.DISABLED, "")
+            v.describe_label(name)
+            return
+        }
+        v.button_box("hold", "", .Fill, .Fill, hold, send(scale.moved(value, 1.0)))
+        v.describe_label(name)
+        v.describe_range(value.to_f32(), scale.min.to_f32(), scale.max.to_f32(), true, true)
+        v.on_drag({ ev: ui.DragEvent =>
+            if ev.kind is .Cancel || ev.rect.w <= KNOB { return .None }
+            let next = scale.snap(scale.min + ((ev.x - ev.rect.x - KNOB * 0.5) / (ev.rect.w - KNOB)).to_f64() * (scale.max - scale.min))
+            if next == value { .None } else { .Some(send(next)) }
+        })
+        v.on_key(.Left, ui.Mods {}, send(scale.moved(value, -1.0)))
+        v.on_key(.Down, ui.Mods {}, send(scale.moved(value, -1.0)))
+        v.on_key(.Right, ui.Mods {}, send(scale.moved(value, 1.0)))
+        v.on_key(.Up, ui.Mods {}, send(scale.moved(value, 1.0)))
+        v.on_key(.Home, ui.Mods {}, send(scale.min))
+        v.on_key(.End, ui.Mods {}, send(scale.max))
+    }
+}
+
+/// A number with a button for less and one for more.
+pub fn stepper<Msg>(mut v: ui.View<Msg>, key: str, name: str, text: str, value: f64, on: Ground, scale: Scale, send: |f64| -> Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        number(mut v, "text", text, 13.0, on)
+        icon_button(mut v, "less", "minus", "Less", on, 22.0, send(scale.moved(value, -1.0)), scale.enabled && value > scale.min)
+        icon_button(mut v, "more", "plus", "More", on, 22.0, send(scale.moved(value, 1.0)), scale.enabled && value < scale.max)
+    }
+    v.describe_label(name)
+}
+
+/// A small rounded box, the ink with a dark tick when on, and its words.
+pub fn check<Msg>(mut v: ui.View<Msg>, key: str, text: str, is_on: bool, on: Ground, move msg: Msg, enabled: bool = true, size: f32 = 13.0) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center, style: v.style(ui.Style { opacity: if enabled { 1.0 } else { DISABLED } }) }) { mut v =>
+        let edge = if is_on { paint(INK) } else { on.white(STRONG) }
+        let face = v.style(ui.Style { radius: RADIUS_XS, squircle: true, border_w: 1.0, border: .Some(edge), bg: .Some(if is_on { edge } else { ui.Color.clear() }), transition: ease() })
+        v.row("box", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center, style: face }) { mut v =>
+            if is_on { dark_glyph(mut v, "tick", "checkmark", ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec { weight: 2u8, pt_size: 8.5 }) }
+        }
+        if !text.is_empty() { words(mut v, "text", text, size, on) }
+    }
+    pressable(mut v, move msg, enabled)
+    v.describe_switch(is_on)
+    v.describe_label(text)
+}

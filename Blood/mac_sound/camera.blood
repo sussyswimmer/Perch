@@ -1,0 +1,30 @@
+/// Whether any app uses a camera. Cameras have the same kind of objects and addresses as sound.
+namespace mac_sound
+
+pub shareable extern service Camera {
+    fn size_of(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, mut size: u32) -> i32 = "CMIOObjectGetPropertyDataSize"
+    fn words(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, size: u32, mut used: u32, @ptr mut out: [u32]) -> i32 = "CMIOObjectGetPropertyData"
+    fn word(object: u32, a: Address, extra_size: u32, extra: Option<std.ffi.Ptr<u8>>, size: u32, mut used: u32, mut out: u32) -> i32 = "CMIOObjectGetPropertyData"
+}
+
+priv fn cameras() -> Vec<u32> needs { Camera } {
+    let a = Address { selector: DEVICES, scope: EVERYWHERE }
+    let size = 0u32
+    if Camera.size_of(SYSTEM, a, 0, .None, mut size) != 0 || size < 4 { return [] }
+    let out: Vec<u32> = [0u32 for _ in 0..(size / 4).to_u64()]
+    let used = 0u32
+    if Camera.words(SYSTEM, a, 0, .None, size / 4 * 4, mut used, mut out) != 0 { return [] }
+    out.truncate((used / 4).to_u64())
+    out
+}
+
+/// True while any app uses any camera. It needs no permission and does not switch the camera on.
+/// The first call starts macOS's camera service and can wait a moment, so it belongs on a worker.
+pub fn camera_in_use() -> bool needs { Camera } {
+    for id in cameras() {
+        let used = 0u32
+        let on = 0u32
+        if Camera.word(id, Address { selector: IN_USE, scope: EVERYWHERE }, 0, .None, 4, mut used, mut on) == 0 && on != 0 { return true }
+    }
+    false
+}

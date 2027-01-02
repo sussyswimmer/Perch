@@ -1,0 +1,200 @@
+namespace tweaks
+
+/// What a page of the settings sends: a message of the tweaks, a switch by its name, or a click on the
+/// field for a key.
+@derive(Eq, Show)
+enum Sent { Mine(Msg), Turn(str, bool), Key(str), Button(str) }
+
+struct Page { id: str, s: State, p: prefs.Table, w: world.World, heard: Vec<Sent> = [] }
+
+fn page(id: str) -> Page {
+    let w = world.World.new(1000.0)
+    w.home = "/Users/a"
+    Page { id: id.clone(), s: State { page: id.clone(), ..demo_settings() }, p: prefs.Table.new(), w }
+}
+
+fn draw_page(x: Page, mut v: ui.View<Sent>) {
+    match x.id {
+        "sound" => film.form(mut v, "form") { mut v => sound_part(x.p, mut v, { move m => Sent.Mine(move m) }, { id, on => Sent.Turn(id.clone(), on) }, { id, title, mut v => key_row(id, title, mut v) }) }
+        "files" => film.form(mut v, "form") { mut v => files_part(x.p, x.w, mut v, { move m => Sent.Mine(move m) }, { id, on => Sent.Turn(id.clone(), on) }) }
+        "tools" => film.form(mut v, "form") { mut v =>
+            focus_rows(x.p, mut v, { move m => Sent.Mine(move m) }, { id, on => Sent.Turn(id.clone(), on) })
+            lock_row(x.p, mut v, { id, on => Sent.Turn(id.clone(), on) })
+            devices_row(x.p, mut v, { id, on => Sent.Turn(id.clone(), on) })
+            screen_rows(x.p, mut v, { id, on => Sent.Turn(id.clone(), on) }, { id, title, mut v => key_row(id, title, mut v) })
+        }
+        _ => pane(
+            x.id, x.s, x.p, x.w, film.Pictures {}, mut v, { move m => Sent.Mine(move m) }, { id, on => Sent.Turn(id.clone(), on) }, { id, title, mut v => key_row(id, title, mut v) }
+            { id, _, mut v => film.button(mut v, id, id, film.RAISED, film.ButtonSpec {}, Sent.Button(id.clone())) }
+        )
+    }
+}
+
+priv fn key_row(id: str, title: str, mut v: ui.View<Sent>) { film.action_row(mut v, "key $id", title, "", "None", Sent.Key(id.clone())) }
+
+fn hears(mut x: Page, move m: Sent, move c: ui.Cmds<Sent>) -> ui.Cmds<Sent> { x.heard.push(move m); c }
+
+/// Goes round the whole page with the keyboard and presses everything on it once.
+fn Page.press_all(mut x: Page) {
+    let w = ui.Scene.open<Sent>(4096, 543.0, 4000.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(x, mut sh, ui.OutlineText {}, draw_page)
+    let seen: Vec<ui.Id> = []
+    for _ in 0..200 {
+        w.input_with(mut x, .Key { key: .Tab }, draw_page, hears)
+        if seen.contains(w.eph.focus) { return }
+        seen.push(w.eph.focus)
+        w.input_with(mut x, .Key { key: .Space }, draw_page, hears)
+    }
+}
+
+fn Page.turned(x: Page) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in x.heard { if one is .Turn(id, on) { out.push("$id ${if on { "on" } else { "off" }}") } }
+    out
+}
+
+test "every switch of the page for the mouse and the keyboard sends its name" {
+    let x = page("input")
+    x.press_all()
+    assert x.turned() == [
+        "tool.scrollInvert on", "tool.scrollSmooth on", "tool.scrollLinear on", "tool.scrollSideways on", "tool.sideButtons on", "tool.buttonKeys on", "tool.clickFilter on"
+        "tool.keyDebounce on", "tool.superKey on", "tool.quitHold on", "tool.closeHold on", "tool.quitDoubleTap on", "tool.quitShift on", "tool.capsNoDelay on"
+        "tool.keyboardLightKeys on", "tool.centerOnWake on", "tool.autoHidePointer on", "tool.trackpadMiddle on"
+    ]
+}
+
+test "what belongs to a switch is there only while it is on" {
+    let x = page("input")
+    for flag in [prefs.MOUSE_SIDEWAYS, prefs.MOUSE_BUTTON_KEYS, prefs.KEYS_SUPER, prefs.KEYS_KEYBOARD_LIGHT, prefs.MOUSE_AUTO_HIDE, prefs.MOUSE_TRACKPAD_MIDDLE] { x.p.set_flag(flag, true) }
+    x.press_all()
+    for m in [Msg.Choices(.Sideways), .Choices(.Super), .Choices(.Fingers)] { assert x.heard.contains(Sent.Mine(m.clone())) }
+    for (slot, _) in BUTTONS { assert x.heard.contains(Sent.Button("tweaks.button.$slot")) }
+    for id in ["lightUp", "lightDown", "hidePointer"] { assert x.heard.contains(Sent.Key(id.clone())) }
+}
+
+test "the page for Finder" {
+    let x = page("finder")
+    x.p.set_flag(prefs.FINDER_CUT, true)
+    x.p.set_flag(prefs.FINDER_NEW_FILE, true)
+    x.s.may = false
+    x.s.extension = .Off
+    x.press_all()
+    assert x.heard.contains(Sent.Turn("finder.cut", false)) && x.heard.contains(Sent.Mine(.TurnNewFile(false)))
+    assert x.heard.contains(Sent.Mine(.AllowControl)) && x.heard.contains(Sent.Mine(.OpenExtensions))
+    assert x.turned().len() == 16
+    let y = page("finder")
+    y.p.set_flag(prefs.FINDER_NEW_FILE, true)
+    y.p.set_flag(prefs.FINDER_TERMINAL_VISOR, true)
+    y.p.set_flag(prefs.FINDER_MOVE_COPY, true)
+    y.p.set_flag(prefs.FINDER_CUT, true)
+    y.s.extension = .Missing
+    y.press_all()
+    assert y.heard.contains(Sent.Mine(.TurnNewFile(true))) && y.heard.contains(Sent.Mine(.Choices(.Terminal))) && !y.heard.contains(Sent.Mine(.AllowControl))
+    for id in ["terminalVisor", "moveTo", "copyTo"] { assert y.heard.contains(Sent.Key(id.clone())) }
+}
+
+test "the page for apps" {
+    let x = page("appsSystem")
+    x.p.set_flag(prefs.APPS_AUTO_QUIT, true)
+    x.p.apply(rules_change([QuitRule { id: "r", bundle: NOTES, name: "Notes", minutes: 30.0, hide: false }]))
+    x.p.set_word(prefs.APPS_QUIT_EXCLUDE, "com.apple.Safari\nb.b")
+    x.press_all()
+    for m in [
+        Msg.AddRule, .AddStay, .Choices(.Leaving { id: "r" }), .RemoveRule { id: "r" }, .RemoveStay { id: "b.b" }, .RuleMinutes { id: "r", minutes: 25.0 }, .RuleMinutes { id: "r", minutes: 35.0 }
+    ] { assert x.heard.contains(Sent.Mine(m.clone())) }
+    assert x.turned() == ["tool.autoQuit off", "tool.dmgLicense on", "tool.hideShortcutsBanners on", "tool.noTextClippings on", "tool.safariDeleteNav on", "tool.textEditBlank on"]
+}
+
+test "the parts of the pages of others" {
+    let x = page("sound")
+    x.p.set_flag(prefs.SOUND_MEDIA_TARGET, true)
+    x.p.set_flag(prefs.SOUND_INPUT_KEY, true)
+    x.press_all()
+    assert x.turned() == ["tool.mediaKeysTarget off", "tool.inputKey off", "tool.muteWhileTyping on", "tool.volumeCapOnWake on"]
+    assert x.heard.contains(Sent.Mine(.Choices(.Player))) && x.heard.contains(Sent.Key("input"))
+
+    let y = page("files")
+    y.p.set_flag(prefs.FILES_AIRDROP_MOVE, true)
+    y.p.set_flag(prefs.FILES_ICS_OPEN, true)
+    y.press_all()
+    assert y.turned() == ["tool.airdropMove off", "tool.airdropNoFinder on", "tool.airdropTarget on", "tool.downloadsArchive on", "tool.icsAutoOpen off"]
+    assert y.heard.contains(Sent.Mine(.ChooseFolder)) && y.heard.contains(Sent.Mine(.Set(prefs.turn(prefs.FILES_ICS_STRIP_ALARMS, true))))
+
+    let z = page("tools")
+    z.p.set_flag(prefs.SCREEN_QR_KEY, true)
+    z.press_all()
+    assert z.turned() == ["tool.focusFollows on", "tool.noUniversalClipboard on", "tool.qrKey off"] && z.heard.contains(Sent.Key("qr"))
+    z.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)
+    z.heard = []
+    z.press_all()
+    assert z.turned().contains("tool.clearOnLock on")
+}
+
+test "the texts of the sliders" {
+    assert seconds_text(0.7, 1) == "0.7 s" && seconds_text(2.0, 1) == "2.0 s" && seconds_text(1.26, 1) == "1.3 s"
+    assert seconds_text(0.05, 2) == "0.05 s" && seconds_text(0.2, 2) == "0.20 s" && seconds_text(1.0, 2) == "1.00 s"
+}
+
+test "the home folder is written short" {
+    assert without_home("/Users/a/Drop", "/Users/a") == "~/Drop" && without_home("/Users/a", "/Users/a") == "~"
+    assert without_home("/Users/ab/Drop", "/Users/a") == "/Users/ab/Drop" && without_home("/x", "") == "/x"
+}
+
+test "the bar of the sign grows evenly and then stays full" {
+    let s = Sign { text: "", from: 10.0, seconds: 2.0 }
+    assert s.grown(9.0) == 0.0 && s.grown(10.0) == 0.0 && s.grown(11.0) == 0.5 && s.grown(13.0) == 1.0
+    assert Sign { text: "", from: 10.0, seconds: 0.0 }.grown(10.0) == 1.0
+}
+
+test "the sign stands over the dock of the display with the pointer" {
+    let w = world.World.new(1.0)
+    w.displays = [
+        place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { y: 50.0, w: 1440.0, h: 800.0 } }
+        place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1000.0, h: 500.0 }, visible: place.Rect { x: 1440.0, w: 1000.0, h: 500.0 } }
+    ]
+    w.pointer.x = 100.0
+    w.pointer.y = 100.0
+    assert sign_place(w) == place.Rect { x: 530.0, y: 178.0, w: 380.0, h: 64.0 }
+    w.pointer.x = 1500.0
+    assert sign_place(w) == place.Rect { x: 1750.0, y: 80.0, w: 380.0, h: 64.0 }
+}
+
+priv fn looks(p: prefs.Table, asleep: bool, may: bool) -> u64 {
+    let w = world.World.new(1000.0)
+    w.asleep = asleep
+    let sh = runner.Shell.new<u8, u8>()
+    windows(State { may, started: true }, p, w, mut sh, { _ => 0u8 }, { move _m => 0u8 })
+    sh.everies.len()
+}
+
+test "the permission is looked for while a tweak waits for it, and not while the screens sleep" {
+    for flag in [prefs.FINDER_CUT, prefs.SOUND_MUSIC_BLOCK, prefs.SOUND_MUTE_TYPING] {
+        let p = prefs.Table.new()
+        assert looks(p, false, false) == 0
+        p.apply(prefs.turn(flag, true))
+        assert (looks(p, false, false), looks(p, true, false), looks(p, false, true)) == (1, 0, 0)
+    }
+}
+
+test "a sign goes with its own timer only, or when the key is let go" {
+    let t = stage()
+    t.say(.SignShown { text: "a", seconds: 1.0 })
+    let first: i64 = if t.s.sign is .Some(one) { one.number } else { 0 }
+    t.say(.SignShown { text: "b", seconds: 1.0 })
+    t.say(.SignOver { number: first })
+    assert t.s.sign is .Some(now) && now.text == "b"
+    t.say(.SignOver { number: first + 1 })
+    assert t.s.sign is .None
+    t.say(.SignShown { text: "c", seconds: 1.0 })
+    t.say(.SignAway)
+    assert t.s.sign is .None
+}
+
+test "the inspector lists Perch, macOS, what most apps do, and the open apps, in this order" {
+    let k = launcher.Keyboard.us()
+    let i = Inspector { combo: .Some(launcher.Combo { code: 8, mods: launcher.COMMAND }), own: ["Clipboard"], system: true, users: ["Notes: Copy"] }
+    let lines = i.lines(k)
+    assert lines.len() == 4 && lines[0] == "Perch: Clipboard" && lines[1] == "macOS: a system shortcut" && lines[2].starts_with("Most apps: ") && lines[3] == "Notes: Copy"
+    assert Inspector {}.lines(k).is_empty()
+}

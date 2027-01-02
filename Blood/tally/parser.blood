@@ -1,0 +1,316 @@
+/// The arithmetic of one run of tokens. Lowest to highest: conversion (in, to, as, cast), plus and
+/// minus, times, divide, mod and "of", powers, unary minus. Amounts are worked out on the way.
+namespace tally
+
+priv struct Parser {
+    at: u64 = 0
+    /// Something was worked out, not just a number read back.
+    worked: bool = false
+    /// A count written on its x was multiplied: "3x $$25".
+    counted: bool = false
+    /// The line asks for a unit: "2x 500g flour to lb".
+    converted: bool = false
+}
+
+priv fn op_at(tokens: [Token], at: u64) -> Option<Op> { if at < tokens.len() { tokens[at].op() } else { .None } }
+
+priv fn word_at(tokens: [Token], at: u64) -> Option<Keyword> { if at < tokens.len() { tokens[at].word() } else { .None } }
+
+priv fn number_at(tokens: [Token], at: u64) -> bool { at < tokens.len() && tokens[at].is_number() }
+
+/// The run as a whole: the special forms first, then plain arithmetic.
+fn Parser.whole(mut p: Parser, e: Engine, tokens: [Token], mut rng: std.rand.Rng) -> Option<Amount> {
+    if special(e, tokens, mut rng) is .Some(found) {
+        p.worked = true
+        return .Some(found)
+    }
+    p.expression(e, tokens)
+}
+
+/// Plain arithmetic and conversions, using every token.
+fn Parser.expression(mut p: Parser, e: Engine, tokens: [Token]) -> Option<Amount> {
+    p.at = 0
+    let found = p.conversion(e, tokens)?
+    if p.at == tokens.len() { .Some(found) } else { .None }
+}
+
+/// Unit pairs ("km m"), conversions written backwards ("days in 3 weeks"), and the phrases.
+priv fn special(e: Engine, tokens: [Token], mut rng: std.rand.Rng) -> Option<Amount> {
+    let count = tokens.len()
+    if count == 2 || count == 3 {
+        if tokens[0].kind is .Unit(a) && tokens[count - 1].kind is .Unit(b) {
+            if count == 2 { return e.pair(a, b) }
+            if tokens[1].word() is .Some(.In | .To | .As) { return e.pair(a, b) }
+        }
+    }
+    if count > 2 && tokens[1].word() is .Some(.In) && tokens[0].kind is .Unit(unit) {
+        let rest = Parser {}
+        if rest.expression(e, tokens[2..count]) is .Some(value) && e.convert(value, unit) is .Some(found) { return .Some(found) }
+    }
+    phrase(e, tokens, mut rng)
+}
+
+fn Parser.conversion(mut p: Parser, e: Engine, tokens: [Token]) -> Option<Amount> {
+    let value = p.sum(e, tokens)?
+    while word_at(tokens, p.at) is .Some(word) {
+        if !(word is .In | .To | .As | .Into | .Cast) { break }
+        p.at += 1
+        value = p.convert(e, tokens, value, word == Keyword.Cast)?
+        p.worked = true
+        p.converted = true
+    }
+    .Some(value)
+}
+
+fn Parser.convert(mut p: Parser, e: Engine, tokens: [Token], value: Amount, cast: bool) -> Option<Amount> {
+    if p.at >= tokens.len() { return .None }
+    let target = p.at
+    p.at += 1
+    let unit = match tokens[target].kind {
+        .PercentSign => return as_form(value, .Percent)
+        .Op(_) => return if tokens[target].x { as_form(value, .Multiplier) } else { .None }
+        .Word(word) => match word {
+            .Fraction | .Fractions => return e.as_fraction(value)
+            .Dec | .Decimal | .Decimals | .Number => return .Some(e.as_number(value))
+            .Date => return e.as_date(value)
+            .Unix | .Timestamp => return as_unix(value)
+            .Iso => return e.as_iso(value)
+            // "5 cm to in"
+            .In => Unit.inch()
+            _ => return .None
+        }
+        .Unit(found) => found.clone()
+        .Custom(word) => custom_unit(word)
+        _ => return .None
+    }
+    // A target made of two units: "km/h", "$$/day".
+    if op_at(tokens, p.at) is .Some(.Divide) && p.at + 1 < tokens.len() && tokens[p.at + 1].kind is .Unit(below) {
+        p.at += 2
+        unit = rate_unit(unit, below)
+    }
+    // "1 cm in px at 326 ppi"
+    if word_at(tokens, p.at) is .Some(.At) {
+        p.at += 1
+        let density = p.sum(e, tokens)?
+        return e.at_density(value, density, unit)
+    }
+    if cast { e.cast(value, unit) } else { e.convert(value, unit) }
+}
+
+/// One unit for each of another: "km/h" by its own name, others by both.
+priv fn rate_unit(top: Unit, below: Unit) -> Unit {
+    let dims = top.dims.over(below.dims)
+    let scale = top.scale / below.scale
+    if Unit.shown(dims, scale) is .Some(known) && (known.scale - scale).abs() <= scale.abs() * 1e-9 { return known }
+    let sign = if top.currency is .Some(_) { "" } else { top.symbol.clone() }
+    Unit { symbol: "$sign/${below.symbol}", name: "${top.name} per ${below.name}", dims, scale, currency: top.currency.clone() }
+}
+
+fn Parser.sum(mut p: Parser, e: Engine, tokens: [Token]) -> Option<Amount> {
+    let left = p.product(e, tokens)?
+    while op_at(tokens, p.at) is .Some(op) {
+        if op != Op.Plus && op != Op.Minus { break }
+        p.at += 1
+        let right = p.product(e, tokens)?
+        left = e.add(left, right, op == Op.Minus)?
+        p.worked = true
+    }
+    .Some(left)
+}
+
+fn Parser.product(mut p: Parser, e: Engine, tokens: [Token]) -> Option<Amount> {
+    let left = p.power(e, tokens)?
+    while p.at < tokens.len() {
+        match tokens[p.at].kind {
+            .Op(.Times | .Divide | .Mod) => {
+                let op = tokens[p.at].op()?
+                p.at += 1
+                let right = p.operand(e, tokens, left, op)?
+                left = e.combine(left, right, op)?
+            }
+            // 2(3 + 4)
+            .Op(.Open) => {
+                let right = p.power(e, tokens)?
+                left = e.multiply(left, right)?
+            }
+            .Word(word) => {
+                let takes = match word {
+                    .Of => left.form == Form.Percent || left.fraction
+                    .On | .Off => left.form == Form.Percent
+                    _ => false
+                }
+                if !takes { break }
+                p.at += 1
+                let right = p.power(e, tokens)?
+                left = e.share(left, word, right)?
+            }
+            _ => {
+                // "3x $$25" is three of them.
+                if left.form != Form.Multiplier || !starts_amount(tokens, p.at) { break }
+                let right = p.power(e, tokens)?
+                left = e.multiply(left, right)?
+                p.counted = true
+            }
+        }
+        p.worked = true
+    }
+    .Some(left)
+}
+
+/// What a times, a division or a "mod" takes on its right.
+fn Parser.operand(mut p: Parser, e: Engine, tokens: [Token], left: Amount, op: Op) -> Option<Amount> {
+    // A unit on its own after a division is one of it: "$$60/day", "km per hour".
+    if op == Op.Divide && p.at < tokens.len() && tokens[p.at].kind is .Unit(unit) && !number_at(tokens, p.at + 1) {
+        p.at += 1
+        return .Some(e.amount(1.0, unit))
+    }
+    let right = p.power(e, tokens)?
+    .Some(p.rate(e, tokens, right, left, op))
+}
+
+/// "$$25/hour" after a times is one amount, a rate: 40 hours of it are $$1,000, not $$1,000 an hour.
+/// So is "6 L/100 km", and what "100 km / 50 km/h" divides by. Everything else goes from left to
+/// right, such as "$$25/hour x 40 hours/week".
+fn Parser.rate(mut p: Parser, e: Engine, tokens: [Token], move value: Amount, left: Amount, op: Op) -> Amount {
+    if !(op_at(tokens, p.at) is .Some(.Divide)) { return value }
+    if left.is_bare() || left.form != Form.Plain || value.is_bare() || value.form != Form.Plain { return value }
+    if op != Op.Times && !(op == Op.Divide && left.dims == value.dims) { return value }
+    let (one, two) = (p.at + 1, p.at + 2)
+    let count: f64 = 1.0
+    let length: u64 = 2
+    let unit_place = one
+    if one >= tokens.len() { return value }
+    match tokens[one].kind {
+        .Unit(_) => if number_at(tokens, two) { return value }
+        .Number(number) => {
+            if two >= tokens.len() || tokens[two].lead { return value }
+            count = number
+            length = 3
+            unit_place = two
+        }
+        _ => return value
+    }
+    let .Unit(unit) = tokens[unit_place].kind else { return value }
+    let below = e.amount(count, unit)
+    if op != Op.Divide && left.dims != below.dims { return value }
+    let .Some(found) = e.divide(value, below) else { return value }
+    p.at += length
+    found
+}
+
+/// Whether an amount can start here: a number, a name's amount, or money with its sign before it.
+priv fn starts_amount(tokens: [Token], at: u64) -> bool {
+    match tokens[at].kind {
+        .Number(_) | .Value(_) => true
+        .Unit(unit) => tokens[at].lead && unit.is_money() && number_at(tokens, at + 1)
+        _ => false
+    }
+}
+
+fn Parser.power(mut p: Parser, e: Engine, tokens: [Token]) -> Option<Amount> {
+    let base = p.unary(e, tokens)?
+    if !(op_at(tokens, p.at) is .Some(.Power)) { return .Some(base) }
+    p.at += 1
+    let exponent = p.power(e, tokens)?
+    let found = e.raise(base, exponent)?
+    p.worked = true
+    .Some(found)
+}
+
+fn Parser.unary(mut p: Parser, e: Engine, tokens: [Token]) -> Option<Amount> {
+    match op_at(tokens, p.at) {
+        .Some(.Minus) => {
+            p.at += 1
+            let value = p.unary(e, tokens)?
+            .Some(e.negate(value))
+        }
+        .Some(.Plus) => {
+            p.at += 1
+            p.unary(e, tokens)
+        }
+        _ => p.primary(e, tokens)
+    }
+}
+
+fn Parser.primary(mut p: Parser, e: Engine, tokens: [Token]) -> Option<Amount> {
+    if p.at >= tokens.len() { return .None }
+    let token = p.at
+    match tokens[token].kind {
+        .Op(.Open) => {
+            p.at += 1
+            let inner = p.conversion(e, tokens)?
+            if !(op_at(tokens, p.at) is .Some(.Close)) { return .None }
+            p.at += 1
+            if p.at < tokens.len() && tokens[p.at].kind is .PercentSign && inner.is_bare() {
+                p.at += 1
+                return .Some(Amount.share(inner.base / 100.0))
+            }
+            .Some(inner)
+        }
+        // "$$55", "USD 100"
+        .Unit(unit) => {
+            if !tokens[token].lead || !unit.is_money() || token + 1 >= tokens.len() { return .None }
+            let .Number(value) = tokens[token + 1].kind else { return .None }
+            p.at += 2
+            .Some(e.amount(value, unit))
+        }
+        .Number(value) => {
+            p.at += 1
+            .Some(p.quantity(e, tokens, value))
+        }
+        .Percent(share) => {
+            p.at += 1
+            .Some(Amount.share(share))
+        }
+        .Times(value) => {
+            p.at += 1
+            .Some(Amount.times(value))
+        }
+        .Value(amount) => {
+            p.at += 1
+            .Some(amount.clone())
+        }
+        _ => .None
+    }
+}
+
+/// A number and the unit after it, if any.
+fn Parser.quantity(mut p: Parser, e: Engine, tokens: [Token], value: f64) -> Amount {
+    let .Some(unit) = p.unit_after(tokens) else { return Amount.number(value) }
+    let total = e.amount(value, unit)
+    if unit.is_money() || unit.is_temperature() { return total }
+    // Amounts of one kind side by side add up: "5 hours 30 minutes", "5 ft 3 in".
+    while p.at < tokens.len() {
+        let .Number(more) = tokens[p.at].kind else { break }
+        let mark = p.at
+        p.at += 1
+        let .Some(next) = p.unit_after(tokens) else {
+            p.at = mark
+            break
+        }
+        // "2h 45m": after hours, m is minutes, not metres.
+        if unit.dims.is(.Time) && next.dims.is(.Length) && next.symbol == "m" { next = Unit.minute() }
+        if next.dims != unit.dims {
+            p.at = mark
+            break
+        }
+        total.base += e.amount(more, next).base
+    }
+    total
+}
+
+fn Parser.unit_after(mut p: Parser, tokens: [Token]) -> Option<Unit> {
+    if p.at >= tokens.len() { return .None }
+    let found = match tokens[p.at].kind {
+        .Unit(unit) => unit.clone()
+        .Custom(word) => custom_unit(word)
+        // "5 in", "5 in to cm", "12 in + 3 in": inches, when nothing follows that "in" could convert to.
+        .Word(.In) => {
+            if p.at + 1 < tokens.len() && !(tokens[p.at + 1].kind is .Word(_) | .Op(_)) { return .None }
+            Unit.inch()
+        }
+        _ => return .None
+    }
+    p.at += 1
+    .Some(found)
+}

@@ -1,0 +1,55 @@
+/// What the loop, the tap and the workers share.
+namespace tweaks_mac
+
+test "fast typing asks for the microphone once, and not at all while nobody wants it muted" {
+    provide { mac_input.Threads } {
+        let box = boxed<Typing>(Typing {})
+        assert !typed(box, 1.0)
+        let _ = surely<Typing, ()>(box, { mut t => t.wanted = true })
+        assert typed(box, 2.0) && !typed(box, 2.1) && !typed(box, 2.2)
+        // The worker looked, and the microphone was not in use. The next key asks again.
+        let _ = surely<Typing, ()>(box, { mut t => t.asked = false })
+        assert typed(box, 3.0)
+        // Muted: no key asks until it is on again.
+        let _ = surely<Typing, ()>(box, { mut t => { t.asked = false; t.hush.muted = true } })
+        assert !typed(box, 4.0)
+    }
+}
+
+test "one worker waits for all new files, and a name that comes while it ends begins another one" {
+    provide { mac_input.Threads } {
+        let box = boxed<Settling>(Settling {})
+        assert wait_for(box, "a.zip") && !wait_for(box, "b.zip") && !wait_for(box, "a.zip")
+        assert next_names(box, true) == ["a.zip", "b.zip"]
+        // Nothing new, but a file is still looked at: the worker stays.
+        assert next_names(box, false).is_empty() && !wait_for(box, "c.zip")
+        assert next_names(box, true) == ["c.zip"]
+        assert next_names(box, true).is_empty() && wait_for(box, "d.zip")
+    }
+}
+
+test "what is wanted and not heard yet is tried again" {
+    provide { mac_input.Threads } {
+        let box = boxed<Ears>(Ears {})
+        assert !is_deaf(box)
+        let _ = surely<Ears, ()>(box, { mut e => e.wants_folder = true })
+        assert is_deaf(box)
+        let _ = surely<Ears, ()>(box, { mut e => { e.wants_folder = false; e.wants_finder = 501 } })
+        assert is_deaf(box)
+    }
+}
+
+test "what the tap left to do is taken once and in its order" {
+    provide { mac_input.Threads } {
+        let box = boxed<Shared>(Shared { door: mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 9 } })
+        let _ = surely<Shared, ()>(box, { mut s => { s.deeds.push((.Type { code: 51, flags: tweaks.COMMAND }, tweaks.FINDER)); s.deeds.push((.Reopen, tweaks.FINDER)) } })
+        assert deeds_of(box) == [(tweaks.Deed.Type { code: 51, flags: tweaks.COMMAND }, tweaks.FINDER), (.Reopen, tweaks.FINDER)] && deeds_of(box).is_empty()
+    }
+}
+
+test "a box that is gone changes nothing" {
+    provide { mac_input.Threads } {
+        assert surely<Typing, bool>(0, { mut t => t.wanted }) is .None && held<Kept>(0) is .None
+        assert !typed(0, 1.0) && !wait_for(0, "a") && deeds_of(0).is_empty() && !is_deaf(0)
+    }
+}

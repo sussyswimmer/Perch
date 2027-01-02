@@ -1,0 +1,118 @@
+/// Where everything in the list stands, and how far it is scrolled. The window scrolls by itself: it
+/// has to bring the picked row into sight, and it draws only the rows that can be seen.
+namespace palette
+
+/// The window, in points.
+pub const WIDE: f32 = 750.0
+pub const HIGH: f32 = 480.0
+const BAR: f32 = 60.0
+/// The rule under the search bar.
+const RULE: f32 = 1.0
+const PILL: f32 = 36.0
+/// The room the buttons take at the bottom. Lists end at a hard edge over it.
+const FOOT: f32 = 52.0
+/// What is under the search bar, and the part of it where a list can be seen.
+const BODY: f32 = 419.0
+const LIST: f32 = 367.0
+/// The list beside a detail.
+const BESIDE: f32 = 280.0
+
+const ROW: f32 = 38.0
+const ANSWER: f32 = 118.0
+/// The name of a group: the first has less room over it.
+const HEAD_FIRST: f32 = 26.0
+const HEAD: f32 = 34.0
+/// Under the last row.
+const END: f32 = 6.0
+const SQUARE: f32 = 80.0
+const GAP: f32 = 8.0
+
+const ACTION: f32 = 36.0
+const ACTIONS_MOST: f32 = 260.0
+/// The clear room around the window in the days it drew its own shadow: its place still counts it in.
+priv const MARGIN_X: f64 = 60.0
+priv const MARGIN_TOP: f64 = 30.0
+priv const OUTER: (f64, f64) = (870.0, 610.0)
+
+/// A little above the middle of the screen, and always in the same place.
+pub fn window_place(d: place.Display) -> place.Rect {
+    let f = d.frame
+    let top = f.far() - (f.h * 0.2).round()
+    let y = (top - OUTER.1).max(d.visible.y)
+    let (w, h) = (WIDE.to_f64(), HIGH.to_f64())
+    place.Rect { x: (f.x + f.w / 2.0 - OUTER.0 / 2.0).round() + MARGIN_X, y: y + OUTER.1 - MARGIN_TOP - h, w, h }
+}
+
+fn row_high(r: launcher.Row) -> f32 { if r.target is .Answer(_) { ANSWER } else { ROW } }
+
+/// Where a row stands in what scrolls.
+@derive(Copy, Eq, Show)
+struct Spot { x: f32, y: f32, h: f32 }
+
+/// The place of every row, and how high all of them are together. `grid`: squares in groups.
+fn spots(rows: [launcher.Row], grid: bool) -> (Vec<Spot>, f32) {
+    let out: Vec<Spot> = []
+    let y: f32 = 0.0
+    let column = 0u64
+    for i in 0..rows.len() {
+        let begins = i == 0 || rows[i - 1].section != rows[i].section
+        if grid {
+            if begins {
+                if i > 0 { y += SQUARE }
+                y += if i == 0 { HEAD_FIRST } else { HEAD }
+                column = 0
+            } else if column == launcher.COLUMNS { y += SQUARE + GAP; column = 0 }
+            out.push(Spot { x: 16.0 + column.to_f32() * (square_wide() + GAP), y, h: SQUARE })
+            column += 1
+            continue
+        }
+        if begins { y += if i == 0 { HEAD_FIRST } else { HEAD } }
+        let h = row_high(rows[i])
+        out.push(Spot { x: 0.0, y, h })
+        y += h
+    }
+    if grid && !rows.is_empty() { y += SQUARE }
+    (out, y)
+}
+
+fn square_wide() -> f32 { (WIDE - 32.0 - GAP * (launcher.COLUMNS - 1).to_f32()) / launcher.COLUMNS.to_f32() }
+
+fn State.on_grid(s: State) -> bool { s.page == Option.Some(launcher.Page.Emoji) }
+
+/// How far the list can be scrolled.
+pub fn State.most(s: State) -> f32 { std.num.max(spots(s.rows, s.on_grid()).1 + END - LIST, 0.0) }
+
+fn actions_high(count: u64) -> f32 { std.num.max(count, 1).to_f32() * ACTION + 8.0 }
+
+fn actions_most(count: u64) -> f32 { std.num.max(actions_high(count) - ACTIONS_MOST, 0.0) }
+
+/// How far to scroll so that what lies from `top` on, `high` points, can be seen in `room`: as far as
+/// now when it can be already.
+fn slid_to(top: f32, high: f32, room: f32, slid: f32) -> f32 { if top < slid { top } else if top + high > slid + room { top + high - room } else { slid } }
+
+/// What the picked row and the list were before something happened.
+struct Sight { page: Option<launcher.Page>, query: str, filter: launcher.ClipFilter, top: f32, action: Option<u64> }
+
+fn State.sight(s: State) -> Sight {
+    Sight { page: s.page, query: s.query.clone(), filter: s.filter, top: s.picked_top(), action: if s.panel is .Some(one) { .Some(one.at) } else { .None } }
+}
+
+priv fn State.picked_top(s: State) -> f32 { let (all, _) = spots(s.rows, s.on_grid()); if s.at < all.len() { all[s.at].y } else { 0.0 } }
+
+/// Keeps the picked row in sight when it changed or moved. A list that the person scrolled stays where
+/// it is otherwise, also when results arrive late.
+fn State.keep_in_sight(mut s: State, before: Sight, b: Beside, w: world.World) {
+    let (all, high) = spots(s.rows, s.on_grid())
+    let top = if s.at < all.len() { all[s.at].y } else { 0.0 }
+    if s.page != before.page || s.filter != before.filter || s.query != before.query { s.slid = 0.0 }
+    if top != before.top || s.page != before.page || s.query != before.query {
+        // The first row comes with the name of its group.
+        s.slid = if s.at == 0 || s.at >= all.len() { 0.0 } else { slid_to(top, all[s.at].h, LIST - END, s.slid) }
+    }
+    s.slid = s.slid.clamp(0.0, std.num.max(high + END - LIST, 0.0))
+    let Some(panel) = s.panel else { s.actions_slid = 0.0; return }
+    if before.action == .Some(panel.at) && s.actions_slid == 0.0 { return }
+    let most = actions_most(launcher.matching_actions(s.actions(b, w), panel.filter).len())
+    if before.action != .Some(panel.at) { s.actions_slid = slid_to(panel.at.to_f32() * ACTION, ACTION, ACTIONS_MOST - 8.0, s.actions_slid) }
+    s.actions_slid = s.actions_slid.clamp(0.0, most)
+}

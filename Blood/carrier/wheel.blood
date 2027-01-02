@@ -1,0 +1,258 @@
+/// The wheel at the pointer. It is a program of its own, and Perch starts it, ends it and gives up on
+/// it when it keeps stopping. Here is what follows from what; the Mac half does it.
+namespace carrier
+
+/// The wheel as an app of its own, the one Perch carries, and the one a Perch of before carried.
+pub const GRAPE: str = "io.github.sussyswimmer.grape"
+pub const HELPER: str = "dev.perch.Perch.wheel"
+pub const EARLIER: str = "dev.perch.Perch.grape"
+
+pub const PERCH_ORANGE: str = "#FF9F2E"
+
+/// Three stops within this many seconds, and the wheel is not started again by itself.
+const A_WHILE: f64 = 60.0
+const MOST_STARTS: u64 = 3
+/// Looks for a wheel that is still leaving, half a second apart, before an orphan is ended by force.
+const PATIENCE: i64 = 16
+
+@derive(Eq, Show)
+pub enum Status {
+    Off
+    Running
+    /// This copy of Perch has no wheel in it.
+    Missing
+    /// Grape runs as an app of its own, and two wheels would answer the same keys.
+    Waiting
+    Failed { why: str }
+}
+
+/// A wheel that runs and is not ours. `orphaned`: the Perch that started it is gone.
+@derive(Copy, Eq, Show)
+pub struct Stranger { pub pid: i32, pub orphaned: bool }
+
+/// What the Mac half found when it looked.
+@derive(Eq, Show)
+pub struct Sight {
+    /// The wheel is in this copy of Perch.
+    pub there: bool = false
+    pub grape: bool = false
+    pub strangers: Vec<Stranger> = []
+}
+
+@derive(Eq, Show)
+pub enum WheelAsk {
+    /// Looks which wheels there are, and answers with `WheelMsg.Seen`.
+    Look
+    /// Takes over the settings of a wheel of before, when ours has none, and starts ours.
+    Start { accent: str }
+    /// Closes the pipe the wheel lives by. It ends by itself.
+    Close { pid: i32 }
+    /// Ends it when it still runs.
+    Stop { pid: i32 }
+    /// Ends these by force.
+    Kill { pids: Vec<i32> }
+    /// Starts a second one, which hands over to the first and makes it show its settings.
+    Settings { accent: str }
+    Front { pid: i32 }
+    QuitGrape
+}
+
+@derive(Eq, Show)
+pub enum WheelMsg {
+    Seen(Sight)
+    Started { pid: i32 }
+    Refused { why: str }
+    Ended { pid: i32 }
+    /// The button that opens its settings, and the one that quits Grape.
+    Settings
+    QuitGrape
+    Tick
+}
+
+pub struct Wheel {
+    pub status: Status = .Off
+    /// What the switch said when it was last looked at.
+    wanted: bool = false
+    pub pid: Option<i32> = Option.None
+    /// The one that was told to go and still runs.
+    leaving: Option<i32> = Option.None
+    /// A start was asked for and nothing has come back yet.
+    starting: bool = false
+    started_at: f64 = 0.0
+    starts: Vec<f64> = []
+    waits: i64 = 0
+    /// When to look again, when the one that leaves is ended, when the settings are opened and when
+    /// the wheel is brought to the front.
+    look_at: Option<f64> = Option.None
+    end_by: Option<f64> = Option.None
+    open_at: Option<f64> = Option.None
+    front_at: Option<f64> = Option.None
+    /// The colour it starts with, see `accent_of`.
+    pub accent: str = "#FF9F2E"
+}
+
+/// The accent of the bar where it is bright enough to read on black glass, and Perch's orange where not.
+/// The wheel reads it when it starts.
+pub fn accent_of(look: layout.Look) -> str {
+    let hex = look.accent_hex
+    if layout.Rgb.hex(hex).luminance() <= 0.5 { return PERCH_ORANGE.clone() }
+    if hex.starts_with("#") { hex.clone() } else { "#${hex}" }
+}
+
+/// The soonest of the things that wait for their time.
+pub fn Wheel.due(h: Wheel) -> Option<f64> {
+    let soonest: Option<f64> = .None
+    for time in [h.look_at, h.end_by, h.open_at, h.front_at] {
+        if time is .Some(t) { soonest = .Some(match soonest { .Some(s) => s.min(t), .None => t }) }
+    }
+    soonest
+}
+
+/// After the switch was turned, and at the start.
+pub fn Wheel.apply(mut h: Wheel, enabled: bool, now: f64, mut out: Vec<WheelAsk>) {
+    if !enabled { return h.stop(now, mut out) }
+    h.starts = []
+    if h.status is .Failed { .. } { h.status = .Off }
+    h.begin(mut out)
+}
+
+/// When Grape came or went, and when the pane opens.
+pub fn Wheel.refresh(h: Wheel, enabled: bool, mut out: Vec<WheelAsk>) {
+    if enabled && !(h.status is .Failed { .. }) { out.push(.Look) }
+}
+
+pub fn Wheel.take(mut h: Wheel, msg: WheelMsg, enabled: bool, now: f64, mut out: Vec<WheelAsk>) {
+    match msg {
+        .Seen(scene) => h.decide(scene, enabled, now, mut out)
+        .Started { pid } => {
+            h.starting = false
+            h.pid = .Some(pid)
+            h.started_at = now
+            h.starts.push(now)
+            h.status = .Running
+            // It was switched off while it started.
+            if !enabled { h.stop(now, mut out) }
+        }
+        .Refused { why } => {
+            h.starting = false
+            h.status = if enabled { .Failed { why: "macOS could not start the wheel: ${why}" } } else { .Off }
+        }
+        .Ended { pid } => h.ended(pid, enabled, now, mut out)
+        .Settings => if h.status == .Running {
+            // One that has only just started may not yet be the one a second launch is handed to, and then
+            // the second would be a wheel of its own for a moment.
+            h.open_at = .Some((h.started_at + 2.0).max(now))
+            h.tick(enabled, now, mut out)
+        }
+        .QuitGrape => {
+            out.push(.QuitGrape)
+            h.look_at = .Some(now + 1.5)
+        }
+        .Tick => h.tick(enabled, now, mut out)
+    }
+}
+
+/// When Perch quits. The pipe closes, and the wheel goes with it.
+pub fn Wheel.quit(mut h: Wheel, mut out: Vec<WheelAsk>) {
+    h.look_at = .None
+    if h.pid is .Some(pid) { out.push(.Close { pid }) }
+}
+
+priv fn Wheel.begin(mut h: Wheel, mut out: Vec<WheelAsk>) {
+    if h.pid.is_some() || h.leaving.is_some() || h.starting { return }
+    h.look_at = .None
+    out.push(.Look)
+}
+
+priv fn Wheel.stop(mut h: Wheel, now: f64, mut out: Vec<WheelAsk>) {
+    h.look_at = .None
+    h.open_at = .None
+    h.front_at = .None
+    h.waits = 0
+    if h.pid is .Some(pid) {
+        out.push(.Close { pid })
+        h.pid = .None
+        h.leaving = .Some(pid)
+        h.end_by = .Some(now + 4.0)
+        h.status = .Off
+    } else if h.status != .Missing { h.status = .Off }
+}
+
+priv fn Wheel.decide(mut h: Wheel, scene: Sight, enabled: bool, now: f64, mut out: Vec<WheelAsk>) {
+    if !enabled || h.status is .Failed { .. } { return }
+    if scene.grape && scene.there {
+        h.stop(now, mut out)
+        h.status = .Waiting
+        return
+    }
+    if h.pid.is_some() || h.leaving.is_some() || h.starting { return }
+    if !scene.there {
+        h.status = .Missing
+        return
+    }
+    let strangers = scene.strangers
+    if strangers.is_empty() {
+        h.waits = 0
+        h.look_at = .None
+        h.starting = true
+        h.status = .Off
+        out.push(.Start { accent: h.accent.clone() })
+        return
+    }
+    // Two wheels would answer the same keys, so ours waits until the other has gone. One whose Perch is
+    // gone never goes by itself; one that belongs to another Perch that runs is left alone.
+    h.waits += 1
+    h.status = .Off
+    let is_late = h.waits > PATIENCE
+    if is_late {
+        let orphans = [s.pid for s in strangers if s.orphaned]
+        if !orphans.is_empty() { out.push(.Kill { pids: orphans }) }
+    }
+    h.look_at = .Some(now + if is_late { 3.0 } else { 0.5 })
+}
+
+priv fn Wheel.ended(mut h: Wheel, pid: i32, enabled: bool, now: f64, mut out: Vec<WheelAsk>) {
+    if h.leaving == .Some(pid) {
+        h.leaving = .None
+        h.end_by = .None
+        if enabled { h.begin(mut out) }
+        return
+    }
+    if h.pid != .Some(pid) { return }
+    h.pid = .None
+    h.open_at = .None
+    h.front_at = .None
+    if !enabled {
+        h.status = .Off
+        return
+    }
+    h.starts.retain({ t => now - t < A_WHILE })
+    if h.starts.len() >= MOST_STARTS {
+        h.status = .Failed { why: "The wheel stopped three times within a minute, so Perch no longer starts it. Switch it off and on to try again." }
+        return
+    }
+    h.status = .Off
+    h.look_at = .Some(now + 1.0)
+}
+
+priv fn Wheel.tick(mut h: Wheel, enabled: bool, now: f64, mut out: Vec<WheelAsk>) {
+    if h.end_by is .Some(t) && now >= t {
+        h.end_by = .None
+        if h.leaving is .Some(pid) { out.push(.Stop { pid }) }
+    }
+    if h.look_at is .Some(t) && now >= t {
+        h.look_at = .None
+        h.refresh(enabled, mut out)
+    }
+    if h.open_at is .Some(t) && now >= t {
+        h.open_at = .None
+        if h.status == .Running {
+            out.push(.Settings { accent: h.accent.clone() })
+            h.front_at = .Some(now + 0.6)
+        }
+    }
+    if h.front_at is .Some(t) && now >= t {
+        h.front_at = .None
+        if h.pid is .Some(pid) { out.push(.Front { pid }) }
+    }
+}

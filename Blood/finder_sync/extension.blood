@@ -1,0 +1,143 @@
+/// The class Finder talks to, and its three methods. The property list names it as the principal class.
+///
+/// Finder keeps the extension running beside itself and asks it for a menu at each right click. It is in a
+/// sandbox, so it writes nothing: what was chosen goes to Perch as a notice.
+namespace finder_sync
+
+pub extern service Finder {
+    @objc_class("FIFinderSync") fn parent() -> objc.ObjcClass
+    @objc_super("init") fn super_init(o: mac.Obj, c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc_class("FIFinderSyncController") fn desk_cls() -> objc.ObjcClass
+    @objc("defaultController") fn desk(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("setDirectoryURLs:") fn watch(desk: mac.Obj, folders: mac.Obj)
+    @objc("targetedURL") fn folder(desk: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSSet") fn set_cls() -> objc.ObjcClass
+    @objc("setWithObject:") fn set_of(c: objc.ObjcClass, o: mac.Obj) -> mac.Obj
+    @objc_class("NSRunningApplication") fn app_cls() -> objc.ObjcClass
+    @objc("runningApplicationsWithBundleIdentifier:") fn copies(c: objc.ObjcClass, id: mac.Obj) -> Option<mac.Obj>
+
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("autorelease") fn later(o: mac.Obj) -> mac.Obj
+    @objc_class("NSMenu") fn menu_cls() -> objc.ObjcClass
+    @objc("initWithTitle:") fn menu(a: mac.Obj, title: mac.Obj) -> mac.Obj
+    @objc("addItem:") fn add(m: mac.Obj, item: mac.Obj)
+    @objc_class("NSMenuItem") fn item_cls() -> objc.ObjcClass
+    @objc("initWithTitle:action:keyEquivalent:") fn item(a: mac.Obj, title: mac.Obj, act: Option<objc.ObjcSel>, key: mac.Obj) -> mac.Obj
+    @objc("setTag:") fn set_tag(i: mac.Obj, v: i64)
+    @objc("tag") fn tag(i: mac.Obj) -> i64
+    @objc("setImage:") fn set_image(i: mac.Obj, image: Option<mac.Obj>)
+    @objc("setSubmenu:") fn set_sub(i: mac.Obj, m: mac.Obj)
+    @objc_class("NSImage") fn image_cls() -> objc.ObjcClass
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(c: objc.ObjcClass, name: mac.Obj, says: Option<mac.Obj>) -> Option<mac.Obj>
+
+    @objc_class("NSDistributedNotificationCenter") fn everywhere() -> objc.ObjcClass
+    @objc("defaultCenter") fn center(c: objc.ObjcClass) -> mac.Obj
+    @objc("postNotificationName:object:userInfo:deliverImmediately:") fn post(c: mac.Obj, name: mac.Obj, about: mac.Obj, more: Option<mac.Obj>, now: bool)
+
+    fn add_start(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> Option<mac.Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_menu(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, u64) -> Option<mac.Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("perch_finder_started") fn start_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> Option<mac.Obj>>
+    @c_symbol("perch_finder_menu") fn menu_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, u64) -> Option<mac.Obj>>
+    @c_symbol("perch_finder_new_file") fn new_file_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+/// What the class and its methods need of macOS.
+pub layer Work = { Finder, mac.Class, mac.Value, mac.Text, objc.Runtime }
+
+/// As it stands in the property list.
+priv fn class_name() -> std.ffi.CStr { c"PerchFinderSync" }
+
+priv fn sel(name: std.ffi.CStr) -> objc.ObjcSel needs { objc.Runtime } { objc.Runtime.sel_register(name) }
+
+/// Makes the class. macOS looks for it by its name as soon as Finder wants the extension, so this comes
+/// before anything else. Nothing when macOS refuses it.
+pub fn make_class() -> Option<objc.ObjcClass> needs { Work } {
+    if mac.known_class(class_name()) is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Finder.parent(), class_name(), 0) else { return .None }
+    let _ = Finder.add_start(made, sel(c"init"), Finder.start_body(), c"@@:")
+    let _ = Finder.add_menu(made, sel(c"menuForMenuKind:"), Finder.menu_body(), c"@@:Q")
+    let _ = mac.Class.add_act(made, sel(c"newFile:"), Finder.new_file_body(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+priv fn desk() -> Option<mac.Obj> needs { Finder } { Finder.desk(Finder.desk_cls()) }
+
+/// The folder that holds all others.
+fn every_folder() -> Option<mac.Obj> needs { Finder, mac.Value, mac.Text } {
+    if mac.file_url("/") is .Some(root) { .Some(Finder.set_of(Finder.set_cls(), root)) } else { .None }
+}
+
+/// `init`: says for which folders Finder should ask. That is every folder, so the menu is there wherever a
+/// right click lands.
+@c_fn("perch_finder_started")
+pub fn started(me: mac.Obj, _cmd: objc.ObjcSel) -> Option<mac.Obj> {
+    provide { Work } {
+        // There is an object of the class, so there is the class.
+        let .Some(own) = mac.known_class(class_name()) else { return .None }
+        let .Some(ready) = Finder.super_init(me, own) else { return .None }
+        // Only a process that Finder started has a desk.
+        if desk() is .Some(d) && every_folder() is .Some(all) { Finder.watch(d, all) }
+        .Some(ready)
+    }
+}
+
+/// `menuForMenuKind:`. Perch makes the file. While it is not open the menu would do nothing, so it is not
+/// shown.
+@c_fn("perch_finder_menu")
+pub fn menu_wanted(_me: mac.Obj, _cmd: objc.ObjcSel, place: u64) -> Option<mac.Obj> {
+    provide { Work } { if has_menu(place) && is_open(PERCH) { new_file_menu() } else { .None } }
+}
+
+/// True while an app with this identifier runs.
+fn is_open(app: str) -> bool needs { Work } {
+    let .Some(id) = mac.ns(app) else { return false }
+    match Finder.copies(Finder.app_cls(), id) { .Some(list) => mac.Value.count(list) > 0, .None => false }
+}
+
+/// A menu with one line, New File, and the kinds beside it. Like everything a method of this kind answers
+/// with, it is let go by itself once nobody holds it. The lines have no target: Finder shows a copy of the
+/// menu and sends the choice back to our object, with the line's number.
+fn new_file_menu() -> Option<mac.Obj> needs { Work } {
+    let .Some(out) = new_menu("") else { return .None }
+    let .Some(line) = new_item(TITLE, .None) else { return .None }
+    let .Some(kinds) = new_menu(TITLE) else { return .None }
+    if mac.ns(SYMBOL) is .Some(name) { Finder.set_image(line, Finder.symbol(Finder.image_cls(), name, .None)) }
+    for i in 0..KINDS.len() {
+        let .Some(one) = new_item(KINDS[i].1, .Some(sel(c"newFile:"))) else { return .None }
+        Finder.set_tag(one, i.to_i64())
+        Finder.add(kinds, one)
+    }
+    Finder.set_sub(line, kinds)
+    Finder.add(out, line)
+    .Some(out)
+}
+
+priv fn new_menu(title: str) -> Option<mac.Obj> needs { Work } {
+    let .Some(words) = mac.ns(title) else { return .None }
+    .Some(Finder.later(Finder.menu(Finder.alloc(Finder.menu_cls()), words)))
+}
+
+priv fn new_item(title: str, act: Option<objc.ObjcSel>) -> Option<mac.Obj> needs { Work } {
+    let .Some(words) = mac.ns(title) else { return .None }
+    let .Some(no_key) = mac.ns("") else { return .None }
+    .Some(Finder.later(Finder.item(Finder.alloc(Finder.item_cls()), words, act, no_key)))
+}
+
+/// `newFile:`, for each kind of file. The folder is the one Finder's menu was opened in.
+@c_fn("perch_finder_new_file")
+pub fn new_file(_me: mac.Obj, _cmd: objc.ObjcSel, sender: Option<mac.Obj>) {
+    provide { Work } {
+        let .Some(line) = sender else { return }
+        let .Some(d) = desk() else { return }
+        let .Some(folder) = Finder.folder(d) else { return }
+        if request(Finder.tag(line), mac.str_of(mac.Value.path_of(folder))) is .Some(words) { tell(REQUEST, words) }
+    }
+}
+
+/// Sends a notice to every program that listens for it, at once, also to one that is not in front.
+fn tell(name: str, words: str) needs { Work } {
+    let .Some(n) = mac.ns(name) else { return }
+    let .Some(w) = mac.ns(words) else { return }
+    Finder.post(Finder.center(Finder.everywhere()), n, w, .None, true)
+}

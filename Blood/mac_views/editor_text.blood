@@ -1,0 +1,264 @@
+/// What happens to the text of a sheet: reading it, changing it in steps Undo knows, and what goes
+/// in by typing, by pasting and by dropping.
+namespace mac_views
+
+/// Reads the text again after it changed. What is shown for each line moves with its line.
+fn read_sheet(home: mac.Obj, storage: mac.Obj) needs { EditorWork } {
+    let text = whole_text(Typing.string(storage))
+    let sums = line_sums(text)
+    let starts = line_starts(text)
+    let marks = marks_in(text)
+    let total = units_of(text)
+    let _ = in_sheet<()>(home) { mut s =>
+        let from = follow(s.sums, sums)
+        s.lines = [line_from(s.lines, f) for f in from]
+        s.painted = [if f is .Some(i) { if i < s.painted.len() { s.painted[i] } else { 0 } } else { 0 } for f in from]
+        s.sums = sums.clone()
+        s.starts = starts.clone()
+        s.marks = marks.clone()
+        s.total = total
+        s.version += 1
+    }
+}
+
+priv fn line_from(old: [SheetLine], at: Option<u64>) -> SheetLine {
+    let .Some(i) = at else { return SheetLine {} }
+    if i < old.len() { old[i].clone() } else { SheetLine {} }
+}
+
+fn storage_of(home: mac.Obj) -> Option<mac.Obj> needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return .None }
+    Typing.storage(d.text)
+}
+
+/// True while an input method holds letters that are not text yet. The text must not be colored or
+/// changed by the app then.
+pub fn editor_composing(v: Native) -> bool needs { EditorWork } {
+    let .Some(home) = v.obj() else { return false }
+    let .Some(d) = desk_of(home) else { return false }
+    Fields.composing(d.text)
+}
+
+/// Shows another sheet, from the text its file has. Undo starts anew, the caret goes to the end and
+/// the keys come here. `Changed` follows, and the lines are bare until `set_sheet_lines`. For the loop
+/// only.
+pub fn load_sheet(v: Native, stored: str) needs { EditorWork } {
+    let .Some(home) = v.obj() else { return }
+    let .Some(d) = desk_of(home) else { return }
+    let .Some(storage) = Typing.storage(d.text) else { return }
+    hide_tip(home)
+    if Fields.composing(d.text) { Typing.unmark(d.text) }
+    let (text, ids) = take_chips(clean_lines(stored))
+    Typing.set_all(storage, rich_lines(text, [Chip { id: id.clone(), shown: NO_ANSWER.clone() } for id in ids]))
+    if Typing.undo(d.text) is .Some(u) { Typing.forget_all(u) }
+    // Nothing of the sheet before stays, also where a line reads the same.
+    let _ = in_sheet<()>(home) { mut s =>
+        s.sums = []
+        s.lines = []
+        s.painted = []
+        s.asked = .None
+    }
+    read_sheet(home, storage)
+    let end = Range { start: units_of(text), count: 0 }
+    Fields.select(d.text, end)
+    place_rows(home)
+    Typing.show_range(d.text, end)
+    take_keys(home)
+    say_changed(home)
+}
+
+priv fn say_changed(home: mac.Obj) needs { mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+    line_of(home).say(.Changed, in_sheet<i64>(home, { mut s => s.version }) ?? 0)
+}
+
+/// Undo and Redo change the text without `textDidChange:`. The notice comes for every window of Perch,
+/// so a text that reads the same is left alone.
+@c_fn("perch_sheet_undone")
+pub fn sheet_undone(me: mac.Obj, cmd: objc.ObjcSel, note: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let .Some(storage) = storage_of(me) else { return }
+        let sums = line_sums(whole_text(Typing.string(storage)))
+        if in_sheet<bool>(me, { mut s => s.sums == sums }) != .Some(true) { sheet_changed(me, cmd, note) }
+    }
+}
+
+/// The text as its file has it. Nothing once the editor is gone. For the loop only.
+pub fn sheet_text(v: Native) -> Option<SheetText> needs { EditorWork } {
+    let .Some(home) = v.obj() else { return .None }
+    let .Some(storage) = storage_of(home) else { return .None }
+    let .Some((marks, total, version)) = in_sheet<(Vec<u64>, u64, i64)>(home, { mut s => (s.marks.clone(), s.total, s.version) }) else { return .None }
+    let chips = tokens_in(storage, Range { start: 0, count: total }, marks)
+    .Some(SheetText { text: as_stored(whole_text(Typing.string(storage)), chips), version })
+}
+
+@c_fn("perch_sheet_changed")
+pub fn sheet_changed(me: mac.Obj, _cmd: objc.ObjcSel, _note: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let .Some(storage) = storage_of(me) else { return }
+        hide_tip(me)
+        read_sheet(me, storage)
+        // The answers move with their lines at once, and again once the text view has finished its
+        // own layout.
+        place_rows(me)
+        step_once(me, PLACE, 0.0)
+        say_changed(me)
+    }
+}
+
+/// New text starts plain, or as a heading on a heading line, until the lines are colored again.
+@c_fn("perch_sheet_moved")
+pub fn sheet_moved(me: mac.Obj, _cmd: objc.ObjcSel, _note: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let .Some(d) = desk_of(me) else { return }
+        if !Fields.composing(d.text) {
+            Typing.set_looks(d.text, base_looks(is_heading(caret_row(d.text))))
+        }
+        line_of(me).say(.Moved, 0)
+    }
+}
+
+/// The text of the line the caret is on, or of the one a selection starts on. macOS tells of the
+/// caret before it tells of the change, so the text is looked at itself and not what was read of it.
+priv fn caret_row(text: mac.Obj) -> str needs { EditorWork } {
+    let all = Typing.string(text)
+    let at = std.num.min(Typing.chosen(text).start, mac.Value.byte_count(all))
+    part_of(text, Typing.row_of(all, Range { start: at, count: 0 }))
+}
+
+/// What is about to go into the text, before it does. What is not as a sheet has it goes in another
+/// way instead, and this says no.
+@c_fn("perch_sheet_may")
+pub fn sheet_may(me: mac.Obj, _cmd: objc.ObjcSel, _text: Option<mac.Obj>, move range: Range, given: Option<mac.Obj>) -> bool {
+    provide { EditorWork } {
+        let .Some(d) = desk_of(me) else { return true }
+        let _ = in_sheet<()>(me, { mut s => s.touch(range) })
+        let .Some(new) = given else { return true }
+        if in_sheet<bool>(me, { mut s => s.placing }) ?? true { return true }
+        // Undo and redo put back what was there, chips included.
+        if Typing.undo(d.text) is .Some(u) { if Typing.undoing(u) || Typing.redoing(u) { return true } }
+        let text = whole_text(new)
+        // Text with {ref:<id>} in it, from the sheets' file or another app, goes in as chips or as
+        // the answers they stood for, never as text that would be read as a chip.
+        if !take_chips(text).1.is_empty() { return !paste_lines(me, text, range) }
+        if !needs_cleaning(text) { return true }
+        Typing.insert(d.text, word(clean_lines(text)), range)
+        false
+    }
+}
+
+/// The lines a change touches are colored again, also when they read as before afterwards.
+fn Sheet.touch(mut s: Sheet, r: Range) {
+    let first = line_at(s.starts, r.start)
+    for i in first..std.num.min(line_at(s.starts, r.start + r.count) + 1, s.painted.len()) { s.painted[i] = 0 }
+}
+
+/// Puts a text in place of a part of the sheet as one step in Undo, with the caret after it. False
+/// when nothing was changed.
+fn replace_in(home: mac.Obj, r: Range, text: str, chips: [Chip]) -> bool needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return false }
+    let .Some(storage) = Typing.storage(d.text) else { return false }
+    let long = mac.Value.byte_count(storage)
+    if r.start > long || r.count > long - r.start { return false }
+    if Views.window(d.text) is .Some(w) { let _ = Views.give_keys(w, .Some(d.text)) }
+    let _ = in_sheet<()>(home, { mut s => s.placing = true })
+    // Its own step, apart from the typing before it and after it.
+    Typing.end_step(d.text)
+    let may = Typing.may_change(d.text, r, word(text))
+    if may {
+        Typing.swap(storage, r, rich_lines(text, chips))
+        Typing.changed(d.text)
+        Typing.end_step(d.text)
+        Fields.select(d.text, Range { start: r.start + units_of(text), count: 0 })
+    }
+    let _ = in_sheet<()>(home, { mut s => s.placing = false })
+    may
+}
+
+/// Lines with chips that were copied or dropped. False when an input method is in the way.
+fn paste_lines(home: mac.Obj, stored: str, r: Range) -> bool needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return false }
+    if Fields.composing(d.text) { return false }
+    let made = in_sheet<(str, Vec<Chip>)>(home, { mut s => landed(stored, s.lines, line_at(s.starts, r.start)) })
+    let .Some((text, chips)) = made else { return false }
+    let _ = replace_in(home, r, text, chips)
+    true
+}
+
+/// Puts text in at the caret, or in place of the selection, as if it was typed there but as its own
+/// step in Undo. For the loop only.
+pub fn type_text(v: Native, text: str) -> bool needs { EditorWork } {
+    let .Some(home) = v.obj() else { return false }
+    let .Some(d) = desk_of(home) else { return false }
+    if Fields.composing(d.text) { return false }
+    put_in_text(d.text, text, Typing.chosen(d.text))
+    true
+}
+
+priv fn put_in_text(t: mac.Obj, text: str, r: Range) needs { EditorWork } {
+    if Views.window(t) is .Some(w) { let _ = Views.give_keys(w, .Some(t)) }
+    Typing.set_looks(t, base_looks(false))
+    Typing.end_step(t)
+    Typing.insert(t, word(text), r)
+    Typing.end_step(t)
+}
+
+/// An empty line becomes a subtotal; on any other line a subtotal goes in below it. For the loop
+/// only.
+pub fn add_subtotal(v: Native) needs { EditorWork } { if v.obj() is .Some(home) { subtotal_in(home) } }
+
+fn subtotal_in(home: mac.Obj) needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return }
+    if Fields.composing(d.text) { return }
+    let at = Typing.chosen(d.text).start
+    let .Some(r) = in_sheet<Option<Range>>(home, { mut s => line_range(s.starts, line_at(s.starts, at), s.total) }) ?? .None else { return }
+    if std.text.trim(part_of(d.text, r)).is_empty() { put_in_text(d.text, "subtotal", r) }
+    else { put_in_text(d.text, "\nsubtotal", Range { start: r.start + r.count, count: 0 }) }
+}
+
+/// The line the caret is on, or the one a selection starts on. For the loop only.
+pub fn caret_line(v: Native) -> u64 needs { EditorWork } {
+    let .Some(home) = v.obj() else { return 0 }
+    let .Some(d) = desk_of(home) else { return 0 }
+    let at = Typing.chosen(d.text).start
+    in_sheet<u64>(home, { mut s => line_at(s.starts, at) }) ?? 0
+}
+
+/// The lines the selection touches, as the first and the one after the last. Nothing when nothing
+/// is selected, which stands for the whole sheet. For the loop only.
+pub fn chosen_lines(v: Native) -> Option<(u64, u64)> needs { EditorWork } {
+    let .Some(home) = v.obj() else { return .None }
+    let .Some(d) = desk_of(home) else { return .None }
+    let r = Typing.chosen(d.text)
+    in_sheet<Option<(u64, u64)>>(home, { mut s => lines_touched(s.starts, r) }) ?? .None
+}
+
+/// Gives the text the keys and puts the caret at the end of a line. For the loop only.
+pub fn caret_to_line(v: Native, line: u64) needs { EditorWork } { if v.obj() is .Some(home) { caret_to(home, line) } }
+
+fn caret_to(home: mac.Obj, line: u64) needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return }
+    let .Some(r) = in_sheet<Option<Range>>(home, { mut s => line_range(s.starts, line, s.total) }) ?? .None else { return }
+    if Views.window(d.text) is .Some(w) { let _ = Views.give_keys(w, .Some(d.text)) }
+    Fields.select(d.text, Range { start: r.start + r.count, count: 0 })
+}
+
+/// A key the app asked for does not reach the text.
+@c_fn("perch_sheet_key")
+pub fn sheet_key(me: mac.Obj, _cmd: objc.ObjcSel, _text: Option<mac.Obj>, command: objc.ObjcSel) -> bool {
+    provide { Fields, mac.Class, mac.Value, mac.Pipe, objc.Runtime } { take_key(me, command, false) }
+}
+
+/// Escape offers the sheet's names, not the words of the dictionary.
+@c_fn("perch_sheet_finish")
+pub fn sheet_finish(me: mac.Obj, _cmd: objc.ObjcSel, text: Option<mac.Obj>, _words: Option<mac.Obj>, move range: Range, first: u64) -> Option<mac.Obj> {
+    provide { EditorWork } {
+        let typed = match text { .Some(t) => part_of(t, range), .None => "" }
+        let found = finishes(typed, in_sheet<Vec<str>>(me, { mut s => s.names.clone() }) ?? [])
+        if first != 0 {
+            // The first name is the one chosen, or -1 for none: eight bytes that are all alike.
+            let each: u8 = if found.is_empty() { 255 } else { 0 }
+            let _ = Memory.write(first, [each for _ in 0..8], 8)
+        }
+        .Some(mac.array_of([word(f) for f in found]))
+    }
+}

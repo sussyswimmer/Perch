@@ -1,0 +1,82 @@
+/// Sparkle appcasts: the list of versions an app publishes for its own updater.
+namespace updates
+
+/// One item: its versions, the oldest macOS it runs on, and the channel of one that is not for everyone.
+@derive(Eq, Show)
+priv struct Item {
+    version: Option<str> = Option.None
+    short: Option<str> = Option.None
+    minimum: Option<str> = Option.None
+    channel: Option<str> = Option.None
+}
+
+/// The newest item of an appcast. At least one of the two is there.
+@derive(Eq, Show)
+pub struct Newest {
+    /// The build number that Sparkle compares (sparkle:version).
+    pub version: Option<str>
+    /// The version for people (sparkle:shortVersionString).
+    pub short: Option<str>
+}
+
+priv fn attribute(attributes: [(str, str)], name: str) -> Option<str> {
+    for (key, value) in attributes { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+/// The items in order, or none when the file is not whole, well-formed XML.
+priv fn items(data: [u8]) -> Option<Vec<Item>> {
+    let out: Vec<Item> = []
+    let current: Option<Item> = .None
+    let text = ""
+    for part in read_markup(data)? {
+        match part {
+            .Text { text: more } => text.push(more)
+            .Open { name, attributes } => {
+                text = ""
+                if name == "item" { current = .Some(Item {}) }
+                // An element says it louder than an attribute of the enclosure.
+                if name == "enclosure" && current is .Some(known) {
+                    let item = known.clone()
+                    if item.version.is_none() { item.version = attribute(attributes.view_of(), "sparkle:version") }
+                    if item.short.is_none() { item.short = attribute(attributes.view_of(), "sparkle:shortVersionString") }
+                    if item.minimum.is_none() { item.minimum = attribute(attributes.view_of(), "sparkle:minimumSystemVersion") }
+                    current = .Some(item)
+                }
+            }
+            .Close { name } => {
+                let value = trim_gaps(text)
+                text = ""
+                let .Some(item) = current.clone() else { continue }
+                if name == "item" {
+                    out.push(item)
+                    current = .None
+                    continue
+                }
+                if value.is_empty() { continue }
+                match name {
+                    "sparkle:version" => { item.version = .Some(value) }
+                    "sparkle:shortVersionString" => { item.short = .Some(value) }
+                    "sparkle:minimumSystemVersion" => { item.minimum = .Some(value) }
+                    "sparkle:channel" => { item.channel = .Some(value) }
+                    _ => {}
+                }
+                current = .Some(item)
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// The newest item for everyone that a Mac with this macOS version can run. The first of equals wins.
+pub fn newest(appcast: [u8], macos: (i64, i64, i64)) -> Option<Newest> {
+    let mac = "${macos.0}.${macos.1}.${macos.2}"
+    let best: Option<Newest> = .None
+    for item in items(appcast)? {
+        if item.channel.is_some() || item.version.is_none() && item.short.is_none() { continue }
+        if item.minimum is .Some(minimum) && compare(minimum, mac) is .Greater { continue }
+        if best is .Some(b) && !(compare(b.version ?? b.short ?? "", item.version ?? item.short ?? "") is .Less) { continue }
+        best = .Some(Newest { version: item.version.clone(), short: item.short.clone() })
+    }
+    best
+}

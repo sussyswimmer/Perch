@@ -1,0 +1,36 @@
+/// A thick line in flat pieces covers every place once.
+namespace shots
+
+priv fn covered(all: [Band]) -> f64 {
+    let sum: f64 = 0.0
+    for b in all { sum += b.high * ((b.right - b.left) + (b.low_right - b.low_left)) / 2.0 }
+    sum
+}
+
+priv fn near_to(a: f64, b: f64, part: f64) -> bool { (a - b).abs() <= b.abs() * part }
+
+test "one point is a disc and a straight line has round ends" {
+    let disc = std.f64.PI * 100.0
+    assert near_to(covered(bands([Spot { x: 50.0, y: 50.0 }], 10.0, 0.5)), disc, 0.02)
+    let line = [Spot { x: 20.0, y: 30.0 }, Spot { x: 120.0, y: 30.0 }]
+    assert near_to(covered(bands(line, 10.0, 0.5)), disc + 2000.0, 0.02)
+    assert near_to(covered(bands([Spot { x: 20.0, y: 30.0 }, Spot { x: 80.0, y: 110.0 }], 10.0, 0.5)), disc + 2000.0, 0.03)
+    assert bands([], 10.0, 1.0) == [] && bands(line, 0.0, 1.0) == []
+}
+
+test "where a line crosses itself or goes back it is covered once" {
+    let there = [Spot { x: 0.0, y: 0.0 }, Spot { x: 100.0, y: 0.0 }]
+    let back = [Spot { x: 0.0, y: 0.0 }, Spot { x: 100.0, y: 0.0 }, Spot { x: 0.0, y: 0.0 }]
+    assert near_to(covered(bands(back, 8.0, 0.5)), covered(bands(there, 8.0, 0.5)), 0.001)
+    // A cross: two strokes of 16 by 100, and the 16 by 16 in the middle only once.
+    let cross = bands([Spot { x: 0.0, y: 50.0 }, Spot { x: 100.0, y: 50.0 }, Spot { x: 50.0, y: 50.0 }, Spot { x: 50.0, y: 0.0 }, Spot { x: 50.0, y: 100.0 }], 8.0, 0.5)
+    assert near_to(covered(cross), 1600.0 + 1600.0 - 256.0 + 2.0 * std.f64.PI * 64.0, 0.03)
+    for i in 0..cross.len() { for k in 0..i {
+        if (cross[i].y - cross[k].y).abs() < 0.0001 { assert cross[i].left >= cross[k].right || cross[i].right <= cross[k].left }
+    } }
+}
+
+test "a long line is cut into no more pieces than a canvas can hold in a few" {
+    let long = bands([Spot { x: 0.0, y: 0.0 }, Spot { x: 10.0, y: 9000.0 }], 10.0, 0.5)
+    assert long.len() <= 400
+}

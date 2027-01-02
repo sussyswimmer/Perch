@@ -1,0 +1,84 @@
+/// The checks from the command line, on the made-up Mac in memory.
+namespace sweeper
+
+/// A check on the made-up home, and what the tools were asked to do. Nothing may be asked of them but the
+/// questions to the servers.
+priv fn checked(words: [str], answers: cleaner.Answers, pages: [(str, Reply)]) -> (Checked, Vec<str>) needs { std.sys.Fs } {
+    let .Some(check) = check_in(words) else { return (Checked { notes: ["no check"], code: 9 }, []) }
+    let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+    let out = provide { std.sys.Clock.Test, cleaner.Mac.Test(answers.clone()), cleaner.Stop.Never, Tools.Served(pages.to_vec(), log) } {
+        run_check(check, words, made_order(.Facts, ""))
+    }
+    let asked = log.with_mutex { mut l => l.clone() }
+    std.sync.Shared.release_mutex(move log)
+    (out, asked)
+}
+
+/// Every file and folder below a place, in order.
+priv fn all_below(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in names_in(folder) {
+        let path = "$folder/$name"
+        out.push(path.clone())
+        if cleaner.is_folder(path) { for one in all_below(path) { out.push(one.clone()) } }
+    }
+    out
+}
+
+test "the words say which check, and the one for an app needs its name" {
+    assert check_in(["Perch", "--cleanup-dry-run", "--home", "/a"]) == .Some(.Rows)
+    assert check_in(["Perch", "--apps-check"]) == .Some(.Apps) && check_in(["Perch", "--updates-check"]) == .Some(.Updates)
+    assert check_in(["Perch", "--leftovers-test", "org.made.tool"]) == .Some(.Leftovers { id: "org.made.tool" })
+    assert check_in(["Perch", "--leftovers-test"]) is .None && check_in(["Perch"]) is .None && check_in([]) is .None
+}
+
+test "the rows of a made-up home are printed, and nothing in it changes" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let before = all_below(MADE)
+        let (out, asked) = checked(["--cleanup-dry-run", "--home", HOME, "--root", TOP], made_mac(), [])
+        assert out.code == 0 && asked.is_empty()
+        assert out.text.starts_with("[\n{") && out.text.ends_with("}\n]\n")
+        assert out.text.contains("\"path\":\"$LIB/Caches/org.made.tool\"") && out.text.contains("\"path\":\"$HOME/Downloads/old.dmg\"")
+        assert !out.text.contains("letter.txt") && !out.text.contains("Keychains") && !out.text.contains(AWAY)
+        assert out.notes.len() == 1 && out.notes[0].ends_with("ticked, 0.0 s, made-up home $HOME")
+        assert all_below(MADE) == before
+    }
+}
+
+test "the apps are listed with what they take, and the reader of headers is tried" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let before = all_below(MADE)
+        let (out, asked) = checked(["--apps-check", "--home", HOME, "--root", TOP], made_mac(), [])
+        assert out.code == 0 && asked.is_empty()
+        assert out.text.starts_with("Tool\t1.2\t") && out.text.ends_with("\n")
+        assert out.notes.len() == 2 && out.notes[0].starts_with("1 apps, ") && out.notes[1] == "PASS: the Mach-O reader"
+        assert all_below(MADE) == before
+    }
+}
+
+test "what an app would leave is printed, and an app that is not there is told" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let before = all_below(MADE)
+        let (out, _) = checked(["--leftovers-test", "org.made.tool", "--home", HOME, "--root", TOP], made_mac(), [])
+        assert out.code == 0 && out.notes == ["Tool at $TOP/Applications/Tool.app, team none"]
+        assert out.text.contains("\"path\":\"$LIB/Application Support/org.made.tool\"") && !out.text.contains("com.gone.app")
+        let (none, _) = checked(["--leftovers-test", "org.made.other", "--home", HOME, "--root", TOP], made_mac(), [])
+        assert none == Checked { notes: ["No app with the bundle identifier org.made.other"], code: 1 }
+        assert all_below(MADE) == before
+    }
+}
+
+test "the check of the updates tries the readers, and asks only the apps' own servers" {
+    provide { std.sys.MemFs } {
+        app_at("$TOP/Applications/Feed.app", "org.made.feed", "<key>SUFeedURL</key><string>https://updates.made.org/feed.xml</string>")?
+        app_at("$TOP/Applications/Quiet.app", "org.made.quiet", "")?
+        let pages = [("https://updates.made.org/feed.xml", Reply { status: 200, body: std.bytes.of_str(FEED) })]
+        let (out, asked) = checked(["--updates-check"], made_mac(), pages)
+        assert out.code == 0 && asked == ["https://updates.made.org/feed.xml"]
+        assert out.text.starts_with("Feed\t1.2\t2.0\t") && out.text.ends_with("\n")
+        assert out.notes == ["PASS: versions and appcasts", "2 apps, 1 asked over the network, 1 updates, 0.0 s"]
+    }
+}

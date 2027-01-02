@@ -1,0 +1,150 @@
+/// What the command line asks of the license and the updates instead of the app. Each prints its lines and
+/// gives the number this copy ends with. None of it opens a window.
+namespace welcome_mac
+
+pub layer Printing = { Loop, mac.Defaults, std.sys.Clock, std.sys.Stdio }
+
+priv const TAG: u32 = 1
+/// Between two looks for the answer of macOS.
+priv const LOOKS: i64 = 50
+
+priv fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") catch { _ => {} } }
+
+/// `--license-status`, `--license-activate`, `--license-check` and `--license-deactivate`. Nothing when
+/// none is asked for. `saved_in` is where the settings are kept.
+pub fn license_lines(args: [str], seat: Seat, mut p: prefs.Table, saved_in: Option<mac.Obj>) -> Option<u8> needs { Printing } {
+    let asked = license.command(args)?
+    if asked is .Pictures { .. } { return .None }
+    let l = seat.open(p, seconds())
+    l.restarts = false
+    let (line, end) = match asked {
+        .Status => (told_status(l), 0u8)
+        .Activate { key } => match license.begin_activation(key) {
+            .Err(problem) => (license.not_activated(problem), 1u8)
+            .Ok(typed) => {
+                let answer = seat.ask(.Activate, typed)
+                let (problem, acts) = provide { crypto.Unaudited } { l.finish_activation(typed, answer, seconds()) }
+                for act in acts { obey(act, seat, mut p) }
+                if problem is .Some(why) { (license.not_activated(why), 1u8) } else { (told_status(l), 0u8) }
+            }
+        }
+        .Check => match l.begin_check() {
+            .Err(why) => (why.clone(), 0u8)
+            .Ok(key) => {
+                let answer = seat.ask(.Check, key)
+                let (said, acts) = provide { crypto.Unaudited } { l.finish_check(key, answer, seconds()) }
+                for act in acts { obey(act, seat, mut p) }
+                (said.clone(), 0u8)
+            }
+        }
+        .Deactivate => {
+            let (problem, acts) = l.finish_deactivation(seat.ask(.Deactivate, l.key))
+            for act in acts { obey(act, seat, mut p) }
+            (license.deactivated(problem), if problem.is_some() { 1u8 } else { 0u8 })
+        }
+        .Pictures { .. } => ("", 0u8)
+    }
+    mac.save_settings(saved_in, mut p)
+    print(line)
+    .Some(end)
+}
+
+priv fn told_status(l: license.License) -> str needs { mac_system.Writing } {
+    let ahead = if l.receipt is .Some(r) { seconds_ahead(mac_system.date_text(r.until, .Fixed { pattern: "ZZZ" })) } else { 0 }
+    l.status_line(ahead, { day => day_text(day) })
+}
+
+/// A day in the words of this region. It is the same day everywhere, so it is written for London.
+priv fn day_text(day: std.time.Date) -> str needs { mac_system.Writing } {
+    let at = std.time.days_from_civil(day).to_f64() * 86400.0
+    mac_system.date_text(at, .Parts { template: mac_system.DAY_ABBREVIATED }, "UTC")
+}
+
+/// The seconds in "+0530". 0 for anything else.
+fn seconds_ahead(text: str) -> i64 {
+    if text.len() != 5 || !(text.starts_with("+") || text.starts_with("-")) { return 0 }
+    let hours = std.text.parse_i64(text[1..3]) ?? 0
+    let minutes = std.text.parse_i64(text[3..5]) ?? 0
+    (hours * 3600 + minutes * 60) * (if text.starts_with("-") { -1 } else { 1 })
+}
+
+/// `--update-check`, `--update-verify`, `--update-test` and `--relaunch-test`. Nothing when none is asked
+/// for.
+pub fn update_lines(args: [str]) -> Option<u8> needs { Printing } {
+    let asked = updates.command(args)?
+    let (app, own) = (mac_menus.own_path(), this_copy())
+    match asked {
+        .Check => {
+            for line in updates.check_lines(own.version, app, ask_github(own.version), refusal(app, own)) { print(line) }
+            .Some(0)
+        }
+        .Verify { app: other } => {
+            print(updates.verify_line(provide { OnThisMac } { updates.verify_app(other, own, false) }))
+            .Some(0)
+        }
+        .Install { release } => .Some(install_from(release, app, own))
+        .Relaunch { file } => .Some(relaunch(file, app))
+        .Pictures { .. } => .None
+    }
+}
+
+/// Installs over this copy from a release whose zip may lie on this Mac, and does not open the new one.
+priv fn install_from(path: str, app: str, own: updates.Own) -> u8 needs { Printing } {
+    let data = std.sys.Fs.read(path) catch { _ => [] }
+    let release = match updates.test_release(data, path, refusal(app, own)) {
+        .Ok(found) => found
+        .Err(line) => { print(line); return 1 }
+    }
+    let problem = provide { OnThisMac } { replace(release, app, own) }
+    print(updates.test_line(release, problem, app))
+    if problem.is_some() { 1 } else { 0 }
+}
+
+fn replace(release: updates.Release, app: str, own: updates.Own) -> Option<str> needs { Work, updates.Bench } {
+    let job = match updates.begin(release, app) {
+        .Ok(made) => made
+        .Err(why) => return .Some(why)
+    }
+    match download(release, release.download ?? "", own.version, job.zip(), mac.Halt.new(), { _so_far, _total => {} }) {
+        .Saved => job.install(own, false)
+        .Cancelled => { job.discard(); .Some("cancelled") }
+        .Failed { text } => { job.discard(); .Some(text) }
+    }
+}
+
+/// Opens a second copy of this app the way an update does. Both write into `file` when.
+priv fn relaunch(file: str, app: str) -> u8 needs { Printing } {
+    let me = mac_system.own_pid()
+    add_note(file, me, "asked")
+    let opened = opens(app, updates.handover_arguments(me, ["--relaunch-probe", file.clone()]))
+    add_note(file, me, if opened { "opened" } else { "not opened" })
+    if opened { 0 } else { 1 }
+}
+
+/// Waits for what macOS says. When it stays silent, a new copy that runs all the same counts.
+priv fn opens(app: str, args: [str]) -> bool needs { Printing } {
+    let box = mac.Inbox.open() catch { _ => return false }
+    let ends = seconds() + updates.OPENS_WITHIN
+    let asked = mac.pooled() { mac_menus.open_copy(app, args, TAG, box) }
+    let said: Option<bool> = if asked { .None } else { .Some(false) }
+    while said.is_none() && seconds() < ends {
+        while box.take() is .Some(n) { if n.tag == TAG { said = .Some(n.a == 1) } }
+        std.sys.Clock.sleep(std.time.millis(LOOKS))
+    }
+    // The box stays open: the answer can still come, and this copy ends now.
+    said ?? mac.pooled() { mac_menus.other_copy(0) }
+}
+
+/// `--relaunch-probe`: the copy that a `--relaunch-test` opened writes that it took over, and ends. Ask
+/// once `take_over` came back. True when this copy is such a one.
+pub fn is_probe(args: [str]) -> bool needs { Seating } {
+    let .Some(file) = updates.probe_command(args) else { return false }
+    add_note(file, mac_system.own_pid(), "took over")
+    true
+}
+
+/// Two copies write to the file, never at once: the second waits until the first is gone.
+fn add_note(path: str, pid: i32, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    let before = std.sys.Fs.read_text(path) catch { _ => "" }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("$before${updates.relaunch_note(seconds(), pid, text)}")) catch { _ => {} }
+}

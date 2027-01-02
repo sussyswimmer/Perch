@@ -1,0 +1,175 @@
+/// Days and clock times as a Mac's calendar reads them, in one time zone.
+///
+/// A day is not always 24 hours long, does not always begin at 00:00, and can lack a clock time. Every
+/// answer here is the one Foundation's `Calendar` gives, so a range set in Perch starts and ends at
+/// the same instant in both versions of the app.
+namespace daylight
+
+priv const SECOND: i64 = 1_000_000_000
+priv const DAY: i64 = 86_400
+
+/// The instant `secs` after 1970, held inside what a `Timestamp` can carry (1677 to 2262).
+pub fn at_unix(secs: i64) -> std.time.Timestamp {
+    let most = std.i64.MAX / SECOND
+    std.time.Timestamp { ns: std.num.max(std.num.min(secs, most), -most) * SECOND }
+}
+
+/// Whole seconds since 1970, rounded down.
+pub fn unix(t: std.time.Timestamp) -> i64 { floor_div(t.ns, SECOND) }
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b < 0 { q - 1 } else { q }
+}
+
+priv fn floor_mod(a: i64, b: i64) -> i64 {
+    let r = a % b
+    if r < 0 { r + b } else { r }
+}
+
+/// Seconds on the clock of the zone, counted from 1970 as if the zone had never moved.
+priv fn local(zone: time.TimeZone, secs: i64) -> i64 { secs + offset(zone, secs) }
+
+priv fn offset(zone: time.TimeZone, secs: i64) -> i64 { zone.offset_at(secs).offset_secs.to_i64() }
+
+/// The hour the clock shows, 0 to 23.
+priv fn hour_at(zone: time.TimeZone, secs: i64) -> i64 { floor_mod(local(zone, secs), DAY) / 3600 }
+
+priv fn day_start(zone: time.TimeZone, secs: i64) -> i64 {
+    let midnight = secs + offset(zone, secs) - floor_mod(local(zone, secs), DAY)
+    match zone.resolve_local(midnight) {
+        .Unique(info) => midnight - info.offset_secs.to_i64()
+        // Midnight comes twice: the day begins at the first.
+        .Ambiguous { earlier, .. } => midnight - earlier.offset_secs.to_i64()
+        // The clock jumps over midnight: the day begins where it lands.
+        .Gap { before, after, .. } => {
+            let low = midnight - after.offset_secs.to_i64()
+            let high = midnight - before.offset_secs.to_i64()
+            while high - low > 1 {
+                let middle = low + (high - low) / 2
+                if offset(zone, middle) == after.offset_secs.to_i64() { high = middle } else { low = middle }
+            }
+            high
+        }
+    }
+}
+
+/// The first instant of the day `t` is in. It reads 01:00 on a day whose midnight is skipped.
+pub fn start_of_day(zone: time.TimeZone, t: std.time.Timestamp) -> std.time.Timestamp {
+    at_unix(day_start(zone, unix(t)))
+}
+
+priv fn days_later(zone: time.TimeZone, secs: i64, days: i64) -> i64 {
+    let moved = secs + days * DAY
+    let wanted = floor_mod(local(zone, secs), DAY)
+    if floor_mod(local(zone, moved), DAY) == wanted { return moved }
+    let shift = offset(zone, secs) - offset(zone, moved)
+    let back = moved + shift
+    if shift > 0 || floor_mod(local(zone, back), DAY) == wanted { back } else { moved }
+}
+
+/// The same time on the clock some days later, or earlier when `days` is negative. Where the clock
+/// skips that time, the time as far after the jump.
+pub fn add_days(zone: time.TimeZone, t: std.time.Timestamp, days: i64) -> std.time.Timestamp {
+    let secs = unix(t)
+    std.time.Timestamp { ns: at_unix(days_later(zone, secs, days)).ns + t.ns - secs * SECOND }
+}
+
+/// The first time the clock shows `hour`:`minute` from the start of the day `t` is in. `None` for a
+/// time no clock shows, such as 24:00 or 9:75.
+///
+/// A time the clock skips gives the end of the jump, so 02:30 is 03:00 on the spring day in New York.
+/// That holds for jumps of one hour that begin on the hour. After any other jump, such as the half
+/// hour of Lord Howe Island, the calendar finds the time on the next day, and so does this.
+pub fn at_clock(zone: time.TimeZone, t: std.time.Timestamp, hour: i64, minute: i64) -> Option<std.time.Timestamp> {
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 { return .None }
+    let start = day_start(zone, unix(t))
+    let plain = start + hour * 3600 + minute * 60
+    // A day without a change, which is nearly every day: the time is that long after midnight.
+    let shift = offset(zone, start)
+    if floor_mod(start + shift, DAY) == 0 && offset(zone, start + DAY) == shift && offset(zone, plain) == shift && offset(zone, start - 3600) == shift {
+        return .Some(at_unix(plain))
+    }
+    let found = search(zone, start - 1, hour, minute)
+    .Some(at_unix(if found < start { search(zone, start, hour, minute) } else { found }))
+}
+
+/// Walks forward hour by hour, then minute by minute, the way Foundation does. Which time it lands on
+/// around a jump of the clock follows from the steps, so the steps are kept as they are.
+priv fn search(zone: time.TimeZone, from: i64, hour: i64, minute: i64) -> i64 {
+    let t = from
+    loop {
+        let shown = local(zone, t)
+        if hour_at(zone, t) == hour {
+            if floor_mod(shown, 3600) / 60 == minute { return t }
+            t = t - floor_mod(shown, 60) + 60
+            continue
+        }
+        // The hour of the clock that holds t, and the one it is followed by.
+        let begin = t - floor_mod(shown, 3600)
+        let next = begin + 3600
+        if hour == 0 && floor_div(local(zone, next), DAY) != floor_div(shown, DAY) {
+            let first = day_start(zone, next)
+            // On a day that begins twice the first beginning can already be behind.
+            if first > t { next = first }
+        }
+        let before = hour_at(zone, begin)
+        let after = hour_at(zone, next)
+        if before == hour && after != hour && floor_div(local(zone, begin), DAY) >= floor_div(shown, DAY) { return next }
+        if before == after && hour_at(zone, next - 1) == hour {
+            // The clock went back to the hour inside this one: 00:01 back to 23:01.
+            t = t - floor_mod(shown, 60) + 60
+            continue
+        }
+        if (after == before + 2 && after - 1 == hour) || (before == 23 && after == 1 && hour == 0) {
+            // The clock jumped over the hour, or over a part of it.
+            let inside = next - (60 - minute) * 60
+            return if floor_mod(local(zone, inside), DAY) / 60 == hour * 60 + minute { inside } else { next }
+        }
+        t = next
+    }
+}
+
+/// Whether two instants are on the same day.
+pub fn same_day(zone: time.TimeZone, a: std.time.Timestamp, b: std.time.Timestamp) -> bool {
+    floor_div(local(zone, unix(a)), DAY) == floor_div(local(zone, unix(b)), DAY)
+}
+
+pub fn weekday_at(zone: time.TimeZone, t: std.time.Timestamp) -> Weekday {
+    // 1970-01-01 was a Thursday.
+    Weekday.at(floor_mod(floor_div(local(zone, unix(t)), DAY) + 4, 7).to_u64()) ?? .Sunday
+}
+
+/// The next whole minute on the clock after `t`.
+pub fn next_minute(zone: time.TimeZone, t: std.time.Timestamp) -> std.time.Timestamp {
+    let secs = unix(t)
+    at_unix(secs - floor_mod(local(zone, secs), 60) + 60)
+}
+
+/// The hour, minute and second a clock shows at `t`.
+pub fn wall_clock(zone: time.TimeZone, t: std.time.Timestamp) -> (i64, i64, i64) {
+    let day = floor_mod(local(zone, unix(t)), DAY)
+    (day / 3600, day % 3600 / 60, day % 60)
+}
+
+/// The date at `t`, such as "2026-06-01".
+pub fn day_key(zone: time.TimeZone, t: std.time.Timestamp) -> str {
+    std.time.format_date(std.time.civil_from_days(floor_div(local(zone, unix(t)), DAY)))
+}
+
+/// The calendars of a Mac that share the months and days of the common one and count other years: the
+/// Buddhist, the one of Taiwan, and the Japanese one in its present era. How many years each is ahead.
+priv const YEARS_AHEAD: [i64; 3] = [543, -1911, -2018]
+
+/// The date at `t`, with its year counted the way `saved` counts, a date of this year or the last one.
+/// The Swift app writes dates in the calendar chosen in Language & Region, "2569-06-01" in a Buddhist
+/// one. Such a day must be known again, and written so that the Swift app knows it too.
+pub fn day_key_like(saved: str, zone: time.TimeZone, t: std.time.Timestamp) -> str {
+    let date = std.time.civil_from_days(floor_div(local(zone, unix(t)), DAY))
+    let year = std.num.parse_i64(std.text.split(saved, "-")[0]) ?? 0
+    for ahead in YEARS_AHEAD {
+        let now = date.year.to_i64() + ahead
+        if year > 0 && (year == now || year == now - 1) { return std.time.format_date(std.time.Date { year: now.to_i32(), month: date.month, day: date.day }) }
+    }
+    std.time.format_date(date)
+}

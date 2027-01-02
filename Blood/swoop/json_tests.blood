@@ -1,0 +1,42 @@
+/// Reading and writing what goes between the app and a service. Every answer here is the one of the Swift original.
+namespace swoop
+
+fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+fn read_and_written(text: str) -> Option<str> { .Some(write_json(read_json(bytes(text))?)) }
+
+fn counted(text: str) -> Option<f64> { number(read_json(bytes(text))?) }
+
+test "an answer written again has its keys in order and its numbers short" {
+    assert read_and_written(r#"{"b":1.50,"a":[true,null,"x/y\u00e9"],"c":{"z":-0,"y":2e3}}"#) == .Some(r#"{"a":[true,null,"x/yé"],"b":1.5,"c":{"y":2000,"z":0}}"#)
+    assert read_and_written("[0.1,100000000000000000000,1e21,1e-7]") == .Some("[0.1,100000000000000000000,1e+21,1e-07]")
+    assert read_and_written("[9007199254740992e0,9.1e15,-9103598193083E3,1e16]") == .Some("[9007199254740992,9.1e+15,-9.103598193083e+15,1e+16]")
+    assert read_and_written("\"text\"") == .Some("\"text\"")
+}
+
+test "what is not quite JSON" {
+    assert read_and_written("[1,2,]") == .Some("[1,2]")
+    assert read_and_written("\u{FEFF}[1]") == .Some("[1]")
+    // The last of two equal keys counts.
+    assert read_and_written(r#"{"a":1,"a":2}"#) == .Some(r#"{"a":2}"#)
+    // So it does when the same letter is spelled in one sign and in two, and a number too large to hold is no harm before it.
+    assert read_and_written("{\"é\":1,\"e\u{301}\":2}") == .Some("{\"é\":2}")
+    assert read_and_written(r#"{"a":{"b":1e400},"a":2}"#) == .Some(r#"{"a":2}"#)
+    assert read_and_written("nope") == .None
+    assert read_and_written("[1e400]") == .None
+    assert read_object(bytes("[1]")) is .None
+}
+
+test "a number may come as text" {
+    for (text, value) in [("5", 5.0f64), ("\"5\"", 5.0), ("2.5", 2.5), ("\"1e2\"", 100.0), ("true", 1.0)] { assert counted(text) == .Some(value) }
+    for text in ["\" 5\"", "\"5px\"", "null", "[5]"] { assert counted(text) == .None }
+}
+
+test "a field keeps the letters it came with" {
+    assert field("content", bytes(r#"{"id":1, "content" : [ {"a": "]"} ] , "z":2}"#)) == .Some(r#"[ {"a": "]"} ]"#)
+    assert field("content", bytes(r#"{"x":{"content":1},"content":"two"}"#)) == .Some("\"two\"")
+    assert field("content", bytes(r#"{"content":{"k":[1,2,{"content":3}]}}"#)) == .Some(r#"{"k":[1,2,{"content":3}]}"#)
+    assert field("content", bytes(r#"{"content":1,"content":2}"#)) == .Some("1")
+    assert field("content", bytes(r#"{"other":1}"#)) == .None
+    assert field("content", bytes("[1]")) == .None
+}

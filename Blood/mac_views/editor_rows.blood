@@ -1,0 +1,430 @@
+/// The answers beside the lines: each is a button over the text. A click puts the caret on its
+/// line, a double click puts a chip for it at the caret, with Option held it is copied instead, and
+/// dragged into a later line it becomes a chip there.
+namespace mac_views
+
+/// What one answer remembers.
+@derive(Eq)
+struct Answer {
+    wash: mac.Obj
+    label: mac.Obj
+    line: u64 = 0
+    shown: str = ""
+    copy: str = ""
+    strong: bool = false
+    /// The text's baseline from the top of the view.
+    base: f64 = -1.0
+    hovering: bool = false
+    /// Where the button went down, in the window.
+    down: Option<(f64, f64)> = .None
+    /// True while it says that it was copied.
+    copied: bool = false
+}
+
+pub extern service Rows {
+    fn add_mask(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, i64) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @objc("intrinsicContentSize") fn needs_room(l: mac.Obj) -> objc.CgSize
+    @objc("firstBaselineOffsetFromTop") fn base(l: mac.Obj) -> f64
+    @objc("setAlignment:") fn set_side(l: mac.Obj, kind: i64)
+    @objc("setToolTip:") fn set_hint(v: mac.Obj, text: Option<mac.Obj>)
+    @objc("setAccessibilityElement:") fn set_read(v: mac.Obj, on: bool)
+    @objc("setAccessibilityRole:") fn set_role(v: mac.Obj, name: mac.Obj)
+    @objc("setAccessibilityCustomActions:") fn set_extra(v: mac.Obj, list: Option<mac.Obj>)
+    @objc_class("NSAccessibilityCustomAction") fn extra_cls() -> objc.ObjcClass
+    @objc("initWithName:target:selector:") fn init_extra(o: mac.Obj, name: mac.Obj, target: mac.Obj, s: objc.ObjcSel) -> mac.Obj
+    fn announce(about: mac.Obj, name: mac.Obj, info: mac.Obj) = "NSAccessibilityPostNotificationWithUserInfo"
+    @objc_super("viewDidHide") fn super_hidden(o: mac.Obj, c: objc.ObjcClass)
+    @c_symbol("perch_row_yes") fn yes() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>
+    @c_symbol("perch_row_over") fn over() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_row_away") fn away() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_row_hidden") fn hidden() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_row_down") fn down() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_row_dragged") fn dragged() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_row_up") fn up() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_row_right") fn right() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_row_menu") fn menu() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> Option<mac.Obj>>
+    @c_symbol("perch_row_mask") fn mask() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, i64) -> u64>
+    @c_symbol("perch_row_press") fn press() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>
+    @c_symbol("perch_row_list") fn list() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>
+    @c_symbol("perch_row_chip") fn chip() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> bool>
+    @c_symbol("perch_row_step") fn step() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+}
+
+priv const TO_LINE: i64 = 1
+priv const READ_AGAIN: i64 = 2
+
+priv fn in_answer<R>(v: mac.Obj, work: |mut Answer| -> R) -> Option<R> needs { mac.Class, mac.Value, objc.Runtime } {
+    std.hot.try_with_box_mut<Answer, R>(mac.recall(v, c"perchState").to_u64(), work)
+}
+
+@c_fn("perch_row_yes")
+pub fn row_yes(_me: mac.Obj, _cmd: objc.ObjcSel) -> bool { true }
+
+/// The pointer came in or moved. What is watched can be more than the answer (see `lies_on`).
+@c_fn("perch_row_over")
+pub fn row_over(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } { if event is .Some(e) { set_hover(me, lies_on(me, Hovers.place(e))) } }
+}
+
+@c_fn("perch_row_away")
+pub fn row_away(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) { provide { EditorWork } { set_hover(me, false) } }
+
+/// An answer put away and taken out again for another line starts without a wash.
+@c_fn("perch_row_hidden")
+pub fn row_hidden(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { EditorWork } {
+        if mac.known_class(c"PerchAnswer") is .Some(c) { Rows.super_hidden(me, c) }
+        let _ = in_answer<()>(me) { mut a =>
+            a.hovering = false
+            a.down = .None
+        }
+        show_wash(me)
+    }
+}
+
+@c_fn("perch_row_down")
+pub fn row_down(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let (.Some(e), .Some(home)) = (event, home_of(me)) else { return }
+        let .Some(a) = held<Answer>(me) else { return }
+        if Touches.flags(e) & CONTROL != 0 { ask_about(me); return }
+        if Touches.clicks(e) == 2 {
+            drop_step(me, TO_LINE)
+            let _ = in_answer<()>(me, { mut a => a.down = .None })
+            if Touches.flags(e) & OPTION != 0 { copy_shown(me) } else { chip_at_caret(home, a.line) }
+            return
+        }
+        let p = Hovers.place(e)
+        let _ = in_answer<()>(me, { mut a => a.down = .Some((p.x, p.y)) })
+        show_wash(me)
+    }
+}
+
+@c_fn("perch_row_dragged")
+pub fn row_dragged(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let (.Some(e), .Some(a)) = (event, held<Answer>(me)) else { return }
+        let .Some(from) = a.down else { return }
+        let p = Hovers.place(e)
+        if (p.x - from.0).hypot(p.y - from.1) <= 3.0 { return }
+        let .Some(item) = carried(me, a.line) else { return }
+        let _ = in_answer<()>(me, { mut a => a.down = .None })
+        show_wash(me)
+        drag_answer(me, item, a.shown, e)
+    }
+}
+
+@c_fn("perch_row_up")
+pub fn row_up(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let was = in_answer<bool>(me) { mut a =>
+            let pressed = a.down is .Some(_)
+            a.down = .None
+            pressed
+        }
+        show_wash(me)
+        let .Some(e) = event else { return }
+        // Only once no second click follows, which would mean something else.
+        if was == .Some(true) && Touches.clicks(e) == 1 { step_once(me, TO_LINE, Typing.double_time(Typing.event_cls())) }
+    }
+}
+
+@c_fn("perch_row_step")
+pub fn row_step(me: mac.Obj, _cmd: objc.ObjcSel, arg: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let (.Some(n), .Some(a)) = (arg, held<Answer>(me)) else { return }
+        if mac.Value.i64_of(n) == READ_AGAIN {
+            let _ = in_answer<()>(me, { mut a => a.copied = false })
+            Fields.set_text(a.label, word(a.shown))
+            Fields.set_ink(a.label, color_of(SHEET_INK))
+            return
+        }
+        if home_of(me) is .Some(home) { caret_to(home, a.line) }
+    }
+}
+
+/// The app opens the answer's menu: it knows the line's decimal places.
+@c_fn("perch_row_right")
+pub fn row_right(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) { provide { EditorWork } { ask_about(me) } }
+
+@c_fn("perch_row_menu")
+pub fn row_menu(_me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) -> Option<mac.Obj> { .None }
+
+@c_fn("perch_row_list")
+pub fn row_list(me: mac.Obj, _cmd: objc.ObjcSel) -> bool { provide { EditorWork } { ask_about(me) }; true }
+
+/// An answer can be dragged to where it makes a copy.
+@c_fn("perch_row_mask")
+pub fn row_mask(_me: mac.Obj, _cmd: objc.ObjcSel, _session: Option<mac.Obj>, _where: i64) -> u64 { 1 }
+
+@c_fn("perch_row_press")
+pub fn row_press(me: mac.Obj, _cmd: objc.ObjcSel) -> bool { provide { EditorWork } { copy_shown(me) }; true }
+
+@c_fn("perch_row_chip")
+pub fn row_chip(me: mac.Obj, _cmd: objc.ObjcSel) -> bool {
+    provide { EditorWork } {
+        let (.Some(home), .Some(a)) = (home_of(me), held<Answer>(me)) else { return true }
+        chip_at_caret(home, a.line)
+    }
+    true
+}
+
+priv fn ask_about(me: mac.Obj) needs { mac.Class, mac.Value, mac.Pipe, objc.Runtime } {
+    let (.Some(home), .Some(a)) = (home_of(me), held<Answer>(me)) else { return }
+    line_of(home).say(.AnswerAsked, a.line.to_i64())
+}
+
+fn answer_class() -> Option<objc.ObjcClass> needs { Rows, Kinds, Views, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchAnswer") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchAnswer") else { return .None }
+    let _ = Kinds.add_know(made, sel(c"isFlipped"), Rows.yes(), c"B@:")
+    for name in [c"mouseEntered:", c"mouseMoved:"] { let _ = Kinds.add_with(made, sel(name), Rows.over(), c"v@:@") }
+    let _ = Kinds.add_with(made, sel(c"mouseExited:"), Rows.away(), c"v@:@")
+    let _ = Kinds.add_plain(made, sel(c"viewDidHide"), Rows.hidden(), c"v@:")
+    let _ = Kinds.add_with(made, sel(c"mouseDown:"), Rows.down(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseDragged:"), Rows.dragged(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseUp:"), Rows.up(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"rightMouseDown:"), Rows.right(), c"v@:@")
+    let _ = Kinds.add_menu(made, sel(c"menuForEvent:"), Rows.menu(), c"@@:@")
+    let _ = Rows.add_mask(made, sel(c"draggingSession:sourceOperationMaskForDraggingContext:"), Rows.mask(), c"Q@:@q")
+    let _ = Kinds.add_know(made, sel(c"accessibilityPerformPress"), Rows.press(), c"B@:")
+    let _ = Kinds.add_know(made, sel(c"accessibilityPerformShowMenu"), Rows.list(), c"B@:")
+    let _ = Kinds.add_know(made, sel(c"perchChip"), Rows.chip(), c"B@:")
+    let _ = Kinds.add_with(made, sel(c"perchStep:"), Rows.step(), c"v@:@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// A new answer inside the text of an editor, which holds it.
+fn new_answer(home: mac.Obj, text: mac.Obj) -> Option<mac.Obj> needs { EditorWork } {
+    let (.Some(c), .Some(wash)) = (answer_class(), new_pass()) else { return .None }
+    let v = Views.init(Views.alloc(c), objc.CgRect.zero())
+    Views.set_layered(v, true)
+    round(native(wash), 6.0, Corners {})
+    let label = new_label(ANSWER)
+    Rows.set_side(label, 2)
+    Typing.flip(label, sel(c"setAllowsDefaultTighteningForTruncation:"), true)
+    for part in [wash, label] {
+        Views.add(v, part)
+        mac.Value.release(part)
+    }
+    Rows.set_read(v, true)
+    Rows.set_role(v, word("AXButton"))
+    let extra = Rows.init_extra(Views.alloc(Rows.extra_cls()), word("Insert Reference"), v, sel(c"perchChip"))
+    Rows.set_extra(v, .Some(mac.array_of([extra])))
+    mac.Value.release(extra)
+    let _ = hold(v, Answer { wash, label })
+    mac.remember(v, c"perchHome", home.number())
+    watch_pointer(v, true)
+    Views.add(text, v)
+    mac.Value.release(v)
+    .Some(v)
+}
+
+/// A line of text that only shows, owned by the caller. It is cut at its end when it is too long.
+fn new_label(face: Face) -> mac.Obj needs { Fields, Rows, Faces, Views, Layers } {
+    let l = Views.init(Views.alloc(Fields.cls()), objc.CgRect.zero())
+    Fields.set_edge(l, false)
+    Fields.set_bezel(l, false)
+    Fields.set_ground(l, false)
+    Fields.set_open(l, false)
+    Fields.set_selectable(l, false)
+    Fields.set_font(l, face.font())
+    Fields.set_ink(l, color_of(SHEET_INK))
+    Fields.set_cut(l, 4)
+    Rows.set_read(l, false)
+    l
+}
+
+/// Shows a line's answer in a view that may have shown another one.
+fn show_answer(v: mac.Obj, b: Beside, copy: str, x: f64, right: f64) needs { EditorWork } {
+    let .Some(old) = held<Answer>(v) else { return }
+    let goal = Spot { x: x + 1.0, y: b.top, width: (right - x - 1.0).max(0.0), height: b.height }
+    let moved = spot_of(Views.frame(v)) != goal || old.base != b.base || old.strong != b.strong || old.shown == ""
+    if old.strong != b.strong { Fields.set_font(old.label, if b.strong { SUBTOTAL.font() } else { ANSWER.font() }) }
+    if old.shown != b.text {
+        if !old.copied { Fields.set_text(old.label, word(b.text)) }
+        Rows.set_hint(v, .Some(word(b.text)))
+        Views.set_label(v, .Some(word(b.text)))
+    }
+    let _ = in_answer<()>(v) { mut a =>
+        a.line = b.line
+        a.shown = b.text.clone()
+        a.copy = copy.clone()
+        a.strong = b.strong
+        a.base = b.base
+    }
+    if moved {
+        Views.set_frame(v, goal.rect())
+        lay_answer(old, goal, b.base)
+    }
+    if Views.hidden(v) { Views.set_hidden(v, false) }
+}
+
+priv fn lay_answer(a: Answer, at: Spot, base: f64) needs { EditorWork } {
+    let tall = Rows.needs_room(a.label).height.ceil()
+    let whole = Spot { x: 10.0, y: 0.0, width: (at.width - 10.0 - SHEET_RIGHT).max(0.0), height: tall }
+    Views.set_frame(a.label, whole.rect())
+    Views.set_frame(a.label, Spot { y: (base - Rows.base(a.label)).round(), ..whole }.rect())
+    // A little inside the column and a little taller than the row, so it reads as a row of a list.
+    Views.set_frame(a.wash, Spot { x: 4.0, y: -2.0, width: (at.width - 12.0).max(0.0), height: at.height + 4.0 }.rect())
+}
+
+fn set_hover(v: mac.Obj, on: bool) needs { mac.Class, mac.Value, Views, Layers, objc.Runtime } {
+    let other = in_answer<bool>(v) { mut a =>
+        let other = a.hovering != on
+        a.hovering = on
+        other
+    }
+    if other == .Some(true) { show_wash(v) }
+}
+
+/// The ground of an answer: pressed, under the pointer, or none.
+priv fn show_wash(v: mac.Obj) needs { mac.Class, mac.Value, Views, Layers, objc.Runtime } {
+    let .Some(a) = held<Answer>(v) else { return }
+    let .Some(l) = Views.layer(a.wash) else { return }
+    Layers.set_ground(l, if a.down is .Some(_) { .Some(flat(CHOSEN)) } else if a.hovering { .Some(flat(WASH)) } else { .None })
+}
+
+/// Copies what an answer stands for and says so where it stood, for a moment.
+priv fn copy_shown(v: mac.Obj) needs { EditorWork } {
+    let .Some(a) = held<Answer>(v) else { return }
+    put_texts(Boards.general(Boards.cls()), [(PLAIN.clone(), a.copy.clone())])
+    let _ = in_answer<()>(v, { mut a => a.copied = true })
+    Fields.set_text(a.label, word("Copied"))
+    Fields.set_ink(a.label, color_of(DIM))
+    step_once(v, READ_AGAIN, 0.9)
+    let info = mac.Value.new_dict(mac.Value.dict_cls())
+    mac.Value.put(info, word("Copied"), word("AXAnnouncementKey"))
+    Rows.announce(v, word("AXAnnouncementRequested"), info)
+}
+
+/// What dragging an answer carries, owned by the caller: a chip for a sheet, the answer for other
+/// apps.
+priv fn carried(v: mac.Obj, line: u64) -> Option<mac.Obj> needs { EditorWork } {
+    let .Some(home) = home_of(v) else { return .None }
+    let found = in_sheet<Option<(str, str, str)>>(home) { mut s =>
+        if line >= s.lines.len() { return .None }
+        match s.lines[line].answer { .Some(a) => .Some((s.kind.clone(), written(s.lines[line].id), a.clone())), .None => .None }
+    }
+    let .Some(.Some((kind, chip, answer))) = found else { return .None }
+    let item = mac.Class.fresh(Boards.item_cls())
+    let _ = Boards.put(item, word(chip), word(kind))
+    let _ = Boards.put(item, word(answer), word(PLAIN))
+    .Some(item)
+}
+
+priv fn drag_answer(v: mac.Obj, item: mac.Obj, shown: str, event: mac.Obj) needs { EditorWork } {
+    let p = Views.from_view(v, Hovers.place(event), .None)
+    let (w, h) = token_size(shown)
+    let thing = Boards.init_drag(Views.alloc(Boards.drag_cls()), item)
+    mac.Value.release(item)
+    let picture = token_picture(shown, true)
+    Boards.set_drag_picture(thing, objc.CgRect.new(p.x - w / 2.0, p.y - h / 2.0, w, h), picture)
+    if picture is .Some(o) { mac.Value.release(o) }
+    let _ = Boards.drag(v, mac.array_of([thing]), event, v)
+    mac.Value.release(thing)
+}
+
+/// Copies the answer of a line, as its double click with Option held does. For the loop only.
+pub fn copy_answer(v: Native, line: u64) needs { EditorWork } {
+    let .Some(home) = v.obj() else { return }
+    let rows = in_sheet<Vec<mac.Obj>>(home, { mut s => s.answers.clone() }) ?? []
+    for r in rows {
+        if Views.hidden(r) { continue }
+        if in_answer<bool>(r, { mut a => a.line == line }) == .Some(true) { copy_shown(r); return }
+    }
+    // The line is out of sight: there is nowhere to say so, but it is copied all the same.
+    let text = in_sheet<Option<str>>(home) { mut s =>
+        if line >= s.lines.len() { return .None }
+        match s.lines[line].copy { .Some(c) => .Some(c.clone()), .None => match s.lines[line].answer { .Some(a) => .Some(a.clone()), .None => .None } }
+    } ?? .None
+    if text is .Some(t) { put_texts(Boards.general(Boards.cls()), [(PLAIN.clone(), t.clone())]) }
+}
+
+/// Puts each answer beside the first row of its line, on the same baseline, and draws the rule of
+/// each divider line.
+fn place_rows(home: mac.Obj) needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return }
+    // From the top, so every line above stands where it is drawn, and only down to a screen below
+    // what is in sight.
+    let sight = spot_of(Typing.in_sight(d.text))
+    let rows = rows_down_to(d.text, sight.y + sight.height + sight.height.max(300.0))
+    let x = divider_of(home, Views.bounds(home).size.width)
+    let right = Views.bounds(d.text).size.width
+    let half = Faces.x_height(BODY.font()) * 0.7
+    let found = in_sheet<(Vec<Beside>, Vec<(f64, f64)>, Vec<str>)>(home) { mut s =>
+        let (answers, rules) = beside(rows, s.starts, s.lines, x, half)
+        let copies = [match s.lines[a.line].copy { .Some(c) => c.clone(), .None => a.text.clone() } for a in answers]
+        (answers, rules, copies)
+    }
+    let .Some((answers, rules, copies)) = found else { return }
+    place_answers(home, d.text, answers, copies, x, right)
+    place_rules(home, d.text, rules, right)
+    match_pointer(home)
+}
+
+priv fn place_answers(home: mac.Obj, text: mac.Obj, list: [Beside], copies: [str], x: f64, right: f64) needs { EditorWork } {
+    let views = in_sheet<Vec<mac.Obj>>(home, { mut s => s.answers.clone() }) ?? []
+    while views.len() < list.len() {
+        let .Some(v) = new_answer(home, text) else { return }
+        views.push(v)
+        let _ = in_sheet<()>(home, { mut s => s.answers.push(v) })
+    }
+    for i in 0..views.len() {
+        if i < list.len() { show_answer(views[i], list[i], copies[i], x, right) }
+        else if !Views.hidden(views[i]) { Views.set_hidden(views[i], true) }
+    }
+}
+
+priv fn place_rules(home: mac.Obj, text: mac.Obj, list: [(f64, f64)], right: f64) needs { EditorWork } {
+    let views = in_sheet<Vec<mac.Obj>>(home, { mut s => s.rules.clone() }) ?? []
+    while views.len() < list.len() {
+        let v = new_line(FAINT)
+        Views.add(text, v)
+        mac.Value.release(v)
+        views.push(v)
+        let _ = in_sheet<()>(home, { mut s => s.rules.push(v) })
+    }
+    for i in 0..views.len() {
+        if i < list.len() {
+            let (left, y) = list[i]
+            Views.set_frame(views[i], objc.CgRect.new(left, y, (right - SHEET_RIGHT - left).max(0.0), 1.0))
+        }
+        if Views.hidden(views[i]) != (i >= list.len()) { Views.set_hidden(views[i], i >= list.len()) }
+    }
+}
+
+/// A thin line of one color, owned by the caller.
+fn new_line(ink: Ink) -> mac.Obj needs { Views, Layers } {
+    let v = Views.init(Views.alloc(Views.cls()), objc.CgRect.zero())
+    Views.set_layered(v, true)
+    if Views.layer(v) is .Some(l) { Layers.set_ground(l, .Some(flat(ink))) }
+    v
+}
+
+/// True when a point of the window lies on the part of an answer that shows. Since macOS 14 what shows
+/// of a view that does not clip reaches past its own edges, over all the text here, so both are asked.
+/// The Swift app asked only for the first, and there every answer had its wash at once.
+fn lies_on(v: mac.Obj, p: objc.CgPoint) -> bool needs { Typing, Views } {
+    let q = Views.from_view(v, p, .None)
+    spot_of(Views.bounds(v)).holds(q.x, q.y) && spot_of(Typing.in_sight(v)).holds(q.x, q.y)
+}
+
+/// Sets the wash of each answer from where the pointer rests. A row that scrolls, or that takes
+/// another line, moves under a pointer at rest, and no event tells it so.
+priv fn match_pointer(home: mac.Obj) needs { EditorWork } {
+    let views = in_sheet<Vec<mac.Obj>>(home, { mut s => s.answers.clone() }) ?? []
+    let at: Option<objc.CgPoint> = .None
+    if Views.window(home) is .Some(w) {
+        let over = Typing.window_at(Typing.window_cls(), Typing.pointer(Typing.event_cls()), 0)
+        if !Typing.passes_clicks(w) && over == Typing.window_number(w) { at = .Some(Typing.pointer_in(w)) }
+    }
+    for v in views {
+        if Views.hidden(v) { continue }
+        set_hover(v, match at {
+            .Some(p) => lies_on(v, p)
+            .None => false
+        })
+    }
+}

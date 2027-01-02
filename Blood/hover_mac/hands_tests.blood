@@ -1,0 +1,58 @@
+/// The parts of the Mac half that need no Mac: what takes clicks, and which answer belongs to which
+/// question.
+namespace hover_mac
+
+priv fn sample() -> world.World {
+    let w = world.World.new(0.0)
+    w.bar = world.Bar { rect: place.Rect { x: 270.0, y: 6.0, w: 900.0, h: 72.0 }, radius: 24.0, side: 56.0 }
+    w.bar.spots.push(world.Spot { id: "m", kind: .Music, rect: place.Rect { x: 690.0, y: 14.0, w: 56.0, h: 56.0 } })
+    w
+}
+
+test "only the card takes clicks, and only while it is up" {
+    let w = sample()
+    assert shape(hover.State {}, w).solid.is_empty()
+    let s = hover.demo_card(w, "m")
+    let one = shape(s, w)
+    assert one.solid.len() == 1
+    let (wide, high) = hover.Topic.Music.size()
+    assert one.solid[0].width == wide
+    // The window ends in the middle of the bar; the card and the strip under it end at the bar's top.
+    assert one.solid[0].y == hover.HEADROOM - high
+    assert one.solid[0].height == high + hover.LIFT
+}
+
+test "marks never touch the one of a worker, and start over at the end" {
+    let h = Hands { turn: 4 }
+    assert h.wait(.List { pid: 1 }) == 1
+    h.mark = READY - 2
+    assert h.wait(.Picture { id: 9 }) == READY - 1
+    assert h.wait(.Picture { id: 10 }) == 1
+    h.forget()
+    assert h.waits.is_empty() && h.turn == 4
+}
+
+priv fn boxed() -> u64 {
+    match std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.plain(2, 2, mac_screen.Ink {})) { .Ok(n) => n, .Err(_) => 0 }
+}
+
+priv fn is_there(number: u64) -> bool { std.hot.try_with_box<mac_screen.Picture, bool>(number, { p => p.width == 2 }) ?? false }
+
+test "a picture is kept until the next look, and one that comes too late is let go" {
+    let h = Hands { turn: 4 }
+    let first = h.wait(.Picture { id: 9 })
+    let second = h.wait(.Picture { id: 10 })
+    let late = h.wait(.Picture { id: 11 })
+    let (a, b) = (boxed(), boxed())
+    assert is_there(a) && is_there(b) && a != b
+    if h.ready(first, a) is .Some(hover.Msg.Taken { turn, id, picture }) {
+        assert turn == 4 && id == 9 && picture == .Some(world.Held { number: a, serial: 1 })
+    } else { assert false }
+    // macOS gave no picture of this one.
+    if h.ready(second, 0) is .Some(hover.Msg.Taken { id, picture, .. }) { assert id == 10 && picture is .None } else { assert false }
+    assert h.waits.len() == 1 && is_there(a)
+    h.forget()
+    assert !is_there(a) && h.boxes.is_empty()
+    assert h.ready(late, b) is .None
+    assert !is_there(b) && h.boxes.is_empty()
+}

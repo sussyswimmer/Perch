@@ -1,0 +1,83 @@
+/// What the work of the cleaner needs of the Mac besides reading it.
+namespace sweeper
+
+/// The answer of a server. No answer has the status 0.
+@derive(Eq, Show)
+pub struct Reply { pub status: i64 = 0, pub body: Vec<u8> = [] }
+
+pub shareable service Tools {
+    /// Moves a file or a folder to the Trash. The only way anything leaves its place here; nothing is
+    /// deleted. False when it is still there.
+    fn trash(path: str) -> bool
+    /// The places where disks are mounted, also those the Finder does not show: a vault, a server.
+    fn disks() -> Vec<str>
+    /// Runs an AppleScript. False when it stopped with an error.
+    fn script(text: str) -> bool
+    /// Asks the running copies of an app to quit, as its own menu does.
+    fn quit(bundle_id: str)
+    /// Reads addresses over https, without cookies or anything kept: at most `updates.AT_ONCE` at a time
+    /// and `updates.AT_ONE_SERVER` of one server, each for at most `updates.ANSWER_TIME`. One answer for
+    /// each address, in their order.
+    fn fetch(addresses: Vec<str>) -> Vec<Reply>
+    /// The version of macOS, such as 15, 3, 1.
+    fn macos() -> (i64, i64, i64)
+    /// The order of names in the Finder: "App 2" before "App 10".
+    fn order(a: str, b: str) -> std.Ordering
+    /// When the weekly look for app updates was last made, in seconds since 1970, and keeping it.
+    fn weekly() -> Option<f64>
+    fn keep_weekly(at: f64)
+    /// The top of a made-up disk. None on a Mac; a test gives its own, so that it never sees the real one.
+    fn made_up() -> Option<str>
+}
+
+/// What tests have instead: the Trash is a folder in the made-up home, and nothing else acts. It moves only
+/// what lies in `fence`, the folder of the test, and looks at that by itself: a test of the guard must not
+/// need the guard to leave the computer it runs on alone. What is refused is logged as such. Every folder in
+/// it that has "a disk" for a name is one.
+pub layer Tools.Made(fence: str, home: str, top: str, log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Tools needs { std.sys.Fs } {
+    fn trash(path: str) -> bool {
+        let yard = std.sys.Fs.resolve(fence) catch { _ => return false }
+        let folder = std.sys.Fs.resolve(cleaner.parent(path)) catch { _ => return false }
+        if cleaner.parent(yard) == "/" || !(folder == yard || folder.starts_with("$yard/")) {
+            log.with_mutex { mut l => l.push("refused $path") }
+            return false
+        }
+        log.with_mutex { mut l => l.push("trash $path") }
+        let bin = cleaner.inside(home, ".Trash")
+        std.sys.Fs.make_dir_all(bin) catch { _ => return false }
+        let place = cleaner.inside(bin, cleaner.last_part(path))
+        let n: i64 = 2
+        while cleaner.is_there(place) || cleaner.is_link(place) {
+            place = cleaner.inside(bin, "${cleaner.last_part(path)} $n")
+            n += 1
+        }
+        std.sys.Fs.rename(path, place) catch { _ => return false }
+        true
+    }
+    fn disks() -> Vec<str> {
+        let out = ["/"]
+        disks_in(fence, mut out)
+        out
+    }
+    fn script(text: str) -> bool { log.with_mutex { mut l => l.push("script $text") }; true }
+    fn quit(bundle_id: str) { log.with_mutex { mut l => l.push("quit $bundle_id") } }
+    fn fetch(addresses: Vec<str>) -> Vec<Reply> {
+        for one in addresses { log.with_mutex { mut l => l.push("fetch $one") } }
+        [Reply {} for _ in addresses]
+    }
+    fn macos() -> (i64, i64, i64) { (15, 0, 0) }
+    fn order(a: str, b: str) -> std.Ordering { updates.numeric_order(a.lower(), b.lower()) }
+    fn weekly() -> Option<f64> { .None }
+    fn keep_weekly(at: f64) { log.with_mutex { mut l => l.push("weekly") } }
+    fn made_up() -> Option<str> { .Some(top.clone()) }
+}
+
+priv fn disks_in(folder: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) catch { _ => return }
+    for one in all {
+        let place = cleaner.inside(folder, one.name)
+        if cleaner.is_link(place) || !cleaner.is_folder(place) { continue }
+        if one.name == "a disk" { out.push(place.clone()) }
+        disks_in(place, mut out)
+    }
+}

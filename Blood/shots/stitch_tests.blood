@@ -1,0 +1,65 @@
+namespace shots
+
+/// A page: each row has values of its own, so that it fits in one place only.
+priv fn page_row(y: u64) -> Vec<u8> { [((y * 7919 + x * x * 104729 + y * y * 31) / 7 % 251).to_u8() for x in 0..COLUMNS] }
+
+/// What an area of `h` rows shows when the page is scrolled to `at`, with a bar at the top and one at
+/// the bottom.
+priv fn seen(at: u64, h: u64, top: u64 = 0, bottom: u64 = 0) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..h {
+        let row = if y < top { page_row(100_000 + y) } else if y >= h - bottom { page_row(200_000 + h - y) } else { page_row(at + y) }
+        for v in row { out.push(v) }
+    }
+    out
+}
+
+test "rows that came into view are added" {
+    let s = Stitcher {}
+    assert s.add(300, 200, seen(0, 200)) is .First && s.tall == 200
+    assert s.add(300, 200, seen(0, 200)) is .Same
+    assert s.add(300, 200, seen(37, 200)) == .Added { rows: 37 }
+    assert s.add(300, 200, seen(150, 200)) == .Added { rows: 113 }
+    assert s.tall == 350 && s.header == 0 && s.footer == 0
+}
+
+test "bars at the top and the bottom appear once" {
+    let s = Stitcher {}
+    let _ = s.add(300, 240, seen(0, 240, 30, 20))
+    assert s.add(300, 240, seen(50, 240, 30, 20)) == .Added { rows: 50 }
+    assert s.header == 30 && s.footer == 20 && s.tall == 290
+    assert s.add(300, 240, seen(61, 240, 30, 20)) == .Added { rows: 11 } && s.header == 30
+}
+
+test "a picture that fits nowhere is left out, and six of them are lost" {
+    let s = Stitcher {}
+    let _ = s.add(300, 200, seen(0, 200))
+    for n in 1..6 { assert s.add(300, 200, seen(5000 * n, 200)) is .Same }
+    assert s.add(300, 200, seen(90_000, 200)) is .Lost && s.tall == 200
+    // Back where it was it goes on.
+    assert s.add(300, 200, seen(20, 200)) == .Added { rows: 20 }
+    assert s.add(300, 200, seen(5000, 200)) is .Same
+}
+
+test "a flat area says nothing about how far it moved" {
+    let s = Stitcher {}
+    let _ = s.add(300, 200, [10u8 for _ in 0..200 * COLUMNS])
+    assert s.add(300, 200, [90u8 for _ in 0..200 * COLUMNS]) is .Same && s.tall == 200
+}
+
+test "another size starts again, and the picture ends at its greatest height" {
+    let s = Stitcher {}
+    let _ = s.add(300, 200, seen(0, 200))
+    assert s.add(310, 200, seen(20, 200)) is .First && s.tall == 200
+    s.tall = TALLEST - 10
+    assert s.add(310, 200, seen(40, 200)) == .Full { rows: 20 }
+    assert s.add(310, 200, [1, 2, 3]) is .Same
+}
+
+test "grey values of a picture" {
+    let rgba: Vec<u8> = []
+    for y in 0..2 { for x in 0..32 { for v in [if x < 16 { 255u8 } else { 0u8 }, if x < 16 { 255u8 } else { 0u8 }, 0u8, 255u8] { rgba.push(v) } } }
+    let grey = grey_rows(rgba, 32, 2)
+    assert grey.len() == 32 && grey[0] == 237u8 && grey[7] == 237u8 && grey[8] == 0u8 && grey[16] == 237u8
+    assert grey_rows(rgba, 32, 3).is_empty() && grey_rows([9, 9, 9, 255], 1, 1).len() == 16
+}

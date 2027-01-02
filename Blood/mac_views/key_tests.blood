@@ -1,0 +1,24 @@
+namespace mac_views
+
+test "macOS's commands are known by the keys behind them" {
+    for (command, key) in [("insertNewline:", Key.Return), ("cancelOperation:", .Escape), ("insertBacktab:", .BackTab), ("moveUp:", .Up), ("pageDown:", .PageDown), ("insertLineBreak:", .NewLine), ("deleteForward:", .Delete)] {
+        assert key_named(command) == .Some(key)
+    }
+    assert key_named("moveWordLeft:") == .None
+    assert key_named("") == .None
+}
+
+test "every key finds its way back out of a note" {
+    for k in std.Variants.values<Key>() {
+        assert key_of(Heard { mark: 1, said: .Pressed, detail: std.arena.Ordinal.index(k).to_i64() }) == .Some(k)
+    }
+    assert key_of(Heard { mark: 1, said: .Pressed, detail: 99 }) == .None
+    assert key_of(Heard { mark: 1, said: .Pressed, detail: -1 }) == .None
+    assert key_of(Heard { mark: 1, said: .Changed, detail: 0 }) == .None
+}
+
+test "only the keys that were asked for are taken from the text" {
+    let asked: Vec<Key> = [.Return, .Up, .NewLine]
+    for k in std.Variants.values<Key>() { assert among(k, bits_of(asked)) == asked.contains(k) }
+    assert bits_of([]) == 0
+}

@@ -1,0 +1,79 @@
+/// Small things about text that the sheets count on.
+namespace paper
+
+/// The sign a reference stands as while a line is worked out.
+const MARK: u32 = 0xFFFC
+
+/// A space within a line, as macOS counts them.
+fn is_gap(c: u32) -> bool {
+    c == 0x20 || c == 0x09 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200B) || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+/// A space or the end of a line.
+fn is_space(c: u32) -> bool { is_gap(c) || (c >= 0x0A && c <= 0x0D) || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+/// Without what `drop` names at either end.
+fn trimmed(text: str, drop: |u32| -> bool) -> str {
+    let from: Option<u64> = .None
+    let to: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        let next = at + c.len
+        if !drop(c.c) {
+            if from is .None { from = .Some(at) }
+            to = next
+        }
+        at = next
+    }
+    match from { .Some(f) => text[f..to].clone(), .None => "" }
+}
+
+/// Without spaces at either end.
+fn tidy(text: str) -> str { trimmed(text) { c => is_gap(c) } }
+
+/// Whether there is nothing to read in a line.
+fn is_empty_line(text: str) -> bool { tidy(text).is_empty() }
+
+/// The first `count` letters, counted as a person counts them.
+fn first_letters(text: str, count: u64) -> str {
+    let at: u64 = 0
+    for _ in 0..count {
+        if at >= text.len() { break }
+        at = std.text.next_grapheme(text, at)
+    }
+    text[..at].clone()
+}
+
+/// So many letters, counted as a person counts them.
+fn letters(text: str) -> u64 { std.text.grapheme_count(text) }
+
+/// A text as the sheets keep it. The sign that stands for a reference cannot stand in it by itself:
+/// it would show as a small box. And each line ends in the same way.
+pub fn clean(text: str) -> str {
+    let plain = text.replace("\u{FFFC}", "")
+    if !plain.contains("\r") && !plain.contains("\u{2028}") && !plain.contains("\u{2029}") && !plain.contains("\u{85}") { return plain }
+    plain.replace("\r\n", "\n").replace("\r", "\n").replace("\u{2028}", "\n").replace("\u{2029}", "\n").replace("\u{85}", "\n")
+}
+
+/// How many UTF-16 units a text has, the count in which macOS and the calculator give places.
+pub fn units(text: str) -> u64 {
+    let (at, n): (u64, u64) = (0, 0)
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        n += if c.len == 4 { 2 } else { 1 }
+        at += c.len
+    }
+    n
+}
+
+/// The byte at which so many UTF-16 units of a text are behind.
+pub fn byte_of(text: str, unit: u64) -> u64 {
+    let (at, n): (u64, u64) = (0, 0)
+    while at < text.len() && n < unit {
+        let c = std.text.decode_char(text, at)
+        n += if c.len == 4 { 2 } else { 1 }
+        at += c.len
+    }
+    at
+}

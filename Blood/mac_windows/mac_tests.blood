@@ -1,0 +1,158 @@
+/// Questions to a real Mac. They need no permission, and nothing on the Mac is changed but a setting
+/// of a program that does not exist, which is taken back. The system Dock is only read.
+namespace mac_windows
+
+@target(os: "macos")
+test "the displays have a size, a number and a name that stays" {
+    provide { std.Unsafe, All } {
+        let all = displays()
+        assert !all.is_empty()
+        for d in all {
+            assert d.id != 0 && d.frame.w > 0.0 && d.frame.h > 0.0 && d.scale >= 1.0 && d.frames_per_second > 0
+            assert d.uuid.len() == 36
+            assert d.uuid == display_uuid(d.id)
+            assert d.visible.h <= d.frame.h
+            // The same place, asked of the window server, which counts from the top.
+            assert place.flip(d.frame, place.main_height(all)).is_close(display_bounds(d.id))
+        }
+        assert main_bounds().w == all[0].frame.w && main_bounds().h == all[0].frame.h
+        let b = main_bounds()
+        assert display_under(b.x + b.w / 2.0, b.y + b.h / 2.0) == .Some(all[0].id) && display_under(-1e6, -1e6) is .None
+        let keys = key_display()
+        assert keys == 0 || place.display_with(all, keys) is .Some(_)
+        // A display that is not there is a question too.
+        let _ = display_uuid(0xFFFFFFF0)
+    }
+}
+
+@target(os: "macos")
+test "the window list is read, and a window that is gone is not found" {
+    provide { std.Unsafe, ForWorkers } {
+        let all = window_rows(.All) ?? []
+        for w in all { assert w.id != 0 && w.alpha >= 0.0 && w.alpha <= 1.0 }
+        assert (window_rows(.OnScreen) ?? []).len() <= all.len() + 8
+        assert window_row(0) == .None && window_row(0xFFFFFFF0) == .None
+        assert dock_layer() > 0 && menu_bar_layer() > dock_layer() && menu_layer() > menu_bar_layer()
+        let _ = is_quick_look_showing()
+    }
+}
+
+@target(os: "macos")
+test "a window that does not exist is on no Space" {
+    provide { std.Unsafe, ForWorkers } {
+        assert are_spaces_known() == (space_count(1) is .Some(_))
+        assert (space_count(0xFFFFFFF0) ?? 0) == 0
+    }
+}
+
+@target(os: "macos")
+test "other apps are found by number and by name, and one that is not open answers no" {
+    provide { std.Unsafe, ForWorkers } {
+        let all = all_apps()
+        assert !all.is_empty()
+        for a in all { if app_with(a.pid) is .Some(same) { assert same.bundle_id == a.bundle_id } }
+        for finder in apps_with_id("com.apple.finder") { assert finder.kind == .Regular && finder.path.contains("Finder.app") }
+        assert path_of_app("com.apple.finder").contains("Finder.app")
+        assert !paths_of_app("com.apple.finder").is_empty() && paths_of_app("com.example.nothing-like-this").is_empty()
+        assert path_of_app("com.example.nothing-like-this") == ""
+        assert apps_with_id("com.example.nothing-like-this").is_empty()
+        for pid in [-1i32, 0, 99999999] {
+            assert app_with(pid) == .None
+            assert !hide_app(pid, true) && !quit_app(pid) && !force_quit_app(pid) && !activate_app(pid, false)
+        }
+        let _ = wants_less_motion()
+    }
+}
+
+@target(os: "macos")
+test "nothing is opened when there is nothing to open" {
+    provide { std.Unsafe, ForWorkers } {
+        assert !reveal([]) && !reveal([""])
+        assert !open_url("") && !open_path("") && !open_files([], "/System/Applications/TextEdit.app") && !open_files(["/tmp"], "")
+    }
+}
+
+/// An app that is there on every Mac with a screen.
+priv fn some_app() -> i32 needs { AppReach } {
+    for a in apps_with_id("com.apple.finder") { return a.pid }
+    0
+}
+
+@target(os: "macos")
+test "Accessibility answers with the permission and refuses without it" {
+    provide { std.Unsafe, ForWorkers } {
+        let pid = some_app()
+        let trusted = is_trusted()
+        assert mac.pooled() { app_element(0, PATIENCE) is .None }
+        mac.pooled() {
+            if app_element(pid, PATIENCE) is .Some(app) {
+                let (answer, got) = app.ask("AXRole")
+                assert trusted || answer != .Done
+                assert answer == .Done || got is .None
+                assert app.pid() == pid
+                assert app.is(app)
+            }
+        }
+        if !trusted {
+            assert windows_of(pid, PATIENCE).is_empty() && find_window(pid, 0, "", place.Rect {}) is .None
+            assert selected_text(pid) == "" && is_typing() && is_panel_in_front(pid)
+            assert !wake_app(pid)
+        }
+    }
+}
+
+@target(os: "macos")
+test "the menus of an app are read and let go again" {
+    provide { std.Unsafe, ForWorkers, std.sys.Clock.Live } {
+        let pid = some_app()
+        let all = menu_commands(pid)
+        assert is_trusted() || all.is_empty()
+        for c in all { assert c.title != "" }
+        if !all.is_empty() { assert !press_command(all[0].item, "a name no menu item has") }
+        let_go_commands(all)
+        assert command_on_keys(0, 1, 0x100, .Some("s"), std.sys.Clock.now() + 1000000000) == .None
+    }
+}
+
+@target(os: "macos")
+test "an app is watched with the permission, and the watch ends" {
+    provide { std.Unsafe, ForWorkers, mac.Pipe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let pid = some_app()
+        match watch_app(pid, [.WindowCreated, .TitleChanged], 7, box) {
+            .Some(w) => {
+                assert is_trusted() && w.pid == pid
+                let _ = watch_windows(w)
+                unwatch_app(w)
+            }
+            // Without the permission, or with an app too busy to answer.
+            .None => ()
+        }
+        assert watch_app(0, [.WindowCreated], 7, box) == .None
+    }
+}
+
+@target(os: "macos")
+test "the system Dock is read without being changed" {
+    provide { std.Unsafe, ForWorkers, std.sys.Clock.Live, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        provide { Helpers } {
+            let before = DockDesk.read()
+            assert SystemDock.is_hidden() == before.is_hidden()
+            assert DockDesk.read() == before
+        }
+        let _ = dock_is_on_screen()
+        assert home_folder().starts_with("/") && ticket_path() == "${home_folder()}/Library/Application Support/Perch/dock-restore"
+    }
+}
+
+@target(os: "macos")
+test "a setting of another program is set, read and taken back" {
+    provide { std.Unsafe, ForWorkers } {
+        let domain = "com.example.perch-check"
+        assert flag_of(domain, "flag") == .None
+        assert set_flag_of(domain, "flag", .Some(true)) && flag_of(domain, "flag") == .Some(true)
+        assert set_flag_of(domain, "flag", .Some(false)) && flag_of(domain, "flag") == .Some(false)
+        assert set_flag_of(domain, "flag", .None) && flag_of(domain, "flag") == .None
+    }
+}

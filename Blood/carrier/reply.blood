@@ -1,0 +1,100 @@
+/// What the server says. Every answer ends the connection.
+namespace carrier
+
+@derive(Eq, Show)
+pub struct Reply {
+    pub status: i64
+    pub kind: str
+    pub body: Vec<u8>
+    /// A font or the icon, which a phone may keep for a day.
+    pub keeps: bool = false
+}
+
+pub const HTML: str = "text/html; charset=utf-8"
+
+priv const POLICY: str = "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+pub fn html(status: i64, text: str) -> Reply { Reply { status, kind: HTML.clone(), body: std.bytes.of_str(text) } }
+
+pub fn json(status: i64, fields: [(str, std.json.Value)]) -> Reply {
+    let made = std.json.object()
+    for f in fields { made.push(f.0, f.1) }
+    Reply { status, kind: "application/json", body: std.bytes.of_str(std.json.encode(made.finish())) }
+}
+
+/// An answer that says what went wrong, in words the page shows as they are.
+pub fn sorry(status: i64, why: str) -> Reply { json(status, [("error", word(why))]) }
+
+priv fn word(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+pub fn not_here() -> Reply { sorry(404, "Not here.") }
+pub fn old_code() -> Reply { sorry(403, "This code is old.") }
+pub fn no_page() -> Reply { sorry(500, "The Carrier page is missing from this copy of Perch.") }
+pub fn cannot_keep() -> Reply { sorry(500, "This Mac could not keep the picture.") }
+pub fn disk_full() -> Reply { sorry(500, "This Mac could not keep the picture. Its disk may be full.") }
+pub fn no_picture() -> Reply { sorry(415, "That file is not a picture this Mac can read.") }
+pub fn too_many_pixels() -> Reply { sorry(415, "That picture has more pixels than this Mac will take.") }
+pub fn cannot_save() -> Reply { sorry(500, "This Mac could not save the picture to its folder.") }
+
+/// The picture is here. The phone hears which arrival this Mac plays, so both screens show the same one.
+pub fn received(name: str, style: str) -> Reply {
+    json(200, [("ok", .Bool { value: true }), ("name", word(name)), ("style", word(style))])
+}
+
+priv fn reason(status: i64) -> str {
+    match status {
+        200 => "OK"
+        400 => "Bad Request"
+        403 => "Forbidden"
+        404 => "Not Found"
+        411 => "Length Required"
+        413 => "Content Too Large"
+        415 => "Unsupported Media Type"
+        500 => "Internal Server Error"
+        507 => "Insufficient Storage"
+        _ => "Error"
+    }
+}
+
+/// The answer as it goes over the line.
+pub fn Reply.bytes(r: Reply) -> Vec<u8> {
+    let keep = if r.keeps { "public, max-age=86400" } else { "no-store" }
+    // The key is in the address of the page, so the page never tells another site where it came from.
+    let head = "HTTP/1.1 ${r.status} ${reason(r.status)}\r\nContent-Type: ${r.kind}\r\nContent-Length: ${r.body.len()}\r\nConnection: close\r\nCache-Control: ${keep}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: ${POLICY}\r\n\r\n"
+    let out = std.bytes.of_str(head)
+    out.append_cloned(r.body)
+    out
+}
+
+/// The page with the key and the name of this Mac put in.
+pub fn page(text: str, key: str, mac: str) -> Reply {
+    html(200, std.text.replace(std.text.replace(text, "__KEY__", key), "__MAC__", escaped(mac)))
+}
+
+fn escaped(text: str) -> str {
+    let out = text.clone()
+    for (sign, name) in [("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("\"", "&quot;"), ("'", "&#39;")] {
+        out = std.text.replace(out, sign, name)
+    }
+    out
+}
+
+/// What a phone needs to put the page on its home screen.
+fn manifest(key: str) -> Reply {
+    let icon = std.json.object()
+    icon.push("src", word("/icon.png"))
+    icon.push("sizes", word("512x512"))
+    icon.push("type", word("image/png"))
+    let icons = std.buf.new<std.json.Value>()
+    icons.push(icon.finish())
+    let r = json(200, [
+        ("name", word("Perch Carrier")), ("short_name", word("Carrier")), ("start_url", word("/?k=${key}")), ("scope", word("/"))
+        ("display", word("standalone")), ("background_color", word("#1c1c1c")), ("theme_color", word("#1c1c1c"))
+        ("icons", .List { items: icons })
+    ])
+    r.kind = "application/manifest+json"
+    r
+}
+
+/// The page for a code that no longer counts.
+pub const REFUSAL: str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Carrier</title><body style=\"margin:0;padding:32px 24px;background:#1c1c1c;color:#F4F3EF;font:17px/1.5 -apple-system,system-ui,sans-serif\"><h1 style=\"font-size:28px;font-weight:600;letter-spacing:-.035em;margin:0 0 12px\">This code is old</h1><p style=\"margin:0;color:rgba(255,255,255,.64)\">On the Mac, open Perch Settings, then Carrier, and scan the code again.</p></body></html>"

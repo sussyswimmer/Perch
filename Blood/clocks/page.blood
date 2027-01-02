@@ -1,0 +1,86 @@
+/// A day as the calendar of this Mac has it, which need not be the calendar of most countries.
+namespace clocks
+
+/// The card goes two days from now, and a change of the clock in between can make that three.
+pub const NEAR: i64 = 3
+
+/// The numbers are counted in the calendar of the person, and the texts are written in the order of
+/// their language. macOS does both, and the page comes in with `Manners`.
+@derive(Eq, Show)
+pub struct Page {
+    /// The day, counted from 1970. The page is good for no other.
+    pub today: i64
+    pub day: i64
+    pub month_days: i64
+    pub year_day: i64
+    pub year_days: i64
+    pub week: i64
+    pub year: i64
+    /// "Fri"
+    pub weekday: str
+    /// "13", which some languages write with a word behind it.
+    pub date: str
+    /// "Nov"
+    pub month: str
+    /// "Nov 2026"
+    pub month_year: str
+    /// "Fri, Nov 13"
+    pub brief: str
+    /// "Friday, November 13, 2026"
+    pub full: str
+    /// "November 13, 2026", from `NEAR` days back to as many ahead.
+    pub long: Vec<str>
+}
+
+/// The day of `at` without macOS: for pictures, and until the page of a new day has come.
+fn State.reckoned(s: State, at: f64, w: world.World) -> Page {
+    let day = almanac.Civil.from_days(almanac.wall(w.here.zone, at).day)
+    Page {
+        today: day.days(), day: day.day, month_days: almanac.month_length(day.year, day.month)
+        year_day: day_of_year(day), year_days: day_of_year(almanac.Civil { month: 12, day: 31, ..day })
+        week: week_of_year(day, s.first_day, s.least_days), year: day.year
+        weekday: dated(w, "EEE"), date: "${day.day}", month: dated(w, "MMM"), month_year: dated(w, "MMM y")
+        brief: dated(w, w.here.dates.brief), full: w.here.full_day(at), long: []
+    }
+}
+
+/// Today.
+fn State.page_now(s: State, w: world.World) -> Page {
+    if s.page is .Some(page) && page.today == today(w) { return page.clone() }
+    s.reckoned(w.now(), w)
+}
+
+/// An instant in each of the days around today, which stands in the middle.
+pub fn near_days(w: world.World) -> Vec<f64> {
+    [almanac.moved(w.here.zone, w.now(), .Days, i - NEAR) for i in 0..2 * NEAR + 1]
+}
+
+/// "November 13, 2026" for an instant near now.
+fn State.long_day(s: State, at: f64, w: world.World) -> str {
+    let day = almanac.wall(w.here.zone, at).day
+    if s.page is .Some(page) {
+        let i = day - page.today + NEAR
+        if i >= 0 && i.to_u64() < page.long.len() { return page.long[i.to_u64()].clone() }
+    }
+    almanac.date_text(at, w.here.zone, w.here.dates, "MMMM d, y")
+}
+
+/// Empty squares before the first of the month.
+fn Page.lead(page: Page, first_day: i64) -> i64 { (almanac.week_day(page.today - page.day + 1) - first_day).rem_floor(7) }
+
+fn day_of_year(day: almanac.Civil) -> i64 { day.days() - almanac.Civil { month: 1, day: 1, ..day }.days() + 1 }
+
+/// The number of the week. Week 1 is the first with at least `least` days in the year.
+fn week_of_year(day: almanac.Civil, first_day: i64, least: i64) -> i64 {
+    let here = day.days()
+    let start = week_start(day.year, first_day, least)
+    if here < start { return (here - week_start(day.year - 1, first_day, least)) / 7 + 1 }
+    if here >= week_start(day.year + 1, first_day, least) { return 1 }
+    (here - start) / 7 + 1
+}
+
+priv fn week_start(year: i64, first_day: i64, least: i64) -> i64 {
+    let first = almanac.Civil { year, month: 1, day: 1 }.days()
+    let before = (almanac.week_day(first) - first_day + 7) % 7
+    if 7 - before >= least { first - before } else { first - before + 7 }
+}

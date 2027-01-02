@@ -1,0 +1,218 @@
+/// A small server for the devices on this network, without any one of them being waited for: every
+/// read and write takes what is there and returns. One worker owns the listener and its callers.
+namespace mac_system
+
+pub shareable extern service Sockets {
+    fn peer(fd: i32, @ptr mut address: [u8], mut size: u32) -> i32 = "getpeername"
+    fn accept(fd: i32, address: Option<std.ffi.Ptr<u8>>, size: Option<std.ffi.Ptr<u32>>) -> i32 fails { std.os.Errno } = "accept"
+    fn control(fd: i32, command: i32, ...value: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn set_option(fd: i32, level: i32, name: i32, mut value: i32, size: u32) -> i32 = "setsockopt"
+    fn receive(fd: i32, @ptr mut into: [u8], count: std.ffi.CSize, flags: i32) -> i64 fails { std.os.Errno } = "recv"
+    fn send(fd: i32, @ptr bytes: [u8], count: std.ffi.CSize, flags: i32) -> i64 fails { std.os.Errno } = "send"
+    fn say_no_more(fd: i32, how: i32) -> i32 = "shutdown"
+    fn close(fd: i32) -> i32 = "close"
+    fn wait(@ptr mut slots: [Slot], count: u64, milliseconds: i32) -> i32 = "poll"
+}
+
+/// `struct pollfd`.
+@repr(C) @derive(Copy, Eq)
+pub struct Slot { pub fd: i32, pub wanted: i16, pub got: i16 = 0 }
+
+priv const TO_READ: i16 = 1
+priv const TO_WRITE: i16 = 4
+
+/// For the worker of a server. `std.sys.Net.Live` goes beside it.
+pub layer Serving = { Machine, Memory, Sockets }
+
+@derive(Copy, Eq, Show)
+pub struct Listener { priv fd: i32, pub port: u16 }
+
+@derive(Eq, Show)
+pub enum Listening {
+    Open { listener: Listener }
+    /// Another app has the port.
+    Taken
+    /// `why` is macOS's own text.
+    Refused { why: str }
+}
+
+/// Listens on a port of every network of this Mac, old and new addresses both. Port 0 lets macOS
+/// pick one. End it with `Listener.end`.
+pub fn listen_on(port: i64) -> Listening needs { std.sys.Net } {
+    if port < 0 || port > 65_535 { return .Refused { why: std.sys.IoKind.message(.Invalid) } }
+    let p = port.to_u16()
+    // A Mac without the new addresses still has the old ones.
+    match open_port(std.sys.SocketAddr.unspecified_v6(p), .Some(false)) {
+        .Refused { .. } => open_port(std.sys.SocketAddr.unspecified(p), .None)
+        other => other
+    }
+}
+
+priv fn open_port(address: std.sys.SocketAddr, v6_only: Option<bool>) -> Listening needs { std.sys.Net } {
+    let fd = std.sys.Net.listen(address, std.sys.ListenOptions { v6_only }) catch { e =>
+        return if is_taken(e) { .Taken } else { .Refused { why: std.sys.IoKind.message(e.kind) } }
+    }
+    let port = std.sys.Net.local_port(fd) catch { _ => address.port() }
+    std.sys.Net.set_nonblocking(fd, true) catch { _ => () }
+    .Open { listener: Listener { fd: std.os.into_raw(move fd), port } }
+}
+
+priv fn is_taken(e: std.sys.IoError) -> bool { e.kind == .Other { code: std.os.EADDRINUSE } }
+
+/// Callers that are already there keep their connection: hang up on each.
+pub fn Listener.end(l: Listener) needs { Sockets } { let _ = Sockets.close(l.fd) }
+
+/// A device that called.
+@derive(Eq, Show)
+pub struct Caller {
+    priv fd: i32
+    /// Its address, such as "192.168.1.20".
+    pub host: str
+}
+
+/// The next device that waits, or none. Those from beyond this network are turned away here, so
+/// `none` can also mean that one of them was.
+pub fn Listener.accept(l: Listener) -> Option<Caller> needs { Serving } {
+    let fd = Sockets.accept(l.fd, .None, .None) catch { _ => return .None }
+    let address = peer_of(fd)
+    if !is_near(address, links()) || !set_up(fd) {
+        let _ = Sockets.close(fd)
+        return .None
+    }
+    .Some(Caller { fd, host: host_text(address) })
+}
+
+/// Makes a fresh connection one that never waits, that programs started by Perch do not get, and
+/// that does not end Perch when the other side is gone.
+priv fn set_up(fd: i32) -> bool needs { Sockets } {
+    let os = std.os.target()
+    let _ = Sockets.control(fd, 2, 1) catch { _ => return false }
+    let _ = Sockets.control(fd, 4, if os == .Linux { 2048 } else { 4 }) catch { _ => return false }
+    let yes = 1i32
+    os == .Linux || Sockets.set_option(fd, 0xFFFF, 0x1022, mut yes, 4) == 0
+}
+
+/// What a read gave.
+@derive(Eq, Show)
+pub enum Piece {
+    Bytes { bytes: Vec<u8> }
+    /// Nothing yet.
+    Nothing
+    /// It hung up, or its connection broke.
+    Gone
+}
+
+/// Takes what came, at most `most` bytes of it.
+pub fn Caller.read(c: Caller, most: u64 = 65_536) -> Piece needs { Sockets } {
+    let into: Vec<u8> = [0u8 for _ in 0..std.num.clamp(most, 1, 1_048_576)]
+    let size = into.len()
+    let got = Sockets.receive(c.fd, mut into, std.ffi.CSize.from_u64(size), 0) catch { e => return if can_wait(e) { .Nothing } else { .Gone } }
+    if got <= 0 { .Gone } else { .Bytes { bytes: into.slice(0, got.to_u64()) } }
+}
+
+/// Sends as much of `bytes` from `start` on as fits now, and says how much that was; 0 is "wait",
+/// -1 is that nobody listens any more.
+pub fn Caller.write(c: Caller, bytes: [u8], start: u64 = 0) -> i64 needs { Sockets } {
+    if start >= bytes.len() { return 0 }
+    let rest = bytes[start..bytes.len()]
+    // On Linux a broken connection would end the program; on a Mac the socket itself says no to that.
+    let flags = if std.os.target() == .Linux { 0x4000 } else { 0 }
+    Sockets.send(c.fd, rest, std.ffi.CSize.from_u64(rest.len()), flags) catch { e => if can_wait(e) { 0 } else { -1 } }
+}
+
+priv fn can_wait(e: std.os.Errno) -> bool { e.code == std.os.EAGAIN || e.code == std.os.EINTR }
+
+/// Says that the answer is complete. Read on until `Gone`, for a moment at most, and then hang up:
+/// hanging up on a device that still sends would throw away the answer on its way.
+pub fn Caller.finish(c: Caller) needs { Sockets } { let _ = Sockets.say_no_more(c.fd, 1) }
+
+/// Ends the connection. Do not use the caller afterwards.
+pub fn Caller.hang_up(c: Caller) needs { Sockets } { let _ = Sockets.close(c.fd) }
+
+/// Waits until someone calls, one of `readers` sent something, one of `writers` can take more, or a
+/// note lies in `wake`; at most so many seconds. Then try them all. Waits, so it belongs on a worker.
+pub fn Listener.wait(l: Listener, readers: [Caller], writers: [Caller], wake: Option<mac.Inbox>, seconds: f64) needs { Sockets } {
+    let slots: Vec<Slot> = [Slot { fd: l.fd, wanted: TO_READ }]
+    if wake is .Some(box) { slots.push(Slot { fd: box.reader, wanted: TO_READ }) }
+    for c in readers { slots.push(Slot { fd: c.fd, wanted: TO_READ }) }
+    for c in writers { slots.push(Slot { fd: c.fd, wanted: TO_WRITE }) }
+    let count = slots.len()
+    let _ = Sockets.wait(mut slots, count, (std.num.clamp(if seconds.is_finite() { seconds } else { 0.0 }, 0.0, 3600.0) * 1000.0).to_i32())
+}
+
+// --- Who is near ---
+
+/// An address of this Mac with the part of it that all of its network shares.
+@derive(Eq)
+priv struct Link { address: Vec<u8>, mask: Vec<u8> }
+
+/// The 4 or 16 bytes of an address structure; nothing for another kind. An old address in the form
+/// of a new one comes out as the old one.
+priv fn address_in(bytes: [u8], os: std.os.Os) -> Vec<u8> {
+    let family = if os == .Linux { whole_at(bytes, 0, 2) } else { whole_at(bytes, 1, 1) }
+    let newer: u64 = if os == .Linux { 10 } else { 30 }
+    if family == 2 && bytes.len() >= 8 { return plain_bytes(bytes, 4, 4) }
+    if family != newer || bytes.len() < 24 { return [] }
+    let all = plain_bytes(bytes, 8, 16)
+    if all.slice(0, 12) == [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255] { all.slice(12, 16) } else { all }
+}
+
+priv fn plain_bytes(bytes: [u8], at: u64, count: u64) -> Vec<u8> { [bytes[i] for i in at..at + count] }
+
+priv fn peer_of(fd: i32) -> Vec<u8> needs { Sockets } {
+    let out: Vec<u8> = [0u8 for _ in 0..128]
+    let size = 128u32
+    if Sockets.peer(fd, mut out, mut size) != 0 { return [] }
+    address_in(out, std.os.target())
+}
+
+priv fn links() -> Vec<Link> needs { Machine, Memory } {
+    let first = 0u64
+    if Machine.interfaces(mut first) != 0 { return [] }
+    let out: Vec<Link> = []
+    let at = first
+    loop {
+        if at == 0 { break }
+        let entry = bytes_at(at, 56)
+        if link_of(whole_at(entry, 24, 8), whole_at(entry, 32, 8)) is .Some(link) { out.push(link) }
+        at = whole_at(entry, 0, 8)
+    }
+    Machine.end_interfaces(first)
+    out
+}
+
+priv fn link_of(address: u64, mask: u64) -> Option<Link> needs { Memory } {
+    if address == 0 || mask == 0 { return .None }
+    // The first bytes say what kind it is, and with that how much more may be read.
+    let head = bytes_at(address, 8)
+    let os = std.os.target()
+    let family = if os == .Linux { whole_at(head, 0, 2) } else { whole_at(head, 1, 1) }
+    let newer: u64 = if os == .Linux { 10 } else { 30 }
+    if family == 2 { return .Some(Link { address: head.slice(4, 8), mask: bytes_at(mask + 4, 4) }) }
+    if family == newer { .Some(Link { address: bytes_at(address + 8, 16), mask: bytes_at(mask + 8, 16) }) } else { .None }
+}
+
+/// Whether an address is on one of the networks this Mac is itself part of.
+priv fn is_near(peer: [u8], links: [Link]) -> bool {
+    for link in links { if !peer.is_empty() && shares(peer, link) { return true } }
+    false
+}
+
+priv fn shares(peer: [u8], link: Link) -> bool {
+    if peer.len() != link.address.len() || peer.len() != link.mask.len() { return false }
+    let any = false
+    for i in 0..peer.len() {
+        if peer[i] & link.mask[i] != link.address[i] & link.mask[i] { return false }
+        any = any || link.mask[i] != 0
+    }
+    // A mask of nothing would call the whole internet near.
+    any
+}
+
+priv fn host_text(address: [u8]) -> str {
+    if address.len() == 4 { return four(address, 0) }
+    if address.len() != 16 { return "" }
+    let octets = [0u8; 16]
+    for i in 0u64..16 { octets[i] = address[i] }
+    std.sys.Ipv6Addr.from_octets(octets).text()
+}

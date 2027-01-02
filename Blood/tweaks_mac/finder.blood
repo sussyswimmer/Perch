@@ -1,0 +1,223 @@
+/// What Finder is asked for, and the files that are made and moved there. On workers.
+namespace tweaks_mac
+
+/// Names for the question about a new window: this long after a click Finder was meant to come as it is.
+priv const AFTER_CLICK: f64 = 0.6
+/// Finder shows a new file a moment after it is written.
+priv const SHOWN: u32 = 180_000
+/// And takes a moment more to select it.
+priv const CHOSEN: u32 = 300_000
+/// After ⌘X Finder writes the clipboard in its own time.
+priv const CUT: u32 = 250_000
+
+/// Shows an app, or hides it when it is in front. Opens it when it is not open.
+fn toggle_app(bundle: str, tell: |move tweaks.Msg|) needs { Work } {
+    let all = mac_windows.apps_with_id(bundle)
+    if all.is_empty() {
+        let path = mac_windows.path_of_app(bundle)
+        if path == "" { say(tell, tweaks.WARNING, "That app is not on this Mac", bundle); return }
+        let _ = mac_windows.open_path(path)
+        return
+    }
+    let (pid, active) = (all[0].pid, all[0].active)
+    if active { let _ = mac_windows.hide_app(pid, true); return }
+    let _ = mac_windows.hide_app(pid, false)
+    if mac_windows.is_trusted() { mac_windows.bring_to_front(pid) } else { let _ = mac_windows.activate_app(pid, true) }
+    if bundle == tweaks.FINDER { let _ = mac_system.run_script(tweaks.ensure_window_script()) }
+}
+
+/// A click on the desktop or on a dock icon also brings Finder forward. The dock opens a window by itself,
+/// and a click on the desktop should not, so clicks are left alone.
+fn ensure_window() needs { Work } {
+    if mac_input.Reads.idle(0, mac.LEFT_DOWN) > AFTER_CLICK { let _ = mac_system.run_script(tweaks.ensure_window_script()) }
+}
+
+fn ask_selection(copy: bool, tell: |move tweaks.Msg|) needs { Work } {
+    if scripted(tweaks.selection_script(), "Could not read Finder's selection", tell) is .Some(answer) { tell(.Selected { copy, paths: tweaks.paths_in(answer) }) }
+}
+
+/// Moves or copies files to a folder, each under a name that is free there.
+fn move_to(copy: bool, paths: [str], folder: str, tell: |move tweaks.Msg|) needs { Work } {
+    let missed = 0u64
+    for path in paths { if !put_into(copy, path, folder) { missed += 1 } }
+    let verb = if copy { "Copied" } else { "Moved" }
+    say(tell, if copy { "doc.on.doc.fill" } else { "folder.fill" }, "$verb ${tweaks.items(paths.len() - missed)}", if missed > 0 { "$missed could not be reached" } else { tweaks.name_of(folder) })
+}
+
+fn put_into(copy: bool, path: str, folder: str) -> bool needs { Work } {
+    let to = free_in(folder, tweaks.name_of(path))
+    (if copy { mac_system.copy_item(path, to) } else { mac_system.move_item(path, to) }) is .None
+}
+
+/// What lies on the clipboard becomes a file in the folder that Finder shows.
+fn paste_file(kind: tweaks.Pasted, tell: |move tweaks.Msg|) needs { Work } {
+    let .Some(made) = pasted(kind) else { return }
+    let (name, bytes) = made
+    let .Some(answer) = scripted(tweaks.folder_script(), "Could not find Finder's folder", tell) else { return }
+    let folder = tweaks.plain_path(answer.trim())
+    if !folder.starts_with("/") { return }
+    let path = free_in(folder, name)
+    if !write_new(path, bytes) { cannot_write(folder, 3.5, tell); return }
+    let _ = mac_system.run_script(tweaks.select_script(path))
+}
+
+/// The name and the content of the file. None when the clipboard changed since the key was pressed.
+priv fn pasted(kind: tweaks.Pasted) -> Option<(str, Vec<u8>)> needs { Work } {
+    match kind {
+        .Image => {
+            let picture = mac.pooled() { mac_screen.board_picture(.Clipboard, WHOLE, MOST) }?
+            let bytes = mac.pooled() { mac_screen.encode(picture, mac_screen.Writing {}) }
+            if bytes.is_empty() { .None } else { .Some(("Pasted Image.png", bytes)) }
+        }
+        .Text => {
+            let text = mac.pooled() { mac_screen.board_text(.Clipboard) } ?? ""
+            .Some((tweaks.text_file_name(text), std.bytes.of_str(text)))
+        }
+    }
+}
+
+/// A picture as large as it is, and the most bytes of one.
+const WHOLE: u64 = 20_000
+const MOST: u64 = 400_000_000
+
+fn cannot_write(folder: str, seconds: f64, tell: |move tweaks.Msg|) {
+    say(tell, tweaks.WARNING, "Could not make the file", "Perch cannot write to ${tweaks.name_of(folder)}", seconds)
+}
+
+/// Makes the file that was asked for from Finder's menu, selects it, and says with the answer whether its
+/// name can be typed now. A file that is already there is never written over.
+fn make_file(f: tweaks.NewFile, tell: |move tweaks.Msg|) -> bool needs { Work } {
+    if !is_folder(f.folder) { return false }
+    let .Some(path) = first_untitled(f.folder, f.kind) else { cannot_write(f.folder, 5.0, tell); return false }
+    if !write_new(path, std.bytes.of_str(f.kind.content)) { cannot_write(f.folder, 5.0, tell); return false }
+    let _ = mac_input.Threads.rest(SHOWN)
+    if !mac_system.run_script(tweaks.select_script(path)).ok {
+        // Without leave to script Finder, the file is shown the plain way.
+        let _ = mac_windows.reveal([path])
+        return false
+    }
+    if !mac_windows.is_trusted() { return false }
+    let _ = mac_input.Threads.rest(CHOSEN)
+    true
+}
+
+/// Return on a selected file is Rename. Only while Finder is still in front: elsewhere Return may send.
+fn rename_selected() needs { Work } { if finder_in_front() { mac_input.press(tweaks.KEY_RETURN, 0) } }
+
+fn open_window(path: str, tell: |move tweaks.Msg|) needs { Work } {
+    // A folder that is gone gives way to the one that closed before it.
+    if !is_here(path) { tell(.Act { id: "finderReopen", front: [] }); return }
+    let _ = scripted(tweaks.open_window_script(path), "Could not open the window", tell)
+}
+
+fn list_windows(tell: |move tweaks.Msg|) needs { Work } {
+    let answer = mac_system.run_script(tweaks.windows_script())
+    if answer.ok { tell(.FinderWindows(answer.text.clone())) }
+}
+
+/// Whether ⌘X put files on the clipboard. The answer is the count that the clipboard has now.
+fn cut_since(before: i64, tell: |move tweaks.Msg|) -> Option<i64> needs { Work } {
+    let _ = mac_input.Threads.rest(CUT)
+    let (now, files) = mac.pooled() { (mac_screen.board_count(.Clipboard), mac_screen.board_file_count(.Clipboard)) }
+    if now == before || files == 0 { return .None }
+    say(tell, "scissors", "Cut ${tweaks.items(files)}", "⌘V in another folder moves them", 3.0)
+    .Some(now)
+}
+
+// MARK: Column widths
+
+priv fn column_view(pid: i32) -> Option<mac_windows.Element> needs { Work } { mac_windows.focused_window(pid, 0.3)?.find_role("AXBrowser", 7, 400) }
+
+/// Fits the columns of Finder's column view to the names in them. Finder does this itself on an ⌥ double
+/// click at the foot of a column divider, so that is the click made here, and the pointer is put back where
+/// it was. Experimental: it depends on how Finder draws its columns.
+fn fit_columns(quiet: bool, tell: |move tweaks.Msg|) needs { Work } {
+    if !mac_windows.is_trusted() { return }
+    let pid = open_app(tweaks.FINDER)
+    if pid == 0 { return }
+    let .Some(b) = column_view(pid) else {
+        if !quiet { say(tell, "rectangle.split.3x1.fill", "No column view in front", "Switch Finder to columns first") }
+        return
+    }
+    let columns = b.all_at("AXColumns")
+    if columns.is_empty() { return }
+    let .Some(f) = columns[0].frame() else { return }
+    let (x, y) = (f.x + f.w + 1.0, f.y + f.h - 6.0)
+    // The click is made only when Finder is what is under that point.
+    let .Some(all) = mac_windows.everything(0.3) else { return }
+    if !(all.under(x, y) is .Some(hit) && hit.pid() == pid) { return }
+    let (back_x, back_y) = mac_input.pointer_place()
+    for clicks in [1i64, 2] {
+        mac_input.button(.Left, true, x, y, clicks, tweaks.OPTION)
+        mac_input.button(.Left, false, x, y, clicks, tweaks.OPTION)
+    }
+    // The clicks carry the pointer along on their own way; it goes back after them.
+    let _ = mac_input.Threads.rest(30_000)
+    let _ = mac_input.put_pointer(back_x, back_y)
+}
+
+// MARK: The sidebar
+
+/// How far the pointer may have gone since the wheel was pressed.
+priv const NEAR: f64 = 4.0
+
+/// A ⌘ click on an item of the sidebar opens it in a new tab. Nothing when the pointer went on meanwhile.
+fn open_tab(x: f64, y: f64) needs { Work } {
+    let (now_x, now_y) = mac_input.pointer_place()
+    if (now_x - x).abs() <= NEAR && (now_y - y).abs() <= NEAR && on_sidebar(now_x, now_y) { mac_input.click_here(.Left, tweaks.COMMAND) }
+}
+
+/// True when the point is on an item of the sidebar of a Finder window. For the tap too, so it waits for
+/// nobody longer than a moment.
+fn on_sidebar(x: f64, y: f64) -> bool needs { mac_windows.ForWorkers, std.Unsafe } {
+    let .Some(all) = mac_windows.everything(0.12) else { return false }
+    let .Some(hit) = all.under(x, y) else { return false }
+    if !(mac_windows.app_with(hit.pid()) is .Some(app) && app.bundle_id == tweaks.FINDER) { return false }
+    let at = hit
+    let saw_row = false
+    for _ in 0..8 {
+        let role = at.text_at("AXRole") ?? ""
+        if role == "AXRow" { saw_row = true }
+        if role == "AXOutline" { return saw_row && is_sidebar(at) }
+        let .Some(above) = at.one_at("AXParent") else { return false }
+        at = above
+    }
+    false
+}
+
+priv fn is_sidebar(list: mac_windows.Element) -> bool needs { mac_windows.ForWorkers } {
+    if (list.text_at("AXDescription") ?? "").lower().contains("sidebar") { return true }
+    // In other languages the name differs: the sidebar is the narrow list at the left of the window.
+    let .Some(f) = list.frame() else { return false }
+    let .Some(window) = list.one_at("AXWindow") else { return false }
+    let .Some(whole) = window.frame() else { return false }
+    f.w < 320.0 && f.x - whole.x < 40.0
+}
+
+// MARK: The extension
+
+priv const PLUGINS: str = "/usr/bin/pluginkit"
+
+/// What macOS says about the extension of Finder's menu.
+fn extension_state() -> tweaks.Extension needs { Work } { tweaks.extension_in(mac_system.run(PLUGINS, ["-m", "-i", tweaks.EXTENSION]).out) }
+
+/// Tells macOS to use the extension or to leave it out of Finder's menus.
+fn turn_extension(on: bool) -> tweaks.Extension needs { Work } {
+    let path = extension_path()
+    if on && path != "" { let _ = mac_system.run(PLUGINS, ["-a", path]) }
+    let _ = mac_system.run(PLUGINS, ["-e", if on { "use" } else { "ignore" }, "-i", tweaks.EXTENSION])
+    extension_state()
+}
+
+/// The extension inside of Perch. Empty in a build without one.
+priv fn extension_path() -> str needs { Work } {
+    let app = app_around(mac_system.process_path(mac_system.own_pid()))
+    let path = "$app/Contents/PlugIns/PerchFinder.appex"
+    if app != "" && is_here(path) { path } else { "" }
+}
+
+/// The app that a program belongs to. Empty for one that is not in an app.
+fn app_around(program: str) -> str {
+    let parts = program.split("/Contents/MacOS/")
+    if parts.len() < 2 { "" } else { parts[0].clone() }
+}

@@ -1,0 +1,35 @@
+/// The time of day the way the settings and the Mac want it written.
+namespace clocks
+
+/// Whether the clocks count to 24: what the settings say, else what the Mac does.
+pub fn counts_to_24(p: prefs.Table, w: world.World) -> bool {
+    match p.word(prefs.CLOCK_FORMAT) {
+        "twentyFour" => true
+        "twelve" => false
+        _ => !w.here.dates.time.contains("a")
+    }
+}
+
+pub fn instant_of(at: f64) -> std.time.Timestamp { std.time.Timestamp { ns: (at * 1_000_000_000.0).round().to_i64() } }
+
+fn clock_now(p: prefs.Table, w: world.World) -> daylight.Clock {
+    daylight.Clock { t: instant_of(w.now()), zone: w.here.zone.clone(), twenty_four: counts_to_24(p, w) }
+}
+
+fn parts_now(p: prefs.Table, w: world.World) -> daylight.ClockParts {
+    daylight.clock_parts(w.here.zone, instant_of(w.now()), counts_to_24(p, w))
+}
+
+/// "9:41 AM" in the zone of this Mac, and a time of day on its own the same way.
+fn clock_at(t: std.time.Timestamp, p: prefs.Table, w: world.World) -> str { daylight.clock_text(w.here.zone, t, counts_to_24(p, w)) }
+fn time_text(time: daylight.ClockTime, p: prefs.Table, w: world.World) -> str {
+    time.text(w.here.zone, instant_of(w.now()), counts_to_24(p, w))
+}
+
+fn is_today(t: std.time.Timestamp, w: world.World) -> bool { daylight.same_day(w.here.zone, t, instant_of(w.now())) }
+
+/// A date by a form of letters, in the zone and the language of this Mac.
+fn dated(w: world.World, form: str) -> str { almanac.date_text(w.now(), w.here.zone, w.here.dates, form) }
+
+/// The day, counted from 1970.
+pub fn today(w: world.World) -> i64 { almanac.wall(w.here.zone, w.now()).day }

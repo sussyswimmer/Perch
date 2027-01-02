@@ -1,0 +1,17 @@
+/// The colours of the song, for the whole dock.
+namespace music
+
+/// The look a cover gives. In the film's look the song gives only lightness: the bar and the tiles become
+/// greys as light as its colours, and the accent is white. The corners and the edge stay the Space's own.
+pub fn song_look(cover: layout.Look, space: layout.Look) -> layout.Look {
+    layout.Look { radius: space.radius, border: space.border, bar_hex: level(cover.bar_hex), tile_hex: level(cover.tile_hex), mono: true, accent_hex: "#FFFFFF", ..cover.clone() }
+}
+
+priv fn level(hex: str) -> str { layout.Rgb.grey(layout.Rgb.hex(hex).luminance().clamp(0.0, 1.0)).to_hex() }
+
+/// The look to show instead of the Space's own, while the person wants it and there is a cover.
+pub fn State.song_look(s: State, p: prefs.Table, space: layout.Look) -> Option<layout.Look> {
+    if !p.flag(prefs.MUSIC_SONG_THEME) { return .None }
+    let cover = s.cover_look ?? return .None
+    .Some(song_look(cover, space))
+}

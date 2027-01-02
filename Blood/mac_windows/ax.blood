@@ -1,0 +1,83 @@
+/// The Accessibility functions of macOS, as they are.
+///
+/// Each call is a question to another app, which answers when it has time. So every one of them
+/// belongs on a worker, and every element asked gets a limit for how long the answer may take.
+namespace mac_windows
+
+/// A point or a size: two numbers, and macOS tells them apart by the kind given with them.
+@repr(C) @derive(Copy)
+pub struct Pair { pub a: f64 = 0.0, pub b: f64 = 0.0 }
+
+/// CFRange: where a selection starts and how long it is.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Span { pub start: i64 = 0, pub length: i64 = 0 }
+
+pub shareable extern service Ax {
+    fn trusted() -> bool = "AXIsProcessTrusted"
+    fn trusted_with(options: Option<mac.Obj>) -> bool = "AXIsProcessTrustedWithOptions"
+    fn app(pid: i32) -> Option<mac.Obj> = "AXUIElementCreateApplication"
+    fn everything() -> Option<mac.Obj> = "AXUIElementCreateSystemWide"
+    fn limit(e: mac.Obj, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout"
+    fn get(e: mac.Obj, name: mac.Obj, mut out: Option<mac.Obj>) -> i32 = "AXUIElementCopyAttributeValue"
+    fn get_many(e: mac.Obj, names: mac.Obj, options: u32, mut out: Option<mac.Obj>) -> i32 = "AXUIElementCopyMultipleAttributeValues"
+    fn set(e: mac.Obj, name: mac.Obj, value: mac.Obj) -> i32 = "AXUIElementSetAttributeValue"
+    fn can_set(e: mac.Obj, name: mac.Obj, mut out: u8) -> i32 = "AXUIElementIsAttributeSettable"
+    fn actions(e: mac.Obj, mut out: Option<mac.Obj>) -> i32 = "AXUIElementCopyActionNames"
+    fn act(e: mac.Obj, name: mac.Obj) -> i32 = "AXUIElementPerformAction"
+    fn pid(e: mac.Obj, mut pid: i32) -> i32 = "AXUIElementGetPid"
+    fn at(e: mac.Obj, x: f32, y: f32, mut out: Option<mac.Obj>) -> i32 = "AXUIElementCopyElementAtPosition"
+    fn element_type() -> u64 = "AXUIElementGetTypeID"
+    fn value_type() -> u64 = "AXValueGetTypeID"
+    fn type_of(o: mac.Obj) -> u64 = "CFGetTypeID"
+    fn pair(v: mac.Obj, kind: u32, mut out: Pair) -> bool = "AXValueGetValue"
+    fn span(v: mac.Obj, kind: u32, mut out: Span) -> bool = "AXValueGetValue"
+    fn of_pair(kind: u32, v: Pair) -> Option<mac.Obj> = "AXValueCreate"
+    /// The window server's number for a window. No kit declares it, so it is found by name.
+    @indirect fn number(at: u64, e: mac.Obj, mut out: u32) -> i32
+}
+
+priv const POINT: u32 = 1
+priv const SIZE: u32 = 2
+priv const RANGE: u32 = 4
+
+/// What every call about another app's windows needs.
+pub layer Reach = { Ax, Shared, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe }
+
+/// How another app took a question or an order.
+@derive(Copy, Eq, Show)
+pub enum Said {
+    Done
+    /// The app did not answer in time.
+    Busy
+    /// The window or button is no longer there.
+    Gone
+    /// Perch has no Accessibility permission.
+    NotAllowed
+    /// Anything else: usually that the element has no such thing. The number is macOS's own.
+    Refused { code: i32 }
+}
+
+pub fn said(code: i32) -> Said {
+    match code {
+        0 => .Done
+        -25204 => .Busy
+        -25202 => .Gone
+        -25211 => .NotAllowed
+        _ => .Refused { code }
+    }
+}
+
+/// True when more questions to the same element are no use for now.
+pub fn Said.is_silent(s: Said) -> bool { s is .Busy | .Gone }
+
+/// True when Perch has the Accessibility permission. macOS answers at once. Any thread.
+pub fn is_trusted() -> bool needs { Ax } { Ax.trusted() }
+
+/// The same, and when it has not, macOS shows its own question with the way to the settings. Any thread.
+pub fn ask_for_trust() -> bool needs { Reach } {
+    mac.pooled() {
+        let options = mac.Value.new_dict(mac.Value.dict_cls())
+        if mac.ns("AXTrustedCheckOptionPrompt") is .Some(key) { mac.Value.put(options, mac.yes_no(true), key) }
+        Ax.trusted_with(.Some(options))
+    }
+}

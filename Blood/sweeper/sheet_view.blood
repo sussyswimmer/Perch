@@ -1,0 +1,42 @@
+/// The question before anything moves: every path with its size, the total, and the only button that
+/// acts.
+namespace sweeper
+
+const SHEET_W: f32 = 600.0
+
+/// It lies over the whole window and takes every key and click, as a sheet of the system does.
+fn sheet(one: Sheet, mut v: ui.View<Msg>) {
+    let q = one.question
+    let behind = v.style(ui.Style { overlay: true, bg: .Some(film.GROUND.veil(film.BLACK, 0.4)) })
+    v.col("sheet", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: behind }) { mut v =>
+        let face = ui.Style { bg: .Some(film.GROUND.fill()), border_w: 1.0, border: .Some(film.GROUND.white(film.STRONG)), radius: film.RADIUS_L, squircle: true, pad: ui.Insets.all(28.0), shadow_blur: 40.0, shadow_dy: 16.0, shadow_alpha: 0.5 }
+        v.col("face", ui.Box { w: .Fixed { pt: SHEET_W }, h: .Hug, style: v.style(face) }) { mut v =>
+            film.heading(mut v, "title", q.title, 18.0)
+            v.spacer("gap-1", .Fill, .Fixed { pt: 6.0 })
+            film.words(mut v, "total", q.total, 13.0, film.GROUND, film.SECONDARY)
+            v.spacer("gap-2", .Fill, .Fixed { pt: 20.0 })
+            v.scroll("paths", ui.Box { w: .Fill, h: .Fixed { pt: 260.0 }, pad: ui.Insets.xy(0.0, 8.0), style: v.style(film.pane_style(film.WELL, film.RADIUS_M)) }) { mut v =>
+                for i in 0..q.lines.len() {
+                    let line = q.lines[i].clone()
+                    let inner = line.size.is_empty()
+                    v.row_at("line", i, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets { left: if inner { 26.0 } else { 12.0 }, top: 5.0, right: 12.0, bottom: 5.0 } }) { mut v =>
+                        let size_w = v.measure_text(line.size, ui.Font.sized(12.0, ui.FACE_MONO)).ceil()
+                        let room = SHEET_W - 56.0 - 24.0 - 20.0 - size_w - if inner { 14.0 } else { 0.0 }
+                        mono(mut v, "path", middle(mut v, line.path, 11.5, room), 11.5, if inner { film.LABEL } else { 1.0 }, film.WELL)
+                        v.describe_label(line.path)
+                        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                        if !inner { mono(mut v, "size", line.size, 12.0, film.SECONDARY, film.WELL) }
+                    }
+                }
+            }
+            v.spacer("gap-3", .Fill, .Fixed { pt: 24.0 })
+            v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .End }) { mut v =>
+                lined(mut v, "no", "Cancel", Quiet { height: 40.0, still: true }, .No)
+                solid(mut v, "yes", "Move to Trash", 40.0, true, .Yes)
+            }
+        }
+        v.key(.Escape, ui.Mods {}, .No)
+        v.key(.Enter, ui.Mods {}, .Yes)
+    }
+    v.describe_label(q.title)
+}

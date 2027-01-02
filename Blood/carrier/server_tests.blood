@@ -1,0 +1,285 @@
+namespace carrier
+
+priv const KEY: str = "00112233445566778899aabbccddeeff"
+
+priv fn rules(look: str = "courier") -> Rules { Rules { key: KEY.clone(), folder: "/p", look: look.clone(), mac: "Tom's <Mac>" } }
+
+priv fn asked(head: str) -> Option<Request> { read_head(std.bytes.of_str(head)) }
+
+priv fn deal(head: str) -> Deal {
+    match asked(head) { .Some(r) => route(r, rules()), .None => .Say(sorry(400, "no request")) }
+}
+
+priv fn status(d: Deal) -> i64 { match d { .Say(r) => r.status, _ => 0 } }
+
+priv fn text(r: Reply) -> str { std.text.from_utf8_lossy(r.body) }
+
+test "a request is its line, its words and its headers" {
+    let r = asked("POST /send?k=abc&name=My%20Cat.jpg&n=3&n=4&empty&plus=a+b#part HTTP/1.1\r\nHost: mac\r\nContent-Length:  12 \r\nX-A: one\r\nx-a: two") ?? Request { method: "", path: "" }
+    assert r.method == "POST" && r.path == "/send"
+    assert r.word("k") == .Some("abc")
+    assert r.word("name") == .Some("My Cat.jpg")
+    assert r.word("n") == .Some("4")
+    assert r.word("empty") == .Some("")
+    assert r.word("plus") == .Some("a+b")
+    assert r.word("other") == .None
+    assert r.length() == .Some(12)
+    assert r.header("x-a") == .Some("two")
+}
+
+test "what is no request is none" {
+    for head in ["", " ", "GET", "\r\nGET / HTTP/1.1", "\u{0}\u{1}"] { assert asked(head) == .None }
+    // The version may be missing, and more spaces than one do not count.
+    assert (asked("GET   /") ?? Request { method: "", path: "" }).path == "/"
+}
+
+test "percent signs that stand for nothing stay, and text that is none is left out" {
+    let r = asked("GET /%2e%2E/x?a=%zz&b=%4&c=%&d=%ff%fe&%6b=v HTTP/1.1") ?? Request { method: "", path: "" }
+    assert r.path == "/../x"
+    assert r.word("a") == .Some("%zz")
+    assert r.word("b") == .Some("%4")
+    assert r.word("c") == .Some("%")
+    assert r.word("d") == .Some("")
+    assert r.word("k") == .Some("v")
+}
+
+test "the end of the head is found wherever it is cut" {
+    let whole = std.bytes.of_str("GET / HTTP/1.1\r\nA: b\r\n\r\nrest")
+    for at in 1..whole.len() {
+        let v = Visit.new("a", 0.0)
+        let first = v.hear(whole[0..at], 1.0)
+        if at >= 24 {
+            assert first == .Asked { rest: whole[24..at].to_vec() }
+        } else {
+            assert first == .More
+            assert v.hear(whole[at..whole.len()], 1.0) == .Asked { rest: std.bytes.of_str("rest") }
+        }
+        assert (v.asked ?? Request { method: "", path: "" }).header("a") == .Some("b")
+    }
+}
+
+test "a head without an end is dropped once it is too long" {
+    let v = Visit.new("a", 0.0)
+    let piece: Vec<u8> = [65u8 for _ in 0..16_384]
+    assert v.hear(piece, 1.0) == .More
+    assert v.hear(piece, 1.0) == .More
+    assert v.hear([65], 1.0) == .Nonsense
+    // Long headers that do end are a request like any other.
+    let long = std.bytes.of_str("GET / HTTP/1.1\r\nA: ${std.text.repeat("x", 30_000)}\r\n\r\n")
+    let w = Visit.new("a", 0.0)
+    assert w.hear(long, 1.0) == .Asked { rest: [] }
+}
+
+test "without the key there is only a refusal" {
+    for k in ["", "?k=", "?k=0011", "?k=${KEY}0", "?k=00112233445566778899aabbccddeefe", "?K=${KEY}", "?k=${KEY}&k=x"] {
+        for name in ["/", "/index.html"] {
+            let d = deal("GET ${name}${k} HTTP/1.1")
+            assert status(d) == 403
+            if d is .Say(r) { assert r.kind == HTML && text(r).contains("This code is old") && !text(r).contains(KEY) }
+        }
+        assert status(deal("GET /hello${k} HTTP/1.1")) == 403
+        assert status(deal("GET /manifest.webmanifest${k} HTTP/1.1")) == 403
+        // The size is not even looked at.
+        assert status(deal("POST /send${k} HTTP/1.1")) == 403
+        assert status(deal("POST /send${k} HTTP/1.1\r\nContent-Length: 5")) == 403
+    }
+}
+
+test "a server without a key lets nobody in" {
+    let r = asked("GET /?k= HTTP/1.1") ?? Request { method: "", path: "" }
+    assert status(route(r, Rules { key: "", folder: "/p", look: "courier", mac: "" })) == 403
+    assert !same("", "")
+    assert same("ab", "ab") && !same("ab", "aB") && !same("ab", "abc") && !same("abc", "ab")
+}
+
+test "with the key the page, its app file and a greeting" {
+    assert deal("GET /?k=${KEY} HTTP/1.1") == .Page
+    assert deal("GET /index.html?k=${KEY}&x=1 HTTP/1.1") == .Page
+    if deal("GET /hello?k=${KEY} HTTP/1.1") is .Say(r) {
+        assert r.status == 200 && r.kind == "application/json"
+        assert text(r) == "{\"mac\":\"Tom's <Mac>\",\"style\":\"courier\"}"
+    }
+    if deal("GET /manifest.webmanifest?k=${KEY} HTTP/1.1") is .Say(r) {
+        assert r.status == 200 && r.kind == "application/manifest+json"
+        assert text(r).contains("\"start_url\":\"/?k=${KEY}\"") && text(r).contains("\"src\":\"/icon.png\"")
+    }
+}
+
+test "the fonts, the lines and the icon need no key, and nothing else is there" {
+    assert deal("GET /icon.png HTTP/1.1") == .Icon
+    assert deal("GET /line-field.js HTTP/1.1") == .File { name: "line-field.js", kind: "text/javascript; charset=utf-8" }
+    assert deal("GET /jetbrains-mono.woff2?x HTTP/1.1") == .File { name: "jetbrains-mono.woff2", kind: "font/woff2" }
+    let k = "?k=${KEY}"
+    for line in [
+        "GET /../../etc/passwd${k}", "GET /%2e%2e/%2e%2e/etc/passwd${k}", "GET /./index.html${k}", "GET //index.html${k}", "GET /index.html/${k}"
+        "GET /INDEX.HTML${k}", "GET /OFL-jetbrainsmono.txt${k}", "GET /%2Fline-field.js", "GET ..${k}", "GET *", "GET http://other/${k}", "GET ${k}"
+        "HEAD /${k}", "get /${k}", "PUT /send${k}", "GET /send${k}", "POST /${k}", "DELETE /send${k}", "OPTIONS /send", "POST /send/${k}"
+    ] { assert status(deal("${line} HTTP/1.1\r\nContent-Length: 4")) == 404 }
+}
+
+test "a picture has to come with its size" {
+    let send = "POST /send?k=${KEY} HTTP/1.1"
+    for length in ["", "Content-Length: 0", "Content-Length: -5", "Content-Length: 5x", "Content-Length: 0x10", "Content-Length: 1.5", "Content-Length:", "Content-Length: 99999999999999999999", "Content-Length : 5", "Transfer-Encoding: chunked", "Content-Length: 5\r\nContent-Length: none"] {
+        assert status(deal("${send}\r\n${length}")) == 411
+    }
+    assert deal("${send}\r\nContent-Length: 314572800") == .Take { length: 314_572_800 }
+    assert status(deal("${send}\r\nContent-Length: 314572801")) == 413
+    assert deal("${send}\r\nCONTENT-LENGTH: 7\r\nTransfer-Encoding: chunked") == .Take { length: 7 }
+}
+
+test "the disk keeps a gigabyte besides the picture" {
+    assert without_room(.Some(1_000_000_010), 10) == .None
+    assert (without_room(.Some(1_000_000_009), 10) ?? not_here()).status == 507
+    assert without_room(.None, 10) == .None
+}
+
+test "only pictures are kept, and none with an enormous claim" {
+    assert unfit(Seen { ending: .Some("jpeg"), wide: 4000, tall: 3000 }) == .None
+    assert unfit(Seen { ending: .Some("png"), wide: 40_000, tall: 3_000 }) == .None
+    assert unfit(Seen { ending: .None, wide: 10, tall: 10 }) == .Some(no_picture())
+    for (w, h) in [(0i64, 10i64), (10, 0), (-1, 10), (40_001, 1), (1, 40_001), (40_000, 3_001), (12_000, 12_000)] {
+        assert unfit(Seen { ending: .Some("png"), wide: w, tall: h }) == .Some(too_many_pixels())
+    }
+}
+
+test "more than the named size is left out, also a second request behind it" {
+    let v = Visit.new("a", 0.0)
+    let head = "POST /send?k=${KEY} HTTP/1.1\r\nContent-Length: 4\r\n\r\n"
+    let came = v.hear(std.bytes.of_str("${head}abcdGET /?k=${KEY} HTTP/1.1\r\n\r\n"), 1.0)
+    let Option.Some(r) = v.asked.clone() else { assert false; return }
+    assert route(r, rules()) == .Take { length: 4 }
+    v.expect(4, 1.0)
+    assert !v.is_whole()
+    if came is .Asked { rest } { assert v.part(rest.len(), 1.0) == 4 } else { assert false }
+    assert v.is_whole()
+    assert v.part(100, 1.0) == 0
+}
+
+test "a picture in pieces is whole at its last byte" {
+    let v = Visit.new("a", 0.0)
+    v.expect(10, 0.0)
+    assert v.part(0, 1.0) == 0
+    assert v.part(4, 1.0) == 4
+    assert v.part(5, 1.0) == 5
+    assert !v.is_whole()
+    assert v.part(5, 1.0) == 1
+    assert v.is_whole()
+}
+
+test "every device has so long and no longer" {
+    let v = Visit.new("a", 100.0)
+    let _ = v.hear([71], 107.0)
+    // A byte now and then does not give more time for the head.
+    assert !v.is_late(107.9) && v.is_late(108.0)
+    let _ = v.hear(std.bytes.of_str("ET / HTTP/1.1\r\n\r\n"), 107.0)
+    assert !v.is_late(136.9) && v.is_late(137.0)
+    v.expect(1_000_000, 110.0)
+    for i in 0..8 { let _ = v.part(1, 110.0 + i.to_f64() * 10.0) }
+    assert !v.is_late(189.9) && v.is_late(190.0)
+    v.say(not_here())
+    assert v.stage == .Answer && v.ends() == 210.0
+}
+
+test "the answer goes out in as many pieces as it takes, and then nothing more is heard" {
+    let v = Visit.new("a", 0.0)
+    v.say(received("Beach.jpeg", "comet"))
+    let all = v.answer.len()
+    assert !v.went(10, 1.0)
+    assert v.sent == 10 && v.stage == .Answer
+    assert v.went(all - 10, 1.0)
+    assert v.stage == .Leaving && v.answer.is_empty() && v.is_late(3.0)
+}
+
+test "one device cannot take all places" {
+    let mine: Vec<str> = ["a" for _ in 0..7]
+    assert has_place([], "a") && has_place(mine, "a")
+    mine.push("a")
+    assert !has_place(mine, "a") && has_place(mine, "b")
+    let all: Vec<str> = ["h${i}" for i in 0..24]
+    assert !has_place(all, "new")
+}
+
+test "an answer over the line" {
+    let out = std.text.from_utf8_lossy(sorry(507, "This Mac is almost out of disk space.").bytes())
+    let (head, body) = cut(out, "\r\n\r\n")
+    let lines: Vec<str> = [l.clone() for l in head.split("\r\n")]
+    assert lines[0..7].to_vec() == [
+        "HTTP/1.1 507 Insufficient Storage", "Content-Type: application/json", "Content-Length: 49", "Connection: close", "Cache-Control: no-store"
+        "X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer"
+    ]
+    assert lines[7].starts_with("Content-Security-Policy: default-src 'self'; ") && lines[7].ends_with("frame-ancestors 'none'")
+    assert body == .Some("{\"error\":\"This Mac is almost out of disk space.\"}")
+    let r = Reply { status: 200, kind: "image/png", body: [1, 2], keeps: true }
+    assert std.text.from_utf8_lossy(r.bytes()).contains("Cache-Control: public, max-age=86400\r\n")
+}
+
+test "nothing from outside can add a line to an answer" {
+    let r = asked("GET /hello?k=${KEY} HTTP/1.1") ?? Request { method: "", path: "" }
+    if route(r, Rules { key: KEY.clone(), folder: "", look: "courier", mac: "A\r\nSet-Cookie: x" }) is .Say(a) {
+        assert !std.text.from_utf8_lossy(a.bytes()).contains("\nSet-Cookie")
+    }
+}
+
+test "the page gets the key and the name, and the name is only text there" {
+    assert text(page("<html data-key=\"__KEY__\" data-mac=\"__MAC__\">__KEY__", "ab", "T&J \"'<b>")) == "<html data-key=\"ab\" data-mac=\"T&amp;J &quot;&#39;&lt;b&gt;\">ab"
+}
+
+test "a name from outside is only ever a name" {
+    let utc = time.TimeZone.utc()
+    for (sent, name) in [
+        ("Beach.jpg", "Beach"), ("../../.ssh/authorized_keys", "authorized_keys"), ("/etc/passwd", "passwd"), ("a/b/c.png/", "c"), ("..", "Picture 2026-01-02 at 03.04.05")
+        (".hidden", "hidden"), ("IMG_0012 (2).HEIC", "IMG_0012 (2)"), ("a:b\\c\u{0}d\ne.png", "abcde"), ("Caf\u{e9} \u{732b}.jpeg", "Caf\u{e9} \u{732b}"), ("  x  .png", "x")
+        ("", "Picture 2026-01-02 at 03.04.05"), ("image.jpg", "Picture 2026-01-02 at 03.04.05"), ("IMAGE.PNG", "Picture 2026-01-02 at 03.04.05"), ("\u{1f431}.png", "Picture 2026-01-02 at 03.04.05")
+    ] { assert base_name(sent, 1_767_323_045.0, utc) == name }
+    assert base_name("${std.text.repeat("x", 300)}.png", 0.0, utc) == std.text.repeat("x", 80)
+}
+
+test "no file is written over" {
+    let there: Vec<str> = []
+    for want in ["/p/Beach.jpeg", "/p/Beach 2.jpeg", "/p/Beach 3.jpeg"] {
+        let path = free_path("/p", "Beach", "jpeg", { p => there.contains(p) })
+        assert path == want
+        there.push(path)
+    }
+}
+
+test "pictures sent together belong together" {
+    let r = asked("POST /send?batch=${std.text.repeat("b", 90)}&n=250 HTTP/1.1") ?? Request { method: "", path: "" }
+    assert batch_of(r, "own") == std.text.repeat("b", 64)
+    assert count_of(r) == 99
+    let bare = asked("POST /send?n=-4 HTTP/1.1") ?? Request { method: "", path: "" }
+    assert batch_of(bare, "own") == "own" && count_of(bare) == 1
+    assert count_of(asked("POST /send?n=many HTTP/1.1") ?? Request { method: "", path: "" }) == 1
+}
+
+test "a batch keeps its arrival while another is picked for each new one" {
+    let l = Looks {}
+    let all = offered(false)
+    assert l.style("comet", "a", all, 1) == "comet"
+    assert l.style(SHUFFLE, "a", all, 1) == "signal"
+    assert l.style(SHUFFLE, "a", all, 2) == "signal"
+    assert l.style(SHUFFLE, "b", all, 5) == "comet"
+    for i in 0..23 { let _ = l.style(SHUFFLE, "x${i}", all, 0) }
+    // The oldest is forgotten after 24 others.
+    assert l.style(SHUFFLE, "a", all, 2) == "comet"
+}
+
+test "the arrivals and their names" {
+    assert offered(false) == [Style.Courier, Style.Signal, Style.Comet]
+    assert offered(true).len() == 5
+    let p = prefs.Table.new()
+    assert look_of(p, offered(true)) == "courier"
+    p.set_word(prefs.PORTAL_STYLE, "glass")
+    assert look_of(p, offered(true)) == "glass" && look_of(p, offered(false)) == "courier"
+    p.set_word(prefs.PORTAL_STYLE, "rocket")
+    assert look_of(p, offered(true)) == "courier"
+    p.set_flag(prefs.PORTAL_SHUFFLE, true)
+    assert look_of(p, offered(true)) == "shuffle"
+}
+
+test "the folder for pictures" {
+    let p = prefs.Table.new()
+    assert folder_of(p, "/Users/me") == "/Users/me/Pictures/Perch"
+    p.set_word(prefs.CARRIER_FOLDER, "/Volumes/Big")
+    assert folder_of(p, "/Users/me") == "/Volumes/Big"
+}

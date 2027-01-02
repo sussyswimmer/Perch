@@ -1,0 +1,24 @@
+namespace mac_system
+
+test "AirDrop signs the third field" {
+    assert airdrop_signed(std.bytes.of_str("0081;66aa;sharingd;1234"))
+    assert airdrop_signed(std.bytes.of_str("0081;;AirDrop;"))
+    assert !airdrop_signed(std.bytes.of_str("0081;66aa;Safari;sharingd"))
+    assert !airdrop_signed(std.bytes.of_str("0081;sharingd"))
+    assert !airdrop_signed([])
+}
+
+@target(os: "macos")
+test "an attribute can be hung on a file and taken off again" {
+    provide { Basic, Urls, Attributes, std.sys.SystemFs } {
+        let path = "${temporary_folder()}/perch-attribute-test"
+        std.sys.Fs.write(path, [120]) catch { _ => return }
+        assert attribute(path, "dev.perch.test") is .None
+        assert set_attribute(path, "dev.perch.test", .Some([1, 2, 3]))
+        assert attribute(path, "dev.perch.test") == .Some([1, 2, 3])
+        assert set_attribute(path, "dev.perch.test", .None)
+        assert attribute(path, "dev.perch.test") is .None
+        assert !came_from_airdrop(path) && !is_screenshot(path)
+        std.sys.Fs.remove(path) catch { _ => () }
+    }
+}

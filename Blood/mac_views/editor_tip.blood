@@ -1,0 +1,123 @@
+/// What a name in a sheet stands for, shown over it while the pointer rests there.
+namespace mac_views
+
+/// How long the pointer rests on a name before its value comes, as with a tooltip.
+priv const RESTS: f64 = 0.35
+/// The widest text that is shown whole.
+priv const WIDEST: f64 = 260.0
+const TIP_FACE: Face = Face { size: 12.0, weight: .Medium, cut: .Digits }
+
+/// A name in the text: where it is, where it is drawn and what it stands for.
+struct Named { rest: Rest, text: str, at: Spot }
+
+/// The box and the text in it, both owned by the caller. The pointer passes through to the text
+/// under it.
+fn new_tip() -> (mac.Obj, mac.Obj) needs { EditorWork } {
+    let box = new_pass() ?? new_line(LIFTED)
+    if Views.layer(box) is .Some(l) {
+        Layers.set_ground(l, .Some(flat(LIFTED)))
+        Layers.set_corner(l, 6.0)
+        Layers.set_curve(l, word("continuous"))
+        Layers.set_edge(l, 1.0)
+        Layers.set_edge_ink(l, .Some(flat(RULE)))
+    }
+    let label = new_label(TIP_FACE)
+    Views.add(box, label)
+    mac.Value.release(label)
+    Views.set_hidden(box, true)
+    (box, label)
+}
+
+/// The name under a place of the text.
+priv fn named_at(home: mac.Obj, x: f64, y: f64) -> Option<Named> needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return .None }
+    if x >= divider_of(home, Views.bounds(home).size.width) || Fields.composing(d.text) { return .None }
+    let at = Typing.place_at(d.text, objc.CgPoint.new(x, y))
+    let found = in_sheet<(u64, u64, u64, Vec<Meaning>)>(home) { mut s =>
+        let line = line_at(s.starts, at)
+        let known: Vec<Meaning> = if line < s.lines.len() { s.lines[line].meanings.clone() } else { [] }
+        (line, s.starts[line], s.total, known)
+    }
+    let .Some((line, start, total, known)) = found else { return .None }
+    for m in known {
+        let .Some(r) = stretch_in(start, m.at, m.count, total) else { continue }
+        // A little taller and wider than the letters, so the pointer need not be exact.
+        for f in frames_of(d.text, r) {
+            let wide = Spot { x: f.x - 1.0, y: f.y - 2.0, width: f.width + 2.0, height: f.height + 4.0 }
+            if wide.holds(x, y) { return .Some(Named { rest: Rest { line, at: r }, text: m.text.clone(), at: f }) }
+        }
+    }
+    .None
+}
+
+/// A stretch of a line as a place in a text of `total` units. Nothing when it does not fit.
+fn stretch_in(start: u64, at: u64, count: u64, total: u64) -> Option<Range> {
+    if start > total || at > total - start || count > total - start - at || count == 0 { return .None }
+    .Some(Range { start: start + at, count })
+}
+
+/// The pointer moved over the text, or left it.
+fn rest_at(home: mac.Obj, place: Option<(f64, f64)>) needs { EditorWork } {
+    let found: Option<Named> = match place { .Some(p) => named_at(home, p.0, p.1), .None => .None }
+    let .Some(n) = found else { hide_tip(home); return }
+    if in_sheet<Option<Rest>>(home, { mut s => s.resting }) == .Some(.Some(n.rest)) { return }
+    hide_tip(home)
+    let _ = in_sheet<()>(home, { mut s => s.resting = .Some(n.rest) })
+    step_once(home, TIP, RESTS)
+}
+
+/// The pointer has rested: the value comes if it is still on the same name.
+fn show_rested(home: mac.Obj) needs { EditorWork } {
+    let .Some(.Some(rest)) = in_sheet<Option<Rest>>(home, { mut s => s.resting }) else { return }
+    let .Some(d) = desk_of(home) else { return }
+    if Views.window(home) is .Some(w) {
+        let p = Views.from_view(d.text, Typing.pointer_in(w), .None)
+        if named_at(home, p.x, p.y) is .Some(n) { if n.rest == rest { show_tip(home, n.text, n.at); return } }
+    }
+    let _ = in_sheet<()>(home, { mut s => s.resting = .None })
+}
+
+priv fn show_tip(home: mac.Obj, text: str, over: Spot) needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return }
+    Fields.set_text(d.tip_text, word(text))
+    let fit = Rows.needs_room(d.tip_text)
+    let (w, h) = (fit.width.ceil().min(WIDEST), fit.height.ceil())
+    Views.set_frame(d.tip_text, objc.CgRect.new(8.0, 4.0, w, h))
+    let at = tip_place(over, w + 16.0, h + 8.0, divider_of(home, Views.bounds(home).size.width), Typing.in_sight(d.text).origin.y)
+    Views.set_frame(d.tip, at.rect())
+    // Answers are added as lines are, so the tip goes back to the top each time.
+    Views.add_beside(d.text, d.tip, 1, .None)
+    Views.set_hidden(d.tip, false)
+}
+
+/// Above the name, or under it where there is no room above, and left of the answers.
+fn tip_place(over: Spot, width: f64, height: f64, divider: f64, top: f64) -> Spot {
+    let x = over.x.min((divider - SHEET_GAP - width).max(SHEET_LEFT))
+    let above = over.y - height - 3.0
+    let y = if above < top + 2.0 { over.y + over.height + 3.0 } else { above }
+    Spot { x: x.round(), y: y.round(), width, height }
+}
+
+fn hide_tip(home: mac.Obj) needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return }
+    drop_step(home, TIP)
+    let _ = in_sheet<()>(home, { mut s => s.resting = .None })
+    if !Views.hidden(d.tip) { Views.set_hidden(d.tip, true) }
+}
+
+/// Shows what the first name on a line stands for, as the pointer would, and gives it. For
+/// pictures of the app. For the loop only.
+pub fn show_meaning(v: Native, line: u64) -> Option<str> needs { EditorWork } {
+    let .Some(home) = v.obj() else { return .None }
+    let .Some(d) = desk_of(home) else { return .None }
+    let first = in_sheet<Option<(u64, u64, Meaning)>>(home) { mut s =>
+        if line >= s.lines.len() || s.lines[line].meanings.is_empty() { Option.None }
+        else { Option.Some((s.starts[line], s.total, s.lines[line].meanings[0].clone())) }
+    }
+    let .Some(.Some((start, total, m))) = first else { return .None }
+    let .Some(r) = stretch_in(start, m.at, m.count, total) else { return .None }
+    let frames = frames_of(d.text, r)
+    if frames.is_empty() { return .None }
+    show_tip(home, m.text, frames[0])
+    .Some(m.text.clone())
+}

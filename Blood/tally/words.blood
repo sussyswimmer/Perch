@@ -1,0 +1,164 @@
+/// The words a sheet reads for itself.
+namespace tally
+
+/// Words the parser reads: "20 is 10% of what", "3 weeks from today", "5 km in miles".
+@derive(Copy, Eq, Show, std.Enum, std.EnumTag)
+priv enum Keyword {
+    In, To, As, Into, Cast, Of, On, Off, Is, What, If, At
+    Remainder, Fraction, Fractions, Dec, Decimal, Decimals, Number
+    // Functions: "larger of 100 and 200", "half of 175", "10 permutation 3".
+    Larger, Largest, Bigger, Biggest, Greater, Max, Maximum, Smaller, Smallest, Lesser, Minimum
+    Half, Midpoint, Between, And, Random, Gcd, Gcf, Hcf, Lcm, Permutation, Permutations, Npr
+    Combination, Combinations, Choose, Ncr, Clamp
+    // Dates: "3 weeks from today", "2 weeks ago", "days until June 20", "now as unix".
+    From, After, Before, Ago, Since, Until, Till, Til, Workdays, Weekdays, Date, Unix, Timestamp, Iso
+}
+
+/// The keywords that also start a remark: "at Hilton", "to Hanoi", "of rice", "and drinks".
+fn Keyword.is_place(k: Keyword) -> bool { k is .At | .To | .Of | .On | .In | .Off | .From | .After | .Before | .Into | .As | .And }
+
+priv fn every_keyword() -> Map<str, Keyword> {
+    let out = Map.new<str, Keyword>()
+    for k in Keyword.values() { out.insert(k.name(), k) }
+    out
+}
+
+priv const KEYWORDS: Map<str, Keyword> = every_keyword()
+
+priv fn op_word(low: str) -> Option<Op> {
+    match low {
+        "plus" => .Some(.Plus)
+        "minus" => .Some(.Minus)
+        "times" | "x" => .Some(.Times)
+        "mod" | "modulo" => .Some(.Mod)
+        "per" => .Some(.Divide)
+        _ => .None
+    }
+}
+
+priv fn scale_word(low: str) -> Option<f64> {
+    match low {
+        "thousand" => .Some(1e3)
+        "million" | "millions" | "mil" | "mn" => .Some(1e6)
+        "billion" | "billions" | "bn" => .Some(1e9)
+        "trillion" => .Some(1e12)
+        _ => .None
+    }
+}
+
+priv fn is_percent_word(low: str) -> bool { low == "percent" || low == "pct" || low == "percentage" }
+
+/// Operators of more than one word, the longest first where one is the end of another.
+priv const OP_PHRASES: [(str, Op); 4] = [
+    ("raised to the power of", .Power), ("to the power of", .Power), ("multiplied by", .Times), ("divided by", .Divide)
+]
+
+priv fn in_op_phrase(low: str) -> bool {
+    low == "raised" || low == "to" || low == "the" || low == "power" || low == "of" || low == "multiplied" || low == "by" || low == "divided"
+}
+
+/// What a subtotal line adds up. A subtotal takes the lines above it back to the nearest subtotal,
+/// heading or divider; a total takes them back to the nearest divider or total.
+@derive(Copy, Eq, Show)
+priv enum Sum { Subtotal, Total }
+
+priv fn sum_word(low: str) -> Option<Sum> {
+    match low {
+        "subtotal" | "sub total" | "sub-total" | "sum" => .Some(.Subtotal)
+        "total" | "grand total" => .Some(.Total)
+        _ => .None
+    }
+}
+
+/// What the total of a sheet shows.
+@derive(Copy, Eq, Show, std.Enum, std.Json)
+pub enum TotalMode { Sum, Average, Count, Median }
+
+priv fn mode_word(low: str) -> Option<TotalMode> {
+    match low {
+        "total" | "sum" | "subtotal" => .Some(.Sum)
+        "average" | "avg" | "mean" => .Some(.Average)
+        "median" => .Some(.Median)
+        "count" => .Some(.Count)
+        _ => .None
+    }
+}
+
+/// After "10x" they say how strong a thing is, not how many there are.
+priv fn is_strength(low: str) -> bool { low == "zoom" || low == "magnification" }
+
+/// One of these after a "/" is what the price is for.
+priv fn is_single(low: str) -> bool {
+    match low {
+        "person" | "head" | "night" | "guest" | "kid" | "child" | "adult" | "student" | "ticket" | "seat" | "plate" | "box"
+            | "item" | "piece" | "room" | "class" | "nacht" | "karte" | "stück" | "người" | "đêm" | "vé" => true
+        _ => false
+    }
+}
+
+/// What these stand for is taken away, hyphen or not: "Trade-in - $$8,000", "3-day discount - $$50".
+priv fn is_deduction(low: str) -> bool {
+    match low {
+        "refund" | "rebate" | "discount" | "adjustment" | "trade-in" | "write-off" | "buy-back" | "cash-back" => true
+        _ => false
+    }
+}
+
+/// After "/" they say that what it is divided by is still to come: "$$600 / the 3 of us".
+priv fn is_lead_in(low: str) -> bool {
+    match low {
+        "the" | "a" | "an" | "all" | "my" | "our" | "your" | "their" | "his" | "her" | "these" | "those" | "about" | "around"
+            | "roughly" | "số" => true
+        _ => false
+    }
+}
+
+/// Time that is paid for each: "2 rooms x 3-night stay x $$180".
+priv fn lasts(low: str) -> bool {
+    match low {
+        "hour" | "hr" | "day" | "night" | "week" | "month" | "year" => true
+        _ => false
+    }
+}
+
+priv fn is_ordinal(low: str) -> bool { low == "st" || low == "nd" || low == "rd" || low == "th" }
+
+priv fn month_word(low: str) -> Option<i64> {
+    match low {
+        "january" | "jan" => .Some(1)
+        "february" | "feb" => .Some(2)
+        "march" | "mar" => .Some(3)
+        "april" | "apr" => .Some(4)
+        "may" => .Some(5)
+        "june" | "jun" => .Some(6)
+        "july" | "jul" => .Some(7)
+        "august" | "aug" => .Some(8)
+        "september" | "sep" | "sept" => .Some(9)
+        "october" | "oct" => .Some(10)
+        "november" | "nov" => .Some(11)
+        "december" | "dec" => .Some(12)
+        _ => .None
+    }
+}
+
+/// Sunday is 1.
+priv fn weekday_word(low: str) -> Option<i64> {
+    match low {
+        "sunday" => .Some(1)
+        "monday" => .Some(2)
+        "tuesday" => .Some(3)
+        "wednesday" => .Some(4)
+        "thursday" => .Some(5)
+        "friday" => .Some(6)
+        "saturday" => .Some(7)
+        _ => .None
+    }
+}
+
+/// Every word a date or a time can start with.
+priv fn is_date_word(low: str) -> bool {
+    match low {
+        "today" | "tomorrow" | "yesterday" | "now" | "noon" | "midday" | "midnight" | "next" | "last" | "this" => true
+        _ => month_word(low) is .Some(_) || weekday_word(low) is .Some(_)
+    }
+}

@@ -1,0 +1,188 @@
+/// The files a model may look at and tidy: what is in a folder, moves that never overwrite, things for
+/// the Trash, and the way back of all of it. The disk is the one of whoever calls.
+namespace assistant
+
+/// Something that was moved, and where it is now.
+@derive(Eq, Show)
+pub struct Change { pub from: str, pub to: str }
+
+/// What was done to files, kept until it is taken back. Only in memory, like the conversation.
+@derive(Eq, Show)
+pub struct Record {
+    pub changes: Vec<Change> = []
+    /// Folders made for them, each the first that was missing on its way.
+    pub made: Vec<str> = []
+}
+
+/// What a deed with files came to.
+@derive(Eq, Show)
+pub struct Handled {
+    pub outcome: launcher.Outcome
+    pub record: Record = Record {}
+}
+
+/// What is known of one thing in a folder.
+@derive(Eq, Show)
+pub struct Item {
+    pub name: str
+    /// A folder that opens as one, so not an app or another package.
+    pub folder: bool = false
+    /// "PNG image", or "" when nobody knows.
+    pub kind: str = ""
+    /// "2 MB".
+    pub size: Option<str> = .None
+    /// "2026-10-31".
+    pub day: Option<str> = .None
+}
+
+priv const MOST_LISTED: u64 = 300
+priv const MOST_ASKED: u64 = 12
+priv const MOST_PROBLEMS: u64 = 20
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// Whether a path is a folder or something in it once every link and every ".." is followed.
+pub fn is_inside(path: str, root: str) -> bool needs { std.sys.Fs } {
+    let base = std.sys.Fs.resolve(root) catch { _ => return false }
+    let whole = std.sys.Fs.resolve(path) catch { _ => return false }
+    whole == base || whole.starts_with("${base}/")
+}
+
+/// The folder of a place, when no link on the way leads out of it.
+pub fn Place.checked(p: Place, home: str) -> Option<str> needs { std.sys.Fs } {
+    let path = p.path(home)
+    if is_inside(path, p.root_path(home)) { .Some(path) } else { .None }
+}
+
+/// The text of a listing. `items` are in the order of the Finder.
+pub fn listing(at: Place, items: [Item]) -> launcher.Outcome {
+    let label = at.label()
+    let lines = [line_of(one) for one in items[0..std.num.min(MOST_LISTED, items.len())]]
+    let more = if items.len() > MOST_LISTED { "\n…and ${items.len() - MOST_LISTED} more not listed." } else { "" }
+    did("${label} holds ${counted(items.len())} (name | kind | size | changed):\n${std.text.join(lines, "\n")}${more}", "Looked in ${label}")
+}
+
+pub fn unread(at: Place) -> launcher.Outcome { failed("${at.label()} could not be read. It may not exist.") }
+
+priv fn line_of(one: Item) -> str {
+    let ending = std.path.extension(one.name) ?? ""
+    let out = "${one.name} | ${if one.folder { "folder" } else if one.kind != "" { one.kind } else if ending != "" { ending } else { "file" }}"
+    if !one.folder && one.size is .Some(size) { out = "${out} | ${size}" }
+    if one.day is .Some(day) { out = "${out} | ${day}" }
+    out
+}
+
+fn counted(n: u64) -> str { if n == 1 { "1 item" } else { "${n} items" } }
+
+/// A path in a folder that nothing has yet: a name that is taken gets a number.
+pub fn free_path(name: str, folder: str) -> str needs { std.sys.Fs } {
+    let plain = "${folder}/${name}"
+    if !there(plain) { return plain }
+    let ending = std.path.extension(name) ?? ""
+    let base = if ending == "" { name.clone() } else { name[0..name.len() - ending.len() - 1].clone() }
+    let number: u64 = 2
+    loop {
+        let other = "${folder}/${base} ${number}${if ending == "" { "" } else { ".${ending}" }}"
+        if !there(other) { return other }
+        number += 1
+    }
+}
+
+/// Moves things into a folder inside the same place. `move_one` moves one thing and says why when it
+/// could not; it must not overwrite either, for what comes to the disk meanwhile.
+pub fn move_files(at: Place, names: [str], to: str, home: str, move_one: |str, str| -> Option<str>) -> Handled needs { std.sys.Fs } {
+    let Option.Some(folder) = at.checked(home) else { return Handled { outcome: bad_place() } }
+    let root = at.root_path(home)
+    let target = "${root}/${to}"
+    if !is_inside(target, root) { return Handled { outcome: failed("That folder is outside ${at.label()}.") } }
+    let record = Record {}
+    if !reaches(target) {
+        let first = first_missing(target)
+        std.sys.Fs.make_dir_all(target) catch { _ => return Handled { outcome: failed("The folder ${to} could not be made.") } }
+        record.made.push(first)
+    }
+    let problems: Vec<str> = []
+    for name in names {
+        let source = "${folder}/${name}"
+        if !reaches(source) { problems.push("${name} (not found)"); continue }
+        if target == source || target.starts_with("${source}/") { problems.push("${name} (is the folder itself)"); continue }
+        let free = free_path(name, target)
+        match move_one(source, free) {
+            .None => record.changes.push(Change { from: source, to: free })
+            .Some(why) => problems.push("${name} (${why})")
+        }
+    }
+    let moved = record.changes.len()
+    let text = "Moved ${moved} of ${names.len()} into ${to}."
+    if !problems.is_empty() { text = "${text} Not moved: ${together(problems[0..std.num.min(MOST_PROBLEMS, problems.len())], "; ")}." }
+    let outcome = launcher.Outcome { text, failed: moved == 0 }
+    if moved > 0 { outcome.step = .Some("Moved ${counted(moved)} to ${to}") }
+    Handled { outcome, record }
+}
+
+/// The topmost folder on the way to a missing one that is missing too: the one to take away on undo.
+priv fn first_missing(path: str) -> str needs { std.sys.Fs } {
+    let first = path.clone()
+    loop {
+        let above = parent(first)
+        if above == "" || above == first || reaches(above) { return first }
+        first = above
+    }
+}
+
+fn parent(path: str) -> str { std.path.parent(path) ?? "" }
+
+/// Whether something is at the end of a path, links followed: a link to nothing is not there.
+fn reaches(path: str) -> bool needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) catch { _ => return false }
+    there(real)
+}
+
+/// The names that are in the folder, or nothing when the folder is not one a model may touch.
+pub fn present(at: Place, names: [str], home: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let folder = at.checked(home)?
+    .Some([name.clone() for name in names if reaches("${folder}/${name}")])
+}
+
+/// Puts things in the Trash. `trash_one` gives the place a thing has there, or nothing when it is
+/// still where it was; the place is "" when macOS did not say.
+pub fn trash_files(at: Place, names: [str], home: str, trash_one: |str| -> Option<str>) -> Handled needs { std.sys.Fs } {
+    let Option.Some(folder) = at.checked(home) else { return Handled { outcome: bad_place() } }
+    let record = Record {}
+    let gone: u64 = 0
+    for name in names {
+        let source = "${folder}/${name}"
+        let Option.Some(place) = trash_one(source) else { continue }
+        gone += 1
+        if place != "" { record.changes.push(Change { from: source, to: place }) }
+    }
+    Handled {
+        outcome: launcher.Outcome { text: "Moved ${gone} of ${names.len()} to the Trash.", step: .Some("Moved ${gone} to the Trash"), failed: gone == 0 }
+        record
+    }
+}
+
+/// Puts everything back where it was, newest first, and takes away the folders that were made when
+/// they are empty again. Says what happened.
+pub fn put_back(record: Record, move_one: |str, str| -> Option<str>) -> str needs { std.sys.Fs } {
+    let (back, lost) = (0u64, 0u64)
+    for i in 0..record.changes.len() {
+        let one = record.changes[record.changes.len() - 1 - i].clone()
+        // Whatever took the old place since then stays.
+        if there(one.to) && !there(one.from) && is_made(parent(one.from)) && move_one(one.to, one.from) is .None { back += 1 } else { lost += 1 }
+    }
+    for i in 0..record.made.len() {
+        let folder = record.made[record.made.len() - 1 - i].clone()
+        let inside = std.sys.Fs.list(folder) catch { _ => continue }
+        if !inside.all({ one => one.name == ".DS_Store" }) { continue }
+        if !inside.is_empty() { std.sys.Fs.remove("${folder}/.DS_Store") catch { _ => {} } }
+        // This takes only an empty folder, so what came into it just now is safe.
+        std.sys.Fs.remove(folder) catch { _ => {} }
+    }
+    if lost == 0 { "Put back ${counted(back)}" } else { "Put back ${back}, ${lost} could not be moved back" }
+}
+
+priv fn is_made(folder: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(folder) catch { _ => return false }
+    true
+}

@@ -1,0 +1,115 @@
+/// The weather service's answers, written by hand in the form of its two addresses.
+namespace outside
+
+/// 2026-01-09 12:30 in a city one hour ahead of Greenwich.
+priv const NOON: f64 = 1767958200.0
+
+priv const FORECAST: str = "{\"latitude\":38.7,\"utc_offset_seconds\":3600,\"timezone\":\"Europe/Paris\",\"current\":{\"time\":\"2026-01-09T12:30\",\"temperature_2m\":17.4,\"apparent_temperature\":16.2,\"weather_code\":2,\"wind_speed_10m\":12.6,\"wind_direction_10m\":271,\"relative_humidity_2m\":60,\"is_day\":1},\"hourly\":{\"time\":[\"2026-01-09T12:00\",\"2026-01-09T13:00\",\"2026-01-09T14:00\",\"2026-01-09T15:00\",\"2026-01-09T16:00\",\"2026-01-09T17:00\",\"2026-01-09T18:00\",\"2026-01-09T19:00\",\"2026-01-09T20:00\",\"2026-01-09T21:00\"],\"temperature_2m\":[17,16.5,null,15,14,13,12,11,10,9],\"weather_code\":[2,61,61,null,3],\"is_day\":[1,1,1,0,null],\"precipitation_probability\":[5,10,20],\"uv_index\":[4,3.2,1]},\"daily\":{\"temperature_2m_max\":[19.2,18],\"temperature_2m_min\":[11.6,10],\"sunrise\":[\"2026-01-09T07:32\",\"2026-01-10T07:31\"],\"sunset\":[\"2026-01-09T17:16\",\"2026-01-10T17:17\"]}}"
+
+priv const PLACE: str = "{\"results\":[{\"id\":2267057,\"name\":\"Lisbon\",\"latitude\":38.71667,\"longitude\":-9.13333}],\"generationtime_ms\":0.5}"
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+/// The two servers, as far as the addresses go.
+priv fn servers(address: str, place: str, forecast: str) -> Option<Vec<u8>> {
+    .Some(bytes(if address.starts_with("https://geocoding-api.open-meteo.com/") { place } else { forecast }))
+}
+
+priv fn ask(query: str) -> Question { Question { key: "k", query: query.clone(), spot: .None, imperial: false } }
+
+priv fn here_at(now: f64) -> almanac.Here { world.World.new(now).here }
+
+test "a city is looked up and its weather is read" {
+    let a = ask("Lisbon").answer(NOON, { address => servers(address, PLACE, FORECAST) })
+    assert a.spot == .Some(Spot { query: "Lisbon", name: "Lisbon", latitude: 38.71667, longitude: -9.13333 })
+    let .Found(r) = a.said else { assert false; return }
+    assert r.city == "Lisbon" && r.temp == 17.4 && r.feels == 16.2 && r.wind == 12.6 && r.code == 2 && r.day
+    assert r.high == 19.2 && r.low == 11.6 && r.offset == 3600 && !r.imperial
+    assert r.humidity == .Some(60.0) && r.wind_from == .Some(271.0)
+    assert r.sunrise == read_moment("2026-01-09T07:32", 3600) && r.sunset == read_moment("2026-01-09T17:16", 3600)
+}
+
+test "only the hours to come are shown, at most seven, and one without a temperature is left out" {
+    let a = ask("Lisbon").answer(NOON, { address => servers(address, PLACE, FORECAST) })
+    let .Found(r) = a.said else { assert false; return }
+    assert r.hours.len() == 7
+    assert r.hours[0] == Hour { at: NOON + 1800.0, temp: 16.5, code: 61, day: true }
+    // The hour at 14:00 had no temperature. A code that is missing is 0, a night is a night, and a
+    // sky nobody described counts as day.
+    assert r.hours[1] == Hour { at: NOON + 3.0 * 3600.0 - 1800.0, temp: 15.0, code: 0, day: false }
+    assert r.hours[2].code == 3 && r.hours[2].day
+    assert r.hours[3].code == 0 && r.hours[3].day
+}
+
+test "rain and UV are those of the hour going on" {
+    let a = ask("Lisbon").answer(NOON, { address => servers(address, PLACE, FORECAST) })
+    let .Found(r) = a.said else { assert false; return }
+    assert r.rain == .Some(10.0) && r.uv == .Some(3.2)
+    // Past the end of the list nothing is known.
+    let late = ask("Lisbon").answer(NOON + 86400.0, { address => servers(address, PLACE, FORECAST) })
+    let .Found(r) = late.said else { assert false; return }
+    assert r.rain is .None && r.hours.is_empty()
+}
+
+test "an answer with little in it still gives the temperature" {
+    let a = ask("Lisbon").answer(NOON, { address => servers(address, PLACE, "{\"current\":{\"temperature_2m\":-3}}") })
+    let .Found(r) = a.said else { assert false; return }
+    assert r.feels == -3.0 && r.high == -3.0 && r.low == -3.0 && r.wind == 0.0 && r.code == 0 && r.day && r.hours.is_empty() && r.offset == 0
+}
+
+test "what goes wrong is told in the words of the tile" {
+    assert ask("").answer(NOON, { _a => .None }).said == .Failed(NO_CITY)
+    assert ask("Nowhere").answer(NOON, { a => servers(a, "{\"generationtime_ms\":0.1}", FORECAST) }).said == .Failed(NOT_FOUND)
+    assert ask("Lisbon").answer(NOON, { a => servers(a, PLACE, "{\"error\":true}") }).said == .Failed(NO_DATA)
+    assert ask("Lisbon").answer(NOON, { a => servers(a, PLACE, "[]") }).said == .Failed(NO_DATA)
+    assert ask("Lisbon").answer(NOON, { a => servers(a, PLACE, "<html>") }).said == .Silent
+    assert ask("Lisbon").answer(NOON, { _a => .None }).said == .Silent
+}
+
+test "a place that is known is not looked up again" {
+    let q = Question { spot: .Some(Spot { query: HERE, name: "Home", latitude: 38.72, longitude: -9.1 }), ..ask("Lisbon") }
+    let a = q.answer(NOON, { address => if address.starts_with("https://geocoding") { .None } else { .Some(bytes(FORECAST)) } })
+    let .Found(r) = a.said else { assert false; return }
+    assert r.city == "Home" && a.spot is .None
+}
+
+test "the addresses" {
+    assert place_address("São Paulo") == "https://geocoding-api.open-meteo.com/v1/search?name=S%C3%A3o%20Paulo&count=1"
+    let spot = Spot { query: "x", name: "x", latitude: 38.71667, longitude: -9.13333 }
+    let address = forecast_address(spot, false)
+    assert address.starts_with("https://api.open-meteo.com/v1/forecast?latitude=38.717&longitude=-9.133&current=temperature_2m,apparent_temperature,weather_code,")
+    assert address.ends_with("&timezone=auto&forecast_days=2&temperature_unit=celsius&wind_speed_unit=kmh")
+    assert forecast_address(spot, true).ends_with("&temperature_unit=fahrenheit&wind_speed_unit=mph")
+    assert fixed(-0.0001, 3) == "0.000" && fixed(7.0, 2) == "7.00" && fixed(-12.345, 2) == "-12.35"
+}
+
+test "the city is the typed one, or the one of the time zone" {
+    let p = prefs.Table.new()
+    let here = almanac.Here { zone_name: "America/Argentina/Buenos_Aires", ..here_at(NOON) }
+    assert city_query(p, here) == "Buenos Aires"
+    p.set_word(prefs.WEATHER_CITY, "  Oslo ")
+    assert city_query(p, here) == "Oslo"
+}
+
+test "the units follow the place until they are chosen" {
+    let p = prefs.Table.new()
+    assert in_fahrenheit(p, Region {}) && !in_fahrenheit(p, Region { imperial: false })
+    p.set_word(prefs.WEATHER_UNITS, "metric")
+    assert !in_fahrenheit(p, Region {})
+    p.set_word(prefs.WEATHER_UNITS, "imperial")
+    assert in_fahrenheit(p, Region { imperial: false })
+}
+
+test "the codes of the sky" {
+    assert condition(0, true) == ("Clear", "sun.max.fill") && condition(0, false) == ("Clear", "moon.stars.fill")
+    assert condition(2, false).1 == "cloud.moon.fill" && condition(48, true).0 == "Fog" && condition(57, true).0 == "Drizzle"
+    assert condition(67, true).0 == "Rain" && condition(77, true).0 == "Snow" && condition(82, true).1 == "cloud.heavyrain.fill"
+    assert condition(86, true).0 == "Snow showers" && condition(99, true).0 == "Thunder" && condition(42, true).0 == "Cloudy"
+    assert compass(0.0) == "N" && compass(270.0) == "W" && compass(350.0) == "N" && compass(112.0) == "E" && compass(113.0) == "SE"
+}
+
+test "a place saved by the Swift app reads" {
+    let s = std.json.decode<Spot>("{\"query\":\"Lisbon\",\"name\":\"Lisbon\",\"latitude\":38.71667,\"longitude\":-9.13333}") catch { _ => { assert false; return } }
+    assert s.name == "Lisbon" && s.longitude == -9.13333
+    assert std.json.encode(s).contains("\"query\":\"Lisbon\"")
+}

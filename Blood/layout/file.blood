@@ -1,0 +1,147 @@
+/// Reading and writing `layout.json`, and the changes made once to layouts of earlier versions.
+namespace layout
+
+@derive(std.Json)
+priv struct SavedSpace {
+    @std.Json(omit_empty) id: Option<str>
+    /// A JSON array, read entry by entry.
+    @std.Json(raw) tiles: str = "[]"
+    @std.Json(default) pinned: Vec<str>
+    look: Look
+}
+
+@derive(std.Json)
+priv struct SavedLayout {
+    version: i64 = 1
+    current: i64
+    spaces: Vec<SavedSpace>
+    @std.Json(omit_empty) displays: Option<std.BTreeMap<str, str>>
+}
+
+/// Which looks a layout has already been moved to. Both are true for a new layout.
+@derive(Copy, Eq, Show)
+pub struct Moved {
+    /// The black bar with square tiles.
+    pub film: bool = true
+    /// The graphite or light bar with round corners.
+    pub soft: bool = true
+}
+
+/// The copies kept beside `layout.json` as it was, each written once and never over an older one.
+pub const RETIRED_COPY: str = "layout-with-retired-tiles.json"
+pub const ROWS_COPY: str = "layout-before-0.6.json"
+
+/// A layout as read.
+pub struct Opened {
+    pub layout: Layout
+    /// The names to keep a copy of the file under before it is first saved over.
+    pub copies: Vec<str>
+    /// True when reading changed the layout, so it should be saved soon.
+    pub changed: bool
+}
+
+/// Reads a layout saved by any version. `None` for a file this version cannot read and for one with
+/// no Spaces: keep that file under another name, and start from `first`.
+pub fn read(text: str, moved: Moved, is_zone: |str| -> bool) -> Option<Opened> needs { Ids } {
+    let file = std.json.decode<SavedLayout>(text) catch { _ => return .None }
+    if file.spaces.len() == 0 { return .None }
+    let spaces: Vec<Space> = []
+    let copies: Vec<str> = []
+    let retired = false
+    let rows = false
+    for s in file.spaces {
+        let saved = parse_tiles(s.tiles) catch { _ => return .None }
+        retired = retired || saved.any({ t => t.changes() })
+        let tiles = read_tiles(saved, is_zone)
+        rows = rows || s.pinned.len() > 0 || tiles.any({ t => t.kind == Kind.Apps })
+        spaces.push(Space { id: s.id.clone() ?? Ids.next(), tiles: split_row(tiles, s.pinned), pinned: [], look: s.look.adopt(moved) })
+    }
+    if retired { copies.push(RETIRED_COPY.clone()) }
+    if rows { copies.push(ROWS_COPY.clone()) }
+    let current = std.num.min(std.num.max(file.current, 0).to_u64(), spaces.len() - 1)
+    // Only Spaces that exist, each on one display, none of them the current one.
+    let displays: std.BTreeMap<str, str> = std.BTreeMap.new()
+    let taken: Vec<str> = [spaces[current].id.clone()]
+    for (key, id) in (file.displays ?? std.BTreeMap.new<str, str>()).entries_cloned() {
+        if taken.contains(id) || !spaces.any({ s => s.id == id }) { continue }
+        taken.push(id.clone())
+        displays.insert(key.clone(), id.clone())
+    }
+    .Some(Opened { layout: Layout { spaces, current, displays }, copies, changed: rows || !moved.film || !moved.soft })
+}
+
+/// The row of pinned apps as tiles of their own, in the row's place. A Space has one row: a second
+/// one is dropped, and so are pinned apps with no row to show them.
+priv fn split_row(tiles: [Tile], pinned: [str]) -> Vec<Tile> needs { Ids } {
+    let out: Vec<Tile> = []
+    let split = false
+    for t in tiles {
+        if t.kind != Kind.Apps { out.push(t.clone()); continue }
+        if !split { for app in solo_tiles(pinned) { out.push(app.clone()) } }
+        split = true
+    }
+    out
+}
+
+/// The layout as text, ready to save.
+pub fn Layout.to_json(l: Layout) -> str {
+    let spaces = [SavedSpace {
+        id: .Some(s.id.clone()), tiles: std.json.encode([t.to_saved() for t in s.tiles]), pinned: s.pinned.clone(), look: s.look.clone()
+    } for s in l.spaces]
+    std.json.encode_pretty(SavedLayout {
+        current: l.current.to_i64(), spaces
+        displays: if l.displays.len() == 0 { Option.None } else { Option.Some(l.displays.clone()) }
+    })
+}
+
+/// The tiles a first layout has besides the apps. Copies from before 0.3 had a switch for each.
+@derive(Copy, Eq, Show)
+pub struct Extras { pub shortcuts: bool = false, pub shelf: bool = false, pub trash: bool = true }
+
+/// The layout of a first launch: a plain dock like the one macOS starts with. `apps` are those of
+/// the Mac's own Dock. Widgets are left for the user to add.
+pub fn first(apps: [str], more: Extras = Extras {}) -> Layout needs { Ids } {
+    let tiles = solo_tiles(apps)
+    if more.shortcuts { tiles.push(Tile.new(.Shortcuts)) }
+    if more.shelf { tiles.push(Tile.new(.Shelf)) }
+    tiles.push(Tile.new(.Downloads))
+    if more.trash { tiles.push(Tile.new(.Trash)) }
+    Layout { spaces: [Space { id: Ids.next(), tiles, pinned: [], look: palette("Dark") }], current: 0, displays: std.BTreeMap.new() }
+}
+
+/// A saved look after the moves that are still to be made.
+priv fn Look.adopt(look: Look, moved: Moved) -> Look {
+    let film = if moved.film { look.clone() } else { look.to_film() }
+    if moved.soft { film } else { film.to_soft() }
+}
+
+/// A look from before the film's: its Dark or Light, whichever is nearer.
+pub fn Look.to_film(old: Look) -> Look {
+    palette(if palette(old.palette).palette == "Light" || (old.palette != "Dark" && old.is_light()) { "Light" } else { "Dark" })
+}
+
+priv fn differs(value: f64, start: f64) -> bool { (value - start).abs() > 0.0005 }
+
+/// The softened look in place of a film look. A border or a tile strength the user moved stays. A
+/// wallpaper look keeps its own greys, lifted off black.
+pub fn Look.to_soft(old: Look) -> Look {
+    let own_border = differs(old.border, 0.14)
+    if old.palette == "Wallpaper" {
+        let dark = palette("Dark")
+        return Look {
+            radius: dark.radius
+            border: if own_border { old.border } else { dark.border }
+            tile_opacity: if differs(old.tile_opacity, 0.05) { old.tile_opacity } else { 0.06 }
+            bar_hex: if Rgb.hex(old.bar_hex).luminance() < 0.008 { dark.bar_hex.clone() } else { old.bar_hex.clone() }
+            ..old.clone()
+        }
+    }
+    // A Space saved as Dark stays dark, however strong its tiles were set.
+    let light = old.palette == "Light" || (old.palette != "Dark" && old.is_light())
+    let new = palette(if light { "Light" } else { "Dark" })
+    Look {
+        border: if own_border { old.border } else { new.border }
+        tile_opacity: if differs(old.tile_opacity, 0.04) { old.tile_opacity } else { new.tile_opacity }
+        ..new.clone()
+    }
+}

@@ -1,0 +1,156 @@
+/// The app list and the open app: what a button may do and what it says.
+namespace cleaner
+
+fn entry(name: str, bytes: i64 = 0) -> AppEntry { AppEntry { path: "/Applications/$name.app", name: name.clone(), bundle_id: "com.a.$name", bytes: .Some(bytes), last_opened: .Some(TODAY) } }
+
+fn part(path: str, chosen: bool = true) -> Item { Item { category: .Uninstall, chosen, ..found(path, 1_000) } }
+
+/// An app on the disk, open in the list with one more part.
+fn with_tool() -> Center {
+    let c = Center {}
+    c.choose(.Some(entry("Tool")))
+    c.take_parts("/Applications/Tool.app", [part("/Applications/Tool.app"), part("$HOME/Library/Caches/com.a.Tool")])
+    c
+}
+
+test "answers of an older scan are not taken" {
+    let c = Center {}
+    let first = c.begin().get()?
+    assert c.begin().is_none() && c.waits_for() == .Some("Reading")
+    c.take_orphans([found("/o")], first, TODAY)
+    assert !c.scanning && c.waits_for() == .Some("Measuring")
+    let second = c.begin().get()?
+    c.take_apps([entry("Old")], first)
+    c.take_orphans([], first, LONG_AGO)
+    c.end(first)
+    assert c.apps == [] && c.orphans.len() == 1 && c.measuring && c.scanned_at == .Some(TODAY)
+    c.take_apps([entry("Tool"), entry("Big", 5)], second)
+    c.take_size("/Applications/Tool.app", 9, second)
+    c.take_size("/Applications/Tool.app", 1, first)
+    c.end(second)
+    assert [a.bytes ?? -1 for a in c.apps] == [9, 5] && !c.measuring
+}
+
+test "the open app closes when it is not in a new list, and its size follows" {
+    let c = with_tool()
+    let ticket = c.begin().get()?
+    c.take_apps([entry("Tool")], ticket)
+    c.take_size("/Applications/Tool.app", 7, ticket)
+    assert (c.selected.clone().get()?).bytes == .Some(7) && c.parts.len() == 2
+    c.take_apps([entry("Big")], ticket)
+    assert c.selected.is_none() && c.parts == []
+}
+
+test "the search and the filter together" {
+    let c = Center { apps: [entry("Alpha", 1), entry("beta", 3), entry("Alphabet", 2)] }
+    c.query = "  ALPHA "
+    assert [a.name.clone() for a in c.shown(TODAY)] == ["Alpha", "Alphabet"]
+    c.filter = .Largest
+    assert [a.name.clone() for a in c.shown(TODAY)] == ["Alphabet", "Alpha"]
+    c.query = ""
+    c.filter = .Unused
+    assert c.shown(TODAY) == [] && c.kept_by(.All, TODAY).len() == 3 && apps_total(c.apps) == 6
+}
+
+test "parts of an app that is not open any more are not taken" {
+    let c = with_tool()
+    c.take_parts("/Applications/Else.app", [])
+    assert c.parts.len() == 2
+    c.tick_part("uninstall:/Applications/Tool.app", false)
+    assert paths_of(c.chosen_parts(false)) == ["$HOME/Library/Caches/com.a.Tool"]
+    c.choose(.None)
+    assert c.parts == [] && c.chosen_parts(false) == []
+}
+
+test "uninstalling asks only when it can, and says why not" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        make("/Applications/Tool.app/x")?
+        let free = at_home([])
+        let c = with_tool()
+        assert (c.review(false, free).get()?).len() == 2 && paths_of((c.review(true, free).get()?)[..]) == ["$HOME/Library/Caches/com.a.Tool"]
+        c.running = ["com.a.Tool"]
+        assert c.review(false, free).is_none() && c.note == .Some("Quit Tool first.")
+        c.running = ["com.a.tool"]
+        let kept = at_home(["/Applications/Tool.app/x"])
+        assert c.review(false, kept).is_none() && c.note == .Some("Tool is on your skip list, so it stays, with its data.")
+        assert c.review(true, kept).is_some()
+        c.begin_move()
+        assert c.review(false, free).is_none()
+        // The Finder took the app in the meantime: its data is what is left.
+        std.sys.Fs.rename("/Applications/Tool.app", "/Applications/Away")?
+        let d = with_tool()
+        assert paths_of((d.review(false, free).get()?)[..]) == ["$HOME/Library/Caches/com.a.Tool"]
+        d.tick_part("uninstall:$HOME/Library/Caches/com.a.Tool", false)
+        assert d.review(false, free).is_none() && d.note == .Some("Tool is already gone.") && d.selected.is_none()
+    }
+}
+
+test "the app goes first, and its data only after it" {
+    let app = entry("Tool")
+    let rows = [part("$HOME/a"), part(app.path), part("$HOME/b")]
+    let (first, rest) = in_turns(app, rows, false)
+    assert paths_of(first) == [app.path.clone()] && paths_of(rest) == ["$HOME/a", "$HOME/b"]
+    let (none, all) = in_turns(app, rows, true)
+    assert none == [] && all.len() == 3
+}
+
+test "the words after an app went, stayed or was reset" {
+    let marks = Marks {}
+    let app = entry("Tool")
+    let went = Moved { moved: 2, kept: 1, bytes: 1_250_000 }
+    let c = with_tool()
+    assert !c.end_move(app, Outcome { result: went, gone: true }, marks) && c.selected.is_none()
+    assert c.note == .Some("Tool is in the Trash, with 1.2 MB in all. 1 item stayed, as your skip list says.")
+    c = with_tool()
+    assert !c.end_move(app, Outcome { result: Moved { failed: 1 }, held: true }, marks)
+    assert c.note == .Some("Tool could not be moved. Its data was left alone.") && c.stuck == .Some(app.path.clone()) && c.parts.len() == 2
+    assert !c.end_move(AppEntry { source: .AppStore, ..app.clone() }, Outcome { result: Moved {}, held: true }, marks)
+    assert c.note == .Some("macOS needs your password for this one. Drag it to the Trash in Finder, then press Uninstall again for its data.")
+    assert c.end_move(app, Outcome { result: went, reset: true, gone: true }, marks) && c.loading_parts
+    assert c.note == .Some("Tool is reset. 1.2 MB of its data is in the Trash. 1 item stayed, as your skip list says.")
+    assert !c.end_move(app, Outcome { result: Moved { failed: 2 }, reset: true }, marks)
+    assert c.note == .Some("Moved Zero KB to the Trash. 2 items could not be moved.")
+}
+
+test "Homebrew removes only what it installed, and says so first" {
+    let app = AppEntry { cask: .Some("tool"), ..entry("Tool") }
+    let c = with_tool()
+    let (warning, command) = c.brew_question(app, .Some("/b/brew")).get()?
+    assert command == Command { program: "/b/brew", args: ["uninstall", "--cask", "--zap", "tool"] }
+    assert warning.title == "Uninstall Tool with Homebrew?" && warning.button == "Uninstall with Homebrew"
+    assert warning.text == "Perch runs brew uninstall --cask --zap tool. Homebrew deletes the app and its leftovers itself; they do not go to the Trash."
+    assert c.brew_question(app, .None).is_none() && c.brew_question(entry("Tool"), .Some("/b/brew")).is_none()
+    c.end_brew(app, 0, false)
+    assert c.note == .Some("Homebrew could not uninstall Tool.")
+    c.end_brew(app, 3, false)
+    assert c.note == .Some("Homebrew could not uninstall Tool (exit 3).")
+    c.end_brew(app, 0, true)
+    assert c.note == .Some("Tool is uninstalled.") && c.selected.is_none()
+    c.running = ["com.a.Tool"]
+    assert c.brew_question(app, .Some("/b/brew")).is_none() && c.note == .Some("Quit Tool first.")
+}
+
+test "a dropped app opens in the list, and one of Apple's says it stays" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        app_at("/Applications/Tool.app", "com.a.Tool", "Tool")?
+        app_at("/System/Applications/Chess.app", "com.apple.Chess", "Chess")?
+        let c = Center { apps: [entry("Tool", 8)], query: "x", filter: .Intel, tab: .Updates }
+        assert c.open("/Applications/../Applications/Tool.app/") && (c.selected.clone().get()?).bytes == .Some(8)
+        assert c.reviewing && c.query == "" && c.filter == .All && c.tab == .Apps
+        c.scanned_at = .Some(TODAY)
+        assert !c.open("/System/Applications/Chess.app") && c.selected.is_none() && c.note == .Some("Chess came with macOS and stays.")
+    }
+}
+
+test "leftovers that went leave the list" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        make("$HOME/still")?
+        let c = Center { orphans: [found("$HOME/still"), found("$HOME/went")] }
+        let rows = c.review_orphans().get()?
+        c.begin_move()
+        assert c.review_orphans().is_none()
+        c.end_orphans(rows, Moved { moved: 1, failed: 1, bytes: 1_000 }, Marks {})
+        assert paths_of(c.orphans) == ["$HOME/still"] && !c.busy
+        assert c.note == .Some("Moved 1 KB to the Trash. 1 item could not be moved. Empty the Trash to get the room back.")
+    }
+}

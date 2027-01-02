@@ -1,0 +1,115 @@
+/// The shelf in the notch: files for now, and what can be done with them.
+namespace trays
+
+/// The paths on the shelf, newest first. The files of the Dock show the same list.
+const SHELF: str = "shelf"
+
+@derive(Copy, Eq, Show)
+pub enum Tool { RemoveBackground, Convert, CopyText, AirDrop, Archive, GrabText }
+
+const TOOLS: [Tool; 6] = [.RemoveBackground, .Convert, .CopyText, .AirDrop, .Archive, .GrabText]
+
+pub fn Tool.title(t: Tool) -> str {
+    match t { .RemoveBackground => "Remove BG", .Convert => "Convert", .CopyText => "Copy Text", .AirDrop => "AirDrop", .Archive => "Archive", .GrabText => "Grab Text" }
+}
+
+fn Tool.symbol(t: Tool) -> str {
+    match t {
+        .RemoveBackground => "person.crop.rectangle"
+        .Convert => "arrow.triangle.2.circlepath"
+        .CopyText => "text.viewfinder"
+        .AirDrop => "dot.radiowaves.left.and.right"
+        .Archive => "doc.zipper"
+        .GrabText => "viewfinder"
+    }
+}
+
+fn Tool.takes_pictures(t: Tool) -> bool { t is .RemoveBackground || t is .Convert || t is .CopyText }
+
+@derive(Copy, Eq, Show)
+pub enum Format { Png, Jpeg, Heic, Tiff }
+
+const FORMATS: [Format; 4] = [.Png, .Jpeg, .Heic, .Tiff]
+
+pub fn Format.title(f: Format) -> str { match f { .Png => "PNG", .Jpeg => "JPEG", .Heic => "HEIC", .Tiff => "TIFF" } }
+pub fn Format.ending(f: Format) -> str { match f { .Png => "png", .Jpeg => "jpg", .Heic => "heic", .Tiff => "tiff" } }
+
+pub fn shelf_files(p: prefs.Table) -> Vec<str> { p.words(SHELF) }
+
+/// What a click on an action works on: what is chosen, or else all of it. A chosen file that has left
+/// the shelf no longer counts.
+pub fn Shelf.subject(s: Shelf, p: prefs.Table) -> Vec<str> {
+    let all = shelf_files(p)
+    let picked = [path.clone() for path in all if s.chosen.any({ c => c == path })]
+    if picked.is_empty() { all } else { picked }
+}
+
+/// Takes a file to those an action works on, or out of them.
+fn Shelf.choose(mut s: Shelf, path: str) {
+    if s.chosen.any({ c => c == path }) { s.chosen.retain({ c => c != path }) } else { s.chosen.push(path.clone()) }
+}
+
+/// A word in the corner that goes by itself.
+fn Shelf.say(mut s: Shelf, text: str, now: f64) {
+    s.said = text.clone()
+    s.said_until = now + 2.6
+}
+
+fn State.use_tool(mut s: State, tool: Tool, move files: Vec<str>, w: world.World, mut out: Vec<Ask>) {
+    if tool is .GrabText { out.push(.Shared(.Capture { what: "text" })); return }
+    if tool.takes_pictures() { files.retain({ path => is_picture(path) }) }
+    if files.is_empty() {
+        s.shelf.say(if tool.takes_pictures() { "Drop a picture on ${tool.title()}" } else { "Drop files on ${tool.title()}" }, w.now())
+        return
+    }
+    match tool {
+        .CopyText => out.push(.ReadText(move files))
+        .AirDrop => out.push(.AirDrop(move files))
+        .Convert => {
+            out.push(.Menu([film.item("Convert to ${to.title()}", Msg.Convert { files: files.clone(), to }) for to in FORMATS]))
+        }
+        .RemoveBackground | .Archive => s.work(tool, move files, .None, mut out)
+        .GrabText => {}
+    }
+}
+
+/// One at a time: what comes while another works is left out.
+fn State.work(mut s: State, tool: Tool, move files: Vec<str>, to: Option<Format>, mut out: Vec<Ask>) {
+    if s.shelf.busy is .Some(_) { return }
+    s.shelf.busy = .Some(tool)
+    out.push(.Work { tool, files: move files, to })
+}
+
+/// The results go onto the shelf, the last one in front.
+fn State.made(mut s: State, tool: Tool, files: [str], w: world.World, mut out: Vec<Ask>) {
+    s.shelf.busy = .None
+    if files.is_empty() { s.shelf.say("${tool.title()} did not work for these files", w.now()); return }
+    out.push(.Shared(.Shelve { files: files.to_vec() }))
+    s.shelf.say("${tool.title()}: ${files.len()} on the shelf", w.now())
+}
+
+fn State.drop(mut s: State, at: Spot, move files: Vec<str>, w: world.World, mut out: Vec<Ask>) {
+    s.shelf.over = .None
+    match at {
+        .Files => if !files.is_empty() { out.push(.Shared(.Shelve { files: move files })) }
+        .Tool(tool) => s.use_tool(tool, move files, w, mut out)
+    }
+}
+
+fn file_menu(path: str) -> Vec<film.Entry<Msg>> {
+    [
+        film.item("Open", Msg.Open { path: path.clone() }), film.item("Show in Finder", Msg.Reveal { path: path.clone() })
+        film.item("Quick Look", Msg.QuickLook { path: path.clone() }), .Line, film.item("Remove from Shelf", Msg.Remove { path: path.clone() })
+    ]
+}
+
+fn pane_menu() -> Vec<film.Entry<Msg>> { [film.item("Clear the Shelf", Msg.Clear), film.item("Show Results in Finder", Msg.ShowResults)] }
+
+/// Asks for the pictures that are missing while the tab is open, and lets all go when it is not.
+fn State.draw_shelf(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.tab != .Some("shelf") {
+        if !s.shelf.thumbs.is_empty() { s.shelf.thumbs = []; out.push(.Draw { paths: [] }) }
+        return
+    }
+    out.push(.Draw { paths: shelf_files(p) })
+}

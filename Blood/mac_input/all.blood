@@ -1,0 +1,13 @@
+/// The services of this package, named together.
+namespace mac_input
+
+/// What works on any thread, so also on a worker.
+pub layer Work = {
+    Threads, Ticks, Posts, Reads, Pointers, Speeds, Touches, HotKeyReads
+    mac.Tap, mac.Pool, mac.Pipe, mac.Value, mac.Text, mac.Loader, mac.Class, mac.Defaults, objc.Runtime
+}
+
+/// Everything a program provides on the loop to use this package. The calls by address (`Cloak.hide`,
+/// `Trackpads`), `typed_keys`, `command_keys`, `Taps.read_keys` and `Taps.follow` need `std.Unsafe` beside it, and remap.blood
+/// needs `std.sys.SystemProcess`.
+pub layer All = { Work, Monitors, Layouts, HotKeyCalls, objc.BlockSys, objc.DarwinBlockRuntime }

@@ -1,0 +1,114 @@
+/// Claude Code's sessions: small files its hooks write, one for each.
+namespace trays
+
+@derive(Copy, Eq, Show)
+pub enum Doing { Working, Done, Permission }
+
+fn doing_of(word: str) -> Option<Doing> { match word { "working" => .Some(.Working), "done" => .Some(.Done), "permission" => .Some(.Permission), _ => .None } }
+
+pub fn Doing.name(d: Doing) -> str { match d { .Working => "working", .Done => "done", .Permission => "permission" } }
+fn Doing.title(d: Doing) -> str { match d { .Working => "Working", .Done => "Done", .Permission => "Needs permission" } }
+fn Doing.symbol(d: Doing) -> str { match d { .Working => "asterisk.circle.fill", .Done => "checkmark.circle.fill", .Permission => "exclamationmark.circle.fill" } }
+
+@derive(Eq, Show)
+pub struct Session {
+    pub id: str
+    pub doing: Doing
+    /// The folder it works in.
+    pub place: str = ""
+    /// What the terminal calls itself.
+    pub terminal: str = ""
+    /// When it last said something.
+    pub at: f64 = 0.0
+}
+
+/// The name of the folder, which is what people know a session by.
+pub fn Session.title(one: Session) -> str {
+    let place = one.place.clone()
+    while place.len() > 1 && place.ends_with("/") { place = place[..place.len() - 1].clone() }
+    let name = last_of(place)
+    if name == "" { if place == "/" { "/" } else { "Claude Code" } } else { name }
+}
+
+/// A session that has said nothing for this long is over, and its file goes.
+const SILENT: f64 = 43_200.0
+/// One that is done is shown this long.
+const FRESH: f64 = 600.0
+/// What is longer was not written by the hook.
+priv const LONGEST_FILE: u64 = 20_000
+
+/// The session in one file. None for anything the hook does not write.
+fn session_of(name: str, text: str) -> Option<Session> {
+    if text.len() >= LONGEST_FILE { return .None }
+    let doc = std.json.Doc.parse(text) catch { _ => return .None }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let doing = doing_of(root.get("state")?.as_str()?)?
+    let at = 0.0
+    if root.get("time") is .Some(n) { at = n.as_f64() ?? 0.0 }
+    .Some(Session { id: name.clone(), doing, place: word_of(root, "cwd"), terminal: word_of(root, "terminal"), at })
+}
+
+fn word_of(root: std.json.DocNode, key: str) -> str { let .Some(part) = root.get(key) else { return "" }; part.as_str() ?? "" }
+
+/// Where the hook writes.
+pub fn sessions_folder(dir: str) -> str { "$dir/Claude" }
+
+/// The sessions there are, newest first. Files of those that are long over are deleted.
+pub fn read_sessions(dir: str, now: f64) -> Vec<Session> needs { std.sys.Fs } {
+    let folder = sessions_folder(dir)
+    let found: Vec<Session> = []
+    let files = std.sys.Fs.list(folder) catch { _ => return found }
+    for file in files {
+        if !file.name.ends_with(".json") || file.name.len() <= 5 { continue }
+        let path = "$folder/${file.name}"
+        let bytes = std.sys.Fs.read_regular_bounded(path, LONGEST_FILE) catch { _ => continue }
+        let text = std.text.from_utf8_slice(bytes.view_of()) catch { _ => continue }
+        let .Some(one) = session_of(file.name[..file.name.len() - 5].clone(), text) else { continue }
+        if now - one.at > SILENT { std.sys.Fs.remove(path) catch { _ => {} }; continue }
+        found.push(one)
+    }
+    found.sort_by({ a, b => if a.at > b.at { std.Ordering.Less } else if a.at < b.at { std.Ordering.Greater } else { std.Ordering.Equal } })
+    found
+}
+
+/// Those worth a look.
+pub fn State.shown_sessions(s: State, p: prefs.Table, now: f64) -> Vec<Session> {
+    if !p.flag(prefs.NOTCH_SHOW_CLAUDE) { return [] }
+    [one.clone() for one in s.sessions if one.doing != .Done || now - one.at < FRESH]
+}
+
+/// The one that matters most: first who waits for an answer, then who works.
+fn headline(list: [Session]) -> Option<Doing> {
+    for what in [Doing.Permission, Doing.Working, Doing.Done] { if list.any({ one => one.doing == what }) { return .Some(what) } }
+    .None
+}
+
+/// When the list changes by itself: one that is done fades, one that is silent is over.
+fn State.sessions_change(s: State, now: f64) -> Option<f64> {
+    let first: Option<f64> = .None
+    for one in s.sessions {
+        let fades = one.at + FRESH
+        let at = if one.doing is .Done && fades > now { fades } else { one.at + SILENT + 1.0 }
+        if first is .Some(f) && f <= at { continue }
+        first = .Some(at)
+    }
+    first
+}
+
+/// The apps a session may run in, the likeliest first.
+fn terminals(word: str) -> Vec<str> {
+    let known = match word {
+        "iTerm.app" => "com.googlecode.iterm2"
+        "vscode" => "com.microsoft.VSCode"
+        "ghostty" => "com.mitchellh.ghostty"
+        "WarpTerminal" => "dev.warp.Warp-Stable"
+        "WezTerm" => "com.github.wez.wezterm"
+        "kitty" => "net.kovidgoyal.kitty"
+        "zed" => "dev.zed.Zed"
+        _ => TERMINAL
+    }
+    if known == TERMINAL { [TERMINAL.clone()] } else { [known.clone(), TERMINAL.clone()] }
+}
+
+const TERMINAL: str = "com.apple.Terminal"

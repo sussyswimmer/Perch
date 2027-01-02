@@ -1,0 +1,77 @@
+/// Secrets in the person's own Keychain: keys for AI services, and what Spotify gave Perch.
+namespace mac_system
+
+pub shareable extern service Keychain {
+    /// Only whether it is there: with no place for the answer, nobody is asked for a password.
+    fn is_there(ask: mac.Obj, nowhere: u64) -> i32 = "SecItemCopyMatching"
+    fn find(ask: mac.Obj, mut out: Option<mac.Obj>) -> i32 = "SecItemCopyMatching"
+    fn change(ask: mac.Obj, to: mac.Obj) -> i32 = "SecItemUpdate"
+    fn add(item: mac.Obj, nowhere: u64) -> i32 = "SecItemAdd"
+    fn remove(ask: mac.Obj) -> i32 = "SecItemDelete"
+}
+
+priv const SECURITY: std.ffi.CStr = c"/System/Library/Frameworks/Security.framework/Security"
+priv const NOT_FOUND: i32 = -25300
+
+/// Which secret: the kind of item that an app saves for a service and an account.
+priv fn secret(service: str, account: str) -> Option<mac.Obj> needs { Basic } {
+    let ask = mac.Value.new_dict(mac.Value.dict_cls())
+    mac.Value.put(ask, constant(SECURITY, c"kSecClassGenericPassword")?, constant(SECURITY, c"kSecClass")?)
+    mac.Value.put(ask, mac.ns(service)?, constant(SECURITY, c"kSecAttrService")?)
+    mac.Value.put(ask, mac.ns(account)?, constant(SECURITY, c"kSecAttrAccount")?)
+    .Some(ask)
+}
+
+priv fn asking(service: str, account: str, want: std.ffi.CStr) -> Option<mac.Obj> needs { Basic } {
+    let ask = secret(service, account)?
+    mac.Value.put(ask, mac.yes_no(true), constant(SECURITY, want)?)
+    mac.Value.put(ask, constant(SECURITY, c"kSecMatchLimitOne")?, constant(SECURITY, c"kSecMatchLimit")?)
+    .Some(ask)
+}
+
+/// Whether a secret is stored. Never asks for the secret itself, so the person sees no question.
+pub fn has_secret(service: str, account: str) -> bool needs { Keychain, Basic } {
+    mac.pooled({ || match asking(service, account, c"kSecReturnAttributes") { .Some(ask) => Keychain.is_there(ask, 0) == 0, .None => false } })
+}
+
+/// The secret, or `None` when there is none or the person does not allow it. macOS may ask the
+/// person, so it belongs on a worker. Never log what this gives.
+pub fn read_secret(service: str, account: str) -> Option<str> needs { Keychain, Basic } {
+    mac.pooled({ || {
+        let ask = asking(service, account, c"kSecReturnData")?
+        let out: Option<mac.Obj> = .None
+        if Keychain.find(ask, mut out) != 0 { return .None }
+        let data = out?
+        defer mac.Value.release(data)
+        if !mac.Value.is_kind(data, mac.Value.data_cls()) { return .None }
+        let text = std.text.from_utf8(mac.bytes_of(out)) catch { _ => return .None }
+        .Some(text)
+    } })
+}
+
+/// Saves a secret as it is given. One that is there is changed in place, so that a failure never
+/// leaves none at all; `label` is the name a new one gets in Keychain Access. May wait for the
+/// person, so it belongs on a worker.
+pub fn save_secret(service: str, account: str, value: str, label: str = "") -> bool needs { Keychain, Basic } {
+    mac.pooled({ || {
+        let .Some(item) = secret(service, account) else { return false }
+        let .Some(data_key) = constant(SECURITY, c"kSecValueData") else { return false }
+        let data = mac.data_of(std.bytes.of_str(value))
+        let change = mac.Value.new_dict(mac.Value.dict_cls())
+        mac.Value.put(change, data, data_key)
+        let status = Keychain.change(item, change)
+        if status != NOT_FOUND { return status == 0 }
+        mac.Value.put(item, data, data_key)
+        if label != "" && mac.ns(label) is .Some(l) && constant(SECURITY, c"kSecAttrLabel") is .Some(k) { mac.Value.put(item, l, k) }
+        Keychain.add(item, 0) == 0
+    } })
+}
+
+/// Takes a secret away. True when it is gone, also when there was none.
+pub fn forget_secret(service: str, account: str) -> bool needs { Keychain, Basic } {
+    mac.pooled({ || {
+        let .Some(item) = secret(service, account) else { return false }
+        let status = Keychain.remove(item)
+        status == 0 || status == NOT_FOUND
+    } })
+}

@@ -1,0 +1,290 @@
+/// What the hands decide by themselves, and on a Mac what the system makes of it.
+namespace paper_mac
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+priv const NOW: f64 = 1_790_000_000.0
+
+priv fn door() -> mac.Door { mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 30 } }
+priv fn demo() -> paper.State { paper.demo(world.World.new(NOW), prefs.Table.new()) }
+
+/// What the keys of a keyboard type: these by their number, and the others nothing.
+priv fn layout_of(signs: [(u64, str)]) -> Vec<str> {
+    let keys: Vec<str> = ["" for _ in 0..128]
+    for (code, sign) in signs { keys[code] = sign.clone() }
+    keys
+}
+
+priv const HELD: u64 = mac_input.COMMAND
+priv const BOTH: u64 = mac_input.COMMAND | mac_input.SHIFT
+
+test "the keys are where the layout has their signs" {
+    // Dvorak has the n where a US keyboard has the l, and the backslash where that one has it too.
+    let l = Listening { window: 4, compact: true, chords: chords(layout_of([(37, "n"), (40, "t"), (42, "\\"), (34, "c"), (18, "1"), (83, "1"), (25, "9"), (29, "0")])) }
+    assert l.act(37, HELD, 4) == .Some(NEW_SHEET) && l.act(40, HELD, 4) == .Some(ADD_SUBTOTAL) && l.act(42, HELD, 4) == .Some(LINE_ABOVE)
+    assert l.act(34, BOTH, 4) == .Some(COPY_ANSWERS) && l.act(34, HELD, 4) is .None
+    assert l.act(45, HELD, 4) is .None && l.act(29, HELD, 4) is .None
+    // A digit of the number pad counts, with the mark that macOS gives it.
+    assert l.act(18, HELD, 4) == .Some(0) && l.act(83, HELD | 0x200000, 4) == .Some(0) && l.act(25, HELD, 4) == .Some(8)
+}
+
+test "other modifiers and other windows are left alone" {
+    let l = Listening { window: 4, compact: true, chords: chords([]) }
+    assert l.act(mac_input.KEY_N, HELD, 4) == .Some(NEW_SHEET)
+    assert l.act(mac_input.KEY_N, HELD, 5) is .None && l.act(mac_input.KEY_N, 0, 4) is .None && l.act(mac_input.KEY_N, BOTH, 4) is .None
+    assert l.act(mac_input.KEY_N, HELD | 0x80000, 4) is .None && l.act(mac_input.KEY_N, HELD | 0x40000, 4) is .None
+    // Caps Lock is no modifier.
+    assert l.act(mac_input.KEY_N, HELD | 0x10000, 4) == .Some(NEW_SHEET)
+}
+
+test "the sheets have numbers only in the small window" {
+    let l = Listening { window: 4, compact: false, chords: chords([]) }
+    assert l.act(18, HELD, 4) is .None && l.act(17, HELD, 4) == .Some(ADD_SUBTOTAL)
+    l.compact = true
+    let numbers = [l.act(code, HELD, 4) for code in [18u16, 19, 20, 21, 23, 22, 26, 28, 25]]
+    assert numbers == [.Some(i.to_i64()) for i in 0..9]
+}
+
+test "a keyboard without a backslash of its own has no key for the line above" {
+    assert ![c.act for c in chords(layout_of([(45, "n")]))].contains(LINE_ABOVE)
+    assert [c.act for c in chords([])].contains(LINE_ABOVE)
+}
+
+test "the editor's menu offers the total only while it is hidden" {
+    assert [(c.title.clone(), c.key.clone(), c.gap) for c in commands(true)] == [
+        ("Unlink Reference", "", false), ("Add Subtotal", "t", false), ("Reference Line Above", "\\", true), ("Copy with Answers", "C", false), ("Copy as Image", "", true)
+    ]
+    assert [(c.title.clone(), c.gap) for c in commands(false)][2..4].to_vec() == [("Reference Line Above", false), ("Show Total", true)]
+    assert [c.on_chip for c in commands(true)] == [true, false, false, false, false]
+    assert told_by(SHOW_TOTAL, "a") is .Some(.ShowTotal { on: true })
+    assert told_by(COPY_TEXT, "a") is .Some(.CopyText { id }) && id == "a"
+    assert told_by(COPY_PICTURE, "a") is .Some(.CopyPicture { id: other }) && other == "a"
+    assert told_by(UNLINK, "a") is .None
+}
+
+test "each line gets its answer, its colours and what its names stand for" {
+    let s = demo()
+    let (.Some(sheet), .Some(page)) = (s.shown(), s.page) else { assert false; return }
+    let .Some(lines) = sheet_lines(sheet, page) else { assert false; return }
+    assert lines.len() == sheet.lines.len() && lines[0].kind == .Heading && lines[0].answer is .None
+    assert lines[0].paint.find({ p => p.part == .Heading }) is .Some(_)
+    for i in 0..lines.len() {
+        assert lines[i].id == sheet.lines[i].id.upper() && lines[i].answer == page.lines[i].result.answer
+        for p in lines[i].paint { assert p.at + p.count <= std.text.utf16_count(sheet.lines[i].text) }
+    }
+    assert lines.find({ l => l.kind == .Divider }) is .Some(_) && lines.find({ l => l.kind == .Subtotal }) is .Some(_)
+    assert lines.find({ l => !l.meanings.is_empty() }) is .Some(_)
+}
+
+test "answers of another text stay away from the editor" {
+    let s = demo()
+    let (.Some(sheet), .Some(page)) = (s.shown(), s.page) else { assert false; return }
+    let other = s.sheets[1].clone()
+    assert sheet_lines(other, page) is .None
+    let shorter = sheet.clone()
+    shorter.lines.truncate(2)
+    assert sheet_lines(shorter, page) is .None
+}
+
+test "the full window opens in the middle and the small one in the upper right corner" {
+    let w = world.World.new(NOW)
+    w.displays = [
+        place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { w: 1440.0, h: 875.0 } }
+        place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1920.0, h: 1080.0 }, visible: place.Rect { x: 1440.0, y: 80.0, w: 1920.0, h: 975.0 } }
+    ]
+    w.keys_on = 2
+    assert first_place(w, false) == mac_menus.Area { x: 2010.0, y: 318.0, width: 780.0, height: 500.0 }
+    assert first_place(w, true) == mac_menus.Area { x: 2992.0, y: 715.0, width: 340.0, height: 300.0 }
+}
+
+priv fn question() -> film.Question<paper.Msg> {
+    film.Question {
+        title: "Delete?", detail: "The sheet cannot be brought back.", calm: false
+        answers: [film.Answer { title: "Delete", msg: .Some(.Remove { id: "a" }), danger: true }, film.Answer { title: "Cancel", msg: .None, danger: false }]
+    }
+}
+
+test "only the Delete button deletes" {
+    let q = question()
+    let asked = question_of(q)
+    assert asked.title == "Delete?" && asked.detail == q.detail && !asked.calm
+    assert [(b.title.clone(), b.danger) for b in asked.buttons] == [("Delete", true), ("Cancel", false)]
+    assert answer_to(q, .Some(0)) is .Some(.Remove { id }) && id == "a"
+    // Cancel, a window that went away and a button that is not there.
+    assert answer_to(q, .Some(1)) is .None && answer_to(q, .None) is .None && answer_to(q, .Some(7)) is .None
+}
+
+test "what waits is found once, also when several things do" {
+    let h = Hands {}
+    let first = h.wait(.Question(question()))
+    let second = h.wait(.File { form: .Pdf, reading: reading(), total: true })
+    assert first != second && first >= FIRST_WAIT
+    assert h.waited(second) is .Some(.File { form, .. }) && form == .Pdf
+    assert h.waited(second) is .None && h.waited(first) is .Some(.Question(_)) && h.waiting.is_empty()
+}
+
+priv layer OneId: layout.Ids { fn next() -> str { "00000000-0000-0000-0000-000000000001" } }
+
+/// A sheet as it is read for a copy.
+priv fn reading() -> paper.Reading {
+    let (s, asks) = (demo(), Vec.new<paper.Ask>())
+    provide { OneId } { let id = s.current.clone(); paper.update(mut s, .Copy { id, picture: true, lines: .None }, prefs.Table.new(), world.World.new(NOW), mut asks) }
+    for one in asks { if one is .Picture { reading, .. } { return reading.clone() } }
+    assert false
+    paper.Reading { title: "", rows: [] }
+}
+
+test "a page is black on white and a picture has the colours of the window" {
+    let (page, window) = (Look { size: paper.PAPER_SIZE, window: false }, Look { size: paper.PICTURE_SIZE, window: true })
+    assert page.ink(.Ink) == mac_screen.Ink {} && page.ink(.Foot).a == 0.5 && page.ink(.Dim) == grey(0.38)
+    assert window.ink(.Ink) == ink(film.INK) && window.ink(.Rule) == grey(1.0, 0.26) && window.ink(.Soft) == grey(1.0, 0.68)
+    assert page.lettering(.Heading).size == paper.heading_size(11.0) && page.lettering(.Heading).weight == .Semibold && page.lettering(.Heading).cut == .Plain
+    assert page.lettering(.Caption).size == 11.0 && page.lettering(.Caption).spacing == 0.88 && page.lettering(.Caption).cut == .Mono
+    assert page.lettering(.Heading).spacing == 0.0 && window.lettering(.Heading).size == 20.0 && window.lettering(.Heading).spacing == -0.035 * 20.0
+    assert window.lettering(.Answer).weight == .Medium && window.lettering(.Answer).size == 15.0 && window.lettering(.Answer).cut == .Digits
+}
+
+test "text that breaks has room between its lines, and an answer stays on one" {
+    let look = Look { size: 11.0, window: false }
+    let words = paper.Words { pieces: [paper.Piece { text: "rent", face: .Body, tone: .Ink }], wraps: true, right: false }
+    let (long, answer) = (look.writ(words), look.writ(paper.Words { wraps: false, right: true, ..words.clone() }))
+    assert long.gap == 2.0 && !long.one_line && long.side == .Left && long.runs.len() == 1 && long.runs[0].text == "rent"
+    assert answer.gap == 0.0 && answer.one_line && answer.side == .Right
+    assert look.mark(.Rule { x: 1.0, y: 2.0, width: 30.0, height: 0.5, tone: .Rule }) is .Block(area, colour, radius) && area.width == 30.0 && colour == grey(0.72) && radius == 0.0
+}
+
+test "the rates are asked for at their one address, and nothing is told with it" {
+    let ask = rates_ask()
+    assert ask.url == launcher.RATES_ADDRESS && ask.method == "GET" && ask.headers.is_empty() && ask.body.is_empty()
+    assert ask.patience == launcher.RATES_WAIT.to_f64() && ask.whole_time == ask.patience
+}
+
+test "a file is written in one step, and one that cannot be written says why" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/out")?
+        assert write_out("/out/Trip.txt", std.bytes.of_str("one")) is .None && write_out("/out/Trip.txt", std.bytes.of_str("two")) is .None
+        assert std.sys.Fs.read_text("/out/Trip.txt")? == "two"
+        // Nothing came out of it, which has no reason; what was there stays.
+        assert write_out("/out/Trip.txt", []) == .Some("") && std.sys.Fs.read_text("/out/Trip.txt")? == "two"
+        assert write_out("/nowhere/Trip.txt", std.bytes.of_str("one")) is .Some(reason) && reason != "" && reason.ends_with(".")
+        assert [e.name.clone() for e in std.sys.Fs.list("/out")?] == ["Trip.txt"]
+    }
+}
+
+test "the habits are asked for once, and again when the region changes" {
+    let (h, w) = (Hands {}, world.World.new(NOW))
+    let out = mac.Out.new<paper.Msg, Job>()
+    h.ask_habits(w, mut out)
+    h.ask_habits(w, mut out)
+    assert out.jobs.len() == 1 && out.jobs[0] is .Habits
+    w.here.numbers.decimal = ";"
+    h.ask_habits(w, mut out)
+    assert out.jobs.len() == 2
+}
+
+priv layer Both = {
+    mac_menus.All, mac_views.All, mac_input.All, mac_screen.Printer, mac_windows.AppReach, Naming, mac_screen.Work, mac_system.Asking, mac_system.Writing, NoWindows, std.sys.SystemFs
+}
+
+priv fn same(_win: paper.Win) -> u64 { 7 }
+priv fn nobody(_win: paper.Win) -> u64 { 0 }
+
+@target(os: "macos")
+test "a window that is wanted but not there yet is asked for again" {
+    let (p, w, s) = (prefs.Table.new(), world.World.new(NOW), paper.State {})
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let h = Hands {}
+        let idle = mac.Out.new<paper.Msg, Job>()
+        keep(mut h, s, p, w, door(), nobody, mut idle)
+        // The habits come first, as the words for the days count on them.
+        assert !idle.again && idle.jobs.len() == 2 && idle.jobs[0] is .Habits && idle.jobs[1] is .Read { .. }
+        s.open = true
+        let open = mac.Out.new<paper.Msg, Job>()
+        keep(mut h, s, p, w, door(), nobody, mut open)
+        assert open.again && open.heard.is_empty() && open.jobs.is_empty()
+    }
+}
+
+@target(os: "macos")
+test "with the calculator switched off nothing is read" {
+    let (p, s) = (prefs.Table.new(), paper.State {})
+    p.set_flag(prefs.TALLY_ENABLED, false)
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let h = Hands {}
+        let out = mac.Out.new<paper.Msg, Job>()
+        keep(mut h, s, p, world.World.new(NOW), door(), nobody, mut out)
+        assert out.jobs.is_empty() && !out.again
+    }
+}
+
+@target(os: "macos")
+test "the sheet goes into the editor with its answers, and what is typed last is told before the window goes" {
+    let (p, w, s) = (prefs.Table.new(), world.World.new(NOW), demo())
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let _ = mac_menus.the_app()
+        let h = Hands {}
+        let out = mac.Out.new<paper.Msg, Job>()
+        keep(mut h, s, p, w, door(), same, mut out)
+        assert out.heard.len() == 1 && out.heard[0] is .Dressed
+        let .Some(v) = h.editor else { assert false; return }
+        let .Some(sheet) = s.shown() else { assert false; return }
+        assert mac_views.sheet_text(v) is .Some(now) && now.text == sheet.text()
+        assert s.page is .Some(page) && h.stamp == .Some(page.stamp)
+        // The other sheet: its text comes, and nothing is taken for typed.
+        let asks: Vec<paper.Ask> = []
+        let other = s.sheets[1].id.clone()
+        provide { OneId } { paper.update(mut s, .Choose { id: other.clone() }, p, w, mut asks) }
+        let second = mac.Out.new<paper.Msg, Job>()
+        keep(mut h, s, p, w, door(), same, mut second)
+        assert h.sheet == other && [1u64 for m in second.heard if m is .Type { .. }].is_empty()
+        mac_views.add_subtotal(v)
+        s.open = false
+        let last = mac.Out.new<paper.Msg, Job>()
+        keep(mut h, s, p, w, door(), nobody, mut last)
+        assert last.heard.find({ m => m is .Type { .. } }) is .Some(.Type { id, .. }) && id == other
+        assert h.editor is .None && h.keys is .None && h.layouts is .None && h.sheet == ""
+    }
+}
+
+@target(os: "macos")
+test "the keys are taken from the system and given back" {
+    provide { std.Unsafe, Both } {
+        let _ = mac_menus.the_app()
+        let here = chords(mac_input.command_keys())
+        assert here.find({ c => c.act == NEW_SHEET }) is .Some(_)
+        let .Some(k) = listen_for(Listening { window: 1, compact: false, chords: here }, door(), KEYS) else { assert false; return }
+        k.turn(true)
+        k.stop()
+    }
+}
+
+@target(os: "macos")
+test "a sheet comes out as pages and as a picture" {
+    provide { std.Unsafe, Both } {
+        let all = reading()
+        let pages = pdf(all, true, (595.0, 842.0))
+        assert pages.len() > 1000 && pages[0..5].to_vec() == std.bytes.of_str("%PDF-")
+        let .Some(whole) = draw(all, .None, true) else { assert false; return }
+        assert whole.rows > 0 && whole.picture.height > 100
+        // The ground is the window's, up to the edge.
+        let edge = whole.picture.at(0, 0)
+        assert (edge.r - film.GROUND.color.r).abs() < 0.02 && edge.a > 0.99
+        let .Some(part) = draw(all, .Some(paper.Lines { from: 1, to: 3 }), false) else { assert false; return }
+        assert part.picture.height < whole.picture.height && part.asked <= 2
+    }
+}
+
+@target(os: "macos")
+test "the habits of the place are ten digits, and a zone is looked up" {
+    provide { std.Unsafe, Both } {
+        assert std.text.utf16_count(digits()) >= 10
+        assert clock("Asia/Tokyo").zone is .Some(_) && clock("Nowhere/Else").zone is .None
+    }
+}

@@ -1,0 +1,129 @@
+/// AppleScript. A script waits for the app it talks to, so everything here belongs on a worker.
+///
+/// The part of macOS that runs scripts may only be used by one thread at a time. A lock that the
+/// whole process shares sees to that, so workers need not know of each other.
+namespace mac_system
+
+pub shareable extern service Scripts {
+    @objc_class("NSAppleScript") fn cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithSource:") fn with_source(s: mac.Obj, source: mac.Obj) -> Option<mac.Obj>
+    @objc("executeAndReturnError:") fn execute(s: mac.Obj, mut error: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("stringValue") fn text(answer: mac.Obj) -> Option<mac.Obj>
+    @objc("data") fn data(answer: mac.Obj) -> Option<mac.Obj>
+    fn enter(what: objc.ObjcClass) -> i32 = "objc_sync_enter"
+    fn leave(what: objc.ObjcClass) -> i32 = "objc_sync_exit"
+    @objc_class("NSAppleEventDescriptor") fn event_cls() -> objc.ObjcClass
+    @objc("descriptorWithBundleIdentifier:") fn app(c: objc.ObjcClass, id: mac.Obj) -> Option<mac.Obj>
+    @objc("aeDesc") fn raw(d: mac.Obj) -> u64
+    fn may_send(to: u64, class: u32, id: u32, ask: bool) -> i32 = "AEDeterminePermissionToAutomateTarget"
+}
+
+/// What a script answered.
+@derive(Eq, Show)
+pub struct Answer {
+    pub ok: bool = false
+    /// The answer as text; empty when it is no text or the script failed.
+    pub text: str = ""
+    /// What macOS says went wrong, and its number. -1743 means the person did not allow it.
+    pub why: str = ""
+    pub code: i64 = 0
+}
+
+/// A script that is compiled once and run many times. End it with `Script.end`.
+@derive(Copy, Eq)
+pub struct Script { priv object: mac.Obj }
+
+/// None when the text cannot be taken as a script at all. Errors in it show when it runs.
+pub fn Script.of(source: str) -> Option<Script> needs { Scripts, mac.Text } {
+    let .Some(text) = mac.ns(source) else { return .None }
+    let .Some(object) = Scripts.with_source(Scripts.alloc(Scripts.cls()), text) else { return .None }
+    .Some(Script { object })
+}
+
+pub fn Script.end(s: Script) needs { mac.Value } { mac.Value.release(s.object) }
+
+/// Runs the script. An answer that is no text, such as a list, comes back as empty text.
+pub fn Script.run(s: Script) -> Answer needs { Scripts, Basic } {
+    let (answer, _) = mac.pooled({ || execute(s, false) })
+    answer
+}
+
+/// Runs the script for an answer that is data, such as the artwork of a song. None when there is none.
+pub fn Script.run_data(s: Script) -> Option<Vec<u8>> needs { Scripts, Basic } {
+    let (answer, bytes) = mac.pooled({ || execute(s, true) })
+    if answer.ok && !bytes.is_empty() { .Some(bytes) } else { .None }
+}
+
+/// Runs a script once.
+pub fn run_script(source: str) -> Answer needs { Scripts, Basic } {
+    let .Some(s) = Script.of(source) else { return Answer {} }
+    let out = s.run()
+    s.end()
+    out
+}
+
+/// Runs a script once for an answer that is data.
+pub fn run_script_data(source: str) -> Option<Vec<u8>> needs { Scripts, Basic } {
+    let .Some(s) = Script.of(source) else { return .None }
+    let out = s.run_data()
+    s.end()
+    out
+}
+
+priv fn execute(s: Script, as_data: bool) -> (Answer, Vec<u8>) needs { Scripts, Basic } {
+    let _ = Scripts.enter(Scripts.cls())
+    let error: Option<mac.Obj> = .None
+    let said = Scripts.execute(s.object, mut error)
+    let out = Answer { ok: error is .None }
+    let bytes: Vec<u8> = []
+    if error is .Some(_) { out = failure(error) }
+    if out.ok && said is .Some(d) {
+        if as_data { bytes = mac.bytes_of(Scripts.data(d)) } else { out.text = mac.str_of(Scripts.text(d)) }
+    }
+    let _ = Scripts.leave(Scripts.cls())
+    (out, bytes)
+}
+
+priv fn failure(error: Option<mac.Obj>) -> Answer needs { Basic } {
+    let code = match named_entry(error, FOUNDATION, c"NSAppleScriptErrorNumber") {
+        .Some(n) => mac.Value.i64_of(n)
+        .None => 0
+    }
+    Answer { why: mac.str_of(named_entry(error, FOUNDATION, c"NSAppleScriptErrorMessage")), code }
+}
+
+/// Text that stands between double quotes in a script.
+pub fn script_quoted(text: str) -> str {
+    let marks = std.text.replace(std.text.replace(text, "\\", "\\\\"), "\"", "\\\"")
+    "\"${marks}\""
+}
+
+/// Whether Perch may send commands to another app.
+@derive(Copy, Eq, Show)
+pub enum MaySend { Allowed, Denied, NotAsked, NotRunning }
+
+pub fn may_send_of(said: i32) -> MaySend {
+    match said {
+        0 => .Allowed
+        -1743 => .Denied
+        -1744 => .NotAsked
+        _ => .NotRunning
+    }
+}
+
+/// Whether Perch may script the app, which has to be open. With `ask` macOS asks the person when
+/// it has not yet, and this waits for the answer.
+pub fn may_send(bundle_id: str, ask: bool) -> MaySend needs { Scripts, Basic } {
+    mac.pooled({ || may_send_of(asked(bundle_id, ask)) })
+}
+
+/// Any command of any kind, which is how AppleScript asks.
+priv const ANY: u32 = 0x2A2A2A2A
+
+priv fn asked(bundle_id: str, ask: bool) -> i32 needs { Scripts, mac.Text } {
+    let .Some(id) = mac.ns(bundle_id) else { return -1 }
+    let .Some(target) = Scripts.app(Scripts.event_cls(), id) else { return -1 }
+    let raw = Scripts.raw(target)
+    if raw == 0 { -1 } else { Scripts.may_send(raw, ANY, ANY, ask) }
+}

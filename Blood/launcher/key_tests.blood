@@ -1,0 +1,131 @@
+/// Key combinations: which are allowed, how they are shown, and what already uses them.
+namespace launcher
+
+priv const ALL: u32 = 6912
+
+priv fn k() -> Keyboard { Keyboard.us() }
+
+test "a shortcut needs ⌘, ⌥ or ⌃, or a function key" {
+    assert Combo.pressed(40, COMMAND) == .Some(Combo.new(40, COMMAND))
+    assert Combo.pressed(40, SHIFT) == .None
+    assert Combo.pressed(40, 0) == .None
+    assert Combo.pressed(96, 0) == .Some(Combo.new(96, 0))
+    assert Combo.pressed(96, SHIFT) == .Some(Combo.new(96, SHIFT))
+    assert !Combo.new(40, SHIFT).usable()
+    assert Combo.new(122, 0).usable()
+    // A file can name a key that no keyboard has.
+    assert !Combo.new(0x80, COMMAND).usable()
+    assert !Combo.new(4294967295, ALL).usable()
+}
+
+test "bits that are not modifiers are dropped" {
+    assert Combo.new(0, 0xFFFFFFFF).mods == ALL
+    assert Combo.pressed(40, COMMAND | 1024) == .Some(Combo.new(40, COMMAND))
+}
+
+test "Enter on the keypad counts as Return, and not the other way" {
+    assert Combo.new(RETURN, COMMAND).matches(KEYPAD_ENTER, COMMAND)
+    assert !Combo.new(KEYPAD_ENTER, COMMAND).matches(RETURN, COMMAND)
+    assert Combo.new(RETURN, COMMAND).matches(RETURN, COMMAND | 1024)
+    assert !Combo.new(RETURN, COMMAND).matches(RETURN, COMMAND | SHIFT)
+}
+
+test "a combination is shown in the order of the Mac's menus" {
+    assert Combo.new(40, ALL).display(k()) == "⌃⌥⇧⌘K"
+    assert Combo.new(SPACE, OPTION).display(k()) == "⌥Space"
+    assert Combo.new(SPACE, OPTION).caps(k()) == ["⌥", "space"]
+    assert Combo.new(ESCAPE, COMMAND).caps(k()) == ["⌘", "esc"]
+    assert Combo.new(RETURN, COMMAND).display(k()) == "⌘↩"
+    assert Combo.new(122, 0).display(k()) == "F1"
+    assert Combo.new(111, 0).display(k()) == "F12"
+    assert Combo.new(123, CONTROL).display(k()) == "⌃←"
+    assert Combo.new(200, COMMAND).display(k()) == "⌘Key 200"
+}
+
+test "a key is named by what it types in the layout in use" {
+    let french = k()
+    french.typed[12] = "a"
+    assert Combo.new(12, COMMAND).display(french) == "⌘A"
+    assert french.code("A") == .Some(0)
+    french.typed[0] = "q"
+    assert french.code("A") == .Some(12)
+    assert k().code("é") == .None
+    assert k().character(300) == .None
+    // A key that types a control character types nothing.
+    assert k().character(RETURN) == .None
+}
+
+test "shortcuts of macOS that are on are held" {
+    let held = held_by_system([
+        SystemKey { on: true, code: 49, mods: 256 }
+        SystemKey { on: true, code: 49, mods: 256 }
+        SystemKey { on: false, code: 20, mods: 768 }
+        SystemKey { on: true, code: 65535, mods: 256 }
+        SystemKey { on: true, code: -1, mods: 256 }
+        // The Globe key with a letter is no rival. With an arrow the bit says nothing.
+        SystemKey { on: true, code: 3, mods: 0x20000 }
+        SystemKey { on: true, code: 126, mods: 0x20000 + 4096 }
+    ])
+    assert held == [SPOTLIGHT, Combo.new(126, CONTROL)]
+}
+
+test "what a combination already means is named" {
+    assert Combo.new(8, COMMAND).common_meaning(k()) == .Some("Copy")
+    assert Combo.new(8, COMMAND | SHIFT).common_meaning(k()) == .None
+    assert Combo.new(6, COMMAND | SHIFT).common_meaning(k()) == .Some("Redo")
+    assert Combo.new(8, COMMAND | OPTION).common_meaning(k()) == .None
+    assert Combo.new(43, COMMAND).common_meaning(k()) == .Some("Settings")
+    assert Combo.new(122, COMMAND).common_meaning(k()) == .None
+}
+
+priv fn item(char: str, mods: i64) -> MenuKeys { MenuKeys { char: .Some(char.clone()), code: .None, mods: .Some(mods) } }
+
+test "a menu item on the same keys is found" {
+    assert item("K", 0).are(Combo.new(40, COMMAND), .Some("k"))
+    assert !item("K", 1).are(Combo.new(40, COMMAND), .Some("k"))
+    assert item("K", 1).are(Combo.new(40, COMMAND | SHIFT), .Some("k"))
+    assert item("K", 2 + 4).are(Combo.new(40, COMMAND | OPTION | CONTROL), .Some("k"))
+    // Bit 8 says that the item has no ⌘.
+    assert item("K", 8).are(Combo.new(40, 0), .Some("k"))
+    assert !item("K", 0).are(Combo.new(40, COMMAND), .None)
+    let arrow = MenuKeys { char: .None, code: .Some(123), mods: .Some(0) }
+    assert arrow.are(Combo.new(123, COMMAND), .None)
+    assert !arrow.are(Combo.new(124, COMMAND), .None)
+    assert !(MenuKeys { char: .Some("K"), code: .None, mods: .None }).are(Combo.new(40, COMMAND), .Some("k"))
+    assert menu_user(.Some("Notes"), .Some("New Note")) == "Notes: New Note"
+    assert menu_user(.None, .None) == "An app: a menu item"
+}
+
+test "while recording Escape stops, Delete removes and a bare letter is refused" {
+    assert recorded(ESCAPE, 0) == .Cancelled
+    assert recorded(ESCAPE, COMMAND) == .Made(Combo.new(ESCAPE, COMMAND))
+    assert recorded(DELETE, 0) == .Removed
+    assert recorded(FORWARD_DELETE, 0) == .Removed
+    assert recorded(DELETE, COMMAND) == .Made(Combo.new(DELETE, COMMAND))
+    assert recorded(40, 0) == .Refused
+    assert recorded(40, SHIFT) == .Refused
+    assert recorder_title(.None, false, k()) == "Record"
+    assert recorder_title(.Some(SPOTLIGHT), true, k()) == "Type the keys"
+    assert recorder_title(.Some(SPOTLIGHT), false, k()) == "⌘Space"
+    assert recorder_label(.Some(SPOTLIGHT), k()) == "Shortcut ⌘Space"
+    assert recorder_label(.None, k()) == "No shortcut"
+}
+
+test "a saved combination is read, and a switched off one stays off" {
+    let usual = Combo.new(49, OPTION)
+    let file: Vec<u8> = std.bytes.of_str(r#"{"code": 40, "mods": 256}"#)
+    assert Combo.saved(.Some(file.clone()), false, usual) == .Some(Combo.new(40, COMMAND))
+    assert Combo.saved(.Some(file.clone()), true, usual) == .None
+    assert Combo.saved(.None, false, usual) == .Some(usual)
+    assert Combo.saved(.Some(std.bytes.of_str("{}")), false, usual) == .Some(usual)
+    for bad in [r#"{"code": -1, "mods": 256}"#, r#"{"code": 1.5, "mods": 256}"#, r#"{"code": "40", "mods": 256}"#, r#"{"code": 4294967296, "mods": 0}"#, "[]", ""] {
+        assert Combo.read(std.bytes.of_str(bad)) == .None
+    }
+}
+
+test "one hot key that cannot be read costs all of them, as in the Swift app" {
+    let good = read_combos(std.bytes.of_str(r#"{"a": {"code": 1, "mods": 256}, "b": {"code": 2, "mods": 2048},}"#))
+    assert good.len() == 2
+    assert good.get_cloned("b") == .Some(Combo.new(2, OPTION))
+    assert read_combos(std.bytes.of_str(r#"{"a": {"code": 1, "mods": 256}, "b": {"code": 2}}"#)).is_empty()
+}

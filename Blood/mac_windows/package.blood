@@ -1,0 +1,29 @@
+/// Windows of other apps, screens, Spaces, other apps themselves, and the system Dock.
+Package {
+    name: "mac_windows"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "place" }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "@indirect", "perch_ax_event",
+            "AXIsProcess*", "AXUIElement*", "AXValue*", "AXObserver*",
+            "CFPreferences*", "CFAutorelease", "CFGetTypeID", "CFUUIDCreateString",
+            "CFRunLoopGetMain", "CFRunLoopAddSource", "CFRunLoopRemoveSource", "kCFRunLoopDefaultMode",
+            "CGWindowListCopyWindowInfo", "CGWindowLevelForKey", "CGMainDisplayID", "CGDisplayBounds", "CGDisplayIsBuiltin", "CGGetDisplaysWithPoint",
+            "NSHomeDirectory", "getpid",
+            "NSEvent", "mouseLocation", "pressedMouseButtons", "CGEventSourceCounterForEventType",
+            "NSScreen", "screens", "mainScreen", "frame", "visibleFrame", "safeAreaInsets", "auxiliaryTopLeftArea",
+            "auxiliaryTopRightArea", "backingScaleFactor", "maximumFramesPerSecond", "localizedName", "deviceDescription",
+            "NSRunningApplication", "runningApplicationWithProcessIdentifier:", "runningApplicationsWithBundleIdentifier:", "isTerminated",
+            "URLsForApplicationsWithBundleIdentifier:",
+            "activateFileViewerSelectingURLs:", "openURL:", "openURLs:withApplicationAtURL:configuration:completionHandler:",
+            "accessibilityDisplayShouldReduceMotion",
+            "NSApplication", "sharedApplication", "activateIgnoringOtherApps:",
+        ]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "CoreGraphics", "CoreFoundation", "Foundation"] }
+    }
+}

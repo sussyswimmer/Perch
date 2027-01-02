@@ -1,0 +1,61 @@
+/// Colors as they are saved and compared: sRGB, each channel from 0 to 1.
+namespace layout
+
+@derive(Copy, Eq, Show)
+pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
+
+/// Reads `#RRGGBB`, with or without the `#`. Anything else is a dark slate.
+pub fn Rgb.hex(text: str) -> Rgb {
+    let s = std.text.trim(text)
+    let digits = if s.starts_with("#") { s[1..s.len()].clone() } else { s }
+    let raw = std.text.from_hex(digits) catch { _ => Vec.new<u8>() }
+    if raw.len() != 3 { return Rgb { r: 0.1, g: 0.11, b: 0.14 } }
+    Rgb { r: raw[0].to_f64() / 255.0, g: raw[1].to_f64() / 255.0, b: raw[2].to_f64() / 255.0 }
+}
+
+pub fn Rgb.grey(level: f64) -> Rgb { Rgb { r: level, g: level, b: level } }
+
+priv fn byte(x: f64) -> u64 { (x.clamp(0.0, 1.0) * 255.0 + 0.5).floor().to_u64() }
+
+/// `#RRGGBB`.
+pub fn Rgb.to_hex(c: Rgb) -> str {
+    "#${std.text.fmt_hex_u64_upper((byte(c.r) << 16) | (byte(c.g) << 8) | byte(c.b), 6)}"
+}
+
+pub fn Rgb.luminance(c: Rgb) -> f64 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+priv fn max3(c: Rgb) -> f64 { c.r.max(c.g).max(c.b) }
+
+priv fn min3(c: Rgb) -> f64 { c.r.min(c.g).min(c.b) }
+
+/// True for black, white and every grey, and for a color too weak to tell from one.
+pub fn Rgb.is_grey(c: Rgb) -> bool { max3(c) - min3(c) < 0.04 }
+
+/// The grey of the same brightness. A grey stays as it is.
+pub fn Rgb.greyed(c: Rgb) -> Rgb { if c.is_grey() { c } else { Rgb.grey(c.luminance()) } }
+
+/// Hue, saturation and brightness, each from 0 to 1.
+pub fn Rgb.hsb(c: Rgb) -> (f64, f64, f64) {
+    let high = max3(c)
+    let spread = high - min3(c)
+    if spread <= 0.0 { return (0.0, 0.0, high) }
+    let sixth = if high == c.r { (c.g - c.b) / spread } else if high == c.g { (c.b - c.r) / spread + 2.0 } else { (c.r - c.g) / spread + 4.0 }
+    let hue = sixth / 6.0
+    (if hue < 0.0 { hue + 1.0 } else { hue }, spread / high, high)
+}
+
+pub fn Rgb.from_hsb(hue: f64, saturation: f64, brightness: f64) -> Rgb {
+    let turn = (hue - hue.floor()) * 6.0
+    let part = turn - turn.floor()
+    let p = brightness * (1.0 - saturation)
+    let q = brightness * (1.0 - saturation * part)
+    let t = brightness * (1.0 - saturation * (1.0 - part))
+    match turn.floor().to_u64() {
+        0 => Rgb { r: brightness, g: t, b: p }
+        1 => Rgb { r: q, g: brightness, b: p }
+        2 => Rgb { r: p, g: brightness, b: t }
+        3 => Rgb { r: p, g: q, b: brightness }
+        4 => Rgb { r: t, g: p, b: brightness }
+        _ => Rgb { r: brightness, g: p, b: q }
+    }
+}

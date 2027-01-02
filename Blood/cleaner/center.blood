@@ -1,0 +1,276 @@
+/// Applications: the list, the app the user looks at with what it left, and the leftovers of apps that
+/// are gone. This holds what is known and decides what a button may do; the package that runs it scans,
+/// asks and moves.
+namespace cleaner
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum AppsTab { Apps, Leftovers, Updates }
+
+pub fn AppsTab.title(t: AppsTab) -> str { match t { .Apps => "Apps", .Leftovers => "Leftovers", .Updates => "Updates" } }
+
+pub struct Center {
+    pub apps: Vec<AppEntry> = []
+    /// Data whose app is gone, from `orphans`.
+    pub orphans: Vec<Item> = []
+    pub scanning: bool = false
+    /// True while sizes are still coming in.
+    pub measuring: bool = false
+    pub scanned_at: Option<std.time.Timestamp> = Option.None
+    pub filter: AppFilter = AppFilter.All
+    pub query: str = ""
+    pub tab: AppsTab = AppsTab.Apps
+    /// The lists show, after the summary.
+    pub reviewing: bool = false
+    pub selected: Option<AppEntry> = Option.None
+    /// The app first, then what it left.
+    pub parts: Vec<Item> = []
+    pub loading_parts: bool = false
+    pub busy: bool = false
+    pub note: Option<str> = Option.None
+    /// An app macOS would not let go without a password; the user can drag it from the Finder.
+    pub stuck: Option<str> = Option.None
+    /// The bundle identifiers of the apps that are open.
+    pub running: Vec<str> = []
+    priv ticket: u64 = 0
+}
+
+/// The list as it shows: what the filter keeps and the search finds.
+pub fn Center.shown(c: Center, now: std.time.Timestamp) -> Vec<AppEntry> {
+    let typed = lowered(trimmed(c.query))
+    let list = [a.clone() for a in c.apps if c.filter.keeps(a, now) && holds(lowered(a.name), typed)]
+    if c.filter == .Largest { list.sort_by({ a, b => (b.bytes ?? 0).cmp(a.bytes ?? 0) }) }
+    list
+}
+
+pub fn Center.kept_by(c: Center, filter: AppFilter, now: std.time.Timestamp) -> Vec<AppEntry> {
+    [a.clone() for a in c.apps if filter.keeps(a, now)]
+}
+
+/// The sizes of these apps together. One that is not measured yet counts as nothing.
+pub fn apps_total(apps: [AppEntry]) -> i64 {
+    let sum: i64 = 0
+    for app in apps { sum += app.bytes ?? 0 }
+    sum
+}
+
+pub fn Center.chosen_orphans(c: Center) -> Vec<Item> { picked(c.orphans) }
+
+pub fn Center.is_open(c: Center, app: AppEntry) -> bool { c.running.any({ id => same(id, app.bundle_id) }) }
+
+/// Starts a scan, unless one is running, and gives the ticket its answers come back with.
+pub fn Center.begin(mut c: Center) -> Option<u64> {
+    if c.scanning { return .None }
+    c.ticket += 1
+    c.scanning = true
+    c.measuring = true
+    c.note = .None
+    .Some(c.ticket)
+}
+
+pub fn Center.take_apps(mut c: Center, move list: Vec<AppEntry>, ticket: u64) {
+    if ticket != c.ticket { return }
+    c.apps = list
+    if c.selected is .Some(app) {
+        let path = app.path.clone()
+        if !c.apps.any({ a => same(a.path, path) }) { c.choose(.None) }
+    }
+}
+
+pub fn Center.take_orphans(mut c: Center, move rows: Vec<Item>, ticket: u64, now: std.time.Timestamp) {
+    if ticket != c.ticket { return }
+    c.orphans = rows
+    c.scanning = false
+    c.scanned_at = .Some(now)
+}
+
+/// The size of one app has come.
+pub fn Center.take_size(mut c: Center, path: str, bytes: i64, ticket: u64) {
+    if ticket != c.ticket { return }
+    let at = place_of(c.apps, path) ?? return
+    c.apps[at].bytes = .Some(bytes)
+    if c.selected is .Some(app) { if same(app.path, path) { c.selected = .Some(AppEntry { bytes: .Some(bytes), ..app.clone() }) } }
+}
+
+priv fn place_of(apps: [AppEntry], path: str) -> Option<u64> {
+    for i in 0..apps.len() { if same(apps[i].path, path) { return .Some(i) } }
+    .None
+}
+
+/// Every app is measured.
+pub fn Center.end(mut c: Center, ticket: u64) { if ticket == c.ticket { c.measuring = false } }
+
+/// Opens an app, or none. What it left is then to be found with `leftovers_of`, for `take_parts`.
+pub fn Center.choose(mut c: Center, app: Option<AppEntry>) {
+    if app.is_some() { c.loading_parts = true }
+    c.selected = app.clone()
+    c.parts = []
+    c.stuck = .None
+    c.note = .None
+}
+
+/// What the app at this path left. It counts only while that app is still open here.
+pub fn Center.take_parts(mut c: Center, path: str, move rows: Vec<Item>) {
+    if c.selected is .Some(app) { if same(app.path, path) {
+        c.parts = rows
+        c.loading_parts = false
+    } }
+}
+
+pub fn Center.tick_part(mut c: Center, id: str, chosen: bool) {
+    for i in 0..c.parts.len() {
+        if !same(c.parts[i].id(), id) { continue }
+        if c.parts[i].selectable() { c.parts[i].chosen = chosen }
+        return
+    }
+}
+
+/// The ticked parts. A reset leaves the app itself where it is.
+pub fn Center.chosen_parts(c: Center, reset: bool) -> Vec<Item> {
+    let app = if c.selected is .Some(a) { a.path.clone() } else { "" }
+    [p.clone() for p in picked(c.parts) if !(reset && same(p.path, app))]
+}
+
+priv fn Center.forget(mut c: Center, path: str) {
+    c.apps = [a.clone() for a in c.apps if !same(a.path, path)]
+    c.selected = .None
+    c.parts = []
+}
+
+/// "Uninstall…" or "Reset…": the rows to ask about, or none with a note that says why not.
+pub fn Center.review(mut c: Center, reset: bool, context: Context) -> Option<Vec<Item>> needs { std.sys.Fs } {
+    let app = c.selected.clone()?
+    if c.busy { return .None }
+    if c.is_open(app) {
+        c.note = .Some("Quit ${app.name} first.")
+        return .None
+    }
+    // An app that stays keeps its data. Reset is there to take the data alone.
+    if !reset && context.keeps(app.path) {
+        c.note = .Some("${app.name} is on your skip list, so it stays, with its data.")
+        return .None
+    }
+    // The Finder may have taken the app since. What is left is its data.
+    let is_here = is_there(app.path)
+    let rows = [r.clone() for r in c.chosen_parts(reset) if is_here || !same(r.path, app.path)]
+    if !rows.is_empty() { return .Some(rows) }
+    // Nothing is left to ask about when only the app was ticked.
+    if !reset && !is_here {
+        c.forget(app.path)
+        c.stuck = .None
+        c.note = .Some("${app.name} is already gone.")
+    }
+    .None
+}
+
+/// The rows in the two turns they go in. The app goes first. When it is still there after the first turn,
+/// there is no second: an app that is still there without its data would open as if new.
+pub fn in_turns(app: AppEntry, rows: [Item], reset: bool) -> (Vec<Item>, Vec<Item>) {
+    let first = [r.clone() for r in rows if !reset && same(r.path, app.path)]
+    let rest = [r.clone() for r in rows if reset || !same(r.path, app.path)]
+    (first, rest)
+}
+
+/// How a move of an app's parts ended.
+@derive(Copy, Eq, Show)
+pub struct Outcome {
+    pub result: Moved
+    /// The app is not there any more.
+    pub gone: bool = false
+    /// The app was to go and is still there, so nothing went.
+    pub held: bool = false
+    pub reset: bool = false
+}
+
+pub fn Center.begin_move(mut c: Center) { c.busy = true }
+
+/// Says what came of the move. True when what the app left is to be found again.
+pub fn Center.end_move(mut c: Center, app: AppEntry, o: Outcome, marks: Marks) -> bool {
+    c.busy = false
+    let stayed = "${o.result.kept_note()}${o.result.failed_note()}"
+    let size = size_text(o.result.bytes, marks)
+    if !o.reset && o.gone {
+        c.forget(app.path)
+        c.note = .Some("${app.name} is in the Trash, with $size in all.$stayed")
+        return false
+    }
+    if !o.reset && o.held {
+        // An App Store app can belong to the system's own user, and macOS asks for a password to move it.
+        // Nothing went, so the ticks stay as they are for the next try.
+        c.stuck = .Some(app.path.clone())
+        c.note = .Some(if app.source == .AppStore {
+            "macOS needs your password for this one. Drag it to the Trash in Finder, then press Uninstall again for its data."
+        } else {
+            "${app.name} could not be moved. Its data was left alone."
+        })
+        return false
+    }
+    // When nothing went, the ticks stay as they are.
+    let again = o.result.moved > 0
+    if again { c.loading_parts = true }
+    c.note = .Some(if o.reset && again { "${app.name} is reset. $size of its data is in the Trash.$stayed" } else { o.result.summary(marks) })
+    again
+}
+
+/// Homebrew removes the app and what its cask lists as leftovers, without the Trash, so the question names
+/// the command it runs. None when it can't be asked now. `brew` is what `brew_path` gave.
+pub fn Center.brew_question(mut c: Center, app: AppEntry, brew: Option<str>) -> Option<(Warning, Command)> {
+    let cask = app.cask.clone()?
+    let program = brew.clone()?
+    if c.busy { return .None }
+    if c.is_open(app) {
+        c.note = .Some("Quit ${app.name} first.")
+        return .None
+    }
+    let warning = Warning {
+        title: "Uninstall ${app.name} with Homebrew?"
+        text: "Perch runs brew uninstall --cask --zap $cask. Homebrew deletes the app and its leftovers itself; they do not go to the Trash."
+        button: "Uninstall with Homebrew"
+    }
+    .Some((warning, Command { program, args: ["uninstall", "--cask", "--zap", cask] }))
+}
+
+/// Homebrew is done. `gone` tells whether the app is.
+pub fn Center.end_brew(mut c: Center, app: AppEntry, status: i64, gone: bool) {
+    c.busy = false
+    if gone {
+        c.forget(app.path)
+        c.note = .Some("${app.name} is uninstalled.")
+    } else {
+        c.note = .Some("Homebrew could not uninstall ${app.name}${if status == 0 { "." } else { " (exit $status)." }}")
+    }
+}
+
+/// An app dropped on the window: opens it in the list. True when the list is still to be made.
+pub fn Center.open(mut c: Center, path: str) -> bool needs { std.sys.Fs, Mac } {
+    c.reviewing = true
+    c.tab = .Apps
+    c.filter = .All
+    c.query = ""
+    let real = standard(path)
+    if place_of(c.apps, real) is .Some(at) {
+        c.choose(.Some(c.apps[at].clone()))
+    } else if app_entry(path, std.Map.new()) is .Some(entry) {
+        c.choose(.Some(entry))
+    } else {
+        c.choose(.None)
+        c.note = .Some("${stem(path)} came with macOS and stays.")
+    }
+    c.scanned_at.is_none()
+}
+
+/// "Move to Trash…" under the leftovers: the rows to ask about.
+pub fn Center.review_orphans(c: Center) -> Option<Vec<Item>> {
+    let rows = c.chosen_orphans()
+    if rows.is_empty() || c.busy { .None } else { .Some(rows) }
+}
+
+/// The leftovers were moved. The cleanup lists the same ones, so after a scan its rows are found again.
+pub fn Center.end_orphans(mut c: Center, rows: [Item], result: Moved, marks: Marks) needs { std.sys.Fs } {
+    c.busy = false
+    for row in rows {
+        if is_there(row.path) { continue }
+        let id = row.id()
+        c.orphans = [o.clone() for o in c.orphans if !same(o.id(), id)]
+    }
+    c.note = .Some(result.summary(marks))
+}

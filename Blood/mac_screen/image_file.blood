@@ -1,0 +1,285 @@
+/// Picture files: reading them at a size, writing them, and turning one kind into another.
+namespace mac_screen
+
+pub shareable extern service ImageIo {
+    fn open_url(url: mac.Obj, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateWithURL"
+    fn open_data(data: mac.Obj, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateWithData"
+    fn count(source: mac.Obj) -> u64 = "CGImageSourceGetCount"
+    fn kind(source: mac.Obj) -> Option<mac.Obj> = "CGImageSourceGetType"
+    fn facts(source: mac.Obj, at: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCopyPropertiesAtIndex"
+    fn image(source: mac.Obj, at: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateImageAtIndex"
+    fn thumbnail(source: mac.Obj, at: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageSourceCreateThumbnailAtIndex"
+    fn write_url(url: mac.Obj, kind: mac.Obj, count: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageDestinationCreateWithURL"
+    fn write_data(data: mac.Obj, kind: mac.Obj, count: u64, options: Option<mac.Obj>) -> Option<mac.Obj> = "CGImageDestinationCreateWithData"
+    fn describe(writer: mac.Obj, facts: mac.Obj) = "CGImageDestinationSetProperties"
+    fn add(writer: mac.Obj, image: mac.Obj, facts: Option<mac.Obj>) = "CGImageDestinationAddImage"
+    fn finish(writer: mac.Obj) -> bool = "CGImageDestinationFinalize"
+    fn alpha(image: mac.Obj) -> u32 = "CGImageGetAlphaInfo"
+    @objc_class("NSMutableData") fn buffer_cls() -> objc.ObjcClass
+    @objc("data") fn buffer(c: objc.ObjcClass) -> mac.Obj
+    @objc_class("UTType") fn kind_cls() -> objc.ObjcClass
+    @objc("typeWithFilenameExtension:") fn kind_named(c: objc.ObjcClass, ending: mac.Obj) -> Option<mac.Obj>
+    @objc("typeWithIdentifier:") fn kind_of(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("conformsToType:") fn is_a(kind: mac.Obj, other: mac.Obj) -> bool
+}
+
+// The names below are the values of the constants in ImageIO with the same meaning. A test on a Mac
+// compares them with the real ones.
+priv const ALWAYS: str = "kCGImageSourceCreateThumbnailFromImageAlways"
+priv const UPRIGHT: str = "kCGImageSourceCreateThumbnailWithTransform"
+priv const LONGEST: str = "kCGImageSourceThumbnailMaxPixelSize"
+const AT_ONCE: str = "kCGImageSourceShouldCacheImmediately"
+priv const QUALITY: str = "kCGImageDestinationLossyCompressionQuality"
+priv const TURNED: str = "Orientation"
+priv const ACROSS: str = "PixelWidth"
+priv const DOWN: str = "PixelHeight"
+priv const DOTS_ACROSS: str = "DPIWidth"
+priv const DOTS_DOWN: str = "DPIHeight"
+
+/// What a picture file says about itself.
+@derive(Eq, Show)
+pub struct Facts {
+    /// In pixels, before the file's own rotation.
+    pub width: u64 = 0
+    pub height: u64 = 0
+    /// How many pictures are inside. An animation, an icon or a scan can hold several.
+    pub count: u64 = 0
+    /// Such as `public.png`.
+    pub kind: str = ""
+    /// 1 when the picture stands as it is stored, 2 to 8 for the ways a camera can be turned.
+    pub turned: i64 = 1
+}
+
+@derive(Copy, Eq, Show)
+pub enum Format { Png, Jpeg, Heic, Tiff }
+
+pub fn Format.type_name(f: Format) -> str {
+    match f { .Png => "public.png", .Jpeg => "public.jpeg", .Heic => "public.heic", .Tiff => "public.tiff" }
+}
+
+/// How a picture is written.
+@derive(Copy, Eq, Show)
+pub struct Writing {
+    pub format: Format = .Png
+    /// From 0 to 1, for JPEG and HEIC.
+    pub quality: f64 = 0.82
+    /// Pixels to a point, so that a picture of a Retina screen opens at the size it had there.
+    pub scale: f64 = 1.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum FileKind { Picture, Movie, Sound, Other }
+
+fn put(table: mac.Obj, key: str, value: mac.Obj) needs { mac.Value, mac.Text } {
+    if mac.ns(key) is .Some(k) { mac.Value.put(table, value, k) }
+}
+
+fn table() -> mac.Obj needs { mac.Value } { mac.Value.new_dict(mac.Value.dict_cls()) }
+
+fn open_picture(path: str) -> Option<mac.Obj> needs { Work } {
+    let .Some(url) = mac.file_url(path) else { return .None }
+    ImageIo.open_url(url, .None)
+}
+
+/// True when the image says it has parts that show what is behind them.
+fn has_alpha(image: mac.Obj) -> bool needs { ImageIo } {
+    match ImageIo.alpha(image) { 0 | 5 | 6 => false, _ => true }
+}
+
+fn facts_at(source: mac.Obj, at: u64) -> Option<Facts> needs { Work } {
+    let .Some(all) = ImageIo.facts(source, at, .None) else { return .None }
+    defer Cg.release(all)
+    .Some(Facts {
+        width: std.num.max((mac.entry_int(.Some(all), ACROSS) ?? 0), 0i64).to_u64()
+        height: std.num.max((mac.entry_int(.Some(all), DOWN) ?? 0), 0i64).to_u64()
+        count: ImageIo.count(source)
+        kind: mac.str_of(ImageIo.kind(source))
+        turned: std.num.clamp(mac.entry_int(.Some(all), TURNED) ?? 1, 1i64, 8i64)
+    })
+}
+
+/// What a picture file says about its first picture, without unpacking it. Nothing for a file that
+/// is no picture. Waits, so it belongs on a worker.
+pub fn facts_of(path: str) -> Option<Facts> needs { Work } {
+    mac.pooled() {
+        let .Some(source) = open_picture(path) else { return .None }
+        defer Cg.release(source)
+        facts_at(source, 0)
+    }
+}
+
+/// The same for the bytes of a picture file.
+pub fn facts_of_bytes(bytes: [u8]) -> Option<Facts> needs { Work } {
+    mac.pooled() {
+        let .Some(source) = ImageIo.open_data(mac.data_of(bytes), .None) else { return .None }
+        defer Cg.release(source)
+        facts_at(source, 0)
+    }
+}
+
+/// The first picture of a source, upright, its longer side at most `longest` pixels, or as large as
+/// it is when `longest` is 0. To be released.
+priv fn upright(source: mac.Obj, longest: u64) -> Option<mac.Obj> needs { Work } {
+    let how = table()
+    put(how, ALWAYS, mac.yes_no(true))
+    put(how, UPRIGHT, mac.yes_no(true))
+    if longest > 0 { put(how, LONGEST, mac.int(longest.to_i64())) }
+    ImageIo.thumbnail(source, 0, .Some(how))
+}
+
+/// A picture file, upright, its longer side at most `longest` pixels. 0 keeps its own size. Waits, so
+/// it belongs on a worker.
+pub fn read_picture(path: str, longest: u64) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(source) = open_picture(path) else { return .None }
+        defer Cg.release(source)
+        let .Some(image) = upright(source, longest) else { return .None }
+        defer Cg.release(image)
+        as_it_is(image)
+    }
+}
+
+/// The same for the bytes of a picture file, from the clipboard or the network.
+pub fn read_bytes(bytes: [u8], longest: u64) -> Option<Picture> needs { Work } {
+    if bytes.len() == 0 { return .None }
+    mac.pooled() {
+        let .Some(source) = ImageIo.open_data(mac.data_of(bytes), .None) else { return .None }
+        defer Cg.release(source)
+        let .Some(image) = upright(source, longest) else { return .None }
+        defer Cg.release(image)
+        as_it_is(image)
+    }
+}
+
+/// The widest picture of a source that holds several, as an icon file does. To be released.
+fn widest(source: mac.Obj) -> Option<mac.Obj> needs { Work } {
+    let best: u64 = 0
+    let width: u64 = 0
+    for i in 0..ImageIo.count(source) {
+        let wide = match facts_at(source, i) { .Some(f) => f.width, .None => 0 }
+        if wide > width { best = i; width = wide }
+    }
+    ImageIo.image(source, best, .None)
+}
+
+/// The widest picture in a file: an icon file holds the same picture in many sizes. Waits, so it
+/// belongs on a worker.
+pub fn read_widest(path: str) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(source) = open_picture(path) else { return .None }
+        defer Cg.release(source)
+        let .Some(image) = widest(source) else { return .None }
+        defer Cg.release(image)
+        as_it_is(image)
+    }
+}
+
+priv fn writing_facts(how: Writing) -> mac.Obj needs { Work } {
+    let facts = table()
+    if how.format is .Jpeg | .Heic { put(facts, QUALITY, mac.real(std.f64.clamp(how.quality, 0.0, 1.0))) }
+    if how.scale > 1.0 {
+        put(facts, DOTS_ACROSS, mac.real(72.0 * how.scale))
+        put(facts, DOTS_DOWN, mac.real(72.0 * how.scale))
+    }
+    facts
+}
+
+/// The bytes of a picture file. Empty when it cannot be made. JPEG knows no transparency: lay the
+/// picture `over` a colour first. Waits, so it belongs on a worker.
+pub fn encode(p: Picture, how: Writing) -> Vec<u8> needs { Work } {
+    mac.pooled() {
+        let .Some(image) = to_image(p) else { return [] }
+        defer Cg.release(image)
+        let .Some(kind) = mac.ns(how.format.type_name()) else { return [] }
+        let data = ImageIo.buffer(ImageIo.buffer_cls())
+        let .Some(writer) = ImageIo.write_data(data, kind, 1, .None) else { return [] }
+        defer Cg.release(writer)
+        ImageIo.add(writer, image, .Some(writing_facts(how)))
+        if ImageIo.finish(writer) { mac.bytes_of(.Some(data)) } else { [] }
+    }
+}
+
+/// Writes one image to a file, over what is there.
+fn write_image(image: mac.Obj, path: str, format: Format, facts: mac.Obj) -> bool needs { Work } {
+    let .Some(url) = mac.file_url(path) else { return false }
+    let .Some(kind) = mac.ns(format.type_name()) else { return false }
+    let .Some(writer) = ImageIo.write_url(url, kind, 1, .None) else { return false }
+    defer Cg.release(writer)
+    ImageIo.add(writer, image, .Some(facts))
+    ImageIo.finish(writer)
+}
+
+/// Writes a picture to a file, over what is there. False when it could not. Waits, so it belongs on a worker.
+pub fn save_picture(p: Picture, path: str, how: Writing) -> bool needs { Work } {
+    mac.pooled() {
+        let .Some(image) = to_image(p) else { return false }
+        defer Cg.release(image)
+        write_image(image, path, how.format, writing_facts(how))
+    }
+}
+
+/// Writes the first picture of a file as another kind. Only its rotation is carried over: where and
+/// with what it was taken stays behind. Waits, so it belongs on a worker.
+pub fn convert_picture(from: str, to: str, format: Format) -> bool needs { Work } {
+    mac.pooled() {
+        let .Some(source) = open_picture(from) else { return false }
+        defer Cg.release(source)
+        let .Some(image) = ImageIo.image(source, 0, .None) else { return false }
+        defer Cg.release(image)
+        let facts = table()
+        let turned = match facts_at(source, 0) { .Some(f) => f.turned, .None => 1 }
+        put(facts, TURNED, mac.int(turned))
+        write_image(image, to, format, facts)
+    }
+}
+
+/// What came of making a picture file smaller. The caller compares the sizes of the two files, and
+/// takes the new one away when it is no smaller.
+@derive(Eq, Show)
+pub enum Smaller { Png, Jpeg, NotAPicture, CannotWrite, Failed }
+
+/// Writes a smaller copy, upright and with its longer side at most `longest`. One with see-through
+/// parts is written to `as_png`, any other to `as_jpeg`, which is far smaller. Waits, so it belongs on a worker.
+pub fn make_smaller(from: str, as_png: str, as_jpeg: str, longest: u64, quality: f64) -> Smaller needs { Work } {
+    mac.pooled() {
+        let .Some(source) = open_picture(from) else { return .NotAPicture }
+        defer Cg.release(source)
+        let .Some(image) = upright(source, longest) else { return .NotAPicture }
+        defer Cg.release(image)
+        let clear = has_alpha(image)
+        let .Some(url) = mac.file_url(if clear { as_png } else { as_jpeg }) else { return .CannotWrite }
+        let format: Format = if clear { .Png } else { .Jpeg }
+        let .Some(kind) = mac.ns(format.type_name()) else { return .CannotWrite }
+        let .Some(writer) = ImageIo.write_url(url, kind, 1, .None) else { return .CannotWrite }
+        defer Cg.release(writer)
+        ImageIo.add(writer, image, .Some(writing_facts(Writing { format: .Jpeg, quality })))
+        if !ImageIo.finish(writer) { return .Failed }
+        if clear { .Png } else { .Jpeg }
+    }
+}
+
+/// What the name of a file says it holds.
+pub fn kind_by_name(path: str) -> FileKind needs { ImageIo, mac.Text } {
+    let ending = std.path.extension(path) ?? ""
+    if ending.is_empty() { return .Other }
+    let .Some(text) = mac.ns(ending) else { return .Other }
+    let .Some(kind) = ImageIo.kind_named(ImageIo.kind_cls(), text) else { return .Other }
+    if fits(kind, "public.image") || fits(kind, "com.apple.icns") { return .Picture }
+    if fits(kind, "public.movie") { return .Movie }
+    if fits(kind, "public.audio") { .Sound } else { .Other }
+}
+
+priv fn fits(kind: mac.Obj, name: str) -> bool needs { ImageIo, mac.Text } {
+    let .Some(text) = mac.ns(name) else { return false }
+    let .Some(other) = ImageIo.kind_of(ImageIo.kind_cls(), text) else { return false }
+    ImageIo.is_a(kind, other)
+}
+
+/// True for a file with at least one picture inside, whatever its name says. Waits, so it belongs on a worker.
+pub fn holds_picture(path: str) -> bool needs { Work } {
+    mac.pooled() {
+        let .Some(source) = open_picture(path) else { return false }
+        defer Cg.release(source)
+        ImageIo.count(source) > 0
+    }
+}

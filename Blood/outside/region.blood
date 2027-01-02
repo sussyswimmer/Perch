@@ -1,0 +1,92 @@
+/// The habits of the place that the dates in `almanac` do not tell, and the clock times made of them.
+namespace outside
+
+@derive(Eq, Show)
+pub struct Region {
+    /// The first day of the week, counted from Sunday as 1.
+    pub first_day: i64 = 1
+    /// How many days of a new year its first week needs.
+    pub first_week: i64 = 1
+    /// One letter for each day of the week, Sunday first: in a date, and standing alone.
+    pub letters: Vec<str> = []
+    pub lone_letters: Vec<str> = []
+    /// The days of the weekend, Sunday as 1.
+    pub weekend: Vec<i64> = [1, 7]
+    /// The place measures in Fahrenheit and miles.
+    pub imperial: bool = true
+}
+
+priv const LETTERS: [str; 7] = ["S", "M", "T", "W", "T", "F", "S"]
+
+/// The letter of a day of the week, Sunday as 1.
+pub fn Region.letter(r: Region, day: i64, alone: bool) -> str {
+    let at = (day - 1).rem_floor(7).to_u64()
+    let own = if alone { r.lone_letters.clone() } else { r.letters.clone() }
+    if own.len() == 7 { own[at].clone() } else { LETTERS[at].clone() }
+}
+
+/// The days of the week in the order of this place, Sunday as 1.
+pub fn Region.week(r: Region) -> Vec<i64> { [(i + r.first_day - 1).rem_floor(7) + 1 for i in 0..7i64] }
+
+pub fn Region.is_weekend(r: Region, day: i64) -> bool { r.weekend.contains(almanac.week_day(day)) }
+
+/// How many cells of a month stay empty before its first day.
+pub fn Region.lead(r: Region, first: i64) -> i64 { (almanac.week_day(first) - r.first_day + 7).rem_floor(7) }
+
+/// The number of a day's week in the year. The last days of December can be in week 1, and the first of
+/// January in the last week of the year before.
+pub fn Region.week_of_year(r: Region, day: i64) -> i64 {
+    let year = almanac.Civil.from_days(day).year
+    let start = almanac.Civil { year, month: 1, day: 1 }.days()
+    let length = almanac.Civil { year: year + 1, month: 1, day: 1 }.days() - start
+    let at = day - start + 1
+    let found = r.week_in(at, day)
+    if found == 0 {
+        let before = start - almanac.Civil { year: year - 1, month: 1, day: 1 }.days()
+        return r.week_in(at + before, day)
+    }
+    let place = (almanac.week_day(day) - r.first_day).rem_floor(7)
+    let last = (place + length - at).rem_floor(7)
+    if at >= length - 5 && 6 - last >= r.first_week && at + 7 - place > length { 1 } else { found }
+}
+
+/// The week of the `at`th day of a year, 0 when it belongs to the last one.
+priv fn Region.week_in(r: Region, at: i64, day: i64) -> i64 {
+    let first = (almanac.week_day(day) - r.first_day - at + 1).rem_floor(7)
+    (at + first - 1) / 7 + (if 7 - first >= r.first_week { 1 } else { 0 })
+}
+
+/// True when clocks count 0 to 23, by the setting or else by the place.
+pub fn full_clock(p: prefs.Table, here: almanac.Here) -> bool {
+    match p.word(prefs.CLOCK_FORMAT) {
+        "twentyFour" => true
+        "twelve" => false
+        _ => !here.dates.time.contains("a")
+    }
+}
+
+/// The parts of a clock time. The half of the day is empty on a clock that counts to 23.
+@derive(Eq, Show)
+pub struct Hands { pub hour: str, pub minute: str, pub half: str }
+
+pub fn hands_at(zone: time.TimeZone, at: f64, full: bool) -> Hands {
+    let second = almanac.wall(zone, at).second
+    let hour = second / 3600
+    Hands {
+        hour: if full { almanac.padded(hour, 2) } else { "${if hour % 12 == 0 { 12 } else { hour % 12 }}" }
+        minute: almanac.padded(second % 3600 / 60, 2)
+        half: if full { "" } else if hour < 12 { "AM" } else { "PM" }
+    }
+}
+
+/// "3:05 PM" or "15:05"
+pub fn clock(zone: time.TimeZone, at: f64, full: bool) -> str {
+    let h = hands_at(zone, at, full)
+    if h.half == "" { "${h.hour}:${h.minute}" } else { "${h.hour}:${h.minute} ${h.half}" }
+}
+
+/// Minutes and seconds, as a timer shows them: "24:59", "90:00".
+pub fn countdown(seconds: f64) -> str {
+    let all = std.num.max<i64>(seconds.floor().to_i64(), 0)
+    "${all / 60}:${almanac.padded(all % 60, 2)}"
+}

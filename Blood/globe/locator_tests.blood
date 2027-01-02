@@ -1,0 +1,50 @@
+/// Finding where this Mac is, for the weather.
+namespace globe
+
+test "the place is asked for once a minute" {
+    let l = Locator {}
+    assert l.request(.Allowed, 0.0) == Ask.Place
+    assert l.request(.Allowed, 60.0) == Ask.Nothing
+    assert l.request(.Undecided, 61.0) == Ask.Permission
+    assert l.problem is .None
+}
+
+test "with location off Settings says so" {
+    let l = Locator {}
+    assert l.request(.Off, 0.0) == Ask.Nothing
+    assert l.problem == Option.Some(LOCATION_OFF)
+    assert l.permission_changed(.Allowed) == Ask.Place
+    assert l.problem is .None
+}
+
+test "only a place rounded to a kilometer is kept" {
+    let l = Locator {}
+    let spot = l.found(38.716641, -9.135999, 0.0) ?? Spot { latitude: 0.0, longitude: 0.0 }
+    assert spot == Spot { latitude: 38.72, longitude: -9.14 }
+    l.named(spot, .Some("Lisbon"), .Some("Praça do Comércio"))
+    assert l.fix == Option.Some(Fix { name: "Lisbon", latitude: 38.72, longitude: -9.14 })
+    assert weather_key(l.fix, "Oslo", true) == "@38.72,-9.14|i"
+    // Still there: nothing to name again.
+    assert l.found(38.7201, -9.1399, 100.0) is .None
+}
+
+test "the place is asked for again after half an hour" {
+    let l = Locator {}
+    assert l.due(0.0)
+    let spot = l.found(1.0, 2.0, 0.0) ?? Spot { latitude: 0.0, longitude: 0.0 }
+    l.named(spot, .None, .None)
+    assert !l.due(1800.0)
+    assert l.due(1800.5)
+    let kept = l.fix ?? Fix { name: "", latitude: 0.0, longitude: 0.0 }
+    assert kept.name == "Here"
+    assert kept.spotted().query == "@here"
+}
+
+test "a place that cannot be found is a problem only when there was none" {
+    let l = Locator {}
+    l.lost()
+    assert l.problem == Option.Some(LOCATION_LOST)
+    l.named(Spot { latitude: 1.0, longitude: 2.0 }, .None, .Some("Sea"))
+    l.lost()
+    assert l.problem is .None
+}

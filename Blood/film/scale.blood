@@ -1,0 +1,76 @@
+/// The colors, corners, type and motion of every window.
+namespace film
+
+/// The ground of a window: graphite. Panes sit lighter than it, wells darker.
+pub const GROUND: Ground = Ground { color: layout.Rgb { r: 0.11, g: 0.11, b: 0.11 } }
+/// A card on the ground.
+pub const RAISED: Ground = Ground { color: layout.Rgb { r: 0.15, g: 0.15, b: 0.15 } }
+/// A pane on a card, a popover, a menu.
+pub const LIFTED: Ground = Ground { color: layout.Rgb { r: 0.19, g: 0.19, b: 0.19 } }
+/// A field or an inset that takes typing or holds a picture.
+pub const WELL: Ground = Ground { color: layout.Rgb { r: 0.075, g: 0.075, b: 0.075 } }
+/// The white of the mark (#F4F3EF): type, and the block of a main button.
+pub const INK: layout.Rgb = layout.Rgb { r: 0.957, g: 0.953, b: 0.937 }
+/// Type on an ink block.
+pub const ON_INK: layout.Rgb = layout.Rgb { r: 0.09, g: 0.09, b: 0.09 }
+
+/// Strengths of white on a ground.
+pub const SECONDARY: f64 = 0.68
+pub const LABEL: f64 = 0.56
+pub const HAIRLINE: f64 = 0.12
+pub const STRONG: f64 = 0.26
+/// The resting fill of a control that is not the main one.
+pub const CONTROL: f64 = 0.06
+/// Under the pointer.
+pub const HOVER: f64 = 0.09
+/// A chosen row, or a control held down.
+pub const SELECTED: f64 = 0.14
+/// A control that cannot be used.
+pub const DISABLED: f32 = 0.4
+
+/// A level as brightness instead of color: quiet while there is room, full white when it is
+/// nearly gone.
+pub fn level(value: f64) -> f64 { if value >= 0.9 { 1.0 } else if value >= 0.75 { 0.86 } else { 0.64 } }
+
+/// Corner radii. A shape inside another takes the outer radius less the space between them, so
+/// corners stay concentric.
+pub const RADIUS_XS: f32 = 4.0
+/// Controls up to 24 pt tall, the chosen segment, thumbnails in a row.
+pub const RADIUS_S: f32 = 6.0
+/// Buttons, fields, menus, rows of a list.
+pub const RADIUS_M: f32 = 8.0
+/// Cards and panes.
+pub const RADIUS_L: f32 = 12.0
+/// Floating panels and windows without a title bar.
+pub const RADIUS_XL: f32 = 16.0
+
+/// The corner of a square picture or tile of a given side, as on an app icon.
+pub fn corner(side: f32) -> f32 { (side * 0.225).round() }
+
+/// The corner of a control of a given height.
+pub fn control_radius(height: f32) -> f32 { if height < 26.0 { RADIUS_S } else { RADIUS_M } }
+
+@derive(Copy, Eq, Show)
+pub enum Weight { Light, Regular, Medium, Semibold, Bold }
+
+pub fn Weight.face(w: Weight) -> u8 {
+    match w {
+        .Light => ui.FACE_LIGHT
+        .Regular => ui.FACE_REGULAR
+        .Medium => ui.FACE_MEDIUM
+        .Semibold => ui.FACE_SEMIBOLD
+        .Bold => ui.FACE_BOLD
+    }
+}
+
+pub fn type_of(size: f32, weight: Weight = .Regular) -> ui.Font { ui.Font.sized(size, weight.face()) }
+
+pub fn type_centered(size: f32, weight: Weight = .Regular) -> ui.Font { ui.Font.aligned(size, weight.face(), .Center) }
+
+/// Color and state changes: done in 0.16 s, slowing down and never past the goal.
+pub fn ease(reduce_motion: bool = false) -> ui.Transition {
+    if reduce_motion { .Snap } else { .Curve(motion.Spring { duration: 0.16, bounce: 0.0 }) }
+}
+
+/// The light that slides along an edge.
+pub fn sweep() -> ui.Transition { .Curve(motion.Spring { duration: 0.7, bounce: 0.0 }) }

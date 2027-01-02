@@ -1,0 +1,271 @@
+/// What the tweaks know, what happens to them, and what they want from the Mac.
+namespace tweaks
+
+/// The sign over the dock while a key is held to quit or close, or why one press was not enough.
+@derive(Eq, Show)
+pub struct Sign {
+    pub text: str
+    /// When it began, and how long its bar takes to grow.
+    pub from: f64
+    pub seconds: f64
+    /// Counts the signs, so that the end of an earlier one does not take this one away.
+    pub number: i64 = 0
+}
+
+/// The window that says who uses a combination of keys.
+@derive(Eq, Show)
+pub struct Inspector {
+    pub combo: Option<launcher.Combo> = Option.None
+    /// Hot keys of Perch, a key of macOS, and then the menus of the open apps.
+    pub own: Vec<str> = []
+    pub system: bool = false
+    pub users: Vec<str> = []
+    pub searching: bool = false
+    /// Counts the combinations, so that an answer for an earlier one is dropped.
+    pub serial: i64 = 0
+}
+
+/// Caps Lock as the super key.
+@derive(Eq, Show)
+pub struct Caps {
+    /// Why it cannot be the super key.
+    pub problem: Option<str> = Option.None
+    /// It waits as before only after a restart.
+    pub needs_restart: bool = false
+}
+
+@derive(Eq, Show)
+pub struct State {
+    pub started: bool = false
+    /// macOS lets Perch reach other apps.
+    pub may: bool = false
+    /// The process of Perch itself.
+    pub me: i32 = 0
+    pub sign: Option<Sign> = Option.None
+    pub inspector: Option<Inspector> = Option.None
+    /// The windows that have their level and their Spaces.
+    pub dressed: Vec<Win> = []
+    pub extension: Extension = Extension.Unknown
+    /// Whether this macOS lets Perch switch Bluetooth. Looked at when the page with its switch shows.
+    pub bluetooth: bool = true
+    pub caps: Caps = Caps {}
+    /// The apps whose ids are in the lists of the settings.
+    pub apps: Vec<Named> = []
+    /// The page of the settings that can be seen. Empty while they are closed.
+    pub page: str = ""
+    /// What the switch for New File said last, so that the extension follows it wherever it is turned.
+    new_file: Option<bool> = Option.None
+    /// The apps in front, the last one first, without Perch.
+    fronts: Vec<i32> = []
+    unused: Unused = Unused {}
+    downloads: Downloads = Downloads {}
+    requests: Requests = Requests {}
+    closed: Closed = Closed {}
+    /// When Finder's windows are looked at, after news of them.
+    look_at: Option<f64> = Option.None
+    signs: i64 = 0
+    /// Counts what the inspector asked, also over the windows of it that were closed.
+    asked: i64 = 0
+}
+
+/// The state of a Perch that has just started.
+pub fn State.new() -> State { State {} }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    Here { me: i32 }
+    May(bool)
+    /// A command, a feature with "tweak." before its name, or a hot key with "key." before it. `front` holds
+    /// the apps in front where whoever asks knows better, the last one first.
+    Act { id: str, front: Vec<i32> }
+    Set(prefs.Change)
+    AllowControl
+    /// What came of something that was asked.
+    Told { notice: launcher.Notice, seconds: f64 }
+    /// A bar for the volume or for the light of the keyboard.
+    Level { keyboard: bool, level: f64 }
+    /// The settings show another page. An empty name when they closed.
+    PaneShown { pane: str }
+    Names(Vec<Named>)
+    Bluetooth(bool)
+    Dressed(Win)
+
+    SignShown { text: str, seconds: f64 }
+    /// Lets time pass: the bar of the sign grows, and the Mac half looks at the permission again. Nothing
+    /// else comes of it.
+    Look
+    SignOver { number: i64 }
+    /// The key was let go.
+    SignAway
+    Caps(Caps)
+
+    LookUnused
+    InUse { camera: bool, listening: Vec<i32> }
+
+    /// The names in the folder for downloads.
+    Listed(Vec<str>)
+    /// A new file holds still.
+    Arrived { name: str, airdrop: bool }
+    LookDownloads
+
+    Chosen { what: Choosing, picked: Option<Named> }
+    /// The question before it was answered with yes.
+    Import { app: Named, file: str }
+    Reset(Named)
+    Selected { copy: bool, paths: Vec<str> }
+    /// What a hot key or the extension asks of Finder.
+    NewFileAsked { text: str, idle: f64 }
+    FinderNews
+    LookFinder
+    FinderWindows(str)
+    Extension(Extension)
+    TurnNewFile(bool)
+    OpenExtensions
+
+    Grabbed(Vec<str>)
+    /// The codes in the picture on the clipboard. None without a picture.
+    Codes(Option<Vec<str>>)
+    MailLink(str)
+
+    Pressed { code: u16, mods: u32 }
+    /// The hot keys of Perch with this combination.
+    Own { serial: i64, names: Vec<str> }
+    Users { serial: i64, system: bool, names: Vec<str> }
+    CloseInspector
+
+    /// A menu of the settings opens.
+    Choices(Choice)
+    AddRule
+    RuleHides { id: str, hide: bool }
+    RuleMinutes { id: str, minutes: f64 }
+    RemoveRule { id: str }
+    AddStay
+    RemoveStay { id: str }
+    ChooseFolder
+}
+
+/// One thing done for the tweaks, outside the loop.
+@derive(Eq, Show)
+pub enum Work {
+    /// Asks apps to quit, or hides them.
+    Leave(Vec<Leave>)
+    /// Who listens to a microphone, and whether the camera runs. The answer is `InUse`.
+    Use
+    /// Empties the clipboard, and says so unless `quiet`.
+    ClearClipboard { quiet: bool }
+    /// The answer is `Codes`.
+    ReadCodes
+    Center
+    NextInput
+    /// Turns the sound down to this when it is louder.
+    CapVolume { most: f64 }
+    Light { up: bool }
+
+    ClearNotices, TopNotice
+    OpenMenuItem(MenuItem)
+    FlushNames
+    /// The answer is `MailLink`, unless Mail cannot be reached.
+    MailLink
+    NotesLink
+
+    Export { app: Named, file: str }
+    Import { app: Named, file: str }
+    Reset(Named)
+    Names(Vec<str>)
+
+    /// Shows an app, or hides it when it is in front.
+    ToggleApp { bundle: str }
+    /// A window for a Finder that has none. Not right after a click: on the desktop that means the desktop.
+    EnsureWindow
+    CloseFinder
+    Invert
+    /// What is selected in Finder. The answer is `Selected`.
+    Select { copy: bool }
+    Move { copy: bool, paths: Vec<str>, folder: str }
+    PasteFile { kind: Pasted }
+    Fit { quiet: bool }
+    /// Finder's windows. The answer is `FinderWindows`.
+    ListWindows
+    /// Opens a window of Finder on this folder. When the folder is gone, the answer is `Act` with "finderReopen".
+    OpenWindow { path: str }
+    MakeFile(NewFile)
+    ReadExtension
+    TurnExtension { on: bool }
+
+    /// Waits until the file holds still. The answer is `Arrived`, or nothing when it went away.
+    Settle { name: str }
+    MoveIn { name: str, folder: str }
+    Invite { name: str, without_alarms: bool }
+    /// Puts away what lies in the folder for downloads longer than these days.
+    PutAway { days: f64 }
+    /// Brings this app back to the front when Finder took its place.
+    GoBack { pid: i32 }
+
+    /// The answer is `Users`.
+    FindUsers { serial: i64, combo: launcher.Combo }
+}
+
+/// What a menu of the settings chooses.
+@derive(Eq, Show)
+pub enum Choice { Sideways, Super, Fingers, Terminal, Player, Leaving { id: str } }
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    Do(Work)
+    AllowControl
+    /// Lets the person mark an area of the screen and reads the codes there. The answer is `Grabbed`.
+    Grab { hint: str }
+    /// A panel for an app, a file or a folder. The answer is `Chosen`.
+    Choose(Choosing)
+    HidePointer
+    /// Whether this macOS lets Perch switch Bluetooth. The answer is `Bluetooth`.
+    SeeBluetooth
+    /// The hot keys of Perch with this combination. The answer is `Own`.
+    WhoHas { serial: i64, combo: launcher.Combo }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Win { Sign, Inspector }
+
+/// What Perch changed only for a while counts as running, and what the person looks at in the demo does not.
+pub fn State.runs(s: State, w: world.World) -> bool { s.started && !w.demo }
+
+/// Whether a wish for the keys, the wheel or the buttons waits for the permission.
+pub fn State.waits_for_permission(s: State, p: prefs.Table, w: world.World) -> bool { s.runs(w) && !s.may && input_is_on(p) }
+
+priv fn input_is_on(p: prefs.Table) -> bool {
+    for flag in [
+        prefs.MOUSE_INVERT, prefs.MOUSE_SIDEWAYS, prefs.MOUSE_SMOOTH, prefs.MOUSE_LINEAR, prefs.MOUSE_SIDE_BUTTONS, prefs.MOUSE_CLICK_FILTER
+        prefs.KEYS_DEBOUNCE, prefs.KEYS_SUPER, prefs.KEYS_QUIT_HOLD, prefs.KEYS_CLOSE_HOLD, prefs.KEYS_DOUBLE_TAP, prefs.KEYS_SHIFT_GUARD
+    ] { if p.flag(flag) { return true } }
+    p.flag(prefs.MOUSE_BUTTON_KEYS) && has_buttons(p)
+}
+
+/// Whether something is switched on that does nothing before macOS lets Perch reach other apps.
+fn wants_access(p: prefs.Table) -> bool {
+    for flag in [
+        prefs.FINDER_CUT, prefs.FINDER_RETURN_OPENS, prefs.FINDER_DELETE_TRASH, prefs.FINDER_DELETE_BACK, prefs.FINDER_ESC_UP, prefs.FINDER_PASTE_AS_FILE
+        prefs.FINDER_MIDDLE_CLICK, prefs.FINDER_QUIT_CLOSES, prefs.APPS_SAFARI_DELETE_NAV, prefs.APPS_DMG_LICENSE, prefs.NOTIFY_HIDE_SHORTCUTS_BANNERS
+        prefs.FILES_AIRDROP_TARGET, prefs.WINDOWS_FOCUS_FOLLOWS, prefs.SOUND_MEDIA_TARGET, prefs.SOUND_MUSIC_BLOCK, prefs.SOUND_MUTE_TYPING, prefs.MOUSE_TRACKPAD_MIDDLE
+    ] { if p.flag(flag) { return true } }
+    input_is_on(p) || wants_windows(p)
+}
+
+/// Whether anybody needs to hear of Finder's windows.
+pub fn wants_windows(p: prefs.Table) -> bool { p.flag(prefs.FINDER_REOPEN_TAB) || (p.flag(prefs.FINDER_FIT_COLUMNS) && p.flag(prefs.FINDER_FIT_AUTO)) }
+
+/// The settings of macOS that Perch holds while their switches are on.
+pub fn wishes(p: prefs.Table, runs: bool) -> Vec<Wish> {
+    let out: Vec<Wish> = []
+    if !runs { return out }
+    if p.flag(prefs.FILES_NO_UNIVERSAL_CLIPBOARD) {
+        out.push(Wish { id: "tweak.universalClipboard", domain: "com.apple.coreservices.useractivityd", key: "ClipboardSharingEnabled", this_mac: true, value: .Flag(false), restart: .Some("useractivityd") })
+    }
+    if p.flag(prefs.SYSTEM_NO_TEXT_CLIPPINGS) { out.push(Wish { id: "tweak.textClippings", domain: "NSGlobalDomain", key: "NSDragAndDropTextDelay", value: .Whole(-1) }) }
+    if p.flag(prefs.APPS_TEXT_EDIT_BLANK) { out.push(Wish { id: "tweak.textEditBlank", domain: "com.apple.TextEdit", key: "NSShowAppCentricOpenPanelInsteadOfUntitledFile", value: .Flag(false) }) }
+    out
+}

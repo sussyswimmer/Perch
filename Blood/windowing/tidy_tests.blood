@@ -1,0 +1,91 @@
+namespace windowing
+
+fn app(pid: i32, id: str) -> world.App { world.App { pid, name: "App ${pid}", bundle_id: id.clone() } }
+
+test "the commands have the ids the launcher saves" {
+    let ids: Vec<str> = [t.command().id.clone() for t in Tidy.values()]
+    assert ids == ["hideall", "isolate", "minimizeall", "minimizeothers", "minimizeappothers", "unminimizeall"]
+    for t in Tidy.values() { assert tidy_of(t.command().id) == .Some(t) }
+    assert Tidy.Isolate.command().keywords == ["isolate", "window", "focus", "hide", "others"]
+    assert !Tidy.HideAll.needs_access() && Tidy.Isolate.needs_access() && Tidy.UnminimizeAll.needs_access()
+}
+
+test "what a command does to the app in front and to the others" {
+    assert Tidy.Isolate.chore(true, true, true) == .MinimizeRest && Tidy.Isolate.chore(false, true, true) == .Hide
+    // With nothing in front, nothing is hidden.
+    assert Tidy.Isolate.chore(false, false, false) == .Nothing
+    assert Tidy.MinimizeOthers.chore(true, true, true) == .MinimizeRest && Tidy.MinimizeOthers.chore(false, true, true) == .MinimizeEvery
+    assert Tidy.MinimizeAppOthers.chore(true, true, true) == .MinimizeRest && Tidy.MinimizeAppOthers.chore(false, true, true) == .Nothing
+    assert Tidy.MinimizeAppOthers.chore(true, true, false) == .Nothing
+    assert Tidy.HideAll.chore(true, true, true) == .Hide && Tidy.UnminimizeAll.chore(false, true, true) == .BringBack
+}
+
+test "apps that are meant to stay open never quit with their last window" {
+    for id in NEVER_QUIT { assert !may_end(app(5, id), 9, []) }
+    assert may_end(app(5, "com.x"), 9, ["com.y"]) && !may_end(app(5, "com.x"), 9, ["com.x"])
+    // Nor does Perch, or a program without an id.
+    assert !may_end(app(9, "com.x"), 9, []) && !may_end(app(5, ""), 9, [])
+}
+
+test "an app is asked to quit only after it had a window and a while after one closed" {
+    let c = Closer {}
+    let apps = [app(5, "com.x"), app(6, "com.apple.finder")]
+    c.keep(true, apps, 9, [], 100.0)
+    assert c.watched(100.0) == [5]
+    // It never had a window: it is one that lives in the menu bar.
+    c.closed(5, 101.0)
+    assert c.due(apps, 101.8) == []
+    c.opened(5)
+    c.closed(5, 102.0)
+    assert c.is_waiting(5) && c.next(102.0) == 102.7 && c.due(apps, 102.6) == [] && c.due(apps, 102.8) == [5]
+    assert !c.is_waiting(5) && c.next(103.0) == 0.0
+    // Hidden, or gone meanwhile.
+    c.closed(5, 104.0)
+    let hidden = app(5, "com.x")
+    hidden.hidden = true
+    assert c.due([hidden], 105.0) == []
+    c.closed(5, 106.0)
+    assert c.due([], 107.0) == []
+}
+
+test "an app that was just opened is watched after a moment" {
+    let c = Closer {}
+    c.keep(true, [app(5, "com.x")], 9, [], 100.0)
+    c.keep(true, [app(5, "com.x"), app(7, "com.z")], 9, [], 200.0)
+    assert c.watched(200.0) == [5] && c.next(200.0) == 201.5 && c.watched(201.5).len() == 2
+    // Put on the list of apps to leave alone, or closed, it is forgotten.
+    c.keep(true, [app(5, "com.x"), app(7, "com.z")], 9, ["com.x"], 300.0)
+    assert c.watched(300.0) == [7]
+    c.keep(true, [], 9, [], 301.0)
+    assert c.watched(400.0) == []
+    c.keep(true, [app(5, "com.x")], 9, [], 400.0)
+    c.opened(5)
+    c.closed(5, 401.0)
+    c.keep(false, [app(5, "com.x")], 9, [], 401.0)
+    assert c.watched(500.0) == [] && c.due([app(5, "com.x")], 500.0) == []
+}
+
+test "a window on another Space keeps its app open" {
+    assert is_last_gone(0, false) && !is_last_gone(0, true) && !is_last_gone(1, false)
+}
+
+test "windows come back with their app only when none is showing" {
+    assert comes_back([true, true], true) == [0, 1] && comes_back([true, true], false) == [0]
+    assert comes_back([true, false], true) == [] && comes_back([], true) == []
+}
+
+test "a click on the tile of the app in front" {
+    let (both, tidy, round) = (DockRules { minimize: true, cycle: true }, DockRules { minimize: true, cycle: false }, DockRules { minimize: false, cycle: true })
+    assert dock_deed(tidy, [false, false, true], true) == .MinimizeAll && dock_deed(tidy, [true, true], true) == .BringBack
+    assert dock_deed(round, [false, true, false], true) == .Raise(2) && dock_deed(round, [false], true) == .Open
+    assert dock_deed(both, [false, false], true) == .Raise(1) && dock_deed(both, [false, true], true) == .MinimizeAll
+    // The app is not in front: its windows come back with it.
+    assert dock_deed(tidy, [true, true], false) == .BringBackAndOpen && dock_deed(tidy, [true, false], false) == .Open && dock_deed(round, [true], false) == .Open
+    assert dock_deed(both, [], true) == .Open && dock_deed(DockRules { minimize: false, cycle: false }, [false], true) == .Open
+}
+
+test "a click with the middle button" {
+    assert middle_of("quit") == .Quit && middle_of("cycle") == .Cycle && middle_of("minimize") == .Minimize && middle_of("") == .Minimize
+    assert middle_deed(.Cycle, [false, false, true]) == .Raise(1) && middle_deed(.Cycle, [true]) == .Open
+    assert middle_deed(.Minimize, [false, true]) == .MinimizeAll && middle_deed(.Minimize, [true]) == .BringBack
+}

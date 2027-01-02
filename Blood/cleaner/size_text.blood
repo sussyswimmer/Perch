@@ -1,0 +1,46 @@
+/// Sizes in words: "2.14 GB".
+namespace cleaner
+
+/// How the user's region writes numbers.
+@derive(Eq, Show)
+pub struct Marks { pub point: str = ".", pub group: str = "," }
+
+/// Each unit, the bytes in it, and the bytes in the smallest step shown of it.
+priv const UNITS: [(str, i64, i64); 6] = [
+    ("EB", 1_000_000_000_000_000_000, 10_000_000_000_000_000)
+    ("PB", 1_000_000_000_000_000, 10_000_000_000_000)
+    ("TB", 1_000_000_000_000, 10_000_000_000)
+    ("GB", 1_000_000_000, 10_000_000)
+    ("MB", 1_000_000, 100_000)
+    ("KB", 1_000, 1_000)
+]
+
+priv fn grouped(n: i64, marks: Marks) -> str {
+    if n < 1000 { return "$n" }
+    let last = n % 1000
+    "${grouped(n / 1000, marks)}${marks.group}${last / 100}${last / 10 % 10}${last % 10}"
+}
+
+/// A size as the Finder writes it. Halfway between two steps it goes to the even one.
+pub fn size_text(bytes: i64, marks: Marks) -> str {
+    if bytes == 0 { return "Zero KB" }
+    if bytes < 0 { return "-${size_text(-std.num.max(bytes, -0x7fff_ffff_ffff_ffff), marks)}" }
+    if bytes == 1 { return "1 byte" }
+    for (name, unit, step) in UNITS {
+        if bytes < unit { continue }
+        let steps = bytes / step
+        let left = bytes % step
+        if left > step - left || left == step - left && steps % 2 == 1 { steps += 1 }
+        let per = unit / step
+        let below = steps % per
+        let whole = grouped(steps / per, marks)
+        if below == 0 { return "$whole $name" }
+        let tenths = if per == 10 { below } else { below / 10 }
+        return if per == 10 || below % 10 == 0 {
+            "$whole${marks.point}$tenths $name"
+        } else {
+            "$whole${marks.point}$tenths${below % 10} $name"
+        }
+    }
+    "$bytes bytes"
+}

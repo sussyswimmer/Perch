@@ -1,0 +1,71 @@
+/// Where the text of a sheet ends and its answers begin.
+namespace mac_views
+
+/// From the left edge to the text, from the text to the line beside it, and from the answers to the
+/// right edge.
+pub const SHEET_LEFT: f64 = 22.0
+pub const SHEET_GAP: f64 = 18.0
+pub const SHEET_RIGHT: f64 = 18.0
+/// The answers never get narrower than this.
+pub const LEAST_ANSWERS: f64 = 96.0
+
+/// How wide the two sides of a sheet are. The narrow window uses 120 for all three.
+@derive(Copy, Eq, Show)
+pub struct Columns {
+    /// The width of the answers now.
+    pub answers: f64 = 180.0
+    /// The width a double click on the line between them gives.
+    pub usual: f64 = 180.0
+    /// The text never gets narrower than this while the line is moved.
+    pub least_text: f64 = 160.0
+}
+
+/// Where the line between text and answers stands in a sheet of some width. What `ui` draws below
+/// the sheet, such as its total, lines up with this.
+pub fn Columns.divider(c: Columns, width: f64) -> f64 {
+    let most = width - LEAST_ANSWERS
+    (width - c.answers).min(most).max((SHEET_LEFT + c.least_text).min(most))
+}
+
+/// The width of the answers after the line was pulled to `x`.
+pub fn Columns.pulled(c: Columns, width: f64, x: f64) -> f64 {
+    let most = (width - SHEET_LEFT - c.least_text).max(LEAST_ANSWERS)
+    (width - x).max(LEAST_ANSWERS).min(most)
+}
+
+/// How wide a row of text may be before it wraps.
+pub fn Columns.text_width(c: Columns, width: f64) -> f64 { (c.divider(width) - SHEET_GAP - SHEET_LEFT).max(60.0) }
+
+/// Columns macOS can use: every number is a number.
+fn Columns.sound(c: Columns) -> Columns {
+    let or: fn(f64, f64) -> f64 = { v, other => if v.is_finite() && v > 0.0 { v } else { other } }
+    Columns { answers: or(c.answers, 180.0), usual: or(c.usual, 180.0), least_text: or(c.least_text, 160.0) }
+}
+
+/// A row of text as macOS laid it out: where its line starts in the text, its top and height in the
+/// view, and its baseline from the top of the row.
+@derive(Copy)
+struct Laid { at: u64, top: f64, height: f64, base: f64 }
+
+/// What goes beside a row of text.
+@derive(Eq, Show)
+struct Beside { line: u64, text: str, strong: bool, top: f64, height: f64, base: f64 }
+
+/// The answers and the rules for the rows in sight, from what the lines say. A rule is its left end,
+/// its height above everything and nothing else; they all end at the right edge.
+fn beside(rows: [Laid], starts: [u64], lines: [SheetLine], x: f64, half: f64) -> (Vec<Beside>, Vec<(f64, f64)>) {
+    let answers: Vec<Beside> = []
+    let rules: Vec<(f64, f64)> = []
+    for r in rows {
+        let line = line_at(starts, r.at)
+        if line >= lines.len() { continue }
+        // Through the middle of the hyphens, a little above half the height of an x.
+        if lines[line].kind == .Divider { rules.push((SHEET_LEFT, (r.top + r.base - half).round())); continue }
+        let .Some(text) = lines[line].answer else { continue }
+        let strong = lines[line].kind == .Subtotal
+        // A subtotal is ruled off from the lines it adds up, as in a ledger.
+        if strong { rules.push((x + 11.0, (r.top - 4.0).round())) }
+        answers.push(Beside { line, text: text.clone(), strong, top: r.top, height: r.height, base: r.base })
+    }
+    (answers, rules)
+}

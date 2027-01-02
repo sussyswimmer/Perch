@@ -1,0 +1,77 @@
+/// Smaller copies of movies.
+namespace mac_screen
+
+pub shareable extern service Exports {
+    @objc_class("AVAssetExportSession") fn cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithAsset:presetName:") fn open(o: mac.Obj, asset: mac.Obj, preset: mac.Obj) -> Option<mac.Obj>
+    @objc("setOutputURL:") fn set_target(e: mac.Obj, url: mac.Obj)
+    @objc("setOutputFileType:") fn set_kind(e: mac.Obj, kind: mac.Obj)
+    @objc("setShouldOptimizeForNetworkUse:") fn set_quick_start(e: mac.Obj, on: bool)
+    @objc("exportAsynchronouslyWithCompletionHandler:") fn start(e: mac.Obj, done: objc.ObjcBlock<fn() -> ()>)
+    @objc_block("repeatable") fn on_end(f: () -> ()) -> objc.ObjcBlock<fn() -> ()>
+    @objc("progress") fn progress(e: mac.Obj) -> f32
+    @objc("status") fn status(e: mac.Obj) -> i64
+    @objc("error") fn error(e: mac.Obj) -> Option<mac.Obj>
+    @objc("cancelExport") fn cancel(e: mac.Obj)
+}
+
+/// How large the copy may be. A smaller movie is not made larger.
+@derive(Copy, Eq, Show)
+pub enum MovieSize { Small, Medium, Large }
+
+fn MovieSize.preset(s: MovieSize) -> str {
+    match s { .Small => "AVAssetExportPreset960x540", .Medium => "AVAssetExportPreset1280x720", .Large => "AVAssetExportPreset1920x1080" }
+}
+
+/// A copy being written. Copies of this value name the same one.
+@derive(Copy, Eq)
+pub struct Export { held: mac.Obj }
+
+/// Gets a smaller copy of a movie ready, as an MPEG-4 file at `to`, where nothing may be yet. Nothing
+/// when this movie cannot be made smaller. Reads the movie, so it belongs on a worker. `start` or
+/// `drop` ends what it gives.
+pub fn smaller_movie(from: str, to: str, size: MovieSize) -> Option<Export> needs { Work } {
+    mac.pooled() {
+        let .Some(asset) = asset_at(from) else { return .None }
+        let .Some(target) = mac.file_url(to) else { return .None }
+        let .Some(preset) = mac.ns(size.preset()) else { return .None }
+        let .Some(kind) = mac.ns("public.mpeg-4") else { return .None }
+        let .Some(held) = Exports.open(Exports.alloc(Exports.cls()), asset, preset) else { return .None }
+        Exports.set_target(held, target)
+        Exports.set_kind(held, kind)
+        Exports.set_quick_start(held, true)
+        .Some(Export { held })
+    }
+}
+
+/// Lets go of a copy that was never started. On any thread.
+pub fn Export.drop(e: Export) needs { mac.Value } { mac.Value.release(e.held) }
+
+/// Starts writing. A note with `tag` comes at the end for `exported`, also after `stop`. For the loop only.
+pub fn Export.start(e: Export, tag: u32, box: mac.Inbox) needs { Exports, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let held = e.held
+    // The note carries the copy on and `exported` ends it. Should the note be lost, the copy is kept:
+    // a little memory is better than a handle the app still uses.
+    let done = Exports.on_end() { let _ = box.put(mac.Note { kind: .Job, tag, b: held.number() }) }
+    Exports.start(held, done)
+    objc.block_release(move done)
+}
+
+/// How much is written, from 0 to 1. Not after `exported`. On any thread.
+pub fn Export.progress(e: Export) -> f64 needs { Exports } { std.f64.clamp(Exports.progress(e.held).to_f64(), 0.0, 1.0) }
+
+/// Stops writing. The note still comes. Not after `exported`. On any thread.
+pub fn Export.stop(e: Export) needs { Exports } { Exports.cancel(e.held) }
+
+priv const COMPLETED: i64 = 3
+
+/// What went wrong with a copy, or nothing when the file is whole. Ends the note and the copy. A
+/// failed one may leave a file behind, which the caller removes. On any thread.
+pub fn exported(note: mac.Note) -> Option<str> needs { Exports, mac.Apps, mac.Value, mac.Text } {
+    let .Some(held) = mac.Obj.of(note.b) else { return .Some("The video could not be written.") }
+    defer mac.Value.release(held)
+    if Exports.status(held) == COMPLETED { return .None }
+    let why = match Exports.error(held) { .Some(error) => mac.str_of(mac.Apps.why(error)), .None => "" }
+    .Some(if why == "" { "The video could not be written." } else { why })
+}

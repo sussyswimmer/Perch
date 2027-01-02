@@ -1,0 +1,232 @@
+/// Menus, the item in the menu bar, pictures and questions, made on a real Mac. Nothing here waits
+/// for a click, and nothing stays.
+namespace mac_menus
+
+extern service MenuProbe {
+    @objc("performActionForItemAtIndex:") fn pick(m: mac.Obj, ix: i64)
+    @objc("itemAtIndex:") fn at(m: mac.Obj, ix: i64) -> mac.Obj
+    @objc("numberOfItems") fn count(m: mac.Obj) -> i64
+    @objc("submenu") fn sub(i: mac.Obj) -> Option<mac.Obj>
+    @objc("title") fn title(o: mac.Obj) -> Option<mac.Obj>
+    @objc("attributedTitle") fn colored(i: mac.Obj) -> Option<mac.Obj>
+    @objc("state") fn state(i: mac.Obj) -> i64
+    @objc("isEnabled") fn enabled(i: mac.Obj) -> bool
+    @objc("isSeparatorItem") fn is_line(i: mac.Obj) -> bool
+    @objc("image") fn image(o: mac.Obj) -> Option<mac.Obj>
+    @objc("keyEquivalent") fn key(o: mac.Obj) -> Option<mac.Obj>
+    @objc("keyEquivalentModifierMask") fn keys(i: mac.Obj) -> u64
+    @objc("buttons") fn buttons(alert: mac.Obj) -> mac.Obj
+    @objc("messageText") fn words(alert: mac.Obj) -> Option<mac.Obj>
+    @objc("alertStyle") fn style(alert: mac.Obj) -> u64
+    @objc("toolTip") fn tip(b: mac.Obj) -> Option<mac.Obj>
+    @objc("isTemplate") fn is_template(image: mac.Obj) -> bool
+}
+
+/// A red point, as a PNG file.
+const DOT: [u8; 70] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196
+    137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 248, 207, 192, 240, 31, 0, 5, 0, 1, 255, 86, 199, 47, 13, 0, 0, 0, 0, 73, 69
+    78, 68, 174, 66, 96, 130
+]
+
+fn sample() -> Vec<Item> {
+    let more: Vec<Item> = [entry(41, "Large")]
+    [
+        .Title("Finder")
+        .Entry(Entry { id: 7, title: "Open", symbol: "folder", key: "o" })
+        .Line
+        checked(8, "Keep in Dock", true)
+        .Entry(Entry { id: 9, title: "Empty", enabled: false })
+        .Entry(Entry { id: 10, title: "Quit", danger: true })
+        .Sub(Sub { title: "Size", items: more })
+    ]
+}
+
+@target(os: "macos")
+test "a menu shows each line as it was asked" {
+    provide { MenuProbe, All } {
+        let .Some(to) = picker() else { assert false; return }
+        let .Some(m) = build_menu("", sample(), to) else { assert false; return }
+        assert MenuProbe.count(m) == 7
+        assert !MenuProbe.enabled(MenuProbe.at(m, 0))
+        let open = MenuProbe.at(m, 1)
+        assert mac.str_of(MenuProbe.title(open)) == "Open" && MenuProbe.image(open) is .Some(_)
+        assert mac.str_of(MenuProbe.key(open)) == "o" && MenuProbe.keys(open) == COMMAND
+        assert MenuProbe.is_line(MenuProbe.at(m, 2))
+        assert MenuProbe.state(MenuProbe.at(m, 3)) == 1 && MenuProbe.state(open) == 0
+        assert !MenuProbe.enabled(MenuProbe.at(m, 4))
+        assert MenuProbe.colored(MenuProbe.at(m, 5)) is .Some(_) && MenuProbe.colored(open) is .None
+        mac.Value.release(m)
+    }
+}
+
+@target(os: "macos")
+test "a menu answers with the id of what was chosen, also in a menu inside it" {
+    provide { MenuProbe, All } {
+        let .Some(to) = picker() else { assert false; return }
+        let .Some(m) = build_menu("", sample(), to) else { assert false; return }
+        forget_choice(to)
+        assert choice(to) is .None
+        MenuProbe.pick(m, 1)
+        assert choice(to) == .Some(7)
+        forget_choice(to)
+        assert late_choice(to) is .None
+        MenuProbe.pick(m, 5)
+        assert late_choice(to) == .Some(10)
+        let .Some(inner) = MenuProbe.sub(MenuProbe.at(m, 6)) else { assert false; return }
+        MenuProbe.pick(inner, 0)
+        assert choice(to) == .Some(41)
+        mac.Value.release(m)
+    }
+}
+
+@target(os: "macos")
+test "an empty menu is not shown" {
+    provide { All } { assert menu_at_pointer([]) is .None }
+}
+
+@target(os: "macos")
+test "the main menu has the keys of a text field, and goes again" {
+    provide { MenuProbe, All } {
+        remove_main_menu()
+        assert install_main_menu()
+        assert !install_main_menu()
+        let .Some(main) = MainMenu.main_menu(the_app()) else { assert false; return }
+        let .Some(edit) = MenuProbe.sub(MenuProbe.at(main, 0)) else { assert false; return }
+        assert MenuProbe.count(edit) >= 9
+        assert mac.str_of(MenuProbe.key(MenuProbe.at(edit, 4))) == "c"
+        assert MenuProbe.keys(MenuProbe.at(edit, 1)) == COMMAND | SHIFT
+        remove_main_menu()
+        assert MainMenu.main_menu(the_app()) is .None
+    }
+}
+
+@target(os: "macos")
+test "without a field that has the keyboard, nothing can be copied" {
+    provide { All } {
+        assert !edit_now(.Copy)
+        assert !edit_key_now()
+    }
+}
+
+@target(os: "macos")
+test "an item in the menu bar takes a look, reports a click and goes" {
+    provide { MenuProbe, All, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let _ = the_app()
+        let .Some(item) = add_status(12, false, .Release, box) else { assert false; return }
+        let look = StatusLook { title: "42%", picture: [b for b in DOT], tip: "Battery" }
+        dress_status(item, look, .None)
+        let .Some(b) = Bar.button(item.item) else { assert false; return }
+        assert mac.str_of(Bar.title(b)) == "42%" && mac.str_of(MenuProbe.tip(b)) == "Battery"
+        assert MenuProbe.image(b) is .Some(i) && MenuProbe.is_template(i) && Basic.size(i).width == 18.0
+        dress_status(item, StatusLook { title: "41%", tip: "" }, .Some(look))
+        assert mac.str_of(Bar.title(b)) == "41%" && MenuProbe.image(b) is .None && MenuProbe.tip(b) is .None
+        Bar.click(b, .None)
+        let got = box.take()
+        for _ in 0..50 { if got is .None { mac.let_run(0.02); got = box.take() } }
+        assert got is .Some(n) && n.kind == .Picked && n.tag == 12
+        let hidden = StatusLook { visible: false }
+        dress_status(item, hidden, .Some(StatusLook { title: "41%" }))
+        assert !Bar.visible(item.item)
+        dress_status(item, StatusLook { title: "40%" }, .Some(hidden))
+        assert Bar.visible(item.item) && mac.str_of(Bar.title(b)) == "40%"
+        remove_status(item)
+    }
+}
+
+@target(os: "macos")
+test "pictures come from bytes and from the system's symbols" {
+    provide { MenuProbe, All } {
+        let bytes: Vec<u8> = [b for b in DOT]
+        let .Some(image) = image_from(bytes, 30.0, 20.0, false) else { assert false; return }
+        assert Basic.size(image).width == 30.0 && Basic.size(image).height == 20.0
+        assert !MenuProbe.is_template(image)
+        mac.Value.release(image)
+        assert image_from([1u8, 2u8, 3u8], 30.0, 20.0, false) is .None
+        assert image_from([], 30.0, 20.0, false) is .None
+        assert symbol_image("trash") is .Some(_)
+        assert symbol_image("perch.no.such.symbol") is .None && symbol_image("") is .None
+    }
+}
+
+@target(os: "macos")
+test "a question has its words, its buttons and its fields before it is shown" {
+    provide { MenuProbe, All } {
+        let quit = Button { title: "Delete", quiet: true, danger: true }
+        let q = Question {
+            title: "Add a web app", detail: "Its address and its name.", calm: true, above: true
+            buttons: [quit, button("Cancel")]
+            fields: [Field { hint: "https://", text: "example.com" }, Field { hint: "Name" }]
+        }
+        let sheet = prepare(q)
+        assert mac.str_of(MenuProbe.words(sheet.alert)) == "Add a web app" && MenuProbe.style(sheet.alert) == 1
+        let buttons = mac.items_of(.Some(MenuProbe.buttons(sheet.alert)))
+        assert buttons.len() == 2 && mac.str_of(MenuProbe.title(buttons[0])) == "Delete"
+        assert mac.str_of(MenuProbe.key(buttons[0])) == ""
+        assert sheet.fields.len() == 2
+        assert mac.str_of(Asking.text(sheet.fields[0])) == "example.com" && mac.str_of(Asking.text(sheet.fields[1])) == ""
+        assert mac.Windows.level(Asking.window(sheet.alert)) == LEVEL_MODAL + 1
+        assert !Basic.visible(Asking.window(sheet.alert))
+        mac.Value.release(sheet.alert)
+    }
+}
+
+@target(os: "macos")
+test "a question can have a long text to read" {
+    provide { All } {
+        let script = Script { text: "line one\nline two", width: 460.0, height: 220.0, framed: true }
+        let sheet = prepare(Question { title: "Run this?", buttons: [button("Run")], script: .Some(script) })
+        assert sheet.fields.len() == 0
+        mac.Value.release(sheet.alert)
+    }
+}
+
+@target(os: "macos")
+test "macOS knows the kinds of files Perch asks for" {
+    provide { All } {
+        assert kinds_of([KIND_APP.clone(), KIND_PLIST.clone(), KIND_JSON.clone(), KIND_IMAGE.clone(), KIND_ICNS.clone(), KIND_MOVIE.clone()]).len() == 6
+        assert kinds_of([".csv", ".png"]).len() == 2
+        assert kinds_of(["perch.no.such.kind"]).len() == 0
+    }
+}
+
+@target(os: "macos")
+test "AirDrop is known by its name, and another name is not" {
+    provide { All } {
+        assert mac.ns(AIR_DROP) is .Some(n) && Sharing.named(Sharing.cls(), n) is .Some(_)
+        assert !can_share("perch.no.such.service", ["/etc/hosts"])
+        assert !can_share(AIR_DROP, [])
+        assert !share_files(AIR_DROP, [])
+    }
+}
+
+@target(os: "macos")
+test "a color travels in a note and is let go" {
+    provide { All } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        hand_over(box, 3, 1, .Some(Colors.make(Basic.color_cls(), 0.25, 0.5, 1.0, 1.0)))
+        let .Some(note) = box.take() else { assert false; return }
+        let .Some(c) = color_of(note) else { assert false; return }
+        assert (c.red - 0.25).abs() < 0.01 && (c.green - 0.5).abs() < 0.01 && (c.blue - 1.0).abs() < 0.01
+        assert color_of(mac.Note { kind: .Job }) is .None
+        assert !open_colors(Rgb { red: std.f64.NAN }, 3, box)
+        close_colors()
+        assert !Colors.has_panel(Colors.panel_cls())
+    }
+}
+
+@target(os: "macos")
+test "texts travel in a note, in their order" {
+    provide { All } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        hand_over(box, 4, 1001, .Some(text_list(["one", "", "zwei und drei"])))
+        let .Some(note) = box.take() else { assert false; return }
+        assert note.tag == 4
+        assert answer_of(note) == Answer { button: .Some(1), texts: ["one", "", "zwei und drei"] }
+        assert chosen(mac.Note { kind: .Job }).len() == 0
+    }
+}

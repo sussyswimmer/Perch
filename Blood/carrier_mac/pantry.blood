@@ -1,0 +1,55 @@
+/// What the server needs of macOS: what a file really is, the room on the disk, a move that never
+/// replaces anything, and the icon for the phone. And where Perch itself is.
+namespace carrier_mac
+
+/// The kinds of files, and Perch's own folder. For any thread.
+pub shareable extern service Kinds {
+    @objc_class("UTType") fn cls() -> objc.ObjcClass
+    @objc("typeWithIdentifier:") fn named(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("conformsToType:") fn fits(t: mac.Obj, to: mac.Obj) -> bool
+    @objc("preferredFilenameExtension") fn ending(t: mac.Obj) -> Option<mac.Obj>
+    @objc("bundlePath") fn path(bundle: mac.Obj) -> mac.Obj
+}
+
+/// The kinds of picture a phone sends. Nothing else is kept.
+priv const KINDS: [str; 6] = ["public.jpeg", "public.png", "public.heic", "public.heif", "com.compuserve.gif", "org.webmproject.webp"]
+/// The icon for the home screen of the phone.
+priv const ICON_SIDE: u64 = 512
+
+pub layer Pantry.Mac: Pantry needs { mac_screen.Work, mac_system.Moving, Kinds } {
+    fn looked_at(path: str) -> carrier.Seen {
+        let .Some(facts) = mac_screen.facts_of(path) else { return carrier.Seen { ending: .None } }
+        if facts.count == 0 { return carrier.Seen { ending: .None } }
+        carrier.Seen { ending: ending_of(facts.kind), wide: facts.width.to_i64(), tall: facts.height.to_i64() }
+    }
+
+    fn room(folder: str) -> Option<i64> { mac_system.space_at(folder).important }
+
+    fn move_in(from: str, to: str) -> bool { mac_system.move_item(from, to) is .None }
+
+    fn icon() -> Vec<u8> {
+        let drawn = carrier.icon(ICON_SIDE)
+        mac_screen.encode(picture_of(drawn), mac_screen.Writing {})
+    }
+}
+
+/// The ending a file of this kind has, when it is one of the kinds a phone sends.
+priv fn ending_of(kind: str) -> Option<str> needs { Kinds, mac.Value, mac.Text, mac.Pool } {
+    mac.pooled() {
+        let .Some(name) = mac.ns(kind) else { return .None }
+        let .Some(t) = Kinds.named(Kinds.cls(), name) else { return .None }
+        let fits = KINDS.any({ one => match mac.ns(one) {
+            .Some(o) => match Kinds.named(Kinds.cls(), o) { .Some(known) => Kinds.fits(t, known), .None => false }
+            .None => false
+        } })
+        if !fits { return .None }
+        let ending = mac.str_of(Kinds.ending(t))
+        if ending == "" { .None } else { .Some(ending) }
+    }
+}
+
+/// What `carrier` draws, as the pictures of the Mac packages are kept.
+fn picture_of(p: carrier.Pixels) -> mac_screen.Picture { mac_screen.Picture { width: p.wide, height: p.high, rgba: p.rgba.clone() } }
+
+/// Where this Perch is on the disk.
+fn own_path() -> str needs { Kinds, mac.Apps, mac.Text, mac.Pool } { mac.pooled() { mac.str_of(.Some(Kinds.path(mac.Apps.main_bundle(mac.Apps.bundle_cls())))) } }

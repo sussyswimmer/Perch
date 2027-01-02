@@ -1,0 +1,149 @@
+/// Frosted and clear glass behind parts of a window.
+///
+/// Perch's own look no longer blurs; these are for a part that wants to, and for the glass of
+/// macOS 26, which is asked for by name because older systems do not have it.
+namespace mac_views
+
+/// What the blur is made of, as macOS names its materials.
+@derive(Copy, Eq, Show)
+pub enum Material { Hud, Menu, Popover, Sidebar, Sheet, Tooltip, FullScreen, Header, UnderWindow }
+
+/// The number macOS knows a material by.
+pub fn Material.number(m: Material) -> i64 {
+    match m { .Hud => 13, .Menu => 5, .Popover => 6, .Sidebar => 7, .Sheet => 11, .Tooltip => 17, .FullScreen => 15, .Header => 10, .UnderWindow => 21 }
+}
+
+/// Which corners are rounded.
+@derive(Copy, Eq, Show)
+pub struct Corners { pub top_left: bool = true, pub top_right: bool = true, pub bottom_left: bool = true, pub bottom_right: bool = true }
+
+/// The corners as Core Animation counts them. A layer counts up from the bottom, so the corners at
+/// the top are the ones at its greatest height.
+pub fn Corners.bits(c: Corners) -> u64 {
+    let one: fn(bool, u64) -> u64 = { on, bit => if on { bit } else { 0 } }
+    one(c.bottom_left, 1) | one(c.bottom_right, 2) | one(c.top_left, 4) | one(c.top_right, 8)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Blur {
+    pub material: Material = .Hud
+    /// True blurs what lies behind the window, false what the window itself draws under the view.
+    pub behind: bool = true
+    pub radius: f64 = 0.0
+    pub corners: Corners = Corners {}
+    /// Dark or light whatever the system is set to. Nothing follows the window.
+    pub dark: Option<bool> = .None
+}
+
+/// macOS 26's glass.
+@derive(Copy, Eq, Show)
+pub struct Glass {
+    pub radius: f64 = 0.0
+    pub clear: bool = false
+    pub tint: Option<Ink> = .None
+}
+
+pub extern service Blurs {
+    @objc_class("NSVisualEffectView") fn cls() -> objc.ObjcClass
+    @objc("setMaterial:") fn set_material(v: mac.Obj, number: i64)
+    @objc("setBlendingMode:") fn set_mode(v: mac.Obj, number: i64)
+    @objc("setState:") fn set_state(v: mac.Obj, number: i64)
+    @objc("setMaskImage:") fn set_mask(v: mac.Obj, picture: Option<mac.Obj>)
+    @objc("setAppearance:") fn set_look(v: mac.Obj, look: Option<mac.Obj>)
+    @objc_class("NSAppearance") fn look_cls() -> objc.ObjcClass
+    @objc("appearanceNamed:") fn look(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("setTintColor:") fn set_tint(v: mac.Obj, color: Option<mac.Obj>)
+    @objc("setStyle:") fn set_style(v: mac.Obj, number: i64)
+    @objc("setCornerRadius:") fn set_corner(v: mac.Obj, r: f64)
+    @objc("imageWithSize:flipped:drawingHandler:") fn drawn(c: objc.ObjcClass, move size: objc.CgSize, flipped: bool, draw: objc.ObjcBlock<fn(move objc.CgRect) -> bool>) -> mac.Obj
+    @objc_block("repeatable") fn drawing(f: (move objc.CgRect) -> bool) -> objc.ObjcBlock<fn(move objc.CgRect) -> bool>
+    @objc("setCapInsets:") fn set_caps(picture: mac.Obj, move insets: Edges)
+    @objc("setResizingMode:") fn set_stretch(picture: mac.Obj, number: i64)
+    @objc_class("NSBezierPath") fn path_cls() -> objc.ObjcClass
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(c: objc.ObjcClass, move r: objc.CgRect, x: f64, y: f64) -> mac.Obj
+    @objc("fill") fn paint(path: mac.Obj)
+    @objc("set") fn use_color(c: mac.Obj)
+}
+
+/// Four distances, from the top, the left, the bottom and the right.
+@repr(C) @derive(Copy, Eq)
+pub struct Edges { pub top: f64 = 0.0, pub left: f64 = 0.0, pub bottom: f64 = 0.0, pub right: f64 = 0.0 }
+
+/// A new blur, not yet in a window. It stays blurred when its window is not in front, as a dock
+/// needs. For the loop only.
+pub fn blur(spec: Blur) -> Native needs { Blurs, Views, Layers, mac.Text, mac.Value } {
+    let o = Views.init(Views.alloc(Blurs.cls()), objc.CgRect.zero())
+    Blurs.set_state(o, 1)
+    Views.set_layered(o, true)
+    set_blur(native(o), spec)
+    native(o)
+}
+
+/// Changes a blur in place. For the loop only.
+pub fn set_blur(v: Native, spec: Blur) needs { Blurs, Views, Layers, mac.Text, mac.Value } {
+    let .Some(o) = v.obj() else { return }
+    Blurs.set_material(o, spec.material.number())
+    Blurs.set_mode(o, if spec.behind { 0 } else { 1 })
+    Blurs.set_look(o, match spec.dark {
+        .Some(d) => Blurs.look(Blurs.look_cls(), word(if d { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" }))
+        .None => .None
+    })
+    round(v, spec.radius, spec.corners)
+}
+
+/// Rounds the corners of a view with Apple's smooth curve and cuts off what lies outside. 0 makes
+/// them square again. For the loop only.
+pub fn round(v: Native, radius: f64, corners: Corners) needs { Views, Layers, mac.Text, mac.Value } {
+    let .Some(o) = v.obj() else { return }
+    Views.set_layered(o, true)
+    let .Some(l) = Views.layer(o) else { return }
+    let r = if radius.is_finite() { radius.max(0.0) } else { 0.0 }
+    hush()
+    Layers.set_corner(l, r)
+    Layers.set_curve(l, word("continuous"))
+    Layers.set_corners(l, corners.bits())
+    Layers.set_clips(l, r > 0.0)
+    settle()
+}
+
+/// Cuts a blur behind the window with a mask as well, so that the window's shadow follows the round
+/// corners. Only for a blur that is the whole shape of a clear window. For the loop only.
+pub fn mask_blur(v: Native, radius: f64) needs { Blurs, Layers, mac.Value, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(o) = v.obj() else { return }
+    if !(radius > 0.0) || !radius.is_finite() { Blurs.set_mask(o, .None); return }
+    let side = 2.0 * radius + 1.0
+    let draw = Blurs.drawing() { move r =>
+        Blurs.use_color(color_of(Ink { rgb: 0 }))
+        Blurs.paint(Blurs.rounded(Blurs.path_cls(), r, radius, radius))
+        true
+    }
+    // The picture keeps a copy of the block for when it draws.
+    let picture = Blurs.drawn(Layers.picture_cls(), objc.CgSize.new(side, side), false, draw)
+    objc.block_release(move draw)
+    Blurs.set_caps(picture, Edges { top: radius, left: radius, bottom: radius, right: radius })
+    Blurs.set_stretch(picture, 1)
+    Blurs.set_mask(o, .Some(picture))
+}
+
+/// True on a macOS that has the glass.
+pub fn has_glass() -> bool needs { objc.Runtime } { objc.Runtime.get_class(c"NSGlassEffectView") is .Some(_) }
+
+/// A new piece of macOS 26's glass. Nothing on an older macOS: draw without it, or use `blur`.
+/// For the loop only.
+pub fn glass(spec: Glass) -> Option<Native> needs { Blurs, Views, Layers, mac.Class, mac.Text, mac.Value, objc.Runtime } {
+    let .Some(c) = objc.Runtime.get_class(c"NSGlassEffectView") else { return .None }
+    let v = native(Views.init(Views.alloc(c), objc.CgRect.zero()))
+    set_glass(v, spec)
+    .Some(v)
+}
+
+/// Changes a piece of glass in place. Each setting is asked for first, since the class is young and
+/// a later macOS may drop one. For the loop only.
+pub fn set_glass(v: Native, spec: Glass) needs { Blurs, Layers, mac.Class, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    if mac.Class.responds(o, sel(c"setStyle:")) { Blurs.set_style(o, if spec.clear { 1 } else { 0 }) }
+    if mac.Class.responds(o, sel(c"setCornerRadius:")) { Blurs.set_corner(o, if spec.radius.is_finite() { spec.radius.max(0.0) } else { 0.0 }) }
+    if mac.Class.responds(o, sel(c"setTintColor:")) {
+        Blurs.set_tint(o, match spec.tint { .Some(i) => Option.Some(color_of(i)), .None => Option.None })
+    }
+}

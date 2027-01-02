@@ -1,0 +1,316 @@
+/// What the carrier, the arrivals and the wheel do through macOS. `Hands` is kept by the loop; `work`
+/// runs on a worker.
+namespace carrier_mac
+
+pub layer Loop = { Staging, Aside, mac.Queue, Starting, mac_system.Urls, mac_system.Memory, mac_menus.All, mac.Pipe, mac.Kinds, std.sys.Fs }
+
+/// A picture that was handed over, and for how many turns nobody has shown it.
+@derive(Copy, Eq, Show)
+struct Held { number: u64, idle: u32 = 0 }
+
+/// The window that draws a picture is one turn behind, so a picture stays for a few after its last one.
+priv const IDLE: u32 = 3
+
+/// A server, from the loop's side. One that has not begun waits until the one before it has let go of the port.
+/// `zone` is the name of the zone on its desk.
+struct Served { run: i64, desk: Desk, zone: str, number: u64, wake: mac.Inbox, begun: bool = false }
+
+pub struct Hands {
+    /// The folder with the page for the phone, and the one for pictures that are still coming.
+    pages: str
+    temp: str
+    server: Option<Served> = Option.None
+    leaving: Vec<Served> = []
+    /// What the clay and the glass are made with, whether it was asked for, and what waits for it.
+    tools: Option<Tools> = Option.None
+    asked: bool = false
+    waiting: Vec<Job> = []
+    /// An older play that gets ready after a newer one was asked for does not show.
+    run: i64 = 0
+    stage: Option<Staged> = Option.None
+    /// The clay of the small screen, while its pane is open.
+    clay: mac_views.Native = mac_views.Native {}
+    pictures: Vec<Held> = []
+    wheels: Vec<Helper> = []
+    wheel: u32 = 0
+    /// The window for picking a folder is open.
+    picking: bool = false
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut out: mac.Out<carrier.Msg, Job>) -> Hands needs { Loop } {
+    out.jobs.push(.Chip)
+    Hands { pages: "${own_path()}/Contents/Resources/Carrier", temp: mac_system.temporary_folder() }
+}
+
+/// Brings what macOS does in line with what the carrier says. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: carrier.State, _p: prefs.Table, w: world.World, _door: mac.Door, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    h.keep_pictures(s, mut out)
+    let old: Option<carrier.Rules> = match h.server {
+        .Some(one) => if one.zone != w.here.zone_name || one.desk.offered != s.offered() { .Some(one.desk.rules.clone()) } else { .None }
+        .None => .None
+    }
+    if old is .Some(rules) { h.change(rules, s, w) }
+    if s.pane != carrier.PORTAL && h.clay.number != 0 {
+        mac_views.remove(h.clay)
+        h.clay = mac_views.Native {}
+    }
+    // One that macOS does not watch is asked itself.
+    for one in h.wheels.clone() { if one.watch is .None && !one.child.runs() { h.wheel_gone(one.mark, mut out) } }
+}
+
+fn Hands.keep_pictures(mut h: Hands, s: carrier.State, mut out: mac.Out<carrier.Msg, Job>) {
+    if h.pictures.is_empty() { return }
+    let kept: Vec<Held> = []
+    for b in h.pictures {
+        let shown = s.holds(b.number)
+        let idle = if shown { 0u32 } else { b.idle + 1 }
+        if idle >= IDLE { let _ = std.hot.try_box_drop<mac_screen.Picture>(b.number) } else { kept.push(Held { number: b.number, idle }) }
+        if !shown && idle < IDLE { out.again = true }
+    }
+    h.pictures = move kept
+}
+
+pub fn take(mut h: Hands, ask: carrier.Ask, s: carrier.State, p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    match ask {
+        // The app answers these: they belong to other features, or to all of them.
+        .Shared(_) => {}
+        .Wheel(one) => h.turn_wheel(one, w, door, mut out)
+        .Names { folder } => out.jobs.push(.Names { folder: folder.clone() })
+        .Key => out.jobs.push(.Key)
+        .Listen { run, rules } => h.listen(run, rules, s, w, mut out)
+        .Follow { rules } => h.change(rules, s, w)
+        .Hush => h.hush()
+        .Code { text } => out.jobs.push(.Code { text: text.clone() })
+        .PickFolder => if !h.picking {
+            h.picking = true
+            mac_menus.choose_files_later(0, mac_menus.Opening { files: false, folders: true, new_folders: true, start: carrier.folder_of(p, w.home), prompt: "Save Here" }, door.tag(FOLDER), door.box)
+        }
+        .Play { file, count, style } => {
+            let .Some(screen) = screen_of(w) else { return }
+            h.run += 1
+            h.give(.Play { run: h.run, file: file.clone(), count, style, screen }, door, mut out)
+        }
+        .Clear => h.clear()
+        .Warm => if s.has_chip { h.get_tools(door) }
+        .Poster { style } => h.give(.Poster { style }, door, mut out)
+        .Frame { run, style, at, still } => h.give(.Frame { run, style, at, still }, door, mut out)
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: carrier.State, _w: world.World, door: mac.Door, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    if n.kind != .Job || n.area() != door.area { return }
+    let mark = n.mark()
+    if mark >= WHEELS { return h.wheel_gone(mark, mut out) }
+    match mark {
+        PICTURE => h.pictures.push(Held { number: n.a.to_u64() })
+        TOOLS => h.got_tools(std.hot.try_box_into_inner<Tools>(n.a.to_u64()) ?? Tools {}, door, mut out)
+        GLASS => if std.hot.try_box_into_inner<Moment>(n.a.to_u64()) is .Some(m) { out.jobs.push(.Painted { into: m.into, style: .Glass, at: m.at, guest: .Drawn(m.pixels.clone()) }) }
+        READY => if std.hot.try_box_into_inner<Ready>(n.a.to_u64()) is .Some(r) { h.show(r, mut out) }
+        CLOSED => h.closed(n.a, mut out)
+        FOLDER => {
+            h.picking = false
+            let found = mac_menus.chosen(n)
+            if !found.is_empty() { out.heard.push(.Folder { path: found[0].clone() }) }
+        }
+        _ => {}
+    }
+}
+
+/// Ends what would go on without Perch, and gives back what was handed over. The wheel ends by itself when
+/// its pipe closes.
+pub fn end(mut h: Hands, _s: carrier.State) needs { Loop } {
+    h.run += 1
+    h.hush()
+    h.clear()
+    if h.clay.number != 0 { mac_views.remove(h.clay) }
+    h.clay = mac_views.Native {}
+    for one in h.wheels { one.child.hang_up() }
+    for b in h.pictures { let _ = std.hot.try_box_drop<mac_screen.Picture>(b.number) }
+    h.pictures = []
+}
+
+// The server.
+
+fn Hands.listen(mut h: Hands, run: i64, rules: carrier.Rules, s: carrier.State, w: world.World, mut out: mac.Out<carrier.Msg, Job>) needs { mac.Pipe } {
+    h.hush()
+    let wake = mac.Inbox.open() catch { _ => return out.heard.push(.Listens { run, ok: false, problem: "Perch cannot listen on this network (no more files can be opened)." }) }
+    let desk = Desk { rules: rules.clone(), offered: s.offered(), zone: w.here.zone.clone() }
+    let number = std.hot.try_box_new_shared<Desk>(desk.clone()) catch { _ => 0u64 }
+    h.server = .Some(Served { run, desk, zone: w.here.zone_name.clone(), number, wake })
+    h.begin(mut out)
+}
+
+/// Lets the server begin once the port is free.
+fn Hands.begin(mut h: Hands, mut out: mac.Out<carrier.Msg, Job>) needs { mac.Pipe } {
+    if !h.leaving.is_empty() { return }
+    let .Some(one) = h.server else { return }
+    if one.begun { return }
+    out.long.push(.Serve(Post { run: one.run, desk: one.number, wake: one.wake, pages: h.pages.clone(), temp: h.temp.clone() }))
+    h.server = .Some(Served { begun: true, ..one.clone() })
+}
+
+/// The server goes on by other rules. Pictures that are on their way come to an end by the old ones.
+fn Hands.change(mut h: Hands, rules: carrier.Rules, s: carrier.State, w: world.World) needs { mac.Pipe } {
+    let .Some(one) = h.server else { return }
+    let desk = Desk { rules: rules.clone(), offered: s.offered(), zone: w.here.zone.clone() }
+    let number = one.number
+    let note = mac.Note { kind: .Job }
+    // The system can hold the worker up while it has the box. The old key must not stay good because of that.
+    if !put_desk(number, desk) {
+        number = std.hot.try_box_new_shared<Desk>(desk.clone()) catch { _ => 0u64 }
+        note.tag = MOVED
+        note.a = number.to_i64()
+    }
+    let _ = one.wake.put(note)
+    h.server = .Some(Served { desk, zone: w.here.zone_name.clone(), number, ..one.clone() })
+}
+
+/// The worker holds the box only for as long as it takes to copy it. False when it did not let go of it.
+priv fn put_desk(number: u64, d: Desk) -> bool {
+    for _ in 0..10_000 {
+        let done = std.hot.try_with_box_mut<Desk, bool>(number, { mut old =>
+            old.rules = d.rules.clone()
+            old.offered = d.offered.clone()
+            old.zone = d.zone.clone()
+            old.stop = d.stop
+            true
+        })
+        if done is .Some(_) { return true }
+    }
+    false
+}
+
+fn Hands.hush(mut h: Hands) needs { mac.Pipe } {
+    let .Some(one) = h.server.clone() else { return }
+    h.server = .None
+    if !one.begun { return one.drop() }
+    // The note alone stops it too, should the worker be at its desk just now.
+    let _ = put_desk(one.number, Desk { stop: true, ..one.desk.clone() })
+    let _ = one.wake.put(mac.Note { kind: .Job, tag: STOP })
+    h.leaving.push(one.clone())
+}
+
+/// A server is through: it was told to stop, or it could not listen.
+fn Hands.closed(mut h: Hands, run: i64, mut out: mac.Out<carrier.Msg, Job>) needs { mac.Pipe } {
+    for one in h.leaving { if one.run == run { one.drop() } }
+    h.leaving.retain({ one => one.run != run })
+    if h.server is .Some(one) && one.run == run {
+        one.drop()
+        h.server = .None
+    }
+    h.begin(mut out)
+}
+
+priv fn Served.drop(one: Served) needs { mac.Pipe } {
+    one.wake.close()
+    let _ = std.hot.try_box_drop<Desk>(one.number)
+}
+
+// The arrivals.
+
+/// The screen with the menu bar.
+priv fn screen_of(w: world.World) -> Option<Screen> {
+    if w.displays.is_empty() { return .None }
+    let d = w.displays[0]
+    if d.frame.w <= 0.0 || d.frame.h <= 0.0 { return .None }
+    .Some(Screen { frame: d.frame, drop: d.safe_top.max(24.0) / 2.0, scale: if d.scale > 0.0 { d.scale } else { 2.0 }, still: w.still })
+}
+
+/// Whether the clay or the glass is drawn for it.
+fn Job.needs_tools(job: Job) -> bool {
+    match job {
+        .Play { style, screen, .. } => style.needs_chip() && !screen.still
+        .Poster { style, .. } => style.needs_chip()
+        .Frame { style, still, .. } => style.needs_chip() && !still
+        _ => false
+    }
+}
+
+priv fn Hands.get_tools(mut h: Hands, door: mac.Door) needs { Loop } {
+    if h.asked { return }
+    h.asked = true
+    // When they cannot be asked for, this Mac goes on as one without a chip.
+    if !draw_aside(.Tools, door) { h.tools = .Some(Tools {}) }
+}
+
+priv fn Hands.got_tools(mut h: Hands, tools: Tools, door: mac.Door, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    h.tools = .Some(tools)
+    let waiting: Vec<Job> = []
+    std.mem.swap(mut h.waiting, mut waiting)
+    for job in move waiting { h.give(move job, door, mut out) }
+}
+
+/// Passes a job on with the tools it needs, or keeps it until they are there.
+priv fn Hands.give(mut h: Hands, move job: Job, door: mac.Door, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    if job.needs_tools() && h.tools is .None { h.get_tools(door) }
+    if job.needs_tools() && h.tools is .None { return h.waiting.push(move job) }
+    match move job {
+        // The screen does not wait for the pictures of the settings.
+        .Play { run, file, count, style, screen } => out.long.push(.Play { run, file, count, style, screen })
+        .Poster { style } => if style.needs_chip() { h.give_moment(.Poster, style, style.poster(), door, mut out) } else { out.jobs.push(.Poster { style }) }
+        .Frame { run, style, at, still } => if style.needs_chip() && !still { h.give_moment(.Frame { run }, style, at, door, mut out) } else { out.jobs.push(.Frame { run, style, at, still }) }
+        other => out.jobs.push(move other)
+    }
+}
+
+/// The chip draws its part first: the clay here, as it is a view, and the glass aside.
+priv fn Hands.give_moment(mut h: Hands, into: Into, style: carrier.Style, at: f64, door: mac.Door, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    let tools = h.tools ?? Tools {}
+    if style == .Glass {
+        if tools.gpu is .None || !draw_aside(.Glass { into, at, tools }, door) { out.jobs.push(.Painted { into, style, at, guest: .None }) }
+        return
+    }
+    if h.clay.number == 0 { h.clay = small_clay(tools) ?? mac_views.Native {} }
+    let file: Vec<u8> = if h.clay.number == 0 { [] } else { clay_moment(h.clay, at) }
+    out.jobs.push(.Painted { into, style, at, guest: if file.is_empty() { .None } else { .File(move file) } })
+}
+
+/// The picture is read and the arrival can begin.
+priv fn Hands.show(mut h: Hands, r: Ready, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    defer r.pictures.drop()
+    if r.run != h.run { return }
+    h.clear()
+    h.stage = put_on(r, h.tools ?? Tools {})
+    if h.stage is .Some(_) { return out.heard.push(.Staged { seconds: r.room.length(r.style) + AFTER }) }
+    // This Mac could not draw it after all. The comet needs no chip.
+    if r.style.needs_chip() { out.long.push(.Play { run: r.run, file: r.file.clone(), count: r.count, style: .Comet, screen: r.screen }) }
+}
+
+priv fn Hands.clear(mut h: Hands) needs { Loop } {
+    if h.stage is .Some(one) { one.end() }
+    h.stage = .None
+}
+
+// The wheel.
+
+priv fn Hands.turn_wheel(mut h: Hands, ask: carrier.WheelAsk, w: world.World, door: mac.Door, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    match ask {
+        .Look => out.heard.push(.Wheel(.Seen(look_around(h.wheels))))
+        .Start { accent } => {
+            adopt_settings("${w.home}/Library/Application Support")
+            h.wheel = h.wheel % 0x3F_FFFF + 1
+            match start_helper(accent, WHEELS + h.wheel, door) {
+                .Ok { value } => {
+                    out.heard.push(.Wheel(.Started { pid: value.child.pid }))
+                    h.wheels.push(move value)
+                }
+                .Err { error } => out.heard.push(.Wheel(.Refused { why: error }))
+            }
+        }
+        .Close { pid } => for one in h.wheels { if one.child.pid == pid { one.child.hang_up() } }
+        .Stop { pid } => for one in h.wheels { if one.child.pid == pid { one.child.stop() } }
+        .Kill { pids } => end_strangers(pids)
+        .Settings { accent } => start_second(accent)
+        .Front { pid } => { let _ = mac_windows.activate_app(pid, false) }
+        .QuitGrape => quit_grape()
+    }
+}
+
+/// One of ours has ended. The word of it can come twice.
+priv fn Hands.wheel_gone(mut h: Hands, mark: u32, mut out: mac.Out<carrier.Msg, Job>) needs { Loop } {
+    let .Some(at) = h.wheels.find_index({ one => one.mark == mark }) else { return }
+    let pid = h.wheels[at].child.pid
+    h.wheels[at].drop()
+    h.wheels.retain({ one => one.mark != mark })
+    out.heard.push(.Wheel(.Ended { pid }))
+}

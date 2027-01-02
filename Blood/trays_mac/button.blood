@@ -1,0 +1,11 @@
+/// The mouse button: how fast a double click is.
+namespace trays_mac
+
+/// Belongs to the main thread, as AppKit wants it.
+pub extern service Button {
+    @objc_class("NSEvent") fn cls() -> objc.ObjcClass
+    @objc("doubleClickInterval") fn interval(c: objc.ObjcClass) -> f64
+}
+
+/// Two clicks within this many seconds are one double click, as the person set it.
+fn double_click() -> f64 needs { Button } { Button.interval(Button.cls()) }

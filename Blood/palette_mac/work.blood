@@ -1,0 +1,153 @@
+/// What takes time: reading what macOS knows, and everything that waits for another app. On a worker.
+/// Nothing of it is logged.
+namespace palette_mac
+
+/// `std.Unsafe` is for the lock screen, Bluetooth and a window's own number: macOS has them only as
+/// private calls.
+pub layer Work = { Reach, Steps, Stopper, std.Unsafe }
+/// One by one and not `mac_system.Work`: that one has `objc.Runtime` too, which no worker may use.
+pub layer Reach = {
+    mac_windows.ForWorkers, mac_screen.Work, mac_input.Threads, mac_input.Posts, mac.Tap, mac.Apps, mac.Queue, mac.Pipe, mac.Kinds, mac.Class
+    mac_system.Asking, mac_system.Reading, mac_system.FileReading, mac_system.Moving, mac_system.Watching, mac_system.Wording, mac_system.Writing
+    mac_system.CalendarReading, mac_system.Private, mac_system.Processes, mac_system.Radio, mac_system.Ejector, mac_system.Plists, mac_system.Machine
+    mac_system.Signals, mac_system.Trash, mac_system.Scripts, std.sys.Process, std.sys.Fs, std.sys.Clock, Dice
+}
+
+pub enum Job {
+    /// What needs nothing but its own words.
+    Do(palette.Act)
+    Answer { typed: str, dated: Option<launcher.Sum>, here: almanac.Here, halt: mac.Halt }
+    Events { store: mac_system.CalendarStore, from: f64, to: f64 }
+    Press { item: mac.Obj, title: str }
+    Activate { window: launcher.Window, halt: mac.Halt }
+    /// `new_id` is for the tool that makes one. Only the loop can make ids.
+    Tool { id: str, new_id: str }
+    /// `key` is the one with the V of Command V, and `goal` the app that it is meant for.
+    Paste { key: u16, goal: i32 }
+    PastePlain { key: u16, goal: i32 }
+    /// Looks at the clipboard. `last` is its count at the last look; without `read` only the count is told.
+    LookAtClipboard { last: i64, read: bool }
+    /// Keeps the picture of a file that a note brought.
+    Keep { number: u32, note: mac.Note }
+    WatchDownloads { number: u32, folder: str }
+    ReadImages { folder: str }
+}
+
+/// The menus of an app on their way to the loop, which lets go of their items.
+struct Menus { pid: i32, entries: Vec<launcher.MenuEntry> }
+
+pub fn work(job: Job, door: mac.Door, tell: |move palette.Msg|) needs { Work } {
+    match job {
+        .Do(act) => do_one(act, door, tell)
+        .Answer { typed, dated, here, halt } => {
+            // Only the last of several typed texts is still waited for.
+            let answer: Option<launcher.Answer> = if halt.is_raised() { .None } else { answer_of(typed, dated, here) }
+            tell(.Answered { typed: typed.clone(), answer })
+        }
+        .Events { store, from, to } => tell(.Events([of_calendar(e) for e in store.events(from, to)]))
+        .Press { item, title } => {
+            let _ = mac_windows.press_command(mac_windows.Element { obj: item }, title)
+            mac.Value.release(item)
+        }
+        .Activate { window, halt } => activate(window, halt)
+        .Tool { id, new_id } => tell(.ToolDone(run_tool(id, new_id)))
+        .Paste { key, goal } => if !press_paste(key, goal) { tell(.LeftOnClipboard) }
+        .PastePlain { key, goal } => {
+            let went = paste_plain(.Clipboard, { || press_paste(key, goal) }, { count => { tell(.Tool(.Replaced(count))); tell(.Wrote(count)) } })
+            tell(.Tool(.PlainDone(went != .Nothing)))
+            if went == .Left { tell(.LeftOnClipboard) }
+        }
+        .LookAtClipboard { last, read } => {
+            let seen = look(.Clipboard, last, read)
+            let _ = door.knock(COUNTED, 0, seen.count)
+            tell(.Tool(.Board(seen)))
+        }
+        .Keep { number, note } => if mac_screen.glance_of(note) is .Some(picture) {
+            let box = boxed(move picture)
+            if !door.knock(PICTURE, number.to_i64(), box.to_i64()) { free(box) }
+        }
+        .WatchDownloads { number, folder } => watch_downloads(number, folder, door)
+        .ReadImages { folder } => tell(.Tool(.Images(read_images(folder))))
+    }
+}
+
+/// False when the person went on to another app. The text stays on the clipboard then.
+priv fn press_paste(key: u16, goal: i32) -> bool needs { Work } {
+    if mac_windows.is_gone_from(goal) { return false }
+    mac_input.press(key, mac_input.COMMAND)
+    true
+}
+
+priv fn do_one(act: palette.Act, door: mac.Door, tell: |move palette.Msg|) needs { Work } {
+    match act {
+        .ReadApps => tell(.Apps(read_apps()))
+        .ReadEmoji => tell(.Emojis(read_emoji()))
+        .ReadMenus { pid } => read_menus(pid, door, tell)
+        .ReadWindows => tell(.Windows(read_windows()))
+        .ReadPorts => tell(.PortList(mac_system.run("/usr/sbin/lsof", palette.PORT_ARGUMENTS).out))
+        .ReadProcesses => tell(.Task(.List(mac_system.run("/bin/ps", palette.PROCESS_ARGUMENTS).out)))
+        .ReadFacts { path } => tell(.Facts(facts_of(path)))
+        .FetchRates => tell(.Rates(fetch_rates()))
+        .LookAt { paths } => {
+            let home = mac_system.home_folder()
+            tell(.There { asked: paths.clone(), found: [p.clone() for p in paths if mac.is_there(full_path(p, home))] })
+        }
+        .ReadCopied { why } => tell(.Copied { why: why.clone(), text: copied(.Clipboard) })
+        .ReadSelected { pid, command } => {
+            let text = mac_windows.selected_text(pid)
+            tell(.Selected { command: command.clone(), text: if text == "" { .None } else { .Some(text) } })
+        }
+        .Copy { text, own, concealed } => {
+            let marks: Vec<str> = if concealed { [launcher.CONCEALED] } else { [] }
+            if mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks }) is .Some(count) && own { tell(.Wrote(count)) }
+        }
+        .QuitApp { path } => quit_app_at(path)
+        .QuitApps { pids } => for pid in pids { let _ = mac_windows.quit_app(pid) }
+        .HideApps { pids } => for pid in pids { let _ = mac_windows.hide_app(pid, true) }
+        .ShowApps { pids } => for pid in pids { let _ = mac_windows.hide_app(pid, false) }
+        .Trash { path } => tell(.Trashed { path: path.clone(), moved: mac_system.move_to_trash(path).ok })
+        .KeyboardSettings => for address in launcher.KEYBOARD_SETTINGS { if mac_windows.open_url(address) { return } }
+        .Script { source, failure } => if !mac_system.run_script(source).ok { tell(.ScriptFailed(failure.clone())) }
+        .Process { path, args } => { let _ = mac_system.run(path, args) }
+        .Lock => if !lock() { tell(.LockFailed) }
+        .WiFi => tell(.WiFi(turned(mac_system.wifi(), { on => mac_system.set_wifi(on) })))
+        .Bluetooth => tell(.Bluetooth(turned(mac_system.bluetooth(), { on => mac_system.set_bluetooth(on) })))
+        .Eject => tell(eject_all(mac_system.to_eject(), { disk => mac_system.eject(disk) is .None }))
+        .ReadHiddenFiles => tell(.HiddenFiles(mac_system.hidden_files()))
+        .AskToQuit { pid, parent } => tell(.Task(.Replied { pid, reply: ask_to_quit(pid, parent) }))
+        .Send { pid, signal: how } => {
+            let sent = signal(pid, mac_system.own_pid(), how == .Kill)
+            tell(.Task(.Signalled { pid, signal: how, sent }))
+        }
+        .KillTree { pid, pids } => {
+            let count = stop_all(pids, mac_system.own_pid())
+            tell(.Task(.TreeKilled { pid, count }))
+        }
+        .Reopen { pid } => reopen(pid, tell)
+        .ReplaceLink { text, count } => if replace(.Clipboard, text, count) is .Some(now) { tell(.Tool(.Replaced(now))) }
+        .ClearClipboard { count } => if clear(.Clipboard, count) is .Some(now) { tell(.Tool(.Replaced(now))); tell(.Wrote(now)) }
+        .Install { path, trash } => {
+            let result = install(path, trash)
+            tell(.Tool(.Landed { path: path.clone(), result }))
+        }
+        .OpenImage { path } => { let _ = mac_windows.open_path(path) }
+        .PressReturn => if renames(mac_windows.app_with(mac_windows.front_app())) { mac_input.press(mac_input.KEY_RETURN, 0) }
+        // The loop does these, or makes another job of them.
+        .FindFiles { .. } | .StopFiles | .LookAtCalendars { .. } | .AskForCalendars | .ReadCalendar { .. } | .Answer { .. } | .Glance { .. } | .LetGo(_) => {}
+        .Paste | .PastePlain | .QuickLook { .. } | .Press(_) | .Activate(_) | .AskForAccess { .. } | .Beep | .ShowDesktop | .ReadImages | .RunTool { .. } | .LookAtClipboard => {}
+    }
+}
+
+/// An app that answers with no menus, or not at all, gives an empty list.
+priv fn read_menus(pid: i32, door: mac.Door, tell: |move palette.Msg|) needs { Work } {
+    let commands = mac_windows.menu_commands(pid)
+    let entries: Vec<launcher.MenuEntry> = []
+    for c in commands {
+        entries.push(launcher.MenuEntry { id: "${entries.len()}.${c.title}", title: c.title.clone(), path: c.path.clone(), keys: c.keys.clone(), element: c.item.obj.number().to_u64() })
+    }
+    let box = if entries.is_empty() { 0u64 } else { match std.hot.try_box_new_shared<Menus>(Menus { pid, entries: move entries }) { .Ok(n) => n, .Err(_) => 0u64 } }
+    if box != 0 && door.knock(MENUS, 0, box.to_i64()) { return }
+    let _ = std.hot.try_box_drop<Menus>(box)
+    mac_windows.let_go_commands(commands)
+    tell(.Menus { pid, entries: [] })
+}

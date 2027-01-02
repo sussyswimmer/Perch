@@ -1,0 +1,15 @@
+/// The order of names in a list, for the made-up Mac. The real one asks macOS, which knows the user's
+/// language.
+namespace cleaner
+
+/// Blanks come first, then marks, numbers and letters. Accents and capitals do not count.
+fn list_key(name: str) -> str {
+    let out = ""
+    for c in key(name).chars() {
+        let u: u32 = c
+        if u >= 0x300 && u < 0x370 { continue }
+        out.push(if std.text.is_whitespace(c) { "0" } else if !std.text.is_alphanumeric(c) { "1" } else if std.text.is_alphabetic(c) { "3" } else { "2" })
+        std.text.push_char(mut out, c)
+    }
+    out
+}

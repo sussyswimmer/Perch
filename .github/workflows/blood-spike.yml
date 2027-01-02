@@ -1,0 +1,53 @@
+# Temporary: runs the Blood port's Mac-only tests on Apple silicon. Replaced before merge.
+name: Blood on a Mac
+on:
+  push:
+    branches: [claude/nifty-goodall-6ubort]
+    paths: ['Blood/**', '.github/workflows/blood-spike.yml', '.github/blood-test/**']
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, macos-26], part: [tests, app, more, last] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Blood 0.0.30
+        run: |
+          set -e
+          curl -sSfL -o "$RUNNER_TEMP/blood.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz
+          echo "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  $RUNNER_TEMP/blood.tgz" | shasum -a 256 -c
+          mkdir -p "$RUNNER_TEMP/tc" && tar xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/tc"
+          dirname "$(find "$RUNNER_TEMP/tc" -name blood -type f -perm +111 | head -1)" >> "$GITHUB_PATH"
+      - name: Tests of the packages that talk to macOS
+        if: matrix.part == 'tests'
+        working-directory: Blood
+        run: |
+          sw_vers; blood --version; bad=0
+          for p in mac mac_* *_mac finder_sync; do
+            ls "$p"/*_tests.blood >/dev/null 2>&1 || { echo "no tests: $p"; continue; }
+            echo "=== $p ($(date +%T))"
+            perl -e 'alarm 300; exec @ARGV' blood test "$p/" > "$RUNNER_TEMP/$p.txt" 2>&1 && code=0 || code=$?
+            grep -v '^skipped' "$RUNNER_TEMP/$p.txt" | tail -60 || true
+            if [ $code = 0 ]; then echo "PASS $p"; else echo "FAIL $p ($code)"; bad=1; fi
+          done
+          exit $bad
+      # Three parts, app.sh, more.sh and last.sh, each on a Mac of its own. A part that hangs ends before the job does, as
+      # a job out of time uploads no pictures.
+      - name: The app, on a screen
+        if: matrix.part != 'tests'
+        timeout-minutes: 45
+        run: |
+          bash .github/blood-test/build.sh
+          bash .github/blood-test/${{ matrix.part }}.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.part != 'tests'
+        with:
+          name: shots-${{ matrix.part != 'app' && format('{0}-', matrix.part) || '' }}${{ matrix.os }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 3

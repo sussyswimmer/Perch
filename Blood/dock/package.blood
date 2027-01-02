@@ -1,0 +1,12 @@
+/// The bar: which apps and tiles it shows, how wide it is, and how it answers the pointer.
+Package {
+    name: "dock"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "film" }
+        Dep { name: "layout" }
+        Dep { name: "prefs" }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

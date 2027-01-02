@@ -1,0 +1,195 @@
+/// The editor of a sheet on the system's own text view, in a window that is never shown. The general
+/// clipboard is left alone.
+namespace mac_views
+
+priv const ROOF: str = "0F8FAD5B-D9CB-469F-A165-70867728950E"
+
+/// A sheet of three lines, the last of which uses the answer of the first.
+priv fn stored() -> str { "roof = 900\nfood = 300\nhalf of {ref:$ROOF}" }
+
+priv fn worked_out() -> Vec<SheetLine> {
+    [
+        SheetLine { id: ROOF.clone(), answer: .Some("$900.00"), plain: "$900", paint: [Paint { at: 0, count: 4, part: .Strong }, Paint { at: 5, count: 1, part: .Dim }] }
+        SheetLine { id: "7C9E6679-7425-40DE-944B-E07FC1F90AE7", answer: .Some("$300.00"), plain: "$300" }
+        SheetLine { answer: .Some("$450.00"), plain: "$450", meanings: [Meaning { at: 0, count: 4, text: "one of two" }] }
+    ]
+}
+
+/// An editor in a window, with the sheet above in it and its first notes read.
+priv struct Bed { window: mac.Obj, view: Native, home: mac.Obj, desk: Desk }
+
+priv fn make_bed(box: mac.Inbox) -> Option<Bed> needs { Bench, Films, Arranging, EditorWork } {
+    let w = open_desk(500.0, 400.0)
+    let .Some(root) = Views.content(w) else { return .None }
+    let .Some(v) = editor(EditorSpec { keys: [.Escape] }, box, 3) else { return .None }
+    let (.Some(home), true) = (v.obj(), fill_in(root, v, .Over)) else { return .None }
+    let .Some(desk) = desk_of(home) else { return .None }
+    Arranging.now(home)
+    load_sheet(v, stored())
+    .Some(Bed { window: w, view: v, home, desk })
+}
+
+extern service Arranging { @objc("layoutSubtreeIfNeeded") fn now(v: mac.Obj) }
+
+@target(os: "macos")
+test "a sheet goes in, comes out the same and takes what was worked out for it once" {
+    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(b) = make_bed(box) else { assert false; return }
+        assert next(box, .Changed) == .Some(1)
+        assert sheet_text(b.view) == .Some(SheetText { text: stored(), version: 1 })
+        assert whole_text(Typing.string(b.desk.text)) == "roof = 900\nfood = 300\nhalf of $CHIP_MARK"
+        assert !set_sheet_lines(b.view, 0, worked_out()) && !set_sheet_lines(b.view, 1, [])
+        assert set_sheet_lines(b.view, 1, worked_out())
+        // The chip shows the answer of its line, and coloring the text is no change of it.
+        let .Some(storage) = storage_of(b.home) else { assert false; return }
+        let .Some(chip) = token_at(storage, 30) else { assert false; return }
+        assert chip == Chip { id: ROOF.clone(), shown: "$900.00" }
+        assert next(box, .Changed) == .None && sheet_text(b.view) is .Some(s) && s.version == 1
+        assert line_has_chips(b.view, 2) && !line_has_chips(b.view, 0) && !line_has_chips(b.view, 9)
+        assert show_meaning(b.view, 2) == .Some("one of two") && show_meaning(b.view, 0) == .None
+        mac.Pool.pop(pool)
+        assert leaves(b.view)
+        close_desk(b.window)
+    }
+}
+
+@target(os: "macos")
+test "every answer stands beside its own line, right of the rule" {
+    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(b) = make_bed(box) else { assert false; return }
+        assert set_sheet_lines(b.view, 1, worked_out())
+        mac.let_run(0.05)
+        let rule = Views.frame(b.desk.rule)
+        assert rule.size.width == 1.0 && rule.origin.x == (Columns {}).divider(500.0)
+        let rows = in_sheet<Vec<mac.Obj>>(b.home, { mut s => s.answers.clone() }) ?? []
+        let shown = [spot_of(Views.frame(r)) for r in rows if !Views.hidden(r)]
+        assert shown.len() == 3
+        for i in 0..3 {
+            assert shown[i].x == rule.origin.x + 1.0 && shown[i].height > 10.0 && shown[i].height < 60.0
+            assert i == 0 || shown[i].y >= shown[i - 1].y + shown[i - 1].height - 1.0
+        }
+        // A point on one answer lies on no other, and a point in the text on none.
+        let seen = [r for r in rows if !Views.hidden(r)]
+        for i in 0..3 {
+            let r = Views.to_view(seen[i], Views.bounds(seen[i]), .None)
+            let middle = r.origin.y + r.size.height / 2.0
+            assert [lies_on(v, objc.CgPoint { x: r.origin.x + 20.0, y: middle }) for v in seen] == [j == i for j in 0..3]
+            assert ![lies_on(v, objc.CgPoint { x: 30.0, y: middle }) for v in seen].contains(true)
+        }
+        mac.Pool.pop(pool)
+        remove(b.view)
+        close_desk(b.window)
+    }
+}
+
+@target(os: "macos")
+test "typed text is a new version and its own step in Undo" {
+    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(b) = make_bed(box) else { assert false; return }
+        assert set_sheet_lines(b.view, 1, worked_out()) && next(box, .Changed) == .Some(1)
+        assert caret_line(b.view) == 2 && chosen_lines(b.view) == .None
+        caret_to_line(b.view, 0)
+        assert caret_line(b.view) == 0 && next(box, .Moved) is .Some(_)
+        assert type_text(b.view, " + 50") && next(box, .Changed) == .Some(2)
+        let after = stored().replace("roof = 900", "roof = 900 + 50")
+        assert sheet_text(b.view) == .Some(SheetText { text: after.clone(), version: 2 })
+        assert !set_sheet_lines(b.view, 1, worked_out())
+        // The answers stay with their lines until new ones come.
+        assert in_sheet<Option<str>>(b.home, { mut s => s.lines[1].answer.clone() }) == .Some(.Some("$300.00"))
+        mac.let_run(0.02)
+        let .Some(u) = Typing.undo(b.desk.text) else { assert false; return }
+        Bench.undo(u)
+        let back = sheet_text(b.view) ?? SheetText { text: "nothing", version: 0 }
+        if back.text != stored() { std.test.fail_msg("after Undo: ${back.text}") }
+        assert back.version > 2
+        Bench.redo(u)
+        assert sheet_text(b.view) is .Some(s) && s.text == after
+        Fields.select(b.desk.text, Range { start: 2, count: 20 })
+        assert chosen_lines(b.view) == .Some((0, 2))
+        mac.Pool.pop(pool)
+        remove(b.view)
+        close_desk(b.window)
+    }
+}
+
+@target(os: "macos")
+test "a chip that was taken out comes back with Undo" {
+    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(b) = make_bed(box) else { assert false; return }
+        assert set_sheet_lines(b.view, 1, worked_out())
+        mac.let_run(0.02)
+        Fields.select(b.desk.text, Range { start: 22, count: 9 })
+        assert type_text(b.view, "gone")
+        assert sheet_text(b.view) is .Some(s) && s.text == "roof = 900\nfood = 300\ngone"
+        mac.let_run(0.02)
+        let .Some(u) = Typing.undo(b.desk.text) else { assert false; return }
+        for step in 0..2 {
+            Bench.undo(u)
+            let back = sheet_text(b.view) ?? SheetText { text: "nothing", version: 0 }
+            if back.text != stored() { std.test.fail_msg("after Undo $step: ${back.text}") }
+            Bench.redo(u)
+            let again = sheet_text(b.view) ?? SheetText { text: "nothing", version: 0 }
+            if !again.text.ends_with("\ngone") { std.test.fail_msg("after Redo $step: ${again.text}") }
+        }
+        mac.Pool.pop(pool)
+        remove(b.view)
+        close_desk(b.window)
+    }
+}
+
+@target(os: "macos")
+test "a chip goes in, is unlinked into plain text and is kept through a paste" {
+    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(b) = make_bed(box) else { assert false; return }
+        assert set_sheet_lines(b.view, 1, worked_out())
+        unlink_line(b.view, 2)
+        assert sheet_text(b.view) is .Some(s) && s.text == "roof = 900\nfood = 300\nhalf of $900"
+        caret_to_line(b.view, 1)
+        assert type_text(b.view, " + ") && insert_chip(b.view, 0)
+        assert sheet_text(b.view) is .Some(s) && s.text == "roof = 900\nfood = 300 + {ref:$ROOF}\nhalf of $900"
+        caret_to_line(b.view, 2)
+        assert type_text(b.view, "\r\n{ref:$ROOF}\u{2028}x")
+        assert sheet_text(b.view) is .Some(s) && s.text.ends_with("half of $900\n{ref:$ROOF}\nx")
+        add_subtotal(b.view)
+        assert sheet_text(b.view) is .Some(s) && s.text.ends_with("\nx\nsubtotal")
+        mac.Pool.pop(pool)
+        remove(b.view)
+        close_desk(b.window)
+    }
+}
+
+@target(os: "macos")
+test "a key the app asked for comes as a note and any other stays with the text" {
+    provide { std.Unsafe, mac.Queue, Bench, Films, Arranging, mac.Pool, EditorWork } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(b) = make_bed(box) else { assert false; return }
+        while box.take() is .Some(_) {}
+        Bench.press(b.desk.text, sel(c"cancelOperation:"))
+        assert box.take() == .Some(note_of(3, .Pressed, std.arena.Ordinal.index(Key.Escape).to_i64()))
+        Bench.press(b.desk.text, sel(c"moveUp:"))
+        assert next(box, .Pressed) == .None && caret_line(b.view) == 1
+        set_editor_keys(b.view, [.Up])
+        Bench.press(b.desk.text, sel(c"moveUp:"))
+        assert next(box, .Pressed) == .Some(std.arena.Ordinal.index(Key.Up).to_i64()) && caret_line(b.view) == 1
+        mac.Pool.pop(pool)
+        remove(b.view)
+        close_desk(b.window)
+    }
+}

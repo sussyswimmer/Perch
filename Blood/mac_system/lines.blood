@@ -1,0 +1,28 @@
+/// Lines out of bytes that come in pieces.
+namespace mac_system
+
+pub struct Lines { priv rest: Vec<u8> = [] }
+
+pub fn Lines.new() -> Lines { Lines {} }
+
+/// Hands over each line that is whole now, without its end and without the empty ones, as Apple's
+/// own lines do. A line ends with a line feed, a carriage return or both. False when `heard` says no.
+pub fn Lines.add(mut l: Lines, bytes: [u8], heard: (str) -> bool) -> bool {
+    for b in bytes {
+        if b != 10 && b != 13 {
+            l.rest.push(b)
+            continue
+        }
+        if !l.finish(heard) { return false }
+    }
+    true
+}
+
+/// The last line, which had no end.
+pub fn Lines.finish(mut l: Lines, heard: (str) -> bool) -> bool {
+    if l.rest.is_empty() { return true }
+    // Only whole lines become text, so a letter cut in two by the network is whole again here.
+    let line = std.text.from_utf8_lossy(l.rest)
+    l.rest = []
+    heard(line)
+}

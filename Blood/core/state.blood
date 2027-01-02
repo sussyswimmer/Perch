@@ -1,0 +1,269 @@
+namespace core
+
+/// Every window Perch can show.
+@derive(Copy, Eq, Show)
+pub enum Win {
+    Dock
+    /// The one popover there can be. The feature it belongs to draws it.
+    Popover
+    Notes(notes.Win)
+    /// The files or the apps of a tile, over the whole display.
+    Folders(folders.Win)
+    Hover(hover.Win)
+    Library(library.Win)
+    Settings(settings.Win)
+    /// The panel in the notch, one for each display, and the one that was pulled out of it.
+    Notch(notch.Win)
+    Players(players.Win)
+    /// The box that reads text from the screen.
+    Clips(clips.Win)
+    Launcher(palette.Win)
+    /// The list of the windows on ⌘ Tab.
+    Switcher(switcher.Win)
+    /// The pill that shows dictation at work, one for each display.
+    Dictate(dictate.Win)
+    /// What the screenshots put over the screen, and the windows a picture is marked up in.
+    Shots(shots.Win)
+    /// The Calculator.
+    Paper(paper.Win)
+    /// The ring that moves windows, and the pane where one will land.
+    Windowing(windowing.Win)
+    /// The box of Swoop, and the ring where it clicks.
+    Hand(hand.Win)
+    Tweaks(tweaks.Win)
+    /// The window of Perch Cleaner.
+    Sweeper(sweeper.Win)
+    /// The dock of a display besides the first one.
+    Berth(berth.Win)
+    /// The first run, the update of Perch and the pages about what is new.
+    Welcome(welcome.Win)
+}
+
+/// The features' numbers. A note from macOS carries the number of the one it is for, and the jobs of
+/// one number are done in order. 0 is the app itself. Four numbers apart share a thread, so a feature
+/// that may have to wait for another app is not on the one of the notes.
+pub const NOTES: u32 = 1
+pub const FOLDERS: u32 = 2
+pub const HOVER: u32 = 3
+pub const LIBRARY: u32 = 4
+pub const SETTINGS: u32 = 5
+pub const GAUGES: u32 = 6
+pub const CLOCKS: u32 = 7
+pub const OUTSIDE: u32 = 8
+pub const MUSIC: u32 = 9
+pub const NOTCH: u32 = 10
+pub const TRAYS: u32 = 11
+pub const CLIPS: u32 = 12
+/// Has a thread of its own: its first look at the sound can wait for the answer to a question of macOS.
+pub const PLAYERS: u32 = 13
+pub const ASSISTANT: u32 = 14
+/// Has threads of its own: an app can take seconds over its menus, and a disk image minutes.
+pub const PALETTE: u32 = 15
+pub const SWITCHER: u32 = 16
+/// Has a thread of its own, and two of those that stay with a helper or a download as long as it lasts.
+pub const DICTATE: u32 = 17
+pub const CARRIER: u32 = 18
+pub const SHOTS: u32 = 19
+pub const PAPER: u32 = 20
+/// Has threads of its own: every step waits for the app whose window it moves.
+pub const WINDOWING: u32 = 21
+/// Has threads of its own: a request can take minutes, and the microphone has to open at once.
+pub const HAND: u32 = 22
+pub const TWEAKS: u32 = 23
+/// Has threads of its own: a scan takes minutes, and a move can wait for the password of the person.
+pub const SWEEPER: u32 = 24
+/// Has threads of its own: a download takes as long as the line needs, and the license waits for no download.
+pub const WELCOME: u32 = 25
+pub const BERTH: u32 = 26
+
+pub struct State {
+    pub prefs: prefs.Table
+    /// What the features know of the Mac. The app keeps it up, and sets the clock before every message.
+    pub world: world.World
+    pub dock: dock.State
+    pub notes: notes.State = notes.State {}
+    pub folders: folders.State = folders.State {}
+    pub hover: hover.State = hover.State {}
+    pub library: library.State = library.State {}
+    pub settings: settings.State = settings.State {}
+    pub gauges: gauges.State = gauges.State {}
+    pub clocks: clocks.State = clocks.State {}
+    pub outside: outside.State = outside.State {}
+    pub music: music.State = music.State {}
+    pub notch: notch.State = notch.State {}
+    pub trays: trays.State = trays.State {}
+    pub clips: clips.State = clips.State {}
+    pub players: players.State = players.State {}
+    pub assistant: assistant.State = assistant.State {}
+    pub palette: palette.State = palette.State {}
+    pub switcher: switcher.State = switcher.State {}
+    pub dictate: dictate.State = dictate.State {}
+    pub carrier: carrier.State = carrier.State.new()
+    pub shots: shots.State = shots.State {}
+    pub paper: paper.State = paper.State {}
+    pub windowing: windowing.State = windowing.State {}
+    pub hand: hand.State = hand.State.new()
+    pub tweaks: tweaks.State = tweaks.State.new()
+    pub sweeper: sweeper.State = sweeper.State.new()
+    pub berth: berth.State = berth.State {}
+    pub welcome: welcome.State = welcome.State {}
+    /// What the launcher has to know of the Mac with every message. The app keeps it up.
+    pub near: Near = Near {}
+    /// What the services still have to do, in order.
+    pub asks: Vec<Ask> = []
+    /// The pictures each window has. The app fills them in.
+    pub pictures: Vec<(Win, film.Pictures)> = []
+    /// Something was drawn that is not true any more. The app sees to it.
+    pub redraw: bool = false
+    /// The windows that alone look different now, such as the one whose lines move with a voice.
+    pub stirred: Vec<Win> = []
+    /// The popover that was closed last, and when: the click that closed it can be one on its button.
+    closed: str = ""
+    closed_at: f64 = 0.0
+    /// The clicks counted when the open popover was opened, once they are known.
+    clicks: Option<u64> = Option.None
+    /// When a menu opened out of the popover or the panel under the pointer, until its clicks are past; else 0.
+    menu_at: f64 = 0.0
+    /// Perch ends. Nobody answers a question any more, and one that stands there would hold the end up.
+    ends: bool = false
+    /// Counts the messages that changed something to see, so the app sees whether anything can have changed.
+    pub turns: u64 = 0
+    /// The minute the clocks and ages in the windows were drawn for last.
+    minute: f64 = 0.0
+    /// The state of the settings the features have been told of.
+    heard: u64
+    /// What the features were told of each other last.
+    told: Told = Told {}
+    /// The features have not been told yet that the world is another one.
+    stale: bool = false
+    /// The folders with the apps are being read. The list of before lacks what was installed since.
+    apps_awaited: bool = false
+}
+
+pub fn State.new(move p: prefs.Table, move l: layout.Layout) -> State {
+    let heard = p.version
+    let s = State { prefs: move p, world: world.World.new(0.0), dock: dock.State.new(move l), heard }
+    s.settings.commands = launcher.quick_commands(more_commands())
+    s
+}
+
+/// What the launcher has to know of the Mac besides the world.
+@derive(Eq, Show)
+pub struct Near {
+    /// The process numbers of Perch itself, and of the app whose menus are in the menu bar.
+    pub me: i32 = 0
+    pub menus: i32 = 0
+    /// Perch has Accessibility.
+    pub trusted: bool = false
+    pub keyboard: launcher.Keyboard = launcher.Keyboard.us()
+    /// The keys macOS holds for itself now.
+    pub held: Vec<launcher.Combo> = []
+}
+
+/// The pictures a window has.
+pub fn State.pictures_of(s: State, win: Win) -> film.Pictures {
+    for (w, all) in s.pictures { if w == win { return all.clone() } }
+    film.Pictures {}
+}
+
+/// True while the system Dock has to stay away.
+pub fn State.hides_system_dock(s: State) -> bool { s.prefs.flag(prefs.DOCK_ENABLED) && s.prefs.flag(prefs.HIDE_NATIVE_DOCK) }
+
+@derive(Eq, Show)
+pub enum Msg {
+    Dock(dock.Msg)
+    Notes(notes.Msg)
+    Folders(folders.Msg)
+    Hover(hover.Msg)
+    Library(library.Msg)
+    Settings(settings.Msg)
+    Gauges(gauges.Msg)
+    Clocks(clocks.Msg)
+    Outside(outside.Msg)
+    Music(music.Msg)
+    Notch(notch.Msg)
+    Trays(trays.Msg)
+    Clips(clips.Msg)
+    Players(players.Msg)
+    Assistant(assistant.Msg)
+    Palette(palette.Msg)
+    Switcher(switcher.Msg)
+    Dictate(dictate.Msg)
+    Carrier(carrier.Msg)
+    Shots(shots.Msg)
+    Paper(paper.Msg)
+    Windowing(windowing.Msg)
+    Hand(hand.Msg)
+    Tweaks(tweaks.Msg)
+    Toolbox(toolbox.Msg)
+    Sweeper(sweeper.Msg)
+    Berth(berth.Msg)
+    Welcome(welcome.Msg)
+    /// Something in `State.world` is new. The app has put it there.
+    News(world.News)
+    /// A change of a setting, from a pane.
+    Set(prefs.Change)
+    /// Starts one of the things the launcher, a key or a link can ask for, by its id.
+    Run(str)
+    /// An address of Perch's own that was opened somewhere, such as the one a sign-in ends with.
+    Link(str)
+    Second
+    /// Something is waiting in the inbox. The loop reads it after this turn.
+    Woken
+    /// The layout is saved with the looks of this version, so they need not be moved again.
+    LooksSaved
+    /// Time to read the open apps again: one can start to show in the Dock without any notice.
+    LookAtApps
+    /// Where the pointer is, in AppKit's system, whether a button is down, and how often one went down.
+    Pointer { x: f64, y: f64, pressed: bool, clicks: u64 }
+    Quit
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    LookAtApps
+    /// What only the dock asks for. What others ask for as well comes as one of the wishes below.
+    Dock(dock.Ask)
+    Notes(notes.Ask)
+    Folders(folders.Ask)
+    Hover(hover.Ask)
+    Library(library.Ask)
+    Settings(settings.Ask)
+    Gauges(gauges.Ask)
+    Clocks(clocks.Ask)
+    Outside(outside.Ask)
+    Music(music.Ask)
+    Notch(notch.Ask)
+    Trays(trays.Ask)
+    Clips(clips.Ask)
+    Players(players.Ask)
+    Assistant(assistant.Ask)
+    Palette(palette.Ask)
+    Switcher(switcher.Ask)
+    Dictate(dictate.Ask)
+    Carrier(carrier.Ask)
+    Shots(shots.Ask)
+    Paper(paper.Ask)
+    Windowing(windowing.Ask)
+    Hand(hand.Ask)
+    Tweaks(tweaks.Ask)
+    Sweeper(sweeper.Ask)
+    Berth(berth.Ask)
+    Welcome(welcome.Ask)
+    /// The field of the launcher takes the keys.
+    LauncherField
+    /// The field for the words on a picture takes them, in the window of this editor.
+    ShotWords { id: u64 }
+    /// The field in the box of Swoop takes them.
+    HandField
+    /// Opens the panel in the menu bar at a page. The app knows where its icon is.
+    ShowPage { tab: library.Tab, page: library.Page }
+    /// What any feature may ask of macOS, or of a feature that is not written yet.
+    Shared(world.Ask)
+    /// Shows a menu at the pointer, and sends the message of what is chosen.
+    Menu(Vec<film.Entry<Msg>>)
+    /// The same at a place in a window, from its upper left corner.
+    MenuIn { win: Win, x: f64, y: f64, entries: Vec<film.Entry<Msg>> }
+    Question(film.Question<Msg>)
+    Quit
+}

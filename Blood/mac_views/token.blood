@@ -1,0 +1,106 @@
+/// Chips as macOS keeps them in a text: one sign with a picture of the answer on a small rounded
+/// ground, a step lighter than the sheet.
+namespace mac_views
+
+pub extern service Tokens {
+    @objc_class("NSTextAttachment") fn cls() -> objc.ObjcClass
+    @objc("initWithData:ofType:") fn init(o: mac.Obj, data: Option<mac.Obj>, kind: Option<mac.Obj>) -> mac.Obj
+    @objc("setImage:") fn set_picture(a: mac.Obj, picture: mac.Obj)
+    @objc("setBounds:") fn set_box(a: mac.Obj, move r: objc.CgRect)
+    @objc("initWithCGImage:size:") fn init_picture(o: mac.Obj, image: mac.Obj, move size: objc.CgSize) -> mac.Obj
+    @objc("setAccessibilityDescription:") fn describe(picture: mac.Obj, text: mac.Obj)
+    @objc_class("NSGraphicsContext") fn pen_cls() -> objc.ObjcClass
+    @objc("graphicsContextWithCGContext:flipped:") fn pen(c: objc.ObjcClass, canvas: mac.Obj, flipped: bool) -> mac.Obj
+    @objc("saveGraphicsState") fn keep(c: objc.ObjcClass)
+    @objc("restoreGraphicsState") fn restore(c: objc.ObjcClass)
+    @objc("setCurrentContext:") fn use_pen(c: objc.ObjcClass, pen: mac.Obj)
+    @objc("stroke") fn trace(path: mac.Obj)
+    fn stretch(canvas: mac.Obj, x: f64, y: f64) = "CGContextScaleCTM"
+}
+
+/// Room left and right of the answer on its ground.
+priv const PAD: f64 = 5.0
+/// The ground's corner.
+priv const CORNER: f64 = 4.0
+
+/// How large the picture of a chip is.
+fn token_size(shown: str) -> (f64, f64) needs { Faces, Views, Layers, mac.Value, mac.Text } {
+    let font = ANSWER.font()
+    let wide = Faces.size(rich(shown, ANSWER, SHEET_INK)).width.ceil().min(2000.0)
+    (wide + PAD * 2.0 + 2.0, (Faces.ascender(font) - Faces.descender(font) + 2.0).ceil())
+}
+
+/// The picture of a chip, owned by the caller. A solid one has a ground of its own, for the picture
+/// that follows the pointer over other windows.
+fn token_picture(shown: str, solid: bool) -> Option<mac.Obj> needs { Tokens, Blurs, Faces, Drawing, Metals, Pixels, Views, Layers, mac.Value, mac.Text } {
+    let missing = shown == NO_ANSWER
+    let (w, h) = token_size(shown)
+    // Two dots for each point, as the sharpest Macs have them.
+    let .Some(canvas) = new_canvas((w * 2.0).to_u64(), (h * 2.0).to_u64()) else { return .None }
+    Tokens.stretch(canvas, 2.0, 2.0)
+    let c = Tokens.pen_cls()
+    Tokens.keep(c)
+    Tokens.use_pen(c, Tokens.pen(c, canvas, false))
+    draw_ground(Spot { x: 1.0, y: 0.0, width: w - 2.0, height: h }, if solid { LIFTED } else if missing { CONTROL_GROUND } else { CHOSEN }, solid)
+    // The picture's bottom stands one point below the lowest letter, so the baseline is here.
+    let base = 1.0 - Faces.descender(ANSWER.font()).floor()
+    Faces.draw_in(rich(shown, ANSWER, if missing { SOFT } else { SHEET_INK }), objc.CgRect.new(1.0 + PAD, base, w - 2.0, 0.0), 0)
+    Tokens.restore(c)
+    let .Some(image) = finished(canvas) else { return .None }
+    let out = Tokens.init_picture(Views.alloc(Layers.picture_cls()), image, objc.CgSize.new(w, h))
+    Pixels.let_go(image)
+    .Some(out)
+}
+
+priv fn draw_ground(at: Spot, ink: Ink, edged: bool) needs { Tokens, Blurs, Layers } {
+    Blurs.use_color(color_of(ink))
+    Blurs.paint(Blurs.rounded(Blurs.path_cls(), at.rect(), CORNER, CORNER))
+    if !edged { return }
+    Blurs.use_color(color_of(FAINT))
+    Tokens.trace(Blurs.rounded(Blurs.path_cls(), at.inset(0.5).rect(), CORNER - 0.5, CORNER - 0.5))
+}
+
+/// A chip as a text holds it, kept until the loop is done with this turn.
+fn new_token(chip: Chip) -> mac.Obj needs { Tokens, Blurs, Faces, Drawing, Metals, Pixels, Views, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let a = Tokens.init(Views.alloc(Tokens.cls()), .None, .None)
+    if token_picture(chip.shown, false) is .Some(p) {
+        Tokens.describe(p, word(if chip.shown == NO_ANSWER { "Reference with no answer" } else { "Reference, ${chip.shown}" }))
+        Tokens.set_picture(a, p)
+        mac.Value.release(p)
+    }
+    let (w, h) = token_size(chip.shown)
+    Tokens.set_box(a, objc.CgRect.new(0.0, Faces.descender(ANSWER.font()).floor() - 1.0, w, h))
+    mac.Class.attach(a, sel(c"perchId"), word(chip.id), 1)
+    mac.Class.attach(a, sel(c"perchShown"), word(chip.shown), 1)
+    Faces.later_freed(a)
+}
+
+/// The chip at a place of a text. Nothing where there is none.
+fn token_at(storage: mac.Obj, at: u64) -> Option<Chip> needs { Typing, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    if at >= mac.Value.byte_count(storage) { return .None }
+    let .Some(a) = Typing.look(storage, word("NSAttachment"), at, 0) else { return .None }
+    let .Some(id) = mac.Class.attached(a, sel(c"perchId")) else { return .None }
+    .Some(Chip { id: mac.str_of(.Some(id)), shown: mac.str_of(mac.Class.attached(a, sel(c"perchShown"))) })
+}
+
+/// The chips of a part of a text, in order. `marks` are the places of all marks in the whole text.
+fn tokens_in(storage: mac.Obj, r: Range, marks: [u64]) -> Vec<Chip> needs { Typing, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let out: Vec<Chip> = []
+    for m in marks {
+        if m < r.start || m - r.start >= r.count { continue }
+        // A mark with no chip behind it keeps its place in the order, and is written as nothing.
+        out.push(token_at(storage, m) ?? Chip { id: "", shown: NO_ANSWER })
+    }
+    out
+}
+
+/// A text in the plain looks with its chips in place of the marks, kept until the loop is done with
+/// this turn.
+fn rich_lines(text: str, chips: [Chip]) -> mac.Obj needs { Typing, Styles, Fields, Tokens, Blurs, Faces, Drawing, Metals, Pixels, Views, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let out = Faces.later_freed(Faces.init_rich(Views.alloc(Typing.rich_cls()), word(text), base_looks(false)))
+    let marks = marks_in(text)
+    for i in 0..std.num.min(marks.len(), chips.len()) {
+        Typing.add_look(out, word("NSAttachment"), new_token(chips[i]), Range { start: marks[i], count: 1 })
+    }
+    out
+}

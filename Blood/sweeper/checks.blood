@@ -1,0 +1,118 @@
+/// The checks of the cleaner from the command line. They only read, and move nothing:
+///   --cleanup-dry-run          every row the rules find, as JSON
+///   --apps-check               the apps with their sizes, the largest first
+///   --updates-check            what is behind; asks the apps' servers, the App Store and Homebrew
+///   --leftovers-test <id>      what the uninstaller would offer for an app
+/// `--home <path>`, with `--root <path>`, reads a made-up home instead of this one.
+namespace sweeper
+
+@derive(Eq, Show)
+pub enum Check { Rows, Apps, Updates, Leftovers { id: str } }
+
+/// What a check prints, what it says beside that on the error line, and what the program ends with.
+@derive(Eq, Show)
+pub struct Checked { pub text: str = "", pub notes: Vec<str> = [], pub code: u8 = 0 }
+
+/// What follows `name` among the words.
+priv fn behind(args: [str], name: str) -> Option<str> {
+    for i in 0..args.len() { if args[i] == name { return if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None } } }
+    .None
+}
+
+/// The check that the words ask for.
+pub fn check_in(args: [str]) -> Option<Check> {
+    if args.any({ a => a == "--cleanup-dry-run" }) { return .Some(.Rows) }
+    if args.any({ a => a == "--apps-check" }) { return .Some(.Apps) }
+    if args.any({ a => a == "--updates-check" }) { return .Some(.Updates) }
+    .Some(.Leftovers { id: behind(args, "--leftovers-test")? })
+}
+
+/// What a check has to know of the settings and the Mac.
+pub fn check_order(p: prefs.Table, w: world.World) -> Order { order(.Facts, p, w) }
+
+/// `o` tells the skip list, the time and the marks of numbers; its errand is not looked at.
+pub fn run_check(check: Check, args: [str], o: Order) -> Checked needs { std.sys.Fs, std.sys.Clock, cleaner.Mac, cleaner.Stop, Tools } {
+    let began = std.sys.Clock.now()
+    match check {
+        .Rows => {
+            let context = check_context(args, o)
+            let rows = cleaner.run_all(cleaner.RULES, context)
+            Checked { text: "${cleaner.rows_json(rows)}\n", notes: [cleaner.scan_note(rows, context, since(began), o.marks)] }
+        }
+        .Apps => check_apps(check_context(args, o), o, began)
+        .Updates => check_updates(o, began)
+        .Leftovers { id } => {
+            let context = check_context(args, o)
+            let index = cleaner.build_index(context)
+            let .Some(app) = cleaner.find_app(id, context, index) else { return Checked { notes: [cleaner.no_app_note(id)], code: 1 } }
+            Checked { text: "${cleaner.rows_json(cleaner.leftovers_of(app, context, index))}\n", notes: [cleaner.app_note(app)] }
+        }
+    }
+}
+
+priv fn since(began: u64) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - began).to_f64() / 1e9 }
+
+priv fn check_context(args: [str], o: Order) -> cleaner.Context needs { std.sys.Fs, cleaner.Mac } {
+    let .Some(home) = behind(args, "--home") else { return cleaner.live_context(cleaner.skip_list(o.ignored), stamp(o.now)) }
+    cleaner.fake_context(home, behind(args, "--root"), stamp(o.now))
+}
+
+priv fn check_apps(context: cleaner.Context, o: Order, began: u64) -> Checked needs { std.sys.Fs, std.sys.Clock, cleaner.Mac, cleaner.Stop } {
+    let apps = cleaner.list_apps(context, casks_for(context))
+    for i in 0..apps.len() { apps[i].bytes = .Some(cleaner.room_of(apps[i].path)) }
+    let orphans = cleaner.orphans(context, cleaner.build_index(context)).len()
+    let well = reads_headers()
+    let verdict = if well { "PASS: the Mach-O reader" } else { "FAIL: the Mach-O reader" }
+    Checked {
+        text: cleaner.apps_table(apps, o.marks), code: if well { 0 } else { 1 }
+        notes: [cleaner.apps_note(apps, orphans, since(began), stamp(o.now)), verdict]
+    }
+}
+
+/// The reader on made-up headers: a file for both kinds of Mac, and one for Intel alone.
+priv fn reads_headers() -> bool {
+    let both: Vec<u8> = [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2, 1, 0, 0, 7]
+    for _ in 0..16 { both.push(0) }
+    for b in [1u8, 0, 0, 12] { both.push(b) }
+    for _ in 0..16 { both.push(0) }
+    cleaner.read_kind(both) == .Universal && cleaner.read_kind([0xCF, 0xFA, 0xED, 0xFE, 7, 0, 0, 1]) == .Intel
+}
+
+/// Versions side by side, and how they stand.
+priv const PAIRS: [(str, str, std.Ordering); 4] = [
+    ("1.9", "1.10", .Less), ("2.0", "2", .Equal), ("3.5.10", "3.5.9", .Greater), ("1.0b2", "1.0b10", .Less)
+]
+
+/// A feed with both ways to write a version, a trial version, and one for a macOS that does not exist.
+priv const TRIAL_FEED: str = "<rss xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\"><channel>
+<item><enclosure url=\"https://example.com/a.zip\" sparkle:version=\"120\" sparkle:shortVersionString=\"1.2\"/></item>
+<item><sparkle:version>140</sparkle:version><sparkle:shortVersionString>1.4</sparkle:shortVersionString><enclosure url=\"https://example.com/b.zip\"/></item>
+<item><sparkle:channel>beta</sparkle:channel><enclosure url=\"https://example.com/c.zip\" sparkle:version=\"150\" sparkle:shortVersionString=\"1.5b1\"/></item>
+<item><sparkle:minimumSystemVersion>99.0</sparkle:minimumSystemVersion><enclosure url=\"https://example.com/d.zip\" sparkle:version=\"160\" sparkle:shortVersionString=\"1.6\"/></item>
+</channel></rss>"
+
+priv fn wrong_versions(macos: (i64, i64, i64)) -> Vec<str> {
+    let out: Vec<str> = []
+    for (a, b, want) in PAIRS { if !(updates.compare(a, b) == want) { out.push("$a vs $b") } }
+    let newest = updates.newest(std.bytes.of_str(TRIAL_FEED), macos)
+    let right = newest is .Some(n) && n.version == .Some("140") && n.short == .Some("1.4")
+    if !right { out.push("appcast gave ${if newest is .Some(n) { n.short ?? "nothing" } else { "nothing" }}") }
+    out
+}
+
+/// The readers on made-up input, and then the real question about the apps of this Mac.
+priv fn check_updates(o: Order, began: u64) -> Checked needs { std.sys.Fs, std.sys.Clock, cleaner.Mac, cleaner.Stop, Tools } {
+    let wrong = wrong_versions(Tools.macos())
+    let context = context_of(o)
+    let apps = cleaner.list_apps(context, casks_for(context))
+    let found = look_for_updates(apps, o)
+    let text = ""
+    for one in found { text.push("${one.line()}\n") }
+    Checked {
+        text, code: if wrong.is_empty() { 0 } else { 1 }
+        notes: [
+            if wrong.is_empty() { "PASS: versions and appcasts" } else { "FAIL: ${std.text.join(wrong, "; ")}" }
+            updates.updates_line([probe_of(app) for app in apps], found.len(), since(began))
+        ]
+    }
+}

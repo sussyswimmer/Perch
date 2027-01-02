@@ -1,0 +1,82 @@
+namespace mac_system
+
+test "the processor's share is what was not idle, also when a counter rolls over" {
+    let old = Ticks { words: [10u32, 10u32, 80u32, 0u32, 4294967290u32, 0u32, 0u32, 0u32] }
+    let new = Ticks { words: [20u32, 20u32, 160u32, 0u32, 4u32, 0u32, 10u32, 0u32] }
+    let got = busy_between(old, new)
+    assert got.cores == [0.2, 0.5]
+    assert got.total == 0.25
+}
+
+test "a first reading gives no load" {
+    assert busy_between(Ticks {}, Ticks { words: [1u32, 2u32, 3u32, 4u32] }) == Busy { total: 0.0, cores: [0.0] }
+    let same = Ticks { words: [1u32, 2u32, 3u32, 4u32] }
+    assert busy_between(same, same) == Busy { total: 0.0, cores: [0.0] }
+}
+
+test "used memory is the apps' own, the fixed and the compressed" {
+    let words: Vec<u32> = [0u32 for _ in 0..40]
+    words[3] = 100
+    words[22] = 50
+    words[32] = 30
+    words[35] = 400
+    assert memory_used(words, 16384) == 480 * 16384
+    words[22] = 500
+    assert memory_used(words, 16384) == 130 * 16384
+    assert memory_used([1u32], 16384) == 0
+}
+
+priv fn cable(name: str, address: str) -> Interface { Interface { name: name.clone(), up: true, address: address.clone() } }
+
+test "the address is that of en0, or the last of the other cables" {
+    let own = Interface { own: true, ..cable("lo0", "127.0.0.1") }
+    let off = Interface { up: false, ..cable("en9", "10.0.0.9") }
+    assert local_address([own.clone(), cable("en5", "10.0.0.5"), cable("utun3", "10.8.0.1"), cable("en7", "10.0.0.7"), off]) == "10.0.0.7"
+    assert local_address([cable("en5", "10.0.0.5"), cable("en0", "10.0.0.2"), cable("en7", "10.0.0.7")]) == "10.0.0.2"
+    assert local_address([own]) == ""
+}
+
+test "the launcher takes the first cable by name, then anything" {
+    let own = Interface { own: true, ..cable("lo0", "127.0.0.1") }
+    assert shown_address([own.clone(), cable("utun3", "10.8.0.1"), cable("en7", "10.0.0.7"), cable("en5", "10.0.0.5"), cable("en5", "10.0.0.6")]) == "10.0.0.5"
+    assert shown_address([own.clone(), cable("utun3", "10.8.0.1")]) == "10.8.0.1"
+    assert shown_address([own]) == ""
+}
+
+priv fn link(name: str, received: u32, sent: u32) -> Interface {
+    Interface { name: name.clone(), up: true, link: true, received, sent }
+}
+
+test "a network speed counts physical links and survives the rollover" {
+    let old = carried([link("en0", 4294967200, 10), link("utun1", 5, 5), link("en1", 0, 0)], 100.0)
+    let new = carried([link("en0", 904, 2010), link("utun1", 5000, 5000), link("en2", 7, 7)], 102.0)
+    assert old.links.len() == 2
+    assert flow_between(old, new) == Flow { down: 500.0, up: 1000.0 }
+    assert flow_between(Carried {}, new) == Flow {}
+    assert flow_between(Carried { at: 101.9, ..old }, new) == Flow {}
+}
+
+test "the system's own list can be walked" {
+    provide { Machine, Memory } {
+        let list = interfaces()
+        assert list.any({ one => one.own && one.address == "127.0.0.1" })
+        assert list.any({ one => one.link })
+        assert list.all({ one => one.name != "" })
+    }
+}
+
+@target(os: "macos")
+test "the kernel gives counters, memory and its own facts" {
+    provide { Machine, Memory } {
+        let host = host_port()
+        let first = read_ticks(host)
+        assert first.words.len() >= 8 && first.words.len() % 4 == 0
+        assert busy_between(first, read_ticks(host)).cores.len() == first.words.len() / 4
+        let total = memory_total()
+        let used = read_memory_used(host)
+        assert total > 1_000_000_000 && used > 100_000_000 && used < total
+        assert mac_model() != ""
+        assert started_at() > 1_600_000_000
+        assert memory_pressure() >= 1 && memory_pressure() <= 4
+    }
+}

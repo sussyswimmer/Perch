@@ -1,0 +1,123 @@
+/// What the features ask of the loop itself: windows, menus and questions.
+namespace perch
+
+/// Does what the features ask for, or hands it to the workers. What is answered at once goes into
+/// `round`.
+fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
+    // What is asked for here can be a question, and the launcher it comes from lies over everything.
+    palette_mac.make_way(mut hands.palette, s.palette)
+    for ask in std.mem.replace(mut s.asks, []) {
+        if ask is .Settings(.Focus) {
+            let _ = r.send(mut s, .Settings(.Window), .Woken, { mut _s, move _m, mut c => c.focus(settings.search_id()) })
+            continue
+        }
+        if ask is .Settings(.ScrollTo { y, h }) { let _ = r.scroll_to(.Settings(.Window), settings.side_id(), y, y + h); continue }
+        if ask is .Assistant(.ScrollToEnd) { let _ = r.scroll_to(.Launcher(.Launcher), assistant.chat_id(palette.chat_room()), runner.END, runner.END); continue }
+        // Its window may not be open yet, so the cursor goes there at the end of a turn.
+        if ask is .LauncherField { desk.cursor = true; continue }
+        if ask is .HandField { desk.line = true; continue }
+        if ask is .ShotWords { id } { desk.words = .Some(id); continue }
+        if hands.take(ask, s, r, desk.box, lanes, mut round) { continue }
+        match ask {
+            .LookAtApps => {
+                let still = mac_menus.reduces_motion()
+                if still != s.world.still { s.world.still = still; round.heard.push(.News(.Still)) }
+                // A window on another display can have taken the keys without a word.
+                s.world.keys_on = mac_windows.key_display()
+                hear_apps(mut s.world, mut round)
+            }
+            .Menu(entries) => if choose(entries, { items => mac_menus.menu_at_pointer(items) }) is .Some(msg) { round.heard.push(msg) }
+            .MenuIn { win, x, y, entries } => {
+                let host = handle_of(r, win)
+                if host != 0 && choose(entries, { items => mac_menus.menu_in_window(host, x, y, items) }) is .Some(msg) { round.heard.push(msg) }
+            }
+            .Question(q) => if put(q) is .Some(msg) { round.heard.push(msg) }
+            .Quit => r.request_quit()
+            .Shared(.OpenApp { path, bundle_id }) => { desk.opened += 1; let _ = mac.open_app(path, bundle_id, desk.opened, desk.box) }
+            .Shared(.Sound(name)) => { let _ = mac_sound.play_named(name) }
+            .Shared(.Say(text)) => mac_menus.say(text, false)
+            .Shared(.Relaunch) => {
+                // The new copy waits until this one is gone.
+                desk.relaunching = mac_menus.reopen_soon()
+                if desk.relaunching { r.request_quit() }
+            }
+            // The license ran out, or a newer Perch is in the place of this one. The new copy waits until this one is gone.
+            .Welcome(.Leave { keeps_dock }) => { desk.relaunching = keeps_dock; r.request_quit() }
+            .Dock(.SaveLayout) => if desk.save_at == 0.0 { desk.save_at = s.world.now() + SAVE_DELAY }
+            .Dock(.Open { path, bundle_id }) => {
+                desk.opened += 1
+                if mac.open_app(path, bundle_id, desk.opened, desk.box) is .Some(detail) {
+                    round.heard.push(.Dock(.Failed { path: path.clone(), detail }))
+                } else {
+                    desk.opening.insert(desk.opened, path.clone())
+                }
+            }
+            .Dock(.AskLink { id, address, name }) => if ask_link(address, name) is .Some((to, called)) {
+                round.heard.push(.Dock(.Link { id: id.clone(), address: to, name: called }))
+            }
+            .Dock(.ChooseApp { id }) => for path in choose_apps() { round.heard.push(.Dock(.Chosen { id: id.clone(), path: path.clone() })) }
+            .Dock(.Slide { up }) => slide(r.window_handle(.Dock), up, desk.box)
+            _ => lanes.send(0, .Ask(ask.clone()))
+        }
+    }
+}
+
+/// The items of a menu for macOS. Each one's number is the place of its message in `sent`, from 1.
+fn menu_items(entries: [film.Entry<core.Msg>], mut sent: Vec<core.Msg>) -> Vec<mac_menus.Item> {
+    let out: Vec<mac_menus.Item> = []
+    for e in entries {
+        match e {
+            .Line => out.push(.Line)
+            .Title(text) => out.push(.Title(text.clone()))
+            .Item(i) => {
+                sent.push(i.msg.clone())
+                out.push(.Entry(mac_menus.Entry { id: sent.len().to_u32(), title: i.title.clone(), symbol: i.symbol.clone(), checked: i.checked, enabled: i.enabled, danger: i.danger }))
+            }
+            .Sub { title, items } => out.push(.Sub(mac_menus.Sub { title: title.clone(), items: menu_items(items, mut sent) }))
+        }
+    }
+    out
+}
+
+/// Lets `show` put up the menu, and gives the message of what was chosen.
+priv fn choose(entries: [film.Entry<core.Msg>], show: |[mac_menus.Item]| -> Option<u32>) -> Option<core.Msg> {
+    let sent: Vec<core.Msg> = []
+    let items = menu_items(entries, mut sent)
+    let .Some(id) = show(items) else { return .None }
+    sent.get_cloned(id.to_u64() - 1)
+}
+
+priv fn put(q: film.Question<core.Msg>) -> Option<core.Msg> needs { Loop } {
+    let buttons = [mac_menus.Button { title: a.title.clone(), danger: a.danger } for a in q.answers]
+    // Return alone must not say yes to what cannot be undone.
+    if q.quiet && !buttons.is_empty() { buttons[0].quiet = true }
+    let answer = mac_menus.ask(mac_menus.Question { title: q.title.clone(), detail: q.detail.clone(), calm: q.calm, buttons })
+    let .Some(i) = answer.button else { return .None }
+    if i < q.answers.len() { q.answers[i].msg.clone() } else { .None }
+}
+
+/// Asks for the address of a link and its name.
+priv fn ask_link(address: str, name: str) -> Option<(str, str)> needs { Loop } {
+    let answer = mac_menus.ask(mac_menus.Question {
+        title: if address == "" { "New link" } else { "Edit link" }
+        detail: "The address opens in your browser, or in the app it belongs to, with one click. The name is optional."
+        buttons: [mac_menus.button("Save"), mac_menus.button("Cancel")]
+        fields: [mac_menus.Field { hint: "example.com/page", text: address.clone() }, mac_menus.Field { hint: "Name", text: name.clone() }]
+    })
+    if answer.yes() && answer.texts.len() == 2 { .Some((answer.texts[0].clone(), answer.texts[1].clone())) } else { .None }
+}
+
+priv fn choose_apps() -> Vec<str> needs { Loop } {
+    mac_menus.choose_files(mac_menus.Opening {
+        many: true, kinds: [mac_menus.KIND_APP.clone()], start: "/Applications", prompt: "Add", message: "Choose one or more apps"
+    })
+}
+
+/// Moves the bar below the edge of the screen and out of sight, or back.
+priv fn slide(host: u64, up: bool, box: mac.Inbox) needs { Loop } {
+    let .Some(f) = mac_menus.frame_of(host) else { return }
+    let to = mac_menus.Area { y: if up { 0.0 } else { 0.0 - f.height }, ..f }
+    let how = if up { mac_menus.Glide { frame: .Some(to), alpha: .Some(1.0), seconds: 0.2, ease: .Out } }
+        else { mac_menus.Glide { frame: .Some(to), alpha: .Some(0.0), seconds: 0.16, ease: .In } }
+    let _ = mac_menus.glide(host, how, 0, box)
+}

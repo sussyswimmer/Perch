@@ -1,0 +1,84 @@
+/// What the views read from a sheet: the looks of a line, and what stands on the tile.
+namespace paper
+
+priv const AT: f64 = 1_794_561_600.0
+
+priv fn shown() -> (State, prefs.Table, world.World) {
+    let (w, p) = (world.World { demo: true, ..world.World.new(AT) }, prefs.Table.new())
+    (demo(w, p), p, w)
+}
+
+priv fn row_of(s: State, w: world.World, text: str) -> Row {
+    let sheet = Sheet { lines: [Line { id: "a", text: text.clone() }], ..s.sheets[0].clone() }
+    rows_of_sheet(s, sheet, w)[0].clone()
+}
+
+priv fn rows_of_sheet(s: State, sheet: Sheet, w: world.World) -> Vec<Row> {
+    let all = s.clone()
+    all.sheets = [sheet.clone()]
+    let closed: Vec<str> = []
+    all.read_sheet(sheet, prefs.Table.new(), w, mut closed).rows
+}
+
+test "a line is written after what was found in it, and the marks of a heading stand back" {
+    let (s, _, w) = shown()
+    let one = row_of(s, w, "# Trip")
+    let looks = stretches(one.text, one.kind, one.tokens)
+    assert looks[looks.len() - 1] == Stretch { at: 0, count: 2, tint: .Dim }
+    assert looks.any({ l => l.tint == .Heading })
+    let sum = row_of(s, w, "food $$60 x 3")
+    let found = stretches(sum.text, sum.kind, sum.tokens)
+    assert found == [Stretch { at: 0, count: 4, tint: .Soft }, Stretch { at: 9, count: 1, tint: .Dim }]
+}
+
+test "a line is called after its label on the tile, or else by its text" {
+    let (s, _, w) = shown()
+    assert row_name(row_of(s, w, "Flights: $$1,240")) == "Flights"
+    assert row_name(row_of(s, w, "  beach run 5 km in miles ")) == "beach run 5 km in miles"
+}
+
+test "the tile shows the last three answers in the order of the sheet" {
+    let (s, _, _) = shown()
+    let .Some(reading) = s.on_glance() else { assert false; return }
+    let all = last_rows(reading, 3)
+    assert [r.answer.clone() ?? "" for r in all] == ["$$25.00", "$$280.00", "3.11 mi"]
+    assert last_rows(reading, 99).all({ r => r.kind != tally.LineKind.Heading && r.kind != tally.LineKind.Divider })
+}
+
+test "the tile says what it shows, and that the Calculator is off" {
+    let (s, p, _) = shown()
+    assert s.tile_words(p) == "Trip to Da Nang: total $$2,729.91"
+    p.set_flag(prefs.TALLY_ENABLED, false)
+    assert s.tile_words(p) == "The calculator is off. Turn it on in Settings, Calculator."
+    assert State {}.tile_words(prefs.Table.new()) == "Calculator"
+}
+
+test "the choices of the settings leave out empty sheets, but for the chosen one" {
+    let (s, _, _) = shown()
+    let n = s.sheets.len()
+    assert s.define_menu().len() == n + 1
+    s.sheets[1].lines = []
+    assert s.define_menu().len() == n && s.pin_menu().len() == n
+    s.sheets[1].pinned = true
+    assert s.define_menu().len() == n && s.pin_menu().len() == n + 1
+}
+
+test "the numbers of the small window move as little as needed for the open sheet to be seen" {
+    assert slid_to(0.0, 100.0, 300.0, 20.0, 48.0) == 0.0
+    assert slid_to(0.0, 100.0, 300.0, 120.0, 148.0) == 48.0
+    assert slid_to(150.0, 100.0, 300.0, 120.0, 148.0) == 120.0
+    assert slid_to(260.0, 100.0, 300.0, 270.0, 298.0) == 200.0 && slid_to(40.0, 100.0, 80.0, 10.0, 40.0) == 0.0
+}
+
+/// Nine letters that are half as wide as they are high, and a little more each.
+priv fn nine(size: f32) -> f32 { 9.0 * (size * 0.5 + 0.8) }
+
+test "a long total gets smaller until it fits, also where small letters are wider for their size" {
+    assert shrunk(12.5, 100.0, { at => nine(at) }) == 12.5
+    for room in [35.0f32, 41.0, 46.0, 55.0, 63.0] {
+        let fit = shrunk(12.5, room, { at => nine(at) })
+        assert fit < 12.5 && nine(fit) <= room && nine(fit + 0.5) > room
+    }
+    // It is not made so small that nobody can read it.
+    assert shrunk(12.5, 5.0, { at => nine(at) }) == 12.5f32 * 0.45 && shrunk(12.5, 5.0, { _at => 0.0 }) == 12.5
+}

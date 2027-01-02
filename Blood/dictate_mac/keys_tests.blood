@@ -1,0 +1,88 @@
+/// The cases of `--dictation-keys-check`, through the whole way of an event.
+namespace dictate_mac
+
+priv const HELD: u64 = mac_input.COMMAND | mac_input.RIGHT_COMMAND_BIT
+priv const A: u16 = 0
+
+priv fn flags(down: bool) -> mac_input.Event { mac_input.Event { kind: mac.FLAGS_CHANGED, code: mac_input.KEY_RIGHT_COMMAND, flags: if down { HELD } else { 0 } } }
+priv fn press(code: u16) -> mac_input.Event { mac_input.Event { kind: mac.KEY_DOWN, code } }
+priv fn let_go(code: u16) -> mac_input.Event { mac_input.Event { kind: mac.KEY_UP, code } }
+
+/// What dictation is told of these events, and which of them the app in front does not get.
+priv fn step(events: [mac_input.Event], records: bool) -> (Vec<dictate.Key>, str) {
+    let p = prefs.Table.new()
+    p.set_flag(prefs.DICTATION_ENABLED, true)
+    let d = mac_input.Desk {}
+    d.set_talk(.Dictation, rules_for(p, world.World.new(1.0)))
+    d.set_recording(.Dictation, records)
+    let told: Vec<dictate.Key> = []
+    let kept = ""
+    for e in events {
+        let answer = d.decide(e)
+        kept.push(if answer.decision == .Drop { "y" } else { "n" })
+        for act in answer.acts { if act is .Tell { said } { if key_said(said) is .Some(key) { told.push(key) } } }
+    }
+    (told, kept)
+}
+
+test "hold and let go" {
+    let (told, kept) = step([flags(true), flags(false)], false)
+    assert told == [.Pressed, .Released] && kept == "nn"
+}
+
+test "a shortcut with the key" {
+    let (told, kept) = step([flags(true), press(mac_input.KEY_C), flags(false)], true)
+    assert told == [.Pressed, .Interrupted] && kept == "nnn"
+}
+
+test "Enter while holding" {
+    let (told, kept) = step([flags(true), press(mac_input.KEY_RETURN), let_go(mac_input.KEY_RETURN), flags(false)], true)
+    assert told == [.Pressed, .Enter, .Released] && kept == "nyyn"
+}
+
+test "hands-free Enter" {
+    let again = press(mac_input.KEY_RETURN)
+    again.again = true
+    let (told, kept) = step([press(mac_input.KEY_RETURN), again, let_go(mac_input.KEY_RETURN)], true)
+    assert told == [.Enter] && kept == "yyy"
+}
+
+test "keypad Enter" {
+    let (told, kept) = step([press(mac_input.KEY_ENTER), let_go(mac_input.KEY_ENTER)], true)
+    assert told == [.Enter] && kept == "yy"
+}
+
+test "hands-free Esc" {
+    let (told, kept) = step([press(mac_input.KEY_ESCAPE), let_go(mac_input.KEY_ESCAPE)], true)
+    assert told == [.Cancel] && kept == "yy"
+}
+
+test "typing during hands-free" {
+    let (told, kept) = step([press(A), let_go(A), mac_input.Event { kind: mac.LEFT_DOWN }], true)
+    assert told.is_empty() && kept == "nnn"
+}
+
+test "Enter with no take" {
+    let (told, kept) = step([press(mac_input.KEY_RETURN), let_go(mac_input.KEY_RETURN)], false)
+    assert told.is_empty() && kept == "nn"
+}
+
+test "the second tap ends hands-free" {
+    let (told, kept) = step([flags(true), flags(false)], true)
+    assert told == [.Pressed, .Released] && kept == "nn"
+}
+
+test "without dictation, and in the pictures, no key is listened to" {
+    let p = prefs.Table.new()
+    let w = world.World.new(1.0)
+    assert !rules_for(p, w).on
+    p.set_flag(prefs.DICTATION_ENABLED, true)
+    assert rules_for(p, w).on && rules_for(p, w).trigger == .RightCommand
+    w.demo = true
+    assert !rules_for(p, w).on
+}
+
+test "the keys of Swoop are not for dictation" {
+    assert key_said(.Talk { who: .Swoop, what: .Pressed }) == .None && key_said(.Missed) == .None
+    assert key_said(.Talk { who: .Dictation, what: .Cancel }) == .Some(.Cancel)
+}

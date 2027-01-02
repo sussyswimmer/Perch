@@ -1,0 +1,137 @@
+/// Folders in other colours, with a symbol or an emoji pressed into their front.
+namespace mac_screen
+
+pub shareable extern service Letters {
+    fn font(name: mac.Obj, size: f64, matrix: u64) -> Option<mac.Obj> = "CTFontCreateWithName"
+    fn line(text: mac.Obj) -> Option<mac.Obj> = "CTLineCreateWithAttributedString"
+    fn bounds(line: mac.Obj, canvas: mac.Obj) -> objc.CgRect = "CTLineGetImageBounds"
+    fn draw(line: mac.Obj, canvas: mac.Obj) = "CTLineDraw"
+    fn start(canvas: mac.Obj, x: f64, y: f64) = "CGContextSetTextPosition"
+    fn shadow(canvas: mac.Obj, move by: objc.CgSize, blur: f64, ink: Option<mac.Obj>) = "CGContextSetShadowWithColor"
+    fn colour(r: f64, g: f64, b: f64, a: f64) -> mac.Obj = "CGColorCreateSRGB"
+    @objc_class("NSAttributedString") fn text_cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithString:attributes:") fn text(o: mac.Obj, text: mac.Obj, look: mac.Obj) -> mac.Obj
+}
+
+/// The ten colours of a folder.
+@derive(Copy, Eq, Show)
+pub enum FolderColour { Standard, Blue, Graphite, Red, Orange, Yellow, Green, Mint, Purple, Pink }
+
+priv fn rgb(r: f64, g: f64, b: f64) -> Ink { Ink { r, g, b } }
+
+/// What lies over the folder macOS draws. Nothing for the folder as it is.
+pub fn FolderColour.tint(c: FolderColour) -> Option<Ink> {
+    match c {
+        .Standard => .None
+        .Blue => .Some(rgb(0.52, 0.78, 1.0)), .Graphite => .Some(rgb(0.78, 0.79, 0.82)), .Red => .Some(rgb(1.0, 0.42, 0.40))
+        .Orange => .Some(rgb(1.0, 0.66, 0.30)), .Yellow => .Some(rgb(1.0, 0.86, 0.32)), .Green => .Some(rgb(0.52, 0.88, 0.44))
+        .Mint => .Some(rgb(0.46, 0.90, 0.84)), .Purple => .Some(rgb(0.76, 0.58, 1.0)), .Pink => .Some(rgb(1.0, 0.56, 0.78))
+    }
+}
+
+/// The colour of a symbol on that folder.
+pub fn FolderColour.mark(c: FolderColour) -> Ink {
+    match c {
+        .Standard => Ink { a: 0.32 }
+        .Blue => rgb(0.19, 0.50, 0.80), .Graphite => rgb(0.40, 0.41, 0.44), .Red => rgb(0.66, 0.20, 0.20)
+        .Orange => rgb(0.70, 0.38, 0.10), .Yellow => rgb(0.66, 0.52, 0.08), .Green => rgb(0.24, 0.52, 0.20)
+        .Mint => rgb(0.14, 0.52, 0.48), .Purple => rgb(0.42, 0.28, 0.70), .Pink => rgb(0.70, 0.26, 0.46)
+    }
+}
+
+/// The symbols offered for folders, in order.
+pub fn folder_symbols() -> Vec<str> {
+    [
+        "star.fill", "heart.fill", "music.note", "photo.fill", "film.fill", "doc.text.fill", "book.fill", "graduationcap.fill"
+        "briefcase.fill", "gamecontroller.fill", "paintbrush.pointed.fill", "camera.fill", "hammer.fill", "terminal.fill"
+        "chevron.left.forwardslash.chevron.right", "globe", "lock.fill", "person.fill", "house.fill", "cart.fill"
+        "airplane", "leaf.fill", "flame.fill", "bolt.fill", "sparkles", "cloud.fill", "archivebox.fill", "tray.full.fill"
+        "arrow.down", "trash.fill", "checkmark", "dollarsign"
+    ]
+}
+
+/// How a folder is drawn. An emoji goes before a symbol.
+@derive(Eq, Show)
+pub struct FolderStyle {
+    pub colour: FolderColour = .Standard
+    /// The name of a symbol, or empty.
+    pub symbol: str
+    /// Its first sign is drawn, or nothing when empty.
+    pub emoji: str
+}
+
+/// The first sign of a text, however many characters it is made of.
+pub fn first_sign(text: str) -> str {
+    let t = text.trim()
+    if t.is_empty() { "" } else { t[0..std.text.next_grapheme(t, 0)].clone() }
+}
+
+/// Keeps the folder's light and shade and takes the colour of what is drawn.
+priv const COLOUR: i32 = 14
+/// Keeps what there is only where something new is drawn.
+priv const WITHIN: i32 = 22
+
+/// A folder as macOS draws it, in another colour and with a mark on its front, in a square of `side`
+/// pixels. Waits, so it belongs on a worker.
+pub fn folder_picture(style: FolderStyle, side: u64) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(folder) = kind_image("public.folder") else { return .None }
+        let at = whole(side, side)
+        let .Some(base) = Icons.cg(folder, mut at, .None, .None) else { return .None }
+        let s = side.to_f64()
+        let sign = first_sign(style.emoji)
+        let mark = if sign != "" || style.symbol == "" { Option<Picture>.None } else { symbol_picture(style.symbol, s * 0.27, .Semibold, style.colour.mark()) }
+        drawn(side, side, .High) { canvas =>
+            Cg.paint(canvas, whole(side, side), base)
+            if style.colour.tint() is .Some(tint) { tint_over(canvas, base, side, tint) }
+            if sign != "" { press_sign(canvas, sign, s) }
+            if mark is .Some(m) { press_mark(canvas, m, s) }
+        }
+    }
+}
+
+/// The hue of the colour over the folder's light and shade; then only what the folder covers is kept.
+priv fn tint_over(canvas: mac.Obj, base: mac.Obj, side: u64, tint: Ink) needs { Cg } {
+    Cg.blend(canvas, COLOUR)
+    Cg.ink(canvas, tint.r, tint.g, tint.b, tint.a)
+    Cg.fill(canvas, whole(side, side))
+    Cg.blend(canvas, WITHIN)
+    Cg.paint(canvas, whole(side, side), base)
+    Cg.blend(canvas, 0)
+}
+
+/// The middle of the folder's front, in parts of its side from the bottom left.
+priv const MIDDLE: f64 = 0.5
+priv const FRONT: f64 = 0.405
+
+priv fn press_sign(canvas: mac.Obj, sign: str, s: f64) needs { Work } {
+    let .Some(name) = mac.ns("AppleColorEmoji") else { return }
+    let .Some(font) = Letters.font(name, s * 0.27, 0) else { return }
+    defer Cg.release(font)
+    let .Some(text) = mac.ns(sign) else { return }
+    let look = table()
+    put(look, "NSFont", font)
+    let written = Letters.text(Letters.alloc(Letters.text_cls()), text, look)
+    defer mac.Value.release(written)
+    let .Some(line) = Letters.line(written) else { return }
+    defer Cg.release(line)
+    let box = Letters.bounds(line, canvas)
+    Letters.start(canvas, s * MIDDLE - box.origin.x - box.size.width / 2.0, s * FRONT - box.origin.y - box.size.height / 2.0)
+    Letters.draw(line, canvas)
+}
+
+priv fn press_mark(canvas: mac.Obj, mark: Picture, s: f64) needs { Work } {
+    let .Some(image) = to_image(mark) else { return }
+    defer Cg.release(image)
+    let size = Size { width: mark.width, height: mark.height }
+    let scale = std.f64.min(std.f64.min(s * 0.40 / size.width.to_f64(), s * 0.27 / size.height.to_f64()), 1.0)
+    let wide = size.width.to_f64() * scale
+    let high = size.height.to_f64() * scale
+    let light = Letters.colour(1.0, 1.0, 1.0, 0.45)
+    defer Cg.release(light)
+    // A light edge under the symbol, so it looks pressed in.
+    Letters.shadow(canvas, objc.CgSize.new(0.0, s * -0.005), s * 0.004, .Some(light))
+    Cg.paint(canvas, objc.CgRect.new(s * MIDDLE - wide / 2.0, s * FRONT - high / 2.0, wide, high), image)
+    Letters.shadow(canvas, objc.CgSize.new(0.0, 0.0), 0.0, .None)
+}

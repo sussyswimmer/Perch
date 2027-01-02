@@ -1,0 +1,50 @@
+/// An amount while it is worked out.
+namespace tally
+
+/// A plain number or quantity, a share of something (10% is 0.1), or a count of times (3x).
+@derive(Copy, Eq, Show)
+pub enum Form { Plain, Percent, Multiplier }
+
+@derive(Eq, Show)
+pub struct Amount {
+    /// The value in base units. Money is in US dollars at the day's rate, or one to one while no
+    /// rate is known, which is exact as long as only one currency is involved.
+    pub base: f64
+    pub dims: Dims = Dims { powers: [0; 8], custom: [] }
+    /// The unit the answer shows in; none for a plain number.
+    pub unit: Option<Unit> = .None
+    pub form: Form = .Plain
+    /// The codes of the currencies it came from, each once.
+    pub currencies: Vec<str> = []
+    /// A plain quotient such as 2/3, which "of" multiplies.
+    pub fraction: bool = false
+    /// An answer that is not a number: "1/2", "1 km = 1,000 m".
+    pub text: Option<str> = .None
+    /// Set for a date or a time of day, held as seconds since 1970: "June 20", "9:30am".
+    pub moment: Option<Moment> = .None
+}
+
+pub fn Amount.number(base: f64) -> Amount { Amount { base } }
+
+fn Amount.share(base: f64) -> Amount { Amount { base, form: .Percent } }
+
+fn Amount.times(base: f64) -> Amount { Amount { base, form: .Multiplier } }
+
+fn Amount.at(base: f64, moment: Moment) -> Amount { Amount { base, moment: .Some(moment) } }
+
+pub fn Amount.is_bare(a: Amount) -> bool {
+    a.unit is .None && a.form == Form.Plain && a.moment is .None && a.dims.is_none()
+}
+
+fn Amount.is_temperature(a: Amount) -> bool { if a.unit is .Some(unit) { unit.is_temperature() } else { false } }
+
+priv fn add_codes(mut codes: Vec<str>, more: [str]) {
+    for code in more { if !codes.contains(code) { codes.push(code.clone()) } }
+}
+
+/// The currencies of two amounts together.
+priv fn codes_of(a: Amount, b: Amount) -> Vec<str> {
+    let out = a.currencies.clone()
+    add_codes(mut out, b.currencies.view_of())
+    out
+}

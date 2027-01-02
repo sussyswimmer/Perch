@@ -1,0 +1,120 @@
+/// What takes time: the microphone, the Keychain, and the request itself. On a worker. Nothing that was
+/// said, seen or answered is logged.
+namespace hand_mac
+
+/// What ends a recording.
+pub layer RecorderEnd = { mac_sound.Ear, mac_sound.Memory, mac_sound.Microphone }
+
+/// What the hands of a request call themselves. What is asked of other apps goes through `Sights`: those calls
+/// are made by address, and no layer that needs them can be provided outside `main`.
+layer Calls = {
+    shots_mac.Taking
+    mac_input.Threads, mac_input.Posts, mac_input.Reads, mac.Tap
+    mac_screen.Work, mac_windows.AppReach
+    mac_system.Asking, mac_system.Writing
+    mac_menus.Session
+    mac.Apps, mac.Text, mac.Value, mac.Pool, mac.Pipe, std.sys.Clock
+}
+
+/// Everything a job here needs. `std.Unsafe` goes beside it, for the memory that the recorder shares with macOS.
+pub layer Work = {
+    Calls, RecorderEnd, mac_sound.Hal, mac_sound.Problem
+    mac_input.Work, mac_windows.ForWorkers
+    mac_system.Keychain, mac_system.Processes
+    SightsLive
+    std.sys.Fs, layout.Ids
+}
+
+pub enum Job {
+    /// What the Mac says now. The microphone is asked for on the loop.
+    Look { switched: bool, service: swoop.Service, microphone: hand.Permission }
+    DropKey { service: swoop.Service }
+    Record { take: u64, deck: u64, tag: u32 }
+    Finish { take: u64, deck: u64 }
+    Drop { deck: u64 }
+    RemoveFile { deck: u64, file: str }
+    /// One request, from the first picture to the end. Runs as long as that takes. `turn` is that of all
+    /// who type into other apps.
+    Run { start: hand.Start, bridge: u64, stop: mac.Halt, turn: mac.Turn }
+}
+
+pub fn work(job: Job, door: mac.Door, tell: |move hand.Msg|) needs { Work, std.Unsafe } {
+    let word: Option<hand.Msg> = match job {
+        .Look { switched, service, microphone } => {
+            let stand = hand.Stand {
+                trusted: mac_windows.is_trusted(), sees: mac_screen.may_see(), microphone, service
+                has_key: mac_system.has_secret(hand.KEYCHAIN, hand.account(service))
+            }
+            .Some(if switched { .SwitchedOn(stand) } else { .Stand(stand) })
+        }
+        .DropKey { service } => { let _ = mac_system.forget_secret(hand.KEYCHAIN, hand.account(service)); .None }
+        .Record { take, deck, tag } => record(deck, take, door.box, tag)
+        .Finish { take, deck } => .Some(finish(deck, take, mac_system.temporary_folder()))
+        .Drop { deck } => { drop_take(deck); .None }
+        .RemoveFile { deck, file } => { forget_file(deck, file); .None }
+        .Run { start, bridge, stop, turn } => { do_request(start, bridge, stop, turn, door); .None }
+    }
+    if word is .Some(m) { tell(m.clone()) }
+}
+
+/// An earlier request may still let go of the mouse, or wait for the clipboard to be the person's again.
+fn wait_for_hands(bridge: u64, run: u64, stop: mac.Halt) -> bool needs { mac_input.Threads } {
+    loop {
+        if stop.is_raised() { return false }
+        if take_hands(bridge, run) { return true }
+        let _ = mac_input.Threads.rest(LOOK)
+    }
+}
+
+priv fn do_request(start: hand.Start, bridge: u64, stop: mac.Halt, turn: mac.Turn, door: mac.Door) needs { Work, std.Unsafe } {
+    let came: (hand.End, str) = (.Stopped, "")
+    if wait_for_hands(bridge, start.run, stop) {
+        nap(stop, start.wait)
+        let service = start.model.service()
+        // The key lives for this one request, in a form that no log or text shows.
+        let key = match mac_system.read_secret(hand.KEYCHAIN, hand.account(service)) { .Some(k) => std.Redacted.new<str>(move k), .None => std.Redacted.new<str>("") }
+        if key.expose() == "" { came = (.Failed, hand.no_key(service)) } else {
+            provide { Body(start.run, bridge, stop, turn, door) } { came = carry_out(start, bridge, key) }
+        }
+        give_hands(bridge)
+    }
+    let (end, text) = came
+    let _ = tell_loop(bridge, start.run, door, .Finished { run: start.run, end, text: text.clone() })
+}
+
+/// Goes through the request with the hands of this Mac, and keeps what the next request can use.
+fn carry_out(start: hand.Start, bridge: u64, key: std.Redacted<str>) -> (hand.End, str) needs { hand.Machine, mac_input.Threads } {
+    let name = start.model.id()
+    let (kept, aims) = held<Bridge, (Option<swoop.Talk>, Vec<(str, swoop.Aim)>)>(bridge) { mut b =>
+        let talk = b.talk.clone()
+        b.talk = .None
+        (talk, b.aims.clone())
+    } ?? (.None, [])
+    let known: Option<swoop.Aim> = .None
+    for (of, aim) in aims { if of == name { known = .Some(aim) } }
+    let now = hand.Machine.now()
+    let fresh = swoop.Talk.new(start.model, start.asks, known ?? .Pixels, now)
+    let talk = match move kept { .Some(t) => if start.goes_on && hand.goes_on(t, start.model, now) { t } else { fresh }, .None => fresh }
+
+    let run = swoop.Run { talk, known }
+    let desk: std.sync.Shared<std.sync.Mutex<hand.Desk>> = std.sync.Shared.new_mutex(hand.Desk.new(start.asks, start.model.service().sight()))
+    let ending: swoop.Ending = .Stopped
+    provide { hand.Guarded(desk) } { ending = run.go(start.words, key) }
+    // However it ended, nothing stays pressed, and no app goes on naming what is in its windows.
+    let last = desk.with_mutex({ mut d => d.clone() })
+    last.finish()
+    std.sync.Shared.release_mutex(move desk)
+
+    let _ = held<Bridge, ()>(bridge) { mut b =>
+        if b.keeps && b.run == start.run { b.talk = .Some(run.talk.clone()) }
+        if run.known is .Some(aim) {
+            b.aims.retain({ one => one.0 != name })
+            b.aims.push((name.clone(), aim))
+        }
+    }
+    match ending {
+        .Done { text } => (.Done, text.clone())
+        .Failed { text } => (.Failed, text.clone())
+        .Stopped => (.Stopped, "")
+    }
+}

@@ -1,0 +1,80 @@
+/// Menus and questions as plain data. A feature says what they hold, the app has macOS show them,
+/// and the message of what was chosen comes back to the feature.
+namespace film
+
+/// One line of a menu.
+@derive(Eq, Show)
+pub enum Entry<M> {
+    Line
+    /// A heading, or a line that only tells something.
+    Title(str)
+    Item(Item<M>)
+    Sub { title: str, items: Vec<Entry<M>> }
+}
+
+@derive(Eq, Show)
+pub struct Item<M> {
+    pub title: str
+    pub msg: M
+    pub symbol: str = ""
+    pub checked: bool = false
+    pub enabled: bool = true
+    /// Written in red: it takes something away for good.
+    pub danger: bool = false
+}
+
+/// A line with nothing but a title.
+pub fn item<M>(title: str, move msg: M) -> Entry<M> { .Item(Item { title: title.clone(), msg: move msg }) }
+
+/// A line with a check mark when `on`.
+pub fn checked<M>(title: str, on: bool, move msg: M) -> Entry<M> { .Item(Item { title: title.clone(), msg: move msg, checked: on }) }
+
+/// The same menu with the messages of whoever shows it.
+pub fn wrapped<A, B>(move entries: Vec<Entry<A>>, wrap: |move A| -> B) -> Vec<Entry<B>> {
+    let out: Vec<Entry<B>> = []
+    for e in move entries {
+        out.push(match move e {
+            .Line => .Line
+            .Title(t) => .Title(move t)
+            .Item(i) => {
+                let Item { title, msg, symbol, checked, enabled, danger } = move i
+                .Item(Item { title: move title, msg: wrap(move msg), symbol: move symbol, checked, enabled, danger })
+            }
+            .Sub { title, items } => .Sub { title: move title, items: wrapped(move items, { move a => wrap(move a) }) }
+        })
+    }
+    out
+}
+
+/// A question macOS asks in a window of its own. Leaving it answers nothing.
+@derive(Eq, Show)
+pub struct Question<M> {
+    pub title: str
+    pub detail: str = ""
+    /// Only tells something. Without it the question is a warning.
+    pub calm: bool = false
+    /// Return alone does not press the first answer. For one that should not be given by accident.
+    pub quiet: bool = false
+    /// The first is the one Return presses.
+    pub answers: Vec<Answer<M>>
+}
+
+@derive(Eq, Show)
+pub struct Answer<M> {
+    pub title: str
+    /// `None` for the answer that changes nothing.
+    pub msg: Option<M> = Option.None
+    pub danger: bool = false
+}
+
+/// The same question with the messages of whoever asks it.
+pub fn asked<A, B>(move q: Question<A>, wrap: |move A| -> B) -> Question<B> {
+    let Question { title, detail, calm, quiet, answers } = move q
+    let out: Vec<Answer<B>> = []
+    for a in move answers {
+        let Answer { title, msg, danger } = move a
+        let sent: Option<B> = match move msg { .Some(m) => .Some(wrap(move m)), .None => .None }
+        out.push(Answer { title: move title, msg: move sent, danger })
+    }
+    Question { title: move title, detail: move detail, calm, quiet, answers: move out }
+}

@@ -1,0 +1,170 @@
+/// Arrivals as functions of time: where things are at a moment, and that what is drawn fits it.
+namespace carrier
+
+const SCREEN: Room = Room { wide: 1440.0, high: 900.0, u: 1.0, aspect: 4.0 / 3.0, count: 1, drop: 16.0, still: false, backdrop: false }
+
+fn close(a: f64, b: f64, off: f64 = 0.01) -> bool { (a - b).abs() <= off }
+
+/// The piece that holds the first drawn picture's card, which is the last one drawn in most of them.
+fn card_of(s: Scene) -> Piece {
+    let parent = 0u32
+    for p in s.pieces { if p.shape is .Picture { art: .Photo, whole: true, .. } && p.opacity == 1.0 { parent = p.parent } }
+    s.find(parent) ?? Piece {}
+}
+
+test "a room measures the card, the notch and the words" {
+    let r = Room.new(1440.0, 900.0, 16.0, 2.0, 3)
+    assert r.u == 1.0
+    assert r.card() == (344.0, 179.0)
+    assert Room.new(1440.0, 900.0, 16.0, 0.5).card() == (179.0, 344.0)
+    // A very long strip still has a card one can see.
+    assert Room.new(1440.0, 900.0, 16.0, 30.0).card() == (344.0, 124.0)
+    assert r.notch() == pt(720.0, 884.0)
+    assert r.words() == "3 PICTURES FROM YOUR PHONE"
+    assert Room.new(1440.0, 900.0, 16.0).words() == "1 PICTURE FROM YOUR PHONE"
+    assert r.leave(.Courier) == Style.Courier.length() - 1.0
+    let still = Room.new(1440.0, 900.0, 16.0, 1.0, 1, true)
+    assert still.length(.Comet) == 3.2
+    assert still.leave(.Comet) == 2.3
+}
+
+test "a value holds before its time and after it, and a later track takes over" {
+    let s = Scene { wide: 10.0, high: 10.0 }
+    let id = s.add(Piece { opacity: 0.5 })
+    s.key(id, .Opacity, [0.0, 1.0], 1.0, 2.0, [], .Even)
+    s.key(id, .Opacity, [1.0, 0.0], 4.0, 1.0, [], .Even, .After)
+    let p = s.find(id) ?? Piece {}
+    assert p.opacity_at(0.0) == 0.0
+    assert close(p.opacity_at(2.0), 0.5)
+    assert p.opacity_at(3.5) == 1.0
+    assert close(p.opacity_at(4.25), 0.75)
+    assert p.opacity_at(9.0) == 0.0
+}
+
+test "the eases start and end where they should" {
+    for e in [Ease.Out, Ease.In, Ease.Both, Ease.Even] {
+        assert close(e.at(0.0), 0.0, 0.0001)
+        assert close(e.at(1.0), 1.0, 0.0001)
+    }
+    assert close(Ease.Both.at(0.5), 0.5, 0.0001)
+    assert Ease.Out.at(0.3) > 0.3
+    assert Ease.In.at(0.3) < 0.3
+}
+
+test "a shake leaves nothing behind" {
+    let b = Set { s: Scene { wide: 1440.0, high: 900.0 }, r: SCREEN, leave: 4.0 }
+    b.root = b.screen(0)
+    b.shake(1.0, 16.0, 0.5)
+    let p = b.s.find(b.root) ?? Piece {}
+    assert p.value(.ShiftX, 0.5, 0.0) == 0.0
+    assert p.value(.ShiftX, 1.0, 0.0) == 0.0
+    assert p.value(.ShiftX, 1.05, 0.0) != 0.0
+    assert p.value(.ShiftX, 1.6, 0.0) == 0.0
+}
+
+test "every arrival holds the card up and then hands it to the notch" {
+    for style in [Style.Courier, Style.Signal, Style.Comet] {
+        let s = arrival(style, SCREEN)
+        let (card, leave) = (card_of(s), SCREEN.leave(style))
+        let held = card.spot(leave - 0.01)
+        assert close(held.x, 720.0, 1.0)
+        assert close(card.value(.Scale, leave - 0.01, 1.0), 1.0)
+        assert card.opacity_at(leave - 0.01) == 1.0
+        let end = card.spot(leave + 0.7)
+        assert close(end.x, 720.0) && close(end.y, 884.0)
+        assert close(card.value(.Scale, leave + 0.7, 1.0), 0.04)
+        assert card.opacity_at(leave + 0.7) == 0.0
+    }
+}
+
+test "the words come only while the card is held, and not on a small screen" {
+    for style in STYLES {
+        let s = arrival(style, SCREEN)
+        let words = s.pieces.find({ p => p.shape is .Words { .. } }) ?? Piece {}
+        assert words.opacity_at(0.0) == 0.0
+        assert words.opacity_at(SCREEN.leave(style) - 0.1) == 1.0
+        assert words.opacity_at(style.length()) == 0.0
+        let small = arrival(style, Room.small(352.0, 220.0))
+        let none = small.pieces.find({ p => p.shape is .Words { .. } }) ?? Piece {}
+        assert none.shape is .Words { text, .. } && text == ""
+    }
+}
+
+test "without motion the picture only comes and goes" {
+    let s = arrival(.Comet, Room.new(1440.0, 900.0, 16.0, 1.5, 1, true))
+    let card = card_of(Scene { wide: s.wide, high: s.high, pieces: s.pieces.clone() })
+    let parent = s.pieces.find({ p => p.shape is .Picture { .. } }) ?? Piece {}
+    let held = s.find(parent.parent) ?? Piece {}
+    assert held.tracks.all({ k => k.path == .Opacity })
+    assert held.opacity_at(0.0) == 0.0
+    assert held.opacity_at(1.0) == 1.0
+    assert held.opacity_at(2.8) == 0.0
+    assert !s.pieces.any({ p => p.shape is .Sparks { .. } })
+    assert card.id == held.id || card.id == 0
+}
+
+test "nothing of an arrival is left when it is over" {
+    for style in [Style.Courier, Style.Signal, Style.Comet] {
+        let room = Room.small(176.0, 110.0)
+        let arts = Arts.small(176.0, 110.0)
+        let last = paint(arrival(style, room), style.length(), 88, arts)
+        let (most, least) = (0u8, 255u8)
+        // The notch of the small screen stays, in the middle of its first rows.
+        assert last.rgba[44 * 4] == 0
+        for i in last.wide * 4 * 5..last.rgba.len() { if i % 4 != 3 { most = std.num.max(most, last.rgba[i]); least = std.num.min(least, last.rgba[i]) } }
+        // The plain screen again, but for the last of the embers.
+        assert least >= 48
+        assert most <= 90
+    }
+}
+
+test "the picture is there at the moment the settings show" {
+    for style in [Style.Courier, Style.Signal, Style.Comet] {
+        let room = Room.small(352.0, 220.0)
+        let shown = paint(arrival(style, room), style.poster(), 176, Arts.small(352.0, 220.0))
+        let (reds, pale) = (0i64, 0i64)
+        for i in 0..shown.wide * shown.high {
+            let (r, g, b) = (shown.rgba[i * 4], shown.rgba[i * 4 + 1], shown.rgba[i * 4 + 2])
+            if r > 200 && g > 90 && g < 190 && b < 130 { reds += 1 }
+            if r > 190 && g > 190 && b > 190 { pale += 1 }
+        }
+        assert reds > 100
+        // The signal is still without its white edge then.
+        assert pale > 20 || style == .Signal
+    }
+}
+
+test "a way back undoes the way there, in depth too" {
+    let p = Piece { x: 100.0, y: 60.0, w: 40.0, h: 30.0, turn: 0.4, tracks: [Track { path: .TurnY, values: [pt(0.5, 0.0)], at: 0.0, length: 1.0 }] }
+    let way = p.way(0.5, 220.0, pt(90.0, 50.0))
+    let Option.Some(back) = way.back() else { assert false; return }
+    let there = way.of(12.0, 7.0)
+    let again = back.of(there.x, there.y)
+    assert close(again.x, 12.0) && close(again.y, 7.0)
+    // Its anchor stays where it was put.
+    let middle = way.of(20.0, 15.0)
+    assert close(middle.x, 100.0) && close(middle.y, 60.0)
+}
+
+test "the drawn sky and the bird have their shapes" {
+    let sky = sample(88)
+    assert sky.high == 66 && sky.rgba.len() == 88 * 66 * 4
+    // Dark above, the hill below, and the sun between them.
+    assert sky.rgba[2] > sky.rgba[0]
+    assert sky.rgba[(65 * 88 + 40) * 4] < 20
+    let b = bird(42, 29, 0.0, 1.0)
+    let solid: i64 = 0
+    for i in 0..b.wide * b.high { if b.rgba[i * 4 + 3] > 250 { solid += 1 } }
+    assert solid > 150 && solid < 700
+    assert Art.Disc.light(0.5) == 0.5 && Art.Spark.light(1.0) == 0.0
+}
+
+priv fn red_at(p: Pixels, x: u64, y: u64) -> u8 { p.rgba[(y * p.wide + x) * 4] }
+
+test "the icon of the page is the mark on its plate, to the edges" {
+    let p = icon(64)
+    assert p.wide == 64 && p.rgba.len() == 64 * 64 * 4
+    assert red_at(p, 0, 0) == 22 && red_at(p, 63, 63) == 22 && p.rgba[3] == 255
+    // The bar, left of the middle and below it, and the bird over its right end.
+    assert red_at(p, 20, 38) == 244 && red_at(p, 20, 43) == 22 && red_at(p, 20, 30) == 22 && red_at(p, 44, 30) == 244
+}

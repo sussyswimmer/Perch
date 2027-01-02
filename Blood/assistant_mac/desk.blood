@@ -1,0 +1,135 @@
+/// `Perch --mcp`: an assistant starts a second Perch that draws nothing. It reads what the assistant
+/// writes, line by line, and answers until the assistant hangs up.
+namespace assistant_mac
+
+/// What `serve_assistant` needs: macOS, and the way to the Perch that runs the dock.
+pub layer Desk = { Reach, OverThePort }
+pub layer Reach = { Work, layout.Ids, Wire }
+
+pub shareable extern service Wire {
+    fn on_signal(number: i32, does: u64) -> u64 = "signal"
+    fn copy(fd: i32) -> i32 = "dup"
+    fn replace(fd: i32, by: i32) -> i32 = "dup2"
+    fn read(fd: i32, @ptr mut into: [u8], n: std.ffi.CSize) -> i64 fails { std.os.Errno } = "read"
+    fn write(fd: i32, @ptr bytes: [u8], n: std.ffi.CSize) -> i64 fails { std.os.Errno } = "write"
+    fn door(alloc: Option<mac.Obj>, name: mac.Obj) -> Option<mac.Obj> = "CFMessagePortCreateRemote"
+    fn ask(port: mac.Obj, id: i32, data: Option<mac.Obj>, send: f64, answer: f64, mode: mac.Obj, mut reply: Option<mac.Obj>) -> i32 = "CFMessagePortSendRequest"
+    @c_symbol("kCFRunLoopDefaultMode") fn waiting() -> std.ffi.Ptr<mac.Obj>
+}
+
+priv const INPUT: i32 = 0
+priv const OUTPUT: i32 = 1
+priv const COMPLAINTS: i32 = 2
+priv const BROKEN_PIPE: i32 = 13
+priv const IGNORE: u64 = 1
+
+/// Serves the assistant that started this program, and ends when it hangs up. Nothing of the dock may
+/// be started before: no window, no inbox, no icon in the system's own Dock.
+pub fn serve_assistant() -> u8 needs { Desk } {
+    let _ = Wire.on_signal(BROKEN_PIPE, IGNORE)
+    // Standard output belongs to the answers. Whatever a system framework prints goes to the log.
+    let out = Wire.copy(OUTPUT)
+    let _ = Wire.replace(COMPLAINTS, OUTPUT)
+    let version = mac.pooled({ => mac.own_version() })
+    if version == "" { version = "0" }
+    let lines = mac_system.Lines.new()
+    let some: Vec<u8> = [0u8 for _ in 0u64..65_536u64]
+    loop {
+        let got = take_bytes(mut some)
+        if got == 0 { let _ = lines.finish({ line => serve_line(line, version, out) }); return 0 }
+        if !lines.add(some[0..got], { line => serve_line(line, version, out) }) { return 0 }
+    }
+}
+
+/// How many bytes came. 0 when the assistant hung up.
+priv fn take_bytes(mut into: [u8]) -> u64 needs { Wire } {
+    loop {
+        let got = Wire.read(INPUT, mut into, std.ffi.CSize.from_u64(into.len())) catch { e => if e.code == std.os.EINTR { continue } else { return 0 } }
+        return if got > 0 { got.to_u64() } else { 0 }
+    }
+}
+
+/// False when nobody reads the answers any more.
+priv fn serve_line(line: str, version: str, out: i32) -> bool needs { Desk } {
+    if line.trim() == "" { return true }
+    let reply: Option<str> = mac.pooled({ => assistant.answer(line, version, { tool, given => assistant.serve(tool, given) }) })
+    let .Some(text) = reply else { return true }
+    write_all(out, std.bytes.of_str("${text}\n"))
+}
+
+priv fn write_all(fd: i32, bytes: [u8]) -> bool needs { Wire } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let rest = bytes[at..]
+        let wrote = Wire.write(fd, rest, std.ffi.CSize.from_u64(rest.len())) catch { e => if e.code == std.os.EINTR { continue } else { return false } }
+        if wrote <= 0 { return false }
+        at += wrote.to_u64()
+    }
+    true
+}
+
+// --- The Perch that runs the dock -------------------------------------------------------------------
+
+/// So long a knock waits to be taken, and to be answered.
+priv const SENT_IN: f64 = 5.0
+priv const ANSWERED_IN: f64 = 20.0
+/// How long the desk waits before it asks for the reply again, and how often: as long as `ANSWERED_IN`.
+priv const MOMENT_MS: i64 = 30
+priv const LOOKS: u64 = 660
+/// Between two knocks while Perch still reads the apps.
+priv const PAUSE_MS: i64 = 250
+
+pub layer OverThePort: assistant.Beyond needs { Reach } {
+    fn knock(asked: str) -> assistant.Knocked {
+        let bytes = std.bytes.of_str(with_ticket(asked, layout.Ids.next()))
+        for _ in 0..LOOKS {
+            let said = mac.pooled({ => knock_once(bytes) })
+            if said != .Said(THINKING.clone()) { return said }
+            std.sys.Clock.sleep(std.time.millis(MOMENT_MS))
+        }
+        .Silent
+    }
+    fn pause() { std.sys.Clock.sleep(std.time.millis(PAUSE_MS)) }
+    fn draw(path: str, fps: Option<f64>, cut: bool) -> std.Result<assistant.Drawn, str> { draw_icon(path, fps, cut) }
+    fn forget(file: str) {
+        if !is_plain_name(file) { return }
+        for name in [file.clone(), film_beside(file)] { std.sys.Fs.remove("${icons_folder()}/${name}") catch { _ => () } }
+    }
+    fn reel(path: str) -> Option<assistant.Reel> {
+        let film = mac_screen.load_film(path)?
+        let length = 0.0
+        for t in film.times { length += t }
+        .Some(assistant.Reel { frames: film.frames.len(), length, strip: mac_screen.strip(film.frames) })
+    }
+    fn home() -> str { mac_system.home_folder() }
+}
+
+priv fn knock_once(bytes: [u8]) -> assistant.Knocked needs { Reach } {
+    let .Some(name) = mac.ns(assistant.PORT) else { return .Closed }
+    let .Some(port) = Wire.door(.None, name) else { return .Closed }
+    defer mac.Value.release(port)
+    let reply: Option<mac.Obj> = .None
+    let sent = Wire.ask(port, 0, .Some(mac.data_of(bytes)), SENT_IN, ANSWERED_IN, Wire.waiting().read(), mut reply)
+    let .Some(data) = reply else { return .Silent }
+    defer mac.Value.release(data)
+    if sent != 0 { return .Silent }
+    .Said(std.text.from_utf8_lossy(mac.bytes_of(.Some(data))))
+}
+
+priv fn icons_folder() -> str needs { Reach } { "${mac_system.home_folder()}/Library/Application Support/Perch/Icons" }
+
+/// Makes an icon and puts it beside the others. The dock takes it from there by its name.
+priv fn draw_icon(path: str, fps: Option<f64>, cut: bool) -> std.Result<assistant.Drawn, str> needs { Reach } {
+    let folder = icons_folder()
+    let name = layout.Ids.next()
+    let how = mac_screen.Making { from: path.clone(), cut_out: cut, folder: folder.clone(), name: name.clone() }
+    if fps is .Some(rate) { how.fps = rate }
+    let made = match mac_screen.make_icon(how) { .Ok(made) => made, .Err(why) => return .Err(why) }
+    let file = "${name}.png"
+    let strip: Vec<u8> = if made.frames > 1 {
+        match mac_screen.load_film("${folder}/${film_beside(file)}") { .Some(film) => mac_screen.strip(film.frames), .None => [] }
+    } else {
+        match mac_screen.read_picture("${folder}/${file}", 0) { .Some(still) => mac_screen.strip([still.clone()]), .None => [] }
+    }
+    .Ok(assistant.Drawn { file, frames: made.frames, length: made.length, trimmed: made.trimmed, closes: made.closes, strip })
+}

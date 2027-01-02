@@ -1,0 +1,91 @@
+namespace mac_system
+
+test "bytes in pieces become whole lines" {
+    let lines = Lines.new()
+    let got: Vec<str> = []
+    let keep = true
+    for piece in ["data: {\"a\":", "1}\r", "\n\r\nda", "ta: caf\u{e9}\n", "last"] { assert lines.add(std.bytes.of_str(piece), { l => { got.push(l.clone())
+        keep } }) }
+    assert got == ["data: {\"a\":1}", "data: caf\u{e9}"]
+    assert lines.finish({ l => { got.push(l.clone())
+        false } }) == false
+    assert got[2] == "last"
+}
+
+test "a letter that is cut in two by the network is whole again" {
+    let lines = Lines.new()
+    let bytes = std.bytes.of_str("\u{20ac}\n")
+    let got = ""
+    for b in bytes { assert lines.add([b], { l => { got = l.clone()
+        true } }) }
+    assert got == "\u{20ac}"
+}
+
+test "an answer stops at its limit" {
+    assert room_left(0, 10, 99, -1, false) == 99
+    assert room_left(100, 0, 60, 60, false) == 60
+    assert room_left(100, 60, 60, -1, false) == 0
+    assert room_left(100, 60, 60, -1, true) == 40
+    assert room_left(100, 0, 10, 101, false) == 0
+    assert room_left(100, 0, 10, 101, true) == 10
+    assert trouble_of(CANCELLED, true, true, "") is .None
+    assert trouble_of(CANCELLED, true, false, "cancelled") == .Some(Trouble { code: TOO_LONG, text: "" })
+    assert trouble_of(0, false, false, "") is .None
+}
+
+test "only web addresses are asked" {
+    assert is_web_address("HTTPS://example.com") && !is_web_address("file:///etc/hosts") && !is_web_address("")
+    assert sane_wait(0.0) == 60.0 && sane_wait(0.2) == 1.0 && sane_wait(120.0) == 120.0
+}
+
+/// Answers each of `answers` to one caller, in two pieces.
+priv fn serve(l: Listener, answers: [str]) needs { Serving } {
+    for text in answers {
+        let caller: Option<Caller> = .None
+        for _ in 0..50 { if caller is .None { l.wait([], [], .None, 0.1)
+            caller = l.accept() } }
+        let .Some(c) = caller else { return }
+        l.wait([c.clone()], [], .None, 2.0)
+        let _ = c.read()
+        let bytes = std.bytes.of_str(text)
+        let _ = c.write(bytes.slice(0, bytes.len() / 2))
+        l.wait([], [], .None, 0.05)
+        let _ = c.write(bytes, bytes.len() / 2)
+        c.finish()
+        for _ in 0..20 { if c.read() != .Gone { l.wait([c.clone()], [], .None, 0.05) } else { break } }
+        c.hang_up()
+    }
+}
+
+@target(os: "macos")
+test "answers, lines, limits and files come from a server on this Mac" {
+    provide { Asking, Sockets, Machine, std.sys.Net.Live, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let .Open { listener } = listen_on(0) else { assert false
+            return }
+        let good = "HTTP/1.1 200 OK\r\nContent-Length: 12\r\nX-Perch: yes\r\nConnection: close\r\n\r\ndata: a\n\nb\r\n"
+        let bad = "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope"
+        let ask = Ask { url: "http://127.0.0.1:${listener.port}/", patience: 10.0, private: true }
+        scope {
+            let server = fork { serve(listener, [good.clone(), good.clone(), bad.clone(), good.clone(), bad.clone()]) }
+            let whole = fetch(ask, { || false }, "x-perch")
+            // A program without an app around it may be kept from plain http by macOS.
+            if whole.status == 200 {
+                assert whole.trouble is .None && whole.body.len() == 12 && whole.header == "yes"
+                let lines: Vec<str> = []
+                let read = fetch_lines(ask, { || false }, { line => { lines.push(line.clone())
+                    true } })
+                assert read.status == 200 && lines == ["data: a", "b"]
+                let words = fetch_lines(ask, { || false }, { _ => false })
+                assert words.status == 404 && words.body == std.bytes.of_str("nope")
+                let short = fetch(Ask { limit: 5, ..ask.clone() }, { || false })
+                assert short.trouble is .Some(t) && t.code == TOO_LONG
+                let place = "${temporary_folder()}/perch-web-test"
+                let file = fetch_file(ask, place, { || false }, { _, _ => true })
+                assert file.trouble is .Some(t) && t.code == WRONG_STATUS
+                assert !(std.sys.Fs.exists(place) ?? true)
+            }
+            std.tasks.Task.join_ok(move server)
+        }
+        listener.end()
+    }
+}

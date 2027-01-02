@@ -1,0 +1,151 @@
+/// What each event does to the docks of the other displays.
+namespace berth
+
+/// How near the lower edge the pointer has to come for a bar to return, and how far off the bar it still
+/// counts as on it.
+priv const EDGE: f64 = 2.0
+priv const NEAR: f64 = 16.0
+/// The least height of a bar for the pointer.
+priv const LEAST: f64 = 20.0
+/// How far a hand slips during a click.
+priv const SLIP: f64 = 12.5
+
+/// `d` is the dock of the first display, which has the layout, the open apps and their names.
+pub fn update(mut s: State, move msg: Msg, d: dock.State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    match move msg {
+        .News(.Pointer) => s.watch(d, p, w, mut out)
+        .News(news) => if news is .Started | .Displays | .Settings { s.settle(d, p, w, mut out) }
+        .Layout => s.settle(d, p, w, mut out)
+        .On { display, what } => s.heard(display, move what, d, p, mut out)
+        .Add { space, kind } => {
+            let l = d.layout.clone()
+            l.add_to(kind, space)
+            give(move l, d, mut out)
+        }
+        .Show { space, key } => {
+            let l = d.layout.clone()
+            l.show_on(space, key)
+            give(move l, d, mut out)
+        }
+        .Bring { space } => if d.layout.spaces.find_index({ one => one.id == space }) is .Some(i) { out.push(.Dock(.Select(i))) }
+        .Pass(m) => out.push(.Dock(move m))
+        // At the page that was open last.
+        .Opened => out.push(.Shared(.Settings { pane: "" }))
+    }
+}
+
+/// Hands a changed layout to the dock, which shows and saves it.
+priv fn give(move l: layout.Layout, d: dock.State, mut out: Vec<Ask>) { if l != d.layout { out.push(.Dock(.Take(move l))) } }
+
+/// The displays that are to have a dock here: every one but the first. One without a lasting name cannot
+/// keep a Space.
+pub fn wanted(p: prefs.Table, w: world.World) -> Vec<place.Display> {
+    if !p.flag(prefs.DOCK_ENABLED) || !p.flag(prefs.PER_DISPLAY) { return [] }
+    [w.displays[i].clone() for i in 1..w.displays.len() if w.displays[i].uuid != ""]
+}
+
+/// Brings the docks in line with the displays and the settings, and gives each a Space.
+priv fn State.settle(mut s: State, d: dock.State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let l = d.layout.clone()
+    let next: Vec<Berth> = []
+    for one in wanted(p, w) {
+        if next.any({ b => b.key == one.uuid }) { continue }
+        let _ = l.ensure_display(one.uuid)
+        let fresh = Berth { key: one.uuid.clone(), display: one.id, screen: one.frame, inside_at: w.now() }
+        next.push(if s.docks.find({ b => b.key == one.uuid }) is .Some(old) { Berth { display: one.id, screen: one.frame, ..old } } else { fresh })
+    }
+    s.docks = move next
+    give(move l, d, mut out)
+}
+
+/// True while the app has to say where the pointer is.
+pub fn needs_pointer(s: State, p: prefs.Table) -> bool { s.docks.any({ b => b.hidden || p.flag(prefs.AUTOHIDE) }) }
+
+/// Hides and shows each bar on its own, in the way of the first one.
+priv fn State.watch(mut s: State, d: dock.State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    for i in 0..s.docks.len() {
+        let b = s.docks[i].clone()
+        let .Some(m) = b.measured(d, p) else { continue }
+        let (x, y, now) = (w.pointer.x, w.pointer.y, w.now())
+        let (left, low) = (m.window.x, m.window.y)
+        let right = m.window.right()
+        if b.hidden {
+            let at_edge = y >= low && y <= low + EDGE && x >= left && x <= right
+            if p.flag(prefs.AUTOHIDE) && !at_edge { continue }
+            s.docks[i].hidden = false
+            s.docks[i].inside_at = now
+            out.push(.Slide { display: b.display, up: true })
+            out.push(.Shared(.Redraw))
+            continue
+        }
+        if !p.flag(prefs.AUTOHIDE) { continue }
+        let high = (m.window.h - dock.headroom(m.prefs, m.face.icon_size(m.prefs)).to_f64()).max(LEAST)
+        let on = x >= left - NEAR && x <= right + NEAR && y >= low - NEAR && y <= low + high + NEAR
+        if on || d.held { s.docks[i].inside_at = now } else if now - b.inside_at > p.number(prefs.HIDE_DELAY) {
+            s.docks[i] = Berth { hidden: true, over: "", press: .None, ..b }
+            out.push(.Slide { display: b.display, up: false })
+            out.push(.Shared(.Redraw))
+        }
+    }
+}
+
+/// What a person does on the bar. Nothing is moved or taken out here: for that the Space goes to the
+/// first display.
+priv fn State.heard(mut s: State, display: u32, move what: dock.Msg, d: dock.State, p: prefs.Table, mut out: Vec<Ask>) needs { layout.Ids } {
+    let .Some(b) = s.on(display) else { return }
+    match move what {
+        .Menu { id } => if id == "" { out.push(.Menu(bar_menu(d.layout, b))) } else { out.push(.Dock(.Menu { id: move id })) }
+        .Over { id } => s.change(display, { mut b => b.over = id.clone() })
+        .Press { id } => s.change(display, { mut b => b.press = .Some(Press { id: id.clone() }) })
+        .Pull { dx, dy } => s.change(display, { mut b => if b.press.clone() is .Some(one) { b.press = .Some(Press { far: one.far.max((dx * dx + dy * dy).sqrt()), ..one }) } })
+        .LetGo => {
+            s.change(display, { mut b => b.press = .None })
+            if b.press is .Some(one) && one.far <= SLIP && b.face(d) is .Some(face) && face.click(one.id) is .Some(click) { out.push(.Dock(move click)) }
+        }
+        .Cancel => s.change(display, { mut b => b.press = .None })
+        .Aimed { x, y, files } => {
+            let use: Option<Taker> = if files { b.taker(d, p, x, y) } else { .None }
+            let aim = if use is .Some(.Into(t)) { t.id } else { "" }
+            s.change(display, { mut b => b.aim = aim.clone(); b.takes = use is .Some(_) })
+        }
+        .AimLost => s.change(display, { mut b => b.aim = ""; b.takes = false })
+        .Dropped { x, y, files, folders, .. } => {
+            s.change(display, { mut b => b.aim = ""; b.takes = false })
+            let all = move files
+            for f in folders { all.push(f.clone()) }
+            if all.is_empty() { return }
+            match b.taker(d, p, x, y) {
+                .Some(.Into(t)) => if t.kind == .AppGroup { fill(t, all, d, mut out) } else { out.push(.DroppedOn { tile: t, files: move all }) }
+                .Some(.With(path)) => out.push(.Shared(.OpenWith { files: move all, app: path }))
+                .None => {}
+            }
+        }
+        other => out.push(.Dock(move other))
+    }
+}
+
+/// Who takes files: a tile that keeps them, or an app that opens them.
+@derive(Eq, Show)
+priv enum Taker { Into(layout.Tile), With(str) }
+
+/// What takes the files at a point of the window. Beside the tiles nothing does, as the bar of another
+/// display is not given new ones this way.
+priv fn Berth.taker(b: Berth, d: dock.State, p: prefs.Table, x: f64, y: f64) -> Option<Taker> {
+    let .Some(m) = b.measured(d, p) else { return .None }
+    let .Some(one) = m.piece_at(x, y) else { return .None }
+    match one.what {
+        .App(path) => if path == "" { .None } else { .Some(.With(path)) }
+        .Tile(t) => if t.kind is .Trash | .Shelf | .AppGroup { .Some(.Into(t)) } else { .None }
+        _ => .None
+    }
+}
+
+/// Puts apps into the group they were let go over, as long as there is room.
+priv fn fill(t: layout.Tile, files: [str], d: dock.State, mut out: Vec<Ask>) {
+    let paths = t.paths.clone() ?? []
+    for f in files { if f.ends_with(".app") && !paths.contains(f) && paths.len() < layout.GROUP_ROOM { paths.push(f.clone()) } }
+    let l = d.layout.clone()
+    if t.paths == .Some(paths.clone()) || t.paths is .None && paths.is_empty() { return }
+    let _ = l.replace(layout.Tile { paths: .Some(paths), ..t.clone() })
+    give(move l, d, mut out)
+}

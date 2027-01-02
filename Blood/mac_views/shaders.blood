@@ -1,0 +1,203 @@
+/// The two shaders, in Metal's own language. They are compiled while Perch runs, off the loop.
+namespace mac_views
+
+/// Hairlines offset from one line, with liquid chrome in the light between them. `u` holds nine
+/// rows of four numbers; `line_uniforms` says what each is.
+const LINES_SHADER: str = r#"#include <metal_stdlib>
+using namespace metal;
+
+struct VOut { float4 position [[position]]; };
+
+vertex VOut lf_vertex(uint vid [[vertex_id]]) {
+    float2 p = float2(float((vid << 1) & 2), float(vid & 2));
+    VOut o;
+    o.position = float4(p * 2.0 - 1.0, 0.0, 1.0);
+    return o;
+}
+
+static float2 fieldAt(texture2d<float, access::read> f, float2 q, float cell, int2 fs) {
+    float2 g = q / cell;
+    int2 i = clamp(int2(floor(g)), int2(0), fs - 2);
+    float2 r = clamp(g - float2(i), 0.0, 1.0);
+    float2 a = f.read(uint2(i)).rg;
+    float2 b = f.read(uint2(i + int2(1, 0))).rg;
+    float2 c = f.read(uint2(i + int2(0, 1))).rg;
+    float2 d = f.read(uint2(i + int2(1, 1))).rg;
+    return mix(mix(a, b, r.x), mix(c, d, r.x), r.y);
+}
+
+static float hash2(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z) - 0.5;
+}
+
+fragment float4 lf_fragment(VOut in [[stage_in]], constant float4 *u [[buffer(0)]],
+                            texture2d<float, access::read> field [[texture(0)]]) {
+    float2 size = u[0].xy;
+    float cell = u[0].z;
+    float unit = u[0].w;
+    int2 fsz = int2(u[1].xy);
+    float t = u[1].z;
+    float seed = u[1].w;
+    float lines = u[2].x;
+    float first = u[2].y;
+    float gap = u[2].z;
+    float rest = u[2].w;
+    bool inked = u[3].x > 0.5;
+    // With pointer light the drifting pools only wake the rims; chrome comes from the pointer alone.
+    float driftLit = u[3].z;
+    float2 q = in.position.xy;
+    if (u[3].y > 0.5) q.x = size.x - q.x;
+
+    float2 fs = fieldAt(field, q, cell, fsz);
+    float d = fs.x / unit;
+    float s = fs.y / unit;
+    float fp = 1.0 / unit;
+    float grain = hash2(floor(q) + float2(seed * 7.13, seed * 3.71));
+
+    float light = 0.0;
+    float wide = 0.0;
+    for (int i = 0; i < 4; i++) {
+        float4 p = u[4 + i];
+        float gain = u[8][i];
+        float ds = (s - p.x) / p.z;
+        float dd = (d - p.y) / p.w;
+        light += gain * (i < 3 ? driftLit : 1.0) * exp(-ds * ds - dd * dd);
+        ds /= 2.2;
+        dd /= 2.2;
+        wide += gain * exp(-ds * ds - dd * dd);
+    }
+
+    float gapW = max(1.0, 1.3 * fp);
+    float rimW = max(0.32, fp);
+    float last = first + gap * (lines - 1.0);
+    // Each hairline stands just above its line, so the field ends where the last one has faded out.
+    // Ending it with the chrome, half a unit above the last line, cut that hairline into dashes.
+    float edge = last + 0.5 * gapW + rimW + 0.5 * fp;
+    float v = 0.0;
+    if (d >= first - 0.5 && d <= edge) {
+        float k = clamp(floor((d - first) / gap), 0.0, lines - 1.0);
+        float a = s + k * 7.0;
+        float liquid = 0.66 * sin(a * 0.031 - t * 1.45 + 1.2 * sin(d * 0.04 + a * 0.012 + t * 0.5))
+                     + 0.34 * sin(a * 0.056 + d * 0.06 - t * 2.0 + 0.7 * sin(a * 0.022 - t * 0.8));
+        float w = 0.015 + 0.36 * min(light, 1.25);
+        float fieldV = w - abs(liquid - 0.3) + grain * 0.07;
+        float lit = smoothstep(-0.03, 0.03, fieldV) * smoothstep(0.03, 0.12, light);
+        float surface = sin(a * 0.058 + d * 0.16 - t * 1.9 + 1.4 * sin(a * 0.029 + d * 0.05 + t * 0.85)) + grain * 0.05;
+        float horizon = smoothstep(-0.04, 0.0, surface) * (1.0 - smoothstep(0.02, 0.32, surface));
+        lit *= 1.0 - 0.82 * horizon * smoothstep(0.1, 0.35, fieldV);
+        if (d > last + 0.5) lit = 0.0;
+        float j = clamp(floor((d - first) / gap + 0.5), 0.0, lines - 1.0);
+        float nearest = abs(d - (first + j * gap));
+        float r = clamp(floor((d - first - 0.5 * gapW - 0.5 * rimW) / gap + 0.5), 0.0, lines - 1.0);
+        float rimAt = abs(d - (first + r * gap + 0.5 * gapW + 0.5 * rimW));
+        float open = clamp((nearest - 0.5 * gapW) / fp + 0.5, 0.0, 1.0);
+        float rim = clamp((0.5 * rimW - rimAt) / fp + 0.5, 0.0, 1.0);
+        float rimLight = rest + min(wide * 1.5, 1.0) * (0.5 + 0.5 * sin(s * 0.05 - t * 2.0 + k * 1.3));
+        v = max(lit * open, rim * rimLight);
+    }
+
+    float g = pow(clamp(v, 0.0, 1.0), 1.0 / 2.2);
+    return inked ? float4(0.0, 0.0, 0.0, g) : float4(g, g, g, g);
+}
+"#
+
+/// Rounded pieces that run together like liquid, bend the picture under them, split its colors a
+/// little and throw a soft shadow. `Params` comes from `Moment.params`, `blobs` from `Moment.packed`.
+const GLASS_SHADER: str = r#"#include <metal_stdlib>
+using namespace metal;
+
+struct Params { float4 size; float4 pane; float4 look; float4 fit; float4 more; };
+struct Out { float4 position [[position]]; };
+
+vertex Out glassVertex(uint id [[vertex_id]]) {
+    float2 corner = float2((id << 1) & 2, id & 2);
+    Out out;
+    out.position = float4(corner * 2.0 - 1.0, 0.0, 1.0);
+    return out;
+}
+
+float roundBox(float2 p, float2 half_, float r) {
+    r = min(r, min(half_.x, half_.y));
+    float2 q = abs(p) - half_ + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float blend(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+float field(float2 p, constant float4 *blobs, int count, float k) {
+    float d = 1e5;
+    for (int i = 0; i < count; i++) {
+        float4 box = blobs[i * 2];
+        d = blend(d, roundBox(p - box.xy, box.zw, blobs[i * 2 + 1].x), k);
+    }
+    return d;
+}
+
+// The picture at a point: it fills the drop or pane it rides in, out of focus by lod.
+float4 photo(float2 q, constant Params &P, texture2d<float> picture, sampler s) {
+    float2 local = q - P.pane.xy;
+    float cut = roundBox(local, P.pane.zw, P.look.x);
+    float inside = 1.0 - smoothstep(-1.0, 6.0 * P.size.w, cut);
+    float2 uv = clamp(local / max(P.pane.zw * 2.0, 1.0), -0.5, 0.5) * P.fit.xy + 0.5;
+    uv.y = 1.0 - uv.y;
+    float4 c = picture.sample(s, uv, level(P.look.z));
+    return float4(c.rgb, 1.0) * inside;
+}
+
+fragment float4 glassFragment(Out in [[stage_in]], constant Params &P [[buffer(0)]], constant float4 *blobs [[buffer(1)]],
+                              texture2d<float> picture [[texture(0)]], sampler s [[sampler(0)]]) {
+    float scale = P.size.z, u = P.size.w, k = P.fit.z;
+    int count = int(P.fit.w);
+    float2 p = float2(in.position.x, P.size.y * scale - in.position.y) / scale;
+    float d = field(p, blobs, count, k);
+
+    // The soft shadow a little below the glass; none right under the notch.
+    float under = field(p + float2(0.0, 10.0 * u), blobs, count, k);
+    float away = smoothstep(P.more.y - 30.0 * u, P.more.y - 150.0 * u, p.y);
+    float4 shadow = float4(0.0, 0.0, 0.0, (1.0 - smoothstep(-8.0 * u, 34.0 * u, under)) * 0.22 * away);
+
+    float edge = clamp(0.5 - d * scale, 0.0, 1.0);
+    if (edge <= 0.0) { return shadow; }
+
+    // Which way the surface faces: flat in the middle, rounding over near the edge.
+    float e = 0.6;
+    float2 g = float2(field(p + float2(e, 0.0), blobs, count, k) - field(p - float2(e, 0.0), blobs, count, k),
+                      field(p + float2(0.0, e), blobs, count, k) - field(p - float2(0.0, e), blobs, count, k));
+    g = length(g) > 1e-4 ? normalize(g) : float2(0.0);
+    float bevel = 22.0 * u;
+    float depth = clamp(-d / bevel, 0.0, 1.0);
+    float x = 1.0 - depth;
+    float3 n = normalize(float3(g * x, sqrt(max(1.0 - x * x, 0.03))));
+
+    // Seen through the glass: the nearer the edge, the further in it looks, each colour a little apart.
+    float2 bend = -n.xy * P.more.x * x * x;
+    float4 seen = float4(photo(p + bend * 0.84, P, picture, s).r, photo(p + bend, P, picture, s).g,
+                         photo(p + bend * 1.16, P, picture, s).b, photo(p + bend, P, picture, s).a);
+    seen *= P.look.w;
+    // Thick glass near its edge darkens what is seen through it a little.
+    seen.rgb *= 1.0 - 0.22 * x * x;
+
+    // Light: a key from above left, a weaker one from below right, the room in the rim.
+    float3 view = float3(0.0, 0.0, 1.0);
+    float3 key = normalize(float3(-0.5, 0.7, 0.55));
+    float3 back = normalize(float3(0.6, -0.65, 0.45));
+    float shine = pow(max(dot(reflect(-key, n), view), 0.0), 22.0) * 0.85;
+    float glint = pow(max(dot(reflect(-back, n), view), 0.0), 30.0) * 0.35;
+    float fresnel = pow(x, 2.6);
+    float room = mix(0.15, 1.0, 0.5 + 0.5 * n.y) * fresnel * 0.32;
+    float line = exp(-(-d) * scale / 1.3) * (0.35 + 0.4 * max(dot(n, key), 0.0));
+    float glow = shine + glint + room + line;
+    float body = 0.045;
+
+    float3 tint = float3(0.97, 0.985, 1.0);
+    float alpha = clamp(seen.a + body + glow, 0.0, 1.0);
+    float3 rgb = seen.rgb * (1.0 - body - glow * 0.5) + tint * (body + glow);
+    float4 glass = float4(min(rgb, float3(alpha)), alpha) * edge;
+    return glass + shadow * (1.0 - glass.a);
+}
+"#

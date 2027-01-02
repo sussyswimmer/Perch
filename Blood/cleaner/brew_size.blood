@@ -1,0 +1,56 @@
+/// The sizes Homebrew prints.
+namespace cleaner
+
+/// The last size in a line of Homebrew's, such as "(12.3MB)". Homebrew counts in steps of 1024. A size
+/// no disk could hold counts as the largest number there is.
+pub fn brew_size(line: str) -> Option<i64> {
+    let found: Option<i64> = .None
+    let at: u64 = 0
+    while at < line.len() {
+        if size_at(line, at) is .Some((bytes, end)) {
+            found = .Some(bytes)
+            at = end
+        } else {
+            at += 1
+        }
+    }
+    found
+}
+
+/// A size that starts right here, and where it ends: digits, maybe a point and more digits, maybe
+/// blanks, maybe one of K, M, G and T, and a B that ends a word.
+priv fn size_at(line: str, start: u64) -> Option<(i64, u64)> {
+    let at = digits_from(line, start)
+    if at == start { return .None }
+    if at < line.len() && line.byte(at) == '.' {
+        let more = digits_from(line, at + 1)
+        if more > at + 1 { at = more }
+    }
+    let number = std.num.parse_f64(line[start..at]) catch { _ => return .None }
+    while at < line.len() {
+        let next = std.text.decode_char(line, at)
+        if !std.text.is_whitespace(next.c) { break }
+        at += next.len
+    }
+    if at == line.len() { return .None }
+    let factor: f64 = match line.byte(at) { 'K' => 1024.0, 'M' => 1048576.0, 'G' => 1073741824.0, 'T' => 1099511627776.0, _ => 1.0 }
+    if factor > 1.0 { at += 1 }
+    if at == line.len() || line.byte(at) != 'B' || !ends_word(line, at) { return .None }
+    let bytes = number * factor
+    .Some((if bytes >= 9.2e18 { 0x7fff_ffff_ffff_ffff } else { bytes.to_i64() }, at + 1))
+}
+
+priv fn digits_from(line: str, start: u64) -> u64 {
+    let at = start
+    while at < line.len() && std.text.is_ascii_digit(line.byte(at)) { at += 1 }
+    at
+}
+
+/// True when no letter, number or accent comes after the letter at `at`.
+priv fn ends_word(line: str, at: u64) -> bool {
+    if at + 1 == line.len() { return true }
+    if std.text.next_grapheme(line, at) != at + 1 { return false }
+    let c = std.text.decode_char(line, at + 1).c
+    let u: u32 = c
+    !std.text.is_alphanumeric(c) && u != 0x5f && u != 0x203f && u != 0x2040 && u != 0x2054 && !(u >= 0xfe33 && u <= 0xfe34) && !(u >= 0xfe4d && u <= 0xfe4f) && u != 0xff3f
+}

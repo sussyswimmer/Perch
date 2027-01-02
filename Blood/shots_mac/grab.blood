@@ -1,0 +1,130 @@
+/// One picture of the screen, taken from beginning to end on a worker.
+///
+/// Each of the two steps hands macOS a block, which a worker may not make. So a background queue of
+/// macOS does the steps, and macOS answers later and on a thread of its own. The answer comes through
+/// a pipe that belongs to this picture alone, and the worker waits at it.
+namespace shots_mac
+
+pub shareable extern service Steps { @c_symbol("perch_shots_step") fn body() -> std.ffi.CFn<fn(u64) -> ()> }
+
+/// What is needed to take a picture, for a worker.
+pub layer Taking = { mac_screen.Work, mac_input.Threads, mac.Pipe, mac.Queue, Steps }
+
+/// A picture of a display or of a part of it.
+@derive(Eq, Show)
+pub struct Wish {
+    pub display: u32
+    /// In points, from the display's upper left corner. None: all of it.
+    pub part: Option<place.Rect> = .None
+    /// Pixels to a point.
+    pub scale: f64 = 1.0
+    /// The numbers of windows that are left out, as `mac_menus.window_number` tells them.
+    pub hiding: Vec<u32> = []
+    pub pointer: bool = false
+}
+
+/// Takes the picture, or gives nothing when that is not allowed, the display is gone or macOS says no.
+/// It never asks for the permission. It takes a third of a second as a rule and ten at most for each of
+/// its two steps, so it belongs on a worker, in a job that may run long.
+pub fn picture(want: Wish) -> Option<mac_screen.Picture> needs { Taking } {
+    let .Some(look) = Look.open(true) else { return .None }
+    let got = look.display(want)
+    look.end()
+    got
+}
+
+/// How often a worker looks whether macOS answered, and how many times.
+priv const STEP: u32 = 5_000
+priv const TIMES: u32 = 2_000
+
+/// The next note, or nothing when none comes in time.
+fn answer_in(box: mac.Inbox, times: u32) -> Option<mac.Note> needs { mac.Pipe, mac_input.Threads } {
+    for _ in 0..times {
+        if box.take() is .Some(n) { return .Some(n) }
+        let _ = mac_input.Threads.rest(STEP)
+    }
+    .None
+}
+
+enum Step {
+    LookUp { desktop: bool }
+    Display { content: mac_screen.Content, id: u32, shot: mac_screen.Shot }
+    Window { content: mac_screen.Content, id: u32, shot: mac_screen.Shot }
+}
+
+struct Order { step: Step, box: mac.Inbox }
+
+/// Passes a step to the queue. False when that cannot be, and then no note comes.
+priv fn pass_on(move step: Step, box: mac.Inbox) -> bool needs { mac.Queue, Steps } {
+    let number = std.hot.try_box_new_shared<Order>(Order { step, box }) catch { _ => 0u64 }
+    if number == 0 { return false }
+    mac.Queue.run(mac.Queue.global(0, 0), number, Steps.body())
+    true
+}
+
+@c_fn("perch_shots_step")
+pub fn step_done(number: u64) {
+    provide { mac_screen.Work, mac.Pipe, objc.BlockSys, objc.DarwinBlockRuntime } {
+        let .Some(order) = std.hot.try_box_into_inner<Order>(number) else { return }
+        let asked = true
+        match order.step {
+            .LookUp { desktop } => mac_screen.look_up(desktop, true, 0, order.box)
+            .Display { content, id, shot } => asked = mac_screen.grab_display(content, id, shot, 0, order.box)
+            .Window { content, id, shot } => asked = mac_screen.grab_window(content, id, shot, 0, order.box)
+        }
+        // macOS was not asked, so an empty answer comes from here.
+        if !asked { let _ = order.box.put(mac.Note { kind: .Job }) }
+    }
+}
+
+/// What was on the screen at one moment, for several pictures of it.
+struct Look {
+    content: mac_screen.Content
+    box: mac.Inbox
+    /// macOS has not answered in time and may still do it.
+    late: bool = false
+}
+
+/// `desktop`: with the windows of the desktop itself.
+fn Look.open(desktop: bool) -> Option<Look> needs { Taking } {
+    if !mac_screen.may_see() { return .None }
+    let box = mac.Inbox.open() catch { _ => return .None }
+    if !pass_on(.LookUp { desktop }, box) { box.close(); return .None }
+    // Without an answer the pipe stays open: a note that came later would else go to whatever has its number then.
+    let .Some(note) = answer_in(box, TIMES) else { return .None }
+    let .Some(content) = mac_screen.content_of(note) else { box.close(); return .None }
+    .Some(Look { content, box })
+}
+
+fn Look.end(l: Look) needs { Taking } {
+    if l.late { return }
+    l.content.end()
+    l.box.close()
+}
+
+priv fn Look.take(mut l: Look, move step: Step) -> Option<mac_screen.Picture> needs { Taking } {
+    if l.late || !pass_on(move step, l.box) { return .None }
+    let .Some(note) = answer_in(l.box, TIMES) else { l.late = true; return .None }
+    mac_screen.grabbed(note)
+}
+
+fn Look.display(mut l: Look, want: Wish) -> Option<mac_screen.Picture> needs { Taking } {
+    let size: Option<mac_screen.Size> = .None
+    if want.part is .Some(r) { size = .Some(mac_screen.shot_size(r.w, r.h, want.scale)) }
+    else { for d in l.content.displays() { if d.id == want.display { size = .Some(mac_screen.shot_size(d.width.to_f64(), d.height.to_f64(), want.scale)) } } }
+    let .Some(whole) = size else { return .None }
+    let content = l.content
+    l.take(.Display { content, id: want.display, shot: shot_of(want, whole) })
+}
+
+fn shot_of(want: Wish, size: mac_screen.Size) -> mac_screen.Shot {
+    let part: Option<mac_screen.Area> = .None
+    if want.part is .Some(r) { part = .Some(mac_screen.Area { x: r.x, y: r.y, width: r.w, height: r.h }) }
+    mac_screen.Shot { size, pointer: want.pointer, best: true, part, hiding: want.hiding.clone() }
+}
+
+/// A window as it is, whatever lies over it. `wide` and `high` are its size in points.
+fn Look.window(mut l: Look, id: u32, wide: f64, high: f64, scale: f64) -> Option<mac_screen.Picture> needs { Taking } {
+    let content = l.content
+    l.take(.Window { content, id, shot: mac_screen.Shot { size: mac_screen.shot_size(wide, high, scale), best: true, hiding: [] } })
+}

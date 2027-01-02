@@ -1,0 +1,205 @@
+namespace core
+
+/// So often the features are told of each other again when telling them changed some more.
+priv const ROUNDS: i64 = 4
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layout.Ids } {
+    if !s.is_quiet(msg) { s.redraw = true }
+    else if msg is .Dictate(.Beat) | .Dictate(.Loud(_)) { for d in s.world.displays { s.stirred.push(.Dictate(.Pill(d.id))) } }
+    else if msg is .Hand(.Beat) | .Hand(.Loud(_)) { s.stirred.push(.Hand(.Box)) }
+    else if msg is .Tweaks(.Look) { s.stirred.push(.Tweaks(.Sign)) }
+    else if msg is .Shots(.Rowed { .. }) { s.stirred.push(.Shots(.Bar)) }
+    else if msg is .Carrier(.Tick) | .Carrier(.Frame { .. }) { s.stirred.push(.Settings(.Window)) }
+    let mixer: Option<players.Mixer> = if msg is .Players(.Look) || msg is .Players(.Heard(_)) { .Some(s.players.mix.clone()) } else { .None }
+    match move msg {
+        .Dock(m) => s.to_dock(move m)
+        .Notes(m) => s.to_notes(move m)
+        .Folders(m) => s.to_folders(move m)
+        .Hover(m) => s.to_hover(move m)
+        .Library(m) => s.to_library(move m)
+        .Settings(m) => s.to_settings(move m)
+        .Gauges(m) => s.to_gauges(move m)
+        .Clocks(m) => s.to_clocks(move m)
+        .Outside(m) => s.to_outside(move m)
+        .Music(m) => s.to_music(move m)
+        .Notch(m) => s.to_notch(move m)
+        .Trays(m) => s.to_trays(move m)
+        .Clips(m) => s.to_clips(move m)
+        .Players(m) => s.to_players(move m)
+        .Assistant(m) => s.to_assistant(move m)
+        .Palette(m) => s.to_palette(move m)
+        .Switcher(m) => s.to_switcher(move m)
+        .Dictate(m) => s.to_dictate(move m)
+        .Carrier(m) => s.to_carrier(move m)
+        .Shots(m) => s.to_shots(move m)
+        .Paper(m) => s.to_paper(move m)
+        .Windowing(m) => s.to_windowing(move m)
+        .Hand(m) => s.to_hand(move m)
+        .Tweaks(m) => s.to_tweaks(move m)
+        .Toolbox(m) => s.to_toolbox(move m)
+        .Sweeper(m) => s.to_sweeper(move m)
+        .Berth(m) => s.to_berth(move m)
+        .Welcome(m) => s.to_welcome(move m)
+        .News(news) => { if news is .Quitting { s.ends = true }; s.hear(news) }
+        .Set(change) => s.prefs.apply(move change)
+        .Run(id) => s.run(id)
+        .Link(address) => if music.is_spotify_link(address) { s.to_music(.Link { address: move address }) } else { s.to_clocks(.Link(move address)) }
+        .Second => s.to_dock(.Second)
+        .Woken => {}
+        .LookAtApps => {
+            s.asks.push(.LookAtApps)
+            let now = (s.world.now() / 60.0).floor()
+            if now != s.minute { s.minute = now; s.redraw = true }
+        }
+        .Pointer { x, y, pressed, clicks } => s.look_at_pointer(x, y, pressed, clicks)
+        .LooksSaved => { s.prefs.set_flag(prefs.FILM_MOVED, true); s.prefs.set_flag(prefs.SOFT_MOVED, true) }
+        .Quit => cmds.quit()
+    }
+    for _ in 0..ROUNDS {
+        let set = s.prefs.version != s.heard
+        if set { s.heard = s.prefs.version; s.hear(.Settings) }
+        let told = s.tell()
+        let moved = s.see_bar()
+        if set || told || moved || s.stale { s.redraw = true }
+        if s.stale { s.stale = false; s.hear(.Facts) } else if !set && !told && !moved { break }
+    }
+    if s.ends { s.asks.retain({ ask => !ask.waits() }) }
+    if mixer is .Some(was) && was != s.players.mix { s.redraw = true }
+    if s.redraw { s.turns += 1 }
+}
+
+/// True for what stands on the screen until the person answers it, and holds up everything else meanwhile.
+fn Ask.waits(a: Ask) -> bool {
+    a is .Question(_) | .Menu(_) | .MenuIn { .. } | .Dock(.AskLink { .. }) | .Dock(.ChooseApp { .. }) | .Library(.AskLink { .. }) | .Assistant(.Confirm { .. })
+        | .Paper(.Question(_)) | .Clips(.NameFolder) | .Palette(.Act(.AskForAccess { .. }))
+}
+
+/// The looks that come again and again, also while every window is closed. They ask the Mac something and
+/// mostly leave all as it was, and a Mac at rest must not draw its windows again for that. What one of them
+/// does change says so by itself.
+fn State.is_quiet(s: State, msg: Msg) -> bool {
+    match msg {
+        .Pointer { .. } | .Woken | .LookAtApps | .Settings(.LookAtKeys) | .Players(.Look) | .Players(.Heard(_)) | .Players(.MediaKey) => true
+        // The ages in its lists and its notices change with the time alone, and only while it shows.
+        .Palette(.Tick) | .Palette(.Tool(.Board(_))) => !s.palette.shown
+        .Clips(m) => s.clips.is_quiet(m, s.world)
+        // Looks at ⌘ and at the permissions.
+        .Switcher(.Hold) | .Switcher(.Look) | .Dictate(.Look) => true
+        .Switcher(.May { trusted, see }) => s.switcher.may is .Some(now) && now.trusted == trusted && now.see == see
+        // Thirty times a second while the person speaks. Only the lines in the pill move with it.
+        .Dictate(.Beat) | .Dictate(.Loud(_)) => true
+        // The small screen in the settings plays an arrival. Nothing else shows one.
+        .Carrier(.Tick) | .Carrier(.Frame { .. }) => true
+        // A capture that scrolls shows how far it is in its bar alone, and the page of the settings looks at
+        // the keys and the permission every other second.
+        .Shots(.ScrollTick) | .Shots(.Rowed { .. }) | .Shots(.News(_)) => true
+        .Shots(.Facts(now)) => now == s.shots.facts
+        // The numbers of the Calculator stand in its window and on its tile.
+        .Paper(.Tick) => !s.paper.open && !s.world.shows_tile([.Tally])
+        // The page of the settings looks at the permission and the tiling of macOS.
+        .Windowing(.Look) => true
+        .Windowing(.May(may)) => may == s.windowing.may
+        // The lines in the box of Swoop move with the voice, like those in the pill.
+        .Hand(.Beat) | .Hand(.Loud(_)) => true
+        .Hand(.LookDeaf) | .Hand(.Look) => true
+        .Hand(.Stand(now)) => now == s.hand.stand
+        .Hand(.Deaf(deaf)) => deaf == s.hand.deaf
+        // Word of Finder and of the folder for downloads, and the looks for apps nobody used. What comes of
+        // them is a job or a notice. The bar in the sign grows by itself.
+        .Tweaks(.Look) | .Tweaks(.LookUnused) | .Tweaks(.LookDownloads) | .Tweaks(.LookFinder) | .Tweaks(.InUse { .. }) => true
+        .Tweaks(.Listed(_)) | .Tweaks(.FinderNews) | .Tweaks(.FinderWindows(_)) => true
+        .Tweaks(.Extension(now)) => now == s.tweaks.extension
+        .Tweaks(.May(may)) => may == s.tweaks.may
+        // The weekly look for updates of the apps. What it finds is a notice.
+        .Sweeper(.WeeklyTick) | .Sweeper(.WeeklyRead { .. }) => s.sweeper.is_quiet()
+        // They ask the server and GitHub. What comes of it is a message of its own.
+        .Welcome(.Hour) | .Welcome(.FirstLook) | .Welcome(.StillOpening) => true
+        _ => false
+    }
+}
+
+/// Tells every feature what is new.
+fn State.hear(mut s: State, news: world.News) needs { layout.Ids } {
+    match news {
+        .Started => { s.hear_apps(); s.hear_screens(); s.dock.still = s.world.still; let _ = s.tell() }
+        .Apps | .Front => s.hear_apps()
+        .Displays => s.hear_screens()
+        .Still => s.dock.still = s.world.still
+        _ => {}
+    }
+    // What is worth reading now depends on these too.
+    if news is .Started | .Apps | .Bar | .Popover | .Locked | .Unlocked | .Sleep | .Wake | .ScreensOff | .ScreensOn { s.stale = true }
+    s.to_notes(.News(news))
+    s.to_folders(.News(news))
+    s.to_hover(.News(news))
+    s.to_library(.News(news))
+    s.to_settings(.News(news))
+    s.to_gauges(.News(news))
+    s.to_clocks(.News(news))
+    s.to_outside(.News(news))
+    s.to_music(.News(news))
+    s.to_notch(.News(news))
+    s.to_trays(.News(news))
+    s.to_clips(.News(news))
+    s.to_players(.News(news))
+    s.to_assistant(.News(news))
+    s.to_palette(.News(news))
+    s.to_switcher(.News(news))
+    s.to_dictate(.News(news))
+    s.to_carrier(.News(news))
+    s.to_shots(.News(news))
+    s.to_paper(.News(news))
+    s.to_windowing(.News(news))
+    s.to_hand(.News(news))
+    s.to_tweaks(.News(news))
+    s.to_sweeper(.News(news))
+    s.to_berth(.News(news))
+    s.to_welcome(.News(news))
+}
+
+priv fn State.hear_apps(mut s: State) needs { layout.Ids } {
+    let running = [dock.Running { pid: a.pid, name: a.name.clone(), bundle_id: a.bundle_id.clone(), path: a.path.clone(), hidden: a.hidden } for a in s.world.apps]
+    let front = if s.world.front_app() is .Some(a) { a.bundle_id } else { "" }
+    s.to_dock(.Apps { running: move running, front: move front })
+}
+
+priv fn State.hear_screens(mut s: State) needs { layout.Ids } {
+    let all = s.world.first_display().frame
+    s.to_dock(.Screen { w: all.w.to_f32(), h: all.h.to_f32() })
+}
+
+fn State.to_dock(mut s: State, move m: dock.Msg) needs { layout.Ids } {
+    if s.panel_takes(m) { return }
+    // What floats over the bar belongs to the Space that goes, or is in the way of the app that comes.
+    if m is .Select(_) { s.to_hover(.CloseCard) } else if m is .Open { .. } { s.to_hover(.ClosePreview) }
+    let menu_of = if m is .Menu { id } { id.clone() } else { "" }
+    let out: Vec<dock.Ask> = []
+    dock.update(mut s.dock, move m, mut s.prefs, s.world.now(), mut out)
+    for ask in move out {
+        match move ask {
+            .Menu(entries) => {
+                let all = s.own_entries(menu_of)
+                for one in film.wrapped(move entries, { move m => Msg.Dock(move m) }) { all.push(one.clone()) }
+                s.asks.push(.Menu(move all))
+            }
+            .Question(q) => s.question(move q, { move m => .Dock(move m) })
+            // What a click does to an app that is open is for the windows to say. They hand back what is to open.
+            .Open { path, bundle_id } => {
+                let pid = match s.dock.app(path) { .Some(app) => app.pid, .None => 0 }
+                s.to_windowing(.DockClick(windowing.DockClick { pid, path: move path, bundle_id: move bundle_id }))
+            }
+            .OpenWith { path, files } => s.wish(.OpenWith { files: move files, app: move path })
+            .Reveal { path } => s.wish(.Reveal([move path]))
+            .OpenAddress { address } => s.wish(.OpenAddress(move address))
+            .Copy { text } => s.wish(.Copy(move text))
+            .Tell { symbol, title, detail, seconds } => s.wish(.Tell { source: "dock", symbol: move symbol, title: move title, detail: move detail, seconds })
+            .Library { presets } => s.wish(.Library { presets })
+            .Settings { pane } => s.wish(.Settings { pane: move pane })
+            .CustomizeIcon { path } => s.wish(.IconPicker { path: move path })
+            .Shelve { files } => s.wish(.Shelve { files: move files })
+            .DroppedOn { tile, files } => s.to_folders(.Given { tile: move tile, files: move files })
+            .QuitPerch => s.wish(.Quit)
+            other => s.asks.push(.Dock(move other))
+        }
+    }
+}

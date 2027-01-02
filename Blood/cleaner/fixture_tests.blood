@@ -1,0 +1,275 @@
+/// A made-up home folder with every kind of thing the cleaner looks for, and what it must find there. A
+/// port of Scripts/make-cleanup-fixture.sh.
+namespace cleaner
+
+const FIX: str = "/tmp/perch-fixture"
+const LIB: str = "/tmp/perch-fixture/Library"
+const TOP: str = "/tmp/perch-fixture/root"
+
+/// 2026-12-15, when the scan is made, and the start of 2026, when old things were last touched.
+const TODAY: std.time.Timestamp = std.time.Timestamp { ns: 1_797_292_800_000_000_000 }
+const LONG_AGO: std.time.Timestamp = std.time.Timestamp { ns: 1_767_225_600_000_000_000 }
+
+const PLIST_HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n"
+
+fn touch(path: str, at: std.time.Timestamp) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.set_times_nofollow(path, .At { value: at }, .At { value: at })?
+}
+
+fn put_bytes(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(parent(path))?
+    std.sys.Fs.write(path, bytes)?
+}
+
+/// A small file, with text of its own or not.
+fn make(path: str, text: str = "perch fixture") needs { std.sys.Fs } fails { std.sys.IoError } { put_bytes(path, std.bytes.of_str("$text\n"))? }
+
+/// A file of that many bytes.
+fn blob(path: str, size: u64) needs { std.sys.Fs } fails { std.sys.IoError } { put_bytes(path, std.Vec.filled(size, 7u8))? }
+
+fn put_plist(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } { make(path, "$PLIST_HEAD<dict>$body</dict></plist>")? }
+
+/// Gives everything at a path the same time.
+fn age(path: str, at: std.time.Timestamp) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_folder(path) { for one in std.sys.Fs.list(path)? { age(inside(path, one.name), at)? } }
+    touch(path, at)?
+}
+
+fn agent(path: str, label: str, program: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_plist(path, "<key>Label</key><string>$label</string><key>Program</key><string>$program</string>")?
+}
+
+fn app_at(path: str, id: str, program: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_bytes("$path/Contents/MacOS/$program", UNIVERSAL.to_vec())?
+    put_plist("$path/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id</string><key>CFBundleExecutable</key><string>$program</string><key>CFBundleName</key><string>${stem(path)}</string><key>CFBundlePackageType</key><string>APPL</string>")?
+}
+
+/// The apps of the fixture share an app group, which names their team.
+fn fixture_mac() -> Answers {
+    let signer = Signer { groups: ["ABCDE12345.com.example.shared"] }
+    let out = Answers { home: "/Users/you" }
+    for path in ["$TOP/Applications/Fixture.app", "$FIX/Applications/Fixture Two.app", "$FIX/Applications/Fixture Old.app"] { out.signers.insert(path.clone(), signer.clone()) }
+    out
+}
+
+fn build_fixture() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let L = LIB.clone()
+    let shown = "<key>Shown</key><true/>"
+    app_at("$TOP/Applications/Fixture.app", "com.example.Fixture", "Fixture")?
+    app_at("$FIX/Applications/Fixture Two.app", "com.example.FixtureTwo", "FixtureTwo")?
+
+    // Everything Fixture leaves, in every place the uninstaller looks.
+    make("$L/Application Support/com.example.Fixture/data.json")?
+    blob("$L/Caches/com.example.Fixture/big.bin", 52_428_800)?
+    std.sys.Fs.link_os(std.path.OsPath.from_str("$L/Caches/com.example.Fixture/big.bin"), std.path.OsPath.from_str("$L/Caches/com.example.Fixture/big-link.bin"))?
+    make("$L/Containers/com.example.Fixture/Data/Library/state")?
+    make("$L/HTTPStorages/com.example.Fixture/httpstorages.sqlite")?
+    make("$L/HTTPStorages/com.example.Fixture.binarycookies")?
+    make("$L/WebKit/com.example.Fixture/WebsiteData/local")?
+    blob("$L/Logs/com.example.Fixture/fixture.log", 2_000_000)?
+    make("$L/Application Scripts/com.example.Fixture/run.sh")?
+    make("$L/Saved Application State/com.example.Fixture.savedState/windows.plist")?
+    put_plist("$L/Preferences/com.example.Fixture.plist", shown)?
+    put_plist("$L/Preferences/ByHost/com.example.Fixture.0F1E2D3C-1111-2222-3333-444455556666.plist", shown)?
+    make("$L/Cookies/com.example.Fixture.binarycookies")?
+    make("$L/Group Containers/ABCDE12345.com.example.shared/shared.db")?
+    agent("$L/LaunchAgents/com.example.Fixture.helper.plist", "com.example.Fixture.helper", "$TOP/Applications/Fixture.app/Contents/MacOS/Fixture")?
+    make("$L/Logs/DiagnosticReports/Fixture-2026-01-02-030405.ips")?
+    make("$L/Logs/DiagnosticReports/Fixture_2026-01-03-030405_Mac.crash")?
+    make("$L/Logs/DiagnosticReports/Fixture-2026-12-01-030405.ips")?
+    make("$L/Logs/DiagnosticReports/FixtureTwo-2026-01-02-030405.ips")?
+    make("$L/Application Support/Fixture/by-name")?
+    blob("$L/Caches/Fixture/by-name.bin", 2_000_000)?
+    blob("$L/Logs/Fixture/by-name.log", 2_000_000)?
+    agent("$TOP/Library/LaunchDaemons/com.example.Fixture.daemon.plist", "com.example.Fixture.daemon", "$TOP/Applications/Fixture.app/Contents/MacOS/Fixture")?
+    make("$TOP/Library/PrivilegedHelperTools/com.example.Fixture.helper")?
+    put_plist("$L/QuickLook/Fixture.qlgenerator/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>com.example.Fixture.quicklook</string>")?
+
+    // What the second app keeps. None of it may show up among Fixture's leftovers.
+    make("$L/Application Support/com.example.FixtureTwo/data.json")?
+    blob("$L/Caches/com.example.FixtureTwo/cache.bin", 2_000_000)?
+    agent("$L/LaunchAgents/com.example.FixtureTwo.agent.plist", "com.example.FixtureTwo.agent", "$FIX/Applications/Fixture Two.app/Contents/MacOS/FixtureTwo")?
+    agent("$TOP/Library/LaunchDaemons/com.example.FixtureTwo.daemon.plist", "com.example.FixtureTwo.daemon", "$FIX/Applications/Fixture Two.app/Contents/MacOS/FixtureTwo")?
+
+    // An app that is gone and left data, a fresh folder of one that may be reinstalling, a folder that is
+    // not named like an app, and an Apple folder.
+    make("$L/Application Support/org.departed.Gone/data.json")?
+    make("$L/Caches/org.departed.Gone/cache.db")?
+    make("$L/Containers/org.departed.Gone/Data/state")?
+    put_plist("$L/Preferences/org.departed.Gone.plist", shown)?
+    make("$L/Saved Application State/org.departed.Gone.savedState/windows.plist")?
+    make("$L/Group Containers/ZZZZZ99999.org.departed.gone/shared.db")?
+    make("$L/Application Support/org.departed.Fresh/data.json")?
+    make("$L/Application Support/Some Folder/notes.txt")?
+    make("$L/Application Support/com.apple.ghost/data")?
+
+    // Broken files: a settings file that can't be read, an Apple one, and a login item whose program is
+    // gone.
+    make("$L/Preferences/com.example.Broken.plist", "this is not a property list")?
+    make("$L/Preferences/com.apple.broken.plist", "this is not a property list")?
+    agent("$L/LaunchAgents/com.example.Missing.plist", "com.example.Missing", "$TOP/opt/missing/tool")?
+
+    // Developer tools.
+    make("$L/Developer/Xcode/DerivedData/Project-abc/Build/out.o")?
+    make("$L/Developer/Xcode/Archives/2026-01-01/Project.xcarchive/Info.plist")?
+    make("$L/Developer/Xcode/iOS DeviceSupport/18.0 (22A100)/Symbols/dyld")?
+    make("$L/Developer/CoreSimulator/Caches/dyld/cache")?
+    make("$FIX/.npm/_cacache/index-v5/entry")?
+    make("$L/Caches/Yarn/v6/package.tgz")?
+
+    // A device backup, an iOS update, a Mail attachment, installers, the Trash.
+    put_plist("$L/Application Support/MobileSync/Backup/00008030-FIXTURE/Info.plist", "<key>Device Name</key><string>Fixture iPhone</string><key>Last Backup Date</key><date>2026-01-01T00:00:00Z</date>")?
+    make("$L/iTunes/iPhone Software Updates/iPhone_Fixture_Restore.ipsw")?
+    make("$L/Containers/com.apple.mail/Data/Library/Mail Downloads/attachment.pdf")?
+    make("$FIX/Downloads/Old.dmg")?
+    make("$FIX/Downloads/New.zip")?
+    make("$FIX/Downloads/notes.txt")?
+    make("$FIX/.Trash/thrown-away.txt")?
+
+    // The system's own caches and logs, which only an administrator can clean.
+    make("$TOP/Library/Caches/system.cache")?
+    make("$TOP/Library/Logs/system-service.log")?
+    make("$TOP/private/var/log/system.log")?
+
+    // Places that must never be offered.
+    make("$TOP/System/Library/never")?
+    make("$TOP/usr/lib/never")?
+    make("$L/Mobile Documents/com~apple~CloudDocs/never")?
+    make("$L/Keychains/never")?
+    make("$L/Messages/never")?
+    make("$FIX/Pictures/Photos Library.photoslibrary/never")?
+    blob("$L/Caches/com.apple.never/cache.bin", 2_000_000)?
+
+    age(FIX, TODAY)?
+    for old in [
+        "Library/Logs/DiagnosticReports/Fixture-2026-01-02-030405.ips"
+        "Library/Logs/DiagnosticReports/Fixture_2026-01-03-030405_Mac.crash"
+        "Library/Logs/DiagnosticReports/FixtureTwo-2026-01-02-030405.ips"
+        "Library/Application Support/org.departed.Gone"
+        "Library/Caches/org.departed.Gone"
+        "Library/Containers/org.departed.Gone"
+        "Library/Preferences/org.departed.Gone.plist"
+        "Library/Saved Application State/org.departed.Gone.savedState"
+        "Library/Group Containers/ZZZZZ99999.org.departed.gone"
+        "Library/Application Support/Some Folder"
+        "Library/Application Support/com.apple.ghost"
+        "Downloads/Old.dmg"
+    ] { age("$FIX/$old", LONG_AGO)? }
+}
+
+/// What a dry run must find: 1 when it starts ticked, then the path inside the fixture.
+const DRY_RUN: str = "1 Library/Caches/com.example.Fixture
+1 Library/Caches/com.example.FixtureTwo
+1 Library/Caches/Fixture
+0 root/Library/Caches
+1 Library/Logs/com.example.Fixture
+1 Library/Logs/Fixture
+1 Library/Logs/DiagnosticReports
+0 root/private/var/log
+0 root/Library/Logs
+0 Library/Preferences/com.example.Broken.plist
+0 Library/LaunchAgents/com.example.Missing.plist
+0 Library/Application Support/org.departed.Gone
+0 Library/Caches/org.departed.Gone
+0 Library/Containers/org.departed.Gone
+0 Library/Group Containers/ZZZZZ99999.org.departed.gone
+0 Library/Preferences/org.departed.Gone.plist
+0 Library/Saved Application State/org.departed.Gone.savedState
+1 Library/Developer/Xcode/DerivedData
+1 Library/Developer/CoreSimulator/Caches
+0 Library/Developer/Xcode/iOS DeviceSupport
+0 Library/Developer/Xcode/Archives
+0 .npm/_cacache
+0 Library/Caches/Yarn
+0 Library/Application Support/MobileSync/Backup/00008030-FIXTURE
+1 Library/iTunes/iPhone Software Updates/iPhone_Fixture_Restore.ipsw
+0 Library/Containers/com.apple.mail/Data/Library/Mail Downloads
+0 Downloads/Old.dmg
+0 .Trash"
+
+/// What Fixture leaves.
+const LEFTOVERS: str = "1 root/Applications/Fixture.app
+1 Library/Application Support/com.example.Fixture
+1 Library/Caches/com.example.Fixture
+1 Library/Containers/com.example.Fixture
+1 Library/HTTPStorages/com.example.Fixture
+1 Library/HTTPStorages/com.example.Fixture.binarycookies
+1 Library/WebKit/com.example.Fixture
+1 Library/Logs/com.example.Fixture
+1 Library/Application Scripts/com.example.Fixture
+1 Library/Saved Application State/com.example.Fixture.savedState
+1 Library/Preferences/com.example.Fixture.plist
+1 Library/Cookies/com.example.Fixture.binarycookies
+1 Library/Preferences/ByHost/com.example.Fixture.0F1E2D3C-1111-2222-3333-444455556666.plist
+1 Library/LaunchAgents/com.example.Fixture.helper.plist
+1 Library/Logs/DiagnosticReports
+0 Library/QuickLook/Fixture.qlgenerator
+0 Library/Group Containers/ABCDE12345.com.example.shared
+0 Library/Application Support/Fixture
+0 Library/Caches/Fixture
+0 Library/Logs/Fixture
+0 root/Library/LaunchDaemons/com.example.Fixture.daemon.plist
+0 root/Library/PrivilegedHelperTools/com.example.Fixture.helper"
+
+/// The rows as the lists above have them, in the order of the alphabet.
+fn listed(rows: [Item]) -> Vec<str> { sorted(["${if r.chosen { "1" } else { "0" }} ${below(r.path, "$FIX/")}" for r in rows]) }
+
+fn sorted(move lines: Vec<str>) -> Vec<str> {
+    lines.sort()
+    lines
+}
+
+/// Every path in the rows, members too, that is not inside the fixture.
+fn outside(rows: [Item]) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in rows {
+        if !is_in(row.path, FIX) { out.push(row.path.clone()) }
+        for member in row.members { if !is_in(member, FIX) { out.push(member.clone()) } }
+    }
+    out
+}
+
+fn row_at(rows: [Item], path: str) -> Option<Item> {
+    for row in rows { if row.path == path { return .Some(row.clone()) } }
+    .None
+}
+
+test "a scan of the made-up home finds these rows, ticks these, and nothing else" {
+    provide { std.sys.MemFs, Mac.Test(fixture_mac()), Stop.Never } {
+        build_fixture()?
+        let rows = run_all(RULES, fake_context(FIX, .None, TODAY))
+        assert listed(rows) == sorted(pieces(DRY_RUN, "\n"))
+        assert outside(rows) == []
+        // Two names of one file count once.
+        let cache = (row_at(rows, "$LIB/Caches/com.example.Fixture").get()?).bytes
+        assert cache >= 50_000_000 && cache <= 60_000_000
+        let reports = row_at(rows, "$LIB/Logs/DiagnosticReports").get()?
+        assert sorted([last_part(m) for m in reports.members]) == ["Fixture-2026-01-02-030405.ips", "FixtureTwo-2026-01-02-030405.ips", "Fixture_2026-01-03-030405_Mac.crash"]
+    }
+}
+
+test "uninstalling Fixture takes what it left and nothing of the other app" {
+    provide { std.sys.MemFs, Mac.Test(fixture_mac()), Stop.Never } {
+        build_fixture()?
+        let context = fake_context(FIX, .None, TODAY)
+        let apps = build_index(context)
+        let app = find_app("com.example.Fixture", context, apps).get()?
+        let rows = leftovers_of(app, context, apps)
+        assert listed(rows) == sorted(pieces(LEFTOVERS, "\n"))
+        assert outside(rows) == []
+        assert !rows.any({ r => r.path.contains("FixtureTwo") })
+        assert (row_at(rows, "$LIB/Group Containers/ABCDE12345.com.example.shared").get()?).reason == .Some("Shared with Fixture Two")
+        assert app_note(app) == "Fixture at $TOP/Applications/Fixture.app, team ABCDE12345"
+    }
+}
+
+test "with a second copy of the app, only the app and the login item inside it start ticked" {
+    provide { std.sys.MemFs, Mac.Test(fixture_mac()), Stop.Never } {
+        build_fixture()?
+        app_at("$FIX/Applications/Fixture Old.app", "com.example.Fixture", "Fixture")?
+        let context = fake_context(FIX, .None, TODAY)
+        let apps = build_index(context)
+        let rows = leftovers_of(find_app("com.example.Fixture", context, apps).get()?, context, apps)
+        assert sorted([below(r.path, "$FIX/") for r in rows if r.chosen]) == ["Library/LaunchAgents/com.example.Fixture.helper.plist", "root/Applications/Fixture.app"]
+    }
+}

@@ -1,0 +1,104 @@
+/// The displays as AppKit and CoreGraphics see them. That they changed is told by `mac_menus.watch_mac`.
+namespace mac_windows
+
+/// NSEdgeInsets: the distances from the four edges.
+@repr(C) @derive(Copy)
+struct Insets { top: f64, left: f64, bottom: f64, right: f64 }
+
+pub extern service Screens {
+    @objc_class("NSScreen") fn cls() -> objc.ObjcClass
+    @objc("screens") fn all(c: objc.ObjcClass) -> mac.Obj
+    @objc("mainScreen") fn with_keys(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("frame") fn frame(s: mac.Obj) -> objc.CgRect
+    @objc("visibleFrame") fn visible(s: mac.Obj) -> objc.CgRect
+    @objc("safeAreaInsets") fn safe(s: mac.Obj) -> Insets
+    @objc("auxiliaryTopLeftArea") fn left_of_notch(s: mac.Obj) -> objc.CgRect
+    @objc("auxiliaryTopRightArea") fn right_of_notch(s: mac.Obj) -> objc.CgRect
+    @objc("backingScaleFactor") fn scale(s: mac.Obj) -> f64
+    @objc("maximumFramesPerSecond") fn frames(s: mac.Obj) -> i64
+    @objc("localizedName") fn name(s: mac.Obj) -> Option<mac.Obj>
+    @objc("deviceDescription") fn facts(s: mac.Obj) -> Option<mac.Obj>
+}
+
+/// The displays as the window server sees them. Any thread may ask.
+pub shareable extern service Shown {
+    fn main() -> u32 = "CGMainDisplayID"
+    fn bounds(id: u32) -> objc.CgRect = "CGDisplayBounds"
+    fn built_in(id: u32) -> u32 = "CGDisplayIsBuiltin"
+    /// Writes the displays under a point, `most` at the most, and how many there are.
+    fn under(move place: objc.CgPoint, most: u32, mut first: u32, mut count: u32) -> i32 = "CGGetDisplaysWithPoint"
+    fn uuid_text(alloc: Option<mac.Obj>, uuid: mac.Obj) -> Option<mac.Obj> = "CFUUIDCreateString"
+    @indirect fn uuid(at: u64, id: u32) -> Option<mac.Obj>
+}
+
+/// Every display, the one with the menu bar first. For the loop only.
+pub fn displays() -> Vec<place.Display> needs { Screens, Shown, Shared, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
+    mac.pooled() {
+        [read_display(s) for s in mac.items_of(.Some(Screens.all(Screens.cls())))]
+    }
+}
+
+/// The number of the display with the window that has the keys, which AppKit calls the main one, or
+/// 0. For the loop only.
+pub fn key_display() -> u32 needs { Screens, mac.Value, mac.Text, mac.Pool } {
+    mac.pooled() {
+        let .Some(s) = Screens.with_keys(Screens.cls()) else { return 0u32 }
+        number_of(s)
+    }
+}
+
+/// The size of the display with the menu bar. Any thread.
+pub fn main_bounds() -> place.Rect needs { Shown } { rect_of(Shown.bounds(Shown.main())) }
+
+/// Where a display is, in the top-left system. Any thread.
+pub fn display_bounds(id: u32) -> place.Rect needs { Shown } { rect_of(Shown.bounds(id)) }
+
+/// The display under a point of the top-left system. None when the point is on no display, so that the
+/// caller can stay with the one it had. Any thread.
+pub fn display_under(x: f64, y: f64) -> Option<u32> needs { Shown } {
+    let found = 0u32
+    let count = 0u32
+    // Room for one, so the answer fits into one number.
+    if Shown.under(objc.CgPoint { x, y }, 1, mut found, mut count) == 0 && count > 0 { .Some(found) } else { .None }
+}
+
+/// A name for a display that stays the same when it is unplugged and connected again, or nothing.
+/// Any thread.
+pub fn display_uuid(id: u32) -> str needs { Shown, Shared, mac.Loader, mac.Text, mac.Pool, std.Unsafe } {
+    // Found by name, because the framework it lives in is another one on older systems.
+    let at = anywhere(c"CGDisplayCreateUUIDFromDisplayID")
+    if at == 0 { return "" }
+    mac.pooled() {
+        let .Some(uuid) = owned(Shown.uuid(at, id)) else { return "" }
+        mac.str_of(owned(Shown.uuid_text(.None, uuid)))
+    }
+}
+
+pub fn rect_of(r: objc.CgRect) -> place.Rect { place.Rect { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height } }
+
+priv fn number_of(s: mac.Obj) -> u32 needs { Screens, mac.Value, mac.Text } {
+    let id = mac.entry_int(Screens.facts(s), "NSScreenNumber") ?? 0
+    if id > 0 && id <= 0xFFFFFFFF { id.to_u32() } else { 0 }
+}
+
+priv fn read_display(s: mac.Obj) -> place.Display needs { Screens, Shown, Shared, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
+    let id = number_of(s)
+    let frames = Screens.frames(s)
+    let scale = Screens.scale(s)
+    place.Display {
+        id
+        uuid: display_uuid(id)
+        name: mac.str_of(Screens.name(s))
+        frame: rect_of(Screens.frame(s))
+        visible: rect_of(Screens.visible(s))
+        safe_top: Screens.safe(s).top
+        left_of_notch: if_any(Screens.left_of_notch(s))
+        right_of_notch: if_any(Screens.right_of_notch(s))
+        scale: if scale > 0.0 { scale } else { 1.0 }
+        frames_per_second: if frames > 0 { frames } else { 60 }
+        built_in: Shown.built_in(id) != 0
+    }
+}
+
+/// macOS answers with an empty rectangle for a display without a camera housing.
+priv fn if_any(r: objc.CgRect) -> Option<place.Rect> { if r.size.width > 0.0 && r.size.height > 0.0 { .Some(rect_of(r)) } else { .None } }

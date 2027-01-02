@@ -1,0 +1,126 @@
+/// The Mac under an install: the folder macOS gives for it, the tools that unpack, the check of the
+/// signature, and the step in which two copies trade places.
+namespace welcome_mac
+
+pub shareable extern service Places {
+    @objc("URLForDirectory:inDomain:appropriateForURL:create:error:")
+    fn folder(files: mac.Obj, kind: u64, domain: u64, beside: mac.Obj, create: bool, mut error: Option<mac.Obj>) -> Option<mac.Obj>
+    fn trade(@ptr a: [u8], @ptr b: [u8], flags: u32) -> i32 fails { std.os.Errno } = "renamex_np"
+    @objc_class("NSError") fn errors() -> objc.ObjcClass
+    @objc("errorWithDomain:code:userInfo:") fn error(c: objc.ObjcClass, domain: mac.Obj, code: i64, more: Option<mac.Obj>) -> mac.Obj
+}
+
+/// A folder on the disk of an item, for what is to take its place.
+priv const TO_REPLACE: u64 = 99
+priv const OF_THE_PERSON: u64 = 1
+/// Both change places, and neither is ever missing.
+priv const SWAP: u32 = 2
+
+/// What the copy that runs was signed with.
+pub shareable service Rule {
+    /// It names the maker, or is empty for a copy signed ad hoc. macOS is asked the first time, which is
+    /// the start of Perch, and never again: later the app on the disk may be another one.
+    fn words() -> str
+}
+
+pub layer OwnRule: Rule needs { mac_system.Signatures, mac.Value, mac.Text, mac.Pool, mac.Loader, mac_system.Memory } {
+    let held: std.sync.Mutex<Option<str>> = std.sync.Mutex.new<Option<str>>(.None)
+    fn words() -> str {
+        held.with { mut h =>
+            if h is .Some(known) { return known.clone() }
+            let found = mac_system.own_rule()
+            h = .Some(found.clone())
+            found
+        }
+    }
+}
+
+/// What installing needs of macOS. For any worker.
+pub layer Installing = { Calls, Places, Rule }
+
+/// The Mac an update is installed on.
+layer OnThisMac: updates.Bench needs { Installing } {
+    fn make_folder(target: str) -> Result<str, str> {
+        mac.pooled() {
+            let .Some(beside) = mac.file_url(target) else { return .Err("The path of Perch could not be read.") }
+            let error: Option<mac.Obj> = .None
+            match Places.folder(mac_system.Urls.files(mac_system.Urls.files_cls()), TO_REPLACE, OF_THE_PERSON, beside, true, mut error) {
+                .Some(url) => .Ok(mac.str_of(mac.Value.path_of(url)))
+                .None => .Err(words_of(error))
+            }
+        }
+    }
+
+    fn list_zip(zip: str) -> (i32, str) {
+        let ran = mac_system.run("/usr/bin/zipinfo", ["-1", zip.clone()])
+        (ran.status.to_i32(), ran.out.clone())
+    }
+
+    fn unzip(zip: str, folder: str) -> bool { mac_system.run("/usr/bin/ditto", ["-x", "-k", zip.clone(), folder.clone()]).status == 0 }
+
+    fn is_plain_folder(path: str) -> bool {
+        let found = std.sys.Fs.lstat(path) catch { _ => return false }
+        found.kind == .Dir
+    }
+
+    fn signature(path: str) -> updates.Signature {
+        // Without a rule nothing but the files would be looked at, and that says nothing of the maker.
+        let rule = Rule.words()
+        if rule == "" { return .Checked { status: -1 } }
+        match mac_system.check_signature(path, rule) {
+            .Right => .Checked { status: 0 }
+            .Unreadable => .Unreadable
+            .Wrong { status } => .Checked { status }
+        }
+    }
+
+    fn facts(path: str) -> updates.Facts { facts_in("${path}/Contents/Info.plist") }
+
+    fn trade(a: str, b: str) -> Result<(), str> { change_places(a, b) }
+
+    fn remove(path: str) { std.sys.Fs.remove_tree(path) catch { _ => {} } }
+}
+
+/// The words of macOS for what went wrong.
+fn words_of(error: Option<mac.Obj>) -> str needs { mac_system.Urls, mac.Text } {
+    let .Some(e) = error else { return "" }
+    mac.str_of(mac_system.Urls.reason(e))
+}
+
+/// Reads who an app is from its property list, not from what macOS remembers of it.
+fn facts_in(path: str) -> updates.Facts needs { mac_system.Plists, mac.Value, mac.Text, mac.Pool, std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { _ => return updates.Facts {} }
+    mac.pooled() {
+        let table = mac_system.Plists.read(mac_system.Plists.cls(), mac.data_of(bytes), 0, 0, .None)
+        updates.Facts { id: word_in(table, "CFBundleIdentifier"), version: word_in(table, "CFBundleShortVersionString") }
+    }
+}
+
+priv fn word_in(table: Option<mac.Obj>, key: str) -> Option<str> needs { mac.Value, mac.Text } {
+    let .Some(held) = mac.entry(table, key) else { return .None }
+    let text = mac.str_of(.Some(held))
+    if text == "" { .None } else { .Some(text) }
+}
+
+/// A rename of the system that puts each at the place of the other.
+fn change_places(a: str, b: str) -> Result<(), str> needs { Places, mac_system.Urls, mac.Value, mac.Text, mac.Pool } {
+    let (one, other) = (c_path(a), c_path(b))
+    let _ = Places.trade(one, other, SWAP) catch { why => return .Err(system_words(why.code.to_i64())) }
+    .Ok(())
+}
+
+/// A path as the system takes it. One with a zero in it becomes empty, and the system says no to that.
+priv fn c_path(text: str) -> Vec<u8> {
+    let out = std.bytes.of_str(text)
+    if out.contains(0) { out = [] }
+    out.push(0)
+    out
+}
+
+/// What macOS says to a number of its own, in the language of the person.
+priv fn system_words(code: i64) -> str needs { Places, mac_system.Urls, mac.Text, mac.Pool } {
+    mac.pooled() {
+        let .Some(domain) = mac.ns("NSPOSIXErrorDomain") else { return "" }
+        words_of(.Some(Places.error(Places.errors(), domain, code, .None)))
+    }
+}

@@ -1,0 +1,164 @@
+/// Playing, recording, files and scripts on a real Mac, without a sound being heard and without a
+/// permission being asked for.
+namespace mac_sound
+
+/// Half a second of a tone.
+fn tone(rate: u32) -> Vec<u8> {
+    wav_of([(i.to_f32() * 440.0 * 6.2831855 / rate.to_f32()).sin() * 0.5 for i in 0u64..rate.to_u64() / 2], rate, 1)
+}
+
+@target(os: "macos")
+test "a sound is started without loudness and ended twice" {
+    provide { Chime, mac.Value, mac.Text } {
+        let now = Sound.none()
+        assert !play_sound(mut now, [1u8, 2, 3], 1.0)
+        assert !is_sounding(now) && now == Sound {}
+        let started = play_sound(mut now, tone(8000), 0.0)
+        assert started == (now != Sound {})
+        end_sound(mut now)
+        end_sound(mut now)
+        assert !is_sounding(now)
+        assert !play_named("There is no sound of this name")
+    }
+}
+
+@target(os: "macos")
+test "a background sound is started without loudness and ended twice" {
+    provide { Hal, Looper, mac.Value } {
+        let now = Loop.none()
+        assert start_loop(mut now, [1u8, 2, 3], 1.0) is .Some(_)
+        assert now == Loop {}
+        if start_loop(mut now, tone(8000), 0.0) is .None {
+            assert is_looping(now)
+            set_loop_volume(now, 0.0)
+        }
+        end_loop(mut now)
+        end_loop(mut now)
+        assert !is_looping(now)
+        fade_loop(now, 1.0, 1.0)
+    }
+}
+
+@target(os: "macos")
+test "a file of any rate becomes 16 kHz samples" {
+    provide { SoundFile, Memory, Process, mac.Value, mac.Text, std.sys.SystemFs } {
+        let path = "/tmp/perch-mac-sound-test-${Process.own_id()}.wav"
+        std.sys.Fs.write(path, tone(8000))?
+        let got = samples_of_file(path)
+        std.sys.Fs.remove(path)?
+        let .Ok(samples) = got else { assert false; return }
+        assert samples.len() > 7600 && samples.len() < 8400
+        let loudest = 0.0f32
+        for x in samples { loudest = std.num.max(loudest, x.abs()) }
+        assert loudest > 0.4 && loudest < 0.6
+        assert samples_of_file("/tmp/perch-has-no-such-file.wav") is .Err(why) && why == NO_FILE
+    }
+}
+
+@target(os: "macos")
+test "the microphone's queue is made and ended without being started" {
+    provide { Hal, Ear, Memory, Microphone, Problem, mac.Text, std.Unsafe } {
+        let box = mac.Inbox { reader: -1, writer: -1 }
+        if default_input() == 0 {
+            assert start_recording(box, 1) is .Err(why) && why == NO_MICROPHONE
+            return
+        }
+        let tape = room(tape_bytes(LONGEST))
+        let queue: u64 = 0
+        if Microphone.make(speech_format(), Microphone.recording(), tape, 0, 0, 0, mut queue) == 0 {
+            let filled = fill(queue)
+            switch_off(queue, tape)
+            assert filled
+        }
+        assert head_of(tape).count == 0
+        Memory.free(tape)
+    }
+}
+
+@target(os: "macos")
+test "with the permission the microphone gives samples" {
+    provide { Hal, Ear, Memory, Microphone, Problem, Consent, mac.Queue, mac.Text, std.Unsafe } {
+        if microphone_permission() == .Allowed && start_recording(mac.Inbox { reader: -1, writer: -1 }, 1) is .Ok(r) {
+            for _ in 0..100 { if recorded_seconds(r) < 0.2 { mac.let_run(0.02) } }
+            assert recording_level(r) >= 0.0
+            let samples = stop_recording(move r)
+            assert samples.len() >= 3200
+        }
+    }
+}
+
+@target(os: "macos")
+test "an error number has words" {
+    provide { Problem, mac.Text } { assert why_status(-50).len() > 5 }
+}
+
+@target(os: "macos")
+test "scripts answer with text, with bytes and not at all" {
+    provide { Script, Process, mac.Value, mac.Text } {
+        assert run_script("return \"a\" & ${quoted("b\"c")}") == .Some("ab\"c")
+        assert run_script("return 7") == .Some("7")
+        assert run_script("error \"no\"") is .None
+        assert run_script("this is no script (") is .None
+        assert run_script_for_bytes("error \"no\"") is .None
+        assert run_script_for_bytes("return \"abc\"") is .Some(bytes) && bytes.len() >= 3
+    }
+}
+
+@target(os: "macos")
+test "a closed player is not opened by asking" {
+    provide { Script, Process, Automation, mac.Value, mac.Text } {
+        let s = Scripts.none()
+        for p in PLAYERS {
+            if is_running(p.id()) { continue }
+            assert read_player(mut s, p) is .None
+            assert !tell(p, .Next)
+            assert automation(p.id(), false) == .NotRunning
+            assert !is_running(p.id())
+        }
+        // With Music closed its script runs to the first line, so all of it was understood.
+        if !is_running(Player.Music.id()) { assert run_script(query_source(.Music)) == .Some("") }
+        let first = prepared(mut s, .Music)
+        assert first is .Some(_) && first == prepared(mut s, .Music)
+        end_scripts(mut s)
+        assert s == Scripts {}
+    }
+}
+
+extern service MakeEvent {
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn other(c: objc.ObjcClass, kind: u64, move at: objc.CgPoint, flags: u64, time: f64, window: i64, context: Option<mac.Obj>, subtype: i16, data: i64, more: i64) -> Option<mac.Obj>
+    @objc("CGEvent") fn plain(e: mac.Obj) -> Option<mac.Obj>
+}
+
+@target(os: "macos")
+test "a media key is read from the event a tap gets" {
+    provide { KeyEvent, MakeEvent } {
+        let data = (16i64 << 16) | 0xA00
+        let .Some(e) = MakeEvent.other(KeyEvent.cls(), 14, objc.CgPoint { x: 0.0, y: 0.0 }, 0, 0.0, 0, .None, 8, data, -1) else { assert false; return }
+        let .Some(plain) = MakeEvent.plain(e) else { assert false; return }
+        assert system_key(plain) == .Some(SystemKey { code: 16, down: true, repeated: false })
+        let .Some(other) = MakeEvent.other(KeyEvent.cls(), 14, objc.CgPoint { x: 0.0, y: 0.0 }, 0, 0.0, 0, .None, 7, data, -1) else { assert false; return }
+        assert key_in(other) is .None
+    }
+}
+
+@target(os: "macos")
+test "the watch for Music begins and ends" {
+    provide { KeyWatch, Process, mac.Workspace, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime = objc.DarwinBlockRuntime } {
+        let w = watch_music(mac.Inbox { reader: -1, writer: -1 }, 4)
+        unwatch_music(mut w)
+        unwatch_music(mut w)
+        assert w == MusicWatch.none()
+        assert !shut_music(-1)
+        assert !shut_music(Process.own_id())
+    }
+}
+
+@target(os: "macos")
+test "one layer is enough for everything here" {
+    provide { Worker, std.Unsafe, std.sys.SystemProcess } {
+        assert default_output() == 0 || device_name(default_output()) is .Some(_)
+        if !can_mix() { assert open_route([], default_output(), 1.0, 0.0) is .None }
+        assert headphone_battery("Nobody has headphones of this name") is .None
+    }
+}

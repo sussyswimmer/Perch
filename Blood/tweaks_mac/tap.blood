@@ -1,0 +1,110 @@
+/// Keys and wheel clicks in Finder and Safari: one tap of our own, and only for the kinds of event that are
+/// needed. What it decides is `tweaks.KeyWire`; here the facts for that are gathered.
+namespace tweaks_mac
+
+/// Where a key code stands in an event: kCGKeyboardEventKeycode.
+priv const KEY_CODE: u32 = 9
+/// The wheel's own click.
+priv const WHEEL: i64 = 2
+
+/// What the thread of the tap and the loop share.
+struct Shared {
+    wire: tweaks.KeyWire = tweaks.KeyWire {}
+    door: mac.Door
+    /// What Perch does after a key was kept, and the app it was kept from. The thread only leaves it here
+    /// and knocks.
+    deeds: Vec<(tweaks.Deed, str)> = []
+}
+
+/// Where macOS finds the callback below.
+pub shareable extern service Body {
+    @c_symbol("perch_tweaks_event") fn body() -> std.ffi.CFn<fn(u64, u32, mac.Obj, u64) -> Option<mac.Obj>>
+}
+
+/// What the tap asks macOS for. Without a rule for keys, no key goes through Perch.
+fn events_of(r: tweaks.KeyRules) -> u64 {
+    let out = 0u64
+    if r.wants_keys() { out |= mac.mask([mac.KEY_DOWN, mac.KEY_UP]) }
+    if r.middle_click { out |= mac.mask([mac.OTHER_DOWN, mac.OTHER_UP]) }
+    out
+}
+
+/// Starts the tap. None without the permission.
+fn start_line(events: u64, shared: u64) -> Option<mac_input.Line> needs { Body, mac.Tap, mac.Pool, mac_input.Threads } {
+    mac_input.Line.start(events, "perch.finder-keys", Body.body(), shared)
+}
+
+/// Every event of the tap. Nothing as the answer keeps it from the app.
+@c_fn("perch_tweaks_event")
+pub fn on_event(_proxy: u64, kind: u32, event: mac.Obj, line: u64) -> Option<mac.Obj> {
+    let keep = provide { std.Unsafe } {
+        provide { TapWork } { mac.pooled() { meet(kind, event, line) } }
+    }
+    if keep { .None } else { .Some(event) }
+}
+
+/// What the tap needs while it decides.
+pub layer TapWork = { mac_windows.ForWorkers, mac_input.Work, mac_screen.Work }
+
+/// The event in the words of the pure half. None when it is not for us.
+fn press_of(kind: u32, e: mac_input.Event) -> Option<tweaks.Press> {
+    match kind {
+        mac.KEY_DOWN => .Some(.Down { code: e.code, flags: e.flags, again: e.again })
+        mac.KEY_UP => .Some(.Up { code: e.code })
+        mac.OTHER_DOWN => if e.button == WHEEL { .Some(.WheelDown { x: e.x, y: e.y }) } else { .None }
+        mac.OTHER_UP => if e.button == WHEEL { .Some(.WheelUp) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn meet(kind: u32, event: mac.Obj, line: u64) -> bool needs { TapWork, std.Unsafe } {
+    let .Some(shared) = mac_input.line_inner(line) else { return false }
+    if kind == mac.TAP_TIMED_OUT || kind == mac.TAP_SWITCHED_OFF {
+        mac_input.line_on_again(line)
+        let _ = surely<Shared, ()>(shared, { mut s => s.wire.reset() })
+        return false
+    }
+    let e = mac_input.read_event(kind, event, false)
+    if e.ours { return false }
+    let .Some(press) = press_of(kind, e) else { return false }
+    // Most keys end here: no other app is asked before it is clear that the answer matters.
+    let .Some(look) = within<Shared, tweaks.Look>(shared, { mut s => s.wire.look(press) }) else { return false }
+    let facts = facts_for(look, e)
+    let .Some(verdict) = within<Shared, tweaks.Verdict>(shared, { mut s => s.wire.meet(press, facts) }) else { return false }
+    if verdict.code is .Some(code) { mac.Tap.set_number(event, KEY_CODE, code.to_i64()) }
+    if verdict.flags is .Some(flags) { mac.Tap.set_flags(event, flags) }
+    if verdict.deed is .Some(deed) { leave_deed(shared, deed) }
+    verdict.take
+}
+
+/// Looks up what the wire asked for, and nothing else. Every question has a short limit of its own.
+priv fn facts_for(look: tweaks.Look, e: mac_input.Event) -> tweaks.Facts needs { TapWork, std.Unsafe } {
+    match look {
+        .Nothing => tweaks.Facts {}
+        .Field => tweaks.Facts { is_typing: mac_windows.is_typing() }
+        .Clipboard => tweaks.Facts {
+            is_typing: mac_windows.is_typing()
+            is_in_field: in_field()
+            pasted: tweaks.pasted_of(mac_screen.board_types(.Clipboard))
+            board: mac_screen.board_count(.Clipboard)
+        }
+        .Plain => tweaks.Facts { is_dragging: mac_input.button_held(), has_panel: mac_windows.is_panel_in_front(mac_windows.front_app()), is_typing: mac_windows.is_typing() }
+        .Sidebar => tweaks.Facts { on_sidebar: on_sidebar(e.x, e.y) }
+    }
+}
+
+/// Whether the keys go into a field for text. True when nobody answers, so that a key is rather left alone.
+priv fn in_field() -> bool needs { TapWork, std.Unsafe } {
+    let .Some(e) = mac_windows.focused_element(0.15) else { return true }
+    mac_windows.is_text_role(e.text_at("AXRole") ?? "", e.text_at("AXSubrole") ?? "")
+}
+
+priv fn leave_deed(shared: u64, deed: tweaks.Deed) needs { mac.Pipe, mac_input.Threads } {
+    let door = surely<Shared, mac.Door>(shared, { mut s => s.deeds.push((deed, s.wire.front.clone())); s.door })
+    if door is .Some(d) { let _ = d.knock(DEED) }
+}
+
+/// What the tap left to do, in its order.
+fn deeds_of(shared: u64) -> Vec<(tweaks.Deed, str)> needs { mac_input.Threads } {
+    surely<Shared, Vec<(tweaks.Deed, str)>>(shared, { mut s => std.mem.replace(mut s.deeds, []) }) ?? []
+}

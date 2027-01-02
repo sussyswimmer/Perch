@@ -1,0 +1,95 @@
+/// The pointer, the mouse buttons and the modifiers as they are now, and a pointer that is hidden or put
+/// somewhere.
+namespace mac_input
+
+pub shareable extern service Pointers {
+    fn warp(move to: objc.CgPoint) -> i32 = "CGWarpMouseCursorPosition"
+    fn follow_hand(on: u32) -> i32 = "CGAssociateMouseAndMouseCursorPosition"
+    fn main_display() -> u32 = "CGMainDisplayID"
+    fn hide(display: u32) -> i32 = "CGDisplayHideCursor"
+    fn show(display: u32) -> i32 = "CGDisplayShowCursor"
+    @indirect fn connection(at: u64) -> i32
+    @indirect fn property(at: u64, from: i32, to: i32, name: mac.Obj, value: mac.Obj) -> i32
+}
+
+/// The modifiers that are down now. Safe from any thread.
+pub fn modifiers() -> u64 needs { Reads } { Reads.flags(0) }
+
+/// Whether a field for a password has the keyboard for itself. No tap sees a key then. Safe from any thread.
+pub fn secure_input() -> bool needs { Reads } { Reads.secure() != 0 }
+
+/// Whether the left or the right button is down. Safe from any thread.
+pub fn button_held() -> bool needs { Reads } { Reads.button_down(0, 0) || Reads.button_down(0, 1) }
+
+/// Seconds since the pointer was moved, clicked, dragged or scrolled with. Safe from any thread.
+pub fn pointer_idle() -> f64 needs { Reads } {
+    let out = 1000000.0
+    for kind in [mac.MOVED, mac.LEFT_DOWN, mac.RIGHT_DOWN, mac.OTHER_DOWN, mac.LEFT_DRAGGED, mac.SCROLL] { out = std.num.min(out, Reads.idle(0, kind)) }
+    out
+}
+
+/// Where the pointer is, counted from the top left of the first display. Safe from any thread.
+pub fn pointer_place() -> (f64, f64) needs { Posts, mac.Tap, mac.Pool } {
+    let at = pointer()
+    (at.x, at.y)
+}
+
+/// Puts the pointer somewhere at once, counted from the top left of the first display. No app hears of a
+/// move. False when macOS refused.
+pub fn put_pointer(x: f64, y: f64) -> bool needs { Pointers } {
+    if !x.is_finite() || !y.is_finite() { return false }
+    let done = Pointers.warp(objc.CgPoint { x, y }) == 0
+    // Without this the mouse does nothing for a quarter of a second after the jump.
+    let _ = Pointers.follow_hand(1)
+    done
+}
+
+/// What the switch that hides the pointer should do next.
+@derive(Copy, Eq, Show)
+pub enum PointerTurn { Nothing, Hide, Show }
+
+/// The pointer hides after it lay still for `after` seconds, one at least, and comes back with the first
+/// move. `hidden` is how it is now. Ask four times a second.
+pub fn pointer_turn(hidden: bool, idle: f64, after: f64) -> PointerTurn {
+    if hidden { return if idle < 0.3 { .Show } else { .Nothing } }
+    if idle >= std.num.max(1.0, after) { .Hide } else { .Nothing }
+}
+
+/// A pointer that Perch may hide while another app is in front. macOS counts hiding and showing, so this
+/// remembers which was last, and never does one twice. For the loop only.
+pub struct Cloak { priv hidden: bool = false, priv allowed: bool = false }
+
+/// A pointer that shows. Keep one for the whole app.
+pub fn Cloak.new() -> Cloak { Cloak {} }
+
+pub fn Cloak.hidden(c: Cloak) -> bool { c.hidden }
+
+/// Hides the pointer. False when macOS does not let an app in the background do it.
+pub fn Cloak.hide(mut c: Cloak) -> bool needs { Pointers, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
+    if c.hidden { return true }
+    if !c.allowed { c.allowed = allow_hiding() }
+    c.hidden = c.allowed && Pointers.hide(Pointers.main_display()) == 0
+    c.hidden
+}
+
+/// Shows the pointer again. Also for when Perch quits.
+pub fn Cloak.show(mut c: Cloak) needs { Pointers } {
+    if !c.hidden { return }
+    let _ = Pointers.show(Pointers.main_display())
+    c.hidden = false
+}
+
+priv const GRAPHICS: std.ffi.CStr = c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+
+/// Asks the window server to let Perch hide the pointer from the background. The calls are looked up by
+/// name, so a macOS without them keeps its pointer.
+priv fn allow_hiding() -> bool needs { Pointers, mac.Loader, mac.Value, mac.Text, mac.Pool, std.Unsafe } {
+    let connection = mac.symbol(GRAPHICS, c"_CGSDefaultConnection")
+    let property = mac.symbol(GRAPHICS, c"CGSSetConnectionProperty")
+    if connection == 0 || property == 0 { return false }
+    mac.pooled({ =>
+        let .Some(name) = mac.ns("SetsCursorInBackground") else { return false }
+        let id = Pointers.connection(connection)
+        Pointers.property(property, id, id, name, mac.yes_no(true)) == 0
+    })
+}

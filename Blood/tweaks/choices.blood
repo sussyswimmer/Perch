@@ -1,0 +1,44 @@
+/// The menus in the settings of the tweaks.
+namespace tweaks
+
+const SIDEWAYS: [(str, str); 4] = [("option", "⌥ Option"), ("control", "⌃ Control"), ("command", "⌘ Command"), ("shift", "⇧ Shift")]
+const SUPER_KEYS: [(str, str); 4] = [("capsLock", "Caps Lock"), ("rightCommand", "Right ⌘"), ("rightOption", "Right ⌥"), ("rightControl", "Right ⌃")]
+const PLAYERS: [(str, str); 2] = [("music", "Music"), ("spotify", "Spotify")]
+/// The terminals Perch knows, by their ids.
+pub const TERMINALS: [str; 4] = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable"]
+
+/// The title of a choice, or the saved word itself when it is none of them.
+fn title_in(options: [(str, str)], id: str) -> str {
+    for (one, title) in options { if one == id { return title.clone() } }
+    id.clone()
+}
+
+/// An app by its name, or by its id while the name is not known.
+fn State.name_of(s: State, id: str) -> str {
+    if s.apps.find({ a => a.id == id }) is .Some(a) && a.name != "" { return a.name.clone() }
+    id.clone()
+}
+
+priv fn words_menu(options: [(str, str)], word: prefs.Word, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = []
+    for (id, title) in options { out.push(film.checked(title, p.word(word) == id, Msg.Set(prefs.word(word, id)))) }
+    out
+}
+
+fn State.choices(s: State, c: Choice, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    match c {
+        .Sideways => words_menu(SIDEWAYS, prefs.MOUSE_SIDEWAYS_KEY, p)
+        .Super => words_menu(SUPER_KEYS, prefs.KEYS_SUPER_KEY, p)
+        .Player => words_menu(PLAYERS, prefs.SOUND_MEDIA_APP, p)
+        .Fingers => [film.checked("$n", p.number(prefs.MOUSE_MIDDLE_FINGERS) == n.to_f64(), Msg.Set(prefs.number(prefs.MOUSE_MIDDLE_FINGERS, n.to_f64()))) for n in 3..6]
+        .Terminal => [film.checked(s.name_of(id), p.word(prefs.FINDER_TERMINAL_APP) == id, Msg.Set(prefs.word(prefs.FINDER_TERMINAL_APP, id))) for id in TERMINALS]
+        .Leaving { id } => {
+            let out: Vec<film.Entry<Msg>> = []
+            if quit_rules(p).find({ r => r.id == id }) is .Some(r) {
+                out.push(film.checked("Quit", !r.hide, Msg.RuleHides { id: r.id.clone(), hide: false }))
+                out.push(film.checked("Hide", r.hide, Msg.RuleHides { id: r.id.clone(), hide: true }))
+            }
+            out
+        }
+    }
+}

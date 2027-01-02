@@ -1,0 +1,262 @@
+/// The applications: the summary, the list with the page of an app, the leftovers, and the updates.
+namespace sweeper
+
+const LIST_W: f32 = 300.0
+
+fn State.apps_section(s: State, w: world.World, pics: film.Pictures, wide: f32, mut v: ui.View<Msg>) {
+    let marks = marks_of(w)
+    let c = s.center
+    match c.screen() {
+        .First => stage(mut v, .Applications, Stage { line: c.line(), running: c.scanning, stops: false }, pics, wide, w.still)
+        .Summary => {
+            let age: Option<str> = if c.scanning { .None } else { measured(c.scanned_at, w) }
+            summary(mut v, .Applications, c.summary(s.seen(), stamp(w.now()), marks), age, c.note, pics, wide, w.still) { mut v =>
+                lined(mut v, "leftovers", "Leftovers", Quiet { height: 40.0, still: w.still }, .Open(.Tab { tab: .Leftovers }))
+                solid(mut v, "review", "Review Apps", 40.0, true, .Review)
+            }
+        }
+        .Lists => {
+            s.tabs(w, mut v)
+            hair(mut v, "under")
+            match c.tab {
+                .Apps => v.row("apps", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    s.app_list(w, pics, mut v)
+                    v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.HAIRLINE)) }) })
+                    v.decorative()
+                    v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v => s.app_page(w, pics, wide - LIST_W - 1.0, mut v) }
+                }
+                .Leftovers => s.leftovers(w, pics, wide, mut v)
+                .Updates => s.updates_list(w, pics, wide, mut v)
+            }
+        }
+    }
+}
+
+priv fn State.tabs(s: State, w: world.World, mut v: ui.View<Msg>) {
+    let low = ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 }
+    v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 22.0, align: .End, pad: ui.Insets { left: 24.0, top: 30.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+        v.row("back-room", ui.Box { w: .Hug, h: .Hug, pad: low }) { mut v => back(mut v, w.still) }
+        for tab in [cleaner.AppsTab.Apps, .Leftovers, .Updates] {
+            let on = s.center.tab == tab
+            v.col("tab-${tab.title()}", ui.Box { w: .Hug, h: .Hug, gap: 12.0 }) { mut v =>
+                v.row("words", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    film.words(mut v, "name", tab.title(), 13.0, film.GROUND, if on { 1.0 } else { film.SECONDARY }, if on { .Semibold } else { .Regular })
+                    let count = s.center.tab_count(tab, s.seen())
+                    if !count.is_empty() { film.label(mut v, "count", count, film.GROUND) }
+                }
+                v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(if on { film.paint(film.WHITE) } else { ui.Color.clear() }) }) })
+            }
+            v.on_click(.Tab(tab))
+            v.describe_radio(on)
+            v.describe_label(tab.title())
+        }
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        if s.center.waits_for() is .Some(text) {
+            v.row("waits", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 18.0 } }) { mut v => film.label(mut v, "text", text, film.GROUND) }
+        }
+        v.row("again-room", ui.Box { w: .Hug, h: .Hug, pad: low }) { mut v => lined(mut v, "again", "Scan Again", Quiet { height: 32.0, enabled: !s.center.scanning, still: w.still }, .Scan) }
+    }
+}
+
+priv fn State.app_list(s: State, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let marks = marks_of(w)
+    let shown = s.center.shown(stamp(w.now()))
+    let well = film.WELL
+    v.col("list", ui.Box { w: .Fixed { pt: LIST_W }, h: .Fill }) { mut v =>
+        v.row("find", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.all(14.0) }) { mut v =>
+            let box = ui.Style { bg: .Some(well.fill()), border_w: 1.0, border: .Some(well.white(film.HAIRLINE)), radius: film.RADIUS_M, squircle: true, pad: ui.Insets.xy(10.0, 0.0) }
+            v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: v.style(box) }) { mut v =>
+                film.symbol(mut v, "glass", "magnifyingglass", 11.0, well, film.LABEL)
+                film.field(mut v, "text", "Search", "Search", s.center.query, film.FieldSpec { height: 26.0, size: 13.0, bare: true }, { move t => .Query(move t) })
+            }
+            let look = film.ButtonSpec { height: 30.0 }.style(film.GROUND)
+            v.row("filter", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { pad: ui.Insets.zero(), radius: film.RADIUS_M, ..look }) }) { mut v => symbol(mut v, "symbol", "line.3.horizontal.decrease", 14.0, 12.0, 1.0) }
+            v.on_click(.FilterMenu)
+            v.describe_label("Show")
+        }
+        v.row("which", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 10.0 } }) { mut v =>
+            caps(mut v, "filter-name", s.center.filter.title(), film.SECONDARY)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            film.label(mut v, "count", cleaner.list_count(shown, marks), film.GROUND)
+        }
+        hair(mut v, "rule")
+        v.scroll("rows", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => for i in 0..shown.len() { s.app_row(pics, marks, i, shown[i], mut v) } }
+    }
+}
+
+priv fn State.app_row(s: State, pics: film.Pictures, marks: cleaner.Marks, i: u64, app: cleaner.AppEntry, mut v: ui.View<Msg>) {
+    let on = if s.center.selected is .Some(one) { one.path == app.path } else { false }
+    let look = ui.Style { radius: film.RADIUS_M, squircle: true, pad: ui.Insets.xy(10.0, 0.0), bg: .Some(if on { film.GROUND.white(film.SELECTED) } else { ui.Color.clear() }), hover_bg: .Some(film.GROUND.white(if on { film.SELECTED } else { film.HOVER })), transition: film.ease() }
+    v.row_at("app", i, ui.Box { w: .Fill, h: .Fixed { pt: 50.0 }, gap: 12.0, align: .Center, style: v.style(look) }) { mut v =>
+        let size = cleaner.size_or_dots(app.bytes, marks)
+        let room = LIST_W - 12.0 - 20.0 - 28.0 - 24.0 - v.measure_text(size, ui.Font.sized(12.0, ui.FACE_MONO)).ceil()
+        let open = s.center.is_open(app)
+        grey(mut v, "icon", pics, app.path, 28.0)
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.row("line", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                film.words(mut v, "name", film.fitted(mut v, app.name, 13.0, .Regular, room - if open { 10.0 } else { 0.0 }), 13.0, film.GROUND)
+                if open { v.rect("open", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.paint(film.WHITE)) }) }) }
+            }
+            mono(mut v, "about", end_cut(mut v, app.subtitle(), 11.0, room), 11.0, film.LABEL)
+        }
+        mono(mut v, "size", size, 12.0, film.SECONDARY)
+    }
+    v.on_click(.Choose { path: app.path.clone() })
+    v.describe_radio(on)
+    v.describe_label(if s.center.is_open(app) { "${app.name}, open" } else { app.name })
+}
+
+/// The app that is chosen: what is known about it, its parts with their boxes, and what can be done.
+priv fn State.app_page(s: State, w: world.World, pics: film.Pictures, wide: f32, mut v: ui.View<Msg>) {
+    let c = s.center
+    let marks = marks_of(w)
+    let Option.Some(app) = c.selected else {
+        v.col("choose", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center, pad: ui.Insets.xy(30.0, 0.0) }) { mut v =>
+            symbol(mut v, "symbol", "square.and.arrow.down", 32.0, 26.0, film.LABEL)
+            film.words(mut v, "text", "Choose an app, or drop one here", 13.0, film.GROUND, film.SECONDARY)
+            if c.note is .Some(text) { film.words(mut v, "note", text, 13.0, film.GROUND) }
+        }
+        return
+    }
+    let can = c.buttons(app, s.brew)
+    v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets { left: 28.0, top: 24.0, right: 28.0, bottom: 0.0 } }) { mut v =>
+        grey(mut v, "icon", pics, app.path, 52.0)
+        let quit = film.fitted(mut v, "Quit ${app.name}", 12.5, .Medium, 200.0)
+        let room = wide - 56.0 - 68.0 - if can.quit { v.measure_text(quit, film.type_of(12.5, .Medium)).ceil() + 52.0 } else { 0.0 }
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            film.heading(mut v, "name", film.fitted(mut v, app.name, 22.0, .Semibold, room), 22.0)
+            mono(mut v, "id", end_cut(mut v, app.bundle_id, 11.0, room), 11.0, film.LABEL)
+        }
+        if can.quit { lined(mut v, "quit", quit, Quiet { height: 32.0, still: w.still }, .Quit) }
+    }
+    let now = moment(stamp(w.now()), w)
+    let facts = app.facts(c.is_open(app), now, marks, { at => almanac.offset(w.here.zone, seconds_of(at).floor().to_i64()) })
+    v.row("facts", ui.Box { w: .Fill, h: .Hug, gap: 32.0, pad: ui.Insets { left: 28.0, top: 20.0, right: 28.0, bottom: 18.0 } }) { mut v =>
+        // Two rows of three, in columns as wide as what stands in them.
+        for col in 0u64..3u64 {
+            v.col_at("column", col, ui.Box { w: .Hug, h: .Hug, gap: 14.0 }) { mut v =>
+                for row in 0u64..2u64 {
+                    let i = row * 3 + col
+                    if i >= facts.len() { continue }
+                    v.col_at("fact", row, ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                        film.label(mut v, "name", facts[i].0, film.GROUND)
+                        film.words(mut v, "value", film.fitted(mut v, facts[i].1, 13.0, .Regular, (wide - 56.0 - 64.0) / 3.0), 13.0, film.GROUND)
+                    }
+                }
+            }
+        }
+    }
+    hair(mut v, "rule")
+    v.row("parts-head", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, pad: ui.Insets.xy(28.0, 0.0) }) { mut v =>
+        caps(mut v, "count", c.parts_count(), film.SECONDARY)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        film.label(mut v, "total", cleaner.size_text(cleaner.total(c.parts), marks), film.GROUND)
+    }
+    v.scroll("parts-${app.path}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        for i in 0..c.parts.len() {
+            let one = c.parts[i].clone()
+            let r = Row { key: "part", title: one.title.clone(), symbol: cleaner.part_symbol(one), room: row_room(wide), still: w.still }
+            item_row(mut v, i, one, r, pics, marks, .TickPart { id: one.id(), on: !one.chosen })
+        }
+    }
+    hair(mut v, "over")
+    v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.xy(28.0, 16.0) }) { mut v =>
+        // In the smallest window the four buttons need more room than one line has.
+        let tight = can.has_homebrew && wide < 520.0
+        v.row("says", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.col("said", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                if c.note is .Some(text) { film.words(mut v, "note", text, 12.5, film.GROUND, film.SECONDARY) } else { caps(mut v, "ticked", cleaner.ticked_text(c.chosen_parts(false), marks), film.SECONDARY) }
+            }
+            if tight && c.stuck is .Some(path) { lined(mut v, "stuck", "Show in Finder", Quiet { height: 30.0, still: w.still }, .Reveal { path: path.clone() }) }
+        }
+        v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            if !tight && c.stuck is .Some(path) { lined(mut v, "stuck", "Show in Finder", Quiet { height: 40.0, still: w.still }, .Reveal { path: path.clone() }) }
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            if can.has_homebrew {
+                let others = v.measure_text("Reset\u{2026}Uninstall\u{2026}", film.type_centered(13.0, .Medium)).ceil() + 122.0
+                let title = if tight { film.fitted(mut v, "Uninstall with Homebrew\u{2026}", 12.5, .Medium, (wide - 56.0 - others).max(24.0)) } else { "Uninstall with Homebrew\u{2026}" }
+                lined(mut v, "brew", title, Quiet { height: 40.0, enabled: can.homebrew, still: w.still }, .Brew)
+                v.describe_label("Uninstall with Homebrew\u{2026}")
+            }
+            lined(mut v, "reset", "Reset\u{2026}", Quiet { height: 40.0, enabled: can.reset && !s.asking, still: w.still }, .Uninstall { reset: true })
+            film.tip(mut v, "Moves only its data, settings and caches, so it opens as if new")
+            solid(mut v, "uninstall", "Uninstall\u{2026}", 40.0, can.uninstall && !s.asking, .Uninstall { reset: false })
+        }
+    }
+}
+
+priv fn State.leftovers(s: State, w: world.World, pics: film.Pictures, wide: f32, mut v: ui.View<Msg>) {
+    let c = s.center
+    let marks = marks_of(w)
+    if c.orphans.is_empty() { empty(mut v, "none", if c.scanning { "Looking\u{2026}" } else { "No leftovers of removed apps" }) } else {
+        let groups = cleaner.orphan_groups(c.orphans)
+        v.scroll("gone", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+            for g in 0..groups.len() {
+                let one = groups[g].clone()
+                if g > 0 { v.row_at("between", g, ui.Box { w: .Fill, h: .Hug }) { mut v => hair(mut v, "line", 28.0) } }
+                v.row_at("head", g, ui.Box { w: .Fill, h: .Fixed { pt: 54.0 }, gap: 14.0, align: .Center, pad: ui.Insets.xy(28.0, 0.0) }) { mut v =>
+                    let boxes = [r.clone() for r in one.rows if r.selectable()]
+                    let mark = mark_of(boxes)
+                    if boxes.is_empty() { v.spacer("box", .Fixed { pt: 15.0 }, .Fixed { pt: 15.0 }) } else {
+                        group_box(mut v, "box", one.name, mark, !c.busy, .TickOrphans { ids: [b.id() for b in boxes], on: mark != .Full })
+                    }
+                    v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        film.words(mut v, "name", film.fitted(mut v, one.name, 13.0, .Medium, wide - 420.0), 13.0, film.GROUND, 1.0, .Medium)
+                        mono(mut v, "id", end_cut(mut v, one.id, 11.0, wide - 420.0), 11.0, film.LABEL)
+                    }
+                    if one.changed is .Some(at) { film.label(mut v, "changed", cleaner.changed_text(moment(at, w), moment(stamp(w.now()), w)), film.GROUND) }
+                    number(mut v, "size", cleaner.size_text(one.bytes, marks), film.SECONDARY)
+                }
+                v.col_at("rows", g, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                    for i in 0..one.rows.len() {
+                        let row = one.rows[i].clone()
+                        let r = Row { key: "row", title: cleaner.orphan_title(row), symbol: .Some("folder"), room: row_room(wide), still: w.still }
+                        item_row(mut v, i, row, r, pics, marks, .TickOrphans { ids: [row.id()], on: !row.chosen })
+                    }
+                }
+            }
+        }
+    }
+    hair(mut v, "over")
+    s.list_foot(mut v, c.note, c.orphans, !c.chosen_orphans().is_empty() && !c.busy && !s.asking, marks, .AskOrphans)
+}
+
+priv fn State.updates_list(s: State, w: world.World, pics: film.Pictures, wide: f32, mut v: ui.View<Msg>) {
+    let a = s.updater
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 }, gap: 14.0, align: .Center, pad: ui.Insets.xy(28.0, 0.0) }) { mut v =>
+        caps(mut v, "status", a.status(), film.SECONDARY)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        let ago = if a.checked_at is .Some(at) { cleaner.ago(moment(stamp(at), w), moment(stamp(w.now()), w)) } else { "" }
+        if a.checked(w.now(), ago) is .Some(text) { film.label(mut v, "checked", text, film.GROUND) }
+        lined(mut v, "again", "Check Again", Quiet { height: 30.0, enabled: a.can_check(), still: w.still }, .Check)
+    }
+    hair(mut v, "under-bar")
+    if a.updates.is_empty() { empty(mut v, "none", a.empty()) } else {
+        v.scroll("updates", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(16.0, 6.0) }) { mut v => for i in 0..a.updates.len() { s.update_row(w, pics, wide, i, a.updates[i], mut v) } }
+    }
+    hair(mut v, "over")
+    v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 64.0 }, gap: 16.0, align: .Center, pad: ui.Insets.xy(28.0, 0.0) }) { mut v =>
+        v.col("said", ui.Box { w: .Fill, h: .Hug }) { mut v => if a.note is .Some(text) { film.words(mut v, "note", text, 12.5, film.GROUND, film.SECONDARY) } }
+        if a.all_title() is .Some(title) { solid(mut v, "all", title, 36.0, !a.busy, .UpdateAll) }
+    }
+}
+
+priv fn State.update_row(s: State, w: world.World, pics: film.Pictures, wide: f32, i: u64, one: updates.AppUpdate, mut v: ui.View<Msg>) {
+    let look = ui.Style { radius: film.RADIUS_M, squircle: true, pad: ui.Insets.xy(12.0, 0.0), hover_bg: .Some(film.GROUND.white(film.HOVER)), transition: film.ease() }
+    v.row_at("update", i, ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, gap: 14.0, align: .Center, style: v.style(look) }) { mut v =>
+        grey(mut v, "icon", pics, one.path, 28.0)
+        let room = wide - 32.0 - 24.0 - 28.0 - 130.0 - 140.0 - 56.0
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            film.words(mut v, "name", film.fitted(mut v, one.name, 13.0, .Regular, room), 13.0, film.GROUND)
+            v.row("versions", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                mono(mut v, "installed", end_cut(mut v, one.installed, 11.0, room / 2.0 - 10.0), 11.0, film.LABEL)
+                symbol(mut v, "arrow", "arrow.right", 9.0, 8.0, film.LABEL, 2u8)
+                mono(mut v, "latest", end_cut(mut v, one.latest, 11.0, room / 2.0 - 10.0), 11.0, 1.0)
+            }
+        }
+        v.row("source", ui.Box { w: .Fixed { pt: 130.0 }, h: .Hug, justify: .End }) { mut v => film.label(mut v, "text", one.source.title(), film.GROUND) }
+        lined(mut v, "act", one.action_title(), Quiet { height: 30.0, enabled: !s.updater.busy, still: w.still, least: 96.0 }, .Update { path: one.path.clone() })
+    }
+    v.on_right_click(.UpdateMenu { path: one.path.clone() })
+    v.describe_label("${one.name}, ${one.installed}, ${one.latest}")
+}

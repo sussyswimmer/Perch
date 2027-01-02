@@ -1,0 +1,64 @@
+/// Facts that macOS only gives through its own small programs: the batteries of keyboards, mice and
+/// headphones, and how fast the connection is. Each waits for its program, so all of this belongs on
+/// a worker.
+namespace mac_system
+
+/// A keyboard, mouse or trackpad and how full it is, from 0 to 100.
+@derive(Eq, Show)
+pub struct Accessory { pub name: str, pub percent: i64 }
+
+pub fn read_accessories() -> Vec<Accessory> needs { Basic, Plists, std.sys.Process } {
+    let (ran, bytes) = run_raw("/usr/sbin/ioreg", ["-r", "-a", "-k", "BatteryPercent"])
+    if ran.status != 0 { return [] }
+    mac.pooled({ || {
+        let out: Vec<Accessory> = []
+        for entry in mac.items_of(plist_of(bytes)) {
+            let name = mac.entry_text(.Some(entry), "Product")
+            let .Some(percent) = mac.entry_int(.Some(entry), "BatteryPercent") else { continue }
+            if name != "" && !out.any({ a => a.name == name }) { out.push(Accessory { name, percent }) }
+        }
+        out
+    } })
+}
+
+/// How full the connected Bluetooth headphones of that name are, from 0 to 1. Takes a second or two.
+pub fn headphone_battery(name: str) -> Option<f64> needs { std.sys.Process } {
+    headphones_in(run("/usr/sbin/system_profiler", ["SPBluetoothDataType", "-json"]).out, name)
+}
+
+/// The mean of the left one, the right one and the case-less whole, as far as they are known.
+priv fn headphones_in(report: str, name: str) -> Option<f64> {
+    let doc = std.json.Doc.parse(report) catch { _ => return .None }
+    let .Some(sections) = doc.root().get("SPBluetoothDataType") else { return .None }
+    let level: Option<f64> = .None
+    for i in 0..sections.len() {
+        let .Some(connected) = sections.at(i) else { continue }
+        let .Some(devices) = connected.get("device_connected") else { continue }
+        for j in 0..devices.len() {
+            let .Some(device) = devices.at(j) else { continue }
+            let .Some(facts) = device.get(name) else { continue }
+            let sum: f64 = 0.0
+            let count: f64 = 0.0
+            for key in ["device_batteryLevelLeft", "device_batteryLevelRight", "device_batteryLevelMain"] {
+                let .Some(value) = facts.get(key) else { continue }
+                let .Some(text) = value.as_str() else { continue }
+                let n = std.num.parse_f64(text.replace("%", "")) catch { _ => continue }
+                sum += n
+                count += 1.0
+            }
+            if count > 0.0 { level = .Some(sum / count / 100.0) }
+        }
+    }
+    level
+}
+
+/// The speed of the connection in bits per second: down, then up. Takes about fifteen seconds and
+/// sends and fetches test data from Apple, so only when the person asks for it. None when it did not
+/// finish.
+pub fn measure_speed() -> Option<(f64, f64)> needs { std.sys.Process } { speed_in(run("/usr/bin/networkQuality", ["-c"]).out) }
+
+priv fn speed_in(said: str) -> Option<(f64, f64)> {
+    let start = said.find("{") catch { _ => return .None }
+    let doc = std.json.Doc.parse(said[start..said.len()]) catch { _ => return .None }
+    .Some((doc.root().get("dl_throughput")?.as_f64()?, doc.root().get("ul_throughput")?.as_f64()?))
+}

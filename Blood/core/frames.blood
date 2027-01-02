@@ -1,0 +1,192 @@
+/// What the features put into the frames of others: the tabs of the notch and what stands beside it, the
+/// panel in the menu bar, and the pages of the settings.
+namespace core
+
+/// A tab of the open notch, `wide` points wide and 112 high. The one with the tiles is the notch's own.
+fn notch_tab(s: State, win: notch.Win, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let wide = notch.room(win, s.prefs, s.world).to_f32()
+    match name {
+        "calendar" => outside.tab(name, s.outside, s.prefs, s.world, mut v, { move m => .Outside(move m) }, wide)
+        "clips" => clips.tab(name, s.clips, s.prefs, s.world, pics, mut v, { move m => .Clips(move m) }, wide)
+        "live" => trays.tab(name, s.trays, s.prefs, s.world, pics, mut v, { move m => .Trays(move m) }, { mut v =>
+            outside.piece("focus", s.outside, s.prefs, s.world, mut v, { move m => .Outside(move m) })
+        }, wide)
+        "timer" => trays.tab(name, s.trays, s.prefs, s.world, pics, mut v, { move m => .Trays(move m) }, { mut v =>
+            clocks.pomodoro_card(s.clocks, trays.POMODORO_CARD, notch.face().h.to_f32(), notch.face().radius(), s.world, mut v, { move m => .Clocks(move m) })
+        }, wide)
+        _ => trays.tab(name, s.trays, s.prefs, s.world, pics, mut v, { move m => .Trays(move m) }, { mut _v => {} }, wide)
+    }
+}
+
+/// What runs beside the pill, on its left or its right side. `source` is the name of a `world.Live`.
+fn notch_side(s: State, win: notch.Win, source: str, left: bool, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let high = notch.pill_side(win, s.prefs, s.world).to_f32()
+    match source {
+        "music" => music.beside(source, left, s.music, s.world, high, pics, mut v)
+        "pomodoro" | "daylight" => clocks.beside(source, left, high, s.clocks, s.prefs, s.world, mut v, { move m => .Clocks(move m) })
+        "focus" => outside.beside(source, left, s.outside, s.prefs, s.world, high, mut v)
+        _ => trays.beside(source, left, high, s.trays, s.prefs, s.world, mut v, { move m => .Trays(move m) })
+    }
+}
+
+/// The pictures of a window of the notch: its own, those of the tab it shows, and those beside the pill.
+fn State.notch_wants(s: State, win: notch.Win) -> Vec<film.Want> {
+    let wants = notch.pictures(win, s.notch, s.prefs, s.world)
+    let wide = notch.room(win, s.prefs, s.world).to_f32()
+    let open = s.notch.detached && win == .Loose || win is .Panel(id) && s.notch.is_open(id)
+    if open && s.notch.shown(s.prefs) is .Some(tab) {
+        if tab == .Home { for one in s.notch.tiles { s.want_tile(one, notch.face(), mut wants) } }
+        for want in trays.tab_pictures(tab.id(), s.trays, s.prefs, wide) { wants.push(want.clone()) }
+        for want in clips.tab_pictures(tab.id(), s.clips, s.prefs, s.world, wide) { wants.push(want.clone()) }
+    }
+    if win is .Panel(_) && s.world.live.any({ l => l.source == "music" }) {
+        for left in [true, false] { for want in music.beside_pictures("music", left, s.music, notch.pill_side(win, s.prefs, s.world)) { wants.push(want.clone()) } }
+    }
+    wants
+}
+
+/// How tall a tab or a page of the panel in the menu bar wants to be.
+fn State.tab_height(s: State, name: str) -> f64 {
+    match name {
+        "mixer" => players.tab_height(name, s.players, s.prefs, s.world)
+        "media" => trays.media_height(s.trays)
+        "processes" | "ports" | "images" => palette.panel_page_height(name, s.palette)
+        "colors" => shots.colors_page_height(s.prefs)
+        "layout" => windowing.page_height()
+        "tools" | "controls" => toolbox.tab_height(name, s.prefs, s.beside_toolbox(name))
+        _ => gauges.tab_height(name, s.gauges, s.beside_gauges())
+    }
+}
+
+/// What the tabs of the gauges say about other features.
+priv fn State.beside_gauges(s: State) -> gauges.Beside { gauges.Beside { images: .Some(s.palette.tools.images.len()) } }
+
+/// What the lists of the tools and the switches say of the others.
+priv fn State.beside_toolbox(s: State, name: str) -> toolbox.Beside {
+    let groups: Vec<toolbox.Group> = []
+    if name == "controls" {
+        let c = settings.Catalog.new()
+        // The menu bar icon stands on the tab of the gauges.
+        for g in settings.groups() {
+            if !g.id.starts_with(TOOL) || g.id == "tool.panel" { continue }
+            groups.push(toolbox.Group { id: g.id.clone(), title: g.title.clone(), switches: [
+                toolbox.Switch { id: one.id.clone(), title: one.title.clone(), symbol: symbol_of(one.id), on: one.is_on(s.prefs), can: c.enabled(one, s.prefs) } for one in g.switches
+            ] })
+        }
+    }
+    toolbox.Beside { groups, keyboard: s.settings.keys.keyboard(), waiting: s.tweaks.waits_for_permission(s.prefs, s.world) }
+}
+
+/// A tab or a page of the panel in the menu bar.
+fn tab(s: State, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    match name {
+        "mixer" => players.tab(name, s.players, s.prefs, s.world, pics, mut v, { move m => .Players(move m) }, { id, on => turn(id, on) }, { pane => .Settings(.Show { pane: pane.clone() }) })
+        // A page lies in the panel as it is, and the list of results can be longer than the display.
+        "media" => v.scroll("media page", ui.Box { w: .Fill, h: .Fill }) { mut v => trays.media_page(s.trays, s.world, mut v, { move m => .Trays(move m) }) }
+        "processes" | "ports" | "images" => v.scroll("$name page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            palette.panel_page(name, s.palette, mut v, { move m => .Palette(move m) }, { id, mut v => switch_card(s, id, mut v) })
+        }
+        "colors" => v.scroll("colors page", ui.Box { w: .Fill, h: .Fill }) { mut v => shots.colors_page(s.prefs, mut v, { move m => .Shots(move m) }) }
+        "layout" => v.scroll("layout page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("page", ui.Box { w: .Fixed { pt: 336.0 }, h: .Hug, gap: 12.0 }) { mut v => windowing.page(mut v, { move m => .Windowing(move m) }) }
+        }
+        "tools" | "controls" => toolbox.tab(name, s.prefs, s.beside_toolbox(name), mut v, { move m => .Toolbox(move m) }, { id, on => turn(id, on) })
+        _ => gauges.panel_tab(name, s.gauges, s.prefs, s.world, s.beside_gauges(), mut v, { move m => .Gauges(move m) }, { page => .Library(.Open(library.page_named(page) ?? .Processes)) })
+    }
+}
+
+/// A switch of the settings by its name, with the question that belongs to it.
+priv fn turn(id: str, on: bool) -> Msg { .Settings(.Turn { id: id.clone(), on }) }
+
+/// The symbol of a switch among the tools.
+priv fn symbol_of(id: str) -> str {
+    for (name, its) in settings.TOOL_SYMBOLS { if name == id { return its.clone() } }
+    "switch.2"
+}
+
+/// A switch of the settings as a card in the panel.
+priv fn switch_card(s: State, id: str, mut v: ui.View<Msg>) {
+    let .Some(one) = settings.Catalog.new().find(id) else { return }
+    let on = one.is_on(s.prefs)
+    gauges.toggle(mut v, id, symbol_of(id), one.title, "", on, turn(id, !on))
+}
+
+/// The field that records the hot key of a feature.
+priv fn recorder(s: State, id: str, combo: Option<launcher.Combo>, mut v: ui.View<Msg>) {
+    settings.recorder(mut v, "recorder", combo, s.settings.recording == id, s.settings.keys.keyboard(), Msg.Settings(.Record { id: id.clone() }), Msg.Settings(.ClearKeys { id: id.clone() }))
+}
+
+/// The row of a tool with the field for its key.
+priv fn tool_key_row(s: State, tool: str, title: str, mut v: ui.View<Msg>) {
+    film.row(mut v, tool, title, "") { mut v => recorder(s, "${TOOL}${tool}", toolbox.combo(s.prefs, tool), mut v) }
+}
+
+/// The page with the tools. The windows and the tweaks have rows and cards of their own in it.
+priv fn tools_pane(s: State, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let p = s.prefs
+    toolbox.pane(
+        p, s.tweaks.bluetooth, mut v, { move m => .Toolbox(move m) }, { id, on => turn(id, on) }, { tool, title, mut v => tool_key_row(s, tool, title, mut v) }
+        { part, mut v => match part {
+            .WindowRows => {
+                windowing.window_rows(p, mut v, { id, on => turn(id, on) })
+                tweaks.focus_rows(p, mut v, { move m => .Tweaks(move m) }, { id, on => turn(id, on) })
+            }
+            .WindowCards => windowing.tools_part(s.windowing, p, pics, mut v, { move m => .Windowing(move m) }, { id, on => turn(id, on) })
+            .LockRow => tweaks.lock_row(p, mut v, { id, on => turn(id, on) })
+            .DevicesRow => tweaks.devices_row(p, mut v, { id, on => turn(id, on) })
+            .FileCards => tweaks.files_part(p, s.world, mut v, { move m => .Tweaks(move m) }, { id, on => turn(id, on) })
+            .ScreenRows => tweaks.screen_rows(p, mut v, { id, on => turn(id, on) }, { tool, title, mut v => tool_key_row(s, tool, title, mut v) })
+        } }
+    )
+}
+
+/// A page of the settings that belongs to a feature, or the part of a page that does.
+fn pane(s: State, id: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    match id {
+        "general.updates" | "general.license" => welcome.pane(id, s.welcome, s.prefs, s.world, mut v, { move m => .Welcome(move m) })
+        "panel" => gauges.pane(s.prefs, mut v, { move c => .Set(move c) })
+        "daylight" => clocks.pane(id, s.clocks, s.prefs, s.world, mut v, { move m => .Clocks(move m) })
+        "focus" => outside.pane(id, s.outside, s.prefs, mut v, { move m => .Outside(move m) })
+        "music" => music.pane(id, s.music, s.prefs, mut v, { move m => .Music(move m) }, { mut v =>
+            players.lock_part(s.players, s.prefs, mut v, { move m => .Players(move m) }, { id, on => turn(id, on) })
+        })
+        "sound" => players.pane(id, s.players, s.prefs, mut v, { move m => .Players(move m) }, { id, on => turn(id, on) }, { tool, title, mut v => tool_key_row(s, tool, title, mut v) }, { mut v =>
+            tweaks.sound_part(s.prefs, mut v, { move m => .Tweaks(move m) }, { id, on => turn(id, on) }, { tool, title, mut v => tool_key_row(s, tool, title, mut v) })
+        })
+        "finder" | "input" | "appsSystem" => tweaks.pane(
+            id, s.tweaks, s.prefs, s.world, pics, mut v, { move m => .Tweaks(move m) }, { id, on => turn(id, on) }
+            { tool, title, mut v => tool_key_row(s, tool, title, mut v) }, { id, combo, mut v => recorder(s, id, combo, mut v) }
+        )
+        "tools" => tools_pane(s, pics, mut v)
+        "cleaner" => sweeper.pane(id, s.sweeper, s.prefs, s.world, pics, mut v, { move m => .Sweeper(move m) })
+        "notch" | "notices" => {
+            let combo = notch.saved_key(s.prefs)
+            let taken = combo is .Some(c) && s.settings.keys.system.any({ one => one == c })
+            notch.pane(id, s.prefs, taken, mut v, { move m => .Notch(move m) }, { mut v => recorder(s, notch.KEY_ID, combo, mut v) }, { mut v => trays.pane("claude", s.trays, mut v, { move m => .Trays(move m) }) })
+        }
+        "clipboard" => clips.pane(id, s.clips, s.prefs, s.world, mut v, { move m => .Clips(move m) })
+        "launcher" => palette.pane(
+            s.palette, s.beside(), s.prefs, s.world, mut v, { move m => .Palette(move m) }, { id, on => turn(id, on) }
+            { id, combo, mut v => recorder(s, "${palette.ROW_KEY}${id}", combo, mut v) }
+            { mut v => assistant.pane("launcher.answers", s.assistant, s.prefs, s.world, mut v, { move m => .Assistant(move m) }) }
+            { mut v => clips.pane("snippets", s.clips, s.prefs, s.world, mut v, { move m => .Clips(move m) }) }
+        )
+        "windows" => film.form(mut v, id) { mut v =>
+            switcher.part(s.switcher, s.prefs, mut v, { move m => .Switcher(move m) }, { id, on => turn(id, on) })
+            windowing.pane(s.windowing, s.prefs, s.world, mut v, { move m => .Windowing(move m) }, { id, on => turn(id, on) })
+        }
+        "swoop" => hand.pane(
+            id, s.hand, s.prefs, s.world, mut v, { move m => .Hand(move m) }, { id, on => turn(id, on) }, { id, combo, mut v => recorder(s, id, combo, mut v) }
+            { id, combo => s.settings.keys.warnings(id, combo) }
+        )
+        "dictation" => dictate.pane(id, s.dictate, s.prefs, s.world, mut v, { move m => .Dictate(move m) })
+        "carrier" | "portal" | "wheel" => carrier.pane(id, s.carrier, s.prefs, pics, mut v, { move m => .Carrier(move m) }, { id, on => turn(id, on) })
+        "screenshots" => shots.pane(
+            id, s.shots, s.prefs, s.world, mut v, { move m => .Shots(move m) }, { id, on => turn(id, on) }, { id, combo, mut v => recorder(s, id, combo, mut v) }
+            { id, combo => s.settings.keys.warnings(id, combo) }
+        )
+        "tally" => paper.pane(id, s.paper, s.prefs, s.world, mut v, { move m => .Paper(move m) }, { id, on => turn(id, on) }, { tool, title, mut v => tool_key_row(s, tool, title, mut v) })
+        "icons.assistants" => assistant.pane(id, s.assistant, s.prefs, s.world, mut v, { move m => .Assistant(move m) })
+        _ => {}
+    }
+}

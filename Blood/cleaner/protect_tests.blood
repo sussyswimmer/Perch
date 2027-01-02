@@ -1,0 +1,171 @@
+/// The places that are never offered, and the ones that stay because the user skips them.
+namespace cleaner
+
+const HOME: str = "/Users/you"
+
+/// The real home folder on the real disk.
+fn at_home(ignored: [str]) -> Context needs { std.sys.Fs, Mac } { live_context(ignored, TODAY) }
+
+fn empty_at(paths: [str]) needs { std.sys.Fs } fails { std.sys.IoError } { for path in paths { make(path)? } }
+
+fn found(path: str, bytes: i64 = 5) -> Item {
+    Item { path: path.clone(), title: last_part(path), detail: path.clone(), bytes, chosen: true, confidence: .Certain, category: .Developer }
+}
+
+fn paths_of(rows: [Item]) -> Vec<str> { [r.path.clone() for r in rows] }
+
+test "folders of the system are never touched, and names that only start alike are" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home([])
+        for path in ["/System", "/System/Library/x", "/usr", "/usr/local/bin/brew", "/bin/ls", "/sbin", "/Library/Apple", "/Library/Apple/x", "//System//x", "/System/"] { assert forbidden(path, c) && !movable(path, c) }
+        for path in ["/Systemx", "/usrlocal", "/binary/ls", "/Library/Applex", "/opt/System", "/Users/you/System/x", "/Users/you/usr"] { assert !forbidden(path, c) && movable(path, c) }
+        // A scan of another disk guards both.
+        let other = fake_context("/fx", .None, TODAY)
+        for path in ["/fx/root/System/x", "/fx/root/usr", "/fx/root/private/var/db/x", "/System/x", "/usr"] { assert forbidden(path, other) }
+        assert !forbidden("/fx/root/private/var/dbx", other)
+    }
+}
+
+test "iCloud Drive, keys, mail, messages and photos are never touched" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home([])
+        for name in ["Mobile Documents", "CloudStorage", "Keychains", "Mail", "Messages", "Photos"] {
+            for path in ["$HOME/Library/$name", "$HOME/Library/$name/", "$HOME/Library/$name/a/b", "$HOME/Library/./$name/a", "$HOME/Library//$name"] { assert forbidden(path, c) }
+            for path in ["$HOME/Library/${name}X", "$HOME/Library/Application Support/$name", "$HOME/$name", "/Users/youx/Library/$name"] { assert !forbidden(path, c) }
+        }
+        assert forbidden("$HOME/Pictures/Photos Library.photoslibrary", c)
+        assert forbidden("$HOME/Pictures/Old.PhotosLibrary/database/x", c)
+        assert !forbidden("$HOME/Pictures/Old.photoslibrary-copy/x", c)
+        // Scanning a made-up home does not open up the home of the user who runs it.
+        let other = fake_context("/fx", .None, TODAY)
+        assert forbidden("$HOME/Library/Keychains/login", other) && forbidden("/fx/Library/Keychains/login", other)
+    }
+}
+
+test "a name that reads the same is the same folder, and a mark at the start of a name hides nothing" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home([])
+        // The sign for kelvin is another way to store a K, and the disk takes one for the other.
+        for path in ["$HOME/Library/\u{212A}eychains", "$HOME/Library/\u{212A}eychains/login.keychain-db"] { assert forbidden(path, c) && !movable(path, c) }
+        // An accent or a joiner at the start of a name makes one letter with the slash before it.
+        for mark in ["\u{301}", "\u{3099}", "\u{200D}", "\u{FE0F}"] {
+            for path in ["$HOME/Pictures/Old.photoslibrary/${mark}Data", "$HOME/Pictures/Old.photoslibrary/${mark}Data/x", "$HOME/Library/Keychains/${mark}x", "$HOME/Library/Mail/${mark}/a"] {
+                assert forbidden(path, c) && !movable(path, c)
+            }
+        }
+    }
+}
+
+test "Apple's folders in the Library are never touched, but for the two a rule names" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home([])
+        let library = "$HOME/Library"
+        for path in ["Preferences/com.apple.dock.plist", "Caches/com.apple.Safarix", "Caches/COM.APPLE.x", "Containers/com.apple.mail", "Containers/com.apple.mail/Data/Library", "Group Containers/group.com.apple.notes", "Application Support/x/com.apple.y"] {
+            assert forbidden("$library/$path", c)
+        }
+        for path in ["Caches/com.apple.Safari", "Caches/com.apple.Safari/Cache.db", "Containers/com.apple.mail/Data/Library/Mail Downloads", "Containers/com.apple.mail/Data/Library/Mail Downloads/a.pdf", "Caches/com.applause.x"] {
+            assert !forbidden("$library/$path", c)
+        }
+        assert !forbidden("/Library/Caches/com.apple.x", c)
+    }
+}
+
+test "a path with .. is judged by where it ends" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home([])
+        assert forbidden("/opt/../System/x", c)
+        assert forbidden("$HOME/Library/Caches/../Keychains/a", c)
+        assert forbidden("$HOME/Library/Caches/x/../../Mail", c)
+        assert forbidden("/../usr", c)
+        assert !forbidden("/System/../opt/x", c)
+        assert !movable("$HOME/Library/Caches/..", c) && !movable("$HOME/Downloads/x/..", c)
+        // Both folders are there, and the first is a link: .. is the folder above the place it leads to.
+        empty_at(["$HOME/Library/Keychains/login", "$HOME/Library/Caches/a"])?
+        std.sys.Fs.make_dir_all("$HOME/work")?
+        std.sys.Fs.symlink("$HOME/Library/Caches", "$HOME/work/link")?
+        assert standard("$HOME/work/link/../Keychains") == "$HOME/Library/Keychains"
+        assert forbidden("$HOME/work/link/../Keychains", c)
+    }
+}
+
+test "folders that hold everything else can be emptied but not moved" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home([])
+        for path in [HOME, "$HOME/", "$HOME/Library", "$HOME/Library/Caches", "$HOME/Library/Logs", "$HOME/Library/Anything", "$HOME/Downloads", "$HOME/Applications", "$HOME/.Trash", "/", "/Library", "/Applications"] {
+            assert !forbidden(path, c) && !movable(path, c)
+        }
+        // The Mac reads these as the top of the disk.
+        for path in ["/private/.", "/private/var/..", "/private/../private/."] { assert !movable(path, c) }
+        for path in ["$HOME/Library/Caches/x", "$HOME/Downloads/x", "$HOME/Applications/A.app", "$HOME/.Trash/x", "/Library/Caches", "/Applications/A.app", "$HOME/.npm", "/Users/youx"] { assert movable(path, c) }
+    }
+}
+
+test "the skip list covers a path and all below it, in capitals or not, and not what starts alike" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home(["$HOME/Library/Caches/Spotify", "/opt/Work/", "$HOME/a/../b"])
+        for path in ["$HOME/Library/Caches/Spotify", "$HOME/Library/Caches/Spotify/x", "$HOME/LIBRARY/caches/spotify", "/opt/work/x", "$HOME/b/c", "/opt/./work"] { assert c.skips(path) && c.keeps(path) }
+        for path in ["$HOME/Library/Caches/SpotifyX", "$HOME/Library/Caches/Spot", "/opt/workshop", "$HOME/a"] { assert !c.skips(path) && !c.keeps(path) }
+        // A folder with a skipped one in it has to stay too, or it would take that one along.
+        for path in ["$HOME/Library/Caches", HOME, "/opt", "/"] { assert !c.skips(path) && c.holds_skipped(path) && c.keeps(path) }
+        assert !at_home([]).keeps("/")
+    }
+}
+
+test "the skip list follows links both ways" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        empty_at(["/Volumes/Big/Data/a"])?
+        std.sys.Fs.make_dir_all("$HOME/Library/Caches")?
+        std.sys.Fs.symlink("/Volumes/Big/Data", "$HOME/Library/Caches/Data")?
+        for c in [at_home(["/Volumes/Big/Data"]), at_home(["$HOME/Library/Caches/Data"])] {
+            for path in ["/Volumes/Big/Data/a", "$HOME/Library/Caches/Data", "$HOME/Library/Caches/Data/a"] { assert c.skips(path) }
+        }
+        assert at_home(["/Volumes/Big/Data/a"]).holds_skipped("$HOME/Library/Caches/Data")
+    }
+}
+
+test "every row goes through the guard, whatever rule found it" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home(["$HOME/kept"])
+        let rule = rule_of(.Xcode).get()?
+        let many = Item { members: ["$HOME/r/a", "$HOME/Library/Mail/b", "$HOME/kept/c", "$HOME/r/../r/d"], ..found("$HOME/r", 9) }
+        let rows = settle([found("/System/x"), found("$HOME/small", 1), found("$HOME/kept/x"), found("/opt/x"), many, found("$HOME/Library/Keychains")], rule, c)
+        assert paths_of(rows) == ["$HOME/r", "/opt/x", "$HOME/small"]
+        assert rows[0].members == ["$HOME/r/a", "$HOME/r/../r/d"]
+        // What is outside the home folder never starts ticked.
+        assert [r.chosen for r in rows] == [true, false, true]
+    }
+}
+
+fn starts_ticked(row: Item, rule: Rule, c: Context) -> bool needs { std.sys.Fs } { (settle([row.clone()], rule, c))[0].chosen }
+
+test "only a certain row of a rule that ticks starts ticked" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}) } {
+        let c = at_home([])
+        let rule = rule_of(.Xcode).get()?
+        assert starts_ticked(found("$HOME/x"), rule, c)
+        for sure in [Confidence.Likely, .Unsure, .Admin] { assert !starts_ticked(Item { confidence: sure, ..found("$HOME/x") }, rule, c) }
+        assert !starts_ticked(Item { locked: .Some("In use"), ..found("$HOME/x") }, rule, c)
+        assert !starts_ticked(Item { chosen: false, ..found("$HOME/x") }, rule, c)
+        assert !starts_ticked(found("$HOME/x"), rule_of(.Installers).get()?, c)
+        // What needs an administrator is locked and says so, unless it says something of its own.
+        let admin = rule_of(.SystemCaches).get()?
+        let rows = settle([found("/Library/Caches/a"), Item { locked: .Some(NEEDS_FULL_DISK_ACCESS), ..found("/Library/Caches/b") }], admin, c)
+        assert [r.locked.clone() ?? "" for r in rows] == [NEEDS_ADMINISTRATOR, NEEDS_FULL_DISK_ACCESS]
+        assert rows[0].confidence == .Admin && !rows[0].selectable()
+    }
+}
+
+test "a link to a folder is never looked into or measured" {
+    provide { std.sys.MemFs, Mac.Test(Answers {}), Stop.Never } {
+        empty_at(["$HOME/Documents/letter"])?
+        blob("$HOME/Library/Caches/Tool/x.bin", 5_000_000)?
+        std.sys.Fs.symlink("$HOME/Documents", "$HOME/Library/Caches/Tool/docs")?
+        std.sys.Fs.symlink("$HOME/Documents", "$HOME/Library/Caches/Link")?
+        blob("$HOME/Documents/big", 50_000_000)?
+        assert children("$HOME/Library/Caches/Link") == []
+        assert room_of("$HOME/Library/Caches/Link") == 0
+        assert room_of("$HOME/Library/Caches/Tool") == 5_001_216
+        let rows = run_all([rule_of(.AppCaches).get()?], at_home([]))
+        assert paths_of(rows) == ["$HOME/Library/Caches/Tool"]
+    }
+}

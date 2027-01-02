@@ -1,0 +1,81 @@
+/// The picture for the menu bar, and the words around it.
+namespace clocks
+
+priv fn number_at(bytes: [u8], at: u64) -> u64 {
+    let n = 0u64
+    for i in 0..4u64 { n = n * 256 + bytes[at + i].to_u64() }
+    n
+}
+
+test "the picture is a PNG of two pixels a point" {
+    for style in [daylight.Style.Pie, .Ring, .Dots, .Bar, .ThinBar, .Hours, .Battery] {
+        let png = glyph_png(style, 0.63, 8)
+        let first: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10]
+        assert png[0..8] == first
+        assert number_at(png, 16) == (glyph_width(style) * 2.0).to_u64() && number_at(png, 20) == 36
+        // The last piece has no content, and its check sum is the same in every PNG.
+        assert number_at(png, png.len() - 4) == 0xAE426082
+    }
+    // Another share is another picture, and the same share is the same one.
+    assert glyph_png(.Pie, 0.5, 8) != glyph_png(.Pie, 0.6, 8) && glyph_png(.Pie, 0.5, 8) == glyph_png(.Pie, 0.5, 8)
+}
+
+test "the marks follow the share" {
+    assert glyph_marks(.Dots, 0.5, 8).len() == 8
+    assert glyph_marks(.Hours, 1.0, 20).len() == 24
+    assert glyph_marks(.Ring, 0.0, 8).len() == 1
+}
+
+test "the item in the menu bar stands only while it is wanted" {
+    let w = here("UTC", 0)
+    w.here.now = 1_794_561_600.0
+    let p = prefs.Table.new()
+    let s = demo(w)
+    let .Some(one) = s.watch.clone() else { assert false; return }
+    one.running = true
+    one.settings.menu_bar = false
+    s.watch = .Some(one.clone())
+    assert bar_item(s, p, w) is .None && bar_key(s, p, w) is .None
+    one.settings.menu_bar = true
+    s.watch = .Some(one.clone())
+    let .Some(item) = bar_item(s, p, w) else { assert false; return }
+    assert item.text == "37%" && item.width == 16.0 && !item.idle && item.tip == "Daylight: Workday, 3h 9m left (37%)"
+    // Without the drawing and without words the share stands in.
+    one.settings.menu_graphic = false
+    one.settings.menu_text = .None
+    s.watch = .Some(one.clone())
+    assert (bar_item(s, p, w) ?? BarItem {}).text == "37%"
+    one.now = .None
+    s.watch = .Some(one.clone())
+    assert (bar_item(s, p, w) ?? BarItem {}).text == "–"
+    one.settings.show_while_idle = false
+    let before = bar_key(s, p, w)
+    s.watch = .Some(one)
+    // It keeps its place in the menu bar, though it is not seen.
+    assert bar_item(s, p, w) is .None && bar_key(s, p, w) is .Some(_) && bar_key(s, p, w) != before
+}
+
+test "a name stands in an address the way a query wants it" {
+    assert query_text("Workday") == "Workday" && query_text("Café & More") == "Caf%C3%A9%20&%20More"
+}
+
+priv fn titles(menu: Vec<film.Entry<Msg>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in menu { match e { .Item(it) => out.push(it.title.clone()), .Sub { title, .. } => out.push(title.clone()), .Title(t) => out.push(t.clone()), .Line => out.push("-") } }
+    out
+}
+
+priv fn menu_of(s: State, kind: layout.Kind, label: Option<str>, w: world.World, p: prefs.Table) -> Vec<str> { titles(tile_menu(s, layout.Tile { id: "t", kind, size: .Medium, label: label.clone() }, w, p)) }
+
+test "the menus of the tiles have what the Swift app puts there" {
+    let w = here("UTC", 0)
+    w.here.now = 1_794_561_600.0
+    let p = prefs.Table.new()
+    let s = demo(w)
+    assert menu_of(s, .NumeralClock, .None, w, p) == ["Round Face", "Second Hand", "-"]
+    assert menu_of(s, .NumeralClock, .Some("round"), w, p) == ["Square Face", "Second Hand", "-"]
+    assert menu_of(s, .TimeConverter, .None, w, p) == ["First City", "Second City", "-", daylight.CONVERTER_HELP, "-"]
+    assert menu_of(s, .Pomodoro, .None, w, p) == ["Start", "Skip to Break", "Reset Timer", "-"]
+    assert menu_of(s, .Date, .None, w, p).is_empty()
+    assert menu_of(s, .Daylight, .None, w, p).len() == 6
+}

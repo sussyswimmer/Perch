@@ -1,0 +1,55 @@
+/// The places people ask the time of, and the time zone each is in.
+namespace launcher
+
+/// Names people type that are not the last part of a zone's own name.
+priv const NICKNAMES: [(str, str); 36] = [
+    ("sf", "America/Los_Angeles"), ("san francisco", "America/Los_Angeles"), ("la", "America/Los_Angeles")
+    ("seattle", "America/Los_Angeles"), ("pst", "America/Los_Angeles"), ("pdt", "America/Los_Angeles")
+    ("nyc", "America/New_York"), ("ny", "America/New_York"), ("boston", "America/New_York")
+    ("washington", "America/New_York"), ("est", "America/New_York"), ("edt", "America/New_York")
+    ("cst", "America/Chicago"), ("mst", "America/Denver"), ("ldn", "Europe/London"), ("uk", "Europe/London")
+    ("cet", "Europe/Paris"), ("utc", "UTC"), ("gmt", "UTC"), ("hcmc", "Asia/Ho_Chi_Minh")
+    ("saigon", "Asia/Ho_Chi_Minh"), ("ho chi minh city", "Asia/Ho_Chi_Minh"), ("hanoi", "Asia/Ho_Chi_Minh")
+    ("vietnam", "Asia/Ho_Chi_Minh"), ("beijing", "Asia/Shanghai"), ("china", "Asia/Shanghai")
+    ("delhi", "Asia/Kolkata"), ("mumbai", "Asia/Kolkata"), ("india", "Asia/Kolkata"), ("ist", "Asia/Kolkata")
+    ("japan", "Asia/Tokyo"), ("jst", "Asia/Tokyo"), ("korea", "Asia/Seoul"), ("sgt", "Asia/Singapore")
+    ("germany", "Europe/Berlin"), ("france", "Europe/Paris")
+]
+
+/// Zones by the names people type.
+pub struct Places { ids: std.Map<str, str> }
+
+/// The places of the zones the system knows. Of two with one city the later counts.
+pub fn Places.new(known: [str]) -> Places {
+    let ids: std.Map<str, str> = std.Map.new()
+    for id in known {
+        let city = last_part(id)
+        if !city.is_empty() { ids.insert(std.text.replace(lower(city), "_", " "), id.clone()) }
+    }
+    for (name, id) in NICKNAMES { ids.insert(name.clone(), id.clone()) }
+    Places { ids }
+}
+
+/// "Los_Angeles" of "America/Los_Angeles". Empty parts do not count.
+priv fn last_part(id: str) -> str {
+    let parts = words(id, { l => l == "/" })
+    if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+}
+
+/// A zone with the name it is shown by.
+pub struct Zone { pub name: str, pub zone: time.TimeZone }
+
+/// The zone of a typed place. `open` gives the zone of a name such as "Asia/Tokyo".
+fn Places.zone(p: Places, typed: str, here: almanac.Here, open: |str| -> Option<time.TimeZone>) -> Option<Zone> {
+    let clean = trim(typed)
+    if clean == "here" || clean == "local" { return .Some(Zone { name: here.zone_name.clone(), zone: here.zone.clone() }) }
+    let id = p.ids.get_cloned(clean)?
+    .Some(Zone { zone: open(id)?, name: id })
+}
+
+/// "Los Angeles". The system calls UTC by its older name.
+fn Zone.city(z: Zone) -> str {
+    if z.name == "UTC" { return "GMT" }
+    let part = last_part(z.name)
+    std.text.replace(if part.is_empty() { z.name.clone() } else { part }, "_", " ")
+}

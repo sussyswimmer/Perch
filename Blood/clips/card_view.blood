@@ -1,0 +1,178 @@
+/// A card of the clipboard tab: what was copied, where and when, and what can be done with it.
+namespace clips
+
+/// The cards are as high as the room under the filters.
+const CARD_H: f32 = 78.0
+
+/// How wide a card is.
+fn card_wide(c: Clip) -> f32 { if c.kind == .Color { 104.0 } else { 164.0 } }
+
+/// How long ago something was copied.
+pub fn ago(date: f64, now: f64) -> str {
+    let n = std.num.max(now - date, 0.0).floor().to_i64()
+    if n < 60 { "${n}s ago" } else if n < 3600 { "${n / 60}m ago" } else if n < 86400 { "${n / 3600}h ago" } else { "${n / 86400}d ago" }
+}
+
+/// What is read out for a card.
+pub fn spoken(c: Clip) -> str {
+    match c.kind {
+        .File | .Screenshot => std.text.join([launcher.file_name(p) for p in c.paths.clone() ?? []], ", ")
+        .Image => "Picture"
+        _ => launcher.first(c.text.clone() ?? "", 80).clone()
+    }
+}
+
+/// The picture a card shows, if it has one: its name and where it is.
+fn card_picture(c: Clip, dir: str) -> Option<film.Want> {
+    let path: Option<str> = match c.kind {
+        .Link => if c.preview is .Some(name) { .Some("${dir}/${name}") } else { .None }
+        .Image | .Screenshot => c.file(dir)
+        _ => .None
+    }
+    if path is .Some(one) { .Some(film.Want { name: "clip ${c.id}", source: .File { path: one.clone() }, w: 164.0, h: CARD_H.to_f64() }) } else { .None }
+}
+
+fn State.card<M: std.Storable>(s: State, c: Clip, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let wide = card_wide(c)
+    let over = s.over == c.id || v.hover_within(v.scope_id().child("card"))
+    let edge = if over { film.STRONG } else { film.HAIRLINE }
+    let g = v.open_stack("card", sized(wide, CARD_H))
+    film.cut(mut v, film.Cut { radius: film.RADIUS_L, fill: .Some(ON.fill()), edge: ground_of(c).white(edge) }, { mut v =>
+        s.content(c, wide, pics, mut v)
+        footer(c, w.now(), mut v)
+        let copied = v.spring("copied", if s.copied is .Some(one) && one.0 == c.id { 1.0 } else { 0.0 }, QUICK)
+        if copied > 0.01 {
+            let veil = v.style(ui.Style { bg: .Some(OVER.black(0.7)), opacity: std.num.min(copied, 1.0) })
+            v.row("said", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: veil }) { mut v =>
+                film.symbol(mut v, "symbol", "checkmark", 12.0, film.GROUND, 1.0, 2u8)
+                film.words(mut v, "text", "Copied", 12.0, film.GROUND, 1.0, .Semibold)
+            }
+        }
+    })
+    if over { s.actions(c, mut v, { move m => wrap(move m) }) }
+    v.end(move g)
+    v.on_click(wrap(.Copy { id: c.id.clone(), then: .Card }))
+    v.on_drag({ ev =>
+        let far = (ev.dx * ev.dx + ev.dy * ev.dy).sqrt()
+        match ev.kind {
+            .Start => .Some(wrap(.Press))
+            .Move => if far > SLIP { .Some(wrap(.Drag { id: c.id.clone() })) } else { .None }
+            .End => if far <= SLIP { .Some(wrap(.Copy { id: c.id.clone(), then: .Card })) } else { .None }
+            .Cancel => .None
+        }
+    })
+    v.on_right_click(wrap(.Menu { id: c.id.clone() }))
+    v.describe_label(spoken(c))
+}
+
+/// A picture, which has no one color: what lies over it stays translucent.
+const OVER: film.Ground = film.Ground { color: layout.Rgb { r: 0.5, g: 0.5, b: 0.5 }, solid: false }
+
+/// A press that moves less than this is a click.
+const SLIP: f32 = 4.0
+const QUICK: motion.Token = motion.Token { enter: motion.Spring { duration: 0.12, bounce: 0.0 }, exit: motion.Spring { duration: 0.2, bounce: 0.0 } }
+
+priv fn State.content<M: std.Storable>(s: State, c: Clip, wide: f32, pics: film.Pictures, mut v: ui.View<M>) {
+    let ink = film.paint(film.INK)
+    match c.kind {
+        .Text => v.col("text", at(9.0, 9.0)) { mut v =>
+            let font = film.type_of(11.0)
+            text_lines(mut v, "lines", lines_of(mut v, c.text.clone() ?? "", font, wide - 18.0, 4), ink, font)
+        }
+        .Code => v.col("code", ui.Box { style: v.style(ui.Style { bg: .Some(film.WELL.fill()) }), ..at(8.0, 8.0) }) { mut v =>
+            let font = mono(9.0)
+            let columns = ((wide - 16.0) / std.num.max(v.measure_text("0", font), 1.0)).floor().to_u64()
+            code_rows(mut v, "lines", code_lines(c.text.clone() ?? "", columns, 5), font, film.WELL)
+        }
+        .Color => {
+            let hex = c.text.clone() ?? ""
+            let color = layout.Rgb.hex(hex)
+            v.col("color", ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(color)) }), ..at(9.0, 9.0) }) { mut v =>
+                let on = if color.luminance() > 0.6 { layout.Rgb.grey(0.0) } else { layout.Rgb.grey(1.0) }
+                typed(mut v, "value", hex, film.paint(on), ui.Font { tabular_digits: true, ..film.type_of(11.0, .Semibold) })
+            }
+        }
+        .Link => {
+            if film.picture(mut v, "picture", pics, "clip ${c.id}") {
+                v.decorative()
+                // A flat black veil keeps the words readable over the preview.
+                v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(OVER.black(0.6)) }) })
+                v.decorative()
+            }
+            v.col("link", ui.Box { gap: 3.0, ..at(9.0, 9.0) }) { mut v =>
+                v.row("host", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    film.symbol(mut v, "symbol", "link", 10.0, ON, film.SECONDARY, 2u8)
+                    let host = host_of(c.text.clone() ?? "")
+                    film.words(mut v, "text", film.fitted(mut v, if host == "" { "Link" } else { host }, 10.0, .Semibold, wide - 36.0), 10.0, ON, film.SECONDARY, .Semibold)
+                }
+                let font = film.type_of(11.0, .Medium)
+                text_lines(mut v, "title", lines_of(mut v, c.title.clone() ?? c.text.clone() ?? "", font, wide - 18.0, 3), ink, font)
+            }
+        }
+        .File => {
+            let paths = c.paths.clone() ?? []
+            let first = if paths.is_empty() { "" } else { paths[0].clone() }
+            v.col("file", ui.Box { gap: 4.0, ..at(9.0, 9.0) }) { mut v =>
+                v.icon_styled("icon", first, ui.Size { w: 34.0, h: 34.0 }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+                v.decorative()
+                let font = film.type_of(11.0, .Medium)
+                let name = if paths.len() > 1 { "${paths.len()} files" } else { launcher.file_name(first) }
+                text_lines(mut v, "name", lines_of(mut v, name, font, wide - 18.0, 2, true), ink, font)
+            }
+        }
+        .Image => if film.picture(mut v, "picture", pics, "clip ${c.id}") { v.decorative() }
+        .Screenshot => if film.picture(mut v, "picture", pics, "clip ${c.id}") { v.decorative() } else {
+            v.row("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => film.symbol(mut v, "symbol", "camera.viewfinder", 22.0, ON, film.SECONDARY) }
+        }
+    }
+}
+
+/// What a card's badge and its edge lie on.
+priv fn ground_of(c: Clip) -> film.Ground {
+    match c.kind {
+        .Color => film.Ground { color: layout.Rgb.hex(c.text.clone() ?? ""), solid: false }
+        .Code => film.Ground { solid: false, ..film.WELL }
+        .Image | .Screenshot => OVER
+        _ => film.Ground { solid: false, ..ON }
+    }
+}
+
+/// The badge at the bottom: the star, the app it came from, and when.
+priv fn footer<M: std.Storable>(c: Clip, now: f64, mut v: ui.View<M>) {
+    let under = ground_of(c)
+    v.col("foot place", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+        let chip = v.style(ui.Style { bg: .Some(under.black(0.7)), radius: film.RADIUS_XS, squircle: true, pad: ui.Insets.xy(6.0, 0.0) })
+        v.row("foot", ui.Box { w: .Hug, h: pt(17.0), gap: 4.0, align: .Center, style: chip }) { mut v =>
+            if c.pinned { film.symbol(mut v, "star", "star.fill", 8.0, film.GROUND) }
+            if c.kind == .Screenshot { film.symbol(mut v, "camera", "camera", 8.0, film.GROUND, 1.0, 3u8) }
+            else if c.app is .Some(app) {
+                v.icon_styled("app", app, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+                v.decorative()
+            }
+            film.words(mut v, "when", ago(c.date, now), 9.0, film.GROUND, 1.0, .Semibold)
+        }
+    }
+}
+
+priv fn State.actions<M: std.Storable>(s: State, c: Clip, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let id = c.id.clone()
+    v.row("actions place", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(5.0) }) { mut v =>
+        let pane = ui.Style { border: .Some(film.LIFTED.white(film.STRONG)), ..film.pane_style(film.LIFTED, film.RADIUS_M, ui.Insets.all(4.0)) }
+        v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: 3.0, style: v.style(pane) }) { mut v =>
+            action(mut v, "star", if c.pinned { "star.fill" } else { "star" }, if c.pinned { "Remove the star" } else { "Star" }, wrap(.Star { id: id.clone() }))
+            if c.kind == .Image || c.kind == .Screenshot { action(mut v, "read", "text.viewfinder", "Copy the text in the picture", wrap(.ReadPicture { id: id.clone() })) }
+            action(mut v, "look", "eye", "Preview", wrap(.Look { id: id.clone() }))
+            action(mut v, "copy", "doc.on.doc", "Copy", wrap(.Copy { id: id.clone(), then: .Card }))
+            action(mut v, "delete", "trash", "Delete", wrap(.Delete { id: id.clone() }))
+        }
+    }
+}
+
+priv fn action<M: std.Storable>(mut v: ui.View<M>, key: str, symbol: str, name: str, move msg: M) {
+    let g = v.open_row(key, ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { radius: film.RADIUS_XS, hover_bg: .Some(film.LIFTED.white(film.HOVER)) }), ..sized(20.0, 20.0) })
+    film.symbol(mut v, "symbol", symbol, 9.5, film.LIFTED, 1.0, 2u8)
+    v.end(move g)
+    v.on_click(move msg)
+    v.describe_label(name)
+    film.tip(mut v, name)
+}

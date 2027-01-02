@@ -1,0 +1,91 @@
+/// The tab "mixer" of the menu bar panel: every app with a slider, where the sound goes, and the microphone.
+namespace players
+
+/// The name under which a picture of an app is asked for and drawn.
+fn icon_name(path: str) -> str { "players.app ${path}" }
+
+/// The pictures that the tab needs.
+pub fn tab_pictures(name: str, s: State, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    if name != TAB || !(p.flag(prefs.SOUND_MIXER) || w.demo) { return [] }
+    [film.Want { name: icon_name(a.path), source: .Icon { path: a.path.clone() }, w: 22.0, h: 22.0 } for a in s.listed()]
+}
+
+/// The inside of the tab, 336 wide. `turn` turns a switch of the settings by its name, with its question.
+pub fn tab<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M, settings: |str| -> M) {
+    if name != TAB { return }
+    v.col("players", ui.Box { w: .Fixed { pt: WIDE }, h: .Hug, gap: 12.0 }) { mut v =>
+        section_with(mut v, "apps", "Volume Mixer", "Sound in Settings", settings("sound")) { mut v => s.apps(p, w, pics, mut v, wrap, turn) }
+        if !s.mix.sound.outputs.is_empty() {
+            section(mut v, "output", "Output") { mut v => devices(mut v, s.mix.sound.outputs, s.mix.sound.output, "hifispeaker.fill", { id => wrap(.UseOutput(id)) }) }
+        }
+        section(mut v, "microphone", "Microphone") { mut v =>
+            let muted = s.mix.sound.muted
+            toggle(mut v, "mute", if muted { "mic.slash.fill" } else { "mic.fill" }, "Mute the microphone", muted, wrap(.Mic))
+            if s.mix.sound.inputs.len() > 1 { devices(mut v, s.mix.sound.inputs, s.mix.sound.input, "mic.fill", { id => wrap(.UseInput(id)) }) }
+        }
+    }
+}
+
+priv fn State.apps<M: std.Storable>(s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    if !(p.flag(prefs.SOUND_MIXER) || w.demo) {
+        toggle(mut v, "switch", "slider.horizontal.3", "Volume for each app", false, turn("tool.mixer", true))
+        return
+    }
+    let list = s.listed()
+    if list.is_empty() {
+        sheet(mut v, "none", 10.0, 0.0) { mut v => note(mut v, "note", "speaker.zzz.fill", "Nothing playing") }
+        return
+    }
+    if s.mix.note != "" { note(mut v, "note", "exclamationmark.triangle", s.mix.note) }
+    for a in list {
+        sheet(mut v, a.path, 10.0, 7.0) { mut v => s.app_row(a, pics, mut v, wrap) }
+    }
+}
+
+priv fn State.app_row<M: std.Storable>(s: State, a: Voice, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let level = s.level(a.path)
+    let muted = s.is_muted(a.path)
+    let loud = level > 1.005
+    let share = percent(level)
+    v.row("names", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.row("icon", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 } }) { mut v => let _ = film.picture(mut v, "picture", pics, icon_name(a.path)) }
+        v.decorative()
+        film.words(mut v, "name", film.fitted(mut v, a.name, 13.0, .Medium, 180.0), 13.0, ON, 1.0, .Medium)
+        if !a.playing { film.words(mut v, "quiet", "quiet", 11.0, ON, film.LABEL) }
+        v.spacer("space", .Fill, .Hug)
+        if loud { film.symbol(mut v, "loud", "bolt.fill", 9.0, ON, LOUD) }
+        v.row("share", ui.Box { w: .Hug, h: .Hug, min_w: 40.0, justify: .End }) { mut v =>
+            film.words(mut v, "text", if muted { "Muted" } else { share }, 12.0, ON, if muted { film.LABEL } else if loud { LOUD } else { 1.0 }, .Semibold)
+        }
+    }
+    let path = a.path
+    v.row("level", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        film.slider(mut v, "slider", "Volume of ${a.name}", level, ON, film.Scale { max: 2.0, w: INNER - 64.0, enabled: !muted }, { to => wrap(.Level { path: path.clone(), level: to }) })
+        small_button(mut v, "reset", "arrow.counterclockwise", "Back to 100%", "Set ${a.name} back to 100%", ui.Size { w: 26.0, h: 24.0 }, ON, false, (level - 1.0).abs() >= 0.005, wrap(.Level { path: path.clone(), level: 1.0 }))
+        small_button(mut v, "mute", if muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, if muted { "Unmute" } else { "Mute" }, "${if muted { "Unmute" } else { "Mute" }} ${a.name}", ui.Size { w: 26.0, h: 24.0 }, ON, muted, true, wrap(.Mute { path: path.clone() }))
+    }
+}
+
+/// The devices of one kind. A click uses one.
+priv fn devices<M>(mut v: ui.View<M>, list: [Device], chosen: u32, symbol: str, use_it: |u32| -> M) {
+    sheet(mut v, "devices", 4.0, 2.0) { mut v =>
+        for d in list {
+            let look = ui.Style {
+                radius: film.RADIUS_M, squircle: true, transition: film.ease(), pad: ui.Insets.xy(8.0, 0.0)
+                hover_bg: .Some(ON.white(film.HOVER)), pressed_bg: .Some(ON.white(film.SELECTED))
+            }
+            v.row(d.uid, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style: v.style(look) }) { mut v =>
+                v.row("symbol", ui.Box { w: .Fixed { pt: 18.0 }, h: .Hug, justify: .Center }) { mut v => film.symbol(mut v, "symbol", symbol, 11.0, ON, film.SECONDARY) }
+                film.words(mut v, "name", film.fitted(mut v, d.name, 13.0, .Medium, 240.0), 13.0, ON, 1.0, .Medium)
+                v.spacer("space", .Fill, .Hug)
+                if d.id == chosen { film.symbol(mut v, "chosen", "checkmark", 11.0, ON, 1.0, 3u8) }
+            }
+            v.on_click(use_it(d.id))
+            v.describe_label(d.name)
+            if d.id == chosen { v.describe(ui.SELECTED, "") }
+        }
+    }
+}
+
+/// A share of one as people read it.
+fn percent(share: f64) -> str { "${(share * 100.0).round().to_i64()}%" }

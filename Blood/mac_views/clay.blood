@@ -1,0 +1,374 @@
+/// The clay arrival's pieces: real 3D, drawn by SceneKit, with a soft light from above left, its
+/// shadow on the screen and a little grain in the clay.
+///
+/// SceneKit is loaded only when an arrival is made ready, and every class and name of it is looked
+/// up first. On a Mac without it the caller plays another arrival.
+namespace mac_views
+
+pub extern service Clays {
+    @objc("scene") fn scene(c: objc.ObjcClass) -> mac.Obj
+    @objc("rootNode") fn root(scene: mac.Obj) -> mac.Obj
+    @objc("lightingEnvironment") fn around(scene: mac.Obj) -> mac.Obj
+    @objc("node") fn node(c: objc.ObjcClass) -> mac.Obj
+    @objc("addChildNode:") fn add(n: mac.Obj, child: mac.Obj)
+    @objc("setCamera:") fn set_camera(n: mac.Obj, o: mac.Obj)
+    @objc("setLight:") fn set_light(n: mac.Obj, o: mac.Obj)
+    @objc("setGeometry:") fn set_form(n: mac.Obj, o: mac.Obj)
+    @objc("setPosition:") fn set_at(n: mac.Obj, move p: Three)
+    @objc("setEulerAngles:") fn set_turn(n: mac.Obj, move p: Three)
+    @objc("setScale:") fn set_size(n: mac.Obj, move p: Three)
+    @objc("setHidden:") fn set_hidden(n: mac.Obj, on: bool)
+    @objc("lookAt:") fn look(n: mac.Obj, move p: Three)
+    @objc("setCastsShadow:") fn set_casts(o: mac.Obj, on: bool)
+    @objc("setCategoryBitMask:") fn set_group(o: mac.Obj, bits: u64)
+
+    @objc("camera") fn camera(c: objc.ObjcClass) -> mac.Obj
+    @objc("setFieldOfView:") fn set_field(o: mac.Obj, v: f64)
+    @objc("setProjectionDirection:") fn set_direction(o: mac.Obj, v: i64)
+    @objc("setZNear:") fn set_near(o: mac.Obj, v: f64)
+    @objc("setZFar:") fn set_far(o: mac.Obj, v: f64)
+    @objc("setScreenSpaceAmbientOcclusionIntensity:") fn set_nook(o: mac.Obj, v: f64)
+    @objc("setScreenSpaceAmbientOcclusionRadius:") fn set_nook_reach(o: mac.Obj, v: f64)
+    @objc("setScreenSpaceAmbientOcclusionNormalThreshold:") fn set_nook_lean(o: mac.Obj, v: f64)
+    @objc("setScreenSpaceAmbientOcclusionDepthThreshold:") fn set_nook_depth(o: mac.Obj, v: f64)
+
+    @objc("light") fn light(c: objc.ObjcClass) -> mac.Obj
+    @objc("setType:") fn set_kind(o: mac.Obj, name: mac.Obj)
+    @objc("setIntensity:") fn set_strength(o: mac.Obj, v: f64)
+    @objc("setColor:") fn set_color(o: mac.Obj, color: mac.Obj)
+    @objc("setShadowMode:") fn set_shadow_mode(o: mac.Obj, v: i64)
+    @objc("setShadowRadius:") fn set_shadow_blur(o: mac.Obj, v: f64)
+    @objc("setShadowSampleCount:") fn set_shadow_samples(o: mac.Obj, n: u64)
+    @objc("setShadowMapSize:") fn set_shadow_map(o: mac.Obj, move s: objc.CgSize)
+    @objc("setShadowColor:") fn set_shadow_color(o: mac.Obj, color: mac.Obj)
+    @objc("setAutomaticallyAdjustsShadowProjection:") fn set_shadow_auto(o: mac.Obj, on: bool)
+    @objc("setOrthographicScale:") fn set_spread(o: mac.Obj, v: f64)
+
+    @objc("planeWithWidth:height:") fn plane(c: objc.ObjcClass, width: f64, height: f64) -> mac.Obj
+    @objc("boxWithWidth:height:length:chamferRadius:") fn box(c: objc.ObjcClass, width: f64, height: f64, length: f64, chamfer: f64) -> mac.Obj
+    @objc("sphereWithRadius:") fn ball(c: objc.ObjcClass, radius: f64) -> mac.Obj
+    @objc("shapeWithPath:extrusionDepth:") fn shape(c: objc.ObjcClass, path: mac.Obj, depth: f64) -> mac.Obj
+    @objc("setChamferRadius:") fn set_chamfer(o: mac.Obj, v: f64)
+    @objc("setChamferMode:") fn set_chamfer_mode(o: mac.Obj, v: i64)
+    @objc("setChamferProfile:") fn set_chamfer_profile(o: mac.Obj, path: mac.Obj)
+    @objc("setMaterials:") fn set_skins(o: mac.Obj, list: mac.Obj)
+
+    @objc("material") fn skin(c: objc.ObjcClass) -> mac.Obj
+    @objc("setLightingModelName:") fn set_model(o: mac.Obj, name: mac.Obj)
+    @objc("diffuse") fn diffuse(o: mac.Obj) -> mac.Obj
+    @objc("roughness") fn roughness(o: mac.Obj) -> mac.Obj
+    @objc("metalness") fn metalness(o: mac.Obj) -> mac.Obj
+    @objc("normal") fn normal(o: mac.Obj) -> mac.Obj
+    @objc("setContents:") fn set_contents(o: mac.Obj, v: Option<mac.Obj>)
+    @objc("setWrapS:") fn set_wrap_across(o: mac.Obj, v: i64)
+    @objc("setWrapT:") fn set_wrap_down(o: mac.Obj, v: i64)
+    @objc("setContentsTransform:") fn set_contents_turn(o: mac.Obj, move t: Turn)
+    @objc("setWritesToDepthBuffer:") fn set_writes_depth(o: mac.Obj, on: bool)
+    @objc("setBlendMode:") fn set_blend(o: mac.Obj, v: i64)
+    @objc("setShaderModifiers:") fn set_shaders(o: mac.Obj, table: mac.Obj)
+    @objc("setValue:forKey:") fn set_value(o: mac.Obj, v: mac.Obj, key: mac.Obj)
+    @objc_class("NSDictionary") fn table_cls() -> objc.ObjcClass
+    @objc("dictionaryWithObject:forKey:") fn table(c: objc.ObjcClass, v: mac.Obj, key: mac.Obj) -> mac.Obj
+
+    @objc_class("NSBezierPath") fn path_cls() -> objc.ObjcClass
+    @objc("bezierPath") fn path(c: objc.ObjcClass) -> mac.Obj
+    @objc("bezierPathWithOvalInRect:") fn oval(c: objc.ObjcClass, move r: objc.CgRect) -> mac.Obj
+    @objc("bezierPathWithCGPath:") fn path_of(c: objc.ObjcClass, path: mac.Obj) -> mac.Obj
+    @objc("moveToPoint:") fn go(p: mac.Obj, move to: objc.CgPoint)
+    @objc("appendBezierPathWithArcFromPoint:toPoint:radius:") fn corner(p: mac.Obj, move from: objc.CgPoint, move to: objc.CgPoint, radius: f64)
+    @objc("appendBezierPathWithArcWithCenter:radius:startAngle:endAngle:") fn arc(p: mac.Obj, move middle: objc.CgPoint, radius: f64, from: f64, to: f64)
+    @objc("closePath") fn close(p: mac.Obj)
+    @objc("setFlatness:") fn set_flatness(p: mac.Obj, v: f64)
+}
+
+const SCENE_KIT: std.ffi.CStr = c"/System/Library/Frameworks/SceneKit.framework/SceneKit"
+
+/// The SceneKit classes and names an arrival is built with.
+@derive(Copy)
+struct ClayKinds {
+    scene: objc.ObjcClass
+    node: objc.ObjcClass
+    camera: objc.ObjcClass
+    light: objc.ObjcClass
+    plane: objc.ObjcClass
+    box: objc.ObjcClass
+    ball: objc.ObjcClass
+    shape: objc.ObjcClass
+    skin: objc.ObjcClass
+    batch: objc.ObjcClass
+    sun: mac.Obj
+    sky: mac.Obj
+    physical: mac.Obj
+    matte: mac.Obj
+    fragment: mac.Obj
+}
+
+/// Loads SceneKit and finds everything. Nothing when one of them is missing.
+fn clay_kinds() -> Option<ClayKinds> needs { mac.Loader, Memory, objc.Runtime } {
+    let .Some(sun) = named(SCENE_KIT, c"SCNLightTypeDirectional") else { return .None }
+    let .Some(sky) = named(SCENE_KIT, c"SCNLightTypeAmbient") else { return .None }
+    let .Some(physical) = named(SCENE_KIT, c"SCNLightingModelPhysicallyBased") else { return .None }
+    let .Some(matte) = named(SCENE_KIT, c"SCNLightingModelLambert") else { return .None }
+    let .Some(fragment) = named(SCENE_KIT, c"SCNShaderModifierEntryPointFragment") else { return .None }
+    let found: Vec<objc.ObjcClass> = []
+    for name in [c"SCNScene", c"SCNNode", c"SCNCamera", c"SCNLight", c"SCNPlane", c"SCNBox", c"SCNSphere", c"SCNShape", c"SCNMaterial", c"SCNTransaction"] {
+        if mac.known_class(name) is .Some(c) { found.push(c) }
+    }
+    if found.len() != 10 { return .None }
+    .Some(ClayKinds {
+        scene: found[0], node: found[1], camera: found[2], light: found[3], plane: found[4]
+        box: found[5], ball: found[6], shape: found[7], skin: found[8], batch: found[9]
+        sun, sky, physical, matte, fragment
+    })
+}
+
+/// The pieces that move. The scene owns them; they are good for as long as the scene is.
+@derive(Copy)
+struct ClayParts {
+    scene: mac.Obj
+    eye: mac.Obj
+    sun: mac.Obj
+    envelope: mac.Obj
+    squash: mac.Obj
+    flap: mac.Obj
+    seal: mac.Obj
+    card: mac.Obj
+    crumbs: [mac.Obj; 11]
+}
+
+/// Everything a piece of clay needs besides its shape.
+@derive(Copy)
+struct Potter { k: ClayKinds, grain: Option<mac.Obj>, u: f64 }
+
+/// A clay surface of one color.
+fn Potter.skin(p: Potter, rgb: u32, rough: f64) -> mac.Obj needs { Clays, Layers, mac.Value } {
+    let m = Clays.skin(p.k.skin)
+    Clays.set_model(m, p.k.physical)
+    Clays.set_contents(Clays.diffuse(m), .Some(color_of(Ink { rgb })))
+    Clays.set_contents(Clays.roughness(m), .Some(mac.real(rough)))
+    Clays.set_contents(Clays.metalness(m), .Some(mac.real(0.0)))
+    let n = Clays.normal(m)
+    Clays.set_contents(n, p.grain)
+    Clays.set_strength(n, 0.55)
+    Clays.set_wrap_across(n, 2)
+    Clays.set_wrap_down(n, 2)
+    Clays.set_contents_turn(n, grown(3.0, 0.0, 0.0))
+    m
+}
+
+/// A puffy shape: an outline pushed out to a depth, its edges rounded over. Sizes are in points.
+fn Potter.puffy(p: Potter, path: mac.Obj, depth: f64, chamfer: f64, rgb: u32) -> mac.Obj needs { Clays, Layers, mac.Value } {
+    Clays.set_flatness(path, 0.3)
+    let form = Clays.shape(p.k.shape, path, depth * p.u)
+    Clays.set_chamfer(form, chamfer * p.u)
+    Clays.set_chamfer_mode(form, 0)
+    let edge = Clays.path(Clays.path_cls())
+    Clays.go(edge, objc.CgPoint.new(0.0, 1.0))
+    Clays.arc(edge, objc.CgPoint.new(1.0, 1.0), 1.0, 180.0, 270.0)
+    Clays.set_flatness(edge, 0.02)
+    Clays.set_chamfer_profile(form, edge)
+    Clays.set_skins(form, mac.array_of([p.skin(rgb, 0.86)]))
+    p.node(form)
+}
+
+fn Potter.node(p: Potter, form: mac.Obj) -> mac.Obj needs { Clays } {
+    let n = Clays.node(p.k.node)
+    Clays.set_form(n, form)
+    n
+}
+
+/// A polygon with its corners rounded, in units.
+fn Potter.outline(p: Potter, points: [(f64, f64)], radius: f64) -> mac.Obj needs { Clays } {
+    let path = Clays.path(Clays.path_cls())
+    let at: fn((f64, f64), f64) -> objc.CgPoint = { q, u => objc.CgPoint.new(q.0 * u, q.1 * u) }
+    let n = points.len()
+    Clays.go(path, at(((points[0].0 + points[1].0) / 2.0, (points[0].1 + points[1].1) / 2.0), p.u))
+    for i in 1..n + 1 { Clays.corner(path, at(points[i % n], p.u), at(points[(i + 1) % n], p.u), radius * p.u) }
+    Clays.close(path)
+    path
+}
+
+/// Builds the whole scene for a stage. The scene is owned by the caller.
+fn clay_scene(s: Stage, k: ClayKinds, kit: ClayKit, picture: mac.Obj) -> ClayParts needs { Clays, Drawing, Metals, Pixels, Layers, mac.Value, mac.Text } {
+    let p = Potter { k, grain: mac.Obj.of(kit.grain), u: s.u }
+    let scene = mac.Value.retain(Clays.scene(k.scene))
+    let root = Clays.root(scene)
+    let far = s.height / 2.0 / (15.0 * std.f64.PI / 180.0).tan()
+    let eye = add_eye(k, root, s, far)
+    let around = Clays.around(scene)
+    Clays.set_contents(around, mac.Obj.of(kit.studio))
+    Clays.set_strength(around, 0.55)
+    let sun = add_lights(k, root, s, far)
+    add_table(k, root, s)
+    let (envelope, squash, flap, seal) = add_envelope(p, root)
+    ClayParts { scene, eye, sun, envelope, squash, flap, seal, card: add_card(p, root, s, picture), crumbs: add_crumbs(p, root) }
+}
+
+/// The eye sees the table, where z is 0, at exactly the size of the screen in points.
+fn add_eye(k: ClayKinds, root: mac.Obj, s: Stage, far: f64) -> mac.Obj needs { Clays } {
+    let camera = Clays.camera(k.camera)
+    Clays.set_field(camera, 30.0)
+    Clays.set_direction(camera, 0)
+    Clays.set_near(camera, far * 0.2)
+    Clays.set_far(camera, far * 2.0)
+    Clays.set_nook(camera, 0.9)
+    Clays.set_nook_reach(camera, 9.0 * s.u)
+    Clays.set_nook_lean(camera, 0.3)
+    Clays.set_nook_depth(camera, 0.08)
+    let eye = Clays.node(k.node)
+    Clays.set_camera(eye, camera)
+    Clays.set_at(eye, Three { x: s.width / 2.0, y: s.height / 2.0, z: far })
+    Clays.add(root, eye)
+    eye
+}
+
+/// One warm light from above left and in front, with a soft shadow on the table, and a cool one
+/// from everywhere so nothing goes black. Returns the first.
+fn add_lights(k: ClayKinds, root: mac.Obj, s: Stage, far: f64) -> mac.Obj needs { Clays, Layers } {
+    let sun = Clays.light(k.light)
+    Clays.set_kind(sun, k.sun)
+    Clays.set_strength(sun, 950.0)
+    Clays.set_color(sun, color_of(Ink {}))
+    Clays.set_casts(sun, true)
+    Clays.set_shadow_mode(sun, 0)
+    Clays.set_shadow_blur(sun, 26.0)
+    Clays.set_shadow_samples(sun, 32)
+    // Sharp on the whole screen; the small screens in the settings need far less.
+    let side = (s.width.max(s.height) * 2.0).max(1024.0).min(4096.0)
+    Clays.set_shadow_map(sun, objc.CgSize.new(side, side))
+    Clays.set_shadow_color(sun, color_of(Ink { rgb: 0, alpha: 0.46 }))
+    Clays.set_shadow_auto(sun, false)
+    Clays.set_spread(sun, s.width.max(s.height) * 0.6)
+    Clays.set_near(sun, 1.0)
+    Clays.set_far(sun, far * 3.0)
+    let (x, y) = (s.width / 2.0, s.height / 2.0)
+    let holder = Clays.node(k.node)
+    Clays.set_light(holder, sun)
+    Clays.set_at(holder, Three { x: x - 0.55 * far, y: y + 0.75 * far, z: 0.9 * far })
+    Clays.look(holder, Three { x, y })
+    Clays.add(root, holder)
+    let sky = Clays.light(k.light)
+    Clays.set_kind(sky, k.sky)
+    Clays.set_strength(sky, 90.0)
+    Clays.set_color(sky, Layers.color(Layers.color_cls(), 0.9, 0.93, 1.0, 1.0))
+    Clays.set_group(sky, 1)
+    let second = Clays.node(k.node)
+    Clays.set_light(second, sky)
+    Clays.add(root, second)
+    sun
+}
+
+/// Draws nothing where the light falls and black, part clear, where something is in the way.
+const SHADOW_ONLY: str = r#"#pragma arguments
+float peak;
+#pragma body
+float lit = _lightingContribution.diffuse.g;
+float shade = clamp(1.0 - lit / peak, 0.0, 1.0);
+_output.color = float4(0.0, 0.0, 0.0, shade);
+"#
+
+/// The table is the screen itself: only the shadows on it are seen.
+fn add_table(k: ClayKinds, root: mac.Obj, s: Stage) needs { Clays, Layers, mac.Value, mac.Text } {
+    let plane = Clays.plane(k.plane, s.width * 3.0, s.height * 3.0)
+    let m = Clays.skin(k.skin)
+    Clays.set_model(m, k.matte)
+    Clays.set_contents(Clays.diffuse(m), .Some(color_of(Ink {})))
+    Clays.set_writes_depth(m, false)
+    Clays.set_blend(m, 0)
+    Clays.set_shaders(m, Clays.table(Clays.table_cls(), word(SHADOW_ONLY), k.fragment))
+    // How bright the table is where nothing is in the way: the light's strength and its slant.
+    let slant = 0.9 / (0.55f64 * 0.55 + 0.75 * 0.75 + 0.9 * 0.9).sqrt()
+    Clays.set_value(m, mac.real(0.95 * slant), word("peak"))
+    Clays.set_skins(plane, mac.array_of([m]))
+    let n = Clays.node(k.node)
+    Clays.set_form(n, plane)
+    Clays.set_at(n, Three { x: s.width / 2.0, y: s.height / 2.0 })
+    Clays.set_casts(n, false)
+    Clays.set_group(n, 2)
+    Clays.add(root, n)
+}
+
+/// The envelope, the part inside it that is pressed, its flap, and the seal on the flap. Its origin
+/// is the middle of its back, on the table.
+fn add_envelope(p: Potter, root: mac.Obj) -> (mac.Obj, mac.Obj, mac.Obj, mac.Obj) needs { Clays, Drawing, Pixels, Layers, mac.Value } {
+    let (w, h) = (CLAY_WIDE, CLAY_TALL)
+    let (envelope, squash, flap, seal) = (Clays.node(p.k.node), Clays.node(p.k.node), Clays.node(p.k.node), Clays.node(p.k.node))
+    Clays.add(root, envelope)
+    Clays.add(envelope, squash)
+    let back = p.puffy(p.outline([(-w / 2.0, -h / 2.0), (w / 2.0, -h / 2.0), (w / 2.0, h / 2.0), (-w / 2.0, h / 2.0)], 26.0), 26.0, 11.0, 0xE7CFAE)
+    p.place(squash, back, 0.0, 13.0)
+    let pocket = p.puffy(p.outline([
+        (-w / 2.0, -h / 2.0), (w / 2.0, -h / 2.0), (w / 2.0, h / 2.0 - 20.0), (0.0, -h * 0.06), (-w / 2.0, h / 2.0 - 20.0)
+    ], 22.0), 10.0, 4.6, 0xF6EBDB)
+    p.place(squash, pocket, 0.0, 41.0)
+    // The flap turns on its top edge, which sits on the front of the back.
+    p.place(squash, flap, h / 2.0, 27.0)
+    p.place(flap, p.puffy(p.outline([(-w / 2.0, 0.0), (w / 2.0, 0.0), (0.0, -h * 0.66)], 24.0), 10.0, 4.6, 0xF1AE6C), 0.0, 25.0)
+    // The seal is at the tip of the flap, with Perch's bird pressed into it.
+    p.place(flap, seal, -h * 0.66 + 36.0, 35.0)
+    Clays.add(seal, p.puffy(Clays.oval(Clays.path_cls(), objc.CgRect.new(-31.0 * p.u, -31.0 * p.u, 62.0 * p.u, 62.0 * p.u)), 9.0, 4.4, 0xDE5440))
+    if bird_path(34.0 * p.u) is .Some(bird) {
+        p.place(seal, p.puffy(Clays.path_of(Clays.path_cls(), bird), 3.0, 1.3, 0xEE7460), 0.0, 5.0)
+        Pixels.let_go(bird)
+    }
+    (envelope, squash, flap, seal)
+}
+
+fn Potter.place(p: Potter, parent: mac.Obj, n: mac.Obj, y: f64, z: f64) needs { Clays } {
+    Clays.set_at(n, Three { y: y * p.u, z: z * p.u })
+    Clays.add(parent, n)
+}
+
+/// The card: a clay tile with the picture on its face, in a white edge.
+fn add_card(p: Potter, root: mac.Obj, s: Stage, picture: mac.Obj) -> mac.Obj needs { Clays, Drawing, Metals, Pixels, Layers, mac.Value, mac.Text } {
+    let slab = Clays.box(p.k.box, s.card_width, s.card_height, 9.0 * p.u, 4.0 * p.u)
+    let face = p.skin(0xFBF6EE, 0.55)
+    let print = framed_picture(picture, s.card_width, s.card_height, s.edge)
+    Clays.set_contents(Clays.diffuse(face), print)
+    if print is .Some(o) { Pixels.let_go(o) }
+    let side = p.skin(0xF7F0E4, 0.86)
+    Clays.set_skins(slab, mac.array_of([face, side, side, side, side, side]))
+    let card = Clays.node(p.k.node)
+    Clays.add(card, p.node(slab))
+    Clays.add(root, card)
+    card
+}
+
+/// Crumbs of clay thrown up where the envelope lands.
+fn add_crumbs(p: Potter, root: mac.Obj) -> [mac.Obj; 11] needs { Clays, Layers, mac.Value } {
+    let inks = [0xF1AE6Cu32, 0xDE5440, 0x8DC3E6, 0xA5D8B6, 0xF4D77B, 0xF6EBDB]
+    let out = [root; 11]
+    for i in 0..CRUMBS {
+        let form = Clays.ball(p.k.ball, crumb(i).size * p.u)
+        Clays.set_skins(form, mac.array_of([p.skin(inks[i % 6], 0.86)]))
+        let n = p.node(form)
+        Clays.set_hidden(n, true)
+        Clays.add(root, n)
+        out[i] = n
+    }
+    out
+}
+
+/// Puts everything where it is at a moment of the arrival, all in one step.
+fn ClayParts.pose(parts: ClayParts, k: ClayKinds, p: ClayPose) needs { Clays, Layers } {
+    Layers.begin(k.batch)
+    Layers.set_still(k.batch, true)
+    put_piece(parts.envelope, p.envelope)
+    Clays.set_size(parts.squash, p.squash)
+    Clays.set_size(parts.seal, p.seal.size)
+    Clays.set_hidden(parts.seal, p.seal.hidden)
+    Clays.set_turn(parts.flap, Three { x: p.flap })
+    put_piece(parts.card, p.card)
+    for i in 0..CRUMBS { put_piece(parts.crumbs[i], p.crumbs[i]) }
+    Clays.set_shadow_color(parts.sun, color_of(Ink { rgb: 0, alpha: p.shade }))
+    Clays.set_shadow_blur(parts.sun, p.blur)
+    Layers.commit(k.batch)
+}
+
+fn put_piece(n: mac.Obj, p: Pose) needs { Clays } {
+    Clays.set_hidden(n, p.hidden)
+    if p.hidden { return }
+    Clays.set_at(n, p.at)
+    Clays.set_turn(n, p.turn)
+    Clays.set_size(n, p.size)
+}

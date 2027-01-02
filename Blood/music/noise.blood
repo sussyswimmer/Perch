@@ -1,0 +1,130 @@
+/// The background sounds, sample by sample, made from noise. No audio files.
+namespace music
+
+@derive(Copy, Eq, Show)
+pub enum Sound { Rain, Waves, Fire, Wind, Cafe }
+
+pub const SOUNDS: [Sound; 5] = [.Rain, .Waves, .Fire, .Wind, .Cafe]
+
+/// The word it is saved as.
+pub fn Sound.name(s: Sound) -> str { match s { .Rain => "rain", .Waves => "waves", .Fire => "fire", .Wind => "wind", .Cafe => "cafe" } }
+
+pub fn Sound.title(s: Sound) -> str { match s { .Rain => "Rain", .Waves => "Waves", .Fire => "Fire", .Wind => "Wind", .Cafe => "Café" } }
+
+pub fn Sound.of(name: str) -> Sound {
+    for s in SOUNDS { if s.name() == name { return s } }
+    .Rain
+}
+
+priv const VOICES: u64 = 7
+
+pub struct Synth {
+    sound: Sound
+    rate: f32
+    seed: u64 = 0x2545_F491_4F6C_DD1Du64
+    low: f32 = 0.0
+    brown: f32 = 0.0
+    last: f32 = 0.0
+    crackle: f32 = 0.0
+    time: f32 = 0.0
+    // The voices of the café: how loud each is and is heading, when it next changes, and the state of the
+    // resonance that shapes it.
+    level: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    goal: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    clock: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    turn: [f32; 7] = [0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99]
+    a: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    b: [f32; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+}
+
+pub fn Synth.new(sound: Sound, rate: f64) -> Synth { Synth { sound, rate: rate.to_f32() } }
+
+priv const ROUND: f32 = 6.2831855
+
+priv fn Synth.white(mut s: Synth) -> f32 {
+    s.seed = s.seed ^ s.seed << 13
+    s.seed = s.seed ^ s.seed >> 7
+    s.seed = s.seed ^ s.seed << 17
+    (s.seed % 2_000_001).to_f32() / 1_000_000.0 - 1.0
+}
+
+/// How high the waves and how strong the wind are at a time, from 0 to 1.
+fn swell_at(time: f32) -> f32 { 0.5 + 0.5 * (ROUND * 0.11 * time).sin() }
+fn gust_at(time: f32) -> f32 { 0.5 + 0.5 * (ROUND * 0.07 * time + (ROUND * 0.023 * time).sin() * 2.0).sin() }
+
+/// The seconds of a sound that are made, to be repeated. The waves and the wind are back where they began
+/// by then, so they keep their rhythm. In the café a voice or a cup would be known again, so it takes longer.
+pub fn Sound.piece(s: Sound) -> f64 {
+    match s { .Waves => 4.0 / 0.11, .Wind => 43.1, .Cafe => 90.0, _ => 32.0 }
+}
+
+/// The next sample, from -1 to 1.
+pub fn Synth.next(mut s: Synth) -> f32 {
+    s.time += 1.0 / s.rate
+    let noise = s.white()
+    // Brown noise: a leaky running sum of white noise.
+    s.brown = (s.brown + noise * 0.02) * 0.998
+    match s.sound {
+        .Rain => {
+            // Hiss with the lowest rumble taken out, plus a softer layer underneath.
+            s.low += 0.18 * (noise - s.low)
+            let hiss = noise - s.last * 0.85
+            s.last = noise
+            hiss * 0.29 + s.low * 0.54
+        }
+        .Waves => {
+            // Brown noise that swells and falls back about every nine seconds.
+            let swell = swell_at(s.time)
+            s.low += 0.05 * (noise - s.low)
+            s.brown * 1.6 * (0.2 + 0.8 * swell * swell) + s.low * 0.075 * swell
+        }
+        .Fire => {
+            // A low roar with short random pops.
+            if s.white() > 0.9993 { s.crackle = 1.0 }
+            s.crackle = s.crackle * 0.9965
+            s.brown * 1.35 + noise * s.crackle * s.crackle * 0.3
+        }
+        .Wind => {
+            // Brown noise through a filter that opens and closes slowly.
+            let gust = gust_at(s.time)
+            s.low += (0.01 + 0.05 * gust) * (noise - s.low)
+            (s.brown * 1.2 + s.low * 0.68) * (0.35 + 0.65 * gust)
+        }
+        .Cafe => s.cafe()
+    }
+}
+
+/// A room of people talking. Each voice is noise through a resonance that wanders the way a mouth does,
+/// loud and quiet in the rhythm of syllables, with pauses. Under it the hum of the room; now and then a
+/// cup is set down.
+priv fn Synth.cafe(mut s: Synth) -> f32 {
+    let murmur: f32 = 0.0
+    let ring: f32 = 0.992
+    for v in 0..VOICES {
+        s.clock[v] = s.clock[v] - 1.0 / s.rate
+        if s.clock[v] <= 0.0 {
+            s.goal[v] = if s.white().abs() > 0.3 { 0.35 + s.white().abs() * 0.65 } else { 0.0 }
+            s.clock[v] = 0.07 + s.white().abs() * 0.2
+            let pitch = 250.0 + s.white().abs() * 620.0 + v.to_f32() * 45.0
+            s.turn[v] = (ROUND * pitch / s.rate).cos()
+        }
+        s.level[v] = s.level[v] + (s.goal[v] - s.level[v]) * 0.0015
+        let out = s.white() * (1.0 - ring) * 5.0 + 2.0 * ring * s.turn[v] * s.a[v] - ring * ring * s.b[v]
+        s.b[v] = s.a[v]
+        s.a[v] = out
+        murmur += out * s.level[v]
+    }
+    if s.white() > 0.99998 { s.crackle = 1.0 }
+    s.crackle = s.crackle * 0.999
+    // Brought to the level of the other sounds, with the loudest moments rounded off.
+    let mix = murmur * 0.5 + s.brown * 0.5 + (ROUND * 2350.0 * s.time).sin() * s.crackle * s.crackle * 0.05
+    (mix * 0.24).tanh() * 0.95
+}
+
+/// So many samples of a sound.
+pub fn samples_of(sound: Sound, rate: f64, count: u64) -> Vec<f32> {
+    let synth = Synth.new(sound, rate)
+    let out: Vec<f32> = []
+    for _ in 0..count { out.push(synth.next()) }
+    out
+}

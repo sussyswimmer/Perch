@@ -1,0 +1,44 @@
+/// The camera mirror: a small window over the others that shows the camera, to check how one looks
+/// before a call. Nothing is recorded or kept.
+namespace shots_mac
+
+/// The window, and the view that holds the camera.
+@derive(Copy, Eq)
+struct Mirror { panel: mac.Obj, view: mac_views.Native, side: f64, circle: bool }
+
+priv const MIRROR_STYLE: u64 = 128
+
+/// Nothing when there is no camera.
+fn open_mirror(at: place.Rect, circle: bool, door: mac.Door, mark: u32) -> Option<Mirror> needs { Panels } {
+    mac.pooled() {
+        let .Some(view) = mac_views.camera(door.box, door.tag(mark)) else { return .None }
+        let w = panel(mac_views.Films.panel_cls(), at, MIRROR_STYLE)
+        let root = mac_views.Views.init(mac_views.Views.alloc(mac_views.Views.cls()), objc.CgRect.new(0.0, 0.0, at.w, at.h))
+        mac_views.Films.set_content(w, root)
+        mac.Value.release(root)
+        let _ = mac_views.fill_in(root, view, .Over)
+        let made = Mirror { panel: w, view, side: at.w, circle }
+        made.shape()
+        // It never takes the keys.
+        mac_views.Films.bring(w)
+        mac_views.run_camera(view, true)
+        .Some(made)
+    }
+}
+
+/// Another size or outline. The lower left corner stays where it is.
+fn Mirror.reshaped(m: Mirror, side: f64, circle: bool) -> Mirror needs { Panels } {
+    if m.side == side && m.circle == circle { return m }
+    let now = mac.Windows.frame(m.panel)
+    Pins.set_frame(m.panel, objc.CgRect.new(now.origin.x, now.origin.y, side, side), true)
+    let out = Mirror { side, circle, ..m }
+    out.shape()
+    out
+}
+
+priv fn Mirror.shape(m: Mirror) needs { Panels } { mac_views.shape_camera(m.view, m.side, m.circle, film.RADIUS_XL.to_f64()) }
+
+fn Mirror.close(m: Mirror) needs { Panels } {
+    mac_views.remove(m.view)
+    shut(m.panel)
+}

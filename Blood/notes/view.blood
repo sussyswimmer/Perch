@@ -1,0 +1,101 @@
+/// The notes window: a header with the note's title, the text, and a line with its words and its date.
+///
+/// On a Mac the text is a native view that the Mac half puts over the middle (`GAPS`), so input
+/// methods, undo and spelling behave as in any other app. In pictures the text is drawn here.
+namespace notes
+
+/// The size of the window at first, and the least it can have.
+pub const SIZE: ui.Size = ui.Size { w: 360.0, h: 420.0 }
+pub const LEAST: ui.Size = ui.Size { w: 260.0, h: 200.0 }
+/// Where the list of notes opens, from the upper left corner.
+pub const MENU_AT: (f64, f64) = (38.0, 28.0)
+
+const HEADER: f32 = 30.0
+const FOOTER: f32 = 24.0
+/// The header up to the title: the window's edge, the close button and the space after it.
+const BEFORE_TITLE: f32 = 38.0
+const BUTTON: f32 = 24.0
+
+/// How far the text stays from the edges of the window.
+pub struct Gaps {
+    pub left: f64 = 10.0
+    pub top: f64 = 38.5
+    pub right: f64 = 10.0
+    pub bottom: f64 = 24.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Win { Pad }
+
+/// The window while it is open, and the timers of the next save.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.open {
+        let kind = runner.WindowKind.FloatingPanel { size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo }
+        sh.window_with(win(.Pad), "Notes", runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.Close))
+    }
+    if s.save_at != 0.0 { sh.every("notes save", std.time.millis(200), wrap(.Tick)) }
+    if s.track.again != 0.0 { sh.every("notes again", std.time.seconds(1), wrap(.Tick)) }
+}
+
+pub fn draw<M: std.Storable>(_win: Win, s: State, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let on = film.GROUND
+    v.key(.Char { ch: 110u32 }, ui.Mods { cmd: true }, wrap(.Add { text: "" }))
+    v.col("pad", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(on.fill()) }) }) { mut v =>
+        v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER } }) { mut v =>
+            ground(mut v, { move m => wrap(move m) })
+            s.header(on, mut v, { move m => wrap(move m) })
+        }
+        film.rule(mut v, "rule", on)
+        v.col("text", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: 15.0, top: 8.0, right: 15.0 }, clip_children: true }) }) { mut v =>
+            if w.demo { s.sheet(mut v) }
+        }
+        v.stack("footer", ui.Box { w: .Fill, h: .Fixed { pt: FOOTER } }) { mut v =>
+            ground(mut v, { move m => wrap(move m) })
+            s.footer(on, w, mut v)
+        }
+    }
+}
+
+/// A part of the window to carry it by.
+priv fn ground<M: std.Storable>(mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.rect("ground", ui.Box { w: .Fill, h: .Fill })
+    v.on_drag({ ev => if ev.kind == .Start { .Some(wrap(.Carry)) } else { .None } })
+    v.decorative()
+}
+
+priv fn State.header<M: std.Storable>(s: State, on: film.Ground, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let title = match s.shown() { .Some(n) => n.title(), .None => "Notes" }
+    let room = v.width() - BEFORE_TITLE - 12.0 - 4.0 - 6.0 - BUTTON - 6.0 - BUTTON - 10.0
+    v.row("controls", ui.Box { w: .Fill, h: .Fill, align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: BEFORE_TITLE, right: 10.0 } }), gap: 6.0 }) { mut v =>
+        v.row("title", ui.Box { h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center }) { mut v =>
+            let name = film.fitted(mut v, title, 12.0, .Semibold, room)
+            film.words(mut v, "name", name, 12.0, on, 1.0, .Semibold)
+            film.symbol(mut v, "arrow", "chevron.down", 8.0, on, 1.0, 3u8)
+        }
+        v.on_click(wrap(.Menu))
+        v.describe_label("Choose a note")
+        v.spacer("between", .Fill, .Fixed { pt: 1.0 })
+        film.icon_button(mut v, "new", "plus", "New Note", on, BUTTON, wrap(.Add { text: "" }))
+        film.tip(mut v, "New Note")
+        film.icon_button(mut v, "delete", "trash", "Delete This Note", on, BUTTON, wrap(.Delete { id: s.current.clone() }))
+        film.tip(mut v, "Delete This Note")
+    }
+}
+
+priv fn State.footer<M>(s: State, on: film.Ground, w: world.World, mut v: ui.View<M>) {
+    let n = word_count(s.text())
+    v.row("facts", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, style: v.style(ui.Style { pad: ui.Insets.xy(14.0, 0.0) }) }) { mut v =>
+        film.number(mut v, "words", if n == 1 { "1 word" } else { "${n} words" }, 10.5, on, film.LABEL)
+        if s.shown() is .Some(note) {
+            film.number(mut v, "date", almanac.date_text(note.date, w.here.zone, w.here.dates, w.here.dates.both), 10.5, on, film.LABEL)
+        }
+    }
+}
+
+/// The text drawn by hand, for pictures.
+priv fn State.sheet<M>(s: State, mut v: ui.View<M>) {
+    let look = v.style(ui.Style { color: .Some(film.paint(film.INK)), font: film.type_of(14.0, .Regular) })
+    let lines = s.text().split("\n")
+    for i in 0..lines.len() { v.row_ix(i, ui.Box { h: .Fixed { pt: 20.0 }, align: .Center }) { mut v => v.text("text", lines[i], look) } }
+}

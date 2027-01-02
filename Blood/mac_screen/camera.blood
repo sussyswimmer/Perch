@@ -1,0 +1,149 @@
+/// The camera as a mirror. Nothing is recorded or kept.
+namespace mac_screen
+
+pub shareable extern service Camera {
+    @objc_class("AVCaptureDevice") fn device_cls() -> objc.ObjcClass
+    @objc("authorizationStatusForMediaType:") fn access(c: objc.ObjcClass, kind: mac.Obj) -> i64
+    @objc("requestAccessForMediaType:completionHandler:") fn ask(c: objc.ObjcClass, kind: mac.Obj, done: objc.ObjcBlock<fn(bool) -> ()>)
+    @objc_block("repeatable") fn on_choice(f: (bool) -> ()) -> objc.ObjcBlock<fn(bool) -> ()>
+    @objc("defaultDeviceWithMediaType:") fn device(c: objc.ObjcClass, kind: mac.Obj) -> Option<mac.Obj>
+    @objc_class("AVCaptureDeviceInput") fn input_cls() -> objc.ObjcClass
+    @objc("deviceInputWithDevice:error:") fn input(c: objc.ObjcClass, device: mac.Obj, error: u64) -> Option<mac.Obj>
+    @objc_class("AVCaptureSession") fn session_cls() -> objc.ObjcClass
+    @objc("new") fn fresh(c: objc.ObjcClass) -> mac.Obj
+    @objc("canAddInput:") fn takes(session: mac.Obj, input: mac.Obj) -> bool
+    @objc("addInput:") fn add(session: mac.Obj, input: mac.Obj)
+    @objc("startRunning") fn start(session: mac.Obj)
+    @objc("stopRunning") fn stop(session: mac.Obj)
+    @objc_class("AVCaptureVideoPreviewLayer") fn layer_cls() -> objc.ObjcClass
+    @objc("layerWithSession:") fn layer(c: objc.ObjcClass, session: mac.Obj) -> mac.Obj
+    @objc("setVideoGravity:") fn set_fit(layer: mac.Obj, how: mac.Obj)
+    @objc("connection") fn connection(layer: mac.Obj) -> Option<mac.Obj>
+    @objc("isVideoMirroringSupported") fn can_mirror(connection: mac.Obj) -> bool
+    @objc("setAutomaticallyAdjustsVideoMirroring:") fn set_own_choice(connection: mac.Obj, on: bool)
+    @objc("setVideoMirrored:") fn set_mirrored(connection: mac.Obj, on: bool)
+}
+
+/// The layers of a window. For the loop only.
+pub extern service Layers {
+    @objc("contentView") fn content(window: mac.Obj) -> Option<mac.Obj>
+    @objc("setWantsLayer:") fn use_layers(view: mac.Obj, on: bool)
+    @objc("layer") fn of_view(view: mac.Obj) -> Option<mac.Obj>
+    @objc("bounds") fn bounds(o: mac.Obj) -> objc.CgRect
+    @objc("setFrame:") fn set_frame(layer: mac.Obj, move to: objc.CgRect)
+    @objc("setAutoresizingMask:") fn set_grows(layer: mac.Obj, how: u32)
+    @objc("addSublayer:") fn add(layer: mac.Obj, other: mac.Obj)
+    @objc("removeFromSuperlayer") fn remove(layer: mac.Obj)
+    @objc("setCornerRadius:") fn set_corner(layer: mac.Obj, radius: f64)
+    @objc("setCornerCurve:") fn set_curve(layer: mac.Obj, curve: mac.Obj)
+    @objc("setMasksToBounds:") fn set_cut(layer: mac.Obj, on: bool)
+    @objc("invalidateShadow") fn new_shadow(window: mac.Obj)
+}
+
+/// What the person allowed.
+@derive(Copy, Eq, Show)
+pub enum CameraAccess {
+    /// Never asked.
+    Open
+    Allowed
+    /// Refused, or not allowed on this Mac at all.
+    Refused
+}
+
+priv const VIDEO: str = "vide"
+
+/// Whether Perch may use the camera. Never shows anything. On any thread.
+pub fn camera_access() -> CameraAccess needs { Camera, mac.Text } {
+    let .Some(kind) = mac.ns(VIDEO) else { return .Refused }
+    match Camera.access(Camera.device_cls(), kind) { 0 => .Open, 3 => .Allowed, _ => .Refused }
+}
+
+/// Asks for the camera; macOS shows its question only the first time. A note with `tag` brings the
+/// answer for `camera_allowed`. Perch's bundle has to say what the camera is for, or macOS ends
+/// Perch. For the loop only.
+pub fn ask_camera(tag: u32, box: mac.Inbox) needs { Camera, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(kind) = mac.ns(VIDEO) else { return }
+    let done = Camera.on_choice() { given => answer(box, tag, .Some(mac.yes_no(given)), .None) }
+    Camera.ask(Camera.device_cls(), kind, done)
+    objc.block_release(move done)
+}
+
+/// The answer a note of `ask_camera` brings. Ends the note. On any thread.
+pub fn camera_allowed(note: mac.Note) -> bool needs { mac.Value } {
+    defer let_go(note)
+    match mac.Obj.of(note.b) { .Some(given) => mac.Value.bool_of(given), .None => false }
+}
+
+/// The camera's picture in a window. Copies name the same one.
+@derive(Copy, Eq)
+pub struct Mirror { session: mac.Obj, layer: mac.Obj, window: mac.Obj }
+
+priv fn camera_session() -> Option<mac.Obj> needs { Camera, mac.Value, mac.Text } {
+    let .Some(kind) = mac.ns(VIDEO) else { return .None }
+    let .Some(device) = Camera.device(Camera.device_cls(), kind) else { return .None }
+    let .Some(input) = Camera.input(Camera.input_cls(), device, 0) else { return .None }
+    let session = Camera.fresh(Camera.session_cls())
+    if !Camera.takes(session, input) {
+        mac.Value.release(session)
+        return .None
+    }
+    Camera.add(session, input)
+    .Some(session)
+}
+
+/// A layer that fills its place with the camera's picture, mirrored where the camera can.
+priv fn mirror_layer(session: mac.Obj) -> mac.Obj needs { Camera, mac.Text } {
+    let layer = Camera.layer(Camera.layer_cls(), session)
+    if mac.ns("AVLayerVideoGravityResizeAspectFill") is .Some(fill) { Camera.set_fit(layer, fill) }
+    if Camera.connection(layer) is .Some(c) {
+        if Camera.can_mirror(c) {
+            Camera.set_own_choice(c, false)
+            Camera.set_mirrored(c, true)
+        }
+    }
+    layer
+}
+
+/// Grows with its window in both directions.
+priv const GROWS: u32 = 2 | 16
+
+/// Lays the camera's picture over the content of a window of the window library. It stays dark until
+/// `run`. Nothing when there is no camera or no such window. Ask `camera_access` first. For the loop only.
+pub fn open_mirror(host: u64) -> Option<Mirror> needs { Camera, Layers, mac.Windows, mac.Value, mac.Text } {
+    let .Some(window) = mac.Windows.of_host(host) else { return .None }
+    let .Some(view) = Layers.content(window) else { return .None }
+    Layers.use_layers(view, true)
+    let .Some(ground) = Layers.of_view(view) else { return .None }
+    let .Some(session) = camera_session() else { return .None }
+    let layer = mac.Value.retain(mirror_layer(session))
+    Layers.set_frame(layer, Layers.bounds(ground))
+    Layers.set_grows(layer, GROWS)
+    Layers.set_cut(layer, true)
+    Layers.add(ground, layer)
+    .Some(Mirror { session, layer, window: mac.Value.retain(window) })
+}
+
+/// Rounds the mirror's corners: half its side for a round one. `soft` bends them the way macOS bends
+/// the corners of its icons. For the loop only.
+pub fn Mirror.shape(m: Mirror, corner: f64, soft: bool) needs { Layers, mac.Text } {
+    Layers.set_corner(m.layer, corner)
+    if mac.ns(if soft { "continuous" } else { "circular" }) is .Some(curve) { Layers.set_curve(m.layer, curve) }
+    Layers.new_shadow(m.window)
+}
+
+/// Turns the camera on. Takes up to a second, so it belongs on a worker.
+pub fn Mirror.run(m: Mirror) needs { Camera, mac.Pool } { mac.pooled() { Camera.start(m.session) } }
+
+/// Takes the picture out of the window. `stop` has to follow. For the loop only.
+pub fn Mirror.close(m: Mirror) needs { Layers, mac.Value } {
+    Layers.remove(m.layer)
+    mac.Value.release(m.layer)
+    mac.Value.release(m.window)
+}
+
+/// Turns the camera off and ends the mirror. Once, after `close` and after `run` has returned. Takes
+/// up to a second, so it belongs on a worker.
+pub fn Mirror.stop(m: Mirror) needs { Camera, mac.Value, mac.Pool } {
+    mac.pooled() { Camera.stop(m.session) }
+    mac.Value.release(m.session)
+}

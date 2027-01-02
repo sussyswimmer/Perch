@@ -1,0 +1,20 @@
+/// Swoop: the person says what they want, and the model they chose does it with the mouse and the keys.
+/// The guards around each step, the box at the bottom of the screen, its page in the settings. Nothing here
+/// touches the Mac or the network by itself; the rules on what needs a question are in `swoop`.
+Package {
+    name: "hand"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "film" }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "swoop" }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+}

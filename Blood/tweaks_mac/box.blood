@@ -1,0 +1,45 @@
+/// What several threads share lies in a box. Whoever needs it claims it, and holds it for a moment only.
+namespace tweaks_mac
+
+/// Rounds the callback of a tap waits for a box: some hundredths of a second. After that the click goes on.
+priv const PATIENCE: u32 = 232
+
+/// Waits for the box as long as it takes. None when the box is gone.
+fn surely<T: std.Storable, R>(number: u64, change: |mut T| -> R) -> Option<R> needs { mac_input.Threads } { claimed<T, R>(number, 0, change) }
+
+/// For the callback of a tap, where the whole Mac waits. None when it took too long as well.
+fn within<T: std.Storable, R>(number: u64, change: |mut T| -> R) -> Option<R> needs { mac_input.Threads } { claimed<T, R>(number, PATIENCE, change) }
+
+/// `most` 0 is for ever.
+priv fn claimed<T: std.Storable, R>(number: u64, most: u32, change: |mut T| -> R) -> Option<R> needs { mac_input.Threads } {
+    let round = 0u32
+    while most == 0 || round < most {
+        match std.hot.try_box_claim<T>(number) {
+            .Claimed { value } => {
+                let held = value
+                let out = change(mut held)
+                let _ = std.hot.try_box_put<T>(number, move held)
+                return .Some(out)
+            }
+            .Invalid => return .None
+            .Busy => {}
+        }
+        let _ = if round < 32 { mac_input.Threads.give_way() } else { mac_input.Threads.rest(50) }
+        if round < PATIENCE { round += 1 }
+    }
+    .None
+}
+
+/// Takes what is in the box out of it, for work that takes a while. Whoever does puts it back with
+/// `std.hot.try_box_put`; everybody else waits for that. None when the box is gone.
+fn held<T: std.Storable>(number: u64) -> Option<T> needs { mac_input.Threads } {
+    while true {
+        match std.hot.try_box_claim<T>(number) {
+            .Claimed { value } => return .Some(value)
+            .Invalid => return .None
+            .Busy => {}
+        }
+        let _ = mac_input.Threads.rest(1000)
+    }
+    .None
+}

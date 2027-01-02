@@ -1,0 +1,186 @@
+/// The changed keys of Finder and Safari: what each does, and everything that leaves a key alone.
+namespace tweaks
+
+priv const PLAIN: Facts = Facts { is_typing: false, is_in_field: false }
+
+priv fn all_rules() -> KeyRules {
+    KeyRules { cut: true, return_opens: true, delete_trash: true, esc_up: true, paste_as_file: true, reopen_tab: true, quit_closes: true, middle_click: true, safari: true }
+}
+priv fn wire(front: str, r: KeyRules) -> KeyWire { KeyWire { rules: r, front: front.clone() } }
+/// What one press does on its own.
+priv fn once(front: str, r: KeyRules, e: Press, f: Facts) -> Verdict {
+    let k = wire(front, r)
+    k.meet(e, f)
+}
+priv fn down(code: u16, flags: u64) -> Press { .Down { code, flags, again: false } }
+priv fn typed(code: u16, flags: u64) -> Verdict { Verdict { take: true, deed: .Some(.Type { code, flags }) } }
+
+test "each Finder key does its one thing and keeps its release" {
+    let cases: Vec<(u16, u64, u16)> = [(KEY_RETURN, 0, KEY_DOWN), (KEY_ENTER, 0, KEY_DOWN), (KEY_DELETE, 0, KEY_DELETE), (KEY_ESCAPE, 0, KEY_UP)]
+    for (code, flags, out) in cases {
+        let k = wire(FINDER, all_rules())
+        assert k.look(down(code, flags)) == .Plain
+        assert k.meet(down(code, flags), PLAIN) == typed(out, COMMAND)
+        // Held down, it does not do it again, and Finder still sees nothing.
+        assert k.meet(.Down { code, flags, again: true }, PLAIN) == Verdict { take: true }
+        assert k.meet(.Up { code }, Facts {}) == Verdict { take: true }
+        assert k.meet(.Up { code }, Facts {}) == Verdict {}
+    }
+    let back = wire(FINDER, KeyRules { delete_back: true })
+    assert back.meet(down(KEY_DELETE, 0), PLAIN) == typed(33, COMMAND)
+    // ⇧Return is the Return of before.
+    let k = wire(FINDER, all_rules())
+    assert k.meet(down(KEY_RETURN, SHIFT | 2), PLAIN) == Verdict { flags: .Some(2) }
+}
+
+test "text, a drag, a sheet and no answer leave every key to Finder and Safari" {
+    for front in [FINDER, SAFARI] {
+        for facts in [Facts {}, Facts { is_typing: true, ..PLAIN }, Facts { is_dragging: true, ..PLAIN }, Facts { has_panel: true, ..PLAIN }] {
+            for code in [KEY_RETURN, KEY_DELETE, KEY_ESCAPE] {
+                for flags in [0u64, SHIFT] { assert once(front, all_rules(), down(code, flags), facts) == Verdict {} }
+            }
+        }
+    }
+}
+
+test "other apps and other modifiers are left alone" {
+    for code in [KEY_RETURN, KEY_DELETE, KEY_ESCAPE, 7, 9, 12, 17] {
+        for flags in [0u64, SHIFT, COMMAND, COMMAND | SHIFT] {
+            let k = wire("com.example.editor", all_rules())
+            assert k.look(down(code, flags)) == .Nothing && k.meet(down(code, flags), PLAIN) == Verdict {}
+        }
+        for flags in [CONTROL, OPTION, COMMAND | OPTION, COMMAND | CONTROL] {
+            let k = wire(FINDER, all_rules())
+            assert k.look(down(code, flags)) == .Nothing && k.meet(down(code, flags), PLAIN) == Verdict {}
+        }
+    }
+    // With nothing switched on, no key is looked at.
+    for code in [KEY_RETURN, KEY_DELETE, KEY_ESCAPE, 7, 9, 12, 17] {
+        for flags in [0u64, COMMAND, COMMAND | SHIFT] { assert wire(FINDER, KeyRules {}).look(down(code, flags)) == .Nothing }
+    }
+}
+
+test "whatever a decision needs was asked for" {
+    // A key that is decided differently by what is found must say that it has to be looked up.
+    for front in [FINDER, SAFARI] {
+        for code: u16 in 0..130 {
+            for flags in [0u64, SHIFT, COMMAND, COMMAND | SHIFT] {
+                let k = wire(front, all_rules())
+                k.was_cut(4)
+                let first = k.clone()
+                if first.look(down(code, flags)) != .Nothing { continue }
+                let (a, b) = (k.meet(down(code, flags), Facts {}), first.meet(down(code, flags), Facts { pasted: .Some(.Text), board: 4, ..PLAIN }))
+                assert a == b
+            }
+        }
+    }
+}
+
+test "⌘Q closes the windows, ⇧⌘T opens one again, ⌘V makes a file" {
+    let k = wire(FINDER, all_rules())
+    assert k.meet(down(12, COMMAND), Facts {}) == Verdict { take: true, deed: .Some(.CloseAll) }
+    assert k.look(down(17, COMMAND | SHIFT)) == .Field
+    assert k.meet(down(17, COMMAND | SHIFT), PLAIN) == Verdict { take: true, deed: .Some(.Reopen) }
+    assert k.meet(down(17, COMMAND | SHIFT), Facts {}) == Verdict {}
+    assert k.look(down(9, COMMAND)) == .Clipboard
+    assert k.meet(down(9, COMMAND), Facts { pasted: .Some(.Image), ..PLAIN }) == Verdict { take: true, deed: .Some(.PasteFile { kind: .Image }) }
+    // While a name is typed, or with files on the clipboard, ⌘V is Finder's own.
+    assert k.meet(down(9, COMMAND), Facts { pasted: .Some(.Text) }) == Verdict {}
+    assert k.meet(down(9, COMMAND), PLAIN) == Verdict {}
+}
+
+test "what the clipboard holds for a file" {
+    assert pasted_of(["public.tiff", "public.utf8-plain-text"]) == .Some(.Image)
+    assert pasted_of(["public.html", "public.utf8-plain-text"]) == .Some(.Text)
+    assert pasted_of(["public.png", "public.file-url"]) is .None && pasted_of([]) is .None && pasted_of(["public.html"]) is .None
+}
+
+test "⌘X goes to Finder as ⌘C and the next ⌘V moves" {
+    let k = wire(FINDER, KeyRules { cut: true })
+    assert k.look(down(7, COMMAND)) == .Clipboard
+    assert k.meet(down(7, COMMAND), Facts { board: 3, ..PLAIN }) == Verdict { code: .Some(8), deed: .Some(.WasCut { board: 3 }) }
+    assert k.meet(.Up { code: 7 }, Facts {}) == Verdict { code: .Some(8) }
+    assert k.meet(.Up { code: 7 }, Facts {}) == Verdict {}
+    // Until the files are on the clipboard, ⌘V is a plain paste.
+    assert k.meet(down(9, COMMAND), Facts { board: 4, ..PLAIN }) == Verdict {}
+    k.was_cut(4)
+    assert k.meet(down(9, COMMAND), Facts { board: 4, ..PLAIN }) == Verdict { flags: .Some(COMMAND | OPTION) }
+    // They are moved once.
+    assert k.meet(down(9, COMMAND), Facts { board: 4, ..PLAIN }) == Verdict {}
+}
+
+test "cut files are forgotten when something else is copied or it is switched off" {
+    let k = wire(FINDER, KeyRules { cut: true })
+    k.was_cut(4)
+    assert k.meet(down(9, COMMAND), Facts { board: 5, ..PLAIN }) == Verdict {}
+    assert k.meet(down(9, COMMAND), Facts { board: 4, ..PLAIN }) == Verdict {}
+    k.was_cut(6)
+    // In a text field it pastes text, and the files wait.
+    assert k.meet(down(9, COMMAND), Facts { board: 6, is_typing: true, is_in_field: true }) == Verdict {}
+    assert k.meet(down(9, COMMAND), Facts { board: 6, ..PLAIN }).flags == .Some(COMMAND | OPTION)
+    k.was_cut(7)
+    k.follow(KeyRules {})
+    k.follow(KeyRules { cut: true })
+    assert k.look(down(9, COMMAND)) == .Nothing
+    k.follow(KeyRules {})
+    k.was_cut(8)
+    assert k.look(down(9, COMMAND)) == .Nothing
+    // ⌘X in a name cuts text.
+    assert once(FINDER, KeyRules { cut: true }, down(7, COMMAND), Facts { board: 3 }) == Verdict {}
+}
+
+test "Delete in Safari goes back, ⇧Delete forward" {
+    let k = wire(SAFARI, all_rules())
+    assert k.look(down(KEY_DELETE, 0)) == .Plain
+    assert k.meet(down(KEY_DELETE, 0), PLAIN) == typed(33, COMMAND)
+    assert k.meet(down(KEY_DELETE, SHIFT), PLAIN) == typed(30, COMMAND)
+    assert k.meet(.Up { code: KEY_DELETE }, Facts {}) == Verdict { take: true }
+    // Finder's keys do nothing here.
+    assert k.look(down(KEY_RETURN, 0)) == .Nothing && k.look(down(12, COMMAND)) == .Nothing
+    assert once(SAFARI, KeyRules { delete_trash: true }, down(KEY_DELETE, 0), PLAIN) == Verdict {}
+}
+
+test "a middle click counts only on the sidebar" {
+    let k = wire("any", all_rules())
+    let click: Press = .WheelDown { x: 20.0, y: 30.0 }
+    assert k.look(click) == .Sidebar
+    assert k.meet(click, Facts { on_sidebar: true }) == Verdict { take: true, deed: .Some(.NewTab { x: 20.0, y: 30.0 }) }
+    assert k.meet(.WheelUp, Facts {}) == Verdict { take: true } && k.meet(.WheelUp, Facts {}) == Verdict {}
+    assert k.meet(click, Facts {}) == Verdict {} && k.meet(.WheelUp, Facts {}) == Verdict {}
+}
+
+test "missed keys leave no key behind" {
+    let k = wire(FINDER, all_rules())
+    let _ = k.meet(down(KEY_RETURN, 0), PLAIN)
+    let _ = k.meet(down(7, COMMAND), PLAIN)
+    k.reset()
+    assert k.meet(.Up { code: KEY_RETURN }, Facts {}) == Verdict {} && k.meet(.Up { code: 7 }, Facts {}) == Verdict {}
+}
+
+test "a release that never came does not keep or change a later one" {
+    let k = wire(FINDER, all_rules())
+    // The releases go missing, as while a field for a password has the keys. Then another app is in front.
+    let _ = k.meet(down(KEY_RETURN, 0), PLAIN)
+    let _ = k.meet(down(7, COMMAND), PLAIN)
+    k.front = "com.apple.TextEdit"
+    for code in [KEY_RETURN, 7u16] {
+        assert k.meet(down(code, 0), Facts {}) == Verdict {}
+        assert k.meet(.Up { code }, Facts {}) == Verdict {}
+    }
+    // The wheel the same.
+    k.front = FINDER
+    let _ = k.meet(.WheelDown { x: 1.0, y: 2.0 }, Facts { on_sidebar: true })
+    assert k.meet(.WheelDown { x: 900.0, y: 2.0 }, Facts {}) == Verdict {} && k.meet(.WheelUp, Facts {}) == Verdict {}
+}
+
+test "the rules follow the settings and the permission" {
+    let p = prefs.Table.new()
+    assert !key_rules(p, true, Letters {}).any()
+    for flag in [prefs.FINDER_DELETE_TRASH, prefs.FINDER_DELETE_BACK, prefs.FINDER_CUT] { p.set_flag(flag, true) }
+    let r = key_rules(p, true, Letters { c: 99 })
+    // Delete can do one thing only.
+    assert r == KeyRules { cut: true, delete_trash: true, letters: Letters { c: 99 } } && r.wants_keys()
+    assert !key_rules(p, false, Letters {}).any()
+    p.set_flag(prefs.FINDER_MIDDLE_CLICK, true)
+    assert KeyRules { middle_click: true }.any() && !KeyRules { middle_click: true }.wants_keys()
+}

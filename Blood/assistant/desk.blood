@@ -1,0 +1,155 @@
+/// The assistant's side of the door: `Perch --mcp`, a second Perch that draws nothing. What each tool
+/// does and what the assistant reads of it.
+namespace assistant
+
+/// What knocking at the Perch that runs the dock brought.
+@derive(Eq, Show)
+pub enum Knocked {
+    /// Nobody opens: Perch is not running, or assistants are not let in.
+    Closed
+    Silent
+    Said(str)
+}
+
+/// An icon that was made from a file, not yet given to an app.
+@derive(Eq, Show)
+pub struct Drawn {
+    /// The name of its picture in the icons folder.
+    pub file: str
+    pub frames: u64 = 1
+    pub length: f64 = 0.0
+    pub trimmed: bool = false
+    /// The last frame looks like the first.
+    pub closes: bool = true
+    /// The frames side by side, as a PNG.
+    pub strip: Vec<u8> = []
+}
+
+/// A moving icon that is already saved.
+@derive(Eq, Show)
+pub struct Reel { pub frames: u64, pub length: f64, pub strip: Vec<u8> = [] }
+
+/// What the desk needs of the Mac. A test answers instead.
+pub service Beyond {
+    fn knock(asked: str) -> Knocked
+    /// Waits a moment before the next knock.
+    fn pause()
+    fn draw(path: str, fps: Option<f64>, cut: bool) -> std.Result<Drawn, str>
+    /// Throws away an icon that no app got.
+    fn forget(file: str)
+    fn reel(path: str) -> Option<Reel>
+    fn home() -> str
+}
+
+/// How often it is knocked while Perch still reads the apps, a quarter of a second apart.
+priv const KNOCKS: u64 = 40
+
+/// Runs a tool of the list.
+pub fn serve(tool: str, given: std.json.Value) -> Reply needs { Beyond } {
+    let done: std.Result<Reply, str> = match tool {
+        "list_apps" => tell_apps()
+        "get_app_icon" => show_icon(given)
+        "set_app_icon" => change_icon(given)
+        "reset_app_icon" => give_back(given)
+        _ => .Err("Perch has no such tool.")
+    }
+    match done { .Ok(reply) => reply, .Err(why) => failure(why) }
+}
+
+priv fn knock(asked: std.json.Value) -> std.Result<std.json.Value, str> needs { Beyond } {
+    let line = asked.encode()
+    for _ in 0..KNOCKS {
+        let said = match Beyond.knock(line) {
+            .Closed => return .Err("Perch does not answer. Either it is not open, or assistants are not let in: ask the person to open Perch, then Settings, Icons, and to switch on \"Custom icons\" and \"Let assistants change icons\".")
+            .Silent => return .Err("Perch is open but did not answer. Try again in a moment.")
+            .Said(text) => text
+        }
+        let reply = read(said) ?? .Null
+        if !reply.is_object() { return .Err("Perch is open but did not answer. Try again in a moment.") }
+        if text_in(reply, "error") is .Some(why) { return .Err(why) }
+        if field(reply, "wait") is .None { return .Ok(reply) }
+        Beyond.pause()
+    }
+    .Err("Perch is still reading the Applications folder. Try again in a moment.")
+}
+
+priv fn app_in(given: std.json.Value) -> std.Result<str, str> {
+    let name = text_in(given, "app") ?? ""
+    if name == "" { .Err("Say which app: app is missing.") } else { .Ok(name) }
+}
+
+priv fn tell_apps() -> std.Result<Reply, str> needs { Beyond } {
+    let reply = match knock(table([("do", text("apps"))])) { .Ok(r) => r, .Err(why) => return .Err(why) }
+    let dock = ["- ${text_in(one, "name") ?? ""} (icon: ${text_in(one, "icon") ?? ""}), ${text_in(one, "path") ?? ""}" for one in list_in(reply, "dock")]
+    let others = [one.as_str() ?? "" for one in list_in(reply, "others")]
+    let first = if dock.is_empty() { "nothing" } else { std.text.join(dock, "\n") }
+    .Ok(Reply { text: "In the dock:\n${first}\n\nOther apps on this Mac:\n${std.text.join(others, ", ")}" })
+}
+
+priv fn show_icon(given: std.json.Value) -> std.Result<Reply, str> needs { Beyond } {
+    let app = match app_in(given) { .Ok(a) => a, .Err(why) => return .Err(why) }
+    let reply = match knock(table([("do", text("icon")), ("app", text(app))])) { .Ok(r) => r, .Err(why) => return .Err(why) }
+    let name = text_in(reply, "name") ?? ""
+    if text_in(reply, "film") is .Some(film) {
+        let .Some(reel) = Beyond.reel(film) else { return .Err("The icon of ${name} cannot be read.") }
+        return .Ok(Reply { text: "${name} has an animated icon: ${spoken(reel.frames, reel.length)}. Some of its frames, first to last:", picture: reel.strip.clone() })
+    }
+    let png = text_in(reply, "png") ?? ""
+    let picture = std.enc.base64_decode_vec(std.bytes.of_str(png), .Standard) catch { _ => [] }
+    .Ok(Reply { text: "${name} shows this icon (${text_in(reply, "icon") ?? "its own"}).", picture })
+}
+
+priv fn change_icon(given: std.json.Value) -> std.Result<Reply, str> needs { Beyond } {
+    let app = match app_in(given) { .Ok(a) => a, .Err(why) => return .Err(why) }
+    let file = text_in(given, "file") ?? ""
+    if file == "" { return .Err("Say which file: file is missing.") }
+    let path = full_path(file, Beyond.home())
+    if !path.starts_with("/") { return .Err("Give the full path of the file, from / on.") }
+    // The app first: a wrong name is told at once, not after the film is read.
+    let found = match knock(table([("do", text("find")), ("app", text(app))])) { .Ok(r) => r, .Err(why) => return .Err(why) }
+    let fps: Option<f64> = match field(given, "fps") { .Some(n) => n.as_f64(), .None => .None }
+    let made = match Beyond.draw(path, fps, is_true(given, "remove_background")) { .Ok(m) => m, .Err(why) => return .Err(why) }
+    let asked = table([("do", text("set")), ("app", text(text_in(found, "path") ?? app)), ("made", text(made.file)), ("trimmed", yes(made.trimmed))])
+    match knock(asked) {
+        .Ok(reply) => .Ok(Reply { text: changed_text(reply, app, made), picture: made.strip.clone() })
+        .Err(why) => { Beyond.forget(made.file); .Err(why) }
+    }
+}
+
+priv fn changed_text(reply: std.json.Value, app: str, made: Drawn) -> str {
+    let s = "${text_in(reply, "name") ?? app} has the new icon in Perch"
+    if !is_true(reply, "inDock") { s.push(". It is not in the dock now, so the icon shows once it is") }
+    s.push(".")
+    if made.frames < 2 { return s }
+    s.push(" It plays ${spoken(made.frames, made.length)} when the pointer comes to it")
+    s.push(if is_true(reply, "inGroup") { " in the opened group. On the group's tile it rests." } else { "." })
+    if made.trimmed { s.push(" The file is longer than an icon plays, so its end was left out.") }
+    if !made.closes { s.push(" Its last frame does not look like its first, so it jumps when it comes to rest. Lead the end back to the first frame if that is not meant.") }
+    if text_in(reply, "still") is .Some(still) { s.push(" For now it stays on its first frame: ${still}.") }
+    s.push(" Its frames, first to last:")
+    s
+}
+
+priv fn give_back(given: std.json.Value) -> std.Result<Reply, str> needs { Beyond } {
+    let app = match app_in(given) { .Ok(a) => a, .Err(why) => return .Err(why) }
+    let reply = match knock(table([("do", text("reset")), ("app", text(app))])) { .Ok(r) => r, .Err(why) => return .Err(why) }
+    let name = text_in(reply, "name") ?? ""
+    if is_true(reply, "stays") { return .Err("${name} still has the icon an earlier Perch gave it in Finder. macOS did not let Perch take it off.") }
+    .Ok(Reply { text: if is_true(reply, "changed") { "${name} has its own icon back." } else { "${name} had its own icon already." } })
+}
+
+/// A path as an assistant may write it: from the home folder, or as an address of a file.
+fn full_path(file: str, home: str) -> str {
+    let path = file.clone()
+    if file.starts_with("file://") {
+        let rest = file[7..]
+        let from = index(rest, "/") ?? rest.len()
+        let plain = ""
+        let whole_one = true
+        std.url.decode_segment(rest[from..], mut plain) catch { _ => { whole_one = false } }
+        if whole_one && plain != "" { path = plain }
+    }
+    if path == "~" || path.starts_with("~/") { "${home}${path[1..]}" } else { path }
+}
+
+priv fn spoken(frames: u64, length: f64) -> str { "${frames} frames in ${std.text.fmt_f64_fixed_ties_even(length, 1)} seconds" }

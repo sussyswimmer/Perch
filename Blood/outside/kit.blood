@@ -1,0 +1,106 @@
+/// The small parts the tiles and the cards share.
+namespace outside
+
+fn pt(x: f32) -> ui.Sizing { .Fixed { pt: x } }
+
+/// Where no font has digits of one width of its own.
+fn even(font: ui.Font) -> ui.Font { ui.Font { tabular_digits: true, ..font } }
+
+/// The font of a text that must fit in `room`: as it is, or smaller, down to `least` of its size.
+fn fitting<M: std.Storable>(mut v: ui.View<M>, text: str, size: f32, weight: film.Weight, room: f32, least: f32) -> ui.Font {
+    let wide = v.measure_text(text, film.type_of(size, weight))
+    if wide <= room || wide <= 0.0 { return film.type_of(size, weight) }
+    film.type_of(size * (room / wide).max(least), weight)
+}
+
+/// One line in a tile, cut short where it is longer than `room`.
+fn line<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight, room: f32) {
+    let shown = film.fitted(mut v, text, size * t.u(), weight, room)
+    t.text(mut v, key, shown, size, color, weight)
+}
+
+/// Figures of one width in a tile.
+fn figures<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight) {
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: even(t.type_of(size, weight)) }))
+}
+
+/// A symbol in points of the screen. `weight` counts as `ui` does: 2 is medium, 3 semibold, 4 bold.
+fn glyph<M: std.Storable>(mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 1u8) {
+    let side = (size * 1.35).ceil()
+    film.glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    v.decorative()
+}
+
+fn words<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight = .Regular) {
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: even(film.type_of(size, weight)) }))
+}
+
+/// One line that was cut to fit: in the same figures it was measured with.
+fn plain<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight = .Regular) {
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: film.type_of(size, weight) }))
+}
+
+/// Several lines, as wide as they may be.
+fn lines<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, font: ui.Font, color: ui.Color, w: ui.Sizing) {
+    v.text_box(key, text, w, .Hug, v.style(ui.Style { color: .Some(color), font }))
+}
+
+/// How a control answers the pointer where it has no fill of its own.
+fn pressable() -> ui.Style { ui.Style { pressed_opacity: .Some(0.6), transition: film.ease() } }
+
+// The hover cards: their colors follow the bar.
+
+priv fn linear(x: f64) -> f64 { if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) } }
+
+priv fn brightness(c: layout.Rgb) -> f64 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+
+/// The contrast of two colors after WCAG: from 1 to 21.
+fn contrast(a: layout.Rgb, b: layout.Rgb) -> f64 {
+    let (x, y) = (brightness(a), brightness(b))
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// A bar of middle brightness under white ink: a colored one, not graphite.
+priv fn is_deep(t: film.Tile) -> bool { !t.is_light() && contrast(film.WHITE, t.bar.color) < 12.0 }
+
+/// The tile a card is drawn with.
+fn card_tile(w: world.World) -> film.Tile {
+    let own = match w.bar.look { .Some(l) => l.clone(), .None => layout.palette("Dark") }
+    let full = layout.Rgb.hex(own.bar_hex)
+    let top = if own.is_vivid() { full } else { full.greyed() }
+    let t = film.Tile.new(layout.Look { bar_hex: top.to_hex(), bar_opacity: 1.0, blur: false, tile_opacity: 0.0, vivid: .Some(true), ..own })
+    // On such a bar the second ink has to be stronger.
+    if is_deep(t) { t.dimness = 0.76 }
+    t
+}
+
+/// Red, moved toward the ink until it can be read on the bar as a word can.
+fn card_red(t: film.Tile) -> ui.Color {
+    let red = layout.Rgb.hex(if t.is_light() { "#D3203B" } else { "#FF4B68" })
+    for step in 0..10 {
+        let mixed = film.mixed(red, t.ink(), step.to_f64() / 10.0)
+        if contrast(mixed, t.bar.color) >= 4.5 { return film.paint(mixed) }
+    }
+    t.fg()
+}
+
+/// One field of a card. On a bright bar it is lighter than the bar, and on graphite too. On a deep color
+/// it is darker, as the tiles are, so the small print stays clear.
+fn pane_of(t: film.Tile, radius: f32 = 10.0) -> ui.Style {
+    let fill = if t.is_light() { t.bar.ink(film.WHITE, 0.5) } else if is_deep(t) { t.bar.ink(film.BLACK, 0.26) } else { t.bar.ink(t.ink(), 0.075) }
+    ui.Style { bg: .Some(fill), radius, squircle: true }
+}
+
+/// The tile the open notch is drawn with: 112 high, on black.
+fn notch_tile() -> film.Tile {
+    film.Tile.new(layout.Look { palette: "Notch", bar_hex: "#000000", bar_opacity: 1.0, blur: false, tile_hex: "#262626", tile_opacity: 1.0, accent_hex: "#FFFFFF", mono: true, radius: 15.0, border: 0.0, ..layout.palette("Dark") }, 112.0)
+}
+
+/// A place in a stack, from its top left corner. An inset cannot be less than nothing, a margin can, so
+/// what starts left of the stack is pulled there by its margin.
+fn place_at<M: std.Storable>(mut v: ui.View<M>, key: str, x: f32, y: f32, body: |mut ui.View<M>| -> ()) {
+    v.row(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: y } }) { mut v =>
+        body(mut v)
+        v.margin_x(x, 0.0)
+    }
+}

@@ -1,0 +1,56 @@
+/// Times, sizes and the names of files as the trays write them.
+namespace trays
+
+/// Minutes and seconds: "4:59", "120:00".
+fn clock(seconds: f64) -> str {
+    let all = seconds.max(0.0).floor().to_i64()
+    "${all / 60}:${almanac.padded(all % 60, 2)}"
+}
+
+/// Time left, which reaches 0:00 only when it is over.
+fn clock_left(seconds: f64) -> str { clock(seconds.ceil()) }
+
+priv const UNITS: [(str, i64, i64); 4] = [("TB", 1_000_000_000_000, 10_000_000_000), ("GB", 1_000_000_000, 10_000_000), ("MB", 1_000_000, 100_000), ("KB", 1_000, 1_000)]
+
+/// A size as the Finder writes it: "2.14 GB", "940 KB".
+fn size_text(bytes: i64, style: almanac.NumberStyle) -> str {
+    if bytes <= 0 { return "Zero KB" }
+    if bytes == 1 { return "1 byte" }
+    for (name, unit, step) in UNITS {
+        if bytes < unit { continue }
+        let steps = bytes / step
+        let left = bytes % step
+        if left > step - left || left == step - left && steps % 2 == 1 { steps += 1 }
+        let per = unit / step
+        let whole = if steps / per == 1000 { "1${style.grouping}000" } else { "${steps / per}" }
+        let below = steps % per
+        if below == 0 { return "$whole $name" }
+        if per == 10 { return "$whole${style.decimal}$below $name" }
+        return if below % 10 == 0 { "$whole${style.decimal}${below / 10} $name" } else { "$whole${style.decimal}${almanac.padded(below, 2)} $name" }
+    }
+    "$bytes bytes"
+}
+
+/// The end of a file name in small letters: "jpg".
+pub fn ending_of(path: str) -> str {
+    let name = last_of(path)
+    let at = std.text.rfind(name, ".") catch { _ => return "" }
+    if at == 0 { "" } else { std.text.ascii_lower_str(name[at + 1..].clone()) }
+}
+
+/// The name of a file without its ending.
+pub fn stem_of(path: str) -> str {
+    let name = last_of(path)
+    let at = std.text.rfind(name, ".") catch { _ => return name }
+    if at == 0 || at + 1 == name.len() { name } else { name[..at].clone() }
+}
+
+/// What macOS counts as a picture, by the end of its name.
+priv const PICTURES: [str; 78] = [
+    "png", "jpg", "jpeg", "jpe", "heic", "heics", "heif", "heifs", "hif", "avif", "avci", "jxl", "webp", "gif", "tif", "tiff", "bmp", "dib", "ico", "cur", "icns"
+    "svg", "svgz", "psd", "psb", "jp2", "j2k", "j2c", "jpf", "jpx", "jpm", "tga", "exr", "hdr", "pict", "pct", "pic", "sgi", "rgb", "xbm", "pbm", "pgm", "ppm"
+    "pnm", "pfm", "dds", "ktx", "ktx2", "astc", "pvr", "mpo", "pntg", "qtif", "qti"
+    "raw", "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "sr2", "srf", "srw", "orf", "raf", "rw2", "rwl", "pef", "ptx", "dcr", "3fr", "fff", "iiq", "mos", "mrw", "erf"
+]
+
+pub fn is_picture(path: str) -> bool { let end = ending_of(path); PICTURES.any({ one => one == end }) }

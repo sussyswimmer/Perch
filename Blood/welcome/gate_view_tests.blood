@@ -1,0 +1,80 @@
+/// The license window, clicked and typed into, and its height against what is drawn.
+namespace welcome
+
+struct Asked { g: Gate, said: Vec<GateMsg> = [] }
+
+priv fn gate_drawn(t: Asked, mut v: ui.View<GateMsg>) { t.g.draw(mut v) }
+priv fn gate_heard(mut t: Asked, move m: GateMsg, move c: ui.Cmds<GateMsg>) -> ui.Cmds<GateMsg> { t.said.push(move m); c }
+
+priv fn asked(field: str, busy: bool, message: str) -> Asked {
+    let g = Gate.new(license.License { device: "", signer: "" })
+    g.field = field.clone()
+    g.busy = busy
+    g.message = message.clone()
+    Asked { g }
+}
+
+priv fn Asked.scene(t: Asked) -> ui.Scene<GateMsg> {
+    let w = ui.Scene.open<GateMsg>(4096, GATE_WIDTH.to_f32(), 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, gate_drawn)
+    w
+}
+
+priv fn Asked.click(mut t: Asked, name: str) -> Vec<GateMsg> {
+    let w = t.scene()
+    let .Some(r) = place_of(w, name) else { return [] }
+    t.said = []
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    w.input_with(mut t, .Down { x, y }, gate_drawn, gate_heard)
+    w.input_with(mut t, .Up { x, y }, gate_drawn, gate_heard)
+    t.said.clone()
+}
+
+test "the license window is as high as what is in it" {
+    let none = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let column = ui.key("gate").child("column")
+    for t in [asked("", false, ""), asked("PERCH-EXAMPLE", false, "Perch cannot reach the license server. Check the internet connection, then try again, or write to support.")] {
+        let w = t.scene()
+        let all = w.rect_of(column) ?? none
+        let message = w.rect_of(column.child("message").child("line")) ?? none
+        let sent = w.rect_of(column.child("sent").child("text")) ?? none
+        assert sent.h > 0.0
+        assert (all.h.to_f64() - t.g.height(message.h.to_f64(), sent.h.to_f64())).abs() < 0.6
+    }
+}
+
+test "the license window leaves the bar with the three buttons free" {
+    let w = asked("", false, "").scene()
+    let column = ui.key("gate").child("column")
+    let none = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    // The picture of the app is 64 high, and its heading stands 14 below it in a row of 38 with its foot.
+    assert (w.rect_of(column.child("head")) ?? none).y == 28.0 + 34.0 + 64.0
+}
+
+test "a key can be sent only when there is one and nothing is on its way" {
+    let t = asked("", false, "")
+    assert t.click(license.ACTIVATE).is_empty()
+    assert t.click(license.PASTE) == [GateMsg.Paste]
+    assert t.click(license.QUIT) == [GateMsg.Quit]
+    t = asked("PERCH-EXAMPLE", true, "")
+    assert t.click(license.ACTIVATE).is_empty() && t.click(license.PASTE).is_empty()
+    assert t.click(license.QUIT) == [GateMsg.Quit]
+    t = asked("PERCH-EXAMPLE", false, "")
+    assert t.click(license.ACTIVATE) == [GateMsg.Activate]
+}
+
+test "Return sends the key, from the field and from the window" {
+    let t = asked("PERCH-EXAMPLE", false, "")
+    let w = t.scene()
+    w.input_with(mut t, .Key { key: .Enter, mods: ui.Mods {} }, gate_drawn, gate_heard)
+    assert t.said == [GateMsg.Activate]
+    let r = w.rect_of(gate_field()) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    assert r.h == 32.0
+    w.input_with(mut t, .Down { x: r.x + 8.0, y: r.y + 8.0 }, gate_drawn, gate_heard)
+    w.input_with(mut t, .Up { x: r.x + 8.0, y: r.y + 8.0 }, gate_drawn, gate_heard)
+    assert w.focused() == gate_field()
+    t.said = []
+    w.input_with(mut t, .Key { key: .Enter, mods: ui.Mods {} }, gate_drawn, gate_heard)
+    assert t.said == [GateMsg.Activate]
+}

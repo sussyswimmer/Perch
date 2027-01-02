@@ -1,0 +1,111 @@
+namespace mac_input
+
+fn key_event(kind: u32, code: u16, flags: u64) -> Event { Event { kind, code, flags } }
+fn again(e: Event) -> Event {
+    let out = e
+    out.again = true
+    out
+}
+
+priv const TALK_DOWN: u64 = COMMAND | RIGHT_COMMAND_BIT
+
+priv fn flags_down() -> Event { key_event(mac.FLAGS_CHANGED, KEY_RIGHT_COMMAND, TALK_DOWN) }
+priv fn flags_up() -> Event { key_event(mac.FLAGS_CHANGED, KEY_RIGHT_COMMAND, 0) }
+priv fn down(code: u16) -> Event { key_event(mac.KEY_DOWN, code, 0) }
+priv fn up(code: u16) -> Event { key_event(mac.KEY_UP, code, 0) }
+
+/// Everything that was said, in the order it was said.
+fn said(acts: [Act]) -> Vec<Said> {
+    let out: Vec<Said> = []
+    for a in acts { if a is .Tell { said: s } { out.push(s) } }
+    out
+}
+
+/// What dictation was told, and the answers as y and n.
+priv fn talk_run(steps: [(Event, bool)]) -> (Vec<TalkSaid>, str) {
+    let t = Talk { who: .Dictation, rules: TalkRules { on: true, trigger: .RightCommand } }
+    let acts: Vec<Act> = []
+    let kept = ""
+    for (e, recording) in steps {
+        t.recording = recording
+        kept.push(if t.see(e, mut acts) { "y" } else { "n" })
+    }
+    let out: Vec<TalkSaid> = []
+    for s in said(acts) { if s is .Talk { who: .Dictation, what: w } { out.push(w) } }
+    (out, kept)
+}
+
+test "talk: hold and let go" {
+    let (told, kept) = talk_run([(flags_down(), false), (flags_up(), false)])
+    assert told == [.Pressed, .Released]
+    assert kept == "nn"
+}
+
+test "talk: a shortcut with the key" {
+    let (told, kept) = talk_run([(flags_down(), true), (key_event(mac.KEY_DOWN, KEY_C, TALK_DOWN), true), (flags_up(), true)])
+    assert told == [.Pressed, .Interrupted]
+    assert kept == "nnn"
+}
+
+test "talk: Enter while holding" {
+    let enter = key_event(mac.KEY_DOWN, KEY_RETURN, TALK_DOWN)
+    let (told, kept) = talk_run([(flags_down(), true), (enter, true), (key_event(mac.KEY_UP, KEY_RETURN, TALK_DOWN), true), (flags_up(), true)])
+    assert told == [.Pressed, .Enter, .Released]
+    assert kept == "nyyn"
+}
+
+test "talk: hands-free Enter" {
+    let (told, kept) = talk_run([(down(KEY_RETURN), true), (again(down(KEY_RETURN)), true), (up(KEY_RETURN), true)])
+    assert told == [.Enter]
+    assert kept == "yyy"
+}
+
+test "talk: keypad Enter" {
+    let (told, kept) = talk_run([(down(KEY_ENTER), true), (up(KEY_ENTER), true)])
+    assert told == [.Enter]
+    assert kept == "yy"
+}
+
+test "talk: hands-free Esc" {
+    let (told, kept) = talk_run([(down(KEY_ESCAPE), true), (up(KEY_ESCAPE), true)])
+    assert told == [.Cancel]
+    assert kept == "yy"
+}
+
+test "talk: typing during hands-free" {
+    let (told, kept) = talk_run([(down(0), true), (up(0), true), (Event { kind: mac.LEFT_DOWN }, true)])
+    assert told.is_empty()
+    assert kept == "nnn"
+}
+
+test "talk: Enter with no take" {
+    let (told, kept) = talk_run([(down(KEY_RETURN), false), (up(KEY_RETURN), false)])
+    assert told.is_empty()
+    assert kept == "nn"
+}
+
+test "talk: the second tap ends hands-free" {
+    let (told, kept) = talk_run([(flags_down(), true), (flags_up(), true)])
+    assert told == [.Pressed, .Released]
+    assert kept == "nn"
+}
+
+test "talk: a click with the key is no speech, and a reset waits for a new press" {
+    let t = Talk { who: .Swoop, rules: TalkRules { on: true, trigger: .ControlOption } }
+    let acts: Vec<Act> = []
+    let both = key_event(mac.FLAGS_CHANGED, 58, CONTROL | OPTION)
+    let _ = t.see(both, mut acts)
+    let _ = t.see(Event { kind: mac.LEFT_DOWN }, mut acts)
+    let _ = t.see(key_event(mac.FLAGS_CHANGED, 58, 0), mut acts)
+    assert said(acts) == [.Talk { who: .Swoop, what: .Pressed }, .Talk { who: .Swoop, what: .Interrupted }]
+    acts.clear()
+    t.reset(CONTROL | OPTION, mut acts)
+    let _ = t.see(both, mut acts)
+    assert said(acts) == [.Talk { who: .Swoop, what: .Interrupted }]
+}
+
+test "talk: the key with another modifier is a shortcut from the start" {
+    let (told, kept) = talk_run([(key_event(mac.FLAGS_CHANGED, KEY_RIGHT_COMMAND, TALK_DOWN | OPTION), false), (flags_up(), false)])
+    assert told.is_empty()
+    assert kept == "nn"
+}

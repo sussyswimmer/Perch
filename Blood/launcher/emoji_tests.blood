@@ -1,0 +1,44 @@
+namespace launcher
+
+priv fn everything() -> Vec<Emoji> { all_emoji(english_regions()) }
+
+priv fn chars(list: [Emoji]) -> Vec<str> { [e.char.clone() for e in list] }
+
+test "the words people type find the emoji" {
+    let all = everything()
+    assert chars(find_emoji(all, "lol", 9))[0] == "😂"
+    assert chars(find_emoji(all, "rocket", 9)) == ["🚀"]
+    assert chars(find_emoji(all, "  ROCKET ", 9)) == ["🚀"]
+    assert chars(find_emoji(all, "flag japan", 9)) == ["🇯🇵"]
+    assert chars(find_emoji(all, "em dash", 9)) == ["\u{2014}"]
+    assert find_emoji(all, "qqqq", 9).len() == 0
+}
+
+test "a word that begins with the letters comes before one that only holds them" {
+    let all = [
+        Emoji { char: "1", name: "broken heart", words: "" }
+        Emoji { char: "2", name: "sweetheart", words: "" }
+        Emoji { char: "3", name: "heart", words: "" }
+        Emoji { char: "4", name: "face", words: " hearty" }
+    ]
+    assert chars(find_emoji(all, "heart", 9)) == ["1", "3", "4", "2"]
+    // Two letters must begin a word.
+    assert chars(find_emoji(all, "ea", 9)).len() == 0
+    assert chars(find_emoji(all, "ear", 9)) == ["1", "2", "3", "4"]
+    assert chars(find_emoji(all, "heart", 2)) == ["1", "3"]
+}
+
+test "with nothing typed the first ones show" {
+    let all = everything()
+    assert find_emoji(all, " ", 5) == all[0..5].to_vec()
+    assert find_emoji(all, "", 999999).len() == all.len()
+}
+
+test "no emoji is listed twice and each has a name" {
+    let seen: std.Map<str, bool> = std.Map.new()
+    for e in everything() {
+        assert e.char != "" && e.name != ""
+        assert !seen.contains(e.char)
+        seen.insert(e.char.clone(), true)
+    }
+}

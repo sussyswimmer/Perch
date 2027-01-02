@@ -1,0 +1,263 @@
+/// What takes time: pictures of the screen, files, the clipboard, reading text and painting marks. On a
+/// worker. Nothing of it is logged.
+namespace shots_mac
+
+pub layer Work = {
+    mac_screen.Work, mac_input.Threads, mac_windows.ForWorkers, mac_system.Reading, mac_system.FileReading, mac.Queue, mac.Pipe, Steps, std.sys.Fs, layout.Ids
+}
+
+/// A picture that a job reads. It is not dropped before the job ends and raises `done`.
+@derive(Copy, Eq)
+pub struct Lent { box: u64, done: mac.Halt }
+
+pub enum Job {
+    /// The stills get the serials from `serial` on.
+    Freeze { turn: u64, displays: Vec<(u32, f64)>, hiding: Vec<u32>, serial: u64 }
+    /// `high`: the height of the first display, where macOS counts from.
+    ListWindows { turn: u64, high: f64 }
+    Shoot { want: Wish, at: Option<place.Rect>, waits: bool, serial: u64 }
+    ShootWindow { id: u32, scale: f64, at: place.Rect, serial: u64 }
+    Cut { picture: Lent, part: place.Rect, scale: f64, at: place.Rect, serial: u64 }
+    Row { turn: u64, want: Wish, roll: u64 }
+    Join { turn: u64, scale: f64, roll: u64, serial: u64 }
+    DropRoll(u64)
+    Copy { picture: Lent, scale: f64 }
+    Save { picture: Lent, scale: f64, chosen: str, home: str, stem: str, from: shots.From }
+    Keep { picture: Lent, scale: f64, dir: str }
+    ReadText { picture: Lent }
+    Pixelate { id: u64, picture: Lent, serial: u64 }
+    Make { id: u64, then: shots.Then, picture: Lent, scale: f64, sheet: shots.Sheet, serial: u64 }
+    FindLatest { chosen: str, home: str }
+    ReadFile { path: str, scale: f64, serial: u64 }
+    Archive { chosen: str, home: str, before: f64 }
+    LookFacts { chosen: str, home: str, held: bool, apples: bool }
+}
+
+/// Short ones run one after the other, in order. The rest may run beside each other.
+fn Job.waits(job: Job) -> bool { !(job is .ListWindows { .. } | .Cut { .. } | .LookFacts { .. }) }
+
+/// The covers need a moment to leave the screen.
+priv const AFTER_COVERS: u32 = 70_000
+/// The mark of the note that brings the number of a new picture, before any message names it.
+const MADE: u32 = 1
+
+pub fn work(job: Job, door: mac.Door, tell: |move shots.Msg|) needs { Work } {
+    carry_out(job, door, tell)
+    if job.reads() is .Some(one) { one.done.raise() }
+}
+
+priv fn carry_out(job: Job, door: mac.Door, tell: |move shots.Msg|) needs { Work } {
+    match job {
+        .Freeze { turn, displays, hiding, serial } => freeze(turn, displays, hiding, serial, door, tell)
+        .ListWindows { turn, high } => tell(.Windows { turn, windows: listed(mac_windows.window_rows(.OnScreen) ?? [], mac_windows.Shared.me(), high) })
+        .Shoot { want, at, waits, serial } => {
+            if waits { let _ = mac_input.Threads.rest(AFTER_COVERS) }
+            tell(.Took { shot: shot_from(picture(want), want.scale, at, serial, door) })
+        }
+        .ShootWindow { id, scale, at, serial } => {
+            let _ = mac_input.Threads.rest(AFTER_COVERS)
+            tell(.Took { shot: shot_from(window_picture(id, at, scale), scale, .Some(at), serial, door) })
+        }
+        .Cut { picture, part, scale, at, serial } => tell(.Took { shot: shot_from(part_of(picture, part), scale, .Some(at), serial, door) })
+        .Row { turn, want, roll } => row(turn, want, roll, tell)
+        .Join { turn, scale, roll, serial } => tell(.Joined { turn, shot: shot_from(joined(roll), scale, .None, serial, door) })
+        .DropRoll(roll) => { let _ = taken_roll(roll) }
+        .Copy { picture, scale } => {
+            let .Some(p) = lent(picture) else { return }
+            if mac_screen.put_picture(.Clipboard, p, scale) is .Some(count) { tell(.OwnCopy { count }) }
+        }
+        .Save { picture, scale, chosen, home, stem, from } => {
+            let folder = shots.save_folder(chosen, mac_system.screenshot_folder(), home)
+            let path: Option<str> = if png_of(picture, scale) is .Some(png) { shots.save_new(folder, stem, "png", png) } else { .None }
+            tell(.Saved { from, folder: shots.last_name(folder), name: path.map({ move one => shots.last_name(one) }) })
+        }
+        .Keep { picture, scale, dir } => {
+            let .Some(png) = png_of(picture, scale) else { return }
+            let name = "shot-${layout.Ids.next()}.png"
+            if clips.keep_file(clips.clips_dir(dir), name, png) { tell(.Stored { name }) }
+        }
+        .ReadText { picture } => {
+            let .Some(p) = lent(picture) else { tell(.Lines { lines: [] }); return }
+            tell(.Lines { lines: [l.text.clone() for l in mac_screen.read_text(p, mac_screen.reading_languages())] })
+        }
+        .Pixelate { id, picture, serial } => {
+            let .Some(p) = lent(picture) else { return }
+            let .Some(squares) = mac_screen.pixelated(p, mac_screen.cell_of(p.width, p.height)) else { return }
+            let number = handed(move squares, door)
+            if number != 0 { tell(.Mosaic { id, picture: world.Held { number, serial } }) }
+        }
+        .Make { id, then, picture, scale, sheet, serial } => {
+            let whole = lent(picture)
+            let out: Option<mac_screen.Picture> = if whole is .Some(p) { marked(p, sheet) } else { .None }
+            tell(.Made { id, then, shot: shot_from(move out, scale, .None, serial, door) })
+        }
+        .FindLatest { chosen, home } => {
+            let files: Vec<shots.Found> = []
+            for folder in folders(chosen, home) { for f in files_in(folder) { files.push(f.clone()) } }
+            tell(.Latest { path: shots.newest(files) })
+        }
+        .ReadFile { path, scale, serial } => tell(.Read { path: path.clone(), shot: shot_from(mac_screen.read_picture(path, 0), scale, .None, serial, door) })
+        .Archive { chosen, home, before } => for folder in folders(chosen, home) {
+            let _ = shots.put_away(folder, shots.outdated(files_in(folder), before))
+        }
+        .LookFacts { chosen, home, held, apples } => tell(.Facts(shots.Facts { may_see: mac_screen.may_see(), held, apples, folder: shots.save_folder(chosen, mac_system.screenshot_folder(), home) }))
+    }
+}
+
+/// The picture a job reads.
+fn Job.reads(job: Job) -> Option<Lent> {
+    match job {
+        .Cut { picture, .. } | .Copy { picture, .. } | .Save { picture, .. } | .Keep { picture, .. } | .ReadText { picture } | .Pixelate { picture, .. } | .Make { picture, .. } => .Some(picture)
+        _ => .None
+    }
+}
+
+fn boxed(move p: mac_screen.Picture) -> u64 { match std.hot.try_box_new_shared<mac_screen.Picture>(move p) { .Ok(n) => n, .Err(_) => 0 } }
+
+/// Frees the pixels. Whoever reads them just now only takes a moment.
+fn free(box: u64) {
+    if box == 0 { return }
+    for _ in 0..1000 { if std.hot.try_box_drop<mac_screen.Picture>(box) { return } }
+}
+
+/// Keeps a picture and tells the loop its number. The loop drops it once nothing shows it any more, so
+/// a picture that the loop cannot hear of is dropped here. Gives 0 then.
+fn handed(move p: mac_screen.Picture, door: mac.Door) -> u64 needs { mac.Pipe } {
+    let box = boxed(move p)
+    if box == 0 { return 0 }
+    if door.knock(MADE, 0, box.to_i64()) { return box }
+    free(box)
+    0
+}
+
+fn shot_from(move p: Option<mac_screen.Picture>, scale: f64, at: Option<place.Rect>, serial: u64, door: mac.Door) -> Option<shots.Shot> needs { mac.Pipe } {
+    let .Some(one) = move p else { return .None }
+    let (w, h) = (one.width, one.height)
+    if w == 0 || h == 0 { return .None }
+    let number = handed(move one, door)
+    if number == 0 { return .None }
+    .Some(shots.Shot { picture: world.Held { number, serial }, w, h, scale, at })
+}
+
+/// A copy of the pixels. Another worker may hold them for a moment.
+fn lent(one: Lent) -> Option<mac_screen.Picture> needs { mac_input.Threads } {
+    mac_input.surely<mac_screen.Picture, mac_screen.Picture>(one.box, { mut p => p.clone() })
+}
+
+priv fn png_of(one: Lent, scale: f64) -> Option<Vec<u8>> needs { mac_screen.Work, mac_input.Threads } {
+    let .Some(p) = lent(one) else { return .None }
+    let png = mac_screen.encode(p, mac_screen.Writing { format: .Png, scale })
+    if png.is_empty() { .None } else { .Some(move png) }
+}
+
+/// `part` is in pixels of the still.
+priv fn part_of(one: Lent, part: place.Rect) -> Option<mac_screen.Picture> needs { mac_input.Threads } {
+    let .Some(p) = lent(one) else { return .None }
+    if part.x < 0.0 || part.y < 0.0 || part.w < 1.0 || part.h < 1.0 { return .None }
+    p.cut(part.x.to_u64(), part.y.to_u64(), part.w.to_u64(), part.h.to_u64())
+}
+
+/// All displays as they are at one moment, without the tool's own windows and without the pointer.
+priv fn freeze(turn: u64, displays: [(u32, f64)], hiding: [u32], serial: u64, door: mac.Door, tell: |move shots.Msg|) needs { Work } {
+    let stills: Vec<shots.Still> = []
+    if Look.open(true) is .Some(look) {
+        let next = serial
+        for (id, scale) in displays {
+            let shot = shot_from(look.display(Wish { display: id, scale, hiding: [h for h in hiding] }), scale, .None, next, door)
+            next += 1
+            if shot is .Some(s) { stills.push(shots.Still { display: id, picture: s.picture, w: s.w, h: s.h }) }
+        }
+        look.end()
+    }
+    tell(.Stills { turn, stills: move stills })
+}
+
+/// A window alone, without its shadow. The windows of the desktop are not among them.
+priv fn window_picture(id: u32, at: place.Rect, scale: f64) -> Option<mac_screen.Picture> needs { Taking } {
+    let .Some(look) = Look.open(false) else { return .None }
+    let got = look.window(id, at.w, at.h, scale)
+    look.end()
+    got
+}
+
+priv const LEAST_WIDE: f64 = 60.0
+priv const LEAST_HIGH: f64 = 40.0
+
+/// The windows one can pick, the front one first, in AppKit's system.
+fn listed(rows: [mac_windows.WindowRow], own: i32, high: f64) -> Vec<shots.Seen> {
+    [shots.Seen { id: r.id, at: place.flip(r.frame, high) } for r in rows if r.layer == 0 && r.pid != own && r.alpha > 0.01 && r.frame.w >= LEAST_WIDE && r.frame.h >= LEAST_HIGH]
+}
+
+/// A scrolling capture under way: the first picture, the rows that came after it and the last picture.
+pub struct Roll {
+    stitcher: shots.Stitcher = shots.Stitcher {}
+    base: Option<mac_screen.Picture> = .None
+    strips: Vec<mac_screen.Picture> = []
+    last: Option<mac_screen.Picture> = .None
+}
+
+fn Roll.add(mut r: Roll, p: mac_screen.Picture, rows: [u8]) -> shots.Step {
+    let step = r.stitcher.add(p.width, p.height, [g for g in rows])
+    match step {
+        .First => { r.base = .Some(p.clone()); r.strips = []; r.last = .None }
+        .Added { rows } | .Full { rows } => {
+            let end = p.height - std.num.min(r.stitcher.footer, p.height)
+            let count = std.num.min(rows, end)
+            if p.cut(0, end - count, p.width, count) is .Some(strip) { r.strips.push(move strip) }
+            r.last = .Some(p.clone())
+        }
+        .Same | .Lost => {}
+    }
+    step
+}
+
+/// All of it as one picture. The bar at the bottom comes once, from the last one.
+fn Roll.whole(move r: Roll) -> Option<mac_screen.Picture> {
+    let .Some(base) = r.base.take() else { return .None }
+    if r.strips.is_empty() { return .Some(move base) }
+    let foot = std.num.min(r.stitcher.footer, base.height)
+    let pieces: Vec<mac_screen.Picture> = []
+    if base.cut(0, 0, base.width, base.height - foot) is .Some(top) { pieces.push(move top) }
+    for s in r.strips { pieces.push(s.clone()) }
+    if foot > 0 && r.last is .Some(l) { if l.cut(0, l.height - foot, l.width, foot) is .Some(bar) { pieces.push(move bar) } }
+    mac_screen.stacked(pieces)
+}
+
+fn new_roll() -> u64 { match std.hot.try_box_new_shared<Roll>(Roll {}) { .Ok(n) => n, .Err(_) => 0 } }
+
+priv fn row(turn: u64, want: Wish, roll: u64, tell: |move shots.Msg|) needs { Taking } {
+    let .Some(p) = picture(want) else { tell(.Rowed { turn, high: 0, step: .None }); return }
+    let rows = shots.grey_rows(p.rgba, p.width, p.height)
+    let step = std.hot.try_with_box_mut<Roll, shots.Step>(roll, { mut r => r.add(p, rows) })
+    tell(.Rowed { turn, high: p.height, step })
+}
+
+/// Takes the capture out of its place, after a picture that is still being added.
+priv fn taken_roll(roll: u64) -> Option<Roll> needs { mac_input.Threads } {
+    if roll == 0 { return .None }
+    for _ in 0..200 {
+        let got = std.hot.try_box_into_inner<Roll>(roll)
+        if got is .Some(_) { return move got }
+        let _ = mac_input.Threads.rest(5_000)
+    }
+    .None
+}
+
+priv fn joined(roll: u64) -> Option<mac_screen.Picture> needs { mac_input.Threads } {
+    let .Some(r) = taken_roll(roll) else { return .None }
+    Roll.whole(move r)
+}
+
+/// Where the tool saves, and the folder of macOS's own screenshots when it is another.
+fn folders(chosen: str, home: str) -> Vec<str> needs { mac_system.Reading, mac_system.Urls, std.sys.Fs } {
+    let system = mac_system.screenshot_folder()
+    let mine = shots.save_folder(chosen, system, home)
+    if bare(mine) == bare(system) { [mine] } else { [mine, system] }
+}
+
+priv fn bare(path: str) -> str { if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() } }
+
+/// What lies in a folder. A file without a day counts as very old.
+priv fn files_in(folder: str) -> Vec<shots.Found> needs { mac_system.FileReading } {
+    [shots.Found { path: f.path.clone(), created: f.created ?? -1.0e12 } for f in mac_system.folder_facts(folder, false) ?? []]
+}

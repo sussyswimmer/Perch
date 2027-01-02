@@ -1,0 +1,82 @@
+/// What the notes window knows, what can happen to it, and what it asks for.
+namespace notes
+
+/// The notes wait this long after the last letter before they are written.
+pub const SAVE_DELAY: f64 = 0.6
+
+pub struct State {
+    /// The newest first.
+    pub notes: Vec<Note> = []
+    /// The note in the window, or "".
+    pub current: str = ""
+    pub open: bool = false
+    /// The window has its look and its place, and may be shown.
+    pub dressed: bool = false
+    /// The file has been read.
+    pub loaded: bool = false
+    /// What was asked for before the file was read.
+    pub waiting: Vec<Msg> = []
+    /// When the changes are written, or 0 while there are none.
+    pub save_at: f64 = 0.0
+    pub track: layout.Track = layout.Track {}
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    Loaded(Vec<Note>)
+    /// The file is there, but the disk does not give it out.
+    Stuck
+    Saved { well: bool }
+    /// Opens the window, with the note of this id when it still exists.
+    Show { id: str }
+    ShowNew
+    Toggle
+    Close
+    /// Starts a note, in the window or for later.
+    Add { text: str }
+    Delete { id: str }
+    Choose { id: str }
+    Type { text: str }
+    /// The list of notes below the title.
+    Menu
+    /// Takes the window along with the pointer.
+    Carry
+    Dressed
+    Tick
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// Reads the file again.
+    Read
+    Save { json: str }
+    /// A list of choices below the title.
+    Menu(Vec<film.Entry<Msg>>)
+    /// Brings the window to the front, with the keys in the text.
+    Front
+    Carry
+    Shared(world.Ask)
+}
+
+/// Whether the person has the notes switched on.
+pub fn is_on(p: prefs.Table) -> bool {
+    p.flag(prefs.LAUNCHER_ENABLED) && !p.words("launcher.disabled").any({ id => id == "notes" })
+}
+
+pub fn State.shown(s: State) -> Option<Note> { s.notes.find({ n => n.id == s.current }) }
+
+/// The text in the window.
+pub fn State.text(s: State) -> str { match s.shown() { .Some(n) => n.text, .None => "" } }
+
+/// Made-up notes for pictures, with the window open.
+pub fn State.demo(now: f64) -> State {
+    State {
+        notes: [
+            Note { id: "n1", date: now, text: "Build review\n\n- Swerve module 3 squeaks under load\n- Reorder the 20 A breakers\n- Ask about the relay order, not the lane" }
+            Note { id: "n2", date: now - 86_400.0, text: "Site ideas\n\nCalm hero, no freeze frame. Collections showroom first." }
+            Note { id: "n3", date: now - 259_200.0, text: "Mandarin oral\n\nThree topics, two minutes each." }
+        ]
+        current: "n1", open: true, dressed: true, loaded: true
+    }
+}

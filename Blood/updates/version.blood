@@ -1,0 +1,87 @@
+/// Versions: which of two is newer. Perch compares its own releases by their numbers; the versions of
+/// other apps can hold letters, so they are read more loosely.
+namespace updates
+
+/// The whole number `text` spells in ASCII digits, or none when it is something else or too large.
+pub fn whole(text: str) -> Option<i64> {
+    let digits = if text.starts_with("+") || text.starts_with("-") { text[1..text.len()].clone() } else { text.clone() }
+    if digits.is_empty() || std.text.skip_bytes(digits, 0, { b => std.text.is_ascii_digit(b) }) < digits.len() { return .None }
+    try std.text.parse_i64(if text.starts_with("+") { digits } else { text.clone() })
+}
+
+/// The numbers of a version: "v0.5.1" is [0, 5, 1]. What follows the digits of a part ("1-beta") is
+/// left out.
+pub fn parts(text: str) -> Vec<i64> {
+    let all = characters(trim_blanks(text))
+    let out: Vec<i64> = []
+    let digits: str = ""
+    let started = false
+    let reading = true
+    for i in 0..all.len() {
+        let c = all[i]
+        if i == 0 && (c == "v" || c == "V") { continue }
+        if c == "." {
+            if started { out.push(whole(digits) ?? 0) }
+            digits = ""
+            started = false
+            reading = true
+            continue
+        }
+        started = true
+        reading = reading && is_number(std.text.decode_char(c, 0).c)
+        if reading { digits.push(c) }
+    }
+    if started { out.push(whole(digits) ?? 0) }
+    out
+}
+
+/// True when `candidate` is a later version than `current`.
+pub fn is_newer(candidate: str, current: str) -> bool {
+    let a = parts(candidate)
+    let b = parts(current)
+    for i in 0..std.num.max(a.len(), b.len()) {
+        let x = if i < a.len() { a[i] } else { 0 }
+        let y = if i < b.len() { b[i] } else { 0 }
+        if x != y { return x > y }
+    }
+    false
+}
+
+/// A release tag as a version: "v0.5.1" is "0.5.1".
+pub fn plain(tag: str) -> str {
+    let all = characters(tag)
+    if all.len() > 0 && (all[0] == "v" || all[0] == "V") { tag[1..tag.len()].clone() } else { tag.clone() }
+}
+
+/// The runs of letters and digits in a version.
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: str = ""
+    for c in characters(text) {
+        if std.text.is_alphanumeric(std.text.decode_char(c, 0).c) {
+            word.push(c)
+        } else if !word.is_empty() {
+            out.push(word.clone())
+            word = ""
+        }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+/// Two versions of some app part by part: numbers as numbers, anything else as text, missing parts
+/// as 0.
+pub fn compare(a: str, b: str) -> std.Ordering {
+    let x = words(a)
+    let y = words(b)
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let p = if i < x.len() { x[i].clone() } else { "0" }
+        let q = if i < y.len() { y[i].clone() } else { "0" }
+        if whole(p) is .Some(m) && whole(q) is .Some(n) {
+            if m != n { return if m < n { .Less } else { .Greater } }
+        } else if !same_text(p, q) {
+            return numeric_order(p, q)
+        }
+    }
+    .Equal
+}

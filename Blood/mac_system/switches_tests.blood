@@ -1,0 +1,39 @@
+namespace mac_system
+
+test "levels stay between dark and full" {
+    assert sane_level(0.25f32) == .Some(0.25) && sane_level(7.0f32) == .Some(1.0) && sane_level(-1.0f32) == .Some(0.0)
+    assert sane_level(std.f32.from_bits(0x7FC00000u32)) is .None
+    assert stepped_level(.Some(0.5), 1.0) == 0.5625 && stepped_level(.Some(0.52), -1.0) == 0.4375
+    assert stepped_level(.None, 1.0) == 0.5625 && stepped_level(.Some(1.0), 1.0) == 1.0
+}
+
+test "corners that could not be written are not called done" {
+    // This layer starts no program, so no write gets through.
+    provide { std.sys.Process.Test } {
+        assert !set_hot_corners([("wvous-tl-corner", 2), ("wvous-br-corner", 14)])
+        assert !set_hot_corners([])
+    }
+}
+
+@target(os: "macos")
+test "every switch can be read on any Mac" {
+    provide { std.Unsafe, Private, Lights, Settings, mac.Kinds, Radio, std.sys.SystemProcess } {
+        // The answers differ from Mac to Mac; what counts is that asking never fails.
+        let screen = main_display()
+        if brightness(screen) is .Some(level) { assert level >= 0.0 && level <= 1.0 }
+        if keyboard_brightness() is .Some(level) { assert level >= 0.0 && level <= 1.0 }
+        let _ = (night_shift(), true_tone(), grayscale())
+        let _ = (menu_bar_hides(), function_keys(), desktop_widgets(), desktop_icons(), hidden_files(), dark_mode())
+        let _ = (bluetooth(), wifi(), hot_corners())
+        assert has_bluetooth()
+        assert !set_brightness(screen, 0.0 / 0.0)
+    }
+}
+
+@target(os: "macos")
+test "writing a switch as it is changes nothing" {
+    provide { std.Unsafe, Private, Lights } {
+        if brightness(main_display()) is .Some(level) { let _ = set_brightness(main_display(), level) }
+        if grayscale() is .Some(on) { assert set_grayscale(on) && grayscale() == .Some(on) }
+    }
+}

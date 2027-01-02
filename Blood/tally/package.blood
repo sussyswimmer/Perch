@@ -1,0 +1,7 @@
+/// The calculator: reads a typed line or a whole sheet and works out the answers. Pure: exchange rates,
+/// the locale and the time of day come from the caller.
+Package {
+    name: "tally"
+    version: "0.1.0"
+    deps: [Dep { name: "time", source: .Blood, caps: [.Fs] }]
+}

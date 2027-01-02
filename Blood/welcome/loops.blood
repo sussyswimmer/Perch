@@ -1,0 +1,81 @@
+/// The two small loops that run before the one of the app: the license window, and the wait for the copy
+/// an update replaced. What is done in a turn comes from `welcome_mac`.
+namespace welcome
+
+/// What the loop of the license window keeps.
+pub struct Porch {
+    pub gate: Gate
+    /// What the window asked for and nobody did yet.
+    pub asks: Vec<GateAsk> = []
+    pub tall: f64 = 0.0
+    /// Someone waits for the window, so the loop comes round again at once.
+    pub again: bool = false
+    /// The field is to have the keyboard.
+    pub wants_field: bool = false
+}
+
+pub fn Porch.new(move locked: license.License, app: str) -> Porch {
+    let gate = Gate.new(move locked)
+    gate.app = app.clone()
+    Porch { gate }
+}
+
+pub fn Porch.hear(mut t: Porch, move msg: GateMsg, now: f64) { t.gate.update(move msg, now, mut t.asks) }
+
+/// `reader` is the end of the inbox that wakes the loop.
+pub service OwnLoops {
+    /// Shows the license window until it is over. `turn` is called in every turn with the number of the
+    /// window, or 0 while there is none, and says whether the window is to be drawn anew.
+    fn gate(mut t: Porch, reader: i32, turn: |mut Porch, u64| -> bool)
+    /// Goes round once a second and whenever something wakes it, until `done` says so.
+    fn wait(reader: i32, done: || -> bool)
+}
+
+priv fn now() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1e9 }
+
+/// A window nobody sees. macOS takes a copy as started once its first window could open, and until then
+/// the copy before it waits for the answer.
+@derive(Copy, Eq, Show)
+priv enum Blind { Window }
+
+@derive(Copy, Eq, Show)
+priv enum Tick { Second }
+
+priv struct Waiting { passed: bool = false }
+
+pub layer OnScreen: OwnLoops needs { ui.WindowHost, std.sys.Clock } {
+    fn gate(mut t: Porch, reader: i32, turn: |mut Porch, u64| -> bool) {
+        let r = runner.Runner.open<GateWin, GateMsg>()
+        while r.next(mut t, { t, mut sh => shell_of_gate(t, mut sh, reader) }, { _w, t, mut v => t.gate.draw(mut v) }, { mut t, move m, mut _c => t.hear(move m, now()) }) {
+            if turn(mut t, if r.is_open(.Window) { r.window_handle(.Window) } else { 0 }) { r.invalidate_all() }
+            if t.wants_field && t.gate.dressed && !t.gate.busy {
+                t.wants_field = !r.send(mut t, .Window, .Woken, { mut _t, move _m, mut c => c.focus(gate_field()) })
+            }
+            if t.gate.over { r.request_quit() }
+        }
+        r.close()
+    }
+
+    fn wait(reader: i32, done: || -> bool) {
+        let t = Waiting {}
+        let r = runner.Runner.open<Blind, Tick>()
+        while r.next(mut t, { t, mut sh => shell_of_wait(t, mut sh, reader) }, { _w, _t, mut _v => {} }, { mut _t, move _m, mut _c => {} }) {
+            t.passed = t.passed || done()
+            if t.passed { r.request_quit() }
+        }
+        r.close()
+    }
+}
+
+priv fn shell_of_gate(t: Porch, mut sh: runner.Shell<GateWin, GateMsg>, reader: i32) {
+    t.gate.windows(mut sh, t.tall)
+    sh.fd(reader, .Woken)
+    if t.again { sh.every("again", std.time.millis(8), .Woken) }
+}
+
+priv fn shell_of_wait(t: Waiting, mut sh: runner.Shell<Blind, Tick>, reader: i32) {
+    if t.passed { return }
+    sh.window_with(.Window, "Perch", runner.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 10.0, h: 10.0 }, visible: false } })
+    sh.fd(reader, .Second)
+    sh.every("wait", std.time.seconds(1), .Second)
+}

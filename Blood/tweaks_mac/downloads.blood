@@ -1,0 +1,128 @@
+/// The folder for downloads: new files, invites and what lies there for long. On workers.
+namespace tweaks_mac
+
+/// Where copies of invites lie until the next start, inside of Perch's own folder.
+const INVITES: str = "Invites"
+/// A file that still grows after this many seconds is taken as it is.
+priv const PATIENT: i64 = 30
+priv const CALENDAR: str = "com.apple.iCal"
+
+fn downloads_folder(home: str) -> str { "$home/Downloads" }
+
+/// The names in the folder. None when it cannot be read, which is not the same as empty.
+fn names_in(folder: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) catch { _ => return .None }
+    .Some([one.name.clone() for one in all])
+}
+
+/// New files whose size does not hold still yet. One job waits for all of them.
+struct Settling { names: Vec<str> = [], runs: bool = false }
+
+/// One that is waited for: its size when it was looked at last, and how often that was.
+@derive(Eq, Show)
+struct Growing { name: str, size: i64, looks: i64 = 0 }
+
+/// Adds a file. True when a job has to begin.
+fn wait_for(settling: u64, name: str) -> bool needs { mac_input.Threads } {
+    surely<Settling, bool>(settling, { mut s =>
+        if !s.names.contains(name) { s.names.push(name.clone()) }
+        let begin = !s.runs
+        s.runs = true
+        begin
+    }) ?? false
+}
+
+/// Waits until every new file holds still for a second, and tells of each. Ends when none is left.
+fn settle_files(settling: u64, folder: str, tell: |move tweaks.Msg|) needs { Work } {
+    let all: Vec<Growing> = []
+    while true {
+        for name in next_names(settling, all.is_empty()) { if !all.any({ g => g.name == name }) { all.push(Growing { name: name.clone(), size: size_of("$folder/$name") }) } }
+        if all.is_empty() { return }
+        let _ = mac_input.Threads.rest(1_000_000)
+        all = still_growing(all, folder, tell)
+    }
+}
+
+/// The names that came since. When there are none and nothing is waited for, the job ends, in the same moment
+/// so that a name that comes then begins a new one.
+priv fn next_names(settling: u64, idle: bool) -> Vec<str> needs { mac_input.Threads } {
+    surely<Settling, Vec<str>>(settling, { mut s =>
+        let names = std.mem.replace(mut s.names, [])
+        if idle && names.is_empty() { s.runs = false }
+        names
+    }) ?? []
+}
+
+priv fn still_growing(all: [Growing], folder: str, tell: |move tweaks.Msg|) -> Vec<Growing> needs { Work } {
+    let out: Vec<Growing> = []
+    for g in all {
+        let path = "$folder/${g.name}"
+        if !is_here(path) { continue }
+        let size = size_of(path)
+        if size == g.size || g.looks >= PATIENT { tell(.Arrived { name: g.name.clone(), airdrop: mac_system.came_from_airdrop(path) }) } else { out.push(Growing { name: g.name.clone(), size, looks: g.looks + 1 }) }
+    }
+    out
+}
+
+/// A folder has no size here, so it counts as holding still, as in the Swift.
+priv fn size_of(path: str) -> i64 needs { Work } { match mac_system.about_file(path) { .Some(f) => f.size ?? -1, .None => -1 } }
+
+/// Moves what AirDrop brought to the folder of the person, if that is there.
+fn move_in(from: str, folder: str) needs { Work } { if is_here(folder) { let _ = put_into(false, from, folder) } }
+
+/// Calendar gets a copy, without its alarms when asked; the download goes to the Trash.
+fn open_invite(path: str, without_alarms: bool, own_folder: str) needs { Work } {
+    let calendar = mac_windows.path_of_app(CALENDAR)
+    if calendar == "" { return }
+    let text = std.sys.Fs.read_text(path) catch { _ => return }
+    let folder = "$own_folder/$INVITES"
+    std.sys.Fs.make_dir_all(folder) catch { _ => return }
+    let copy = free_in(folder, tweaks.name_of(path))
+    if !write_new(copy, std.bytes.of_str(if without_alarms { tweaks.without_alarms(text) } else { text })) { return }
+    if mac_windows.open_files([copy], calendar) { let _ = mac_system.move_to_trash(path) }
+}
+
+/// Puts what was added more than these days ago into a folder there.
+fn put_away(folder: str, days: f64) needs { Work } {
+    let .Some(all) = mac_system.folder_facts(folder) else { return }
+    let now = std.sys.Clock.wall().ns.to_f64() / 1.0e9
+    let old = tweaks.old_ones([tweaks.Item { name: f.name.clone(), added: f.added } for f in all], days, now)
+    if old.is_empty() { return }
+    let target = "$folder/${tweaks.OLDER}"
+    std.sys.Fs.make_dir_all(target) catch { _ => return }
+    for name in old { let _ = put_into(false, "$folder/$name", target) }
+}
+
+/// Takes the copies of the last run away. Only Perch writes there.
+fn forget_invites(own_folder: str) needs { std.sys.Fs } { if own_folder != "" { std.sys.Fs.remove_tree("$own_folder/$INVITES") catch { _ => {} } } }
+
+/// The app that was in front before Finder came with a delivery gets its place back.
+fn go_back(pid: i32) needs { Work } { if finder_in_front() { let _ = mac_windows.activate_app(pid, false) } }
+
+// MARK: The window of AirDrop
+
+/// Presses the chosen device in the window of AirDrop, once in each window. Experimental: the window is the
+/// system's own and changes with updates of macOS.
+fn pick_device(device: str, mut picks: tweaks.Picks) needs { Work } {
+    let .Some(rows) = mac_windows.window_rows(.OnScreenNoDesktop) else { return }
+    let showing: Vec<mac_windows.WindowRow> = [r.clone() for r in rows if tweaks.is_airdrop_window(r.owner, r.title)]
+    let fresh = picks.open([r.id for r in showing])
+    for r in showing {
+        if fresh.contains(r.id) && press_device(r.pid, device) { picks.press(r.id); return }
+    }
+}
+
+priv fn press_device(pid: i32, device: str) -> bool needs { Work } {
+    for w in mac_windows.windows_of(pid, 0.3) { if find_device(w, device, 0) is .Some(e) { let _ = e.press(); return true } }
+    false
+}
+
+priv fn find_device(e: mac_windows.Element, device: str, deep: u32) -> Option<mac_windows.Element> needs { Work } {
+    if deep >= 10 { return .None }
+    for child in e.all_at("AXChildren") {
+        let name = "${child.text_at("AXTitle") ?? ""} ${child.text_at("AXDescription") ?? ""}".lower()
+        if name.contains(device) && child.actions().contains("AXPress") { return .Some(child) }
+        if find_device(child, device, deep + 1) is .Some(found) { return .Some(found) }
+    }
+    .None
+}

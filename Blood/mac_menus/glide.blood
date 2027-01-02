@@ -1,0 +1,85 @@
+/// Windows that move, grow or fade over a moment. macOS runs the movement itself, so the loop has
+/// nothing to do until the note at the end.
+namespace mac_menus
+
+/// How the movement gathers and loses speed.
+@derive(Copy, Eq, Show)
+pub enum Ease {
+    Linear
+    In
+    Out
+    InOut
+    /// A curve of its own: the two control points of a Bezier curve from 0, 0 to 1, 1.
+    Curve(f64, f64, f64, f64)
+}
+
+fn Ease.name(e: Ease) -> str {
+    match e { .Linear => "linear", .In => "easeIn", .Out => "easeOut", .InOut => "easeInEaseOut", .Curve(_, _, _, _) => "" }
+}
+
+/// What the window becomes. What stays `None` stays as it is.
+@derive(Copy, Eq, Show)
+pub struct Glide {
+    pub frame: Option<Area> = Option.None
+    pub alpha: Option<f64> = Option.None
+    pub seconds: f64 = 0.2
+    pub ease: Ease = .InOut
+}
+
+/// Longer than any movement in Perch, so a mistake in a sum cannot hold a window for an hour.
+priv const LONGEST: f64 = 60.0
+
+pub fn Glide.usable(g: Glide) -> bool {
+    if g.frame is .Some(a) && !a.usable() { return false }
+    if g.alpha is .Some(v) && !v.is_finite() { return false }
+    if g.ease is .Curve(a, b, c, d) && !(sound(a) && sound(b) && sound(c) && sound(d)) { return false }
+    g.seconds.is_finite() && g.seconds >= 0.0 && g.seconds <= LONGEST
+}
+
+pub extern service Gliding {
+    @objc_class("NSAnimationContext") fn cls() -> objc.ObjcClass
+    @objc("beginGrouping") fn begin(c: objc.ObjcClass)
+    @objc("endGrouping") fn end(c: objc.ObjcClass)
+    @objc("currentContext") fn now(c: objc.ObjcClass) -> mac.Obj
+    @objc("setDuration:") fn set_seconds(context: mac.Obj, v: f64)
+    @objc("setTimingFunction:") fn set_ease(context: mac.Obj, ease: Option<mac.Obj>)
+    @objc("setCompletionHandler:") fn when_done(context: mac.Obj, done: objc.ObjcBlock<fn() -> ()>)
+    @objc_block("repeatable") fn on_done(f: () -> ()) -> objc.ObjcBlock<fn() -> ()>
+    @objc("animator") fn moving(w: mac.Obj) -> mac.Obj
+    @objc_class("CAMediaTimingFunction") fn ease_cls() -> objc.ObjcClass
+    @objc("functionWithName:") fn named(c: objc.ObjcClass, name: mac.Obj) -> mac.Obj
+    @objc("functionWithControlPoints::::") fn curve(c: objc.ObjcClass, x1: f32, y1: f32, x2: f32, y2: f32) -> mac.Obj
+}
+
+priv fn timing(e: Ease) -> Option<mac.Obj> needs { Gliding, mac.Text } {
+    if e is .Curve(a, b, c, d) {
+        // macOS refuses a control point whose time lies outside the movement.
+        return .Some(Gliding.curve(Gliding.ease_cls(), a.clamp(0.0, 1.0).to_f32(), b.to_f32(), c.clamp(0.0, 1.0).to_f32(), d.to_f32()))
+    }
+    let .Some(n) = mac.ns(e.name()) else { return .None }
+    .Some(Gliding.named(Gliding.ease_cls(), n))
+}
+
+/// Starts a movement of the window. With a `tag` other than 0, a `.Job` note with that tag comes
+/// when it ends, also when another movement took its place. False when the window is not there or
+/// the numbers make no sense. For the loop only.
+pub fn glide(host: u64, to: Glide, tag: u32, box: mac.Inbox) -> bool needs { Gliding, Own, mac.Windows, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    if !to.usable() { return false }
+    let .Some(w) = mac.Windows.of_host(host) else { return false }
+    let c = Gliding.cls()
+    Gliding.begin(c)
+    let context = Gliding.now(c)
+    Gliding.set_seconds(context, to.seconds)
+    Gliding.set_ease(context, timing(to.ease))
+    if tag != 0 {
+        // Said before the movement, because it covers only what is asked for after it.
+        let done = Gliding.on_done() { => let _ = box.put(mac.Note { kind: .Job, tag }) }
+        Gliding.when_done(context, done)
+        objc.block_release(move done)
+    }
+    let moving = Gliding.moving(w)
+    if to.frame is .Some(a) { Own.set_frame(moving, rect(a), true) }
+    if to.alpha is .Some(v) { Own.set_alpha(moving, v.clamp(0.0, 1.0)) }
+    Gliding.end(c)
+    true
+}

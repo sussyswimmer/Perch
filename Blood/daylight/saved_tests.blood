@@ -1,0 +1,67 @@
+namespace daylight
+
+fn settings_from(text: str) -> Settings { provide { Ids.Counting } { read_settings(text) } }
+
+test "11: settings come back the same after a save" {
+    let s = Settings { menu_style: .Battery }
+    s.ranges.push(mondays())
+    assert settings_from(write_settings(s)) == s
+}
+
+test "11: an older file keeps the defaults of what it lacks" {
+    let older = settings_from("{\"menuBar\":true}")
+    assert older == Settings { menu_bar: true }
+    assert older.ranges[0].name == "Day"
+}
+
+test "the saved text has the keys the Swift app reads" {
+    let s = Settings { ranges: [mondays()], menu_style: .ThinBar }
+    assert write_settings(s) == "{\"enabled\":true,\"ranges\":[{\"id\":\"mondays\",\"name\":\"Mondays\",\"enabled\":true,\"sameEveryDay\":false,\"everyDay\":{\"on\":true,\"start\":{\"hour\":9,\"minute\":0},\"end\":{\"hour\":17,\"minute\":0}},\"perDay\":{\"2\":{\"on\":true,\"start\":{\"hour\":9,\"minute\":0},\"end\":{\"hour\":17,\"minute\":0}},\"3\":{\"on\":false,\"start\":{\"hour\":9,\"minute\":0},\"end\":{\"hour\":17,\"minute\":0}}},\"shortcutAtEnd\":\"\"}],\"remaining\":true,\"menuBar\":false,\"menuStyle\":\"thinBar\",\"menuGraphic\":true,\"menuText\":\"percent\",\"showWhileIdle\":true,\"noticeAtEnd\":false}"
+}
+
+test "text that is no saved settings gives the defaults" {
+    for text in ["", "null", "[]", "7", "{", "{\"menuBar\":true} {}", "{\"menuBar\":true}x"] { assert settings_from(text) == Settings {} }
+}
+
+test "a value of the wrong kind takes its default and the rest is kept" {
+    let s = settings_from(r##"{"enabled": "no", "menuBar": true, "menuStyle": "cube", "menuText": null, "remaining": 0, "noticeAtEnd": true}"##)
+    assert s == Settings { menu_bar: true, notice_at_end: true }
+}
+
+test "a range that lacks something takes the defaults, and a new id" {
+    let s = settings_from(r##"{"ranges": [{}, {"id": "b", "name": "Gym", "everyDay": {"start": {"hour": 18, "minute": 0}}}]}"##)
+    assert s.ranges[0] == Range { id: "new-1" }
+    assert s.ranges[1] == Range { id: "b", name: "Gym", every_day: Span { start: ClockTime { hour: 18, minute: 0 } } }
+}
+
+test "a list with an entry that is no range is not read" {
+    assert settings_from(r##"{"ranges": [{"id": "a"}, 7]}"##) == Settings {}
+    assert settings_from(r##"{"ranges": []}"##).ranges.len() == 0
+}
+
+test "one weekday that is not readable clears the hours of all" {
+    assert settings_from(r##"{"ranges": [{"id": "a", "perDay": {"2": {}, "x": {}}}]}"##).ranges[0].per_day.len() == 0
+    assert settings_from(r##"{"ranges": [{"id": "a", "perDay": {"2": {}, "3": 1}}]}"##).ranges[0].per_day.len() == 0
+    assert settings_from(r##"{"ranges": [{"id": "a", "perDay": {"2": {}, "3": {}}}]}"##).ranges[0].per_day.len() == 2
+}
+
+test "a whole number may be written with a point, a part of one may not" {
+    assert settings_from(r##"{"ranges": [{"id": "a", "everyDay": {"start": {"hour": 7.0, "minute": 5e0}}}]}"##).ranges[0].every_day.start == ClockTime { hour: 7, minute: 5 }
+    assert settings_from(r##"{"ranges": [{"id": "a", "everyDay": {"start": {"hour": 7.5, "minute": 5}}}]}"##).ranges[0].every_day == Span {}
+}
+
+test "the first of two values for one key counts" {
+    assert settings_from(r##"{"menuBar": true, "menuBar": false}"##).menu_bar
+}
+
+test "one-off ranges are saved as seconds from 2001" {
+    let list = [OneOff { id: "a", name: "Dinner", start: utc("2001-01-01 00:01:00"), end: std.time.Timestamp { ns: utc("2001-01-01 01:00:00").ns + 500_000_000 } }]
+    assert read_one_offs(r##"[{"id": "a", "name": "Dinner", "start": 60, "end": 3600.5}]"##) == list
+    assert read_one_offs(write_one_offs(list)) == list
+}
+
+test "a one-off that is not readable costs the whole list" {
+    for text in ["", "{}", r##"[{"id": "a", "name": "x", "start": 60, "end": 90}, {"id": "b"}]"##, r##"[{"id": "a", "name": "x", "start": "60", "end": 90}]"##] {
+        assert read_one_offs(text).len() == 0
+    }
+}

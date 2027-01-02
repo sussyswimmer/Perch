@@ -1,0 +1,41 @@
+namespace clips
+
+test "only a plain secure address may be asked for its page" {
+    assert page_to_ask("https://open-meteo.com/en/docs") == .Some("https://open-meteo.com/en/docs") && page_to_ask("HTTPS://x.org") is .Some(_)
+}
+
+test "no page is asked for an address with a query or a fragment" {
+    for no in ["https://x.org/in?code=1", "https://x.org/?", "https://x.org/a#part", "https://x.org/a#", "https://x.org?a"] { assert page_to_ask(no) is .None }
+}
+
+test "no page is asked with a name, without a lock or for no address" {
+    for no in ["https://me@x.org/a", "https://me:secret@x.org/a", "http://x.org/a", "ftp://x.org", "x.org", ""] { assert page_to_ask(no) is .None }
+}
+
+test "the title of a page" {
+    assert page_title("<html><head><TITLE lang=\"en\">\n Weather Forecast API </title>") == .Some("Weather Forecast API")
+    assert page_title("<title></title><title>Two</title>") == .Some("Two")
+    for no in ["", "<title>", "<title>open", "<title>a<b></title>", "<title>${std.text.repeat("x", 201)}</title>"] { assert page_title(no) is .None }
+}
+
+test "the picture of a page, whichever way round its tag is written" {
+    assert page_picture("<meta name=a content=b><meta property=\"og:image\" content=\"/a.png\">") == .Some("/a.png")
+    assert page_picture("<META content='https://x.org/b.png' data-x property='og:image'/>") == .Some("https://x.org/b.png")
+    assert page_picture("<meta property=\"og:image:width\" content=\"600\"><meta property=\"og:title\" content=\"T\">") is .None
+    assert page_picture("<meta property=\"og:title\" content=\"T\"><meta property=\"og:image\" content=\"c.png\"><meta property=\"og:url\" content=\"u\">") == .Some("c.png")
+    assert page_picture("<meta property=\"og:image\" content=\"") is .None && page_picture("<meta") is .None
+}
+
+test "the address of a picture is made whole, and only a secure one is taken" {
+    let page = "https://x.org/a/b"
+    for (written, whole) in [
+        ("https://cdn.org/p.png", "https://cdn.org/p.png"), ("//cdn.org/p.png", "https://cdn.org/p.png"), ("/p.png", "https://x.org/p.png"), ("p.png", "https://x.org/a/p.png")
+        ("../p.png", "https://x.org/p.png"), ("./q/../p.png", "https://x.org/a/p.png")
+    ] { assert (picture_to_ask(page, written) ?? "") == whole }
+    assert picture_to_ask("https://x.org", "p.png") == .Some("https://x.org/p.png")
+    for no in ["http://x.org/p.png", "data:image/png;base64,AAAA", "file:///etc/passwd", "javascript:1"] { assert picture_to_ask(page, no) is .None }
+}
+
+test "the name of a server" {
+    for (address, name) in [("https://open-meteo.com/en/docs", "open-meteo.com"), ("http://x.org:80", "x.org"), ("https://me@x.org/a", "x.org"), ("no address", "")] { assert host_of(address) == name }
+}

@@ -1,0 +1,65 @@
+/// What the microphone's thread writes, with pieces made by hand.
+namespace mac_sound
+
+fn piece_of(samples: [f32]) -> u64 needs { Memory, std.Unsafe } {
+    let at = room(samples.len() * SAMPLE)
+    for i in 0..samples.len() { std.ffi.MutPtr.from_raw<f32>(at).write_at(i, samples[i]) }
+    at
+}
+
+test "pieces follow each other on the tape and the last one gives the level" {
+    provide { Memory, std.Unsafe } {
+        let tape = room(tape_bytes(10))
+        let loud = piece_of([0.5f32, -0.5, 0.5, -0.5])
+        let quiet = piece_of([0.25f32, 0.25])
+        add_piece(tape, loud, 4, 10)
+        assert head_of(tape) == Head { count: 4, level: 0.5, running: 0 }
+        add_piece(tape, quiet, 2, 10)
+        assert head_of(tape) == Head { count: 6, level: 0.25, running: 0 }
+        assert samples_on(tape) == [0.5f32, -0.5, 0.5, -0.5, 0.25, 0.25]
+        for at in [tape, loud, quiet] { Memory.free(at) }
+    }
+}
+
+test "a full tape takes no more, and the level still moves" {
+    provide { Memory, std.Unsafe } {
+        let tape = room(tape_bytes(3))
+        let first = piece_of([0.5f32, 0.5])
+        let second = piece_of([0.25f32, 0.25])
+        add_piece(tape, first, 2, 3)
+        add_piece(tape, first, 2, 3)
+        add_piece(tape, second, 2, 3)
+        assert head_of(tape) == Head { count: 4, level: 0.25, running: 0 }
+        assert samples_on(tape) == [0.5f32, 0.5, 0.5, 0.5]
+        for at in [tape, first, second] { Memory.free(at) }
+    }
+}
+
+test "a piece is never longer than the room kept for it" {
+    provide { Memory, std.Unsafe } {
+        let tape = room(tape_bytes(1))
+        let long = piece_of([0.5f32 for _ in 0..PIECE + 50])
+        add_piece(tape, long, PIECE + 50, 1)
+        assert head_of(tape).count == PIECE
+        add_piece(tape, long, 0, 1)
+        assert head_of(tape) == Head { count: PIECE, level: 0.0, running: 0 }
+        for at in [tape, long] { Memory.free(at) }
+    }
+}
+
+test "the running mark is its own" {
+    provide { Memory, std.Unsafe } {
+        let tape = room(tape_bytes(1))
+        set_running(tape, true)
+        assert head_of(tape) == Head { count: 0, level: 0.0, running: 1 }
+        set_running(tape, false)
+        assert samples_on(tape) == []
+        Memory.free(tape)
+    }
+}
+
+test "samples for the speech model are 16 kHz in one channel" {
+    let f = speech_format()
+    assert f.rate == 16000.0 && f.channels == 1 && f.bits == 32 && f.frame_bytes == 4 && f.packet_bytes == 4 && f.packet_frames == 1
+    assert tape_bytes(LONGEST) == 16 + 9600800 * 4
+}

@@ -1,0 +1,175 @@
+/// Perch Cleaner among the other features: whoever opens it gets a list and never a yes, and it rests while
+/// nobody sees it.
+namespace core
+
+priv fn junk(name: str, on: bool) -> cleaner.Item {
+    cleaner.Item { path: "/Users/a/Library/Caches/${name}", title: name.clone(), detail: "", bytes: 4_096, chosen: on, confidence: .Certain, category: .AppCaches }
+}
+
+priv fn State.own_timers(s: State) -> Vec<str> { s.timers().filter({ t => t.starts_with("sweeper") }) }
+
+/// What the asks would have a worker of the cleaner do.
+priv fn errands(asks: [Ask]) -> Vec<sweeper.Errand> {
+    let out: Vec<sweeper.Errand> = []
+    for a in asks { if a is .Sweeper(.Do(o)) | .Sweeper(.Long(o)) { out.push(o.errand.clone()) } }
+    out
+}
+
+/// True for all that changes something outside of Perch.
+priv fn changes(one: sweeper.Errand) -> bool { one is .Move { .. } | .MoveApp { .. } | .MoveOrphans { .. } | .Act { .. } | .Zap { .. } | .Upgrade { .. } | .Quit { .. } }
+
+/// The cleaner with the list of a scan: two rows with a tick and one without.
+priv fn with_list() -> State needs { layout.Ids } {
+    let s = with_tiles([])
+    s.say(.Run("tool.cleanup"))
+    s.say(.Sweeper(.Stop))
+    s.sweeper.cleanup.scan = cleaner.demo_scan(std.time.Timestamp { ns: 1_800_000_000_000_000_000 })
+    s.sweeper.cleanup.scan.items = [junk("one", true), junk("two", true), junk("three", false)]
+    s.asks = []
+    s
+}
+
+/// The question about the ticked rows, as a worker gives it back.
+priv fn State.questioned(mut s: State) -> Option<sweeper.Sheet> {
+    for one in errands(s.takes()) {
+        if one is .AskRows { what, rows } { return .Some(sweeper.Sheet { what: what.clone(), rows: rows.clone(), question: cleaner.Question { title: "Move?", lines: [], total: "8 KB" } }) }
+    }
+    .None
+}
+
+test "whatever opens the cleaner shows it, and says yes to nothing" {
+    provide { Counting } {
+        let heard = [
+            Msg.Run("tool.cleanup"), .Run("tool.uninstaller"), .Run("tool.appUpdates"), .Library(.Do(.Cleaner { page: "" })), .Gauges(.Wish(.Cleaner { page: "" }))
+        ]
+        for m in heard {
+            let s = with_tiles([])
+            s.say(m.clone())
+            std.test.assert_eq("${m}", s.wins().contains(.Sweeper(.Cleaner)), true)
+            let asked = errands(s.takes())
+            assert !asked.is_empty() && !asked.any({ e => changes(e) }) && s.sweeper.sheet is .None
+            // Return and the yes have nothing to answer.
+            s.say(.Sweeper(.Yes))
+            assert errands(s.takes()).is_empty()
+        }
+    }
+}
+
+test "an app that is let go over the window is shown, and stays where it is" {
+    provide { Counting } {
+        let s = with_list()
+        s.say(.Sweeper(.Drop { path: "/Applications/A.app" }))
+        let looked = errands(s.takes())
+        assert looked.len() == 1 && looked[0] is .Look { .. }
+        s.say(.Sweeper(.Dropped { app: .Some(cleaner.AppEntry { path: "/Applications/A.app", name: "A", bundle_id: "org.a", version: "1" }), note: .None }))
+        s.say(.Sweeper(.Yes))
+        assert !errands(s.takes()).any({ e => changes(e) }) && s.sweeper.center.selected.is_some() && s.sweeper.sheet is .None
+    }
+}
+
+test "each way in opens its own part" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Run("tool.cleanup"))
+        assert s.sweeper.module == .Cleanup
+        s.say(.Run("tool.uninstaller"))
+        assert s.sweeper.module == .Applications && s.sweeper.center.tab == .Apps
+        s.say(.Run("tool.appUpdates"))
+        assert s.sweeper.module == .Applications && s.sweeper.center.tab == .Updates
+        // A full disk in the notch is about the cleanup, a new version about the updates.
+        for (symbol, module) in [("internaldrive.fill", cleaner.Module.Cleanup), ("arrow.down.app.fill", .Applications)] {
+            s.say(.Notch(.Tell { source: "alerts", symbol: symbol.clone(), title: "New", detail: "", seconds: 6.0 }))
+            s.say(.Notch(.Answer))
+            assert s.sweeper.module == module
+        }
+        assert s.wins().filter({ w => w is .Sweeper(_) }).len() == 1
+    }
+}
+
+test "only the yes moves, once, and only the rows that were asked about" {
+    provide { Counting } {
+        let s = with_list()
+        s.say(.Sweeper(.AskMove))
+        let sheet = s.questioned() ?? return assert false
+        assert [r.title.clone() for r in sheet.rows] == ["one", "two"]
+        // The question stands, and nothing moves by itself: not by time, not by anyone who opens the window again.
+        s.say(.Sweeper(.Asked(sheet.clone())))
+        for m in [Msg.Sweeper(.Tick), .Sweeper(.WeeklyTick), .Run("tool.cleanup"), .News(.Apps)] { s.say(m.clone()) }
+        assert !errands(s.takes()).any({ e => changes(e) })
+        s.say(.Sweeper(.Asked(sheet.clone())))
+        s.say(.Sweeper(.Yes))
+        s.say(.Sweeper(.Yes))
+        let moves = errands(s.takes()).filter({ e => changes(e) })
+        assert moves.len() == 1 && moves[0] is .Move { rows } && rows == sheet.rows
+        // A question that comes late to a closed window is not put, and the yes finds nothing.
+        let late = with_list()
+        late.say(.Sweeper(.AskMove))
+        late.say(.Sweeper(.Close))
+        late.say(.Sweeper(.Asked(sheet.clone())))
+        late.say(.Sweeper(.Yes))
+        assert !errands(late.takes()).any({ e => changes(e) })
+    }
+}
+
+test "closed and without the weekly look nothing of the cleaner runs" {
+    provide { Counting } {
+        let s = with_tiles([])
+        assert s.own_timers().is_empty() && !s.wins().any({ w => w is .Sweeper(_) })
+        s.say(.News(.Apps))
+        s.say(.News(.Wake))
+        assert errands(s.takes()).is_empty()
+        s.say(.Run("tool.cleanup"))
+        assert s.own_timers() == ["sweeper ago", "sweeper disk"]
+        s.say(.Sweeper(.Close))
+        assert s.own_timers().is_empty() && !s.wins().any({ w => w is .Sweeper(_) })
+        // The weekly look goes on without a window, and draws nothing while there is none.
+        s.say(.Set(prefs.turn(sweeper.WEEKLY_UPDATES, true)))
+        assert s.own_timers() == ["sweeper first", "sweeper weekly"]
+        s.takes()
+        s.redraw = false
+        s.say(.Sweeper(.WeeklyTick))
+        assert errands(s.takes()) == [.ReadWeekly] && !s.redraw
+        s.say(.Sweeper(.WeeklyRead { last: .None }))
+        let asked = errands(s.takes())
+        assert asked.len() == 2 && asked[0] is .KeepWeekly && !s.redraw
+        let .Check { ticket, .. } = asked[1] else { return assert false }
+        // What it finds is told in the notch. Only a click there opens the list, and nothing is updated by it.
+        s.say(.Sweeper(.Checked { ticket, found: updates.demo_updates() }))
+        assert s.notch.notice.is_some() && !s.wins().contains(.Sweeper(.Cleaner))
+        s.say(.Notch(.Answer))
+        assert s.wins().contains(.Sweeper(.Cleaner)) && s.sweeper.center.tab == .Updates
+        assert !errands(s.takes()).any({ e => changes(e) })
+    }
+}
+
+test "the places to skip are in the settings, and what is typed there reaches the cleaner" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Dock(.Settings { pane: "cleaner" }))
+        assert s.reads(.Settings(.Window), 900.0, 1400.0, "Places Perch Cleaner Skips") && !s.sweeper.is_quiet()
+        s.say(.Sweeper(.Places { text: "/Users/a/Keep" }))
+        assert s.reads(.Settings(.Window), 900.0, 1400.0, "/Users/a/Keep")
+        s.say(.Dock(.Settings { pane: "tools" }))
+        assert s.sweeper.is_quiet()
+    }
+}
+
+test "the cleaner gives its place to what is in use, and has it again after that" {
+    provide { Counting } {
+        let s = with_list()
+        for id: u32 in 2..5 { s.world.displays.push(place.Display { id, frame: place.Rect { x: 1440.0 * (id - 1).to_f64(), w: 1440.0, h: 900.0 }, visible: place.Rect { x: 1440.0 * (id - 1).to_f64(), w: 1440.0, h: 900.0 } }) }
+        s.say(.News(.Displays))
+        s.library.panel.open = true
+        s.palette.shown = true
+        s.say(.Dock(.Settings { pane: "cleaner" }))
+        let before = s.wins()
+        assert before.len() <= MOST_WINDOWS && before.contains(.Sweeper(.Cleaner))
+        s.covered()
+        let all = s.wins()
+        assert all.len() <= MOST_WINDOWS && all.contains(.Dock)
+        s.say(.Shots(.Cancel))
+        assert s.wins() == before
+        // Its list is as it was.
+        assert [i.title.clone() for i in s.sweeper.cleanup.scan.items] == ["one", "two", "three"]
+    }
+}

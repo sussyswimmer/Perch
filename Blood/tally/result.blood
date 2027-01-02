@@ -1,0 +1,97 @@
+/// What the calculator is asked and what it gives back.
+namespace tally
+
+pub struct LineInput {
+    /// Says which line this is. References name the lines they point at by it.
+    pub id: str
+    pub text: str
+    /// The lines the marks in the text stand for, in order.
+    pub references: Vec<str> = []
+    /// Decimal places for this line's answer alone; none leaves them to the engine.
+    pub decimals: Option<i64> = .None
+}
+
+/// What a name on a line stands for, for a pointer resting on it. Places count UTF-16 units.
+@derive(Eq, Show)
+pub struct NameValue {
+    pub at: u64
+    pub len: u64
+    pub text: str
+}
+
+pub struct LineResult {
+    pub id: str
+    pub kind: LineKind
+    /// The answer as shown; none when nothing on the line works out.
+    pub answer: Option<str> = .None
+    /// What Copy puts on the pasteboard.
+    pub copy: Option<str> = .None
+    pub tokens: Vec<Span> = []
+    /// The line needs an exchange rate Perch does not hold yet.
+    pub waits_for_rates: bool = false
+    /// The answer came through an exchange rate.
+    pub uses_rates: bool = false
+    /// Something was worked out (an operator, a conversion, a phrase), not only a number read back.
+    pub worked: bool = false
+    /// The amount behind the answer, for later lines of a sheet.
+    pub amount: Option<Amount> = .None
+    /// What the line adds to the subtotals and the total of its sheet. A line that goes on from
+    /// the one above ("+ 8% tax") adds only the change; subtotals and percentages add nothing.
+    pub counts: Option<Amount> = .None
+    pub values: Vec<NameValue> = []
+    /// The answer came from a date or a time on the line.
+    pub dated: bool = false
+}
+
+/// An answer as it is shown and as it is copied.
+@derive(Eq, Show)
+pub struct Shown {
+    pub answer: str
+    pub copy: str
+}
+
+fn Shown.same(text: str) -> Shown { Shown { answer: text.clone(), copy: text.clone() } }
+
+/// An amount as an answer, or none when it is no finite number. `places` are chosen for one line.
+pub fn Engine.present(e: Engine, a: Amount, places: Option<i64>) -> Option<Shown> {
+    if !a.base.is_finite() { return .None }
+    if a.text is .Some(text) { return .Some(Shown.same(text)) }
+    if a.moment is .Some(moment) { return .Some(Shown.same(moment_text(e.zone, e.format.locale, e.now, a.base, moment))) }
+    let f = if places is .Some(_) { Format { places, ..e.format.clone() } } else { e.format.clone() }
+    if a.form == Form.Percent { return .Some(Shown.same(f.percent(a.base))) }
+    if a.form == Form.Multiplier { return .Some(Shown.same(f.multiplier(a.base))) }
+    let .Some(unit) = a.unit else { return .Some(Shown { answer: f.plain(a.base), copy: f.number(a.base) }) }
+    let value = e.value(a, unit)
+    if !value.is_finite() { return .None }
+    if unit.currency is .Some(code) {
+        // A rate of money has its unit behind it: "$$60/day".
+        let behind = if unit.is_money() { "" } else { unit.symbol }
+        let copy = f.figure(value, Figure { places: currency_places(code), fixed: true })
+        return .Some(Shown { answer: "${f.money(value, code)}$behind", copy })
+    }
+    let answer = f.quantity(value, unit)
+    .Some(Shown { copy: if unit.clock { answer.clone() } else { f.number(value) }, answer })
+}
+
+/// An amount as text that reads back as the same amount, without large-number notation: what a
+/// reference becomes when it is unlinked.
+pub fn Engine.literal(e: Engine, a: Amount) -> Option<str> {
+    let plain = Engine { format: Format { notation: false, ..e.format.clone() }, ..e.clone() }
+    let shown = plain.present(a, .None)?
+    .Some(shown.answer)
+}
+
+/// Gives a result the answer of an amount.
+fn Engine.finish(e: Engine, mut result: LineResult, amount: Amount, worked: bool, places: Option<i64>) {
+    result.answer = .None
+    result.copy = .None
+    if e.present(amount, places) is .Some(shown) {
+        result.answer = .Some(shown.answer.clone())
+        result.copy = .Some(shown.copy.clone())
+    }
+    result.waits_for_rates = false
+    result.uses_rates = amount.currencies.len() > 1
+    result.worked = worked
+    result.amount = .Some(amount.clone())
+    result.counts = .None
+}

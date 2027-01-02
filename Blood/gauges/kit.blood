@@ -1,0 +1,179 @@
+/// The parts the tabs of the menu bar panel are built from: one set of sizes and states, so every
+/// tab reads as the same surface. The panel is 360 wide with 12 on each side.
+namespace gauges
+
+/// The room between the edges of the panel, and inside one of its cards.
+const WIDE: f32 = 336.0
+const INNER: f32 = 316.0
+
+/// Levels as brightness, where others use green, orange and red.
+const GOOD: f64 = 0.64
+const WARN: f64 = 0.86
+const BAD: f64 = 1.0
+
+const ON: film.Ground = film.RAISED
+
+/// A pane as wide as the panel.
+@inline
+fn sheet<M>(mut v: ui.View<M>, key: str, gap: f32, body: |mut ui.View<M>| -> ()) {
+    let look = film.pane_style(ON, film.RADIUS_L, ui.Insets.all(10.0))
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap, style: v.style(look) }) { mut v => body(mut v) }
+}
+
+/// The small title above a group of cards.
+@inline
+fn section<M>(mut v: ui.View<M>, key: str, title: str, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => film.label(mut v, "title", title, film.GROUND) }
+        body(mut v)
+    }
+}
+
+/// The same with a button at its right end that opens a pane of the settings.
+@inline
+fn section_with<M>(mut v: ui.View<M>, key: str, title: str, help: str, move msg: M, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0), align: .Center }) { mut v =>
+            film.label(mut v, "title", title, film.GROUND)
+            v.spacer("space", .Fill, .Hug)
+            small_button(mut v, "button", "slider.horizontal.3", help, 11.0, ui.Size { w: 22.0, h: 18.0 }, film.GROUND, move msg)
+        }
+        body(mut v)
+    }
+}
+
+/// How a button of the panel answers the pointer. `bare` has no box until the pointer is over it.
+priv fn touch(on: film.Ground, radius: f32, bare: bool) -> ui.Style {
+    let base = ui.Style {
+        radius, squircle: true, transition: film.ease()
+        hover_bg: .Some(on.white(film.HOVER)), pressed_bg: .Some(on.white(film.SELECTED))
+    }
+    if bare { return ui.Style { bg: .Some(ui.Color.clear()), ..base } }
+    ui.Style { bg: .Some(ON.fill()), border_w: 1.0, border: .Some(ON.white(film.HAIRLINE)), hover_border: .Some(ON.white(film.STRONG)), ..base }
+}
+
+/// A button that is a symbol alone, with its name as its tip.
+fn small_button<M>(mut v: ui.View<M>, key: str, symbol: str, name: str, size: f32, room: ui.Size, on: film.Ground, move msg: M) {
+    let b = ui.Box { w: .Fixed { pt: room.w }, h: .Fixed { pt: room.h }, align: .Center, justify: .Center, style: v.style(touch(on, film.RADIUS_S, true)) }
+    v.row(key, b) { mut v => film.symbol(mut v, "symbol", symbol, size, on, 1.0, 2u8) }
+    v.on_click(move msg)
+    v.describe_label(name)
+    film.tip(mut v, name)
+}
+
+/// A button as wide as its card, with a line of text.
+fn wide_button<M>(mut v: ui.View<M>, key: str, title: str, move msg: M, enabled: bool) {
+    let look = ui.Style { opacity: if enabled { 1.0 } else { film.DISABLED }, ..touch(ON, film.RADIUS_M, false) }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        film.words(mut v, "title", title, 12.0, ON, 1.0, .Medium)
+    }
+    film.pressable(mut v, move msg, enabled)
+    v.describe_label(title)
+}
+
+/// The rounded square that holds the symbol of a row: white with a dark symbol while it is on.
+priv fn glyph_box<M>(mut v: ui.View<M>, symbol: str, is_on: bool) {
+    let edge = if is_on { ui.Color.clear() } else { film.LIFTED.white(film.HAIRLINE) }
+    let fill = if is_on { film.paint(film.INK) } else { film.LIFTED.fill() }
+    let look = ui.Style { radius: film.corner(28.0), squircle: true, bg: .Some(fill), border_w: 1.0, border: .Some(edge) }
+    v.row("glyph", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        let (room, spec) = (ui.Size { w: 17.0, h: 17.0 }, ui.IconSpec { weight: 1u8, pt_size: 12.9 })
+        if is_on { film.dark_glyph(mut v, "symbol", symbol, room, spec) } else { film.glyph(mut v, "symbol", symbol, room, spec, v.style(ui.Style { color: .Some(film.LIFTED.white(film.SECONDARY)) })) }
+    }
+    v.decorative()
+}
+
+/// A name, and what it says or does below it.
+priv fn names<M>(mut v: ui.View<M>, title: str, caption: str) {
+    v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        film.words(mut v, "title", title, 13.0, ON, 1.0, .Medium)
+        if !caption.is_empty() { film.words(mut v, "caption", caption, 11.0, ON, film.SECONDARY) }
+    }
+}
+
+/// A switch with what it does written under its name. The whole card is the button.
+pub fn toggle<M>(mut v: ui.View<M>, key: str, symbol: str, title: str, caption: str, is_on: bool, move msg: M) {
+    let look = film.pane_style(ON, film.RADIUS_L, ui.Insets.all(10.0))
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, style: v.style(look) }) { mut v =>
+        glyph_box(mut v, symbol, is_on)
+        names(mut v, title, caption)
+        film.switch_face(mut v, "switch", is_on, ON)
+    }
+    v.on_click(move msg)
+    v.describe_switch(is_on)
+    v.describe_label(title)
+}
+
+/// A row that opens or runs something. `leads` puts an arrow at its end.
+fn open_row<M>(mut v: ui.View<M>, key: str, symbol: str, title: str, caption: str, leads: bool, move msg: M) {
+    let look = ui.Style { pad: ui.Insets.xy(10.0, 8.0), ..touch(ON, film.RADIUS_L, false) }
+    v.row(key, ui.Box { w: .Fill, h: .Hug, min_h: 44.0, gap: 10.0, align: .Center, style: v.style(look) }) { mut v =>
+        glyph_box(mut v, symbol, false)
+        names(mut v, title, caption)
+        if leads { film.symbol(mut v, "arrow", "chevron.right", 10.0, ON, film.LABEL, 2u8) }
+    }
+    v.on_click(move msg)
+    v.describe_label(title)
+}
+
+/// A bar that fills from the left.
+fn meter<M>(mut v: ui.View<M>, key: str, value: f64, strength: f64, height: f32 = 5.0) {
+    let full = (INNER.to_f64() * value.clamp(0.0, 1.0)).to_f32().max(height)
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(ON.white(film.HAIRLINE)) })
+    let bar = v.style(ui.Style { corners: .Capsule, bg: .Some(ON.white(strength)) })
+    v.row(key, ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: height }, style: track }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed { pt: full }, h: .Fixed { pt: height }, style: bar })
+    }
+    v.decorative()
+}
+
+/// The last readings as a line as wide as `size`, so a number has its recent past beside it. `top` is
+/// the value at the upper edge. None: the highest of them.
+fn spark<M>(mut v: ui.View<M>, key: str, size: ui.Size, values: [f64], strength: f64, top: Option<f64>) {
+    let highest: f64 = 0.0
+    for x in values { highest = highest.max(x) }
+    let (w, h) = (size.w.to_f64(), size.h.to_f64())
+    let points = film.spark_points(values, (top ?? highest).max(0.0001), w, h, if values.len() > 2 { values.len() } else { 2 })
+    let (ink, area) = (ON.white(strength), ON.white(strength * 0.08))
+    v.canvas_static(key, size) { mut c =>
+        for i in 1..points.len() {
+            let (a, b) = (points[i - 1], points[i])
+            let (from, to) = (ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()))
+            c.tri_solid(from, to, ui.canvas.Pt.new(to.x, size.h), area, 0u32)
+            c.tri_solid(from, ui.canvas.Pt.new(to.x, size.h), ui.canvas.Pt.new(from.x, size.h), area, 0u32)
+            c.line(from, to, ui.canvas.StrokeStyle { width: 1.0, ink })
+        }
+    }
+    v.decorative()
+}
+
+/// One reading with its name: a pane in a row of three.
+fn stat<M>(mut v: ui.View<M>, title: str, value: str, symbol: str, strength: f64) {
+    let look = film.pane_style(ON, film.RADIUS_L, ui.Insets.all(10.0))
+    v.col(title, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: v.style(look) }) { mut v =>
+        v.row("name", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            film.symbol(mut v, "symbol", symbol, 10.0, ON, film.LABEL, 2u8)
+            film.label(mut v, "title", title, ON)
+        }
+        film.words(mut v, "value", value, 17.0, ON, strength, .Semibold)
+    }
+    v.describe_label("${title} ${value}")
+}
+
+/// A line of plain words: why something is empty, or what just happened.
+fn note<M>(mut v: ui.View<M>, key: str, symbol: str, text: str) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 7.0, pad: ui.Insets.xy(4.0, 0.0), align: .Center }) { mut v =>
+        film.symbol(mut v, "symbol", symbol, 11.0, ON, film.SECONDARY)
+        film.words(mut v, "text", text, 11.0, ON, film.SECONDARY)
+    }
+}
+
+/// A name at the left and a reading at the right.
+fn reading<M>(mut v: ui.View<M>, title: str, value: str, strength: f64 = 1.0) {
+    v.row(title, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        film.words(mut v, "title", title, 11.0, ON, film.SECONDARY)
+        v.spacer("space", .Fill, .Hug)
+        film.words(mut v, "value", value, 12.0, ON, strength, .Semibold)
+    }
+    v.describe_label("${title} ${value}")
+}

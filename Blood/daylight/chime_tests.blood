@@ -1,0 +1,45 @@
+namespace daylight
+
+test "the menu lists four sounds with their length" {
+    assert [s.label() for s in sounds()] == ["Chime · 0:02", "Glissade · 0:03", "Pulse · 0:02", "Bowl · 0:05"]
+}
+
+test "a sound no Perch has plays the first one" {
+    assert sound_named("Bowl").name == "Bowl"
+    assert sound_named("Gong").name == "Chime"
+}
+
+/// A number of two or four bytes in a file, lowest byte first.
+fn read_le(file: [u8], from: u64, bytes: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..bytes { n = n * 256 + file[from + bytes - 1 - i].to_u64() }
+    n
+}
+
+test "a sound is a WAV file of its length at 44,100 samples a second" {
+    for s in sounds() {
+        let file = s.wave()
+        let size = (s.seconds * 88_200.0).to_u64()
+        assert file.len() == 44 + size
+        assert file[0..4] == b"RIFF"
+        assert file[8..16] == b"WAVEfmt "
+        assert (read_le(file, 4, 4), read_le(file, 40, 4)) == (36 + size, size)
+        assert (read_le(file, 20, 2), read_le(file, 22, 2), read_le(file, 24, 4), read_le(file, 28, 4)) == (1, 1, 44_100, 88_200)
+    }
+}
+
+/// The checks of the files the Swift app makes.
+test "the sounds are the ones the Swift app plays, byte for byte" {
+    for (name, sum) in [
+        ("Chime", "d024d7647a2cac149ce371bd30dc3e26b8897f946433b22f6ddacf53a42d53e5")
+        ("Glissade", "f9cee66ae6e1aeda664d84ac9220b83e344d17d47d563a9c2b98b7c29cf02d24")
+        ("Pulse", "811a55952d4881e9649b8485ca58a246738b6c1ef8672b9c1930c8c92556b31d")
+        ("Bowl", "388ee87fd9adfbf4bfa685500c39d5ce43412347a7ec013f50d0f84982a9e803")
+    ] {
+        assert std.enc.hex_str(std.crypto.sha256(sound_named(name).wave())) == sum
+    }
+}
+
+test "the volume a player takes is between 0 and 1" {
+    assert [volume_within(v) for v in [-1.0f64, 0.0, 0.7, 2.0]] == [0.0, 0.0, 0.7, 1.0]
+}

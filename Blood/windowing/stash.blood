@@ -1,0 +1,246 @@
+/// Windows parked at the left or right edge of a display with a strip showing. Touching the strip brings a
+/// window out, leaving it sends it back.
+namespace windowing
+
+@derive(Copy, Eq, Show)
+pub enum Side { Left, Right }
+
+/// What is kept on disk, so that no window stays at an edge when Perch ends without quitting. The names are
+/// those of the file.
+@derive(Eq, Show, std.Json)
+pub struct Kept {
+    pid: i32
+    shown: Vec<f64>
+    hidden: Vec<f64>
+}
+
+pub const STASHED: str = "ring.stashed"
+
+priv fn numbers(r: place.Rect) -> Vec<f64> { [r.x, r.y, r.w, r.h] }
+
+priv fn rect_of(n: [f64]) -> Option<place.Rect> { if n.len() == 4 { .Some(place.Rect { x: n[0], y: n[1], w: n[2], h: n[3] }) } else { .None } }
+
+/// A window of an earlier Perch that is still at an edge.
+@derive(Copy, Eq, Show)
+pub struct Lost { pub pid: i32, pub shown: place.Rect, pub hidden: place.Rect }
+
+/// Whether a window at `f` is where the lost one waited.
+pub fn Lost.waits_at(l: Lost, f: place.Rect) -> bool { (f.x - l.hidden.x).abs() < 8.0 && (f.y - l.hidden.y).abs() < 8.0 }
+
+/// Entries that do not make sense are left out.
+pub fn read_kept(text: str) -> Vec<Lost> {
+    let out: Vec<Lost> = []
+    let all = std.json.decode<Vec<Kept>>(text) catch { _ => return out }
+    for k in all { if rect_of(k.shown) is .Some(shown) && rect_of(k.hidden) is .Some(hidden) && shown.is_sane() { out.push(Lost { pid: k.pid, shown, hidden }) } }
+    out
+}
+
+/// Which of an app's windows is the lost one: the one at the place where it waited, or one that was still on
+/// its way there when Perch ended.
+pub fn Lost.among(l: Lost, frames: [Option<place.Rect>]) -> Option<u64> {
+    for i in 0..frames.len() { if frames[i] is .Some(f) && l.waits_at(f) { return .Some(i) } }
+    let (low, high) = (l.hidden.x.min(l.shown.x), l.hidden.x.max(l.shown.x))
+    for i in 0..frames.len() {
+        let .Some(f) = frames[i] else { continue }
+        let same = (f.w - l.hidden.w).abs() < 8.0 && (f.h - l.hidden.h).abs() < 8.0 && (f.y - l.hidden.y).abs() < 8.0
+        if same && f.x > low + 1.0 && f.x < high - 1.0 { return .Some(i) }
+    }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct Stashed {
+    pub key: u64
+    pub pid: i32
+    pub side: Side
+    /// Where the window is while it is out, whole on the display.
+    pub shown: place.Rect
+    /// Where it waits, with a strip at the edge of the display.
+    pub hidden: place.Rect
+    pub out: bool = false
+    /// When it last came out. A window still gliding out is not one the person moved.
+    out_at: f64 = -1000.0
+    /// The app that was in front before, or 0. It is in front again when the window goes back.
+    before: i32 = 0
+}
+
+pub fn Stashed.lost(e: Stashed) -> Lost { Lost { pid: e.pid, shown: e.shown, hidden: e.hidden } }
+
+pub struct Stash {
+    entries: Vec<Stashed> = []
+    /// On their way back to the display. They stay in the file until they are there.
+    returning: Vec<Stashed> = []
+    /// Of an earlier Perch, until they are back.
+    lost: Vec<Lost> = []
+}
+
+pub fn Stash.is_empty(s: Stash) -> bool { s.entries.is_empty() }
+
+pub fn Stash.has(s: Stash, key: u64) -> bool { s.entries.any({ e => e.key == key }) }
+
+pub fn Stash.entry(s: Stash, key: u64) -> Option<Stashed> { s.entries.find({ e => e.key == key }) }
+
+/// Every window that is not where the person would look for it, and where that is.
+pub fn Stash.away(s: Stash) -> Vec<Stashed> {
+    let all = s.entries.clone()
+    for r in s.returning { if !s.has(r.key) { all.push(r) } }
+    all
+}
+
+/// What the file has to say now. None when it is to go.
+pub fn Stash.record(s: Stash) -> Option<str> {
+    let all: Vec<Kept> = [Kept { pid: l.pid, shown: numbers(l.shown), hidden: numbers(l.hidden) } for l in s.lost]
+    for e in s.away() { all.push(Kept { pid: e.pid, shown: numbers(e.shown), hidden: numbers(e.hidden) }) }
+    if all.is_empty() { .None } else { .Some(std.json.encode(all)) }
+}
+
+/// The frame a window waits at, at the edge of its display. None where another display goes on past that
+/// edge: the window would only move across to it.
+pub fn Desk.hidden_frame(d: Desk, frame: place.Rect, side: Side, screen: place.Display) -> Option<place.Rect> {
+    let here = screen.frame
+    for o in d.all {
+        if o.id == screen.id || o.frame.far() <= here.y || o.frame.y >= here.far() { continue }
+        let apart = if side == .Left { o.frame.right() - here.x } else { o.frame.x - here.right() }
+        if apart.abs() < 2.0 { return .None }
+    }
+    let (edge, area) = (d.whole(screen), d.area(screen))
+    let h = frame.h.min(area.h)
+    let y = frame.y.max(area.y).min(area.far() - h)
+    let x = if side == .Left { edge.x - frame.w + d.peek } else { edge.right() - d.peek }
+    .Some(place.Rect { x: x.round(), y: y.round(), w: frame.w, h })
+}
+
+/// Where the window is while it is out.
+pub fn Desk.shown_frame(d: Desk, frame: place.Rect, hidden: place.Rect, side: Side, screen: place.Display) -> place.Rect {
+    let area = d.area(screen)
+    let w = frame.w.min(area.w)
+    place.Rect { x: if side == .Left { area.x + d.gap } else { area.right() - w - d.gap }, y: hidden.y, w, h: hidden.h }
+}
+
+pub fn Stash.add(mut s: Stash, e: Stashed) {
+    s.returning.retain({ r => r.key != e.key })
+    s.entries.push(e)
+}
+
+/// Takes a window off the list because it goes back to the display for good.
+pub fn Stash.bring_back(mut s: Stash, key: u64) -> Option<Stashed> {
+    let e = s.entry(key)?
+    s.entries.retain({ x => x.key != key })
+    s.returning.push(e)
+    .Some(e)
+}
+
+/// The window is on its way to a place it was given. It is stashed no longer, but remembered until it is there.
+pub fn Stash.let_go(mut s: Stash, key: u64, to: place.Rect) {
+    let .Some(e) = s.away().find({ e => e.key == key }) else { return }
+    s.forget(key)
+    e.shown = to
+    s.returning.push(e)
+}
+
+/// The window is gone, or the person took it: it is stashed no longer.
+pub fn Stash.forget(mut s: Stash, key: u64) {
+    s.entries.retain({ e => e.key != key })
+    s.returning.retain({ e => e.key != key })
+}
+
+/// These were looked for, and `left` are still at the edge because their app gave no answer.
+pub fn Stash.looked_for(mut s: Stash, asked: [Lost], left: [Lost]) {
+    let back = [l for l in asked if !left.any({ x => x == l })]
+    s.lost.retain({ l => !back.any({ b => b == l }) })
+    s.returning.retain({ e => !back.any({ b => b == e.lost() }) })
+}
+
+/// Perch ends. The file keeps every window until it is known to be back.
+pub fn Stash.close(mut s: Stash) {
+    for e in s.away() { s.lost.push(e.lost()) }
+    s.entries = []
+    s.returning = []
+}
+
+/// What is to come back and has not yet, of one app.
+pub fn Stash.owed(s: Stash, pid: i32) -> Vec<Lost> {
+    let all = [l for l in s.lost if l.pid == pid]
+    for e in s.returning { if e.pid == pid { all.push(e.lost()) } }
+    all
+}
+
+/// Where a window ended up. An app may keep its window from going all the way: where it stopped is where it
+/// waits, and where it let the window go is where it is out.
+pub fn Stash.landed(mut s: Stash, key: u64, to: place.Rect, took: place.Rect, now: f64) {
+    s.returning.retain({ e => e.key != key || e.shown != to || e.lost().waits_at(took) })
+    for i in 0..s.entries.len() {
+        let e = s.entries[i]
+        if e.key != key { continue }
+        if e.out && e.shown == to {
+            e.shown = took
+            e.out_at = now
+        } else if !e.out && e.hidden == to { e.hidden = took }
+        s.entries[i] = e
+    }
+}
+
+/// What the pointer asks of a stashed window.
+@derive(Copy, Eq, Show)
+pub enum Touch {
+    /// It touches the strip of a window that waits: bring it out, unless it is gone.
+    Out(u64)
+    /// It left a window that is out: send it back, unless the person moved it meanwhile.
+    Back(u64)
+}
+
+/// Where the pointer is, from the top left. One window at most comes out at a time.
+pub fn Stash.touched(s: Stash, d: Desk, x: f64, y: f64) -> Vec<Touch> {
+    let out: Vec<Touch> = []
+    let .Some(screen) = d.at(x, y) else { return out }
+    let edge = d.whole(screen)
+    let revealed = false
+    for e in s.entries {
+        if e.out {
+            if !e.shown.grown(28.0).holds(x, y) { out.push(.Back(e.key)) }
+        } else if !revealed {
+            let touching = if e.side == .Left { x <= edge.x + 1.0 } else { x >= edge.right() - 2.0 }
+            if touching && e.hidden.shared(edge) > 0.0 && y >= e.hidden.y && y <= e.hidden.far() {
+                revealed = true
+                out.push(.Out(e.key))
+            }
+        }
+    }
+    out
+}
+
+/// The window is at `now` and comes out. The answer is where to.
+pub fn Stash.comes_out(mut s: Stash, key: u64, front: i32, mine: i32, now: f64) -> Option<Stashed> {
+    for i in 0..s.entries.len() {
+        let e = s.entries[i]
+        if e.key != key || e.out { continue }
+        e.out = true
+        e.out_at = now
+        e.before = if front != e.pid && front != mine { front } else { 0 }
+        s.entries[i] = e
+        return .Some(e)
+    }
+    .None
+}
+
+/// The pointer left a window that is at `at`. Moved or sized while it was out, it stays there and is stashed
+/// no longer; then the answer is nothing. Else it goes back, and the answer says where to and which app was in
+/// front before.
+pub fn Stash.goes_back(mut s: Stash, key: u64, at: place.Rect, now: f64) -> Option<Stashed> {
+    for i in 0..s.entries.len() {
+        let e = s.entries[i]
+        if e.key != key || !e.out { continue }
+        if !at.is_close(e.shown) && now - e.out_at > 0.6 {
+            s.forget(key)
+            return .None
+        }
+        let was = e
+        e.out = false
+        e.before = 0
+        s.entries[i] = e
+        return .Some(was)
+    }
+    .None
+}
+
+pub fn Stashed.app_before(e: Stashed) -> i32 { e.before }

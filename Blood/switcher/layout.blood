@@ -1,0 +1,85 @@
+/// Where each card sits in the panel. Worked out ahead of the pictures, so nothing moves when they arrive.
+namespace switcher
+
+pub const PAD: f64 = 22.0
+pub const GAP: f64 = 14.0
+/// The name under a picture, with the space above it.
+pub const LABEL: f64 = 26.0
+pub const FOOTER: f64 = 30.0
+
+@derive(Eq, Show)
+pub struct Plan {
+    /// The whole card, picture and name, from the top left corner of the panel, with y going down.
+    pub cards: Vec<place.Rect> = []
+    /// The numbers of the cards in each row.
+    pub rows: Vec<Vec<u64>> = []
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    /// Height of the pictures.
+    pub picture: f64 = 0.0
+}
+
+/// How wide the picture of this card is when it is so high.
+pub fn picture_width(e: Entry, high: f64) -> f64 {
+    if !e.is_window() || e.frame.h <= 0.0 { return high }
+    std.f64.min(std.f64.max(high * e.frame.w / e.frame.h, high * 0.8), high * 1.9).round()
+}
+
+/// Rows of cards at the largest picture height that fits the screen.
+pub fn plan(entries: [Entry], screen_w: f64, screen_h: f64) -> Plan {
+    let most_w = std.f64.max(screen_w * 0.9 - PAD * 2.0, 320.0)
+    let most_h = std.f64.max(screen_h * 0.76 - PAD * 2.0 - FOOTER, 200.0)
+    let out = Plan {}
+    for high in [176.0f64, 150.0, 128.0, 108.0, 92.0, 78.0] {
+        out = at_height(entries, high, most_w)
+        if out.h - PAD * 2.0 - FOOTER <= most_h { break }
+    }
+    out
+}
+
+priv fn at_height(entries: [Entry], high: f64, most_w: f64) -> Plan {
+    let rows: Vec<Vec<u64>> = [[]]
+    let widths: Vec<f64> = [0.0]
+    let sizes: Vec<f64> = []
+    for i in 0..entries.len() {
+        let w = picture_width(entries[i], high)
+        sizes.push(w)
+        let last = rows.len() - 1
+        let grown = widths[last] + (if rows[last].is_empty() { 0.0 } else { GAP }) + w
+        if grown > most_w && !rows[last].is_empty() {
+            rows.push([i])
+            widths.push(w)
+        } else {
+            rows[last].push(i)
+            widths[last] = grown
+        }
+    }
+    let row_h = high + LABEL
+    let n = rows.len().to_f64()
+    let total = n * row_h + (n - 1.0) * GAP
+    // Never narrower than the line of key names at the bottom.
+    let inner = 540.0
+    for w in widths { inner = std.f64.max(inner, w) }
+    let cards: Vec<place.Rect> = []
+    for r in 0..rows.len() {
+        let x = PAD + ((inner - widths[r]) / 2.0).round()
+        let y = PAD + r.to_f64() * (row_h + GAP)
+        for i in rows[r] {
+            cards.push(place.Rect { x, y, w: sizes[i], h: row_h })
+            x += sizes[i] + GAP
+        }
+    }
+    Plan { cards: move cards, rows: move rows, w: inner + PAD * 2.0, h: total + PAD * 2.0 + FOOTER, picture: high }
+}
+
+/// The plan, and how many of the cards it holds. On a small screen with many windows the last rows are
+/// left out, so the panel never grows past the screen.
+pub fn fitting(entries: [Entry], screen_w: f64, screen_h: f64) -> (u64, Plan) {
+    let kept = entries.len()
+    let p = plan(entries, screen_w, screen_h)
+    while p.h > screen_h * 0.92 && p.rows.len() > 1 {
+        kept -= std.num.min(p.rows[p.rows.len() - 1].len(), kept)
+        p = plan(entries[0..kept], screen_w, screen_h)
+    }
+    (kept, p)
+}

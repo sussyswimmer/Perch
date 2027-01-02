@@ -1,0 +1,138 @@
+/// Clicks on the three buttons of a window, windows that are pulled with a modifier, and drags: one tap of
+/// our own, and only for the kinds of event that are needed.
+namespace windowing_mac
+
+/// What the notes of this feature say, by their mark.
+const PULL: u32 = 1
+const FROM: u32 = 2
+const AT: u32 = 3
+const OVER: u32 = 4
+const GREEN: u32 = 5
+const PICKED: u32 = 6
+const AX: u32 = 7
+
+/// Points travel in a note as sixteenths.
+priv const PARTS: f64 = 16.0
+fn packed(v: f64) -> i64 { if v.is_finite() { (std.num.clamp(v, -1000000.0, 1000000.0) * PARTS).round().to_i64() } else { 0 } }
+fn unpacked(n: i64) -> f64 { n.to_f64() / PARTS }
+
+/// What the thread of the tap and the loop share.
+struct Shared {
+    wire: windowing.Wire = windowing.Wire {}
+    door: mac.Door
+    table: Table
+}
+
+/// Where macOS finds the callback below.
+pub shareable extern service Callback {
+    @c_symbol("perch_windowing_event") fn body() -> std.ffi.CFn<fn(u64, u32, mac.Obj, u64) -> Option<mac.Obj>>
+}
+
+/// What the tap asks macOS for. Without a rule for it, no move of the mouse wakes Perch.
+fn events_of(r: windowing.ClickRules) -> u64 {
+    let out = 0u64
+    if r.buttons() || r.green || r.drag { out |= mac.mask([mac.LEFT_DOWN, mac.LEFT_UP]) }
+    if r.drag { out |= mac.mask([mac.LEFT_DRAGGED]) }
+    if r.pull != 0 { out |= mac.mask([mac.MOVED, mac.FLAGS_CHANGED]) }
+    out
+}
+
+/// Starts the tap. None without the permission.
+fn start_line(events: u64, shared: u64) -> Option<mac_input.Line> needs { Callback, mac.Tap, mac.Pool, mac_input.Threads } {
+    mac_input.Line.start(events, "perch.window-clicks", Callback.body(), shared)
+}
+
+/// Every event of the tap. Nothing as the answer keeps it from the app.
+@c_fn("perch_windowing_event")
+pub fn on_event(_proxy: u64, kind: u32, event: mac.Obj, line: u64) -> Option<mac.Obj> {
+    let keep = provide { std.Unsafe } {
+        provide { TapWork } { mac.pooled() { meet(kind, event, line) } }
+    }
+    if keep { .None } else { .Some(event) }
+}
+
+/// What the tap needs while it decides.
+pub layer TapWork = { mac_windows.ForWorkers, mac_input.Work }
+
+priv fn meet(kind: u32, event: mac.Obj, line: u64) -> bool needs { TapWork, std.Unsafe } {
+    let .Some(shared) = mac_input.line_inner(line) else { return false }
+    if kind == mac.TAP_TIMED_OUT || kind == mac.TAP_SWITCHED_OFF {
+        mac_input.line_on_again(line)
+        let _ = surely<Shared, ()>(shared, { mut s => s.wire.reset() })
+        return false
+    }
+    let e = mac_input.read_event(kind, event, false)
+    if e.ours { return false }
+    match kind {
+        mac.LEFT_DOWN => press(shared, e, event)
+        mac.LEFT_UP => {
+            let (taken, word) = within<Shared, (bool, Option<windowing.Word>)>(shared, { mut s => s.wire.release(e.x, e.y) }) ?? (false, .None)
+            tell(shared, word)
+            taken
+        }
+        mac.LEFT_DRAGGED => {
+            tell(shared, within<Shared, Option<windowing.Word>>(shared, { mut s => s.wire.drag(e.x, e.y, e.now) }) ?? .None)
+            false
+        }
+        mac.MOVED | mac.FLAGS_CHANGED => {
+            tell(shared, within<Shared, Option<windowing.Word>>(shared, { mut s => s.wire.hover(e.flags, kind == mac.MOVED, e.x, e.y) }) ?? .None)
+            false
+        }
+        _ => false
+    }
+}
+
+priv fn tell(shared: u64, word: Option<windowing.Word>) needs { mac.Pipe, mac_input.Threads } {
+    let .Some(w) = word else { return }
+    let .Some(door) = surely<Shared, mac.Door>(shared, { mut s => s.door }) else { return }
+    let _ = match w {
+        .PullBegan { serial } => door.knock(PULL, serial, 0)
+        .DragFrom { x, y } => door.knock(FROM, packed(x), packed(y))
+        .DragAt { x, y } => door.knock(AT, packed(x), packed(y))
+        .DragOver { x, y } => door.knock(OVER, packed(x), packed(y))
+    }
+}
+
+/// The left button went down. True when the app does not get the click.
+priv fn press(shared: u64, e: mac_input.Event, event: mac.Obj) -> bool needs { TapWork, std.Unsafe } {
+    if within<Shared, bool>(shared, { mut s => s.wire.press(e.x, e.y) }) != .Some(true) { return false }
+    // Perch's own windows and everything that is no button of a title bar end here.
+    let .Some((which, window)) = mac_windows.title_button_under(e.x, e.y) else { return false }
+    let button: windowing.Button = match which {
+        .Close => .Close
+        .Minimize => .Minimize
+        .Zoom | .FullScreen => .Zoom
+    }
+    let pid = window.pid()
+    let .Some(app) = mac_windows.app_with(pid) else { return false }
+    let verdict = within<Shared, windowing.Verdict>(shared, { mut s => s.wire.rules.click(button, app.bundle_id, e.flags) }) ?? .Pass
+    let taken = match verdict {
+        .Pass => false
+        .PassPlain => {
+            mac.Tap.set_flags(event, e.flags & ~mac_input.OPTION)
+            false
+        }
+        .Swallow => true
+        .Hide => {
+            let _ = mac_windows.hide_app(pid, true)
+            true
+        }
+        .HideIfLast => if mac_windows.standard_windows(pid, 0.25).len() <= 1 {
+            let _ = mac_windows.hide_app(pid, true)
+            true
+        } else { false }
+        .Fill => fill(shared, window, pid)
+    }
+    if taken { let _ = surely<Shared, ()>(shared, { mut s => s.wire.taken() }) }
+    taken
+}
+
+/// The green button fills the screen with the window instead. A window in a Space of its own keeps its
+/// button, which is the way out of there.
+priv fn fill(shared: u64, window: mac_windows.Element, pid: i32) -> bool needs { TapWork, std.Unsafe } {
+    window.set_limit(0.12)
+    if window.frame() is .None || window.is_full_screen() { return false }
+    let .Some((door, table)) = surely<Shared, (mac.Door, Table)>(shared, { mut s => (s.door, s.table) }) else { return false }
+    let .Some(key) = table.remember(window) else { return false }
+    door.knock(GREEN, key.to_i64(), pid.to_i64())
+}

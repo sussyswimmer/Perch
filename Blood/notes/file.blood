@@ -1,0 +1,39 @@
+/// The notes on disk: `notes.json` in Perch's folder in Application Support.
+namespace notes
+
+pub const FILE: str = "notes.json"
+
+/// Seconds from 1970 to 2001, where the dates in the file start.
+const FIRST_DAY: f64 = 978_307_200.0
+
+/// A note as the file has it. The names stand in the order of the alphabet.
+@derive(std.Json)
+priv struct Saved {
+    date: f64
+    id: str
+    text: str
+}
+
+/// The notes in the text of a file, or `None` when this version cannot read it.
+pub fn read(json: str) -> Option<Vec<Note>> {
+    let all = std.json.decode<Vec<Saved>>(json) catch { _ => return .None }
+    .Some([Note { id: s.id.clone(), text: s.text.clone(), date: s.date + FIRST_DAY } for s in all])
+}
+
+pub fn write(notes: [Note]) -> str {
+    std.json.encode_pretty([Saved { date: n.date - FIRST_DAY, id: n.id.clone(), text: n.text.clone() } for n in notes])
+}
+
+/// Reads the notes in `dir`. A file this version cannot read is moved aside, never written over.
+pub fn load(dir: str, now: i64) -> Msg needs { std.sys.Fs } {
+    match layout.open_file("${dir}/${FILE}", now, { text => read(text) }) {
+        .Read(all) => .Loaded(move all)
+        .New => .Loaded([])
+        .Stuck => .Stuck
+    }
+}
+
+/// Writes the notes in one step. The file is for this person alone from its first byte on.
+pub fn save(dir: str, json: str) -> Msg needs { std.sys.Fs } {
+    .Saved { well: layout.write_file("${dir}/${FILE}", json, 0o600) is .None }
+}

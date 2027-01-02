@@ -1,0 +1,294 @@
+/// What every message does.
+namespace players
+
+/// The full screen player fades for this long before its window goes.
+pub const LEAVING: f64 = 0.18
+/// A note over the bar stays for this long.
+const NOTE: f64 = 3.5
+/// The card shows on the desktop for this long.
+const SHOWN: f64 = 5.0
+/// macOS opens Music this soon after a media key that nobody answered.
+const BY_KEY: f64 = 2.0
+const MUSIC: str = "com.apple.Music"
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Dressed(win) => if !s.is_dressed(win) { s.dressed.push(win) }
+        .Tick => s.tick(w)
+        .Turn => if s.big is .Some(b) { s.big = .Some(Big { turn: !b.turn, turned_at: w.now(), ..b.clone() }) }
+        .Open => if !s.fills() { out.push(.FindPointer) }
+        .OpenAt(at) => s.open(at, w, mut out)
+        .Close => s.close(w, mut out)
+        .Beside(side) => if s.big is .Some(b) {
+            let same = b.side is .Some(now) && now == side
+            s.big = .Some(Big { side: if same { .None } else { .Some(side) }, ..b.clone() })
+            if !same && side == .Queue { out.push(.LoadQueue) }
+        }
+        .LastWeek(last) => if s.big is .Some(b) { s.big = .Some(Big { last_week: last, ..b.clone() }) }
+        .Wallpaper => s.wallpaper(w, mut out)
+        .Drawn { display, file, now } => s.drawn(display, file, now, p, w, mut out)
+        .PutBack => s.put_back(p, w, mut out)
+        .WentBack { file, found } => s.went_back(file, found, w, mut out)
+        .Float => s.show_float(.None, mut out)
+        .FloatHere => s.show_float(.Some(w.pointer), mut out)
+        .FloatToggle => if s.floats() { s.away(mut out) } else { s.show_float(.None, mut out) }
+        .Away => s.away(mut out)
+        .Carry => if s.floats() { out.push(.Carry) }
+        .Act { at, act } => s.act(at, act, w, mut out)
+        .Choices(list) => out.push(.Menu(choices(list, p)))
+        .FloatMenu => {
+            let items = choices(.FloatStyle, p)
+            items.push(.Line)
+            items.push(film.item("Full-Screen Player", Msg.Open))
+            items.push(film.item("Put the Player Away", Msg.Away))
+            out.push(.Menu(items))
+        }
+        .Set(change) => out.push(.Shared(.Set(change)))
+        .OpenPlayer => out.push(.Shared(.Media(.Open)))
+        .Saver(on) => s.lock = Lock { saver: on, ..s.lock }
+        .Session(here) => s.lock = Lock { away: !here, ..s.lock }
+        .NoLock => s.lock = Lock { missing: true, ..s.lock }
+        .Preview => s.lock = Lock { until: w.now() + SHOWN, ..s.lock }
+        .Look => if !w.demo && !w.asleep && !w.locked {
+            s.mix.seen = is_watched(w)
+            out.push(.Read { voices: p.flag(prefs.SOUND_MIXER) })
+        }
+        .Heard(reading) => s.heard(reading, p, w, mut out)
+        .Devices { list } => if !w.demo {
+            out.push(.Read { voices: p.flag(prefs.SOUND_MIXER) && (is_watched(w) || !s.mix.routes.is_empty()), choose: list })
+        }
+        .Level { path, level } => s.set_level(path, level, p, w, mut out)
+        .Mute { path } => s.mute(path, p, w, mut out)
+        .Opened { path, done } => s.opened(path, done, p, w, mut out)
+        .UseOutput(id) => s.turn_to(true, id, true, mut out)
+        .UseInput(id) => s.turn_to(false, id, true, mut out)
+        .Used { output, id, done } => s.used(output, id, done, mut out)
+        .NextOutput => s.next_output(mut out)
+        .Mic => out.push(.Mic)
+        .MicSet { on, done } => s.mic_set(on, done, mut out)
+        .Sort { uid, by } => s.order(mut out, p) { mut list =>
+            if list.find_index({ one => one == uid }) is .Some(i) {
+                let to = i.to_i64() + by
+                if to >= 0 && to < list.len().to_i64() {
+                    let other = list[to.to_u64()].clone()
+                    list[to.to_u64()] = uid.clone()
+                    list[i] = other
+                }
+            }
+        }
+        .Unlist { uid } => s.order(mut out, p) { mut list => list.retain({ one => one != uid }) }
+        .AddMenu => out.push(.Menu([film.item(d.name, Msg.Add { uid: d.uid.clone() }) for d in s.missing(p)]))
+        .Add { uid } => s.order(mut out, p) { mut list => if !list.any({ one => one == uid }) { list.push(uid.clone()) } }
+        .MediaKey => s.mix.key_at = w.now()
+    }
+    // Nobody reads for the card while it is away, or while the displays sleep.
+    let reads = s.reads_lock(p, w)
+    if reads != s.lock.reads {
+        s.lock = Lock { reads, ..s.lock }
+        out.push(.Watch { who: LOCK, on: reads })
+    }
+    if !s.shows_lock(p, w) { s.forget(.Lock) }
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !is_watched(w) { s.mix.seen = false }
+    match news {
+        .Started => {
+            s.load(p)
+            s.mix.was_on = p.flag(prefs.SOUND_MIXER)
+            s.mix.was_choosing = p.flag(prefs.SOUND_PRIORITY)
+            s.mix.music = w.runs(MUSIC)
+            if !w.demo { out.push(.Read { voices: s.mix.was_on, choose: true }) }
+        }
+        .Settings => {
+            s.load(p)
+            let on = p.flag(prefs.SOUND_MIXER)
+            if on != s.mix.was_on {
+                s.mix.was_on = on
+                if !on { s.tidy(p, w, mut out) } else if !w.demo { out.push(.Read { voices: true }) }
+            }
+            let choosing = p.flag(prefs.SOUND_PRIORITY)
+            if choosing && !s.mix.was_choosing { s.choose(p, mut out) }
+            s.mix.was_choosing = choosing
+        }
+        .Apps => {
+            let music = w.apps.find({ a => a.bundle_id == MUSIC })
+            if music is .Some(a) && !s.mix.music && p.flag(prefs.SOUND_MUSIC_BLOCK) && s.mix.key_at > 0.0 && w.now() - s.mix.key_at < BY_KEY {
+                out.push(.ShutMusic { pid: a.pid })
+            }
+            s.mix.music = music is .Some(_)
+        }
+        .Displays => if s.big is .Some(b) {
+            if place.display_with(w.displays, b.display) is .Some(d) { s.big = .Some(Big { frame: d.frame, ..b.clone() }) } else { s.close(w, mut out) }
+        }
+        .ScreensOff => s.lock = Lock { dark: true, ..s.lock }
+        .ScreensOn => s.lock = Lock { dark: false, ..s.lock }
+        // The screen saver ends with the lock screen, whatever it said itself. What failed this time may
+        // work the next time.
+        .Unlocked => s.lock = Lock { saver: false, missing: false, ..s.lock }
+        _ => {}
+    }
+}
+
+priv fn State.load(mut s: State, p: prefs.Table) {
+    s.mix.levels = if p.json(LEVELS) is .Some(text) { read_levels(text) } else { [] }
+    s.mix.pinned = prefs.split_lines(p.word(PINNED))
+}
+
+priv fn State.heard(mut s: State, move reading: Reading, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    for i in 0..s.mix.routes.len() {
+        let path = s.mix.routes[i].path.clone()
+        if reading.heard.any({ one => one == path }) { s.mix.routes[i].heard = true }
+    }
+    if reading.voices is .Some(voices) { s.mix.voices = voices.clone() }
+    s.mix.sound = Reading { voices: .None, choose: false, ..reading.clone() }
+    if reading.choose { s.choose(p, mut out) }
+    s.tidy(p, w, mut out)
+}
+
+priv fn State.used(mut s: State, output: bool, id: u32, done: bool, mut out: Vec<Ask>) {
+    if done {
+        if output { s.mix.sound.output = id } else { s.mix.sound.input = id }
+    } else if output { s.mix.undo.output = s.mix.undo.output_was.clone() } else { s.mix.undo.input = s.mix.undo.input_was.clone() }
+    // A new output may have a microphone, and the apps' sound has to follow it.
+    out.push(.Read { voices: false })
+}
+
+priv fn State.mic_set(mut s: State, on: bool, done: bool, mut out: Vec<Ask>) {
+    if !done {
+        out.push(.Shared(.Tell { source: "sound", symbol: "mic.slash", title: "This microphone has no mute", detail: "Its level is set in Sound settings", seconds: 4.0 }))
+        return
+    }
+    s.mix.sound.muted = on
+    s.mix.undo.mic = if on { .Some(name_of(s.mix.sound.inputs, s.mix.sound.input)) } else { .None }
+    out.push(.Shared(world.tell("sound", if on { "mic.slash.fill" } else { "mic.fill" }, if on { "Microphone muted" } else { "Microphone on" })))
+}
+
+/// The preferred outputs, changed by `edit`. The first one that is connected is put to use at once.
+@inline
+priv fn State.order(mut s: State, mut out: Vec<Ask>, p: prefs.Table, edit: |mut Vec<str>| -> ()) {
+    let list = prefs.split_lines(p.word(OUTPUT_ORDER))
+    edit(mut list)
+    out.push(.Shared(.Set(prefs.word(OUTPUT_ORDER, std.text.join(list, "\n")))))
+    if p.flag(prefs.SOUND_PRIORITY) && preferred(list, s.mix.sound.outputs) is .Some(id) && id != s.mix.sound.output { s.turn_to(true, id, false, mut out) }
+}
+
+/// The outputs that are not in the list yet.
+pub fn State.missing(s: State, p: prefs.Table) -> Vec<Device> {
+    let list = prefs.split_lines(p.word(OUTPUT_ORDER))
+    [d.clone() for d in s.mix.sound.outputs if !list.any({ one => one == d.uid || one == d.name })]
+}
+
+priv fn State.open(mut s: State, at: place.Point, w: world.World, mut out: Vec<Ask>) {
+    if s.fills() { return }
+    let d = place.display_at(w.displays, at.x, at.y) ?? w.first_display()
+    s.forget(.Player)
+    s.big = .Some(Big { display: d.id, frame: d.frame })
+    out.push(.Watch { who: PLAYER, on: true })
+}
+
+priv fn State.close(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let .Some(b) = s.big.clone() else { return }
+    if b.gone_at != 0.0 { return }
+    s.big = .Some(Big { gone_at: w.now() + LEAVING, ..b })
+    out.push(.Watch { who: PLAYER, on: false })
+}
+
+priv fn State.show_float(mut s: State, at: Option<place.Point>, mut out: Vec<Ask>) {
+    let before = s.float
+    if before is .None { out.push(.Watch { who: FLOAT, on: true }) }
+    let sent = if before is .Some(f) { f.sent } else { 0 }
+    // Asked for again without a place, it stays where it is.
+    s.float = match at {
+        .Some(p) => .Some(Float { spot: .At(p), sent: sent + 1 })
+        .None => .Some(before ?? Float {})
+    }
+}
+
+priv fn State.away(mut s: State, mut out: Vec<Ask>) {
+    if s.float is .None { return }
+    s.float = .None
+    s.forget(.Float)
+    out.push(.Watch { who: FLOAT, on: false })
+}
+
+/// A window that opens again has to be made ready again.
+priv fn State.forget(mut s: State, win: Win) { s.dressed.retain({ one => one != win }) }
+
+/// Hands on what was used. On the lock screen stands whoever holds the Mac, so nothing but the plain keys
+/// of a player works there.
+priv fn State.act(mut s: State, at: Win, act: tracks.Act, w: world.World, mut out: Vec<Ask>) {
+    if at == .Lock && !allowed_locked(act) { return }
+    if act == .FullScreen {
+        if !s.fills() { out.push(.FindPointer) }
+        return
+    }
+    out.push(.Act { at: match at { .Player => PLAYER, .Float => FLOAT, .Lock => LOCK }, act })
+}
+
+/// What the card on the lock screen may do.
+pub fn allowed_locked(act: tracks.Act) -> bool {
+    match act {
+        .Player(one) => match one { .Toggle | .Next | .Back | .Seek(_) | .Shuffle | .Repeat => true, _ => false }
+        .Scrub(_) | .Lyrics(_) => true
+        _ => false
+    }
+}
+
+priv fn State.tick(mut s: State, w: world.World) {
+    let now = w.now()
+    if s.big is .Some(b) {
+        if b.gone_at != 0.0 && now >= b.gone_at {
+            s.big = .None
+            s.forget(.Player)
+        } else if b.note != "" && now - b.note_at >= NOTE { s.big = .Some(Big { note: "", ..b.clone() }) }
+    }
+    if s.lock.until != 0.0 && now >= s.lock.until { s.lock = Lock { until: 0.0, ..s.lock } }
+}
+
+/// The entries of a list, the chosen one with a mark.
+fn choices(list: List, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    let key = list.key()
+    let chosen = list.chosen(p)
+    [film.checked(title, name == chosen, Msg.Set(prefs.word(key, name))) for (name, title) in list.all()]
+}
+
+pub fn List.key(l: List) -> prefs.Word {
+    match l {
+        .PlayerStyle => prefs.MUSIC_PLAYER_STYLE
+        .FloatStyle => prefs.MUSIC_FLOAT_STYLE
+        .LockStyle => prefs.LOCK_SCREEN_STYLE
+        .LockShape => prefs.LOCK_SCREEN_SHAPE
+        .LockPlace => prefs.LOCK_SCREEN_PLACE
+    }
+}
+
+fn List.all(l: List) -> Vec<(str, str)> {
+    match l {
+        .PlayerStyle => [(one.name(), one.title()) for one in tracks.PLAYER_STYLES]
+        .FloatStyle | .LockStyle => [(one.name(), one.title()) for one in tracks.CARD_STYLES]
+        .LockShape => [(one.name(), one.title()) for one in SHAPES]
+        .LockPlace => [(one.name(), one.title()) for one in CORNERS]
+    }
+}
+
+/// What is chosen, also when the settings hold a word that no version knows.
+fn List.chosen(l: List, p: prefs.Table) -> str {
+    match l {
+        .PlayerStyle => player_style(p).name()
+        .FloatStyle => float_style(p).name()
+        .LockStyle => lock_style(p).name()
+        .LockShape => shape_of(p).name()
+        .LockPlace => corner_of(p).name()
+    }
+}
+pub fn List.title(l: List, p: prefs.Table) -> str {
+    let chosen = l.chosen(p)
+    for (name, title) in l.all() { if name == chosen { return title.clone() } }
+    ""
+}
+
+pub fn player_style(p: prefs.Table) -> tracks.PlayerStyle { tracks.PlayerStyle.of(p.word(prefs.MUSIC_PLAYER_STYLE)) ?? .Vinyl }
+pub fn float_style(p: prefs.Table) -> tracks.CardStyle { tracks.CardStyle.of(p.word(prefs.MUSIC_FLOAT_STYLE)) ?? .Vinyl }
+pub fn lock_style(p: prefs.Table) -> tracks.CardStyle { tracks.CardStyle.of(p.word(prefs.LOCK_SCREEN_STYLE)) ?? .ArtSide }

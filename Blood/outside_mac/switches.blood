@@ -1,0 +1,144 @@
+/// The switches of the Mac behind the quick toggles.
+namespace outside_mac
+
+priv const SYSTEM: [str; 7] = ["nightShift", "trueTone", "grayscale", "corners", "menuBar", "fnKeys", "widgets"]
+
+/// What the corners did before Perch turned them off, in Perch's own settings, as the Swift app kept it.
+priv const SAVED_CORNERS: str = "system.savedCorners"
+priv const DEFAULTS: str = "/usr/bin/defaults"
+
+/// Whether a switch of the system is on. None where this Mac does not have it.
+fn state_of(id: str) -> Option<bool> needs { Work, std.Unsafe } {
+    match id {
+        "nightShift" => mac_system.night_shift()
+        "trueTone" => mac_system.true_tone()
+        "grayscale" => mac_system.grayscale()
+        "corners" => .Some(!mac_system.hot_corners().is_empty())
+        "menuBar" => .Some(mac_system.menu_bar_hides())
+        "fnKeys" => .Some(mac_system.function_keys())
+        "widgets" => .Some(mac_system.desktop_widgets())
+        _ => .None
+    }
+}
+
+/// False when it could not be changed.
+priv fn set_state(id: str, on: bool) -> bool needs { Work, std.Unsafe } {
+    match id {
+        "nightShift" => mac_system.set_night_shift(on)
+        "trueTone" => mac_system.set_true_tone(on)
+        "grayscale" => mac_system.set_grayscale(on)
+        "corners" => set_corners(on)
+        "menuBar" => mac_system.set_menu_bar_hides(on)
+        "fnKeys" => mac_system.set_function_keys(on)
+        "widgets" => mac_system.set_desktop_widgets(on)
+        _ => false
+    }
+}
+
+/// Puts a switch of the system the other way.
+fn flip_system(id: str) -> outside.Msg needs { Work, std.Unsafe } {
+    let was = state_of(id)
+    let done = if was is .Some(on) { set_state(id, !on) } else { false }
+    .Flipped { id: id.clone(), was, done }
+}
+
+/// What the switches say now. With `all` false only those that change without anyone telling.
+fn read_switches(all: bool) -> Vec<outside.Known> needs { Work, std.Unsafe } {
+    let out: Vec<outside.Known> = [
+        outside.Known { id: "wifi", on: mac_system.wifi() }
+        outside.Known { id: "mic", on: .Some(mac_sound.mic_muted()) }
+    ]
+    if !all { return out }
+    out.push(outside.Known { id: "dark", on: .Some(mac_system.dark_mode()) })
+    // On means that the icons are away.
+    out.push(outside.Known { id: "icons", on: .Some(!mac_system.desktop_icons()) })
+    for id in SYSTEM { out.push(outside.Known { id: id.clone(), on: state_of(id) }) }
+    out
+}
+
+/// Puts one of Perch's own switches on or off and says what it is afterwards, so a button never shows
+/// what did not happen.
+fn turn(id: str, on: bool) -> Option<outside.Known> needs { Work } {
+    match id {
+        // The script can only turn the look around, so it runs only when that is what is wanted.
+        "dark" => {
+            let done = mac_system.dark_mode() == on || mac_system.flip_dark_mode().ok
+            .Some(outside.Known { id: "dark", on: .Some(if done { on } else { mac_system.dark_mode() }) })
+        }
+        "icons" => {
+            let done = mac_system.set_desktop_icons(!on)
+            .Some(outside.Known { id: "icons", on: .Some(if done { on } else { !mac_system.desktop_icons() }) })
+        }
+        "mic" => {
+            let _ = mac_sound.set_mic_muted(on)
+            .Some(outside.Known { id: "mic", on: .Some(mac_sound.mic_muted()) })
+        }
+        _ => .None
+    }
+}
+
+// The hot corners.
+
+priv fn set_corners(on: bool) -> bool needs { Work } {
+    let own = mac.own_bundle_id()
+    if own == "" { return false }
+    let ran = mac_system.run(DEFAULTS, ["read", own.clone(), SAVED_CORNERS])
+    let .Some(kept) = kept_from(ran, { || !(mac_system.stored_setting(own, SAVED_CORNERS) is .Nothing) }) else { return false }
+    turn_corners(on, mac_system.hot_corners(), kept, { corners => mac_system.set_hot_corners(corners) }) { corners =>
+        if corners.is_empty() { mac_system.write_setting(own, SAVED_CORNERS, .None) } else { mac_system.run(DEFAULTS, words_for(own, corners)).status == 0 }
+    }
+}
+
+/// What an earlier time wrote down, or nothing when it is there and did not come out this time: then
+/// writing would take the place of something nobody has seen. Without a list the tool fails too.
+fn kept_from(ran: mac_system.Ran, is_there: || -> bool) -> Option<Vec<(str, i64)>> {
+    if ran.status == 0 && !ran.late { return .Some(read_corners(ran.out)) }
+    if is_there() { .None } else { .Some([]) }
+}
+
+/// Off keeps what each corner did, for when they are turned on again. `set` changes the corners and
+/// `keep` the list that is written down; both answer whether it went well.
+fn turn_corners(on: bool, now: [(str, i64)], kept: [(str, i64)], set: |[(str, i64)]| -> bool, keep: |[(str, i64)]| -> bool) -> bool {
+    if on {
+        // The list is the only place that still knows, so it goes last.
+        if !set(kept) { return false }
+        let _ = keep([])
+        return true
+    }
+    // Nothing is taken away that is not written down first.
+    if now.is_empty() || !keep(joined(now, kept)) { return false }
+    set([(key.clone(), 1i64) for (key, _) in now])
+}
+
+/// What is written down when the corners go off: what they do now, and what an earlier time already
+/// wrote down for the others. Those are off since then, and would otherwise be lost.
+fn joined(now: [(str, i64)], kept: [(str, i64)]) -> Vec<(str, i64)> {
+    let out: Vec<(str, i64)> = [(key.clone(), value) for (key, value) in now]
+    for (key, value) in kept { if !now.any({ one => one.0 == key }) { out.push((key.clone(), value)) } }
+    out
+}
+
+/// The words after `defaults` that save the corners as a list of names and numbers.
+fn words_for(own: str, corners: [(str, i64)]) -> Vec<str> {
+    let out: Vec<str> = ["write", own.clone(), SAVED_CORNERS, "-dict"]
+    for (key, value) in corners {
+        out.push(key.clone())
+        out.push("-int")
+        out.push("${value}")
+    }
+    out
+}
+
+/// Reads what `defaults read` prints of such a list: one line of `"name" = number;` for each. Only the
+/// four corners count, and only what a corner can do.
+fn read_corners(text: str) -> Vec<(str, i64)> {
+    let out: Vec<(str, i64)> = []
+    for line in text.split("\n") {
+        let parts = line.replace(";", "").split("=")
+        if parts.len() != 2 { continue }
+        let key = parts[0].trim().replace("\"", "")
+        let value = std.num.parse_i64(parts[1].trim().replace("\"", "")) ?? 0
+        if mac_system.CORNERS.any({ c => c == key }) && value > 1 { out.push((key.clone(), value)) }
+    }
+    out
+}

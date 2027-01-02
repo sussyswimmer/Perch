@@ -1,0 +1,3 @@
+/// What the screen assistant may do by itself, what it must ask about first, and the words it exchanges
+/// with each model service. Nothing here clicks, types or talks to the network.
+Package { name: "swoop", version: "0.1.0" }

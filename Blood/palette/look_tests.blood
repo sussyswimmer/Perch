@@ -1,0 +1,239 @@
+namespace palette
+
+priv fn bar_text(b: Bar) -> str { "${b.back} ${b.asks} ${b.field} ${b.placeholder} ${b.hint} ${b.filter} ${b.filter_label}" }
+priv fn pressed(all: [Button]) -> str { std.text.join(["${b.title}${if b.keys.is_empty() { "" } else { " ${std.text.join(b.keys, "")}" }}${if b.strong { "!" } else { "" }}" for b in all], ", ") }
+
+test "the field of the root, of a page, of a conversation and of a question" {
+    provide { Ids.Counting } {
+        let t = open()
+        same("root", bar_text(t.s.bar(t.b)), bar_text(Bar { back: false, placeholder: "Search for apps or commands…" }))
+        t.b.chat.name = "Helper"
+        assert t.s.bar(t.b).hint == Option.Some(Hint { text: "Ask Helper", keys: ["⇥"] })
+        t.send(.Typed("?why"))
+        assert t.s.bar(t.b).hint is .None
+        t.send(.Typed(""))
+        t.send(.OpenNamed { page: "clipboard", text: "" })
+        let clips = t.s.bar(t.b)
+        assert clips.back && clips.filter == Option.Some("All Types") && clips.placeholder == launcher.Page.Clipboard.info().placeholder
+        t.send(.Back)
+        t.send(.Tab)
+        assert t.s.chatting
+        same("chat", bar_text(t.s.bar(t.b)), bar_text(Bar { back: true, placeholder: "Ask Helper anything" }))
+        t.b.chat.asked = true
+        same("asked", t.s.bar(t.b).placeholder, "Ask something else")
+        t.b.chat.continuing = true
+        same("reply", t.s.bar(t.b).placeholder, "Reply to Helper")
+        t.send(.Back)
+        t.send(.Do(.NewLink))
+        let form = t.s.bar(t.b)
+        assert form.back && !form.field && t.s.body(t.b, t.w) is .Form(_)
+    }
+}
+
+test "the bottom bar names the page, and a notice stands over it" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert t.s.place(t.b) == .Mark
+        t.send(.OpenNamed { page: "emoji", text: "" })
+        let .Here { symbol: _, title, more: _ } = t.s.place(t.b) else { std.test.fail_msg("no page"); return }
+        assert title.contains(" – ") && t.s.body(t.b, t.w) is .Grid(_)
+        t.send(.Do(.Star("app.${MAIL}")))
+        assert t.s.place(t.b) is .Toast(_)
+        let _ = t.wait(10.0)
+        assert !(t.s.place(t.b) is .Toast(_))
+    }
+}
+
+test "the groups of the grid cover every sign once" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.memory.recent_emoji = [t.s.emoji[3].char.clone()]
+        t.send(.OpenNamed { page: "emoji", text: "" })
+        let .Grid(groups) = t.s.body(t.b, t.w) else { std.test.fail_msg("no grid"); return }
+        let next: u64 = 0
+        for g in groups { assert g.first == next && g.count > 0; next += g.count }
+        assert next == t.s.rows.len() && [g.title.clone() for g in groups] == ["Recent", "All"] && groups[0].count == 1
+    }
+}
+
+test "the buttons below say what Return does" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("mail"))
+        same("app", pressed(t.s.buttons(t.b, t.w)), "Open Application ↩!, Actions ⌘K")
+        t.send(.TogglePanel)
+        same("panel", pressed(t.s.buttons(t.b, t.w)), "Open Application ↩!, Actions ⌘K!")
+        let list = t.s.action_list(t.b, t.w)
+        assert list is .Some(l) && l.title == Option.Some("Mail") && l.list.len() > 2 && l.at == 0
+        t.send(.ClosePanel)
+        assert t.s.action_list(t.b, t.w) is .None
+        t.b.chat.name = "Helper"
+        t.send(.Tab)
+        t.b.chat.busy = true
+        same("busy", pressed(t.s.buttons(t.b, t.w)), "Stop!")
+        t.b.chat.busy = false
+        t.send(.Typed(""))
+        same("empty", pressed(t.s.buttons(t.b, t.w)), "Ask ↩")
+        t.b.chat.last = "42"
+        same("answered", pressed(t.s.buttons(t.b, t.w)), "Paste Answer ⌘↩!, Copy, Continue in Chat")
+        t.b.chat.continuing = true
+        t.send(.CopyAnswer)
+        t.send(.Typed("and"))
+        same("going on", pressed(t.s.buttons(t.b, t.w)), "Ask ↩!, Copied, In Chat")
+        for b in t.s.buttons(t.b, t.w) { assert !(b.does.msg() is .Nothing) }
+        t.send(.Typed(""))
+        t.send(.Back)
+        t.send(.Do(.NewLink))
+        same("form", pressed(t.s.buttons(t.b, t.w)), "${launcher.demo_form().submit} ⌘↩!")
+    }
+}
+
+test "a row says all there is to it" {
+    provide { Ids.Counting } {
+        let t = open()
+        let mail = "app.${MAIL}"
+        t.send(.Do(.Star(mail.clone())))
+        t.send(.KeyRow { id: mail.clone(), combo: .Some(launcher.Combo.new(46, 6144)) })
+        t.send(.Typed("mail"))
+        let all = t.s.lines(t.b, false)
+        let .Some(at) = all.find_index({ l => l.id == mail }) else { std.test.fail_msg("no Mail"); return }
+        let line = all[at].clone()
+        assert line.star && line.key == "⌃⌥M" && line.running && line.kind == "Application" && line.title == "Mail"
+        assert line.label.starts_with("Mail, Application")
+        let picked = [l.id.clone() for l in all if l.picked]
+        assert picked.len() == 1 && picked[0] == t.picks()
+        assert all[0].head is .Some(_)
+        // Under Favorites the star would say it twice.
+        t.send(.Typed(""))
+        for l in t.s.lines(t.b, false) { if l.id == mail && l.head == Option.Some("Favorites") { assert !l.star } }
+    }
+}
+
+test "the answer of a sum has the question on its left" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Typed("2+2"))
+        t.send(.Sums { text: "2+2", sum: .Some(launcher.Sum { answer: .Some("4"), copy: .Some("4"), uses_rates: false, waits_for_rates: false }), dated: .None })
+        let line = t.s.lines(t.b, false)[0].clone()
+        assert line.answer is .Some(a) && a.0 == "2+2" && a.1 == "4"
+        same("label", line.label, "2+2 is 4")
+    }
+}
+
+test "an empty list says why, and whether it still reads" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "files", text: "zzz" })
+        let .Empty { title, detail: _, loading } = t.s.body(t.b, t.w) else { std.test.fail_msg("not empty"); return }
+        assert title != "" && loading
+    }
+}
+
+test "beside the list stands what is picked" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.s.rows = [launcher.Row { id: "f", section: "a", title: "Plan.pdf", icon: .Glyph("a"), target: .Open("/Users/ann/Plan.pdf") }]
+        t.s.at = 0
+        t.s.facts = .Some(Facts { path: "/Users/ann/Plan.pdf", kind: "PDF", size: "2 KB" })
+        let .File { path, facts } = t.s.detail(t.w) else { std.test.fail_msg("no file"); return }
+        assert path == "/Users/ann/Plan.pdf"
+        same("facts", "${facts}", "[(Name, Plan.pdf), (Where, ~), (Kind, PDF), (Size, 2 KB)]")
+        // The facts of another file are not shown for this one.
+        t.s.facts = .Some(Facts { path: "/Users/ann/Other.pdf", kind: "PDF" })
+        assert t.s.detail(t.w) is .File { path: _, facts: few } && few.len() == 2
+        t.s.lists.notes = [launcher.Note { id: "n", title: "Shop", text: "Milk\nEggs", date: 1_000_000.0 }]
+        t.s.rows = [launcher.Row { id: "n", section: "a", title: "Shop", icon: .Glyph("a"), target: .Note("n") }]
+        let .Note { text, facts: about } = t.s.detail(t.w) else { std.test.fail_msg("no note"); return }
+        assert text == "Milk\nEggs" && about.len() == 2 && about[1] == ("Characters", "9")
+        t.s.rows = []
+        assert t.s.detail(t.w) == .Nothing
+    }
+}
+
+// The settings
+
+test "what the settings say about the key" {
+    let t = closed()
+    t.b.held = [launcher.SPOTLIGHT]
+    t.s.combo = .Some(launcher.Combo.new(launcher.SPACE, launcher.OPTION))
+    assert t.s.key_state(t.b, t.p) == .Spotlight
+    t.s.combo = .Some(launcher.SPOTLIGHT)
+    assert t.s.key_state(t.b, t.p) == .Ours
+    t.p.set_flag(prefs.LAUNCHER_ENABLED, false)
+    assert t.s.key_state(t.b, t.p) == .Nothing
+    t.b.held = []
+    assert t.s.key_state(t.b, t.p) == .Free
+}
+
+test "single commands that are off can be turned on again in the settings" {
+    provide { Ids.Counting } {
+        let t = open()
+        for id in ["cmd.sleep", "cmd.lock", "page.emoji", "notes"] { t.send(.SetCommand { id: id.clone(), on: false }) }
+        same("off", "${t.s.switched_off()}", "[(cmd.lock, Lock Screen), (cmd.sleep, Sleep)]")
+        t.send(.SetCommand { id: "cmd.lock", on: true })
+        assert t.s.switched_off().len() == 1
+    }
+}
+
+// The sums, the clock and the samples
+
+priv fn engine() -> tally.Engine {
+    let w = world.World.new(1_000_000.0)
+    tally.Engine { rates: Map.new(), format: tally.Format { locale: tally.Locale.en_us(), notation: true }, definitions: tally.Definitions.none(), now: w.now(), zone: w.here.zone.clone(), seed: 1 }
+}
+
+test "a typed line is answered with the rates of the launcher" {
+    let t = closed()
+    let .Sums { text, sum, dated: _ } = t.s.sums(engine(), "2+2", t.w) else { return }
+    assert text == "2+2" && sum is .Some(a) && a.answer == Option.Some("4") && !a.uses_rates
+    assert t.s.sums(engine(), "mail", t.w) is .Sums { text: _, sum: none, dated: also } && none is .None && also is .None
+    t.s.rates.values.insert("EUR", 0.5)
+    assert t.s.sums(engine(), "10 usd in eur", t.w) is .Sums { text: _, sum: money, dated: _ } && money is .Some(m) && m.uses_rates && (m.answer ?? "").contains("5")
+}
+
+priv fn ticks(s: State) -> u64 {
+    let sh = runner.Shell.new<u8, u8>()
+    timers(s, mut sh, { move m => if m is .Tick { 1u8 } else { 0u8 } })
+    sh.everies.len()
+}
+
+test "the clock stands still while nothing waits for it" {
+    provide { Ids.Counting } {
+        let t = open()
+        let _ = t.wait(20.0)
+        assert ticks(State {}) == 0 && ticks(t.s) == 0
+        t.send(.Do(.Star("app.${MAIL}")))
+        assert ticks(t.s) == 1
+        let _ = t.wait(20.0)
+        t.send(.Hide)
+        let _ = t.wait(20.0)
+        assert ticks(t.s) == 0 && !t.s.is_waiting()
+        t.p.set_flag(prefs.FILES_CLEAN_URL, true)
+        t.send(.News(.Settings))
+        t.send(.Tool(.Board(Board { count: 1 })))
+        assert ticks(t.s) == 1 && !t.s.is_waiting()
+        t.w.here.now += 0.58
+        assert acts(t.ask(.Tick)) == [Act.LookAtClipboard]
+    }
+}
+
+test "every sample has something to show" {
+    let t = closed()
+    t.w.demo = true
+    for view in ["home", "results", "actions", "clipboard", "emoji", "schedule", "notes", "form", "chat"] {
+        let lists = Lists {
+            clips: [], sheets: [], notes: [launcher.Note { id: "n", title: "Shop", text: "Milk", date: 1_000_000.0 }]
+        }
+        let s = demo(view, lists, t.b, t.p, t.w)
+        assert s.shown
+        let body = s.body(t.b, t.w)
+        match view {
+            "chat" => assert body is .Chat
+            "form" => assert body is .Form(_)
+            "emoji" => assert body is .Grid(_)
+            "clipboard" => assert body is .Empty { title: _, detail: _, loading: _ }
+            _ => assert body is .List { split: _ } && !s.lines(t.b, false).is_empty() && !s.buttons(t.b, t.w).is_empty()
+        }
+        assert s.action_list(t.b, t.w) is .Some(_) == (view == "actions")
+    }
+}

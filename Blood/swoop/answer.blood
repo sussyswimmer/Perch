@@ -1,0 +1,55 @@
+/// The questions Perch puts to the person, and what counts as a yes to one.
+namespace swoop
+
+priv const YES: [str; 25] = [
+    "yes", "yes please", "yeah", "yep", "sure", "ok", "okay", "allow", "allow it", "go ahead", "do it", "yes do it", "yes go ahead", "confirm"
+    "có", "được", "vâng", "ừ", "đồng ý", "好", "好的", "可以", "是", "是的", "对"
+]
+
+/// A spoken or typed yes. Anything else is not one.
+pub fn is_yes(text: str) -> bool {
+    let said = plain(text)
+    let kept = ""
+    loop (at: u64 = 0) {
+        if at >= said.len() { break }
+        let next = next_char(said, at)
+        let c = said.scalar_at(at)
+        if is_alphabetic(c) || is_space(c) { kept.push(said[at..next]) }
+        continue(next)
+    }
+    among(std.text.join(parts(kept) { c, _ => is_space(c) }, " "), YES)
+}
+
+/// What a question is about besides the thing.
+pub struct Step {
+    /// The key that is pressed, as it is told to a person. Without one it is a click.
+    pub press: Option<str> = .None
+    /// What was typed there before.
+    pub typed: str = ""
+}
+
+/// What the person is asked before the step. A line that would run is given whole: whoever asks looks
+/// whether it can be shown to its end.
+pub fn question(stake: Stake, thing: view Option<Thing>, step: Step) -> str {
+    let place = match thing { .Some(t) => if t.app_name.is_empty() { "" } else { " in ${t.app_name}" }, .None => "" }
+    let line = stripped(step.typed)
+    match stake {
+        .Run => {
+            if step.press is .Some(press) && begins(press, "⌃") && char_count(press) == 2 {
+                let may = if line.is_empty() { "" } else { " It may run what is typed there.\n$line" }
+                return "Press $press$place?$may"
+            }
+            return if line.is_empty() { "Press Return$place?" } else { "Run this$place?\n$line" }
+        }
+        .Card => return "Type a card number$place?"
+        .Settings => return "Change something in System Settings?"
+        _ => {}
+    }
+    if step.press is .Some(press) {
+        let why = if stake.group() == .Send { " It may send what is written there." } else { "" }
+        return "Press $press$place?$why"
+    }
+    let label = match thing { .Some(t) => std.text.join(parts(t.label) { c, _ => is_line_end(c) }, " "), .None => "" }
+    let short = first_chars(label, 60)
+    "Click “$short${if short == label { "" } else { "…" }}”$place?"
+}

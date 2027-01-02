@@ -1,0 +1,50 @@
+/// Hiding below the edge of the screen while nobody needs the bar.
+namespace dock
+
+/// How near the lower edge the pointer has to come for the bar to return.
+priv const EDGE: f64 = 2.0
+/// How far off the bar the pointer still counts as on it.
+priv const NEAR: f64 = 16.0
+
+/// True while the app has to say where the pointer is.
+pub fn State.needs_pointer(s: State, p: prefs.Table) -> bool { p.flag(prefs.DOCK_ENABLED) && (s.hidden || p.flag(prefs.AUTOHIDE)) }
+
+/// The room the bar keeps free at the bottom of the screen for other windows.
+pub fn State.kept_room(s: State, p: prefs.Table) -> f64 {
+    if !p.flag(prefs.DOCK_ENABLED) || s.hidden || p.flag(prefs.AUTOHIDE) { 0.0 } else { s.bar_reach(p) }
+}
+
+/// The bar's height with the gap below it.
+priv fn State.bar_reach(s: State, p: prefs.Table) -> f64 {
+    (s.window_size(p).h - headroom(p, s.icon_size(p))).to_f64()
+}
+
+/// The pointer is at `x`, `y` from the lower left corner of the screen.
+fn State.watch(mut s: State, p: prefs.Table, x: f64, y: f64, now: f64, mut out: Vec<Ask>) {
+    if !p.flag(prefs.DOCK_ENABLED) { return }
+    if !p.flag(prefs.AUTOHIDE) {
+        s.rise(now, mut out)
+        return
+    }
+    let wide = s.window_size(p).w.to_f64()
+    let left = (s.screen.w.to_f64() - wide) / 2.0
+    if s.hidden {
+        if y >= 0.0 && y <= EDGE && x >= left && x <= left + wide { s.rise(now, mut out) }
+        return
+    }
+    let high = s.bar_reach(p).max(20.0)
+    let on = x >= left - NEAR && x <= left + wide + NEAR && y >= 0.0 - NEAR && y <= high + NEAR
+    if on || s.held || s.editing || s.drag is .Some(_) || s.left_at == 0.0 {
+        s.left_at = now
+    } else if now - s.left_at > p.number(prefs.HIDE_DELAY) {
+        s.hidden = true
+        out.push(.Slide { up: false })
+    }
+}
+
+priv fn State.rise(mut s: State, now: f64, mut out: Vec<Ask>) {
+    s.left_at = now
+    if !s.hidden { return }
+    s.hidden = false
+    out.push(.Slide { up: true })
+}

@@ -1,0 +1,100 @@
+/// The sheets as a set: making, choosing, changing and deleting them, and when they are written.
+namespace paper
+
+/// Something was changed, and is written soon: a moment after the last change, and not much later than
+/// the first one however long the typing goes on.
+fn State.save_soon(mut s: State, w: world.World) {
+    s.changes += 1
+    if s.unsaved == 0.0 { s.unsaved = w.now() }
+    s.save_at = (w.now() + SAVE_DELAY).min(s.unsaved + SAVE_LIMIT).max(w.now())
+}
+
+fn State.save(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    // The pads of the old Scratchpad are on their way into the same file; this is written after them.
+    if s.adopting { s.save_at = w.now(); return }
+    s.save_at = 0.0
+    s.unsaved = 0.0
+    if w.demo || !s.safe { return }
+    s.track.sent()
+    out.push(.Save { json: write(s.sheets) })
+}
+
+/// A sheet to write on: the blank one edited last when there is one, so they do not pile up.
+fn State.add(mut s: State, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let blank = newest_first([one.clone() for one in s.sheets if one.is_blank()])
+    if !blank.is_empty() { s.current = blank[0].id.clone(); return }
+    s.add_text("", w, mut out)
+}
+
+fn State.add_text(mut s: State, text: str, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let sheet = Sheet.new(clean(text), w.now())
+    s.current = sheet.id.clone()
+    s.sheets.push(sheet)
+    s.changes += 1
+    s.save(w, mut out)
+}
+
+fn State.choose(mut s: State, id: str) { if s.sheets.any({ one => one.id == id }) { s.current = id.clone() } }
+
+/// The sheet edited last becomes the open one.
+fn State.choose_newest(mut s: State) {
+    let all = newest_first(s.sheets)
+    s.current = if all.is_empty() { "" } else { all[0].id.clone() }
+}
+
+fn State.remove(mut s: State, id: str, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    if s.sheet(id) is .None { return }
+    s.sheets.retain({ one => one.id != id })
+    s.changes += 1
+    if s.current == id { s.choose_newest() }
+    if s.sheets.is_empty() { s.add(w, mut out) }
+    s.save(w, mut out)
+}
+
+/// Changes one sheet, when `change` finds something to change.
+priv fn State.change(mut s: State, id: str, w: world.World, change: |mut Sheet| -> bool) {
+    let done = false
+    for i in 0..s.sheets.len() { if s.sheets[i].id == id { done = change(mut s.sheets[i]) } }
+    if done { s.save_soon(w) }
+}
+
+/// The text of a sheet, as it was typed.
+fn State.type_text(mut s: State, id: str, text: str, w: world.World) needs { layout.Ids } {
+    let .Some(old) = s.sheet(id) else { return }
+    let new = clean(text)
+    if new == old.text() { return }
+    let lines = lines_for(new, old.lines)
+    let now = w.now()
+    s.change(old.id, w, { mut one => one.lines = lines.clone(); one.edited = now - FIRST_DAY; true })
+    s.work_at = now + WORK_DELAY
+}
+
+// None of these is an edit: the sheet keeps its place in the list.
+
+fn State.set_total(mut s: State, mode: tally.TotalMode, w: world.World) {
+    let id = s.current.clone()
+    s.change(id, w, { mut one => if one.total == mode { false } else { one.total = mode; true } })
+}
+
+fn State.set_decimals(mut s: State, line: str, places: Option<i64>, w: world.World) {
+    let id = s.current.clone()
+    s.change(id, w, { mut one =>
+        let .Some(i) = one.lines.find_index({ l => l.id == line }) else { return false }
+        if one.lines[i].decimals == places { return false }
+        one.lines[i].decimals = places
+        true
+    })
+}
+
+fn State.turn_notation(mut s: State, id: str, w: world.World) { s.change(id, w, { mut one => one.notation = !one.notation; true }) }
+
+/// One sheet at a time gives its names to the others, and one at a time is on the tile.
+fn State.define(mut s: State, id: Option<str>, w: world.World) {
+    for i in 0..s.sheets.len() { s.sheets[i].defines = id == .Some(s.sheets[i].id.clone()) }
+    s.save_soon(w)
+}
+
+fn State.pin(mut s: State, id: Option<str>, w: world.World) {
+    for i in 0..s.sheets.len() { s.sheets[i].pinned = id == .Some(s.sheets[i].id.clone()) }
+    s.save_soon(w)
+}

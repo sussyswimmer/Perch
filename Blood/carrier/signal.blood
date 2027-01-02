@@ -1,0 +1,151 @@
+/// Signal: a wave runs over a grid of dots that covers the screen, arcs pulse out of the right edge, and
+/// the picture comes over in tiles that turn as they fly, down lanes of light. A meter fills while they
+/// land; then the card is marked at its corners and a line of light reads it.
+namespace carrier
+
+const COLUMNS: i64 = 10
+const ROWS: i64 = 7
+
+fn Set.signal(mut b: Set) {
+    let (u, wide, high, rest) = (b.r.u, b.r.wide, b.r.high, b.r.rest())
+    let (cw, ch) = b.r.card()
+    let edge = b.r.edge()
+    let source = pt(wide, high * 0.5)
+    b.grid(source)
+    b.arcs(source)
+
+    let (iw, ih) = (cw - 2.0 * edge, ch - 2.0 * edge)
+    let (tw, th) = (iw / COLUMNS.to_f64(), ih / ROWS.to_f64())
+    let corner = pt(rest.x - cw / 2.0, rest.y - ch / 2.0)
+    let leaves = [source.y + (row.to_f64() - (ROWS - 1).to_f64() / 2.0) * th * 0.4 for row in 0..ROWS]
+    // A lane of light for each row of tiles, from the edge of the screen to the card.
+    for row in 0..ROWS {
+        let end = pt(corner.x + edge + iw, corner.y + edge + (row.to_f64() + 0.5) * th)
+        let lane = b.add(Piece {
+            parent: b.root, ax: 0.0, ay: 0.0, drawn: 0.0
+            shape: .Lines { runs: [[pt(source.x, leaves[row.to_u64()]), end]], wide: (1.5 * u).max(0.5), ink: ink(SKY, 0.55), round: false, dash: [5.0 * u, 9.0 * u] }
+        })
+        b.s.key(lane, .Drawn, [0.0, 1.0], 0.16 + 0.025 * row.to_f64(), 0.28)
+        b.s.key(lane, .Opacity, [1.0, 0.0], 1.2, 0.3, [], .Out, .After)
+    }
+
+    // The part of the picture the card shows: it fills its frame, so a side may be cut off.
+    let frame = iw / ih
+    let shown = if b.r.aspect > frame { place.Rect { x: (1.0 - frame / b.r.aspect) / 2.0, y: 0.0, w: frame / b.r.aspect, h: 1.0 } } else { place.Rect { x: 0.0, y: (1.0 - b.r.aspect / frame) / 2.0, w: 1.0, h: b.r.aspect / frame } }
+    let mosaic = b.add(Piece { parent: b.root, x: rest.x, y: rest.y, w: cw, h: ch })
+    let last: f64 = 0.0
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            let home = pt(edge + (column.to_f64() + 0.5) * tw, edge + (row.to_f64() + 0.5) * th)
+            let part = place.Rect { x: shown.x + shown.w * column.to_f64() / COLUMNS.to_f64(), y: shown.y + shown.h * row.to_f64() / ROWS.to_f64(), w: shown.w / COLUMNS.to_f64(), h: shown.h / ROWS.to_f64() }
+            // A hair wider than its place, so no line shows between two tiles.
+            let tile = b.add(Piece { parent: mosaic, shape: .Picture { art: .Photo, part, whole: false }, x: home.x, y: home.y, w: tw + 0.5, h: th + 0.5, opacity: 0.0 })
+            let begins = 0.3 + 0.05 * column.to_f64() + 0.02 * ((row * 5 + column * 3) % 6).to_f64()
+            b.s.lead(tile, .Place, [pt(source.x - corner.x + 60.0 * u, leaves[row.to_u64()] - corner.y), home], begins, 0.55)
+            b.s.key(tile, .Scale, [0.25, 1.2, 1.0], begins, 0.55, [0.0, 0.75, 1.0])
+            b.s.key(tile, .TurnY, [-0.75 * TURN, 0.0], begins, 0.55)
+            b.s.key(tile, .Opacity, [0.0, 1.0], begins, 0.08)
+            last = last.max(begins + 0.55)
+        }
+    }
+    let landed = last + 0.03
+    b.meter(rest.y - ch / 2.0 - 36.0 * u, landed)
+
+    // The tiles are whole: the card itself takes their place.
+    b.hang(rest, 0.5, b.root, 0.0)
+    b.s.key(b.card, .Opacity, [0.0, 1.0], landed - 0.12, 0.14)
+    b.s.key(b.card, .Scale, [0.96, 1.03, 1.0], landed - 0.12, 0.36, [0.0, 0.6, 1.0])
+    b.s.key(mosaic, .Opacity, [1.0, 0.0], landed, 0.1)
+    // A line of light reads the picture from top to bottom.
+    let pane = b.add(Piece { parent: b.card, clips: true, x: cw / 2.0, y: ch / 2.0, w: iw, h: ih })
+    let sweep = b.add(Piece { parent: pane, shape: .Slope { inks: [ink(PALE, 0.0), ink(PALE, 0.6), ink(PALE, 0.0)], across: false }, x: iw / 2.0, y: ih + 40.0 * u, w: iw, h: 70.0 * u })
+    b.s.key(sweep, .Y, [ih + 40.0 * u, -40.0 * u], landed + 0.02, 0.5, [], .Both)
+    b.marks(landed)
+
+    // Squares of light stream down the lanes while it comes over.
+    let stream = b.source(source, [
+        bit(SKY, 120.0, 0.42, 1500.0, 7.0, u, Kind { toward: TURN / 2.0, spread: 0.1 })
+        bit(PALE, 70.0, 0.38, 1700.0, 5.0, u, Kind { toward: TURN / 2.0, spread: 0.08 })
+        bit(AMBER, 40.0, 0.46, 1300.0, 8.0, u, Kind { toward: TURN / 2.0, spread: 0.12 })
+    ])
+    b.s.key(stream, .Birth, [0.0, 1.0, 1.0, 0.0], 0.25, landed - 0.3, [0.0, 0.05, 0.9, 1.0], .Even)
+
+    // Locked on: a glint, a jolt, and sparks off the four corners.
+    b.flare(rest, SKY, landed - 0.06, 0.9)
+    b.shake(landed - 0.04, 7.0, 0.3)
+    for (dx, dy) in [(-0.5f64, -0.5f64), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
+        let _ = b.burst(pt(rest.x + dx * cw, rest.y + dy * ch), 7.0, (10.0 * u, 120.0 * u), 7.0 * u, AMBER, landed - 0.02, 0.4)
+    }
+    b.embers(rest, SKY, landed, 0.25, b.card)
+    b.ripple(rest, 320.0 * u, SKY, landed - 0.04, 1.5)
+    b.settle(landed + 0.1)
+}
+
+/// Rows copied up and down from the middle, dots copied leftward from the edge, each copy a little later
+/// than the one before, which is what makes the wave.
+fn Set.grid(mut b: Set, source: place.Point) {
+    let (u, wide, high) = (b.r.u, b.r.wide, b.r.high)
+    let pitch = 46.0 * u
+    let field = b.screen(b.root)
+    for side in [1.0f64, -1.0] {
+        let stack = b.add(Piece { parent: field, ..b.sheet(.Copies { count: (high / 2.0 / pitch).to_i64() + 2, dx: 0.0, dy: side * pitch, turn: 0.0, delay: 0.026 }) })
+        let row = b.add(Piece { parent: stack, ..b.sheet(.Copies { count: (wide / pitch).to_i64() + 2, dx: -pitch, dy: 0.0, turn: 0.0, delay: 0.015 }) })
+        let dot = b.add(Piece { parent: row, x: wide - pitch * 0.3, y: source.y + side * pitch / 2.0, w: 5.0 * u, h: 5.0 * u, corner: 2.5 * u, fill: .Some(ink(PALE)), opacity: 0.0 })
+        b.s.key(dot, .Opacity, [0.0, 0.95, 0.16], 0.02, 0.55, [0.0, 0.25, 1.0])
+        b.s.key(dot, .Scale, [0.4, 2.2, 1.0], 0.02, 0.55, [0.0, 0.25, 1.0])
+        b.s.key(dot, .Opacity, [0.16, 0.85, 0.16], 1.5, 0.5, [0.0, 0.3, 1.0], .Out, .After)
+    }
+    b.s.key(field, .Opacity, [1.0, 0.0], b.leave, 0.4, [], .Out, .After)
+}
+
+/// Arcs of dots that pulse out of the edge.
+fn Set.arcs(mut b: Set, source: place.Point) {
+    let u = b.r.u
+    for i in 0..6 {
+        let n = i.to_f64()
+        let (radius, dot) = ((170.0 + 105.0 * n) * u, (13.0 - 1.1 * n) * u)
+        let run: Vec<place.Point> = []
+        for k in 0..65 {
+            let a = TURN / 2.0 * (0.68 + 0.64 * k.to_f64() / 64.0)
+            run.push(pt(radius * a.cos(), radius * a.sin()))
+        }
+        let arc = b.add(Piece {
+            parent: b.root, x: source.x, y: source.y, ax: 0.0, ay: 0.0, opacity: 0.0
+            shape: .Lines { runs: [run], wide: dot, ink: ink([AMBER, PALE, SKY][i % 3]), round: true, dash: [0.01, dot * 2.6] }
+        })
+        let wait = 0.05 + 0.08 * n
+        b.s.key(arc, .Opacity, [0.0, 1.0, 0.3, 1.0, 0.3, 1.0, 0.0], wait, 1.6, [0.0, 0.1, 0.3, 0.42, 0.62, 0.74, 1.0])
+        b.s.key(arc, .Scale, [0.7, 1.0], wait, 0.5)
+    }
+}
+
+/// How much has landed, in segments, where the words will be.
+fn Set.meter(mut b: Set, y: f64, landed: f64) {
+    let u = b.r.u
+    let (w, h, gap) = (15.0 * u, 8.0 * u, 4.0 * u)
+    let meter = b.add(Piece { parent: b.root, x: b.r.wide / 2.0, y, w: 16.0 * w + 15.0 * gap, h, opacity: 0.0 })
+    for i in 0..16 {
+        let off = Piece { parent: meter, x: i.to_f64() * (w + gap) + w / 2.0, y: h / 2.0, w, h, corner: 2.0 * u, fill: .Some(ink(PALE, 0.18)) }
+        let lit = b.add(Piece { fill: .Some(ink(AMBER)), opacity: 0.0, ..off.clone() })
+        let _ = b.s.slip(move off, lit)
+        b.s.key(lit, .Opacity, [0.0, 1.0], 0.34 + (landed - 0.44) * i.to_f64() / 16.0, 0.03)
+    }
+    b.s.key(meter, .Opacity, [0.0, 1.0], 0.2, 0.15)
+    b.s.key(meter, .Opacity, [1.0, 0.0], landed + 0.02, 0.12, [], .Out, .After)
+}
+
+/// Marks at the four corners close in on the card, blink, and let go when it leaves.
+fn Set.marks(mut b: Set, landed: f64) {
+    let (u, rest) = (b.r.u, b.r.rest())
+    let (cw, ch) = b.r.card()
+    let (w, h, arm) = (cw + 32.0 * u, ch + 32.0 * u, 28.0 * u)
+    let runs: Vec<Vec<place.Point>> = []
+    for (x, y, dx, dy) in [(0.0f64, 0.0f64, arm, arm), (w, 0.0, -arm, arm), (0.0, h, arm, -arm), (w, h, -arm, -arm)] {
+        runs.push([pt(x + dx, y), pt(x, y), pt(x, y + dy)])
+    }
+    let aim = b.add(Piece { parent: b.root, shape: .Lines { runs, wide: 4.0 * u, ink: ink(AMBER), round: false, dash: [] }, x: rest.x, y: rest.y, w, h, opacity: 0.0 })
+    b.s.key(aim, .Opacity, [0.0, 1.0, 0.35, 1.0, 0.35, 1.0], landed - 0.1, 0.6, [0.0, 0.3, 0.5, 0.65, 0.8, 1.0])
+    b.s.key(aim, .Scale, [1.5, 1.0], landed - 0.1, 0.25)
+    b.s.key(aim, .Scale, [1.0, 1.35], b.leave - 0.05, 0.25, [], .Out, .After)
+    b.s.key(aim, .Opacity, [1.0, 0.0], b.leave - 0.05, 0.25, [], .Out, .After)
+}

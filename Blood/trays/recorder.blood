@@ -1,0 +1,42 @@
+/// A recording of the main screen with the sound of the Mac.
+namespace trays
+
+@derive(Eq, Show)
+pub struct Recorder {
+    /// Asked for, and macOS has not answered yet.
+    pub starting: bool = false
+    pub running: bool = false
+    pub began_at: f64 = 0.0
+    /// Where it is written.
+    pub path: str = ""
+    /// Why it did not begin.
+    pub note: str = ""
+}
+
+pub fn Recorder.time(r: Recorder, now: f64) -> f64 { if r.running { (now - r.began_at).max(0.0) } else { 0.0 } }
+
+/// The first version of macOS that writes a recording by itself.
+priv const SYSTEM: i64 = 15
+
+/// Starts a recording, or ends the one that runs. The notch goes first, so that it is not in the film.
+fn State.record(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if s.film.running { out.push(.StopRecording); return }
+    if s.film.starting { return }
+    s.film.note = ""
+    if w.system < SYSTEM { s.film.note = "Recording needs macOS 15 or later."; return }
+    s.film.starting = true
+    out.push(.CloseNotch)
+    out.push(.StartRecording { path: "${w.home}/Movies/${recording_name(w.now())}.mov" })
+}
+
+fn State.recorded(mut s: State, move what: Recorded, w: world.World, mut out: Vec<Ask>) {
+    match move what {
+        .Began => s.film = Recorder { running: true, began_at: w.now() }
+        .Refused(why) => s.film = Recorder { note: move why }
+        .Ended { path } => {
+            s.film = Recorder {}
+            out.push(.Shared(.Tell { source: "recording", symbol: "record.circle", title: "Recording saved", detail: last_of(path), seconds: 4.0 }))
+            out.push(.Shared(.Reveal([path])))
+        }
+    }
+}

@@ -1,0 +1,180 @@
+/// The full screen player: a style that fills the display, the bar below it, and a panel at its right.
+namespace players
+
+/// What a player needs to know of the music, which another feature keeps.
+pub struct Playing {
+    pub now: tracks.Now = tracks.Now {}
+    /// Its lyrics are shown in this window.
+    pub lyrics: bool = false
+    /// The playhead is held at this second in this window.
+    pub held: Option<f64> = Option.None
+}
+
+/// The Swift app's smooth spring, and what stands in its place when the person wants less motion.
+const SMOOTH: motion.Token = motion.Token { enter: motion.Spring { duration: 0.35, bounce: 0.14 }, exit: motion.Spring { duration: 0.35, bounce: 0.14 } }
+const FADE: motion.Token = motion.Token { enter: motion.Spring { duration: 0.18, bounce: 0.0 }, exit: motion.Spring { duration: 0.18, bounce: 0.0 } }
+/// A slow move that is never finished before it turns round. While it is on its way the window draws.
+const LONG: motion.Token = motion.Token { enter: motion.Spring { duration: 60.0, bounce: 0.0 }, exit: motion.Spring { duration: 60.0, bounce: 0.0 } }
+
+/// How long the artwork drifts one way.
+pub const DRIFT: f64 = 26.0
+
+/// The bar, and the panel beside the player.
+const BAR_H: f32 = 54.0
+const SIDE_W: f32 = 320.0
+const SIDE_EDGE: f32 = 40.0
+const BAR_ON: film.Ground = film.RAISED
+
+/// The sizes of what stands in the middle, from the size of the display.
+@derive(Copy, Eq, Show)
+struct Stage {
+    /// The cover, and the record behind it or 0.
+    art: f32, disc: f32
+    /// How far right of the cover the middle of the record is, and how far left both are.
+    out: f32, back: f32
+}
+
+fn stage_of(style: tracks.PlayerStyle, w: f32, h: f32) -> Stage {
+    let side = (h * 0.54).min(w * 0.36)
+    match style {
+        .Vinyl => Stage { art: side, disc: side * 0.96, out: side * 0.52, back: side * 0.22 }
+        .Glow => Stage { art: side, disc: side * 0.92, out: side * 0.36, back: side * 0.12 }
+        .Particles => Stage { art: side * 0.56, disc: 0.0, out: 0.0, back: 0.0 }
+        .FullArt => Stage { art: 0.0, disc: 0.0, out: 0.0, back: 0.0 }
+    }
+}
+
+fn rise_lines(w: f64, h: f64) -> film.Want { film.lines_wanted("player.lines", film.Lines { shape: .Rise, size: 0.42, x: 0.56, y: 0.72, lines: 6, light: .Pointer }, w, (h * 0.22).min(200.0)) }
+
+/// The pictures of the full screen player.
+fn big_pictures(b: Big, p: prefs.Table, media: world.Media) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    let (w, h) = (b.frame.w, b.frame.h)
+    if !media.loaded { return [rise_lines(w, h)] }
+    let style = player_style(p)
+    let at = stage_of(style, w.to_f32(), h.to_f32())
+    if style == .FullArt { tracks.want_cover(mut out, "player.back", media, w, h) }
+    if at.art > 0.0 { tracks.want_cover(mut out, "player.art", media, at.art.to_f64(), at.art.to_f64()) }
+    if at.disc > 0.0 { tracks.want_cover(mut out, "player.label", media, (at.disc * 0.4).to_f64(), (at.disc * 0.4).to_f64()) }
+    tracks.want_cover(mut out, "player.small", media, 34.0, 34.0)
+    out
+}
+
+/// A box over the whole of its parent whose middle is this far from the parent's middle.
+priv fn shifted(x: f32, y: f32) -> ui.Box {
+    let pad = ui.Insets { left: (x * 2.0).max(0.0), right: (x * -2.0).max(0.0), top: (y * 2.0).max(0.0), bottom: (y * -2.0).max(0.0) }
+    ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad }
+}
+
+/// The player. `queue` draws what plays next and `week` what was heard, both as wide as they are told.
+fn State.show_big<M: std.Storable + std.Clone>(s: State, b: Big, p: prefs.Table, w: world.World, play: Playing, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, queue: |mut ui.View<M>, f32| -> (), week: |bool, mut ui.View<M>, f32| -> ()) {
+    let media = play.now.media
+    let (wide, high) = (b.frame.w.to_f32(), b.frame.h.to_f32())
+    let style = player_style(p)
+    let soft = if w.still { FADE } else { SMOOTH }
+    v.key(.Escape, ui.Mods {}, wrap(.Close))
+    v.key(.Space, ui.Mods {}, wrap(.Act { at: .Player, act: .Player(.Toggle) }))
+    v.key(.Left, ui.Mods {}, wrap(.Act { at: .Player, act: .Player(.Back) }))
+    v.key(.Right, ui.Mods {}, wrap(.Act { at: .Player, act: .Player(.Next) }))
+    // What is moved by a number of its own must not slide a second time by its style.
+    let lyrics = v.spring("lyrics", if play.lyrics && media.loaded { 1.0 } else { 0.0 }, soft)
+    let beside = v.spring("beside", if b.side is .Some(_) { 1.0 } else { 0.0 }, soft)
+    let moving = style == .Particles && media.playing && !w.still
+    if moving { let _ = v.spring("clock", if b.turn { 1.0 } else { 0.0 }, LONG) }
+    v.stack("player", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()), clip_children: true }) }) { mut v =>
+        if style == .FullArt {
+            drifting(mut v, pics, b, w.still)
+            v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.3)) }) })
+        }
+        if style == .Particles { dots(mut v, "field", wide, high, moving) }
+        if media.loaded {
+            stage(mut v, style, media, w.now(), w.still, pics, wide, high, lyrics)
+            if lyrics > 0.01 {
+                v.col("lyrics", ui.Box { style: v.style(ui.Style { opacity: lyrics.clamp(0.0, 1.0) }), ..shifted(wide * 0.24, 0.0) }) { mut v =>
+                    tracks.words(mut v, "words", play.now, w.now(), tracks.Words { size: (high * 0.04).min(34.0), around: 2 }, wide * 0.36, high * 0.5)
+                }
+            }
+        } else {
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+                v.row("field", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: (high * 0.22).min(200.0) } }) { mut v => let _ = film.picture(mut v, "lines", pics, "player.lines") }
+                v.decorative()
+                film.heading(mut v, "title", "Nothing is playing", 22.0)
+                film.button(mut v, "open", "Open the Player", film.GROUND, film.ButtonSpec {}, wrap(.OpenPlayer))
+            }
+        }
+        v.col("foot", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .End, pad: ui.Insets { bottom: 34.0 } }) { mut v =>
+            if b.note != "" {
+                v.row("note", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, style: v.style(film.pane_style(BAR_ON, film.RADIUS_M, ui.Insets.xy(12.0, 0.0))) }) { mut v => film.words(mut v, "text", b.note, 12.0, BAR_ON, 1.0, .Semibold) }
+            }
+            bar(mut v, b, p, w, play, pics, wrap)
+        }
+        if beside > 0.01 && b.side is .Some(side) {
+            let x = wide - (SIDE_W + SIDE_EDGE) * beside
+            v.col("beside", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets { left: x.max(0.0) } }) { mut v =>
+                let look = ui.Style { opacity: beside.clamp(0.0, 1.0), fade_exit: true, transition: film.ease(), ..film.pane_style(film.RAISED, film.RADIUS_XL, ui.Insets.all(18.0)) }
+                v.col("panel", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Hug, style: v.style(look) }) { mut v =>
+                    match side { .Queue => queue(mut v, SIDE_W - 36.0), .Week => week(b.last_week, mut v, SIDE_W - 36.0) }
+                }
+            }
+        }
+    }
+}
+
+/// The artwork over the whole display. It drifts slowly in and back out.
+priv fn drifting<M>(mut v: ui.View<M>, pics: film.Pictures, b: Big, still: bool) {
+    let (w, h) = (b.frame.w.to_f32(), b.frame.h.to_f32())
+    let (x, y, scale): (f32, f32, f32) = if still { (0.0, 0.0, 1.0) } else if b.turn { (w * 0.02, h * 0.01, 1.15) } else { (w * -0.012, 0.0, 1.03) }
+    let slow = ui.Transition.Curve(motion.Spring { duration: DRIFT.to_f32(), bounce: 0.0 })
+    v.col("art", shifted(x, y)) { mut v =>
+        let _ = film.picture(mut v, "picture", pics, "player.back", if still { ui.Style {} } else { ui.Style { scale, animate: true, transition: slow } })
+    }
+    v.decorative()
+}
+
+/// The cover, with or without its record. `aside` moves it to the left, where it makes room for the lyrics.
+priv fn stage<M>(mut v: ui.View<M>, style: tracks.PlayerStyle, media: world.Media, at: f64, still: bool, pics: film.Pictures, w: f32, h: f32, aside: f32) {
+    let s = stage_of(style, w, h)
+    if s.art <= 0.0 { return }
+    let (x, y) = (w * -0.18 * aside - s.back, h * -0.03)
+    if s.disc > 0.0 { v.col("disc", shifted(x + s.out, y)) { mut v => tracks.record(mut v, "record", pics, "player.label", media, at, still, s.disc) } }
+    v.col("cover", shifted(x, y)) { mut v => tracks.cover(mut v, "art", pics, "player.art", s.art, tracks.cover_corner(s.art)) }
+}
+
+/// The bar. It never hides.
+priv fn bar<M: std.Storable>(mut v: ui.View<M>, b: Big, p: prefs.Table, w: world.World, play: Playing, pics: film.Pictures, wrap: |move Msg| -> M) {
+    let media = play.now.media
+    v.row("bar", ui.Box { w: .Hug, h: .Fixed { pt: BAR_H }, gap: 14.0, align: .Center, style: v.style(film.pane_style(BAR_ON, film.RADIUS_XL, ui.Insets.xy(18.0, 0.0))) }) { mut v =>
+        if media.loaded {
+            control(mut v, "backward.fill", "Previous Track", 13.0, .None, wrap(.Act { at: .Player, act: .Player(.Back) }))
+            control(mut v, if media.playing { "pause.fill" } else { "play.fill" }, if media.playing { "Pause" } else { "Play" }, 17.0, .None, wrap(.Act { at: .Player, act: .Player(.Toggle) }))
+            control(mut v, "forward.fill", "Next Track", 13.0, .None, wrap(.Act { at: .Player, act: .Player(.Next) }))
+            tracks.cover(mut v, "small", pics, "player.small", 34.0, tracks.cover_corner(34.0))
+            v.col("track", ui.Box { w: .Fixed { pt: 190.0 }, h: .Hug, gap: 1.0 }) { mut v =>
+                film.words(mut v, "title", film.fitted(mut v, media.title, 13.0, .Semibold, 190.0), 13.0, BAR_ON, 1.0, .Semibold)
+                film.words(mut v, "artist", film.fitted(mut v, media.artist, 11.0, .Medium, 190.0), 11.0, BAR_ON, film.SECONDARY, .Medium)
+            }
+            tracks.progress(mut v, "progress", media, w.now(), tracks.Bar { look: tracks.Look { on: BAR_ON }, stacked: false, held: play.held, arrows: false }, 250.0, { move act => wrap(.Act { at: .Player, act: move act }) })
+            control(mut v, "quote.bubble", if play.lyrics { "Hide Lyrics" } else { "Show Lyrics" }, 13.0, .Some(play.lyrics), wrap(.Act { at: .Player, act: .Lyrics(!play.lyrics) }))
+        }
+        control(mut v, "circle.hexagongrid.fill", "Style", 13.0, .None, wrap(.Choices(.PlayerStyle)))
+        control(mut v, "hifispeaker.fill", "Sound output", 13.0, .None, wrap(.Act { at: .Player, act: .Outputs }))
+        control(mut v, if play.now.sleeping { "moon.fill" } else { "moon" }, "Sleep timer", 13.0, .Some(play.now.sleeping), wrap(.Act { at: .Player, act: .Sleep }))
+        if play.now.queue { control(mut v, "list.bullet", "Up Next", 13.0, .Some(b.side == .Some(.Queue)), wrap(.Beside(.Queue))) }
+        control(mut v, "chart.bar.fill", "This week's listening", 13.0, .Some(b.side == .Some(.Week)), wrap(.Beside(.Week)))
+        control(mut v, "photo", "Use the Artwork as the Wallpaper", 13.0, .None, wrap(.Wallpaper))
+        if has_wallpaper(p) { control(mut v, "arrow.uturn.backward", "Put Back the Earlier Wallpaper", 13.0, .None, wrap(.PutBack)) }
+        control(mut v, "xmark", "Close (Esc)", 13.0, .None, wrap(.Close))
+    }
+}
+
+/// A button of the bar. `is_on` is None for one that only does something.
+priv fn control<M>(mut v: ui.View<M>, symbol: str, name: str, size: f32, is_on: Option<bool>, move msg: M) {
+    let fill = if is_on == .Some(true) { BAR_ON.white(film.SELECTED) } else { ui.Color.clear() }
+    let look = ui.Style { corners: .Circle, bg: .Some(fill), pressed_opacity: .Some(0.7), transition: film.ease() }
+    // Its name is its key: the symbols of some change while they are pressed.
+    v.row(name, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v => film.symbol(mut v, "symbol", symbol, size, BAR_ON, 1.0, 2u8) }
+    v.on_click(move msg)
+    v.describe_label(name)
+    if is_on is .Some(on) { v.describe_switch(on) }
+    film.tip(mut v, name)
+}

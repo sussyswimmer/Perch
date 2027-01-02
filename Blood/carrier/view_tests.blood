@@ -1,0 +1,29 @@
+/// What the panes look like.
+namespace carrier
+
+struct Shelf { s: State = State {}, p: prefs.Table }
+
+fn portal(t: Shelf, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v => pane(PORTAL, t.s, t.p, film.Pictures {}, mut v, { move m => m }, { _name, _on => .Tick }) }
+}
+
+test "three arrivals fill a row of the card, and a place left over keeps the columns" {
+    let t = Shelf { p: prefs.Table.new() }
+    let sh = ui.FakeShell {}
+    for wide in [599.0f32, 800.0] {
+        let scene = ui.Scene.open<Msg>(2048, wide, 1200.0)
+        let _ = scene.step_with(t, mut sh, ui.OutlineText {}, portal)
+        let rows = ui.key("root").child(PORTAL).child("arrivals").child("rows").child("choice").child("parts").child("grid")
+        let inner = wide - 2.0 * film.FORM_MARGIN - 2.0 * film.INSET
+        let left: Vec<f32> = []
+        for i in 0..t.s.offered().len() {
+            let id = rows.child("row ${i / 3}").child("card ${t.s.offered()[i].name()}")
+            let .Some(r) = scene.rect_of(id) else { assert false; return }
+            assert (r.w - (inner - 24.0) / 3.0).abs() < 0.1
+            if i < 3 { left.push(r.x) } else { assert (r.x - left[i % 3]).abs() < 0.1 }
+            // At the width the window opens with the little screen fills its place.
+            let .Some(edge) = scene.rect_of(id.child("edge")) else { assert false; return }
+            if wide == 599.0 { assert (edge.w - r.w).abs() < 0.1 }
+        }
+    }
+}

@@ -1,0 +1,221 @@
+/// The settings and the one-off ranges as they are saved. Settings from an older Perch lack the keys
+/// added since, so a key that is missing, null or not readable takes its default and the rest is kept.
+namespace daylight
+
+/// Seconds from 1970 to 2001, where the saved dates count from.
+const YEAR_2001: i64 = 978_307_200
+
+/// The keys of one range. The hours of a weekday go by its number, written as text.
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct SavedRange {
+    id: str
+    name: str
+    enabled: bool
+    same_every_day: bool
+    every_day: Span
+    per_day: std.BTreeMap<str, Span>
+    shortcut_at_end: str
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct SavedSettings {
+    enabled: bool
+    ranges: Vec<SavedRange>
+    remaining: bool
+    menu_bar: bool
+    menu_style: str
+    menu_graphic: bool
+    menu_text: str
+    show_while_idle: bool
+    notice_at_end: bool
+}
+
+@derive(std.Json)
+priv struct SavedOneOff {
+    id: str
+    name: str
+    start: f64
+    end: f64
+}
+
+pub fn write_settings(s: Settings) -> str {
+    std.json.encode(SavedSettings {
+        enabled: s.enabled
+        ranges: [r.saved() for r in s.ranges]
+        remaining: s.remaining
+        menu_bar: s.menu_bar
+        menu_style: s.menu_style.name()
+        menu_graphic: s.menu_graphic
+        menu_text: s.menu_text.name()
+        show_while_idle: s.show_while_idle
+        notice_at_end: s.notice_at_end
+    })
+}
+
+priv fn Range.saved(r: Range) -> SavedRange {
+    let per_day: std.BTreeMap<str, Span> = std.BTreeMap.new()
+    for (day, span) in r.per_day.entries_cloned() { per_day.insert("${day}", span) }
+    SavedRange {
+        id: r.id.clone()
+        name: r.name.clone()
+        enabled: r.enabled
+        same_every_day: r.same_every_day
+        every_day: r.every_day
+        per_day
+        shortcut_at_end: r.shortcut_at_end.clone()
+    }
+}
+
+/// The saved settings, or the defaults when the text is no JSON object at all.
+pub fn read_settings(text: str) -> Settings needs { Ids } {
+    let base = Settings {}
+    let .Some(c) = object(document(text)) else { return base }
+    Settings {
+        enabled: flag(c, "enabled", base.enabled)
+        ranges: read_ranges(c) ?? base.ranges.clone()
+        remaining: flag(c, "remaining", base.remaining)
+        menu_bar: flag(c, "menuBar", base.menu_bar)
+        menu_style: Style.from_name(word(c, "menuStyle") ?? "") ?? base.menu_style
+        menu_graphic: flag(c, "menuGraphic", base.menu_graphic)
+        menu_text: Words.from_name(word(c, "menuText") ?? "") ?? base.menu_text
+        show_while_idle: flag(c, "showWhileIdle", base.show_while_idle)
+        notice_at_end: flag(c, "noticeAtEnd", base.notice_at_end)
+    }
+}
+
+/// The list of ranges. An entry that is no object makes the whole list unreadable.
+priv fn read_ranges(c: std.json.Cursor) -> Option<Vec<Range>> needs { Ids } {
+    let .Some(list) = member(c, "ranges") else { return .None }
+    let out: Vec<Range> = []
+    loop {
+        let .Some(next) = (list.next_elem() catch { _ => return .None }) else { return .Some(out) }
+        let .Some(entry) = object(.Some(next)) else { return .None }
+        out.push(read_range(entry))
+    }
+}
+
+priv fn read_range(c: std.json.Cursor) -> Range needs { Ids } {
+    let base = Range { id: "" }
+    Range {
+        // Every range needs an id of its own, so one without gets a new one.
+        id: word(c, "id") ?? Ids.next()
+        name: word(c, "name") ?? base.name.clone()
+        enabled: flag(c, "enabled", base.enabled)
+        same_every_day: flag(c, "sameEveryDay", base.same_every_day)
+        every_day: read_span(member(c, "everyDay")) ?? base.every_day
+        per_day: read_days(member(c, "perDay")) ?? std.BTreeMap.new()
+        shortcut_at_end: word(c, "shortcutAtEnd") ?? ""
+    }
+}
+
+/// The hours by weekday. One bad entry makes the whole table unreadable.
+priv fn read_days(at: Option<std.json.Cursor>) -> Option<std.BTreeMap<i64, Span>> {
+    let .Some(c) = object(at) else { return .None }
+    let out: std.BTreeMap<i64, Span> = std.BTreeMap.new()
+    loop {
+        let .Some(field) = (c.next_field() catch { _ => return .None }) else { return .Some(out) }
+        let .Some(day) = whole(field.key_str() catch { _ => return .None }) else { return .None }
+        let .Some(span) = read_span(.Some(field.value)) else { return .None }
+        // A key given twice: the first one counts.
+        if !out.contains(day) { out.insert(day, span) }
+    }
+}
+
+priv fn read_span(at: Option<std.json.Cursor>) -> Option<Span> {
+    let .Some(c) = object(at) else { return .None }
+    let base = Span {}
+    .Some(Span {
+        on: flag(c, "on", base.on)
+        start: read_clock(member(c, "start")) ?? base.start
+        end: read_clock(member(c, "end")) ?? base.end
+    })
+}
+
+/// A time on the clock. Both parts have to be there.
+priv fn read_clock(at: Option<std.json.Cursor>) -> Option<ClockTime> {
+    let .Some(c) = object(at) else { return .None }
+    let .Some(hour) = number(c, "hour") else { return .None }
+    let .Some(minute) = number(c, "minute") else { return .None }
+    .Some(ClockTime { hour, minute })
+}
+
+pub fn write_one_offs(list: [OneOff]) -> str {
+    std.json.encode([SavedOneOff { id: o.id.clone(), name: o.name.clone(), start: saved_date(o.start), end: saved_date(o.end) } for o in list])
+}
+
+/// The saved one-off ranges. One that is not readable costs the whole list.
+pub fn read_one_offs(text: str) -> Vec<OneOff> {
+    let .Some(list) = document(text) else { return [] }
+    let out: Vec<OneOff> = []
+    loop {
+        let .Some(next) = (list.next_elem() catch { _ => return [] }) else { return out }
+        let .Some(c) = object(.Some(next)) else { return [] }
+        let .Some(id) = word(c, "id") else { return [] }
+        let .Some(name) = word(c, "name") else { return [] }
+        let .Some(start) = date(c, "start") else { return [] }
+        let .Some(end) = date(c, "end") else { return [] }
+        out.push(OneOff { id, name, start, end })
+    }
+}
+
+priv fn saved_date(t: std.time.Timestamp) -> f64 {
+    let seconds = unix(t)
+    (seconds - YEAR_2001).to_f64() + (t.ns - seconds * 1_000_000_000).to_f64() / 1_000_000_000.0
+}
+
+priv fn date(c: std.json.Cursor, key: str) -> Option<std.time.Timestamp> {
+    let .Some(seconds) = decimal(c, key) else { return .None }
+    let most = 200_000_000_000.0
+    let whole = seconds.max(-most).min(most).floor()
+    let rest = ((seconds - whole).max(0.0).min(1.0) * 1_000_000_000.0).round().to_i64()
+    let start = at_unix(whole.to_i64() + YEAR_2001)
+    .Some(std.time.Timestamp { ns: if start.ns > std.i64.MAX - rest { std.i64.MAX } else { start.ns + rest } })
+}
+
+/// The one value a text holds, or `None` when it is no JSON.
+priv fn document(text: [u8]) -> Option<std.json.Cursor> {
+    // A file can begin with the mark of its byte order.
+    let marked = text.len() >= 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF
+    let c = std.json.Cursor.new(if marked { text[3..] } else { text })
+    let end = c
+    end.skip_value() catch { _ => return .None }
+    if end.at_end() { .Some(c) } else { .None }
+}
+
+priv fn object(at: Option<std.json.Cursor>) -> Option<std.json.Cursor> {
+    let .Some(c) = at else { return .None }
+    let kind = c.kind() catch { _ => return .None }
+    if kind == .Object { .Some(c) } else { .None }
+}
+
+/// The value of a key. The first counts when a key is there twice.
+priv fn member(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> { c.opt_field(key) catch { _ => .None } }
+
+priv fn truth(c: std.json.Cursor, key: str) -> Option<bool> {
+    let .Some(at) = member(c, key) else { return .None }
+    .Some(at.as_bool() catch { _ => return .None })
+}
+
+priv fn flag(c: std.json.Cursor, key: str, fallback: bool) -> bool { truth(c, key) ?? fallback }
+
+priv fn decimal(c: std.json.Cursor, key: str) -> Option<f64> {
+    let .Some(at) = member(c, key) else { return .None }
+    .Some(at.as_f64() catch { _ => return .None })
+}
+
+/// A text, unless it holds half of a character that takes two.
+priv fn word(c: std.json.Cursor, key: str) -> Option<str> {
+    let .Some(at) = member(c, key) else { return .None }
+    let raw = at.raw() catch { _ => return .None }
+    let pull = std.json.Pull.with_surrogates(raw, .Reject)
+    .Some(pull.read_str() catch { _ => return .None })
+}
+
+/// A whole number, also when it is written as 9.0 or 9e0.
+priv fn number(c: std.json.Cursor, key: str) -> Option<i64> {
+    let .Some(at) = member(c, key) else { return .None }
+    let exact: Option<i64> = try { .Some(at.as_i64()?) } catch { _ => .None }
+    if exact is .Some(_) { return exact }
+    let .Some(value) = decimal(c, key) else { return .None }
+    if value != value.floor() || value.abs() >= 9.2e18 { .None } else { .Some(value.to_i64()) }
+}

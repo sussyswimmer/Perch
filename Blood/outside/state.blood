@@ -1,0 +1,228 @@
+/// What the weather, the calendar, the switches, the screen time and the focus session know, what can
+/// happen to them, and what they ask for.
+namespace outside
+
+/// Where the Mac is, for the weather of that place.
+@derive(Eq, Show)
+pub struct Whereabouts {
+    pub fix: Option<Spot> = Option.None
+    /// When the place was last confirmed, and when it was last asked for.
+    pub fixed_at: f64 = 0.0
+    pub asked_at: f64 = 0.0
+    /// Why there is no place, in words for the settings.
+    pub problem: Option<str> = Option.None
+}
+
+@derive(Eq, Show)
+pub struct Sky {
+    pub report: Option<Report> = Option.None
+    pub problem: Option<str> = Option.None
+    /// When the report came, and what it was asked with.
+    pub fetched: f64 = 0.0
+    pub fetched_for: str = ""
+    /// The same for the last try, whatever became of it.
+    pub tried_at: f64 = 0.0
+    pub tried_for: str = ""
+    pub loading: bool = false
+}
+
+/// An app that is kept away, as the settings list it.
+@derive(Eq, Show)
+pub struct Kept { pub id: str, pub name: str, pub path: str }
+
+/// A switch as macOS has it. None when this Mac does not have it.
+@derive(Eq, Show)
+pub struct Known { pub id: str, pub on: Option<bool> }
+
+/// Which of the pieces can be seen. A piece is read again when it comes into sight.
+@derive(Copy, Eq, Show)
+pub struct Sight {
+    pub weather: bool = false
+    pub events: bool = false
+    pub card: bool = false
+    pub tab: bool = false
+    pub toggles: bool = false
+    pub usage: bool = false
+}
+
+pub struct State {
+    pub habits: Region = Region {}
+    /// The habits were read: before, nobody knows in which units this place measures.
+    pub settled: bool = false
+    pub sky: Sky = Sky {}
+    pub whereabouts: Whereabouts = Whereabouts {}
+    pub agenda: Agenda = Agenda {}
+    /// How far the line of hours in the tab is pushed to the left. None until the day is known.
+    pub slide: Option<f64> = Option.None
+    /// Where the line was when the hand took hold of it.
+    pub slide_from: f64 = 0.0
+    pub session: Option<Session> = Option.None
+    /// Until when the notice about an app or a site kept away shows. Its time runs down.
+    pub told_until: f64 = 0.0
+    /// A browser was asked for its address and has not answered: the first time it waits for the person.
+    pub asking_site: bool = false
+    /// Why no session could be started.
+    pub note: Option<str> = Option.None
+    pub kept: Vec<Kept> = []
+    /// The sites as they are being typed, and when they are saved (0 while there is nothing to save).
+    pub sites: Option<str> = Option.None
+    pub sites_at: f64 = 0.0
+    pub known: Vec<Known> = []
+    /// When Wi-Fi is looked at again after it was switched, or 0.
+    pub look_at: f64 = 0.0
+    pub usage: Usage = Usage {}
+    pub sight: Sight = Sight {}
+    /// The place of the Mac was asked for when the settings were last looked at.
+    pub by_location: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Found { Refused, Lost, At { latitude: f64, longitude: f64 } }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// The habits of the place, which the world does not tell.
+    Habits(Region)
+    WeatherTick
+    /// Asks for the weather now, however fresh the last one is.
+    RefreshWeather
+    Weather(Answer)
+    Located(Found)
+    Named { latitude: f64, longitude: f64, name: str }
+    /// A click on the weather tile.
+    OpenWeather
+    /// Gives a tile another label.
+    Label { id: str, label: Option<str> }
+    /// Shows other buttons in a tile of switches: one that comes in has not been read yet.
+    Buttons { id: str, label: str }
+    CalendarTick
+    /// The calendars changed.
+    CalendarNews
+    CalendarIs(Access)
+    Events { range: Range, from: f64, events: Vec<Event> }
+    /// A click on the events tile or on a button for the calendar's access.
+    OpenCalendar
+    /// The same from the tab, which closes the notch.
+    OpenCalendarFromTab
+    ShowDay { seat: Seat, day: i64 }
+    ShowMonth { seat: Seat, by: i64 }
+    Today
+    /// The line of hours is pulled, or pushed by a wheel.
+    Slide { by: f64, start: bool, room: f64 }
+    Wheel { by: f64, room: f64 }
+    StartFocus
+    FocusTick
+    Minutes(i64)
+    /// A click on the time of the tile.
+    NextLength
+    /// The menu of lengths on the card.
+    Lengths
+    FocusSettings { from_notch: bool }
+    /// The address of the tab in front of this browser, empty when there is none. Always sent.
+    Site { pid: i32, address: str }
+    AddApp
+    AppChosen { bundle_id: str }
+    RemoveApp { bundle_id: str }
+    AppsNamed(Vec<Kept>)
+    TypeSites(str)
+    SitesDone
+    SitesTick
+    Press { id: str }
+    /// From the launcher: one of the system's switches.
+    Flip { id: str }
+    SwitchesTick
+    /// Wi-Fi takes a moment to switch. The button shows the new state once it has.
+    SwitchedTick
+    /// Look at all of them again.
+    LookAtSwitches
+    Switches(Vec<Known>)
+    Flipped { id: str, was: Option<bool>, done: bool }
+    KeepAwake { minutes: Option<i64> }
+    LetSleep
+    UsageTick
+    /// The seconds of each app under the last days.
+    UsageRead(std.BTreeMap<str, std.BTreeMap<str, f64>>)
+    /// The file is there, but the disk does not give it out.
+    UsageStuck
+    UsageSaved { well: bool }
+    /// Time to read or to write the file again, when that failed.
+    UsageAgain
+    /// For how long nobody touched the Mac.
+    Idle(f64)
+    Wish(world.Ask)
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// A menu at the pointer.
+    Menu(Vec<film.Entry<Msg>>)
+    LookAround
+    Weather(Question)
+    Locate
+    NamePlace { latitude: f64, longitude: f64 }
+    Label { id: str, label: Option<str> }
+    /// Whether the calendars may be read. Answered by `.CalendarIs`.
+    CalendarAccess
+    AskForCalendar
+    ReadDays { range: Range, from: f64, to: f64 }
+    /// The notch panel goes back into the notch. It belongs to another feature.
+    CloseNotch
+    /// The sound the Pomodoro ends with, at its volume. It belongs to another feature.
+    Chime
+    HideApp { pid: i32 }
+    ReadSite { pid: i32, bundle_id: str }
+    ChooseApp
+    NameApps(Vec<str>)
+    /// All the switches, or only those that change without anyone telling: Wi-Fi and the microphone.
+    ReadSwitches { all: bool }
+    /// Puts a switch on or off. Answered by `.Switches`, for the system's own by `.Flipped`.
+    Turn { id: str, on: bool }
+    FlipSystem { id: str }
+    StepBrightness { up: bool }
+    /// Runs one of the person's shortcuts.
+    Shortcut(str)
+    /// Keeping the Mac awake belongs to another feature.
+    KeepAwake { minutes: Option<i64> }
+    LetSleep
+    ReadUsage
+    WriteUsage(std.BTreeMap<str, std.BTreeMap<str, f64>>)
+    LookIdle
+}
+
+/// Whether a switch is on, as far as is known.
+pub fn State.is_on(s: State, id: str, p: prefs.Table, w: world.World) -> bool {
+    match id {
+        "dnd" => p.flag(DND)
+        "awake" => w.awake is .Some(_)
+        "dark" => s.known_as(id) ?? w.dark
+        _ => s.known_as(id) ?? false
+    }
+}
+
+priv fn State.known_as(s: State, id: str) -> Option<bool> { match s.known.find({ k => k.id == id }) { .Some(k) => k.on, .None => .None } }
+
+/// Made-up content for pictures. `demo_world` tells the rest of it.
+pub fn State.demo(here: almanac.Here) -> State {
+    let today = day_key(almanac.wall(here.zone, here.now).day)
+    let usage = Usage { loaded: true }
+    let hours: [f64; 7] = [13500.0, 9800.0, 16200.0, 12100.0, 5400.0, 8700.0, 14100.0]
+    for i in 0..7i64 {
+        let day: std.BTreeMap<str, f64> = std.BTreeMap.new()
+        let all = hours[i.to_u64()]
+        day.insert("/Applications/Xcode.app", all * 0.5)
+        day.insert("/System/Applications/Mail.app", all * 0.3)
+        day.insert("/System/Applications/Notes.app", all * 0.2)
+        usage.days.insert(day_key(almanac.wall(here.zone, here.now).day - i), day)
+    }
+    State {
+        sky: Sky { report: .Some(Report.demo(here)), fetched: here.now }
+        agenda: Agenda.demo(here)
+        slide: .Some(first_hour([], almanac.wall(here.zone, here.now).day, here).to_f64() * HOUR)
+        session: .Some(Session { ends: here.now + 1062.0, length: 1500.0 })
+        kept: [Kept { id: "com.apple.MobileSMS", name: "Messages", path: "/System/Applications/Messages.app" }]
+        known: [Known { id: "wifi", on: .Some(true) }, Known { id: "mic", on: .Some(true) }, Known { id: "trueTone", on: .Some(true) }]
+        usage
+    }
+}

@@ -1,0 +1,226 @@
+/// The tests for macOS. They ask it for no leave, put nothing on the clipboard and write only into a
+/// folder of their own. Two small windows appear for a moment.
+namespace shots_mac
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+/// The services of the loop and of a worker, each once.
+priv layer Both = {
+    mac_menus.All, mac_input.All, mac_screen.Work, mac_views.All, mac_windows.ForWorkers, mac_system.All
+    Steps, Pointer, Pins, NoWindows, layout.Ids.Live, std.sys.Random.Live
+}
+
+priv fn desk() -> world.World {
+    let w = world.World.new(1_767_961_800.0)
+    w.home = "/tmp/perch-shots-nobody"
+    w.dir = "/tmp/perch-shots-nobody"
+    w.displays = [place.Display { id: 1, frame: place.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 }, visible: place.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 770.0 } }]
+    w
+}
+
+priv fn plain(wide: u64, high: u64, part: u8) -> mac_screen.Picture {
+    let rgba: Vec<u8> = []
+    for _ in 0..wide * high { rgba.push(part); rgba.push(part); rgba.push(part); rgba.push(255) }
+    mac_screen.Picture { width: wide, height: high, rgba: move rgba }
+}
+
+@target(os: "macos")
+test "the questions that the loop answers at once" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 20 }
+        let (p, w, s, out) = (prefs.Table.new(), desk(), shots.State {}, none_out())
+        let h = start(p, w, door, mut out)
+        assert h.side >= 120.0
+        take(mut h, .MaySee { mode: .Area }, s, p, w, door, { _ => 0 }, mut out)
+        assert out.heard[0] is .May { mode, yes, .. } && mode == .Area && yes == mac_screen.may_see()
+        take(mut h, .MayPick, s, p, w, door, { _ => 0 }, mut out)
+        take(mut h, .WherePointer { over: true }, s, p, w, door, { _ => 0 }, mut out)
+        assert out.heard[1] is .PickerAt { .. } && out.heard[2] is .HudAt { over, .. } && over
+        // Without a window there is nothing to move and no key to give.
+        take(mut h, .MoveHud { to: place.Rect {}, alpha: 0.0, seconds: 0.0, home: false }, s, p, w, door, { _ => 0 }, mut out)
+        keep(mut h, s, p, w, door, { _ => 0 }, mut out)
+        assert out.heard.len() == 3 && !out.again && h.windows.is_empty() && !h.cross
+        take(mut h, .LookFacts, s, p, w, door, { _ => 0 }, mut out)
+        assert out.jobs.len() == 1 && out.long.is_empty()
+        let told: Vec<shots.Msg> = []
+        for job in out.jobs { work(job, door, { move m => told.push(move m) }) }
+        assert told.len() == 1 && told[0] is .Facts(f) && f.may_see == mac_screen.may_see() && !f.folder.is_empty()
+        end(mut h, s)
+    }
+}
+
+@target(os: "macos")
+test "a window that is not there yet is asked for again" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let door = no_door()
+        let (p, w, out) = (prefs.Table.new(), desk(), none_out())
+        let s = shots.demo(w)
+        let h = start(p, w, door, mut out)
+        keep(mut h, s, p, w, door, { _ => 0 }, mut out)
+        assert out.again && out.heard.is_empty() && h.windows.is_empty()
+        end(mut h, s)
+    }
+}
+
+@target(os: "macos")
+test "each window is dressed once, and again after it closed and opened in one turn" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let door = no_door()
+        let (p, w, out) = (prefs.Table.new(), desk(), none_out())
+        let s = shots.State { choice: .Some(shots.Choice { turn: 1 }) }
+        let h = start(p, w, door, mut out)
+        keep(mut h, s, p, w, door, { _ => 5 }, mut out)
+        assert out.heard.len() == 1 && out.heard[0] is .Dressed(win) && win == .Cover { id: 1 } && h.cross
+        // The keys wait until the window is on the screen.
+        assert out.again && h.keys == .Some(.Cover { id: 1 })
+        s.dressed = [.Cover { id: 1 }]
+        keep(mut h, s, p, w, door, { _ => 5 }, mut out)
+        assert out.heard.len() == 1
+        s.dressed = []
+        keep(mut h, s, p, w, door, { _ => 5 }, mut out)
+        assert out.heard.len() == 2 && h.windows.len() == 1
+        // Without covers the pointer is an arrow again, and nobody waits for keys.
+        s.choice = .None
+        keep(mut h, s, p, w, door, { _ => 0 }, mut out)
+        assert !h.cross && h.windows.is_empty() && h.keys is .None
+        end(mut h, s)
+    }
+}
+
+@target(os: "macos")
+test "without the permission no picture is taken, and with it one of the size that was asked for" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 20 }
+        let display = mac_system.main_display()
+        let want = Wish { display, part: .Some(place.Rect { x: 0.0, y: 0.0, w: 40.0, h: 30.0 }) }
+        let got = picture(want)
+        if mac_screen.may_see() { assert got is .Some(one) && one.width == 40 && one.height == 30 } else {
+            assert got is .None
+            let told: Vec<shots.Msg> = []
+            work(.Shoot { want: want.clone(), at: .None, waits: false, serial: 1 }, door, { move m => told.push(move m) })
+            work(.Freeze { turn: 3, displays: [(display, 1.0)], hiding: [], serial: 2 }, door, { move m => told.push(move m) })
+            work(.Row { turn: 4, want, roll: 0 }, door, { move m => told.push(move m) })
+            work(.Join { turn: 4, scale: 1.0, roll: 0, serial: 3 }, door, { move m => told.push(move m) })
+            assert told[0] is .Took { shot } && shot is .None
+            assert told[1] is .Stills { turn, stills } && turn == 3 && stills.is_empty()
+            assert told[2] is .Rowed { step, .. } && step is .None
+            assert told[3] is .Joined { shot, .. } && shot is .None
+            assert box.take() is .None
+        }
+    }
+}
+
+@target(os: "macos")
+test "a file never takes the place of an older one, and every job gives its picture back" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let place = std.test.TempDir.new_in("/tmp", "perch-shots")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let folder = place.path().clone()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 20 }
+        let number = boxed(plain(40, 20, 200))
+        let told: Vec<shots.Msg> = []
+        for _ in 0..2 {
+            let one = Lent { box: number, done: mac.Halt.new() }
+            work(.Save { picture: one, scale: 2.0, chosen: folder.clone(), home: folder.clone(), stem: "Screenshot 2026-01-09 at 12.30.00", from: .Pin }, door, { move m => told.push(move m) })
+            assert one.done.is_raised()
+        }
+        assert told[0] is .Saved { name, .. } && name == .Some("Screenshot 2026-01-09 at 12.30.00.png")
+        assert told[1] is .Saved { name: second, .. } && second == .Some("Screenshot 2026-01-09 at 12.30.00 2.png")
+        work(.ReadFile { path: "$folder/Screenshot 2026-01-09 at 12.30.00.png", scale: 2.0, serial: 4 }, door, { move m => told.push(move m) })
+        assert told[2] is .Read { shot, .. } && shot is .Some(s) && s.w == 40 && s.h == 20
+        // Nothing is this old, so nothing moves.
+        work(.Archive { chosen: folder.clone(), home: folder.clone(), before: -2.0e12 }, door, { move m => told.push(move m) })
+        assert told.len() == 3 && std.sys.Fs.exists("$folder/Screenshot 2026-01-09 at 12.30.00.png")?
+        // A picture that is gone is saved nowhere, and the message says so.
+        free(number)
+        let gone = Lent { box: number, done: mac.Halt.new() }
+        work(.Save { picture: gone, scale: 2.0, chosen: folder.clone(), home: folder.clone(), stem: "Gone", from: .Pin }, door, { move m => told.push(move m) })
+        assert told[3] is .Saved { name: none, .. } && none is .None && gone.done.is_raised() && !std.sys.Fs.exists("$folder/Gone.png")?
+        while box.take() is .Some(n) { if n.mark() == MADE { free(n.b.to_u64()) } }
+    }
+}
+
+@target(os: "macos")
+test "the marks are in the picture, and only the part inside the cut-out is left" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let p = plain(400, 300, 255)
+        let sheet = shots.Sheet.new(400.0, 300.0)
+        assert marked(p, sheet) is .Some(same) && same == p
+        sheet.marks = [
+            shots.Mark { id: 1, tool: .Box, start: shots.Spot { x: 50.0, y: 50.0 }, end: shots.Spot { x: 200.0, y: 150.0 } }
+            shots.Mark { id: 2, tool: .Text, start: shots.Spot { x: 220.0, y: 60.0 }, end: shots.Spot { x: 220.0, y: 60.0 }, text: "Perch" }
+        ]
+        let .Some(whole) = marked(p, sheet) else { assert false; return }
+        assert whole.width == 400 && whole.height == 300 && whole.at(50, 100) != p.at(50, 100) && whole.at(120, 100) == p.at(120, 100)
+        let inked: u64 = 0
+        for y in 55..110 { for x in 215..330 { if whole.at(x, y) != p.at(x, y) { inked += 1 } } }
+        assert inked > 50
+        sheet.crop = .Some(place.Rect { x: 40.0, y: 40.0, w: 100.0, h: 80.0 })
+        let .Some(part) = marked(p, sheet) else { assert false; return }
+        assert part.width == 100 && part.height == 80 && part.at(10, 60) == whole.at(50, 100)
+        // The widths of the two painters are the same letters in the same font.
+        let .Some(line) = lettering("Perch", 24.0) else { assert false; return }
+        assert line.wide > 20.0 && line.tall > 20.0 && line.cover.any({ c => c > 200 })
+        assert lettering("", 24.0) is .None
+    }
+}
+
+@target(os: "macos")
+test "a pin opens, asks to be closed, and goes with its picture" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let _ = mac.Windows.app(mac.Windows.app_cls())
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 20 }
+        let (p, w, s, out) = (prefs.Table.new(), desk(), shots.State {}, none_out())
+        let h = start(p, w, door, mut out)
+        let number = boxed(plain(200, 100, 90))
+        h.pictures = [Kept { box: number }]
+        let shot = shots.Shot { id: 1, picture: world.Held { number, serial: 1 }, w: 200, h: 100, scale: 1.0 }
+        take(mut h, .Pin { shot: shot.clone() }, s, p, w, door, { _ => 0 }, mut out)
+        // A picture that is gone has no pin.
+        take(mut h, .Pin { shot: shots.Shot { picture: world.Held { number: 0, serial: 0 }, ..shot.clone() } }, s, p, w, door, { _ => 0 }, mut out)
+        assert h.pins.len() == 1 && h.holds(number) && h.unused([], 1.0e10).is_empty()
+        pin_cancel(h.pins[0].panel, objc.Runtime.sel_register(c"cancelOperation:"), .None)
+        let .Some(n) = box.take() else { assert false; return }
+        note(mut h, n, s, w, door, mut out)
+        assert h.pins.is_empty() && h.pictures.is_empty() && !lies_there(number) && out.heard.is_empty()
+        end(mut h, s)
+    }
+}
+
+@target(os: "macos")
+test "a note of another feature is none of ours" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let door = no_door()
+        let (p, w, s, out) = (prefs.Table.new(), desk(), shots.State {}, none_out())
+        let h = start(p, w, door, mut out)
+        note(mut h, mac.Note { kind: .Job, tag: mac.Door { area: 4, ..door }.tag(MADE), a: 0, b: 77 }, s, w, door, mut out)
+        assert h.pictures.is_empty() && out.heard.is_empty()
+        // Only a second click closes the mirror, and a click with the right button asks for its menu.
+        note(mut h, mac_views.note_of(door.tag(MIRROR), .Clicked, 1), s, w, door, mut out)
+        assert out.heard.is_empty()
+        note(mut h, mac_views.note_of(door.tag(MIRROR), .Clicked, 2), s, w, door, mut out)
+        note(mut h, mac_views.note_of(door.tag(MIRROR), .Asked, 0), s, w, door, mut out)
+        note(mut h, mac_views.note_of(door.tag(MIRROR), .Answered, 0), s, w, door, mut out)
+        assert out.heard.len() == 3 && out.heard[0] is .CloseCamera && out.heard[1] is .CameraMenu && out.heard[2] == .Filmed(.NotAllowed)
+        end(mut h, s)
+    }
+}

@@ -1,0 +1,368 @@
+/// The drawn window under a pointer and a keyboard, and what the list does when it scrolls.
+namespace palette
+
+/// A page on the table: the bench, which page is drawn, and the messages that came out of it.
+struct Stage { t: Bench, page: str = "window", high: f32 = HIGH, heard: Vec<str> = [] }
+
+/// A message as its name and what it carries, as far as the pages here send it.
+fn name_of(m: Msg) -> str {
+    match m {
+        .Back => "back", .Tab => "tab", .First => "first", .TogglePanel => "actions", .ClosePanel => "close", .Settings => "settings", .Submit => "submit"
+        .StopAnswer => "stop answer", .Send => "send", .Escape => "escape", .Perform(_) => "perform", .Recorded(c) => "recorded ${c.code} ${c.mods}", .StopRecording => "stop recording"
+        .Step { back } => "step $back", .PanelStep { back } => "panel step $back", .PanelFilter(text) => "filter $text", .Across { down } => "across $down"
+        .Nothing => "nothing", .LostCursor => "lost cursor", .Beep => "beep", .PasteAnswer => "paste answer", .Guide => "guide", .KeyboardSettings => "keyboard", .AddLink => "add", .StandardLinks => "restore"
+        .Pick { at, id: _ } => "pick $at", .RemoveLink(n) => "remove $n", .StopMenu(id) => "stop menu $id", .ForgetRow(id) => "forget $id"
+        .Typed(text) => "typed $text", .Do(deed) => "do $deed", .Slide(y) => "slide $y", .SlideActions(y) => "slide actions $y"
+        .FieldTyped { id, text } => "$id $text", .SetCommand { id, on } => "$id $on", .ChangeLink { at, part, text } => "$at $part $text"
+        .KeyRow { id, combo } => "key $id ${combo is .Some(_)}"
+        .Task(one) => match one {
+            .Typed(text) => "find $text", .Quit(id) => "quit $id", .ForceQuit(id) => "force $id", .ForceQuitTree(id) => "tree $id", .Restart(id) => "again $id"
+            .Free(port) => "free ${port.port}", _ => "task"
+        }
+        .Tool(.Install(path)) => "install $path"
+        _ => "other"
+    }
+}
+
+fn stage_drawn(h: Stage, mut v: ui.View<Msg>) {
+    let t = h.t
+    let none = film.Pictures {}
+    match h.page {
+        "window" => draw(t.s, t.b, t.w, none, mut v, { move m => move m },
+            { mut v, wide, high, room => v.rect("chat of ${wide} ${high} ${room}", ui.Box { w: .Fill, h: .Fill }) }
+            { id, mut v, wide, high => v.rect("clip $id ${wide} ${high}", ui.Box { w: .Fill, h: .Fill }) }
+            { mut v, w, h, on => v.rect("mark", sized(w, h)) })
+        "pane" => pane(t.s, t.b, t.p, t.w, mut v, { move m => move m }, { id, on => .SetCommand { id: "turn $id", on } },
+            { id, combo, mut v => v.rect("recorder $id ${combo is .Some(_)}", sized(90.0, 24.0)) }
+            { mut v => v.rect("answers", sized(90.0, 24.0)) }
+            { mut v => v.rect("snippets", sized(90.0, 24.0)) })
+        // In a column, as the panel has it: what is at the top would be stretched to the window.
+        _ => v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v => panel_page(h.page, t.s, mut v, { move m => move m }, { id, mut v => v.rect("card $id", sized(PANEL_PAGE, 53.0)) }) }
+    }
+}
+
+priv fn hears(mut h: Stage, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { h.heard.push(name_of(m)); move c }
+
+fn Stage.scene(h: Stage) -> ui.Scene<Msg> {
+    let g = ui.Scene.open<Msg>(4096, WIDE, h.high)
+    let _ = g.step_with(h, mut ui.FakeShell {}, ui.OutlineText {}, stage_drawn)
+    g
+}
+
+fn Stage.has(h: Stage, id: ui.Id) -> bool { h.scene().rect_of(id) is .Some(_) }
+
+/// What comes out of these events alone.
+fn Stage.give(mut h: Stage, events: [ui.Input]) -> Vec<str> {
+    let g = h.scene()
+    h.heard = []
+    for e in events { g.input_with(mut h, e, stage_drawn, hears) }
+    std.mem.replace(mut h.heard, [])
+}
+
+fn Stage.press_at(mut h: Stage, x: f32, y: f32) -> Vec<str> { h.give([.Down { x, y }, .Up { x, y }]) }
+
+/// A click in the middle of this element.
+fn Stage.click(mut h: Stage, id: ui.Id) -> Vec<str> needs { std.test.Asserts } {
+    let Some(r) = h.scene().rect_of(id) else { std.test.fail_msg("nothing there to click"); return [] }
+    h.press_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+/// A click into this field, and a word.
+fn Stage.write(mut h: Stage, id: ui.Id, text: str) -> Vec<str> needs { std.test.Asserts } {
+    let Some(r) = h.scene().rect_of(id) else { std.test.fail_msg("no such field"); return [] }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    h.give([.Down { x, y }, .Up { x, y }, .Commit { text: text.clone() }])
+}
+
+priv fn letters_of(bytes: [u8], from: u32, count: u32) -> str {
+    let out: Vec<u8> = []
+    out.push_bytes(bytes[from.to_u64()..from.to_u64() + count.to_u64()])
+    std.text.from_utf8(out) ?? ""
+}
+
+/// Every text that is drawn, and the names of the symbols.
+fn Stage.words(h: Stage) -> Vec<str> {
+    let g = h.scene()
+    let d = g.slab.v.decl
+    [letters_of(d.bytes.view_of(), d.text_at[i], d.text_len[i]) for i in 0..d.text_len.len() if d.text_len[i] > 0]
+}
+
+/// The names that are read aloud, those of the buttons with a symbol among them.
+fn Stage.labels(h: Stage) -> Vec<str> {
+    let g = h.scene()
+    let d = g.slab.v.decl
+    [letters_of(d.bytes.view_of(), m.value_at, m.value_len) for m in d.marks if m.extra == ui.engine.MARK_LABEL]
+}
+
+fn over_page() -> ui.Id { ui.key("launcher").child("page") }
+fn spot_of(n: u64) -> ui.Id { over_page().child("list place").child("list").child("place $n") }
+
+test "a click on a row picks it by its place, and the search bar takes the typing" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        assert h.t.s.rows.len() > 2
+        for n in 0..3 { assert h.click(spot_of(n).child("row ${h.t.s.rows[n].id}")) == ["pick $n"] }
+        assert h.write(field_id(h.t.s), "saf") == ["typed saf"]
+        // The root has no way back, and Perch's mark opens its settings.
+        assert !h.has(over_page().child("bar").child("back"))
+        assert h.click(ui.key("launcher").child("settings place").child("settings")) == ["settings"]
+    }
+}
+
+test "a page has a way back and no mark, and the clipboard a button for the kind of clip" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.send(.OpenNamed { page: "clipboard", text: "" })
+        h.t.send(.Lists(Lists { clips: [launcher.Clip { id: "c", kind: .Text, text: .Some("Hello"), date: 999_990.0 }] }))
+        assert h.click(over_page().child("bar").child("back")) == ["back"]
+        assert !h.has(ui.key("launcher").child("settings place"))
+        assert h.click(over_page().child("bar").child("filter")) == ["do ${launcher.Deed.NextFilter}"]
+        // The clip beside the list is drawn by the clipboard, into the room that it is told.
+        assert h.t.s.clip_shown(h.t.b, h.t.w) == .Some("c")
+        assert h.has(ui.key("launcher").child("clip").child("clip c ${DETAIL_WIDE} ${DETAIL_HIGH}"))
+    }
+}
+
+test "the hint asks the assistant by a click, and only says Return while something is asked for" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        let hint = over_page().child("bar").child("hint")
+        assert !h.has(hint)
+        h.t.b.chat.name = "Claude"
+        assert h.words().contains("Ask Claude")
+        assert h.click(hint) == ["tab"]
+        h.t.s.prompt = .Some(Prompting { prompt: launcher.Prompt { title: "Alias", symbol: "tag", placeholder: "Short word", verb: "Save" }, wanted: .Alias("x"), before: "" })
+        assert h.words().contains("Save")
+        assert h.click(hint) == []
+    }
+}
+
+test "the buttons at the bottom do what they say, and nothing behind them can be clicked" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.s.at = 1
+        let pill = ui.key("launcher").child("over").child("buttons").child("pill")
+        let want = [name_of(one.does.msg()) for one in h.t.s.buttons(h.t.b, h.t.w)]
+        assert want == ["first", "actions"]
+        for n in 0..want.len() { assert h.click(pill.child("button $n")) == [want[n].clone()] }
+        // Between the place and the buttons.
+        assert h.press_at(360.0, HIGH - 20.0) == []
+    }
+}
+
+test "the list of actions: a click does one, beside it closes the list, and its edge does nothing" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.send(.TogglePanel)
+        let Some(a) = h.t.s.action_list(h.t.b, h.t.w) else { std.test.fail_msg("no actions"); return }
+        let card = ui.key("launcher").child("actions").child("actions place").child("actions")
+        assert a.list.len() > 2
+        for n in 0..2 { assert h.click(card.child("rows").child("place $n").child("action")) == ["do ${a.list[n].deed}"] }
+        assert h.press_at(100.0, 150.0) == ["close"]
+        // What is typed stands at the lower end.
+        assert h.click(card.child("filter")) == []
+        assert h.words().contains("Search for actions…")
+        h.t.send(.PanelFilter("no such thing"))
+        assert h.words().contains("No action has that name")
+    }
+}
+
+test "the list of actions is as high as the Swift app's, and has a cursor only after what is typed" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.send(.TogglePanel)
+        let Some(a) = h.t.s.action_list(h.t.b, h.t.w) else { std.test.fail_msg("no actions"); return }
+        let none = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        let card = ui.key("launcher").child("actions").child("actions place").child("actions")
+        let cursor = card.child("filter").child("cursor")
+        let all = h.scene().rect_of(card) ?? none
+        let shown = std.num.min(a.list.len().to_f32() * 36.0 + 8.0, 260.0)
+        // The title, the rows with eight points under them, the rule, and the line that is typed in.
+        assert all.h == 34.0 + shown + 0.5 + 44.0 && all.y + all.h == HIGH - 8.0
+        assert (h.scene().rect_of(card.child("rows")) ?? none).y == all.y + 34.0
+        assert (h.scene().rect_of(card.child("filter")) ?? none).h == 44.0
+        assert !h.has(cursor)
+        h.t.send(.PanelFilter("o"))
+        assert h.has(cursor) && !h.words().contains("Search for actions…")
+        h.t.send(.PanelFilter("no such thing"))
+        assert (h.scene().rect_of(card) ?? none).h == 34.0 + 44.0 + 0.5 + 44.0 && h.has(cursor)
+    }
+}
+
+test "while a row waits for its hot key nothing under the card can be clicked" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        let Some(r) = h.scene().rect_of(spot_of(1)) else { std.test.fail_msg("no row"); return }
+        h.t.s.recording = .Some(Recording { id: "x", title: "Safari" })
+        assert h.press_at(r.x + 100.0, r.y + 10.0) == []
+        assert h.words().contains("Press the hot key for “Safari”")
+    }
+}
+
+test "a form shows its fields, its mistake, and the first field takes the keys" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        let form = launcher.demo_form()
+        h.t.s.form = .Some(Filling { form: form.clone() })
+        let first = form.fields[0].id.clone()
+        let said = h.write(field_id(h.t.s), "x")
+        assert said.len() == 1 && said[0].starts_with("$first ")
+        for one in form.fields { assert h.words().contains(one.label.clone()) }
+        let wrong = form.clone()
+        wrong.error = .Some("A name is needed")
+        h.t.s.form = .Some(Filling { form: wrong })
+        assert h.words().contains("A name is needed")
+        // The way back is the only thing in the bar then.
+        assert h.click(over_page().child("bar").child("back")) == ["back"]
+    }
+}
+
+test "the field of the search bar is the one that takes the keys, on every page" {
+    provide { Ids.Counting } {
+        for page in ["", "chat", "clipboard", "emoji", "files", "schedule", "notes", "windows", "quicklinks"] {
+            let h = Stage { t: open() }
+            h.t.b.chat.name = "Claude"
+            h.t.send(.OpenNamed { page: page.clone(), text: "" })
+            assert h.write(field_id(h.t.s), "w") == ["typed w"]
+        }
+    }
+}
+
+test "a conversation is drawn by the assistant, in all the room under the bar" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.b.chat.name = "Claude"
+        h.t.send(.OpenNamed { page: "chat", text: "" })
+        assert h.has(ui.key("launcher").child("chat").child("room").child("chat of ${WIDE} ${BODY} ${FOOT}"))
+    }
+}
+
+test "an empty page says so" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.send(.OpenNamed { page: "clipboard", text: "" })
+        h.t.send(.Lists(Lists {}))
+        let note = launcher.empty_note(h.t.s.scene(h.t.b, h.t.w))
+        assert h.words().contains(note.title) && note.title != ""
+        assert pictures(h.t.s, h.t.b, h.t.w).any({ one => one.name == "launcher lines" })
+    }
+}
+
+/// More rows than can be seen.
+priv fn many_rows() -> Bench needs { layout.Ids } {
+    let t = open()
+    t.s.pool.apps = [launcher.App { path: "/Applications/Tool ${n}.app", name: "Tool ${n + 10}" } for n in 0..40]
+    t.send(.Typed("tool"))
+    t
+}
+
+test "the wheel moves the list and ends with it, and only what can be seen is drawn" {
+    provide { Ids.Counting } {
+        let h = Stage { t: many_rows() }
+        let rows = h.t.s.rows.len()
+        assert rows == 11 && h.t.s.most() == HEAD_FIRST + HEAD + ROW * 11.0 + END - LIST
+        assert h.t.s.seen().len() < 11
+        assert h.give([.Wheel { x: 300.0, y: 200.0, dx: 0.0, dy: -50.0, precise: true }]) == ["slide ${50.0f32}"]
+        h.t.send(.Slide(50.0))
+        assert h.t.s.slid == 50.0
+        // Back at the top it stays there, and past the end at the end.
+        assert h.give([.Wheel { x: 300.0, y: 200.0, dx: 0.0, dy: 500.0, precise: true }]) == ["slide ${0.0f32}"]
+        h.t.send(.Slide(99999.0))
+        assert h.t.s.slid == h.t.s.most()
+        assert h.t.s.seen().contains(rows - 1) && !h.t.s.seen().contains(0)
+        // A list that fits leaves the wheel to others.
+        let short = Stage { t: open() }
+        if short.t.s.most() == 0.0 { assert short.give([.Wheel { x: 300.0, y: 200.0, dx: 0.0, dy: -50.0, precise: true }]) == [] }
+    }
+}
+
+test "the picked row stays in sight, and a list that was scrolled by hand stays where it is" {
+    provide { Ids.Counting } {
+        let t = many_rows()
+        for _ in 0..t.s.rows.len() - 1 {
+            t.send(.Step { back: false })
+            let (all, _) = spots(t.s.rows, false)
+            let one = all[t.s.at]
+            assert one.y >= t.s.slid && one.y + one.h <= t.s.slid + LIST
+        }
+        // From the last one on to the first.
+        t.send(.Step { back: false })
+        assert t.s.at == 0 && t.s.slid == 0.0
+        t.send(.Slide(100.0))
+        t.send(.Tick)
+        t.send(.Changed)
+        assert t.s.slid == 100.0
+        // Other words, and another page, begin at the top.
+        t.send(.Typed("tool 1"))
+        assert t.s.slid == 0.0
+        t.send(.Typed("tool"))
+        t.send(.Slide(100.0))
+        t.send(.OpenNamed { page: "emoji", text: "" })
+        assert t.s.slid == 0.0
+    }
+}
+
+test "what lies above is brought down to its top, what lies below up to its end" {
+    for (top, slid, want) in [(0.0f32, 0.0f32, 0.0f32), (10.0, 40.0, 10.0), (100.0, 40.0, 40.0), (190.0, 0.0, 28.0), (162.0, 0.0, 0.0)] { assert slid_to(top, 38.0, 200.0, slid) == want }
+}
+
+test "rows, the card of an answer and the squares of the emoji each have their place" {
+    provide { Ids.Counting } {
+        let t = open()
+        let (all, high) = spots(t.s.rows, false)
+        assert all[0].y == HEAD_FIRST && all[1].y == HEAD_FIRST + ROW
+        assert high >= all[all.len() - 1].y + ROW
+        t.s.emoji = launcher.all_emoji(std.BTreeMap.new())
+        t.send(.OpenNamed { page: "emoji", text: "" })
+        let (grid, _) = spots(t.s.rows, true)
+        assert grid.len() == t.s.rows.len() && grid.len() > launcher.COLUMNS
+        assert grid[0].x == 16.0 && grid[0].y == HEAD_FIRST && grid[1].x == 16.0 + square_wide() + GAP
+        // The last square of a line ends 16 points before the window.
+        let last = grid[launcher.COLUMNS - 1]
+        assert last.y == grid[0].y && std.num.max(last.x + square_wide() - (WIDE - 16.0), (WIDE - 16.0) - last.x - square_wide()) < 0.01
+        assert grid[launcher.COLUMNS].y > grid[0].y && grid[launcher.COLUMNS].x == 16.0
+    }
+}
+
+test "the window stands a fifth under the top, in the middle, and never under the Dock" {
+    let wide = place.Rect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 }
+    assert window_place(place.Display { frame: wide, visible: place.Rect { x: 0.0, y: 80.0, w: 1440.0, h: 795.0 } }) == place.Rect { x: 345.0, y: 210.0, w: 750.0, h: 480.0 }
+    // On a low display the lower end decides, with the room that was around the window.
+    let low = place.Rect { x: 1440.0, y: -100.0, w: 1280.0, h: 720.0 }
+    assert window_place(place.Display { frame: low, visible: place.Rect { x: 1440.0, y: -30.0, w: 1280.0, h: 625.0 } }) == place.Rect { x: 1705.0, y: 70.0, w: 750.0, h: 480.0 }
+}
+
+test "the picture of a file is kept while the file is picked and given back after" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.OpenNamed { page: "files", text: "" })
+        let id = t.s.search
+        t.send(.Files { id, paths: ["/Users/ann/a.txt", "/Users/ann/b.txt"] })
+        let path = t.s.facts_for.clone()
+        assert path == "/Users/ann/a.txt"
+        t.send(.Glanced { path, held: world.Held { number: 1, serial: 5 } })
+        assert t.s.glance is .Some(one) && one.serial == 5
+        assert pictures(t.s, t.b, t.w).any({ one => one.name == "launcher file /Users/ann/a.txt" })
+        // Late, for a file that is no more picked: back at once.
+        assert acts(t.ask(.Glanced { path: "/Users/ann/z.txt", held: world.Held { number: 2, serial: 6 } })) == [Act.LetGo(world.Held { number: 2, serial: 6 })]
+        let next = acts(t.ask(.Step { back: false }))
+        assert next.contains(Act.LetGo(world.Held { number: 1, serial: 5 })) && t.s.glance is .None
+        t.send(.Glanced { path: "/Users/ann/b.txt", held: world.Held { number: 3, serial: 7 } })
+        assert acts(t.ask(.Hide)).contains(Act.LetGo(world.Held { number: 3, serial: 7 })) && t.s.glance is .None
+    }
+}
+
+test "an open launcher goes away once when it is switched off, and its window is there only while it is open" {
+    provide { Ids.Counting } {
+        let t = open()
+        // The key is asked for, as at the start of Perch.
+        t.send(.News(.Settings))
+        assert t.s.combo is .Some(_) && t.s.shown && !t.s.dressed
+        t.send(.Dressed)
+        assert t.s.dressed
+        t.p.set_flag(prefs.LAUNCHER_ENABLED, false)
+        assert chat_asks(t.ask(.News(.Settings))) == [ChatAsk.Closed]
+        assert !t.s.shown && !t.s.dressed
+        assert chat_asks(t.ask(.News(.Settings))).is_empty()
+    }
+}

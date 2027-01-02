@@ -1,0 +1,178 @@
+/// The window switcher: what it shows while ⌘ is down, and the line about its permissions in the settings.
+namespace switcher
+
+/// A key the switcher got while ⌘ was down.
+@derive(Eq, Show)
+pub enum Key {
+    /// To the next card, or to the one before.
+    Step { by: i64 }
+    /// Up or down one row.
+    Row { by: i64 }
+    /// ⌘ was let go, or Return.
+    Commit
+    Cancel
+    /// W and Q. With a filter they are letters of it.
+    CloseWindow
+    QuitApp
+    Typed { text: str }
+    Erase
+}
+
+@derive(Copy, Eq, Show)
+enum Phase {
+    Closed
+    /// ⌘ Tab was pressed, and the list of windows is on its way. Keys wait for it.
+    Opening
+    Open
+}
+
+/// Moments that come one after the other.
+@derive(Copy, Eq, Show)
+struct Alarm { at: f64 = 0.0, from: f64 = 0.0, number: u64 = 0 }
+
+/// The picture of a window.
+@derive(Copy, Eq, Show)
+struct Shot { window: u32, picture: world.Held }
+
+/// What Perch may do.
+@derive(Copy, Eq, Show)
+struct May { trusted: bool, see: bool }
+
+pub struct State {
+    phase: Phase = .Closed
+    /// The tap's number for this hold of ⌘, so an old ending cannot end a newer hold.
+    session: i64 = 0
+    backwards: bool = false
+    /// Keys that came while the list was on its way.
+    waiting: Vec<Key> = []
+    /// Counts the openings and endings, so a late answer is known as one.
+    turn: u64 = 0
+    /// The cards there are, in order, and the one that is marked.
+    pub entries: Vec<Entry> = []
+    pub selection: u64 = 0
+    /// Every card of this hold of ⌘, before the filter.
+    all: Vec<Entry> = []
+    pub plan: Plan = Plan {}
+    /// Counts the plans the mark jumps to. To all others it moves.
+    jumps: u64 = 0
+    /// The visible part of the display it opened on.
+    area: place.Rect = place.Rect {}
+    /// True once the panel is on the screen.
+    pub shown: bool = false
+    /// Counts how often it came, so that it fades in each time.
+    shows: u64 = 0
+    /// The panel's window has its level and its Spaces.
+    pub dressed: bool = false
+    /// Screen Recording is missing, so the cards show icons.
+    pub pictures_off: bool = false
+    /// What was typed while ⌘ is down. Only the windows whose app or title has it are shown.
+    pub filter: str = ""
+    /// The card under the pointer, and where the pointer was when the cards last moved.
+    over: str = ""
+    rest: place.Point = place.Point {}
+    /// The last pictures, so the cards are not empty while new ones are taken.
+    cache: Vec<Shot> = []
+    /// The cards that were there last. Their pictures stay painted for a quick return.
+    last: Vec<Entry> = []
+    /// Apps in the order they were last in front.
+    recent: Vec<i32> = []
+    show_at: f64 = 0.0
+    purge_at: f64 = 0.0
+    alarm: Alarm = Alarm {}
+    /// The switch of the settings can be seen, and what it says about the permissions.
+    in_sight: bool = false
+    may: Option<May> = Option.None
+}
+
+/// What was found for a press of ⌘ Tab.
+@derive(Eq, Show)
+pub struct Found {
+    pub turn: u64
+    pub entries: Vec<Entry> = []
+    /// Perch may look at the screen.
+    pub see: bool = false
+    /// The app in front, or 0.
+    pub front: i32 = 0
+    /// The visible part of the display with the keyboard, or nothing without a display.
+    pub area: Option<place.Rect> = Option.None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// ⌘ Tab. A session goes until ⌘ is let go.
+    Began { session: i64, backwards: bool }
+    Key(Key)
+    Found(Found)
+    /// The next thing of `alarm` is due.
+    Due
+    /// Time to look whether ⌘ is still down, and it is not.
+    Hold
+    Released
+    /// The pointer came onto a card, or with an empty id left it.
+    Over { id: str }
+    /// Where the pointer is. With an empty id, where it rests.
+    PointerAt { over: str, x: f64, y: f64 }
+    Pick { id: str }
+    /// A window was closed from here.
+    Gone { id: str }
+    /// The picture of a window.
+    Taken { turn: u64, window: u32, picture: world.Held }
+    Dressed
+    /// Perch no longer gets the keys.
+    Lost
+    /// The switch in the settings came into sight, or went.
+    Sight(bool)
+    Look
+    May { trusted: bool, see: bool }
+    AllowControl
+    AllowSight
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    /// Make the list of windows. The answer is `Found`.
+    Scan { turn: u64, recent: Vec<i32> }
+    /// Give the keys back: this session is over.
+    Finish { session: i64 }
+    /// Take pictures of these windows in this order, so many points high. The answers are `Taken`.
+    Pictures { turn: u64, windows: Vec<u32>, high: f64 }
+    /// Bring this window, or this app, to the front.
+    Bring(Entry)
+    /// Close this window. The answer is `Gone`, once it was there to be closed.
+    Close(Entry)
+    /// Ask this app to quit, as its own menu does.
+    Quit { pid: i32 }
+    /// Where is the pointer? The answer is `PointerAt`.
+    Pointer { over: str }
+    /// Is ⌘ still down? The answer is `Released`, or nothing.
+    Hold
+    /// For VoiceOver, before anything else it says.
+    Announce(str)
+    /// May Perch see and control? The answer is `May`.
+    Look
+    AllowControl
+    AllowSight
+}
+
+/// True from ⌘ Tab until ⌘ is let go.
+pub fn State.is_open(s: State) -> bool { s.phase != .Closed }
+
+/// The panel's window is there: while the switcher is open, and a while after.
+pub fn State.is_warm(s: State) -> bool { s.phase == .Open || s.purge_at != 0.0 }
+
+/// The boxes of pixels that are still needed.
+pub fn State.held(s: State) -> Vec<world.Held> { [c.picture for c in s.cache] }
+
+/// Which opening this is.
+pub fn State.turn_now(s: State) -> u64 { s.turn }
+
+/// Apps in the order they were last in front.
+pub fn State.recent_apps(s: State) -> Vec<i32> { s.recent.clone() }
+
+/// Where the panel is, as AppKit counts: in the middle of the visible part of the display.
+pub fn State.rect(s: State) -> place.Rect {
+    let x = (s.area.x + s.area.w / 2.0 - s.plan.w / 2.0).round()
+    let y = (s.area.y + s.area.h / 2.0 - s.plan.h / 2.0).round()
+    place.Rect { x, y, w: s.plan.w, h: s.plan.h }
+}

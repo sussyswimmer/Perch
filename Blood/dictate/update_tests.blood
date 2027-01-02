@@ -1,0 +1,540 @@
+namespace dictate
+
+priv struct Trial { s: State, p: prefs.Table, w: world.World, out: Vec<Ask> }
+
+/// Dictation on, the model there, everything allowed, and Notes in front.
+priv fn begin() -> Trial {
+    let w = world.World.new(1000.0)
+    w.dir = "/P"
+    w.apps = [world.App { pid: 7, name: "Notes", bundle_id: "com.apple.Notes", path: "/A/Notes.app" }, world.App { pid: 8, path: "/A/x" }]
+    w.front = 7
+    let p = prefs.Table.new()
+    p.set_flag(prefs.DICTATION_ENABLED, true)
+    let t = Trial { s: State {}, p, w, out: [] }
+    t.tell(.News(.Started))
+    t.tell(.Stand(Stand { installed: true, trusted: true, microphone: .Allowed }))
+    assert t.take() == [Ask.Look]
+    t
+}
+
+priv fn Trial.tell(mut t: Trial, move msg: Msg) { update(mut t.s, move msg, t.p, t.w, mut t.out) }
+priv fn Trial.take(mut t: Trial) -> Vec<Ask> { std.mem.replace(mut t.out, []) }
+priv fn Trial.key(mut t: Trial, key: Key) { t.tell(.Key { key, microphone: t.s.stand.microphone }) }
+
+/// Lets the time go on, with the messages that come by themselves.
+priv fn Trial.pass(mut t: Trial, seconds: f64) {
+    let end = t.w.now() + seconds
+    while t.s.due() != 0.0 && t.s.due() <= end {
+        t.w.here.now = std.f64.max(t.s.due(), t.w.now())
+        t.tell(.Tick)
+    }
+    t.w.here.now = end
+}
+
+/// What the notices say, and how long they stay.
+priv fn Trial.notices(t: Trial) -> Vec<(str, str, str, f64)> {
+    let out: Vec<(str, str, str, f64)> = []
+    for one in t.out { if one is .Shared(.Tell { symbol, title, detail, seconds, .. }) { out.push((symbol.clone(), title.clone(), detail.clone(), seconds)) } }
+    out
+}
+
+priv fn Trial.hold(mut t: Trial, seconds: f64) { t.key(.Pressed); t.pass(seconds); t.key(.Released) }
+
+/// A take of two seconds, up to the recording in its file. The model is loaded meanwhile.
+priv fn Trial.speak(mut t: Trial) {
+    t.key(.Pressed)
+    if t.s.waits() { t.reply("\"ok\":true") }
+    t.pass(2.0)
+    t.key(.Released)
+    t.tell(.Recorded { take: t.s.take, samples: 32_000, file: "/tmp/a.f32", trouble: "" })
+}
+
+/// The answer to the last request.
+priv fn Trial.reply(mut t: Trial, rest: str) { t.answer("{\"id\":${t.s.listener.ids},${rest}}") }
+
+priv fn Trial.answer(mut t: Trial, text: str) { t.tell(.HelperSaid { child: t.s.helper(), bytes: std.bytes.of_str("${text}\n"), trusted: t.s.stand.trusted }) }
+
+test "a key that is held records, and the words go in when it is let go" {
+    let t = begin()
+    t.key(.Pressed)
+    assert t.s.phase == .Listening && t.s.target == .Some(Target { pid: 7, name: "Notes", path: "/A/Notes.app" })
+    let first = t.take()
+    assert first[0] == .Record { take: 1 } && first[1] == .StartHelper { child: 1 }
+    assert first[2] == .SendHelper { child: 1, line: load_line(1, "/P/Speech/parakeet-ultra-1") } && first.len() == 3
+    // The pill waits for a moment, and grows in from nothing.
+    assert !t.s.pill.up
+    t.pass(0.25)
+    assert t.s.pill.up && !t.s.pill.seen
+    t.pass(0.1)
+    assert t.s.pill.seen && t.s.level == 0.0
+    t.tell(.Beat)
+    t.tell(.Loud(0.04))
+    assert t.take() == [Ask.Listen] && (t.s.level - 0.176).abs() < 0.0001
+    t.tell(.Loud(9.0))
+    assert (t.s.level - 0.5056).abs() < 0.0001
+    t.answer("{\"id\":1,\"ok\":true}")
+    t.key(.Released)
+    assert t.take() == [Ask.Finish { take: 1 }] && !t.s.listens()
+    t.tell(.Recorded { take: 1, samples: 5_600, file: "/tmp/a.f32", trouble: "" })
+    assert t.s.phase == .Writing && t.take() == [Ask.SendHelper { child: 1, line: text_line(2, "/tmp/a.f32") }]
+    t.answer("{\"id\":2,\"ok\":true,\"text\":\"Hello there.\"}")
+    // The recording is gone before the words are written.
+    assert t.take() == [Ask.RemoveFile { file: "/tmp/a.f32" }, Ask.Put { text: "Hello there." }]
+    assert t.s.phase == .Idle && t.s.written && t.s.pill.seen
+    t.pass(0.79)
+    assert t.s.pill.seen
+    t.pass(0.02)
+    assert !t.s.pill.seen && t.s.pill.up
+    t.pass(0.4)
+    assert !t.s.pill.up
+    t.pass(700.0)
+    assert t.take() == [Ask.StopHelper { child: 1 }] && t.s.due() == 0.0
+}
+
+test "a tap goes on hands-free, until another tap, Return or Esc" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(0.1)
+    t.key(.Released)
+    assert t.s.hands_free && t.s.listens() && t.s.pill.up
+    t.reply("\"ok\":true")
+    let _ = t.take()
+    // Typing and clicking do not end it.
+    t.key(.Interrupted)
+    assert t.s.listens() && t.take().is_empty()
+    t.pass(3.0)
+    t.key(.Pressed)
+    assert t.take().is_empty()
+    t.pass(0.05)
+    t.key(.Released)
+    assert t.take() == [Ask.Finish { take: 1 }]
+    t.tell(.Recorded { take: 1, samples: 48_000, file: "/tmp/a.f32", trouble: "" })
+    t.reply("\"ok\":true,\"text\":\"Yes.\"")
+    assert !t.s.hands_free && t.s.written
+    // Right after it, and with Return.
+    t.key(.Pressed)
+    assert !t.s.written && t.s.listens()
+    t.key(.Released)
+    let _ = t.take()
+    t.key(.Enter)
+    assert t.take() == [Ask.Finish { take: 2 }]
+    t.tell(.Recorded { take: 2, samples: 48_000, file: "/tmp/b.f32", trouble: "" })
+    t.answer("{\"id\":3,\"ok\":true,\"text\":\"No.\"}")
+    t.key(.Pressed)
+    t.key(.Released)
+    let _ = t.take()
+    t.key(.Cancel)
+    assert t.take() == [Ask.Drop] && t.s.phase == .Idle && !t.s.hands_free && !t.s.pill.seen
+}
+
+test "a shortcut with the key shows nothing and keeps nothing" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(0.1)
+    let _ = t.take()
+    t.key(.Interrupted)
+    assert t.take() == [Ask.Drop] && t.s.phase == .Idle
+    t.pass(0.5)
+    t.key(.Released)
+    assert t.out.is_empty() && !t.s.pill.up
+}
+
+test "a third of a second holds no words" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(0.31)
+    t.key(.Released)
+    let _ = t.take()
+    t.tell(.Recorded { take: 1, samples: 4_799, file: "", trouble: "" })
+    assert t.s.phase == .Idle && t.out.is_empty() && !t.s.written && !t.s.pill.seen
+}
+
+test "return while nothing is recorded does nothing" {
+    let t = begin()
+    t.key(.Enter)
+    t.key(.Released)
+    t.key(.Cancel)
+    assert t.out.is_empty() && t.s.phase == .Idle
+}
+
+test "nothing is typed when dictation or Accessibility went away while the words were written" {
+    for off in [true, false] {
+        let t = begin()
+        t.speak()
+        let _ = t.take()
+        if off {
+            t.p.set_flag(prefs.DICTATION_ENABLED, false)
+            t.tell(.News(.Settings))
+            // The helper goes with the switch.
+            assert t.take() == [Ask.StopHelper { child: 1 }, Ask.RemoveFile { file: "/tmp/a.f32" }]
+        } else {
+            t.tell(.HelperSaid { child: 1, bytes: std.bytes.of_str("{\"id\":2,\"ok\":true,\"text\":\"Hello\"}\n"), trusted: false })
+            assert t.take() == [Ask.RemoveFile { file: "/tmp/a.f32" }]
+        }
+        assert t.s.phase == .Idle && !t.s.written && !t.s.pill.seen
+    }
+}
+
+test "what went wrong is said, and the recording goes all the same" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(1.0)
+    t.key(.Released)
+    t.tell(.Recorded { take: 1, samples: 16_000, file: "/tmp/a.f32", trouble: "" })
+    // The model does not load: first for nobody, then for the take, which says it.
+    t.answer("{\"id\":1,\"ok\":false,\"error\":\"Broken\"}")
+    assert t.notices().is_empty()
+    t.answer("{\"id\":2,\"ok\":false,\"error\":\"Broken\"}")
+    assert t.notices() == [("exclamationmark.triangle", "Dictation", "Broken", 4.0)] && t.out.contains(Ask.RemoveFile { file: "/tmp/a.f32" })
+    let _ = t.take()
+    t.speak()
+    t.reply("\"ok\":false")
+    assert t.notices() == [("exclamationmark.triangle", "Dictation", "The words could not be written.", 4.0)]
+    let _ = t.take()
+    t.speak()
+    t.reply("\"ok\":true,\"text\":\"\"")
+    assert t.notices() == [("waveform", "Dictation", "No words were heard", 2.5)] && !t.s.written
+    let _ = t.take()
+    // The helper dies under the take.
+    t.speak()
+    let _ = t.take()
+    t.tell(.HelperGone { child: 1 })
+    assert t.notices() == [("exclamationmark.triangle", "Dictation", "Perch Listen stopped.", 4.0)] && t.out.contains(Ask.RemoveFile { file: "/tmp/a.f32" })
+    let _ = t.take()
+    // And does not answer.
+    t.speak()
+    let _ = t.take()
+    t.pass(90.0)
+    assert t.notices() == [("exclamationmark.triangle", "Dictation", "Perch Listen did not answer in time.", 4.0)]
+    assert t.out.contains(Ask.StopHelper { child: 2 })
+    let _ = t.take()
+    // The recording could not be written.
+    t.key(.Pressed)
+    t.pass(1.0)
+    t.key(.Released)
+    let _ = t.take()
+    t.tell(.Recorded { take: t.s.take, samples: 16_000, file: "", trouble: "The recording could not be saved for a moment. Full." })
+    assert t.notices() == [("exclamationmark.triangle", "Dictation", "The recording could not be saved for a moment. Full.", 4.0)]
+}
+
+test "a microphone that does not start, and one that changes" {
+    let t = begin()
+    t.key(.Pressed)
+    let _ = t.take()
+    t.tell(.NotStarted { take: 1, why: "No microphone" })
+    assert t.notices() == [("mic.slash", "Dictation", "No microphone", 4.0)] && t.s.phase == .Idle
+    let _ = t.take()
+    t.pass(1.0)
+    t.key(.Released)
+    assert t.out.is_empty()
+    t.key(.Pressed)
+    t.pass(1.0)
+    let _ = t.take()
+    // Word of the last take is not about this one.
+    t.tell(.MicrophoneChanged { take: 1 })
+    t.tell(.NotStarted { take: 1, why: "Late" })
+    assert t.s.listens() && t.out.is_empty()
+    t.tell(.MicrophoneChanged { take: 2 })
+    assert t.notices() == [("mic.slash", "Dictation", "The microphone changed. Hold the key again", 3.0)] && t.out[0] == .Drop && t.s.phase == .Idle
+}
+
+test "the microphone does not go on again when the Mac wakes up" {
+    let t = begin()
+    // Hands-free: no key is held that could be let go.
+    t.key(.Pressed)
+    t.pass(0.1)
+    t.key(.Released)
+    assert t.s.hands_free
+    let _ = t.take()
+    t.tell(.News(.Sleep))
+    assert t.take() == [Ask.ResetKey, Ask.Drop] && t.s.phase == .Idle
+    t.tell(.News(.Wake))
+    assert t.take().is_empty() && t.s.phase == .Idle
+}
+
+test "a locked screen, another person and a lost permission throw the take away" {
+    let t = begin()
+    t.tell(.News(.Locked))
+    t.tell(.Away)
+    assert t.out.is_empty()
+    for _ in 0..1 {
+        t.key(.Pressed)
+        t.pass(1.0)
+        let _ = t.take()
+        t.tell(.News(.Locked))
+        assert t.take() == [Ask.ResetKey, Ask.Drop] && t.s.phase == .Idle
+        t.key(.Pressed)
+        let _ = t.take()
+        t.tell(.Away)
+        assert t.take() == [Ask.ResetKey, Ask.Drop] && t.s.phase == .Idle
+    }
+    t.key(.Pressed)
+    let _ = t.take()
+    t.tell(.Stand(Stand { installed: true, trusted: false, microphone: .Allowed }))
+    assert t.take() == [Ask.Drop] && t.s.phase == .Idle
+}
+
+test "switching off in the middle throws the take away" {
+    let t = begin()
+    t.key(.Pressed)
+    let _ = t.take()
+    t.p.set_flag(prefs.DICTATION_ENABLED, false)
+    t.tell(.News(.Settings))
+    assert t.take() == [Ask.Drop, Ask.StopHelper { child: 1 }] && t.s.phase == .Idle
+    t.key(.Pressed)
+    t.pass(1.0)
+    t.key(.Released)
+    assert t.out.is_empty() && t.s.phase == .Idle
+}
+
+test "ten minutes is the longest take" {
+    let t = begin()
+    t.key(.Pressed)
+    t.reply("\"ok\":true")
+    t.pass(0.1)
+    t.key(.Released)
+    let _ = t.take()
+    t.pass(599.0)
+    t.tell(.Beat)
+    assert t.take() == [Ask.Listen]
+    t.pass(1.0)
+    // The helper has rested for ten minutes too. It is started again for the words.
+    assert t.take() == [Ask.StopHelper { child: 1 }]
+    t.tell(.Beat)
+    assert t.take() == [Ask.ResetKey, Ask.Finish { take: 1 }]
+    t.tell(.Beat)
+    assert t.out.is_empty()
+}
+
+test "the words follow the app in front while the take goes on, and not after" {
+    let t = begin()
+    t.key(.Pressed)
+    t.w.front = 8
+    t.tell(.News(.Front))
+    assert t.s.target == .Some(Target { pid: 8, name: "This app", path: "/A/x" })
+    t.key(.Cancel)
+    t.w.front = 7
+    t.tell(.News(.Front))
+    assert t.s.target == .Some(Target { pid: 8, name: "This app", path: "/A/x" })
+}
+
+test "words that came too late for their app stay on the clipboard, and the history looks on" {
+    let t = begin()
+    t.tell(.LeftOnClipboard { count: 5 })
+    assert t.out[0] is .Shared(.Publish(.OwnCopy(count))) && count == 5
+    assert t.out[1] is .Shared(.Tell { title, detail, .. }) && title == "Copied, not pasted" && detail == "Another app came to the front. Press ⌘V"
+}
+
+test "a hold that records nothing says why" {
+    let t = begin()
+    t.s.model = .Missing
+    t.hold(0.29)
+    assert t.out.is_empty()
+    t.hold(0.31)
+    assert t.notices() == [("arrow.down.circle", "Dictation needs its speech model", "Download it in Settings, Dictation", 4.0)]
+    assert t.take()[1] == .Shared(.Settings { pane: "dictation" })
+    t.s.model = .Failed("x")
+    t.hold(1.0)
+    assert t.notices()[0].1 == "Dictation needs its speech model"
+    for busy in [Model.Downloading(0.5), Model.Checking, Model.Preparing] {
+        let _ = t.take()
+        t.s.model = busy.clone()
+        t.hold(1.0)
+        assert t.notices() == [("arrow.down.circle", "Dictation", "The speech model is still on its way", 3.0)] && t.out.len() == 1
+    }
+    let _ = t.take()
+    t.s.model = .Ready
+    t.s.stand.microphone = .NotAsked
+    t.hold(1.0)
+    assert t.take() == [Ask.AskMicrophone]
+    t.s.stand.microphone = .Refused
+    t.hold(1.0)
+    assert t.notices() == [("mic.slash", "Perch may not use the microphone", "Allow it in System Settings, Privacy & Security, Microphone", 5.0)]
+    assert t.take()[1] == .Shared(.OpenAddress("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"))
+}
+
+test "a take whose stop is under way takes no new press, and late recordings are removed" {
+    let t = begin()
+    t.key(.Pressed)
+    t.pass(1.0)
+    t.key(.Released)
+    let _ = t.take()
+    t.key(.Pressed)
+    t.key(.Released)
+    t.tell(.Away)
+    assert t.out.is_empty() && t.s.phase == .Stopping
+    t.tell(.Recorded { take: 1, samples: 16_000, file: "/tmp/a.f32", trouble: "" })
+    let _ = t.take()
+    t.tell(.Recorded { take: 1, samples: 16_000, file: "/tmp/b.f32", trouble: "" })
+    assert t.take() == [Ask.RemoveFile { file: "/tmp/b.f32" }] && t.s.phase == .Writing
+}
+
+// The switch.
+
+priv fn Trial.turn(mut t: Trial, on: bool) {
+    t.tell(.Turn(on))
+    for one in t.take() { if one is .Shared(.Set(change)) { t.p.apply(change.clone()) } else { t.out.push(one.clone()) } }
+    t.tell(.News(.Settings))
+}
+
+test "the switch asks for what dictation needs, one after the other" {
+    let t = begin()
+    t.p.set_flag(prefs.RING_ENABLED, false)
+    t.turn(false)
+    let _ = t.take()
+    t.turn(true)
+    assert t.take() == [Ask.LookSwitchedOn]
+    // Everything is there.
+    t.tell(.SwitchedOn(Stand { installed: true, trusted: true, microphone: .Allowed }))
+    assert t.out.is_empty()
+    t.s.model = .Missing
+    t.tell(.SwitchedOn(Stand { trusted: true, microphone: .NotAsked }))
+    assert t.take() == [Ask.AskMicrophone, Ask.Shared(.Settings { pane: "dictation" })]
+    t.tell(.SwitchedOn(Stand { trusted: false, microphone: .NotAsked }))
+    let asked = t.take()
+    assert asked.len() == 1
+    let .Question(q) = asked[0] else { assert false; return }
+    assert q.title == "Perch needs Accessibility for this" && q.answers[0].title == "Continue" && q.answers[1].title == "Not Now"
+    assert q.detail == "Dictation listens for its key while you work in other apps and types what you said into them, and macOS allows that only with Accessibility."
+    assert q.answers[0].msg == .Some(.Onward { trust: true }) && q.answers[1].msg == .Some(.Onward { trust: false })
+    t.tell(.Onward { trust: true })
+    assert t.take() == [Ask.AskTrust, Ask.AskMicrophone, Ask.Shared(.Settings { pane: "dictation" })]
+    t.tell(.Onward { trust: false })
+    assert t.take() == [Ask.AskMicrophone, Ask.Shared(.Settings { pane: "dictation" })]
+}
+
+test "dictation takes a free key when the window ring has its own" {
+    for (ring, mine, wanted) in [("rightCommand", "rightCommand", "rightOption"), ("rightOption", "rightOption", "rightCommand"), ("hyper", "hyper", "rightCommand")] {
+        let t = begin()
+        t.turn(false)
+        t.p.set_word(prefs.RING_TRIGGER, ring)
+        t.p.set_word(prefs.DICTATION_KEY, mine)
+        t.p.set_flag(prefs.RING_ENABLED, true)
+        let _ = t.take()
+        t.turn(true)
+        assert t.take() == [Ask.Shared(.Set(prefs.word(prefs.DICTATION_KEY, wanted))), Ask.LookSwitchedOn]
+        t.turn(false)
+        t.p.set_flag(prefs.RING_ENABLED, false)
+        let _ = t.take()
+        t.turn(true)
+        assert t.take() == [Ask.LookSwitchedOn]
+    }
+}
+
+test "the key has six names, and an unknown one is the usual key" {
+    let p = prefs.Table.new()
+    assert key_of(p) == "rightCommand" && title_of("rightCommand") == "Right Command ⌘"
+    p.set_word(prefs.DICTATION_KEY, "capsLock")
+    assert key_of(p) == "rightCommand"
+    p.set_word(prefs.DICTATION_KEY, "function")
+    assert key_of(p) == "function"
+    let t = begin()
+    t.tell(.KeyMenu)
+    let menu = t.take()
+    let .Menu(entries) = menu[0] else { assert false; return }
+    assert entries.len() == 6
+}
+
+// The model.
+
+test "the model is fetched, looked at, put in place and tried" {
+    let t = begin()
+    t.p.set_flag(prefs.DICTATION_ENABLED, false)
+    t.s.model = .Missing
+    t.tell(.Fetch)
+    assert t.take() == [Ask.Room] && t.s.model == .Missing
+    t.tell(.Room { free: .Some(ROOM_WANTED) })
+    assert t.take() == [Ask.Download { run: 1 }] && t.s.model == .Downloading(0.0)
+    // It is on its way: once is enough.
+    t.tell(.Fetch)
+    t.tell(.Room { free: .None })
+    t.tell(.Remove)
+    assert t.out.is_empty()
+    t.tell(.Progress { run: 1, share: 0.42 })
+    assert t.s.model == .Downloading(0.42)
+    t.tell(.Progress { run: 1, share: 1.2 })
+    assert t.s.model == .Downloading(1.0)
+    t.tell(.Checking { run: 1 })
+    t.tell(.Progress { run: 1, share: 0.5 })
+    t.tell(.CancelFetch)
+    assert t.s.model == .Checking && t.out.is_empty()
+    t.tell(.InPlace { run: 1 })
+    // The switch is off, and the helper stays all the same until the model was tried.
+    t.tell(.News(.Settings))
+    assert t.s.model == .Preparing && t.take() == [Ask.StartHelper { child: 1 }, Ask.SendHelper { child: 1, line: load_line(1, "/P/Speech/parakeet-ultra-1") }]
+    t.answer("{\"id\":1,\"ok\":true}")
+    assert t.s.model == .Ready && t.take() == [Ask.StopHelper { child: 1 }]
+}
+
+test "a model that fails, a download that is stopped, and one without room" {
+    let t = begin()
+    t.s.model = .Missing
+    t.tell(.Room { free: .Some(1_000_000_000) })
+    assert t.s.model == .Failed("The model needs 1.39 GB free while it unpacks. This Mac has 1 GB.") && t.out.is_empty()
+    t.tell(.Room { free: .None })
+    let run = t.s.run
+    t.tell(.CancelFetch)
+    assert t.take() == [Ask.Download { run }, Ask.StopDownload { run }]
+    t.tell(.FetchCancelled { run })
+    assert t.s.model == .Missing
+    t.tell(.Room { free: .None })
+    // Word of the one that was stopped is not about this one.
+    t.tell(.NotFetched { run, why: "old" })
+    t.tell(.InPlace { run })
+    assert t.s.model == .Downloading(0.0)
+    t.tell(.NotFetched { run: run + 1, why: "The download ended early" })
+    assert t.s.model == .Failed("The download ended early")
+    t.tell(.Room { free: .None })
+    t.tell(.Checking { run: run + 2 })
+    t.tell(.InPlace { run: run + 2 })
+    t.answer("{\"id\":1,\"ok\":false,\"error\":\"No.\"}")
+    assert t.s.model == .Failed("The model is on this Mac but did not load. No.")
+}
+
+test "without the helper a fetched model still counts" {
+    let t = begin()
+    t.s.model = .Missing
+    t.tell(.Room { free: .None })
+    t.tell(.InPlace { run: 1 })
+    t.tell(.HelperBroken { child: 1, why: HELPER_MISSING })
+    assert t.s.model == .Ready && !t.s.stand.helper
+}
+
+test "removing the model stops the helper first" {
+    let t = begin()
+    t.tell(.WarmUp)
+    let _ = t.take()
+    t.tell(.Remove)
+    assert t.take() == [Ask.StopHelper { child: 1 }, Ask.RemoveModel] && t.s.model == .Missing
+}
+
+test "the folder decides at the start only" {
+    let t = begin()
+    assert t.s.model == .Ready
+    t.tell(.Stand(Stand { installed: false, trusted: true, microphone: .Allowed }))
+    assert t.s.model == .Ready
+}
+
+// For others.
+
+test "another feature has its recording read by the same helper" {
+    let t = begin()
+    t.p.set_flag(prefs.DICTATION_ENABLED, false)
+    t.p.set_flag(prefs.SWOOP_ENABLED, true)
+    t.tell(.WarmUp)
+    t.answer("{\"id\":1,\"ok\":true}")
+    let _ = t.take()
+    t.tell(.Hear { name: "swoop", file: "/tmp/s.f32" })
+    t.answer("{\"id\":2,\"ok\":true,\"text\":\"Open mail\"}")
+    assert t.take()[1] == .Heard { name: "swoop", ok: true, text: "Open mail", error: "" }
+    t.tell(.Hear { name: "swoop", file: "/tmp/s.f32" })
+    let _ = t.take()
+    t.tell(.HelperGone { child: 1 })
+    assert t.take() == [Ask.Heard { name: "swoop", ok: false, text: "", error: "Perch Listen stopped." }]
+    // With Swoop silent too the helper is not kept.
+    t.tell(.WarmUp)
+    let _ = t.take()
+    t.p.set_flag(prefs.SWOOP_TALK, false)
+    t.tell(.News(.Settings))
+    assert t.take() == [Ask.StopHelper { child: 2 }]
+}

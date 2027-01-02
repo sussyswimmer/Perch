@@ -1,0 +1,107 @@
+/// What the hands decide without asking macOS.
+namespace settings_mac
+
+priv fn placing(text: str) -> Placing { Placing { text: text.clone(), here: world.World.new(0.0).here, id: "1", paste: 9, goal: 0 } }
+
+priv fn next_text(line: u64) -> str needs { mac_input.Threads } { if next_in_line(line) is .Some(one) { one.text.clone() } else { "" } }
+
+test "one worker puts the snippets in, one after the other" {
+    provide { mac_input.Threads } {
+        let line = new_line()
+        assert line != 0
+        assert stand_in_line(line, placing("a"))
+        // The first is still at it: a second worker would touch the keys and the clipboard with it.
+        assert !stand_in_line(line, placing("b")) && !stand_in_line(line, placing("c"))
+        assert next_text(line) == "a" && next_text(line) == "b" && next_text(line) == "c"
+        // The worker finds this one by itself. Word that it is done would not get through a full pipe.
+        assert !stand_in_line(line, placing("d"))
+        assert next_text(line) == "d" && next_text(line) == ""
+        assert stand_in_line(line, placing("e")) && next_text(line) == "e"
+    }
+}
+
+test "nothing more goes in when Perch ends" {
+    provide { mac_input.Threads } {
+        let line = new_line()
+        assert stand_in_line(line, placing("a")) && !stand_in_line(line, placing("b"))
+        assert next_text(line) == "a"
+        // It was still waiting for the keys of the shortcut.
+        close_line(line)
+        assert !set_out(line) && next_text(line) == ""
+    }
+}
+
+test "Perch does not end while a snippet is on the clipboard" {
+    provide { mac_input.Threads, std.tasks.PoolTasks } {
+        let line = new_line()
+        assert set_out(line)
+        scope {
+            let worker = fork { let _ = mac_input.Threads.rest(200_000); arrive(line) }
+            close_line(line)
+            assert with_line(line, { mut l => l.under_way }) == .Some(false)
+            std.tasks.Task.join_ok(move worker)
+        }
+    }
+}
+
+test "what the person copies while the clipboard is read is what comes back" {
+    let (looks, reads) = (0i64, 0i64)
+    // The second copy comes in the middle of the first look.
+    let held = steady({ || { looks += 1; if looks == 1 { 7 } else { 8 } } }, { || { reads += 1; let read: Vec<i64> = [reads]; .Some(move read) } })
+    assert held == .Some([2])
+    // A program that copies all the time does not hold the snippet up for good.
+    let rounds = 0i64
+    let _ = steady({ || { rounds += 1; rounds } }, { || { let none: Option<Vec<str>> = .None; none } })
+    assert rounds <= 10
+}
+
+/// A disk that gives out nothing for so many reads, and then is well again.
+priv layer Balky(fails: i64): std.sys.Fs needs { std.sys.Fs } {
+    let left: std.sync.Atomic<i64> = std.sync.Atomic.new(fails)
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        if left.fetch_sub(1, .Relaxed) > 0 { fail std.sys.io(.Other { code: 5 }, path) }
+        std.sys.Fs.read_text(path)?
+    }
+    ..
+}
+
+test "a disk that does not give out the snippets does not make them go away" {
+    provide { std.sys.MemFs } {
+        assert snippets_in("/p") == .Snippets([])
+        let mine: Vec<launcher.Snippet> = [launcher.Snippet { id: "1", trigger: ";sig", text: "Yours" }]
+        std.sys.Fs.make_dir_all("/p")?
+        std.sys.Fs.write("/p/${launcher.SNIPPETS_FILE}", std.bytes.of_str(launcher.snippets_text(mine)))?
+        assert snippets_in("/p") == .Snippets(mine.clone())
+        assert (provide { Balky(1) } { snippets_in("/p") }) == .Snippets(mine.clone())
+        assert (provide { Balky(99) } { snippets_in("/p") }) == .SnippetsStuck
+    }
+}
+
+test "a clipboard too large to put back keeps the snippet out, and the person is told" {
+    let lines = "one\ntwo"
+    assert way_for(lines, { || .None }) is .Leave
+    assert way_for(lines, { || .Some([]) }) is .Paste { .. }
+    // A short line is typed and leaves the clipboard alone, however much is on it.
+    assert way_for("one", { || .None }) is .Type
+    assert way_for("", { || .None }) is .Nothing
+    let told = words_on(.Left)
+    assert told.len() == 1 && told[0] is .Ask(.Tell { title, detail, .. })
+        && "${title} ${detail}" == "The clipboard is too large to put back, so the snippet was not inserted"
+    assert words_on(.Done).is_empty()
+    assert words_on(.GoneOn { count: 7 })[0] is .Ask(.Publish(.OwnCopy(now))) && now == 7
+    assert words_on(.GoneOn { count: 7 })[1] is .Ask(.Tell { title: says, .. }) && says == "Copied, not pasted"
+    assert words_on(.Copied { count: 7 })[0] is .Ask(.Publish(.OwnCopy(count))) && count == 7
+}
+
+test "the recorder takes only the keys of its own window" {
+    let k = Keys.open(mac.Inbox { reader: -1, writer: -1 })
+    let key = mac_input.Watch { kind: mac.KEY_DOWN, code: 5, held: mac_input.COMMAND, window: 12 }
+    // Nothing is recorded: a key without a window is not one for a recorder without one.
+    assert !k.records(key) && !k.records(mac_input.Watch { window: 0, ..key }) && !k.is_listening_to(.None)
+    k.window = 12
+    assert k.records(key) && !k.records(mac_input.Watch { again: true, ..key })
+    assert !k.records(mac_input.Watch { window: 13, ..key })
+    // Another window of Perch may lose the keys without ending it.
+    assert k.is_listening_to(.Some(12)) && !k.is_listening_to(.Some(13)) && !k.is_listening_to(.None)
+}

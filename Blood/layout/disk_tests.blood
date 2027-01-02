@@ -1,0 +1,130 @@
+/// A disk that fails now and then, and links in place of files.
+namespace layout
+
+enum Act { Read, Write, Move }
+
+/// A disk on which one thing fails for the first so many times.
+layer Shaky(act: Act, times: i64, why: std.sys.IoKind): std.sys.Fs needs { std.sys.Fs } {
+    let left: std.sync.Atomic<i64> = std.sync.Atomic.new(times)
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        if act is .Read && left.fetch_sub(1, .Relaxed) > 0 { fail std.sys.io(why, path) }
+        std.sys.Fs.read_text(path)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if act is .Write && left.fetch_sub(1, .Relaxed) > 0 { fail std.sys.io(why, "") }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if act is .Move && left.fetch_sub(1, .Relaxed) > 0 { fail std.sys.io(why, from) }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+const AT: str = "/Perch/things.json"
+const BROKEN: std.sys.IoKind = .Other { code: 5 }
+const ALWAYS: i64 = 1000
+
+priv fn number(text: str) -> Option<i64> { .Some(std.num.parse_i64(text) catch { _ => return .None }) }
+priv fn opened() -> OnDisk<i64> needs { std.sys.Fs } { open_file(AT, 7, { t => number(t) }) }
+priv fn put(path: str, text: str) needs { std.sys.Fs } { assert write_file(path, text, 0o600) is .None }
+
+test "a file comes back, and none is a new one" {
+    provide { std.sys.MemFs } {
+        assert opened() == .New
+        put(AT, "12")
+        assert opened() == .Read(12)
+    }
+}
+
+test "what cannot be read is moved aside, and never over another" {
+    provide { std.sys.MemFs } {
+        for text in ["one", ""] { put(AT, text); assert opened() == .New && !std.sys.Fs.exists(AT)? }
+        assert std.sys.Fs.read_text("/Perch/things-unreadable-7.json")? == "one"
+        assert std.sys.Fs.read_text("/Perch/things-unreadable-8.json")? == ""
+    }
+}
+
+test "a read that fails once hides nothing, and a disk that goes on failing keeps the file" {
+    provide { std.sys.MemFs } {
+        put(AT, "12")
+        provide { Shaky(.Read, 2, BROKEN) } { assert opened() == .Read(12) }
+        provide { Shaky(.Read, ALWAYS, BROKEN) } { assert opened() == .Stuck }
+        assert opened() == .Read(12)
+        // Nobody can wait for a file that is not for this person to read.
+        provide { Shaky(.Read, ALWAYS, .Denied) } { assert opened() == .New }
+        assert std.sys.Fs.read_text("/Perch/things-unreadable-7.json")? == "12"
+    }
+}
+
+test "a file that cannot be moved aside stays, and the store knows" {
+    provide { std.sys.MemFs } {
+        put(AT, "one")
+        provide { Shaky(.Move, ALWAYS, BROKEN) } { assert opened() == .Stuck }
+        assert std.sys.Fs.read_text(AT)? == "one"
+        provide { Shaky(.Move, 1, BROKEN) } { assert opened() == .New }
+    }
+}
+
+test "a write is tried again, and one that fails leaves the old file" {
+    provide { std.sys.MemFs } {
+        put(AT, "1")
+        provide { Shaky(.Write, 2, BROKEN) } { put(AT, "2") }
+        assert opened() == .Read(2)
+        provide { Shaky(.Write, ALWAYS, BROKEN) } { assert write_file(AT, "3", 0o600) is .Some(_) }
+        assert opened() == .Read(2)
+    }
+}
+
+test "a link stays a link, and the file it leads to is read, written and moved aside" {
+    provide { std.sys.MemFs } {
+        put("/Own/mine.json", "1")
+        std.sys.Fs.make_dir_all("/Perch")?
+        std.sys.Fs.symlink("../Own/mine.json", AT)?
+        assert opened() == .Read(1)
+        put(AT, "2")
+        assert std.sys.Fs.read_link(AT)? == "../Own/mine.json" && std.sys.Fs.read_text("/Own/mine.json")? == "2"
+        put(AT, "two")
+        assert opened() == .New && std.sys.Fs.read_text("/Own/mine-unreadable-7.json")? == "two"
+        put(AT, "3")
+        assert std.sys.Fs.read_link(AT)? == "../Own/mine.json" && std.sys.Fs.read_text("/Own/mine.json")? == "3"
+    }
+}
+
+test "a link to a disk that is not there is not taken for a new file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/Perch")?
+        std.sys.Fs.symlink("/Volumes/Away/mine.json", AT)?
+        assert opened() == .Stuck
+        assert write_file(AT, "1", 0o600) is .Some(_)
+        assert std.sys.Fs.read_link(AT)? == "/Volumes/Away/mine.json" && !std.sys.Fs.exists("/Volumes")?
+    }
+}
+
+test "a folder that leads to a disk that is not there is not taken for an empty one" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.symlink("/Volumes/Away/Perch", "/Perch")?
+        assert opened() == .Stuck
+        assert write_file(AT, "1", 0o600) is .Some(_) && !std.sys.Fs.exists("/Volumes")?
+        // The disk comes back, with the good file on it.
+        std.sys.Fs.make_dir_all("/Volumes/Away/Perch")?
+        std.sys.Fs.write_atomic("/Volumes/Away/Perch/things.json", std.bytes.of_str("12"))?
+        assert opened() == .Read(12)
+        put(AT, "13")
+        assert opened() == .Read(13) && std.sys.Fs.read_link("/Perch")? == "/Volumes/Away/Perch"
+    }
+}
+
+test "trouble is told once, and the next try waits" {
+    let t = Track {}
+    assert !t.is_due(100.0) && !t.is_open()
+    t.sent()
+    assert t.is_open() && t.heard(false, 100.0) && !t.is_due(109.0) && t.is_due(110.0)
+    t.sent()
+    assert !t.is_due(110.0) && !t.heard(false, 110.0) && t.is_due(120.0) && t.is_open()
+    t.sent()
+    t.sent()
+    assert !t.heard(true, 120.0) && t.is_open() && !t.heard(true, 120.0) && t == Track {}
+    assert t.heard(false, 130.0)
+}

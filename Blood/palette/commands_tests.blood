@@ -1,0 +1,190 @@
+namespace palette
+
+priv fn command(id: str) -> launcher.Row { launcher.Row { id: "cmd.${id}", section: "Results", title: "Row", icon: .Glyph("a"), target: .Command(id.clone()) } }
+
+test "what cannot be undone is asked first, and Return does not say yes" {
+    let all = [
+        ("restart", "Restart this Mac? [quiet] Restart/Cancel", "tell application \"System Events\" to restart")
+        ("trash", "Empty the Trash? [quiet] Empty Trash/Cancel", "tell application \"Finder\" to empty trash")
+        ("shutdown", "Shut down this Mac? [quiet] Shut Down/Cancel", "tell application \"System Events\" to shut down")
+        ("logout", "Log out now? [quiet] Log Out/Cancel", "tell application \"System Events\" to log out")
+    ]
+    provide { Ids.Counting } {
+        for (id, asked, source) in all {
+            let t = open()
+            let out = t.ask(.Perform(command(id)))
+            assert questions(out) == [asked.clone()]
+            assert acts(out) == [Act.StopFiles]
+            assert t.press(t.ask(.Perform(command(id))), 1).is_empty()
+            let yes = acts(t.press(out, 0))
+            assert yes.len() == 1 && yes[0] is .Script { source: script, failure: _ } && script == source
+        }
+    }
+}
+
+test "quitting every app leaves the Finder, Perch and the apps to keep alone" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.Perform(command("quitall")))
+        assert questions(out) == ["Quit every open app? [quiet] Quit All/Cancel"] && acts(out) == [Act.StopFiles]
+        assert t.press(t.ask(.Perform(command("quitall"))), 1).is_empty()
+        assert acts(t.press(out, 0)) == [Act.QuitApps { pids: [50, 60] }]
+    }
+}
+
+test "the other commands run at once" {
+    provide { Ids.Counting } {
+        let t = open()
+        for (id, want) in [
+            ("sleep", Act.Process { path: "/usr/bin/pmset", args: ["sleepnow"] }), ("displaysleep", Act.Process { path: "/usr/bin/pmset", args: ["displaysleepnow"] })
+            ("lock", Act.Lock), ("wifi", Act.WiFi), ("bluetooth", Act.Bluetooth), ("eject", Act.Eject), ("hidden", Act.ReadHiddenFiles), ("desktop", Act.ShowDesktop)
+            ("hideothers", Act.HideApps { pids: [60, 70, 80] }), ("unhide", Act.ShowApps { pids: [60] })
+        ] {
+            t.send(.Show)
+            let out = t.ask(.Perform(command(id)))
+            same(id, "${acts(out)}", "[Act.StopFiles, ${want}]")
+            assert questions(out).is_empty() && !t.s.shown
+        }
+        assert shares(t.ask(.Perform(command("screensaver")))).contains(world.Ask.OpenPath("/System/Library/CoreServices/ScreenSaverEngine.app"))
+    }
+}
+
+test "keeping the Mac awake is turned over, and told by the one who does it" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.Perform(command("awake")))
+        assert shares(out).contains(world.Ask.Run("awake")) && notices(out).is_empty()
+    }
+}
+
+test "hidden files are turned over once the Finder's setting is known" {
+    provide { Ids.Counting } {
+        let t = open()
+        let show = acts(t.ask(.HiddenFiles(false)))
+        let hide = acts(t.ask(.HiddenFiles(true)))
+        assert show.len() == 2 && hide.len() == 2 && show != hide
+        assert show[1] == hide[1]
+    }
+}
+
+test "what went wrong is told" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert notices(t.ask(.LockFailed)).len() == 1
+        assert notices(t.ask(.WiFi(.None))).len() == 1
+        assert notices(t.ask(.Bluetooth(.None))).len() == 1
+        assert notices(t.ask(.DesktopFailed)).len() == 1
+        assert notices(t.ask(.LeftOnClipboard)) == ["Copied, not pasted"]
+        assert notices(t.ask(.Ejected { count: 2, failed: ["Disk"] })).len() == 1
+        assert notices(t.ask(.ScriptFailed("Could not restart"))) == ["Could not restart"]
+    }
+}
+
+test "a command of another part of Perch is handed to it with what was in front" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.b.menus = 60
+        t.b.more = [launcher.QuickCommand { id: "update", title: "Update All", symbol: "a", keywords: [], doing: .Other, confirm: .Some(launcher.Question { question: "Update?", detail: "", button: "Update" }) }]
+        t.send(.Changed)
+        let out = t.ask(.Perform(command("update")))
+        assert questions(out) == ["Update? [quiet] Update/Cancel"]
+        assert !out.any({ a => a is .Command { id: _, front: _ } })
+        t.w.front = 7
+        assert t.press(out, 0).any({ a => a is .Command { id, front } && id == "update" && front == [50i32, 60] })
+    }
+}
+
+test "what is switched off is found nowhere: no row, no digit, no key, no model" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.KeyRow { id: "cmd.sleep", combo: .Some(launcher.Combo.new(1, launcher.CONTROL | launcher.OPTION)) })
+        t.send(.Typed("sleep"))
+        assert t.ids().contains("cmd.sleep")
+        let out = t.ask(.Do(.Disable("cmd.sleep")))
+        assert saves(out) == ["launcher.disabled"]
+        assert !t.ids().contains("cmd.sleep")
+        assert key_ids(out) == ["launcher"]
+        assert acts(t.ask(.Hotkey("launcheritem.cmd.sleep"))).is_empty()
+        t.send(.SetCommand { id: "cmd.lock", on: false })
+        let model = t.ask(.RunNamed { id: 4, name: "Lock Screen", asks: false })
+        assert told_of(model).len() == 1 && told_of(model)[0].2 && acts(model).is_empty()
+        t.send(.SetCommand { id: "page.clipboard", on: false })
+        t.send(.Typed(""))
+        assert t.s.route(with(18, launcher.COMMAND), t.b, t.w) is .Some(.Perform(r)) && r.id == "page.files"
+        // Back again, with its key.
+        assert key_ids(t.ask(.SetCommand { id: "cmd.sleep", on: true })) == ["launcher", "launcheritem.cmd.sleep"]
+    }
+}
+
+// A model
+
+test "a model's wish that cannot be undone is asked, and it hears a no" {
+    provide { Ids.Counting } {
+        let t = open()
+        let out = t.ask(.RunNamed { id: 9, name: "Restart", asks: true })
+        assert questions(out) == ["Restart this Mac? [quiet] Restart/Cancel"]
+        assert acts(out).is_empty() && told_of(out).is_empty()
+        let no = t.press(t.ask(.RunNamed { id: 9, name: "Restart", asks: true }), 1)
+        assert acts(no).is_empty()
+        assert told_of(no) == [(9u64, "The user was asked to confirm “Restart” and said no. Nothing was done.", true)]
+        let yes = t.press(out, 0)
+        assert acts(yes).len() == 1 && told_of(yes) == [(9u64, "Done: Restart.", false)]
+    }
+}
+
+test "a model always gets an answer" {
+    provide { Ids.Counting } {
+        let t = open()
+        assert told_of(t.ask(.RunNamed { id: 1, name: "Sleep Displays", asks: true })) == [(1u64, "Done: Sleep Displays.", false)]
+        let unknown = told_of(t.ask(.RunNamed { id: 2, name: "Erase Everything", asks: true }))
+        assert unknown.len() == 1 && unknown[0].0 == 2 && unknown[0].2
+        assert told_of(t.ask(.OpenNamedApp { id: 3, name: "mail" })) == [(3u64, "Opened Mail.", false)]
+        let none = told_of(t.ask(.OpenNamedApp { id: 4, name: "No Such App" }))
+        assert none.len() == 1 && none[0].2
+    }
+}
+
+priv fn reads_apps(asks: [Ask]) -> bool { acts(asks).any({ a => a is .ReadApps }) }
+
+test "an app that is missing on an old list has the apps read, and the model waits for them" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.w.here.now += 200.0
+        let out = t.ask(.OpenNamedApp { id: 1, name: "Chess" })
+        assert reads_apps(out) && told_of(out) == [(1u64, "The list of apps is still being read. Try again in a moment.", true)]
+        assert !reads_apps(t.ask(.OpenNamedApp { id: 2, name: "Chess" }))
+        // What is on the old list opens at once all the same.
+        assert told_of(t.ask(.OpenNamedApp { id: 3, name: "mail" })) == [(3u64, "Opened Mail.", false)]
+        let _ = t.ask(.Apps([launcher.App { path: "/Applications/Chess.app", name: "Chess" }]))
+        assert told_of(t.ask(.OpenNamedApp { id: 4, name: "Chess" })) == [(4u64, "Opened Chess.", false)]
+    }
+}
+
+test "a model moves no window without Accessibility" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.b.places = [launcher.Feature { id: "left", title: "Left Half", symbol: "a", keywords: ["left"] }]
+        t.b.trusted = false
+        let out = t.ask(.RunNamed { id: 5, name: "Left Half", asks: true })
+        same("told", "${told_of(out)}", "[(5, ${launcher.no_window_moved().text}, true)]")
+        assert t.s.later.is_empty()
+        t.b.trusted = true
+        assert told_of(t.ask(.RunNamed { id: 6, name: "Left Half", asks: true })) == [(6u64, "Done: Left Half.", false)]
+        assert shares(t.wait(0.2)) == [world.Ask.Run("tile.left")]
+    }
+}
+
+test "another part of Perch runs a command by its id, with the same question" {
+    provide { Ids.Counting } {
+        let t = open()
+        t.send(.Hide)
+        t.p.set_flag(prefs.LAUNCHER_ENABLED, false)
+        t.send(.News(.Settings))
+        assert acts(t.ask(.Run("lock"))) == [Act.Lock] && !t.s.shown
+        let out = t.ask(.Run("restart"))
+        assert questions(out) == ["Restart this Mac? [quiet] Restart/Cancel"] && acts(out).is_empty()
+        assert t.press(t.ask(.Run("restart")), 1).is_empty()
+        assert acts(t.press(out, 0)).len() == 1
+        assert t.ask(.Run("nobody knows")).is_empty()
+    }
+}

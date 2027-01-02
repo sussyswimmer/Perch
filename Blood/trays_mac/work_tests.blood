@@ -1,0 +1,176 @@
+/// The shelf's actions and the smaller copies with real files. What needs macOS runs only there.
+namespace trays_mac
+
+/// What these tests use of macOS.
+priv layer Desk = {
+    mac_screen.Work, mac_system.Urls, mac_system.Dates, mac_system.Memory, mac_system.Movers, mac_system.Watching, mac_sound.Camera, mac_sound.Hal, mac_sound.Process
+    mac.Queue, mac.Pipe, mac.Workspace, std.sys.SystemProcess, std.sys.SystemFs
+}
+
+priv fn text_in(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "" } }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => assert false } }
+
+/// The names in a folder, in order.
+priv fn names(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) catch { _ => return [] }
+    let out = [one.name.clone() for one in all]
+    out.sort()
+    out
+}
+
+/// A picture of one colour, `clear` where it shows through.
+priv fn picture(path: str, side: u64, clear: bool) needs { Work } {
+    let p = mac_screen.plain(side, side, mac_screen.Ink { r: 0.8, g: 0.3, b: 0.1, a: if clear { 0.5 } else { 1.0 } })
+    assert mac_screen.save_picture(p, path, mac_screen.Writing {})
+}
+
+test "throwing away what was gathered for an archive leaves what a link in it points to" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        std.sys.Fs.make_dir_all("$dir/Mine/Inside")?
+        std.sys.Fs.make_dir_all("$dir/gathered/Folder")?
+        put("$dir/Mine/Inside/a.txt", "one")
+        std.sys.Fs.symlink("$dir/Mine", "$dir/gathered/Folder/link")?
+        std.sys.Fs.symlink("$dir/Mine/Inside/a.txt", "$dir/gathered/file")?
+        std.sys.Fs.remove_tree("$dir/gathered")?
+        assert !std.sys.Fs.exists("$dir/gathered")? && text_in("$dir/Mine/Inside/a.txt") == "one"
+    }
+}
+
+@target(os: "macos")
+test "an archive holds the files as they are, and never takes the place of another" {
+    provide { Desk } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        let to = "$dir/out"
+        std.sys.Fs.make_dir_all("$dir/Plan/Inside")?
+        std.sys.Fs.make_dir_all("$dir/Other")?
+        put("$dir/Plan/Inside/a.txt", "one")
+        put("$dir/b.txt", "two")
+        put("$dir/Other/b.txt", "three")
+        // One folder keeps its own name in the archive.
+        assert made_from(.Archive, ["$dir/Plan"], .None, to, "1") == ["$to/Plan.zip"]
+        let first = std.sys.Fs.read("$to/Plan.zip")?
+        assert made_from(.Archive, ["$dir/Plan"], .None, to, "2") == ["$to/Plan 2.zip"]
+        assert std.sys.Fs.read("$to/Plan.zip")? == first
+        assert mac_system.run(DITTO, ["-x", "-k", "$to/Plan.zip", "$dir/back"]).status == 0
+        assert text_in("$dir/back/Plan/Inside/a.txt") == "one"
+        assert made_from(.Archive, ["$dir/Plan", "$dir/b.txt"], .None, to, "3") == ["$to/Archive.zip"]
+        assert mac_system.run(DITTO, ["-x", "-k", "$to/Archive.zip", "$dir/both"]).status == 0
+        assert names("$dir/both") == ["Plan", "b.txt"] && text_in("$dir/both/b.txt") == "two"
+        // Two files with one name, and a file that is not there: nothing is made.
+        assert made_from(.Archive, ["$dir/b.txt", "$dir/Other/b.txt"], .None, to, "4").is_empty()
+        assert made_from(.Archive, ["$dir/none"], .None, to, "5").is_empty()
+        assert names(to) == ["Archive.zip", "Plan 2.zip", "Plan.zip"]
+        assert !std.sys.Fs.exists("/tmp/perch-archive-3")? && !std.sys.Fs.exists("/tmp/perch-archive-4")?
+        assert text_in("$dir/b.txt") == "two" && text_in("$dir/Other/b.txt") == "three" && text_in("$dir/Plan/Inside/a.txt") == "one"
+    }
+}
+
+@target(os: "macos")
+test "a converted picture is a new file, and what is no picture is left out" {
+    provide { Desk } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let (dir, to) = (place.path().clone(), "${place.path()}/out")
+        picture("$dir/One.png", 40, false)
+        put("$dir/Two.png", "no picture")
+        std.sys.Fs.make_dir_all(to)?
+        put("$to/One.jpg", "theirs")
+        assert made_from(.Convert, ["$dir/One.png", "$dir/Two.png"], .Some(.Jpeg), to, "1") == ["$to/One 2.jpg"]
+        assert made_from(.Convert, ["$dir/One.png"], .Some(.Tiff), to, "2") == ["$to/One.tiff"]
+        assert text_in("$to/One.jpg") == "theirs" && names(to) == ["One 2.jpg", "One.jpg", "One.tiff"]
+        let facts = mac_screen.facts_of("$to/One 2.jpg")
+        assert facts is .Some(f) && f.width == 40 && f.height == 40
+    }
+}
+
+priv fn smaller(path: str) -> Option<trays.Smaller> needs { Work } {
+    let heard: Vec<trays.Msg> = []
+    make_smaller(path, .Medium, "7", mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 }, { move m => heard.push(move m) })
+    if heard.len() == 1 && heard[0] is .Smaller(r) { .Some(r.clone()) } else { .None }
+}
+
+@target(os: "macos")
+test "a smaller picture lies beside the original, which stays as it was" {
+    provide { Desk } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        // TIFF without any packing is large, so that a smaller copy is sure to be smaller.
+        // By way of a JPEG, as a picture with see-through parts would stay a PNG.
+        picture("$dir/a.png", 600, false)
+        assert mac_screen.convert_picture("$dir/a.png", "$dir/a.jpg", .Jpeg) && mac_screen.convert_picture("$dir/a.jpg", "$dir/Team.tiff", .Tiff)
+        std.sys.Fs.remove("$dir/a.png")?
+        std.sys.Fs.remove("$dir/a.jpg")?
+        let before = std.sys.Fs.read("$dir/Team.tiff")?
+        put("$dir/Team small.jpg", "theirs")
+        let .Some(r) = smaller("$dir/Team.tiff") else { assert false; return }
+        if r.path != .Some("$dir/Team small 2.jpg") { std.test.fail_msg("made ${r.path ?? "nothing"}, ${r.before} then ${r.after} bytes: ${r.problem}") }
+        assert r.problem == "" && r.before == before.len().to_i64() && r.after > 0 && r.after < r.before
+        assert std.sys.Fs.read("$dir/Team.tiff")? == before && text_in("$dir/Team small.jpg") == "theirs"
+        put("$dir/Bad.png", "no picture")
+        assert smaller("$dir/Bad.png") is .Some(bad) && bad.problem == NO_PICTURE && bad.path is .None
+        // Nothing more can be won for the copy's own copy at some point, and then none is left there.
+        picture("$dir/Dot.png", 1, true)
+        assert smaller("$dir/Dot.png") is .Some(dot) && dot.problem == "It is already as small as this setting makes it."
+        // A film without a picture in it is refused by macOS, and nothing stays behind.
+        put("$dir/Film.mov", "no film")
+        assert smaller("$dir/Film.mov") is .Some(film) && film.problem != "" && film.path is .None
+        assert names(dir) == ["Bad.png", "Dot.png", "Film.mov", "Team small 2.jpg", "Team small.jpg", "Team.tiff"]
+    }
+}
+
+/// The next note, waited for at most four seconds.
+priv fn note_within(box: mac.Inbox) -> Option<mac.Note> needs { mac.Pipe, std.sys.Clock } {
+    for _ in 0..200 {
+        if box.take() is .Some(n) { return .Some(n) }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    .None
+}
+
+@target(os: "macos")
+test "the camera and the microphone are looked at without a question, and a folder is watched" {
+    provide { Desk, std.sys.Clock.Live } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        let heard: Vec<trays.Msg> = []
+        let box = mac.Inbox.open()?
+        let door = mac.Door { box, area: 3 }
+        work(.LookAtInputs, door, { move m => heard.push(move m) })
+        assert heard.len() == 1 && heard[0] is .Inputs { .. }
+        heard = []
+        work(.Begin { home: dir.clone(), dir: dir.clone(), now: 1767961800.0 }, door, { move m => heard.push(move m) })
+        assert heard == [trays.Msg.HooksFound(false), trays.Msg.Sessions([])]
+        // Somebody else puts them in, which is seen with the next look. A hook is known as Perch's by
+        // its folder's name.
+        assert trays.set_hooks(dir, "$dir/Perch", true).on
+        heard = []
+        work(.LookAtHooks { home: dir.clone() }, door, { move m => heard.push(move m) })
+        assert heard == [trays.Msg.HooksFound(true)]
+        assert std.sys.Fs.exists("$dir/Claude")?
+        // macOS may tell of the folder itself as well, which was made a moment before, and may do so first.
+        let held: u64 = 0
+        for _ in 0..3 { if held == 0 && note_within(box) is .Some(n) && n.mark() == WATCHED { held = n.b.to_u64() } }
+        assert held != 0
+        put("$dir/Claude/one.json", "{}")
+        assert note_within(box) is .Some(c) && c.mark() == CHANGED
+        end_watch(held)
+        for _ in 0..50 { if box.take() is .None { break } }
+        put("$dir/Claude/two.json", "{}")
+        std.sys.Clock.sleep(std.time.millis(600))
+        assert box.take() is .None
+        box.close()
+    }
+}
+
+@target(os: "macos")
+test "macOS says how fast a double click is" {
+    provide { Button } { assert double_click() > 0.05 && double_click() < 10.0 }
+}

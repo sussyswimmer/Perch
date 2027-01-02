@@ -1,0 +1,146 @@
+/// One copy of Perch and the next: signals that ask it to quit, finding and stopping another copy,
+/// and watching it go. Opening Perch again is in `reopen`. What to do when is in `updates`; here
+/// are only the calls.
+namespace mac_menus
+
+pub shareable extern service Copies {
+    fn send(pid: i32, sign: i32) -> i32 = "kill"
+    fn own_pid() -> i32 = "getpid"
+    fn name_of(pid: i32, mut out: [u8]) -> i32 = "proc_name"
+    /// `act` is 0 for what macOS does by itself and 1 for nothing.
+    fn on_sign(sign: i32, act: u64) -> u64 = "signal"
+    @c_symbol("_dispatch_source_type_proc") fn of_process() -> std.ffi.Ptr<u8>
+    @c_symbol("_dispatch_source_type_signal") fn of_signal() -> std.ffi.Ptr<u8>
+    fn source(kind: std.ffi.Ptr<u8>, handle: u64, mask: u64, queue: mac.Obj) -> Option<mac.Obj> = "dispatch_source_create"
+    fn set_context(source: mac.Obj, context: u64) = "dispatch_set_context"
+    fn set_body(source: mac.Obj, body: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_source_set_event_handler_f"
+    fn start(source: mac.Obj) = "dispatch_resume"
+    fn cancel(source: mac.Obj) = "dispatch_source_cancel"
+    fn let_go(source: mac.Obj) = "dispatch_release"
+    @c_symbol("perch_menus_happened") fn body() -> std.ffi.CFn<fn(u64) -> ()>
+    @objc_class("NSProcessInfo") fn info_cls() -> objc.ObjcClass
+    @objc("processInfo") fn info(c: objc.ObjcClass) -> mac.Obj
+    @objc("processName") fn own_name(info: mac.Obj) -> Option<mac.Obj>
+    @objc_class("NSRunningApplication") fn apps_cls() -> objc.ObjcClass
+    @objc("runningApplicationsWithBundleIdentifier:") fn apps(c: objc.ObjcClass, id: mac.Obj) -> mac.Obj
+    @objc("isTerminated") fn is_gone(app: mac.Obj) -> bool
+}
+
+/// An inbox, a note's tag and a small number in one number, which is all such a callback is given.
+/// A file descriptor is never near 24 bits long.
+fn pack_box(box: mac.Inbox, tag: u32, extra: u8) -> u64 {
+    tag.to_u64() << 32 | extra.to_u64() << 24 | (box.writer.to_i64() & 0xFF_FFFF).to_u64()
+}
+
+fn unpack_box(n: u64) -> (mac.Inbox, u32, u8) {
+    (mac.Inbox { reader: -1, writer: (n & 0xFF_FFFF).to_i32() }, (n >> 32).to_u32(), (n >> 24 & 0xFF).to_u8())
+}
+
+@c_fn("perch_menus_happened")
+pub fn happened_body(context: u64) {
+    provide { mac.Pipe } {
+        let (box, tag, extra) = unpack_box(context)
+        let _ = box.put(mac.Note { kind: .Job, tag, a: extra.to_i64() })
+    }
+}
+
+/// Something watched by the system. The note comes from a thread of its own.
+priv fn watch_source(kind: std.ffi.Ptr<u8>, handle: u64, mask: u64, context: u64) -> Option<mac.Obj> needs { Copies, mac.Queue } {
+    let .Some(s) = Copies.source(kind, handle, mask, mac.Queue.global(0, 0)) else { return .None }
+    Copies.set_context(s, context)
+    Copies.set_body(s, Copies.body())
+    Copies.start(s)
+    .Some(s)
+}
+
+priv fn end_source(s: mac.Obj) needs { Copies } {
+    Copies.cancel(s)
+    Copies.let_go(s)
+}
+
+const SIGHUP: i32 = 1
+const SIGINT: i32 = 2
+const SIGQUIT: i32 = 3
+const SIGKILL: i32 = 9
+const SIGTERM: i32 = 15
+
+/// The signals that ask Perch to quit, now told to the loop.
+pub struct SignalWatch { priv sources: Vec<(i32, mac.Obj)> }
+
+/// Turns the signals that would end Perch on the spot (a logout, `kill`, Control C) into `.Job`
+/// notes with `tag`, `a` the number of the signal. The loop then quits in the normal way, which
+/// puts the system Dock back.
+pub fn watch_signals(tag: u32, box: mac.Inbox) -> SignalWatch needs { Copies, mac.Queue } {
+    let out = SignalWatch { sources: [] }
+    for sign in [SIGTERM, SIGINT, SIGHUP, SIGQUIT] {
+        let _ = Copies.on_sign(sign, 1)
+        match watch_source(Copies.of_signal(), sign.to_u64(), 0, pack_box(box, tag, sign.to_u8())) {
+            .Some(s) => out.sources.push((sign, s))
+            .None => { let _ = Copies.on_sign(sign, 0) }
+        }
+    }
+    out
+}
+
+/// The signals end Perch on the spot again.
+pub fn SignalWatch.stop(move w: SignalWatch) needs { Copies } {
+    for (sign, s) in w.sources {
+        end_source(s)
+        let _ = Copies.on_sign(sign, 0)
+    }
+}
+
+/// Whether a process with this number runs and bears the name of this app. The number of a copy
+/// that quit can belong to another program by now.
+pub fn is_perch(pid: i32) -> bool needs { Copies, mac.Text } {
+    if pid <= 1 || Copies.send(pid, 0) != 0 { return false }
+    let name = name_of_process(pid)
+    !name.is_empty() && name == mac.str_of(Copies.own_name(Copies.info(Copies.info_cls())))
+}
+
+/// The name of a process, or nothing when it is gone.
+fn name_of_process(pid: i32) -> str needs { Copies } {
+    let out: Vec<u8> = [0u8 for _ in 0..256]
+    let n = Copies.name_of(pid, mut out)
+    if n <= 0 { return "" }
+    out.truncate(n.to_u64())
+    std.text.from_utf8(out) ?? ""
+}
+
+/// Asks another copy of Perch to quit, or with `force` stops it. Looks first whether it still is
+/// Perch. False when nothing was sent.
+pub fn stop_copy(pid: i32, force: bool) -> bool needs { Copies, mac.Text } {
+    if !is_perch(pid) || pid == Copies.own_pid() { return false }
+    Copies.send(pid, if force { SIGKILL } else { SIGTERM }) == 0
+}
+
+/// Whether a copy of Perch runs besides this one and the one numbered `skip` (0 for none).
+pub fn other_copy(skip: i32) -> bool needs { Copies, mac.Apps, mac.Workspace, mac.Value, mac.Text } {
+    let .Some(id) = mac.ns(mac.own_bundle_id()) else { return false }
+    let me = Copies.own_pid()
+    for app in mac.items_of(.Some(Copies.apps(Copies.apps_cls(), id))) {
+        let pid = mac.Workspace.pid(app)
+        if pid != me && pid != skip && !Copies.is_gone(app) { return true }
+    }
+    false
+}
+
+/// Waiting for another process to quit. `ExitWatch.stop` ends it.
+@derive(Copy, Eq)
+pub struct ExitWatch { priv source: mac.Obj }
+
+priv const EXIT: u64 = 0x8000_0000
+
+/// Tells the loop when a process quits, as a `.Job` note with `tag`. When it had quit already, the
+/// note comes at once; it can come twice. `None` when it cannot be watched: then look with
+/// `is_perch` from time to time.
+pub fn watch_exit(pid: i32, tag: u32, box: mac.Inbox) -> Option<ExitWatch> needs { Copies, mac.Queue, mac.Pipe } {
+    if pid <= 1 { return .None }
+    let .Some(s) = watch_source(Copies.of_process(), pid.to_u64(), EXIT, pack_box(box, tag, 0)) else { return .None }
+    // It may have quit between the caller's look and the watch.
+    if Copies.send(pid, 0) != 0 { let _ = box.put(mac.Note { kind: .Job, tag }) }
+    .Some(ExitWatch { source: s })
+}
+
+/// Do not use the watch afterwards.
+pub fn ExitWatch.stop(w: ExitWatch) needs { Copies } { end_source(w.source) }

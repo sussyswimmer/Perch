@@ -1,0 +1,27 @@
+/// The switch of the switcher in the settings, at the top of the page about windows.
+namespace switcher
+
+/// The card with the switch. `turn` is what a changed setting sends, by the name it has in the settings.
+pub fn part<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    let on = p.flag(prefs.SWITCHER)
+    film.card(mut v, "switcher", "Window Switcher") { mut v =>
+        film.toggle_row(mut v, "on", "Show windows on ⌘ Tab", "", on, turn("switcher", !on))
+        if on && s.may is .Some(may) {
+            if !may.trusted {
+                missing(mut v, "Needs Accessibility", "Allow Accessibility\u{2026}", wrap(.AllowControl))
+            } else if !may.see {
+                missing(mut v, "Needs Screen Recording for window pictures", "Allow Screen Recording\u{2026}", wrap(.AllowSight))
+            } else {
+                film.plain_row(mut v, "state") { mut v => film.status_line(mut v, "is", "checkmark.circle", "On") }
+            }
+        }
+    }
+}
+
+/// What stands between the switch and a working switcher, with the button that puts it right.
+priv fn missing<M: std.Storable>(mut v: ui.View<M>, text: str, title: str, move msg: M) {
+    let g = film.open_row(mut v, "state")
+    film.status_line(mut v, "is", "exclamationmark.circle", text)
+    film.button(mut v, "allow", title, film.RAISED, film.ButtonSpec {}, move msg)
+    v.end(move g)
+}

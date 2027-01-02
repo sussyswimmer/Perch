@@ -1,0 +1,202 @@
+/// What the clocks know, what can happen to them, and what they ask for.
+namespace clocks
+
+pub struct State {
+    /// There once a converter or the clock card has been looked at.
+    pub atlas: Option<Atlas> = Option.None
+    pub atlas_asked: bool = false
+    /// Daylight and the Pomodoro. None until the app has started.
+    pub watch: Option<daylight.Watch> = Option.None
+    pub pomodoro: Option<daylight.Pomodoro> = Option.None
+    /// When the Pomodoro was last counted on.
+    pub counted: f64 = 0.0
+    /// The converters that were moved away from now.
+    pub moved: Vec<Moved> = []
+    pub card: Card = Card {}
+    /// The card "clock" was there at the last look.
+    pub card_open: bool = false
+    pub pane: Pane = Pane {}
+    /// The drag in progress.
+    pub grip: Option<Grip> = Option.None
+    /// The first day of the week on this Mac, 1 for Sunday.
+    pub first_day: i64 = 1
+    /// The days of its year that week 1 has at least.
+    pub least_days: i64 = 1
+    /// What scrolls follows the fingers.
+    pub natural: bool = true
+    /// Today in the calendar of this Mac. None on a picture, and before macOS has answered.
+    pub page: Option<Page> = Option.None
+    /// What `daylight.json` is to hold, and how far it is on the way to the disk.
+    file: str = ""
+    track: layout.Track = layout.Track {}
+}
+
+@derive(Eq, Show)
+pub struct Moved { pub id: str, pub by: daylight.Converter = daylight.Converter {} }
+
+/// The clock card. It starts over each time it opens.
+@derive(Eq, Show)
+pub struct Card {
+    pub by: daylight.Converter = daylight.Converter {}
+    /// The city the next place takes the place of.
+    pub target: Option<u64> = Option.None
+    /// The place on the globe under the pointer.
+    pub pointed: Option<globe.WorldPlace> = Option.None
+    pub query: str = ""
+    /// The field has the keys.
+    pub typing: bool = false
+    /// None shows home.
+    pub camera: Option<globe.Camera> = Option.None
+    pub zoom: f64 = 1.0
+    /// What was scrolled and made no step yet.
+    pub carried: f64 = 0.0
+    /// Where the globe turned from last, and how often it has turned to a city.
+    pub turned_from: Option<globe.Camera> = Option.None
+    pub turns: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct Pane {
+    /// The range in the editor, or "".
+    pub range: str = ""
+    /// A time that is being typed. It is saved when the field is left.
+    pub draft: Option<Draft> = Option.None
+    pub shortcuts: Vec<str> = []
+}
+
+/// One of the time fields: the start or the end of a range on a day, 0 being every day.
+@derive(Eq, Show)
+pub struct Slot { pub range: str, pub day: i64, pub end: bool }
+
+@derive(Eq, Show)
+pub struct Draft { pub slot: Slot, pub text: str }
+
+/// What a drag moves: a converter by the id of its tile, the curve of the card, or the globe.
+@derive(Eq, Show)
+pub enum Held { Tile(str), Curve, Globe }
+
+@derive(Eq, Show)
+pub struct Grip {
+    pub held: Held
+    /// It went far enough to be no click.
+    pub moving: bool = false
+    /// How far it was when that happened, and how the globe stood.
+    pub from: f64 = 0.0
+    pub camera: Option<globe.Camera> = Option.None
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// The time `next_look` asked for has come.
+    Tick
+    Atlas(Atlas)
+    /// How this Mac counts days and weeks, and scrolls.
+    Manners { first_day: i64, least_days: i64, natural: bool, page: Page }
+    OpenCalendar
+    SecondHand
+    /// Another setting of a tile: a round face, the range it stays with.
+    Label { id: str, label: Option<str> }
+
+    /// A converter on the bar.
+    Drag { held: Held, across: f64, down: f64, unit: f64 }
+    /// A press that something else took over.
+    LetGo
+    /// The press ended. `at` is where, on a square `side` wide, for the globe.
+    Drop { held: Held, at: globe.Xy, side: f64, tile: Option<layout.Tile> }
+    Scroll { id: str, across: f64, down: f64, precise: bool }
+    Leave { id: str }
+    Step { held: Held, steps: i64 }
+    BackToNow { id: str }
+    City { tile: layout.Tile, slot: u64, zone: str }
+
+    /// The clock card. What changes its cities carries the tile it belongs to.
+    Target { tile: layout.Tile, at: u64 }
+    Choose { tile: layout.Tile, place: globe.WorldPlace }
+    Remove { tile: layout.Tile, at: u64 }
+    Query(str)
+    /// Return in the field takes the first city found.
+    Submit { tile: layout.Tile }
+    /// The field gets the keys or gives them up.
+    Typing(bool)
+    /// Escape in the field.
+    LeaveField
+    Point { at: globe.Xy, side: f64 }
+    Unpoint
+    Zoom { across: f64, down: f64, precise: bool }
+    /// The curve of the day goes back to now.
+    ResetCurve
+
+    /// How the last `WriteFile` went.
+    Written { well: bool }
+    /// A `perch://daylight/…` address.
+    Link(str)
+    Daylight(daylight.Settings)
+    ToggleReadout
+    /// Shows the page "Daylight" of the settings.
+    OpenPane
+    /// That page came into sight.
+    PaneShown
+    Shortcuts(Vec<str>)
+    OpenRange(str)
+    AddRange
+    MoveRange { id: str, by: i64 }
+    RemoveRange(str)
+    EditRange(daylight.Range)
+    /// The list of what the readouts count, and the one of the words beside the drawing.
+    PickCount
+    PickWords
+    SameHours { id: str, same: bool }
+    TypeTime { slot: Slot, text: str }
+    EndTime
+    /// The list of shortcuts of a range.
+    PickShortcut(str)
+    Copy(str)
+
+    StartStop
+    Skip
+    Reset
+    PomodoroSettings(daylight.PomodoroSettings)
+    PickSound
+    /// Plays the end of a phase, or of whatever else ends with the same sound.
+    Chime
+    /// Opens the settings of the Pomodoro beside what was clicked, or closes them.
+    PomodoroPanel(world.Anchor)
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// A list of choices below the control that was clicked.
+    Menu(Vec<film.Entry<Msg>>)
+    /// Saves another label with a tile.
+    SetLabel { id: str, label: Option<str> }
+    /// How the calendar and the trackpad of this Mac are set, answered with `Manners`.
+    LookAround
+    /// Long work, answered with `Atlas` and `Shortcuts`.
+    LoadAtlas
+    ListShortcuts
+    RunShortcut(str)
+    /// The progress for other apps, in `daylight.json`. Answered with `Written`.
+    WriteFile(str)
+    /// A distributed notification.
+    TellEnded { name: str, id: str }
+    Play { sound: str, volume: f64 }
+    /// The trackpad taps.
+    Tap
+    /// The card takes the keys of the keyboard, or gives them back.
+    CardKeys(bool)
+}
+
+/// The popover with the settings of the Pomodoro.
+pub const POMODORO_PANEL: str = "clocks.pomodoro"
+
+/// How far a converter is from now.
+pub fn State.converter(s: State, id: str) -> daylight.Converter {
+    if s.moved.find({ m => m.id == id }) is .Some(m) { m.by } else { daylight.Converter {} }
+}
+
+/// Counts down right now.
+pub fn State.pomodoro_runs(s: State) -> bool { if s.pomodoro is .Some(one) { one.running } else { false } }
+
+fn in_focus(w: world.World) -> bool { w.live.any({ l => l.source == "focus" }) }

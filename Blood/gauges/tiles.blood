@@ -1,0 +1,283 @@
+/// The tiles that show a reading. The smallest size is mostly a ring, the larger ones add the last
+/// minute.
+namespace gauges
+
+/// How small type may get where a reading is long: in a ring, and in a column of the monitor.
+const RING_LEAST: f32 = 0.7
+const COLUMN_LEAST: f32 = 0.65
+/// The height of a line of type of 11 points, in parts of a tile of 56.
+const LINE: f32 = 13.0
+
+pub fn tile<M>(s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<M>) {
+    shell(t, mut v, one.size.units()) { mut v =>
+        let small = one.size == .Compact
+        let room = (t.h * one.size.units()).round().to_f32()
+        match one.kind {
+            .Cpu => if small { ring_stat(t, mut v, "CPU", s.now.cpu, percent(s.now.cpu), .Cpu) } else { s.cpu(one.size, t, room, mut v) }
+            .Ram => if small { ring_stat(t, mut v, "RAM", s.now.memory(), percent(s.now.memory()), .Ram) } else { s.memory(t, room, mut v) }
+            .Network => s.network(small, t, room, mut v)
+            .Disk => s.disk(small, t, room, mut v)
+            .Battery => s.battery(small, t, mut v)
+            .TopMemory => top_apps(s.now.top_memory, true, t, room, mut v)
+            .TopCpu => top_apps(s.now.top_work, false, t, room, mut v)
+            _ => s.monitor(t, room, mut v)
+        }
+    }
+}
+
+/// What the tile tells while the pointer rests on it.
+pub fn tip(s: State, kind: layout.Kind) -> str {
+    match kind {
+        .Cpu => "Processor load"
+        .Ram => "Memory in use"
+        .Network => "Network speed: download and upload"
+        .Disk => "Free space on the startup disk"
+        .Battery => "Battery: ${s.now.power_word()}"
+        .TopMemory => "Apps using the most memory"
+        .TopCpu => "Apps using the most processor time. 100% is one whole core."
+        .Monitor => "System monitor"
+        _ => ""
+    }
+}
+
+/// Where the power comes from.
+pub fn Reading.power_word(r: Reading) -> str {
+    let .Some(b) = r.battery else { return "AC power" }
+    if b.charging { "Charging" } else if b.plugged { "Plugged in" } else { "On battery" }
+}
+
+/// Figures of one width, so a reading does not jiggle as it counts. With `room` a longer text gets
+/// smaller type, down to `least` of its size.
+priv fn figures<M>(t: film.Tile, mut v: ui.View<M>, key: str, text: str, size: f32, color: ui.Color, weight: film.Weight = .Bold, room: f32 = 0.0, least: f32 = 1.0) {
+    let font = ui.Font { tabular_digits: true, ..t.type_of(size, weight) }
+    if room > 0.0 {
+        let wide = v.measure_text(text, font)
+        if wide > room { font = ui.Font { tabular_digits: true, ..t.type_of(size * std.num.clamp(room / wide, least, 1.0), weight) } }
+    }
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font }))
+}
+
+priv fn glyph<M>(t: film.Tile, mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 2u8) {
+    let side = size * 1.3 * t.u()
+    film.glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size * t.u() }, v.style(ui.Style { color: .Some(color) }))
+    v.decorative()
+}
+
+priv fn points(size: f32) -> ui.Sizing { .Fixed { pt: size } }
+
+/// Opens the inside of a wider tile: its lines one below the other. Close it with `v.end`.
+priv fn open_lines<M>(t: film.Tile, mut v: ui.View<M>, gap: f32, wide: ui.Sizing = .Fill) -> ui.Group {
+    v.open_col("lines", ui.Box { w: wide, gap: gap * t.u(), pad: ui.Insets.xy(9.0 * t.u(), 0.0) })
+}
+
+/// A name on the left and its reading on the right.
+priv fn heading_line<M>(t: film.Tile, mut v: ui.View<M>, name: str, text: str, size: f32 = 11.0) {
+    v.row("line", ui.Box { w: .Fill, h: points(LINE * t.u()), align: .Center, justify: .SpaceBetween }) { mut v =>
+        t.label(mut v, "name", name)
+        figures(t, mut v, "value", text, size, t.fg())
+    }
+}
+
+/// A ring with the reading in its middle, and below it a word or a symbol.
+priv fn ring_stat<M>(t: film.Tile, mut v: ui.View<M>, name: str, value: f64, text: str, signal: film.Signal, symbol: str = "") {
+    let u = t.u()
+    let side = t.h.to_f32() - 10.0 * u
+    v.stack("ring", ui.Box { w: points(side), h: points(side), align: .Center, justify: .Center }) { mut v =>
+        t.ring(mut v, "gauge", side, value, t.signal(signal), 4.0 * u)
+        v.decorative()
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            figures(t, mut v, "value", text, 11.5, t.fg(), .Bold, 31.0 * u, RING_LEAST)
+            if symbol.is_empty() { t.text(mut v, "name", name, 8.0, t.dim(), .Semibold) } else { glyph(t, mut v, "symbol", symbol, 8.0, t.dim()) }
+        }
+    }
+    v.describe_label("${name} ${text}")
+}
+
+/// A name, a reading and a graph of the last minute, in a pane of `room` points.
+priv fn graph_stat<M>(t: film.Tile, mut v: ui.View<M>, name: str, text: str, values: [f64], signal: film.Signal, room: f32) {
+    let u = t.u()
+    let g = open_lines(t, mut v, 3.0, points(room))
+    heading_line(t, mut v, name, text)
+    t.sparkline(mut v, "line-of-time", ui.Size { w: room - 18.0 * u, h: graph_height(t) }, values, film.Spark { color: t.signal(signal) })
+    v.end(move g)
+}
+
+/// What a line of type leaves of the height of a tile with 7 points above and below.
+priv fn graph_height(t: film.Tile) -> f32 { t.h.to_f32() - (14.0 + LINE + 3.0) * t.u() }
+
+priv fn State.cpu<M>(s: State, size: layout.Size, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    let text = percent(s.now.cpu)
+    if size == .Medium {
+        graph_stat(t, mut v, "CPU", text, s.past.cpu, .Cpu, room)
+        return
+    }
+    let cores = s.now.cores.len()
+    v.row("wide", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+        graph_stat(t, mut v, "CPU", text, s.past.cpu, .Cpu, room - 93.0 * u)
+        v.col("cores", ui.Box { w: points(84.0 * u), h: .Hug, gap: 3.0 * u }) { mut v =>
+            v.row("line", ui.Box { h: points(LINE * u), align: .Center }) { mut v => t.label(mut v, "name", "${cores} cores") }
+            let each = (84.0 * u - 2.0 * u * (std.num.max<u64>(cores, 1) - 1).to_f32()) / std.num.max<u64>(cores, 1).to_f32()
+            v.row("meters", ui.Box { gap: 2.0 * u }) { mut v =>
+                for i in 0..cores { t.meter(mut v, "core-${i}", ui.Size { w: std.num.max(each, 1.0), h: graph_height(t) }, s.now.cores[i], t.signal(.Cpu), 7, true) }
+            }
+        }
+    }
+}
+
+priv fn State.memory<M>(s: State, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let g = open_lines(t, mut v, 4.0)
+    heading_line(t, mut v, "Memory", percent(s.now.memory()))
+    level_bar(t, mut v, s.now.memory(), .Ram, room)
+    figures(t, mut v, "amount", "${bytes(s.now.memory_used)} of ${bytes(s.now.memory_total)}", 8.0, t.dim(), .Medium)
+    v.end(move g)
+}
+
+/// The long meter of a tile.
+priv fn level_bar<M>(t: film.Tile, mut v: ui.View<M>, value: f64, signal: film.Signal, room: f32) {
+    t.meter(mut v, "meter", ui.Size { w: room - 18.0 * t.u(), h: 8.0 * t.u() }, value, t.signal(signal), 22)
+}
+
+/// An arrow and a speed.
+priv fn flow<M>(t: film.Tile, mut v: ui.View<M>, key: str, symbol: str, text: str, signal: film.Signal) {
+    v.row(key, ui.Box { w: .Hug, h: points(12.0 * t.u()), gap: 2.0 * t.u(), align: .Center }) { mut v =>
+        glyph(t, mut v, "arrow", symbol, 8.0, t.signal(signal), 3u8)
+        figures(t, mut v, "speed", text, 9.5, t.fg())
+    }
+}
+
+priv fn State.network<M>(s: State, small: bool, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    if small {
+        v.col("flows", ui.Box { w: .Hug, gap: 4.0 * u }) { mut v =>
+            flow(t, mut v, "down", "arrow.down", short_rate(s.now.down), .Down)
+            flow(t, mut v, "up", "arrow.up", short_rate(s.now.up), .Up)
+        }
+        v.describe_label("Download ${short_rate(s.now.down)}, upload ${short_rate(s.now.up)}")
+        return
+    }
+    let g = open_lines(t, mut v, 3.0)
+    v.row("flows", ui.Box { w: .Fill, gap: 6.0 * u, justify: .SpaceBetween }) { mut v =>
+        flow(t, mut v, "down", "arrow.down", rate(s.now.down), .Down)
+        flow(t, mut v, "up", "arrow.up", rate(s.now.up), .Up)
+    }
+    let size = ui.Size { w: room - 18.0 * u, h: graph_height(t) + u }
+    t.sparkline(mut v, "line-of-time", size, s.past.down, film.Spark { color: t.signal(.Down), second_color: t.signal(.Up), ceiling: .None }, s.past.up)
+    v.end(move g)
+}
+
+priv fn State.disk<M>(s: State, small: bool, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let free = bytes(s.now.disk_free)
+    if small {
+        let unit = if free.ends_with("MB") { "MB" } else { "GB" }
+        v.col("disk", ui.Box { w: .Hug, align: .Center, gap: 1.0 }) { mut v =>
+            figures(t, mut v, "value", free[0..free.len() - 3], 13.0, t.fg(), .Bold, room - 8.0 * t.u(), 0.6)
+            t.label(mut v, "name", "${unit} free")
+        }
+        v.describe_label("${free} free")
+        return
+    }
+    let g = open_lines(t, mut v, 4.0)
+    heading_line(t, mut v, "Disk", "${free} free", 10.0)
+    level_bar(t, mut v, s.now.disk_used(), .Disk, room)
+    figures(t, mut v, "amount", "of ${bytes(s.now.disk_total)}", 8.0, t.dim(), .Medium)
+    v.end(move g)
+}
+
+priv fn State.battery<M>(s: State, small: bool, t: film.Tile, mut v: ui.View<M>) {
+    let u = t.u()
+    let level = if s.now.battery is .Some(b) { b.level } else { 1.0 }
+    let charging = if s.now.battery is .Some(b) { b.charging } else { false }
+    let text = if s.now.battery is .Some(b) { percent(b.level) } else { "AC" }
+    if small {
+        let (name, symbol) = if s.now.battery is .None { ("Power adapter", "powerplug.fill") } else if charging { ("Charging", "bolt.fill") } else { ("Battery", "battery.75percent") }
+        ring_stat(t, mut v, name, level, text, .Battery, symbol)
+        return
+    }
+    v.row("battery", ui.Box { w: .Fill, h: .Fill, gap: 9.0 * u, align: .Center, pad: ui.Insets.xy(9.0 * u, 0.0) }) { mut v =>
+        v.stack("ring", ui.Box { w: points(38.0 * u), h: points(38.0 * u), align: .Center, justify: .Center }) { mut v =>
+            t.ring(mut v, "gauge", 38.0 * u, level, t.signal(.Battery), 4.0 * u)
+            v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                glyph(t, mut v, "symbol", if charging || s.now.battery is .None { "bolt.fill" } else { "battery.50" }, 11.0, t.fg())
+            }
+        }
+        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+            figures(t, mut v, "value", text, 16.0, t.fg())
+            t.label(mut v, "state", s.now.power_word())
+        }
+    }
+}
+
+priv fn top_apps<M>(apps: [Load], memory: bool, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    if apps.is_empty() {
+        v.col("waiting", ui.Box { align: .Center, gap: 2.0 }) { mut v =>
+            t.label(mut v, "name", if memory { "Memory by app" } else { "CPU by app" })
+            t.text(mut v, "state", "Measuring…", 10.0, t.dim())
+        }
+        return
+    }
+    let g = open_lines(t, mut v, 3.0)
+    for i in 0..apps.len() {
+        let app = apps[i]
+        let amount = if memory { bytes(app.value) } else { percent(app.value) }
+        let taken = v.measure_text(amount, ui.Font { tabular_digits: true, ..t.type_of(9.0, .Semibold) })
+        v.row_ix(i, ui.Box { w: .Fill, h: points(12.0 * u), gap: 4.0 * u, align: .Center }) { mut v =>
+            v.icon_styled("icon", app.path, ui.Size { w: 11.0 * u, h: 11.0 * u }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+            v.decorative()
+            let name = film.fitted(mut v, app.name, 9.5 * u, .Semibold, room - (18.0 + 11.0 + 4.0 + 6.0) * u - taken)
+            t.text(mut v, "name", name, 9.5, t.fg(), .Semibold)
+            v.spacer("between", .Fill, points(1.0))
+            figures(t, mut v, "amount", amount, 9.0, t.dim(), .Semibold)
+        }
+    }
+    v.end(move g)
+}
+
+/// How hot macOS says the Mac is, where no sensor tells the degrees.
+priv fn heat_word(heat: i64) -> (str, f64) {
+    match heat { 1 => ("WARM", 0.5), 2 => ("HOT", 0.8), 3 => ("MAX", 1.0), _ => ("OK", 0.25) }
+}
+
+/// A gauge of the monitor: a line of time with its ceiling, or a level.
+enum Dial { Line(Vec<f64>, Option<f64>), Level(f64) }
+
+/// Processor, graphics, memory, temperature and fan side by side.
+priv fn State.monitor<M>(s: State, t: film.Tile, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    let now = s.now
+    let wide = (room - 6.0 * u - 4.0) / 5.0
+    v.row("monitor", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(3.0 * u, 0.0) }) { mut v =>
+        column(t, mut v, 0, "CPU", percent(now.cpu), .Line(s.past.cpu.clone(), .Some(1.0)), .Cpu, wide)
+        column(t, mut v, 1, "GPU", if now.gpu is .Some(g) { percent(g) } else { "--" }, .Line(s.past.gpu.clone(), .Some(1.0)), .Gpu, wide)
+        column(t, mut v, 2, "MEM", percent(now.memory()), .Level(now.memory()), .Ram, wide)
+        if now.temperature is .Some(x) {
+            column(t, mut v, 3, "TEMP", degrees(x), .Line(s.past.temperature.clone(), .Some(110.0)), .Temp, wide)
+        } else {
+            let (word, level) = heat_word(now.heat)
+            column(t, mut v, 3, "TEMP", word, .Level(level), .Temp, wide)
+        }
+        if now.fan() is .Some(f) {
+            column(t, mut v, 4, "FAN", "${nearest(f)}", .Level(if now.fan_most > 0.0 { f / now.fan_most } else { 0.0 }), .Down, wide)
+        } else {
+            column(t, mut v, 4, "NET", short_rate(now.down), .Line(s.past.down.clone(), .None), .Down, wide)
+        }
+    }
+}
+
+priv fn column<M>(t: film.Tile, mut v: ui.View<M>, i: u64, name: str, text: str, move dial: Dial, signal: film.Signal, wide: f32) {
+    let u = t.u()
+    if i > 0 {
+        v.row("rule-${i}", ui.Box { w: points(1.0), h: points(t.h.to_f32() - 18.0 * u), style: v.style(ui.Style { bg: .Some(t.faint()) }) }) { mut _v => }
+    }
+    let size = ui.Size { w: wide - 10.0 * u, h: 11.0 * u }
+    v.col("column-${i}", ui.Box { w: points(wide), gap: 2.0 * u, pad: ui.Insets.xy(5.0 * u, 0.0) }) { mut v =>
+        v.row("line", ui.Box { h: points(11.0 * u), align: .Center }) { mut v => t.label(mut v, "name", name) }
+        v.row("reading", ui.Box { h: points(14.0 * u), align: .Center }) { mut v => figures(t, mut v, "value", text, 12.0, t.fg(), .Bold, size.w, COLUMN_LEAST) }
+        match dial {
+            .Line(values, ceiling) => t.sparkline(mut v, "gauge", size, values, film.Spark { color: t.signal(signal), ceiling })
+            .Level(value) => t.meter(mut v, "gauge", size, value, t.signal(signal), 8)
+        }
+    }
+    v.describe_label("${name} ${text}")
+}

@@ -1,0 +1,110 @@
+namespace updates.appcast_tests
+
+const MAC: (i64, i64, i64) = (15, 3, 1)
+
+priv fn feed(items: str) -> str {
+    "<rss xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\"><channel>${items}</channel></rss>"
+}
+
+priv fn read(text: str) -> Option<updates.Newest> { updates.newest(std.bytes.of_str(text).view_of(), MAC) }
+
+/// "version/short" of the newest item, or "none".
+priv fn shown(text: str) -> str {
+    let .Some(n) = read(text) else { return "none" }
+    "${n.version ?? "-"}/${n.short ?? "-"}"
+}
+
+/// The feed of `--updates-check`: both ways to write a version, a trial channel and an item for a macOS
+/// that does not exist yet.
+const FOUR: str = "
+<item><enclosure url=\"https://example.com/a.zip\" sparkle:version=\"120\" sparkle:shortVersionString=\"1.2\"/></item>
+<item><sparkle:version>140</sparkle:version><sparkle:shortVersionString>1.4</sparkle:shortVersionString><enclosure url=\"https://example.com/b.zip\"/></item>
+<item><sparkle:channel>beta</sparkle:channel><enclosure url=\"https://example.com/c.zip\" sparkle:version=\"150\" sparkle:shortVersionString=\"1.5b1\"/></item>
+<item><sparkle:minimumSystemVersion>99.0</sparkle:minimumSystemVersion><enclosure url=\"https://example.com/d.zip\" sparkle:version=\"160\" sparkle:shortVersionString=\"1.6\"/></item>
+"
+
+test "the newest item for everyone that this Mac can run" {
+    assert shown(feed(FOUR)) == "140/1.4"
+    assert shown(feed("<item><sparkle:version>1</sparkle:version><sparkle:minimumSystemVersion>15.3.1</sparkle:minimumSystemVersion></item>")) == "1/-"
+    assert shown(feed("<item><sparkle:version>1</sparkle:version><sparkle:minimumSystemVersion>15.3.2</sparkle:minimumSystemVersion></item>")) == "none"
+    assert shown(feed("")) == "none" && shown(feed("<item><title>1.0</title></item>")) == "none"
+}
+
+test "elements count before the attributes of the enclosure" {
+    assert shown(feed("<item><enclosure sparkle:version=\"1\"/><sparkle:version> 2\n</sparkle:version></item>")) == "2/-"
+    assert shown(feed("<item><sparkle:version>2</sparkle:version><enclosure sparkle:version=\"1\" sparkle:shortVersionString=\"0.1\"/></item>")) == "2/0.1"
+    assert shown(feed("<item><enclosure sparkle:version=\"1\"/><sparkle:version> </sparkle:version></item>")) == "1/-"
+    assert shown(feed("<item><enclosure sparkle:version=\"\"/></item>")) == "/-"
+}
+
+test "of two equal versions the first wins" {
+    assert shown(feed("<item><enclosure sparkle:version=\"2.0\" sparkle:shortVersionString=\"a\"/></item><item><enclosure sparkle:version=\"2\" sparkle:shortVersionString=\"b\"/></item>")) == "2.0/a"
+}
+
+test "text in two pieces, in CDATA and with references" {
+    assert shown(feed("<item><sparkle:version>1&#46;<!-- x -->2<![CDATA[.3]]></sparkle:version></item>")) == "1.2.3/-"
+    assert shown(feed("<item><sparkle:version>1<b/>2</sparkle:version></item>")) == "2/-"
+    assert shown(feed("<item><enclosure sparkle:version=\"1&amp;2\n3\"/></item>")) == "1&2 3/-"
+}
+
+test "a feed cut short anywhere is refused" {
+    let whole = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n${feed(FOUR)}"
+    assert shown(whole) == "140/1.4"
+    for at in 0..whole.len() { assert shown(whole[0..at].clone()) == "none" }
+}
+
+test "a feed that is not well formed is refused" {
+    let item = "<item><sparkle:version>1</sparkle:version>"
+    for bad in [
+        ""
+        "not a feed"
+        "{\"version\": 1}"
+        "<html><body><p>Not found</body></html>"
+        feed("${item}</channel>")
+        feed("${item}</item><item>")
+        feed("${item}<b></i></b></item>")
+        feed("${item}&nbsp;</item>")
+        feed("${item}a & b</item>")
+        feed("${item}&#0;</item>")
+        feed("${item}&#xD800;</item>")
+        feed("${item}&#x110000;</item>")
+        feed("${item}&#;</item>")
+        feed("${item}]]></item>")
+        feed("${item}<b c/></item>")
+        feed("${item}<b c=1/></item>")
+        feed("${item}<b c=\"1\" c=\"2\"/></item>")
+        feed("${item}<b c=\"<\"/></item>")
+        feed("${item}<!-- a -- b --></item>")
+        feed("${item}\u{1}</item>")
+        "${feed("${item}</item>")}<a/>"
+        "${feed("${item}</item>")}text"
+        "text${feed("${item}</item>")}"
+        " <?xml version=\"1.0\"?>${feed("${item}</item>")}"
+        "<?xml?>${feed("${item}</item>")}"
+        "<?xml version=\"2.0\"?>${feed("${item}</item>")}"
+        "<?xml encoding=\"utf-8\"?>${feed("${item}</item>")}"
+        "<?xml version=\"1.0\" encoding=\"klingon\"?>${feed("${item}</item>")}"
+        "<?xml version=\"1.0\" encoding=\"utf-16\"?>${feed("${item}</item>")}"
+        "<?xml version=\"1.0\" standalone=\"maybe\"?>${feed("${item}</item>")}"
+        "<!DOCTYPE rss [<!ENTITY a \"b\">]>${feed("${item}</item>")}"
+        "${feed("${item}</item>")}<!DOCTYPE rss>"
+    ] {
+        assert shown(bad) == "none"
+    }
+}
+
+test "a feed in another encoding" {
+    let text = "<?xml version='1.0' encoding='ISO-8859-1' ?>\r\n<!DOCTYPE rss><!-- x --><item><sparkle:version>1</sparkle:version><sparkle:shortVersionString>1~</sparkle:shortVersionString></item>"
+    let latin = [if b == '~' { 0xe9 } else { b } for b in std.bytes.of_str(text)]
+    assert updates.newest(latin.view_of(), MAC) == Option.Some(updates.Newest { version: .Some("1"), short: .Some("1\u{e9}") })
+    // The same bytes are not UTF-8.
+    let wrong = std.bytes.of_str(text.replace("ISO-8859-1", "utf-8"))
+    for i in 0..wrong.len() { if wrong[i] == '~' { wrong[i] = 0xe9 } }
+    assert updates.newest(wrong.view_of(), MAC).is_none()
+    let wide: Vec<u8> = [0xff, 0xfe]
+    for b in std.bytes.of_str(feed(FOUR)) {
+        wide.push(b)
+        wide.push(0)
+    }
+    assert updates.newest(wide.view_of(), MAC) == Option.Some(updates.Newest { version: .Some("140"), short: .Some("1.4") })
+}

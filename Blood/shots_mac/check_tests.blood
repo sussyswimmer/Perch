@@ -1,0 +1,23 @@
+namespace shots_mac
+
+priv fn spotted(wide: u64, high: u64) -> mac_screen.Picture {
+    mac_screen.Picture { width: wide, height: high, rgba: [(i * 31 % 251).to_u8() for i in 0..wide * high * 4] }
+}
+
+test "a still has every pixel of its display, and a cut the pixels of the still" {
+    let d = place.Display { id: 3, frame: place.Rect { x: 0.0, y: 0.0, w: 300.0, h: 200.0 }, scale: 2.0 }
+    let (lines, well) = judged(d, .Some(spotted(600, 400)))
+    assert well && lines == ["display 3: PASS still 600x400 px for 600x400", "display 3: PASS cut 400x240 px, largest pixel difference 0"]
+    let (small, fine) = judged(d, .Some(spotted(300, 200)))
+    assert !fine && small[0] == "display 3: FAIL still 300x200 px for 600x400"
+    let (none, good) = judged(d, .None)
+    assert !good && none == ["display 3: FAIL no still"]
+}
+
+test "the largest difference between two pictures" {
+    let whole = spotted(20, 10)
+    let .Some(part) = whole.cut(4, 3, 8, 5) else { assert false; return }
+    assert farthest(part, whole, 4, 3) == 0
+    part.rgba[7] = if part.rgba[7] > 100 { part.rgba[7] - 9 } else { part.rgba[7] + 9 }
+    assert farthest(part, whole, 4, 3) == 9
+}

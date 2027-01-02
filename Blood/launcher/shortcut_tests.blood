@@ -1,0 +1,144 @@
+/// Quicklinks. What is typed or copied goes into an address, so hostile text is tried here, and each
+/// answer is the one the Swift app gives.
+namespace launcher
+
+priv const GOOGLE: str = "https://www.google.com/search?q={query}"
+
+/// A disk with one file on it, and a home folder.
+layer Disk.Probe: Disk {
+    fn expanded(path: str) -> str { if path.starts_with("~") { "/Users/max${path[1..path.len()]}" } else { path.clone() } }
+    fn is_there(path: str) -> bool { path == "/Users/max/Notes" || path == "/Applications" }
+}
+
+priv fn link_of(url: str, query: str, copied: str) -> Option<Link> {
+    let s = Shortcut { id: "x", keyword: "x", name: "x", url: url.clone() }
+    let got: Option<Link> = .None
+    provide { Disk.Probe } { got = s.link(query, { => copied.clone() }) }
+    got
+}
+
+priv fn problem_of(keyword: str, url: str) -> str {
+    let s = Shortcut { id: "x", keyword: keyword.clone(), name: "x", url: url.clone() }
+    let got: Option<str> = .None
+    provide { Disk.Probe } { got = s.problem() }
+    got ?? "none"
+}
+
+priv fn web(address: str) -> Option<Link> { .Some(.Web(address.clone())) }
+
+test "typed words stay inside their place in the address" {
+    for (typed, part) in [
+        ("swift arrays", "swift%20arrays"), ("a&b=c#d?e", "a%26b%3Dc%23d%3Fe"), ("\"; rm -rf ~ #", "%22%3B%20rm%20-rf%20~%20%23")
+        ("$(open /)`id`", "%24%28open%20%2F%29%60id%60"), ("' OR 1=1", "%27%20OR%201%3D1")
+        ("</script><script>alert(1)</script>", "%3C%2Fscript%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E")
+        ("%20", "%2520"), ("%", "%25"), ("+", "%2B"), ("héllo", "h%C3%A9llo"), ("日本", "%E6%97%A5%E6%9C%AC"), ("😀", "%F0%9F%98%80")
+        ("a\r\nHost: evil.com", "a%0D%0AHost%3A%20evil.com"), ("\0", "%00"), ("\u{202E}", "%E2%80%AE"), ("\\", "%5C")
+        ("{query}", "%7Bquery%7D"), ("{clipboard}", "%7Bclipboard%7D"), ("../../etc/passwd", "..%2F..%2Fetc%2Fpasswd")
+        ("https://evil.com/", "https%3A%2F%2Fevil.com%2F"), ("@evil.com", "%40evil.com"), ("-_.~", "-_.~")
+        ("!*();:@&=+$,/?#[]", "%21%2A%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D"), ("javascript:alert(1)", "javascript%3Aalert%281%29")
+    ] {
+        assert link_of(GOOGLE, typed, "COPIED") == web("https://www.google.com/search?q=${part}")
+    }
+}
+
+test "a typed {clipboard} is never filled, and copied text is not searched for places" {
+    assert link_of("https://x.com/{query}/{clipboard}", "{clipboard}", "a b&{query}") == web("https://x.com/%7Bclipboard%7D/a%20b%26%7Bquery%7D")
+}
+
+test "2,000 letters of copied text are used at most" {
+    assert link_of("https://x.com/?a={clipboard}", "z", "x".repeat(2100)) == web("https://x.com/?a=${"x".repeat(2000)}")
+}
+
+test "typed words cannot give a link another scheme or another host" {
+    assert link_of("{query}", "https://evil.com", "") == .None
+    assert link_of("{clipboard}", "x", "https://evil.com") == .None
+    assert link_of("https://{query}.x.com/", "evil.com/", "") == web("https://evil.com%2F.x.com/")
+    assert link_of("https://{query}/", "evil.com/x", "") == web("https://evil.com%2Fx/")
+}
+
+test "only web addresses open" {
+    for url in [
+        "javascript:{query}", "file:///etc/{query}", "tel:{query}", "ftp://x.com/{query}", "https:x.com/{query}", "x.com/{query}", "", "data:text/html,{query}"
+        "x-apple.systempreferences:{query}", "https://x.com:80a/{query}", "https://[::1/{query}"
+    ] {
+        assert link_of(url, "1", "") == .None
+    }
+}
+
+test "an address is cleaned as macOS cleans it" {
+    for (url, out) in [
+        ("HTTPS://X.com/{query}", "HTTPS://X.com/1"), ("https:///{query}", "https:///1"), ("http://a@b@c/{query}", "http://a%40b@c/1")
+        ("https://good.com\\@evil.com/{query}", "https://good.com%5C@evil.com/1"), ("https://x.com:/{query}", "https://x.com:/1")
+        ("https://[::1]/{query}", "https://[::1]/1"), ("  https://x.com/{query}  ", "https://x.com/1"), ("https://x.com/\n{query}", "https://x.com/%0A1")
+        ("https://bücher.de/{query}", "https://xn--bcher-kva.de/1")
+    ] {
+        assert link_of(url, "1", "") == web(out)
+    }
+    assert link_of("https://x.com/#{query}", "a#b", "") == web("https://x.com/#a%23b")
+}
+
+test "a path opens only when it is there, and nothing typed goes into it" {
+    assert link_of("~/Notes", "x", "") == .Some(.File("/Users/max/Notes"))
+    assert link_of(" /Applications ", "x", "") == .Some(.File("/Applications"))
+    assert link_of("/nowhere", "x", "") == .None
+    assert link_of("/Users/{query}", "max", "") == .None
+    assert link_of("~/{clipboard}", "max", "Notes") == .None
+}
+
+test "what is wrong with a quicklink is said" {
+    assert problem_of("g", GOOGLE) == "none"
+    assert problem_of("g", "https://x.com") == "none"
+    assert problem_of("g h", "https://x.com") == "A keyword is one word."
+    assert problem_of("", "~/Notes") == "none"
+    assert problem_of("g", "/nowhere") == "Nothing is at that path."
+    assert problem_of("g", "/Users/x/{query}") == "A path cannot take {query} or {clipboard}."
+    for url in ["ftp://x", "javascript:alert(1)", ""] {
+        assert problem_of("g", url) == "The link must start with https:// or http://, or be the path of a file or folder."
+    }
+}
+
+test "the keyword is the first word, in any case" {
+    let all = standard_shortcuts()
+    let .Some((s, query)) = find_shortcut(all, "  G  swift arrays ") else { assert false; return }
+    assert s.name == "Google"
+    assert query == "swift arrays"
+    for typed in ["g", "g ", "g   ", "", " ", "gg x", "x g y"] { assert find_shortcut(all, typed) is .None }
+}
+
+test "a link without a place for words is not searched with" {
+    let all = [Shortcut { id: "1", keyword: "n", name: "Notes", url: "https://x.com" }, Shortcut { id: "2", keyword: "", name: "No key", url: GOOGLE }]
+    assert find_shortcut(all, "n words") is .None
+    assert find_shortcut(all, " words") is .None
+    assert !all[0].is_search()
+    assert standard_shortcuts().all({ s => s.is_search() })
+}
+
+test "the standard quicklinks come back when the saved ones cannot be read" {
+    assert [s.id.clone() for s in standard_shortcuts()] == ["g", "yt", "gh", "w", "maps"]
+    let saved = read_shortcuts(std.bytes.of_str(r#"[{"id":"1","keyword":"x","name":"X","url":"https://x.com"}]"#))
+    assert saved.len() == 1
+    assert saved[0].url == "https://x.com"
+    assert read_shortcuts(std.bytes.of_str("[]")).len() == 0
+    for bad in ["", "{}", r#"[{"id":"1"}]"#, r#"[{"id":1,"keyword":"x","name":"X","url":"u"}]"#] {
+        assert read_shortcuts(std.bytes.of_str(bad)).len() == 5
+    }
+}
+
+test "every byte of typed text is escaped but letters, digits and four marks (seed)" (seed: u64) {
+    let text = ""
+    for i in 0..400u64 {
+        let c = ((seed + 3) * 7919 * (i + 11) * 104729 >> 7) % 0x3000
+        text.push_char(std.text.Char(c.to_u32()))
+    }
+    let out = escape(text)
+    for b in std.bytes.of_str(out) {
+        assert std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' || b == '%'
+    }
+    if !text.starts_with("\u{FEFF}") { assert unescape(out) == .Some(text) }
+}
+
+test "percent escapes are undone as macOS undoes them" {
+    assert unescape("a%20b%C3%A9") == .Some("a bé")
+    assert unescape("a+b") == .Some("a+b")
+    for bad in ["%", "%2", "%zz", "a%C3b", "%FF"] { assert unescape(bad) == .None }
+}

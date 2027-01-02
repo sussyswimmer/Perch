@@ -1,0 +1,87 @@
+/// How a place writes its numbers.
+namespace almanac
+
+@derive(Eq, Show)
+pub struct NumberStyle {
+    /// Between whole numbers and decimals: "." or ",".
+    pub decimal: str = "."
+    /// Between thousands: ",", "." or a space.
+    pub grouping: str = ","
+    pub minus: str = "-"
+}
+
+/// A number with its thousands apart and no more decimals than help: two from a hundred up, and six
+/// below. Halves go to the even digit.
+pub fn show_number(value: f64, style: NumberStyle) -> str {
+    if value != value { return "NaN" }
+    let sign = if value < 0.0 || (value == 0.0 && 1.0 / value < 0.0) { style.minus.clone() } else { "" }
+    if !value.is_finite() { return if value > 0.0 { "+∞" } else { "${sign}∞" } }
+    let places: i64 = if value.abs() >= 100.0 { 2 } else { 6 }
+    // The shortest digits that give the number back, and how many of them stand before the point.
+    let (digits, point) = digits_of(value.abs())
+    let keep = point + places
+    if keep < 0 { digits = []; point = 0 } else if keep < digits.len().to_i64() { point += rounded(mut digits, keep.to_u64()) }
+    let whole = ""
+    for i in 0..std.num.max(point, 0) {
+        if i > 0 && (point - i) % 3 == 0 { whole.push(style.grouping) }
+        whole.push_i64(digit_at(digits, i).to_i64())
+    }
+    if whole.is_empty() { whole.push("0") }
+    let part = ""
+    let end = digits.len()
+    while end > 0 && digits[end - 1] == 0 { end -= 1 }
+    if end > 0 {
+        for i in point..end.to_i64() { part.push_i64(digit_at(digits, i).to_i64()) }
+    }
+    if part.is_empty() { return "${sign}${whole}" }
+    "${sign}${whole}${style.decimal}${part}"
+}
+
+pub fn digit_at(digits: [u8], i: i64) -> u8 { if i < 0 || i >= digits.len().to_i64() { 0 } else { digits[i.to_u64()] } }
+
+/// The digits of a number that is not below zero, and where the decimal point goes among them.
+pub fn digits_of(value: f64) -> (Vec<u8>, i64) {
+    let text = ""
+    std.text.push_f64_shortest(mut text, value)
+    let digits: Vec<u8> = []
+    let point: Option<i64> = .None
+    let power: i64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '.' { point = .Some(digits.len().to_i64()); continue }
+        if b == 'e' { power = power_of(text[i + 1..]); break }
+        digits.push(b - '0')
+    }
+    let at = (point ?? digits.len().to_i64()) + power
+    let lead: u64 = 0
+    while lead < digits.len() && digits[lead] == 0 { lead += 1 }
+    let end = digits.len()
+    while end > lead && digits[end - 1] == 0 { end -= 1 }
+    if end == lead { ([], 0) } else { (digits[lead..end].to_vec(), at - lead.to_i64()) }
+}
+
+/// The power of ten written after an `e`: "+16", "-7" or "16".
+pub fn power_of(text: str) -> i64 {
+    let signed = text.len() > 0 && (text.byte(0) == '+' || text.byte(0) == '-')
+    let size = std.num.parse_i64(if signed { text[1..] } else { text[..] }) catch { _ => 0 }
+    if signed && text.byte(0) == '-' { -size } else { size }
+}
+
+/// Cuts the digits after the first `keep`, with halves to the even digit. Gives 1 when a digit came in front.
+priv fn rounded(mut digits: Vec<u8>, keep: u64) -> i64 {
+    let next = digits[keep]
+    let rest = digits[keep + 1..].any({ d => d != 0 })
+    let odd = keep > 0 && digits[keep - 1] % 2 == 1
+    let up = next > 5 || (next == 5 && (rest || odd))
+    digits.truncate(keep)
+    if !up { return 0 }
+    let i = keep
+    while i > 0 {
+        i -= 1
+        if digits[i] < 9 { digits[i] += 1; return 0 }
+        digits[i] = 0
+    }
+    // Every digit was a nine.
+    digits = [1]
+    1
+}

@@ -1,0 +1,223 @@
+/// What dictation knows, what can happen to it, and what it asks for.
+namespace dictate
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Idle
+    Listening
+    /// The key is up and the microphone is being switched off. The pill still says that it listens.
+    Stopping
+    Writing
+}
+
+/// What the Mac says about the microphone.
+@derive(Copy, Eq, Show)
+pub enum Permission { NotAsked, Refused, Allowed }
+
+/// What the key that is held to speak did, and the keys that matter during a take.
+@derive(Copy, Eq, Show)
+pub enum Key {
+    Pressed
+    /// Another key or a click while it was down: it was a shortcut.
+    Interrupted
+    Released
+    Enter
+    /// Esc, or the key was lost.
+    Cancel
+}
+
+/// The app the words go into.
+@derive(Eq, Show)
+pub struct Target { pub pid: i32 = 0, pub name: str = "", pub path: str = "" }
+
+/// What the Mac says when it is asked.
+@derive(Eq, Show)
+pub struct Stand {
+    /// Perch Listen is inside this copy of Perch.
+    pub helper: bool = true
+    pub installed: bool = false
+    /// Accessibility is given.
+    pub trusted: bool = false
+    pub microphone: Permission = Permission.NotAsked
+}
+
+/// The pill on the displays. Each time is 0 while there is nothing to wait for.
+@derive(Eq, Show)
+pub struct Pill {
+    /// The windows are there, with the pill in them or not.
+    up: bool = false
+    /// The pill is to be seen: it grows in when this turns true, and sinks when it ends.
+    seen: bool = false
+    /// It was called for at this time. The windows come first, so that it grows from where it was hidden.
+    rise_at: f64 = 0.0
+    hide_at: f64 = 0.0
+    /// The windows go once it has sunk.
+    gone_at: f64 = 0.0
+}
+
+pub struct State {
+    pub phase: Phase = Phase.Idle
+    /// How loud it is, from 0 to 1.
+    pub level: f64 = 0.0
+    /// Tapped, not held: the take goes on until Return, another tap of the key, or Esc.
+    pub hands_free: bool = false
+    /// The words have just gone in.
+    pub written: bool = false
+    pub target: Option<Target> = Option.None
+    pill: Pill = Pill {}
+    /// When the key went down, or 0.
+    pressed_at: f64 = 0.0
+    /// Each press that may record has its own number.
+    take: u64 = 0
+    started_at: f64 = 0.0
+    /// When the pill of a held key comes, or 0.
+    show_at: f64 = 0.0
+    /// The recording while it is read, or "". It goes as soon as the answer is there.
+    file: str = ""
+    pub model: Model = Model.Missing
+    /// The folder of the model was looked at.
+    known: bool = false
+    /// The number of the download. Word of an earlier one counts no more.
+    run: u64 = 0
+    pub stand: Stand = Stand {}
+    listener: Listener = Listener {}
+    /// The switch at the last look.
+    was_on: bool = false
+    /// The settings of dictation can be seen.
+    pub sight: bool = false
+    /// The windows have their look and may be shown.
+    pub dressed: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    Key { key: Key, microphone: Permission }
+    /// What the Mac says now.
+    Stand(Stand)
+    /// The same, right after the switch went on.
+    SwitchedOn(Stand)
+    /// The question about Accessibility was answered.
+    Onward { trust: bool }
+    /// The screen is locked, or another person uses the Mac.
+    Away
+    /// Another app came to the front before the words could go in. The clipboard has them, with this count.
+    LeftOnClipboard { count: i64 }
+    NotStarted { take: u64, why: str }
+    /// How loud the microphone is now, as the recorder counts it.
+    Loud(f64)
+    MicrophoneChanged { take: u64 }
+    /// The microphone is off. `file` holds the take, or `trouble` says why it does not.
+    Recorded { take: u64, samples: u64, file: str, trouble: str }
+    /// The helper did not start, or does not hear.
+    HelperBroken { child: u64, why: str }
+    HelperSaid { child: u64, bytes: Vec<u8>, trusted: bool }
+    HelperGone { child: u64 }
+    /// It had ended before the last request came to it.
+    HelperWasGone { child: u64 }
+    /// Something is due.
+    Tick
+    /// Some thirty times a second while the lines move.
+    Beat
+    Dressed
+    /// The settings of dictation came into sight, or left it.
+    Sight(bool)
+    Look
+
+    Fetch
+    Room { free: Option<i64> }
+    Progress { run: u64, share: f64 }
+    Checking { run: u64 }
+    InPlace { run: u64 }
+    NotFetched { run: u64, why: str }
+    FetchCancelled { run: u64 }
+    CancelFetch
+    Remove
+
+    Turn(bool)
+    KeyMenu
+    SetKey(str)
+    AskMicrophone
+    OpenMicrophone
+    AskTrust
+    OpenAddress(str)
+    OpenLicense
+
+    /// For another feature that hears: loads the model while the person speaks.
+    WarmUp
+    /// And reads a recording of its own. The answer is `Ask.Heard` with the same name.
+    Hear { name: str, file: str }
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    /// What the Mac says now: answered with `Stand`, or `SwitchedOn`.
+    Look
+    LookSwitchedOn
+    Record { take: u64 }
+    /// How loud it is: answered with `Loud`.
+    Listen
+    /// Ends the recording and throws it away.
+    Drop
+    /// Ends the recording and keeps it in a file when it is long enough: answered with `Recorded`.
+    Finish { take: u64 }
+    /// The key starts from nothing, as it may have been let go unseen.
+    ResetKey
+    RemoveFile { file: str }
+    /// Puts the words where the cursor is.
+    Put { text: str }
+    StartHelper { child: u64 }
+    SendHelper { child: u64, line: str }
+    StopHelper { child: u64 }
+    /// How much room there is: answered with `Room`.
+    Room
+    Download { run: u64 }
+    StopDownload { run: u64 }
+    RemoveModel
+    AskMicrophone
+    AskTrust
+    OpenLicense
+    /// The words of a recording of another feature, or what went wrong.
+    Heard { name: str, ok: bool, text: str, error: str }
+}
+
+/// Whether the person has dictation switched on.
+pub fn is_on(p: prefs.Table) -> bool { p.flag(prefs.DICTATION_ENABLED) }
+
+/// Whether Swoop may be spoken to. It uses the same helper.
+fn swoop_hears(p: prefs.Table) -> bool { p.flag(prefs.SWOOP_ENABLED) && p.flag(prefs.SWOOP_TALK) }
+
+/// The key was held or tapped and the microphone is on.
+pub fn State.listens(s: State) -> bool { s.phase == .Listening }
+
+/// True while the helper owes an answer, so that somebody has to listen to it.
+pub fn State.waits(s: State) -> bool { s.listener.waits() }
+pub fn State.helper(s: State) -> u64 { s.listener.running() }
+
+/// The windows of the pill are wanted, and may be seen: they have their level.
+pub fn State.is_up(s: State) -> bool { s.pill.up }
+pub fn State.is_dressed(s: State) -> bool { s.dressed }
+
+/// The keys that can be held, by the names they are saved under.
+pub const KEYS: [(str, str); 6] = [
+    ("rightOption", "Right Option ⌥")
+    ("rightCommand", "Right Command ⌘")
+    ("rightControl", "Right Control ⌃")
+    ("function", "Globe 🌐")
+    ("controlOption", "Control and Option ⌃⌥")
+    ("hyper", "Hyper ⌃⌥⇧⌘")
+]
+
+/// The key that is held to speak. A name nobody knows is the usual key.
+pub fn key_of(p: prefs.Table) -> str {
+    let name = p.word(prefs.DICTATION_KEY)
+    if KEYS.any({ k => k.0 == name }) { name } else { "rightCommand" }
+}
+
+fn title_of(key: str) -> str {
+    for (name, title) in KEYS { if name == key { return title.clone() } }
+    ""
+}

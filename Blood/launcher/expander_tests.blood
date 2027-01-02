@@ -1,0 +1,96 @@
+/// Typing a trigger, as the apps around Perch see it.
+namespace launcher
+
+priv fn snippet_of(trigger: str, text: str) -> Snippet { Snippet { id: trigger.clone(), name: .None, text: text.clone(), trigger: trigger.clone() } }
+
+priv fn watching(list: [Snippet]) -> Expander {
+    let e = Expander.new()
+    e.load(list)
+    e
+}
+
+/// Types letters one key at a time, and gives what fired.
+priv fn types(mut e: Expander, text: str) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for c in letters(text) {
+        if e.key_down(1, 0, c) is .Some(h) { out.push(h) }
+        let _ = e.key_up(1)
+    }
+    out
+}
+
+test "a trigger fires on its last letter, which never reaches the app" {
+    let e = watching([snippet_of(";em", "max@example.com")])
+    assert types(mut e, "hi ;em") == [Hit { erase: 2, text: "max@example.com" }]
+    // What was typed before it is forgotten.
+    assert types(mut e, "em").len() == 0
+    assert types(mut e, ";em").len() == 1
+}
+
+test "the longest trigger wins when two end at once" {
+    let e = watching([snippet_of(";a", "short"), snippet_of("x;a", "long")])
+    assert types(mut e, "x;a") == [Hit { erase: 2, text: "long" }]
+    assert types(mut e, ";a") == [Hit { erase: 1, text: "short" }]
+}
+
+test "the key that fired is kept from the app until it is up" {
+    let e = watching([snippet_of(";a", "x")])
+    assert e.key_down(41, 0, ";") == .None
+    assert !e.key_up(41)
+    assert e.key_down(0, 0, "a") is .Some(_)
+    assert e.key_up(0)
+    assert !e.key_up(0)
+}
+
+test "Delete takes back a letter, and a moved cursor forgets all" {
+    let e = watching([snippet_of(";ab", "x")])
+    let _ = types(mut e, ";ax")
+    assert e.key_down(DELETE, 0, "") == .None
+    assert types(mut e, "b").len() == 1
+    for code in [RETURN, TAB, ESCAPE, KEYPAD_ENTER, FORWARD_DELETE, 123, 124, 125, 126, 115, 119, 116, 121] {
+        let _ = types(mut e, ";a")
+        assert e.key_down(code, 0, "") == .None
+        assert types(mut e, "b").len() == 0
+    }
+    let _ = types(mut e, ";a")
+    assert e.key_down(8, COMMAND, "c") == .None
+    assert types(mut e, "b").len() == 0
+    let _ = types(mut e, ";a")
+    e.forget()
+    assert types(mut e, "b").len() == 0
+}
+
+test "⌥ and ⇧ type letters, ⌃ and ⌘ do not" {
+    let e = watching([snippet_of("å;", "x")])
+    assert e.key_down(0, OPTION, "å") == .None
+    assert e.key_down(41, SHIFT, ";") is .Some(_)
+    assert e.key_down(0, OPTION, "å") == .None
+    assert e.key_down(41, CONTROL, ";") == .None
+}
+
+test "snippets that cannot fire are not watched for" {
+    assert watching([snippet_of(";", "x"), snippet_of(";a", ""), snippet_of("; a", "x")]).is_empty()
+    assert !watching([snippet_of(";a", "x")]).is_empty()
+}
+
+test "the erased letters are as many as the app shows" {
+    let e = watching([snippet_of(";😀e\u{301}", "x")])
+    assert types(mut e, ";😀é") == [Hit { erase: 2, text: "x" }]
+}
+
+test "a trigger is taken away before its text comes" {
+    assert replacing(2, "") == [.Erase, .Wait(1500), .Erase, .Wait(1500)]
+    assert replacing(1, "hi") == [.Erase, .Wait(1500), .Wait(12000), .Type("hi"), .Wait(2500)]
+}
+
+test "short text of one line is typed and other text is pasted" {
+    assert putting("a".repeat(160)).len() == 20
+    assert putting("a".repeat(161)) == [.Paste("a".repeat(161))]
+    for end in ["\n", "\r", "\r\n", "\u{2028}", "\u{85}"] { assert putting("a${end}b") == [.Paste("a${end}b")] }
+    assert putting("").len() == 0
+}
+
+test "16 units are typed at once, and no character is cut in two" {
+    assert typing("${"a".repeat(15)}😀b") == [.Type("a".repeat(15)), .Wait(2500), .Type("😀b"), .Wait(2500)]
+    assert typing("${"a".repeat(14)}😀b") == [.Type("${"a".repeat(14)}😀"), .Wait(2500), .Type("b"), .Wait(2500)]
+}

@@ -1,0 +1,226 @@
+namespace trays
+
+const FOLDER: str = "/Users/ada/Library/Application Support/Perch"
+
+fn well(r: Result<str, str>) -> str { match r { .Ok(text) => text.clone(), .Err(_) => "" } }
+fn added(text: str) -> str { well(hooked(text, .None, FOLDER, true)) }
+fn removed(text: str) -> str { well(hooked(text, .None, FOLDER, false)) }
+
+/// Settings in many hands: what stands there, and whether taking the hooks out again gives every byte
+/// back even without the copy. It does not where a part was there but empty, since an empty one goes.
+fn forms() -> Vec<(str, bool)> {
+    [
+        ("{}", true), ("{}\n", true), (" {} ", true), ("{ }", false), ("{\n}\n", false), ("{\n\n  \n}", false)
+        ("{\"a\":1}", true), ("{\"a\": 1, \"b\": [1, 2]}\n", true), ("{ \"a\" : 1 }", true), ("{\"a\": 1,\n \"b\": 2}", true)
+        ("{\n  \"model\": \"x\"\n}\n", true), ("{\n  \"model\": \"x\"\n}", true), ("{\n\t\"model\": \"x\",\n\t\"env\": {\n\t\t\"A\": \"1\"\n\t}\n}\n", true)
+        ("{\r\n    \"model\": \"x\"\r\n}\r\n", true), ("{\n\"model\": \"x\"\n}\n", true), ("{\n  \"model\": \"x\"   \n\n\n}  \n\n", true)
+        ("\u{FEFF}{\n  \"model\": \"x\"\n}\n", true)
+        ("{\n  \"hooks\": {}\n}\n", false), ("{\n  \"hooks\": {\n  }\n}\n", false), ("{\"hooks\":{\"Stop\":[]}}", false)
+        ("{\n  \"hooks\": {\n    \"Stop\": []\n  }\n}\n", false)
+        ("{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          { \"type\": \"command\", \"command\": \"say done\" }\n        ]\n      }\n    ]\n  },\n  \"z\": null\n}\n", true)
+        ("{\n  \"hooks\": {\n    \"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"x\"}]}]\n  }\n}\n", true)
+        ("{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"a\"}]}],\"Notification\":[1,\"odd\",null]}}", true)
+        ("{\n  \"text\": \"a \\\"quoted\\\" } ] , \\u00e9 \\\\\",\n  \"n\": -1.50e+10,\n  \"deep\": [[[{\"x\": [{}]}]]],\n  \"hooks \": 3\n}\n", true)
+        ("{\"a\": 1, \"a\": 2}", true), ("{\n  \"name\": \"Jos\u{E9} \u{1F600}\",\n  \"b\": true\n}\n", true)
+        // Two parts of one name: the last one counts, and the first one stays.
+        ("{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": []\n      }\n    ]\n  },\n  \"hooks\": {\n    \"X\": []\n  }\n}\n", true)
+    ]
+}
+
+test "hooks go in and come out, and every other byte stays" {
+    for (text, alone) in forms() {
+        let with = added(text)
+        assert with != "" && with != text && has_hooks(with) && !has_hooks(text)
+        assert root_of(with) is .Some(_)
+        // Everything that was there is still there, in its order.
+        let at = 0u64
+        for i in 0..with.len() { if at < text.len() && with.byte(i) == text.byte(at) { at += 1 } }
+        assert at == text.len()
+        // A second time changes nothing.
+        assert added(with) == with
+        assert hooked(with, .Some(text.clone()), FOLDER, false) == .Ok(text.clone())
+        let out = removed(with)
+        assert !has_hooks(out)
+        if alone { assert out == text }
+        assert removed(text) == text
+    }
+}
+
+test "hooks added to a file as Claude Code writes it" {
+    assert added("{\n  \"model\": \"x\"\n}\n") == r#"{
+  "model": "x",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/ada/Library/Application Support/Perch/claude-hook.sh\" working"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/ada/Library/Application Support/Perch/claude-hook.sh\" notify"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/ada/Library/Application Support/Perch/claude-hook.sh\" done"
+          }
+        ]
+      }
+    ]
+  }
+}
+"#
+    assert added("{\"a\":1}") == r#"{"a":1,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"\"/Users/ada/Library/Application Support/Perch/claude-hook.sh\" working"}]}],"Notification":[{"hooks":[{"type":"command","command":"\"/Users/ada/Library/Application Support/Perch/claude-hook.sh\" notify"}]}],"Stop":[{"hooks":[{"type":"command","command":"\"/Users/ada/Library/Application Support/Perch/claude-hook.sh\" done"}]}]}}"#
+}
+
+test "settings that are not one JSON object are never changed" {
+    for text in [
+        "", " ", "null", "[]", "1", "\"{}\"", "{", "{\"a\":1", "{\"a\":1}}", "{\"a\":1} x", "{\"a\":1,}", "{'a':1}", "{a:1}", "{\"a\":1 \"b\":2}"
+        "// mine\n{}", "{\n  // mine\n  \"a\": 1\n}", "{\"a\": /* x */ 1}", "{\"a\": 01}", "{\"a\": \"line\nbreak\"}", "{\"a\": NaN}", "{\"a\": \"\\x\"}", "{\"a\": tru}"
+    ] {
+        assert hooked(text, .None, FOLDER, true) == .Err(NOT_JSON)
+        assert hooked(text, .Some("{}"), FOLDER, false) == .Err(NOT_JSON)
+        assert !has_hooks(text)
+    }
+}
+
+test "hooks of a form Perch does not know stay as they are" {
+    for text in ["{\"hooks\": []}", "{\"hooks\": null}", "{\"hooks\": \"x\"}", "{\"hooks\": {\"Stop\": {}}}", "{\"hooks\": {\"Notification\": null}}", "{\"hooks\": {\"UserPromptSubmit\": \"x\"}}"] {
+        assert hooked(text, .None, FOLDER, true) == .Err(ODD_HOOKS)
+        assert hooked(text, .None, FOLDER, false) == .Ok(text.clone())
+    }
+}
+
+test "only Perch's own hooks are taken out" {
+    let ours = "{\"type\":\"command\",\"command\":\"\\\"/old/Perch/claude-hook.sh\\\" done\"}"
+    let theirs = "{\"type\":\"command\",\"command\":\"say hi\"}"
+    // In an entry with a hook of the person's, only the one goes.
+    assert removed("{\"hooks\":{\"Stop\":[{\"hooks\":[${theirs}, ${ours}]}]}}") == "{\"hooks\":{\"Stop\":[{\"hooks\":[${theirs}]}]}}"
+    assert removed("{\"hooks\":{\"Stop\":[{\"hooks\":[${ours}, ${theirs}]}]}}") == "{\"hooks\":{\"Stop\":[{\"hooks\":[${theirs}]}]}}"
+    // Entries of Perch's in the middle, and something else behind them.
+    assert removed("{\"hooks\":{\"Stop\":[{\"hooks\":[${ours}]}, {\"hooks\":[${theirs}]}]}, \"b\": 2}") == "{\"hooks\":{\"Stop\":[{\"hooks\":[${theirs}]}]}, \"b\": 2}"
+    assert removed("{\"a\": 1, \"hooks\":{\"Stop\":[{\"hooks\":[${ours}]}]}, \"b\": 2}") == "{\"a\": 1, \"b\": 2}"
+    assert removed("{\"hooks\":{\"Stop\":[{\"hooks\":[${ours}]}]}, \"b\": 2}") == "{\"b\": 2}"
+    // Written with other escapes it is the same hook.
+    assert removed("{\"hooks\":{\"Stop\":[{\"hooks\":[{\"command\":\"\\\"/x/\\u0050erch\\/claude-hook.sh\\\" done\"}]}]}}") == "{}"
+    // A word like it somewhere else is not a hook.
+    let text = "{\"note\": \"Perch/claude-hook.sh\", \"hooks\": {\"Stop\": [\"Perch/claude-hook.sh\", {\"command\": \"Perch/claude-hook.sh\"}]}}"
+    assert !has_hooks(text) && removed(text) == text
+    // For another event the person put it there, so it stays, as in the Swift app.
+    let other = "{\"hooks\":{\"PreToolUse\":[{\"hooks\":[${ours}]}]}}"
+    assert has_hooks(other) && removed(other) == other
+}
+
+test "hooks from an older place are replaced" {
+    let old = added("{\n  \"a\": 1\n}\n").replace("/Users/ada/Library/Application Support/Perch", "/old/Perch")
+    let new = added(old)
+    assert new == added("{\n  \"a\": 1\n}\n") && !new.contains("/old/")
+    // One of the three is missing.
+    let less = without_one(new) ?? ""
+    assert less != new && has_hooks(less) && !stands_right(less, FOLDER)
+    assert stands_right(added(less), FOLDER) && removed(added(less)) == "{\n  \"a\": 1\n}\n"
+}
+
+test "what was written after the hooks were added stays" {
+    let before = "{\n  \"a\": 1\n}\n"
+    let after = added(before).replace("\"a\": 1", "\"a\": 2, \"c\": [ ]")
+    assert hooked(after, .Some(before.clone()), FOLDER, false) == .Ok("{\n  \"a\": 2, \"c\": [ ]\n}\n")
+    // A copy that has the hooks already, as after a second change, is not what to go back to.
+    assert hooked(added(before), .Some(added(before)), FOLDER, false) == .Ok(before.clone())
+    assert hooked(added(before), .Some("not json"), FOLDER, false) == .Ok(before.clone())
+}
+
+// --- The file ---------------------------------------------------------------------------------------
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+fn said(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "(nothing)" } }
+
+test "the settings on disk" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let home = place.path().clone()
+        let dir = "${home}/Library/Application Support/Perch"
+        let path = settings_path(home)
+        // None yet: taking out writes nothing, adding writes them and the script.
+        assert set_hooks(home, dir, false) == Hooked { on: false, note: .Some("Hooks removed") }
+        assert !there(path) && !there("${home}/.claude")
+        assert set_hooks(home, dir, true) == Hooked { on: true, note: .Some("Hooks added. New sessions only.") }
+        assert said(path) == first_settings(dir) && !there(backup_path(home))
+        assert said("${dir}/${HOOK_SCRIPT}") == HOOK_SOURCE && std.sys.Fs.stat("${dir}/${HOOK_SCRIPT}")?.mode & 0o777 == 0o755
+        assert set_hooks(home, dir, false).on == false && said(path) == "{}\n"
+        for (text, _) in forms() {
+            std.sys.Fs.write(path, std.bytes.of_str(text))?
+            assert set_hooks(home, dir, true).on && said(backup_path(home)) == text
+            assert set_hooks(home, dir, false) == Hooked { on: false, note: .Some("Hooks removed") }
+            assert said(path) == text
+        }
+    }
+}
+
+test "settings that cannot be read are never written" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let home = place.path().clone()
+        let dir = "${home}/Perch"
+        let path = settings_path(home)
+        std.sys.Fs.make_dir_all("${home}/.claude")?
+        let broken: [Vec<u8>] = [std.bytes.of_str("{\"a\": 1,}"), [], [0xFF, 0xFE, 0x7B, 0x00, 0x7D, 0x00], [0x7B, 0x22, 0xC3, 0x22, 0x3A, 0x31, 0x7D]]
+        for bytes in broken {
+            std.sys.Fs.write(path, bytes.clone())?
+            for on in [true, false] { assert set_hooks(home, dir, on) == Hooked { on: false, note: .Some(NOT_JSON) } }
+            assert std.sys.Fs.read(path)? == bytes
+            assert !there(backup_path(home)) && !there("${dir}/${HOOK_SCRIPT}")
+        }
+        // A folder in its place, and a link that leads nowhere.
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.make_dir_all(path)?
+        assert set_hooks(home, dir, true).note == .Some(NOT_JSON) && there(path)
+        std.sys.Fs.remove_tree(path)?
+        std.sys.Fs.symlink("${home}/nowhere", path)?
+        assert set_hooks(home, dir, true).note == .Some(NOT_JSON) && !there("${home}/nowhere")
+    }
+}
+
+test "settings that are a link stay one, and keep who may read them" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let home = place.path().clone()
+        let real = "${home}/dotfiles/claude.json"
+        assert write_file(real, "{\n  \"a\": 1\n}\n", 0o600) is .None
+        std.sys.Fs.make_dir_all("${home}/.claude")?
+        std.sys.Fs.symlink("../dotfiles/claude.json", settings_path(home))?
+        assert set_hooks(home, "${home}/Perch", true).on && has_hooks(said(real))
+        assert std.sys.Fs.stat(settings_path(home))?.kind is std.sys.FileKind.Symlink
+        assert std.sys.Fs.stat(real)?.mode & 0o777 == 0o600 && std.sys.Fs.stat(backup_path(home))?.mode & 0o777 == 0o600
+        assert !set_hooks(home, "${home}/Perch", false).on && said(real) == "{\n  \"a\": 1\n}\n"
+    }
+}
+
+test "without a copy nothing is changed" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let home = place.path().clone()
+        assert write_file(settings_path(home), "{}\n", 0o644) is .None
+        // Something in the place of the copy that a file cannot take.
+        std.sys.Fs.make_dir_all("${backup_path(home)}/x")?
+        let told = set_hooks(home, "${home}/Perch", true)
+        assert !told.on && (told.note ?? "").starts_with(NOT_WRITTEN) && said(settings_path(home)) == "{}\n"
+    }
+}

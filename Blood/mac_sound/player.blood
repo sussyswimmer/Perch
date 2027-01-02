@@ -1,0 +1,168 @@
+/// What Spotify and Music play, read from what they answer.
+namespace mac_sound
+
+/// The two players Perch knows, in the order it asks them.
+@derive(Copy, Eq, Show)
+pub enum Player { Spotify, Music }
+
+pub const PLAYERS: [Player; 2] = [.Spotify, .Music]
+
+pub fn Player.id(p: Player) -> str { match p { .Spotify => "com.spotify.client", .Music => "com.apple.Music" } }
+pub fn Player.name(p: Player) -> str { match p { .Spotify => "Spotify", .Music => "Music" } }
+
+/// The player with this bundle identifier.
+pub fn player_of(id: str) -> Option<Player> {
+    for p in PLAYERS { if p.id() == id { return .Some(p) } }
+    .None
+}
+
+@derive(Eq, Show)
+pub struct Now {
+    pub title: str
+    pub artist: str
+    pub playing: bool
+    pub player: Player
+    /// Where the cover is, always https. Nothing for Music, which hands over the picture itself.
+    pub artwork: str = ""
+    pub shuffle: bool = false
+    /// Seconds. Zero when the player does not say.
+    pub duration: f64 = 0.0
+    pub album: str = ""
+    /// The player's own volume, 0 to 100.
+    pub volume: f64 = 50.0
+    /// Whether the track is a favorite. `None` where the player does not say (Spotify).
+    pub liked: Option<bool> = .None
+}
+
+/// The same for as long as the same track plays.
+pub fn Now.track_key(n: Now) -> str { "${n.player.id()}\t${n.title}\t${n.artist}" }
+
+/// A player's state and how far into the track it is, in seconds.
+@derive(Eq, Show)
+pub struct Reading { pub now: Now, pub position: f64 }
+
+/// The sign between two answers. It cannot be typed into a title, so a title cannot pass for
+/// another field.
+priv const SEPARATOR: str = "\u{1F}"
+priv const LONGEST_TRACK: f64 = 86400.0
+priv const MOST: f64 = 86400000.0
+
+priv fn cover_line(p: Player) -> str { match p { .Spotify => "set u to artwork url of current track", .Music => "set u to \"\"" } }
+
+priv fn shuffle_word(p: Player) -> str { match p { .Spotify => "shuffling", .Music => "shuffle enabled" } }
+
+priv fn favorite_lines(p: Player) -> str {
+    match p { .Spotify => "", .Music => "try\nset f to (favorited of current track as text)\nend try" }
+}
+
+/// The script that asks a player everything at once. It never opens the player.
+pub fn query_source(p: Player) -> str {
+    """
+    if application id "${p.id()}" is not running then return ""
+    tell application id "${p.id()}"
+        try
+            set t to name of current track
+            set a to artist of current track
+            set s to (player state as text)
+            ${cover_line(p)}
+            set p to (player position as text)
+            set d to (duration of current track as text)
+            set h to (${shuffle_word(p)} as text)
+            -- A stream or an advertisement can lack these; the track still counts.
+            set al to ""
+            try
+                set al to (album of current track as text)
+            end try
+            set v to "50"
+            try
+                set v to (sound volume as text)
+            end try
+            set f to ""
+            ${favorite_lines(p)}
+            -- The unit separator cannot be typed into a title, so a title cannot pass for another field.
+            set x to (ASCII character 31)
+            return t & x & a & x & s & x & u & x & p & x & d & x & h & x & al & x & v & x & f
+        on error
+            return ""
+        end try
+    end tell
+    """
+}
+
+/// The field at `i`, or nothing.
+priv fn field(parts: [str], i: u64) -> str { if i < parts.len() { parts[i].clone() } else { "" } }
+
+/// A number a player wrote the way the system language does, so a comma may be the decimal mark.
+/// What a player reports is not trusted to be a sane number.
+priv fn number(parts: [str], i: u64) -> f64 {
+    let x = std.num.parse_f64(field(parts, i).replace(",", ".")) ?? 0.0
+    if x.is_finite() { std.num.clamp(x, 0.0, MOST) } else { 0.0 }
+}
+
+/// Reads the answer to `query_source`. `None` when the player has no track.
+pub fn parse_answer(p: Player, answer: str) -> Option<Reading> {
+    if answer == "" { return .None }
+    let parts = std.text.split(answer, SEPARATOR)
+    if parts.len() < 3 { return .None }
+    // Spotify gives the length in milliseconds, Music in seconds.
+    let length = if p == .Spotify { number(parts, 5) / 1000.0 } else { number(parts, 5) }
+    let cover = field(parts, 3)
+    let liked = field(parts, 9)
+    let now = Now {
+        title: field(parts, 0)
+        artist: field(parts, 1)
+        playing: field(parts, 2) == "playing"
+        player: p
+        artwork: if cover.starts_with("https://") { cover } else { "" }
+        shuffle: field(parts, 6) == "true"
+        duration: std.num.min(length, LONGEST_TRACK)
+        album: field(parts, 7)
+        volume: if parts.len() > 8 { std.num.min(number(parts, 8), 100.0) } else { 50.0 }
+        liked: if liked == "" { .None } else { .Some(liked == "true") }
+    }
+    .Some(Reading { now, position: std.num.min(number(parts, 4), LONGEST_TRACK) })
+}
+
+/// What a player can be told.
+@derive(Copy, Eq, Show)
+pub enum Command {
+    PlayPause
+    Next
+    Previous
+    /// Shuffle on when it was off, and off when it was on.
+    Shuffle
+    /// Marks the track as a favorite, or takes the mark away. Music only.
+    Like { on: bool }
+    /// The player's own volume, 0 to 100.
+    Volume { level: f64 }
+    /// Seconds from the start of the track.
+    Seek { to: f64 }
+}
+
+/// A command in the player's words.
+pub fn statement(p: Player, c: Command) -> str {
+    match c {
+        .PlayPause => "playpause"
+        .Next => "next track"
+        .Previous => "previous track"
+        .Shuffle => "set ${shuffle_word(p)} to not ${shuffle_word(p)}"
+        .Like { on } => "set favorited of current track to $on"
+        .Volume { level } => "set sound volume to ${std.num.clamp(level, 0.0, 100.0).round().to_i64()}"
+        .Seek { to } => "set player position to ${std.num.clamp(to, 0.0, LONGEST_TRACK).to_i64()}"
+    }
+}
+
+/// The script for a command. Its own check keeps a late click from opening the player.
+pub fn command_source(p: Player, c: Command) -> str {
+    "if application id \"${p.id()}\" is running then tell application id \"${p.id()}\" to ${statement(p, c)}"
+}
+
+/// What a media key asks of a player. `None` for any other key.
+pub fn command_of_key(code: i64) -> Option<Command> {
+    match code {
+        PLAY_KEY => .Some(.PlayPause)
+        NEXT_KEY | FAST_KEY => .Some(.Next)
+        PREVIOUS_KEY | REWIND_KEY => .Some(.Previous)
+        _ => .None
+    }
+}

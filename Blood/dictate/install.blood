@@ -1,0 +1,92 @@
+/// A downloaded model put in its place: looked at, unpacked beside the old one, and only then exchanged.
+namespace dictate
+
+/// So much of the download is read at a time.
+priv const CHUNK: u64 = 8_388_608
+
+/// What became of unpacking.
+@derive(Eq, Show)
+pub enum Unpacked {
+    Done
+    /// The program ran and said no.
+    Refused
+    /// It could not run at all, and why.
+    NotRun(str)
+}
+
+priv fn reason(e: std.sys.IoError) -> str { "${std.sys.IoKind.message(e.kind)}." }
+
+/// The sum over a file, piece by piece, or nothing when it cannot be read.
+pub fn sum_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    let length = (std.sys.Fs.stat(path) catch { _ => return .None }).len
+    let fd = std.sys.Fs.open_os(std.path.OsPath.from_str(path), .Read) catch { _ => return .None }
+    let sum = std.crypto.Sha256.new()
+    let at: u64 = 0
+    while at < length {
+        let size = std.num.min(CHUNK, length - at)
+        let bytes = std.sys.Fs.read_exact_at(fd, at, size) catch { _ => { std.sys.Fs.close_quiet(move fd); return .None } }
+        sum.update(bytes)
+        at += size
+    }
+    std.sys.Fs.close_quiet(move fd)
+    let digest = sum.finish()
+    .Some(std.enc.hex_str(digest))
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// Whether the model lies there whole.
+pub fn is_installed(support: str) -> bool needs { std.sys.Fs } {
+    let folder = model_folder(support)
+    is_there("${folder}/${MARK}") && has_parts(folder)
+}
+
+priv fn has_parts(folder: str) -> bool needs { std.sys.Fs } {
+    for part in PARTS { if !is_there("${folder}/${part}") { return false } }
+    true
+}
+
+/// Puts the model from the download `zip` in place, and says what went wrong, if anything did. `expected` is
+/// the sum the download must have, `mark` a name nobody else uses. Until the new model is in place the old
+/// one stays, and it comes back when the new one does not get there.
+pub fn install(zip: str, support: str, expected: str, mark: str, unpack: |str, str| -> Unpacked) -> Option<str> needs { std.sys.Fs } {
+    let .Some(sum) = sum_of(zip) else { return .Some("The download could not be read.") }
+    if sum != expected { return .Some("The download is not the model Perch expects, so it was thrown away.") }
+    let staging = "${speech_folder(support)}/.unpack-${mark}"
+    let trouble = unpack_and_exchange(zip, support, staging, mark, { from, to => unpack(from, to) })
+    std.sys.Fs.remove_tree(staging) catch { _ => {} }
+    trouble
+}
+
+priv fn unpack_and_exchange(zip: str, support: str, staging: str, mark: str, unpack: |str, str| -> Unpacked) -> Option<str> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(staging) catch { e => return .Some("Perch could not make a folder for the model. ${reason(e)}") }
+    match unpack(zip, staging) {
+        .Done => {}
+        .Refused => return .Some("The model could not be unpacked.")
+        .NotRun(why) => return .Some("The model could not be unpacked. ${why}")
+    }
+    let unpacked = "${staging}/${MODEL}"
+    if !has_parts(unpacked) { return .Some("The model could not be unpacked.") }
+    let here = model_folder(support)
+    let old = "${speech_folder(support)}/.old-${mark}"
+    if is_there(here) {
+        std.sys.Fs.rename(here, old) catch { e => return .Some("The model could not be put in place. ${reason(e)}") }
+    }
+    if place(unpacked, here) is .Some(why) {
+        std.sys.Fs.remove_tree(here) catch { _ => {} }
+        if is_there(old) { std.sys.Fs.rename(old, here) catch { _ => {} } }
+        return .Some("The model could not be put in place. ${why}")
+    }
+    std.sys.Fs.remove_tree(old) catch { _ => {} }
+    .None
+}
+
+priv fn place(from: str, to: str) -> Option<str> needs { std.sys.Fs } {
+    std.sys.Fs.rename(from, to) catch { e => return .Some(reason(e)) }
+    let nothing: Vec<u8> = []
+    std.sys.Fs.write("${to}/${MARK}", nothing) catch { e => return .Some(reason(e)) }
+    .None
+}
+
+/// Takes the model off this Mac.
+pub fn remove_model(support: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(model_folder(support)) catch { _ => {} } }

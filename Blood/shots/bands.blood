@@ -1,0 +1,88 @@
+/// A thick line cut into flat pieces that do not lie on each other. A see-through marker stays as
+/// light where its line crosses itself as everywhere else, as it does in the finished file.
+namespace shots
+
+/// A piece of one height: from `left` to `right` at its upper edge and at its lower edge.
+@derive(Copy, Eq, Show)
+pub struct Band { pub y: f64, pub high: f64, pub left: f64, pub right: f64, pub low_left: f64, pub low_right: f64 }
+
+/// More pieces than this, and they get higher.
+priv const MOST_ROWS: f64 = 400.0
+
+/// The pieces of the line through `points` with round ends, `half` to each side, from the top down.
+pub fn bands(points: [Spot], half: f64, step: f64) -> Vec<Band> {
+    let out: Vec<Band> = []
+    if points.is_empty() || half <= 0.0 { return out }
+    let (top, end) = (points[0].y, points[0].y)
+    for p in points { top = top.min(p.y); end = end.max(p.y) }
+    top -= half
+    end += half
+    let rows = ((end - top) / step.max(0.1)).ceil().clamp(1.0, MOST_ROWS)
+    let high = (end - top) / rows
+    let above = spans(points, half, top)
+    for i in 0..rows.to_u64() {
+        let y = top + i.to_f64() * high
+        let below = spans(points, half, y + high)
+        if above.len() == below.len() && !above.is_empty() {
+            for k in 0..above.len() { out.push(Band { y, high, left: above[k].0, right: above[k].1, low_left: below[k].0, low_right: below[k].1 }) }
+        } else {
+            for m in spans(points, half, y + high / 2.0) { out.push(Band { y, high, left: m.0, right: m.1, low_left: m.0, low_right: m.1 }) }
+        }
+        above = move below
+    }
+    out
+}
+
+/// Where a level line is inside of the thick line, from the left.
+priv fn spans(points: [Spot], half: f64, y: f64) -> Vec<(f64, f64)> {
+    let all: Vec<(f64, f64)> = []
+    if points.len() == 1 { if round_end(points[0], half, y) is .Some(s) { all.push(s) } }
+    for i in 1..points.len() { if piece(points[i - 1], points[i], half, y) is .Some(s) { all.push(s) } }
+    all.sort_by({ a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    let out: Vec<(f64, f64)> = []
+    for s in all {
+        let n = out.len()
+        if n > 0 && s.0 <= out[n - 1].1 { out[n - 1] = (out[n - 1].0, out[n - 1].1.max(s.1)) } else { out.push(s) }
+    }
+    out
+}
+
+priv fn round_end(p: Spot, half: f64, y: f64) -> Option<(f64, f64)> {
+    let d = (y - p.y).abs()
+    if d > half { return .None }
+    let w = std.f64.sqrt((half * half - d * d).max(0.0))
+    .Some((p.x - w, p.x + w))
+}
+
+/// One straight piece with its two round ends. It bulges nowhere inwards, so it is one span.
+priv fn piece(a: Spot, b: Spot, half: f64, y: f64) -> Option<(f64, f64)> {
+    let out: Option<(f64, f64)> = .None
+    for end in [round_end(a, half, y), round_end(b, half, y)] { if end is .Some(s) { out = .Some(wider(out, s.0, s.1)) } }
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let length = std.f64.sqrt(dx * dx + dy * dy)
+    if length < 0.000001 { return out }
+    let (nx, ny) = (0.0 - dy / length * half, dx / length * half)
+    let corners = [Spot { x: a.x + nx, y: a.y + ny }, Spot { x: b.x + nx, y: b.y + ny }, Spot { x: b.x - nx, y: b.y - ny }, Spot { x: a.x - nx, y: a.y - ny }]
+    for i in 0..4u64 {
+        let (p, q) = (corners[i], corners[(i + 1) % 4])
+        if (p.y - y) * (q.y - y) > 0.0 || p.y == q.y { continue }
+        let x = p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y)
+        out = .Some(wider(out, x, x))
+    }
+    out
+}
+
+priv fn wider(s: Option<(f64, f64)>, left: f64, right: f64) -> (f64, f64) { if s is .Some(o) { (o.0.min(left), o.1.max(right)) } else { (left, right) } }
+
+priv fn corner(x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new(x.to_f32(), y.to_f32()) }
+
+/// The marks of one canvas can have this many pieces.
+pub const BANDS: u64 = 60
+
+/// Draws a piece. The edges it shares with its neighbors are not softened, so no seam shows.
+pub fn draw_band(mut c: ui.canvas.Ctx, b: Band, ink: ui.Color) {
+    let (a, q) = (corner(b.left, b.y), corner(b.right, b.y))
+    let (d, e) = (corner(b.low_left, b.y + b.high), corner(b.low_right, b.y + b.high))
+    c.tri_solid(a, q, e, ink, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA)
+    c.tri_solid(a, e, d, ink, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC)
+}

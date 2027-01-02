@@ -1,0 +1,61 @@
+/// Names for the files the tools make. What is there already is never written over.
+namespace trays
+
+/// The results of the shelf's actions. Nothing is written beside the originals.
+pub fn output_folder(dir: str) -> str { "$dir/Shelf Output" }
+
+/// The `count`th name to try: "Plan.zip", "Plan 2.zip".
+fn numbered(folder: str, stem: str, ending: str, count: i64) -> str {
+    if count <= 1 { "$folder/$stem.$ending" } else { "$folder/$stem $count.$ending" }
+}
+
+priv const TRIES: i64 = 10_000
+
+/// A name no file has. For what has to write its file itself, such as a recording.
+pub fn free_name(folder: str, stem: str, ending: str) -> str needs { std.sys.Fs } {
+    for count in 1..TRIES {
+        let path = numbered(folder, stem, ending, count)
+        // A link that leads nowhere is there as well.
+        let _ = std.sys.Fs.stat(path) catch { _ => return path }
+    }
+    numbered(folder, stem, ending, TRIES)
+}
+
+/// The same for a whole path: itself, or its name with a number.
+pub fn free_path(path: str) -> str needs { std.sys.Fs } { free_name(folder_of(path), stem_of(path), ending_of(path)) }
+
+/// Gives a finished file its name: the first that is free. The name is taken before the file moves, so
+/// whatever else appears there in the meantime is not replaced. Gives back where the file is now.
+pub fn settle(made: str, folder: str, stem: str, ending: str) -> Option<str> needs { std.sys.Fs } {
+    for count in 1..TRIES {
+        let path = numbered(folder, stem, ending, count)
+        let mine = take_name(path) catch { _ => return .None }
+        if !mine { continue }
+        std.sys.Fs.rename(made, path) catch { _ => {
+            std.sys.Fs.remove(path) catch { _ => {} }
+            return .None
+        } }
+        return .Some(path)
+    }
+    .None
+}
+
+/// Puts an empty file there. False when something is there already.
+priv fn take_name(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_os(std.path.OsPath.from_str(path), .CreateNew) catch { e => { if e.kind is .Exists { return false }; fail e } }
+    std.sys.Fs.close(move file)?
+    true
+}
+
+/// A hidden name in a folder, for a file that is still being made.
+pub fn hidden_name(folder: str, mark: str, ending: str) -> str { "$folder/.perch-$mark.$ending" }
+
+priv fn two_digits(n: i64) -> str { almanac.padded(n, 2) }
+
+/// Where a recording goes, in the same form as ever: the day and the time in UTC.
+pub fn recording_name(now: f64) -> str {
+    let all = now.floor().to_i64()
+    let day = almanac.Civil.from_days(all.div_floor(almanac.DAY_SECONDS))
+    let second = all.rem_floor(almanac.DAY_SECONDS)
+    "Perch Recording ${day.year}-${two_digits(day.month)}-${two_digits(day.day)}T${two_digits(second / 3600)}.${two_digits(second / 60 % 60)}.${two_digits(second % 60)}"
+}

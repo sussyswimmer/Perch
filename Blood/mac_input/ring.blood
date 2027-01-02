@@ -1,0 +1,137 @@
+/// The gate of the window ring: whether its trigger is held, and which keys and clicks are the ring's.
+namespace mac_input
+
+pub struct RingRules {
+    pub on: bool = false
+    pub trigger: Trigger = .RightOption
+    /// The keys that choose while the trigger is held.
+    pub codes: std.Set<u16> = std.Set.new()
+}
+
+pub struct Ring {
+    pub rules: RingRules = RingRules {}
+    /// The ring is on the screen, so keys and clicks are for it.
+    pub shown: bool = false
+    priv holding: bool = false
+    /// The trigger was down at the last change of the modifiers. A hold starts only when the trigger
+    /// itself goes down, not when another modifier held with it is let go.
+    priv was_down: bool = false
+    /// Another key, a click or a modifier came with the trigger: this hold is typing or a modified
+    /// click, not the ring. It ends without doing anything.
+    priv interrupted: bool = false
+    /// Counts the holds, so that word from the loop about an old hold leaves a new one alone.
+    priv hold: i64 = 0
+    /// Keys whose press was kept from the app, so that their repeats and release are kept too.
+    priv kept: std.Set<u16> = std.Set.new()
+    priv kept_click: bool = false
+}
+
+priv fn tell(said: Said, mut out: Vec<Act>) { out.push(.Tell { said }) }
+
+/// The ring has nothing to act on this hold: every key goes to the app until the trigger is let go.
+pub fn Ring.abandon(mut r: Ring, hold: i64) { if r.hold == hold && r.holding { r.interrupted = true } }
+
+/// Keys went by unseen. Only a new press of the trigger starts a hold.
+pub fn Ring.reset(mut r: Ring, flags: u64, mut out: Vec<Act>) {
+    r.holding = false
+    r.interrupted = false
+    r.shown = false
+    r.kept.clear()
+    r.kept_click = false
+    r.was_down = r.rules.trigger.down(flags)
+    tell(.RingCancelled, mut out)
+}
+
+/// The tap was replaced, and the trigger can have been let go between the old one and the new one. While it is
+/// still down the hold goes on.
+pub fn Ring.remade(mut r: Ring, flags: u64, mut out: Vec<Act>) {
+    if r.holding && !r.rules.trigger.may_be_down(flags) { r.reset(flags, mut out) }
+    r.was_down = r.rules.trigger.down(flags) || (r.was_down && r.rules.trigger.may_be_down(flags))
+}
+
+/// True keeps the event from the app.
+pub fn Ring.see(mut r: Ring, e: Event, mut out: Vec<Act>) -> bool {
+    if !r.rules.on { return false }
+    match e.kind {
+        mac.FLAGS_CHANGED => { r.modifiers(e, mut out); false }
+        mac.KEY_DOWN => r.key(e, mut out)
+        mac.KEY_UP => r.key_up(e, mut out)
+        mac.LEFT_DOWN => r.click(e, mut out)
+        mac.LEFT_UP => {
+            let mine = r.kept_click
+            r.kept_click = false
+            mine
+        }
+        mac.RIGHT_DOWN => { r.interrupt(mut out); false }
+        _ => false
+    }
+}
+
+/// True while the hold is the ring's.
+priv fn Ring.live(r: Ring) -> bool { r.holding && !r.interrupted }
+
+priv fn Ring.interrupt(mut r: Ring, mut out: Vec<Act>) {
+    if !r.live() { return }
+    r.interrupted = true
+    tell(.RingCancelled, mut out)
+}
+
+priv fn Ring.modifiers(mut r: Ring, e: Event, mut out: Vec<Act>) {
+    let down = r.rules.trigger.down(e.flags)
+    let clean = r.rules.trigger.clean(e.flags)
+    if down && !r.was_down && !r.holding {
+        r.holding = true
+        r.shown = false
+        // Held with another modifier, or with a mouse button down (an Option-drag): not the ring.
+        r.interrupted = !clean || e.pressed
+        r.hold += 1
+        if !r.interrupted { tell(.RingPressed { hold: r.hold }, mut out) }
+    } else if down && !clean {
+        r.interrupt(mut out)
+    } else if !down && r.holding {
+        r.holding = false
+        tell(.RingReleased { commit: !r.interrupted }, mut out)
+        r.interrupted = false
+    }
+    r.was_down = down
+}
+
+/// Hyper holds Shift itself, so Shift says nothing there.
+priv fn Ring.shifted(r: Ring, e: Event) -> bool { r.rules.trigger != .Hyper && e.has(SHIFT) }
+
+priv fn Ring.key(mut r: Ring, e: Event, mut out: Vec<Act>) -> bool {
+    // A repeat belongs to whoever took the first press.
+    if e.again { return r.kept.contains(e.code) }
+    // The release of an earlier press may never have come.
+    r.kept.remove(e.code)
+    if !r.live() { return false }
+    let escape = e.code == KEY_ESCAPE
+    // Before the ring shows, a key with the trigger is typing: Option and an arrow jumps a word, Option
+    // and Delete deletes one.
+    if !r.shown || !(escape || r.rules.codes.contains(e.code)) {
+        r.interrupt(mut out)
+        return false
+    }
+    r.kept.insert(e.code)
+    if escape { r.interrupt(mut out) } else { tell(.RingKey { code: e.code, shift: r.shifted(e) }, mut out) }
+    true
+}
+
+priv fn Ring.key_up(mut r: Ring, e: Event, mut out: Vec<Act>) -> bool {
+    if !r.kept.remove(e.code) { return false }
+    if r.live() { tell(.RingKeyUp { code: e.code }, mut out) }
+    true
+}
+
+priv fn Ring.click(mut r: Ring, e: Event, mut out: Vec<Act>) -> bool {
+    r.kept_click = false
+    if !r.live() { return false }
+    if !r.shown {
+        // An Option-click or the start of an Option-drag.
+        r.interrupt(mut out)
+        return false
+    }
+    r.kept_click = true
+    tell(.RingClick { backwards: r.shifted(e) }, mut out)
+    true
+}

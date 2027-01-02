@@ -1,0 +1,65 @@
+/// The windows of this feature: when each is there, what it shows, and which pictures it needs.
+namespace players
+
+/// The time until `at`, for a message that comes once.
+priv fn wait(at: f64, w: world.World) -> std.time.Duration { std.time.millis(((at - w.now()) * 1000.0).ceil().max(1.0).to_i64()) }
+
+/// The windows, and the messages that come by themselves. Each of those ends with what it is for: the
+/// player's with the player, the card's with the card, and the sound is only looked at while `State.looks`.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.big is .Some(b) {
+        sh.window_with(win(.Player), "Perch", over(b.frame, s.is_dressed(.Player) || w.demo))
+        sh.on_close(wrap(.Close))
+        if b.gone_at != 0.0 { sh.every("players gone ${b.gone_at}", wait(b.gone_at, w), wrap(.Tick)) }
+        else if b.note != "" { sh.every("players note ${b.note_at}", wait(b.note_at + NOTE, w), wrap(.Tick)) }
+        if b.gone_at == 0.0 && drifts(p, w) {
+            // The first one comes at once: what drifts starts from where it rests.
+            sh.every("players turn ${b.turned_at}", if b.turned_at == 0.0 { std.time.millis(20) } else { wait(b.turned_at + DRIFT, w) }, wrap(.Turn))
+        }
+    }
+    if s.float is .Some(_) {
+        let kind = runner.WindowKind.OverlayHud { size: ui.Size { w: FLOAT_W.to_f32(), h: FLOAT_H.to_f32() }, visible: s.is_dressed(.Float) || w.demo }
+        sh.window_with(win(.Float), "Player", runner.WindowSpec { kind, theme: .Dark, capacity: 512 })
+        sh.on_close(wrap(.Away))
+    }
+    if s.shows_lock(p, w) { sh.window_with(win(.Lock), "Music", over(lock_place(p, w), s.is_dressed(.Lock) || w.demo)) }
+    if s.previews(w) { sh.every("players preview ${s.lock.until}", wait(s.lock.until, w), wrap(.Tick)) }
+    if s.looks(p, w) {
+        if is_watched(w) && !s.mix.seen { sh.every("players first look", std.time.millis(10), wrap(.Look)) }
+        else { sh.every("players look", std.time.seconds(2), wrap(.Look)) }
+    }
+}
+
+/// A clear window without a frame, at this place of the desktop.
+priv fn over(at: place.Rect, visible: bool) -> runner.WindowSpec {
+    let kind = runner.WindowKind.OverlayHud { size: ui.Size { w: at.w.to_f32(), h: at.h.to_f32() }, origin: .Some(runner.Point.new(at.x.to_f32(), at.y.to_f32())), visible }
+    runner.WindowSpec { kind, theme: .Dark, capacity: 1024 }
+}
+
+/// Whether something on the full screen player moves by itself.
+fn drifts(p: prefs.Table, w: world.World) -> bool {
+    if w.still || w.asleep || w.locked || !w.media.loaded { return false }
+    match player_style(p) { .FullArt => w.media.cover is .Some(_), .Particles => w.media.playing, .Vinyl | .Glow => false }
+}
+
+/// What a window wants to show besides text. `media` is the track of `Playing`.
+pub fn pictures(win: Win, s: State, p: prefs.Table, w: world.World, media: world.Media) -> Vec<film.Want> {
+    match win {
+        .Player => if s.big is .Some(b) { big_pictures(b, p, media) } else { [] }
+        .Float => float_pictures(p, w, media)
+        .Lock => lock_pictures(p, w, media)
+    }
+}
+
+/// A window of this feature. `play` says what the music feature knows for it: `who(win)` is the name to
+/// ask with. `queue` and `week` draw the two lists beside the full screen player, as wide as they are told.
+pub fn draw<M: std.Storable + std.Clone>(win: Win, s: State, p: prefs.Table, w: world.World, play: Playing, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, queue: |mut ui.View<M>, f32| -> (), week: |bool, mut ui.View<M>, f32| -> ()) {
+    match win {
+        .Player => if s.big is .Some(b) { s.show_big(b, p, w, play, pics, mut v, wrap, { mut v, room => queue(mut v, room) }, { last, mut v, room => week(last, mut v, room) }) }
+        .Float => show_float(p, w, play, pics, mut v, wrap)
+        .Lock => s.show_lock(p, w, play, pics, mut v, wrap)
+    }
+}
+
+/// The name under which the music feature knows a window.
+pub fn who(win: Win) -> str { match win { .Player => PLAYER, .Float => FLOAT, .Lock => LOCK } }

@@ -1,0 +1,135 @@
+namespace trays
+
+test "a countdown runs, stands still, goes on and rings" {
+    let d = desk()
+    assert d.s.countdown.left(d.p, T0) == 1500.0 && d.s.next_look(d.p, d.w) is .None
+    let _ = d.hear(.Minutes(10.4))
+    assert d.p.number(COUNTDOWN_MINUTES) == 10.0 && clock_left(d.s.countdown.left(d.p, T0)) == "10:00"
+    let _ = d.hear(.StartStop)
+    assert d.s.countdown.running && d.beside() == ["timer"]
+    // While it goes the time that is set cannot be moved.
+    let _ = d.hear(.Minutes(60.0))
+    assert d.p.number(COUNTDOWN_MINUTES) == 10.0
+    assert d.wait(150.0).is_empty()
+    assert clock_left(d.s.countdown.left(d.p, d.w.now())) == "7:30" && d.s.countdown.share(d.w.now()) == 0.25
+    let _ = d.hear(.StartStop)
+    assert !d.s.countdown.running && d.s.countdown.active && d.s.next_look(d.p, d.w) is .None
+    let _ = d.wait(1000.0)
+    assert d.s.countdown.left(d.p, d.w.now()) == 450.0 && d.beside() == ["timer"]
+    let _ = d.hear(.StartStop)
+    assert d.wait(449.0).is_empty()
+    let rung = d.wait(1.0)
+    assert rung[0] == .Chime && notice(rung) == "bell.fill|Timer|Time is up|4"
+    assert d.s.countdown == Countdown {} && d.beside().is_empty() && d.s.countdown.left(d.p, d.w.now()) == 600.0
+}
+
+test "cancelling puts the time back" {
+    let d = desk()
+    let _ = d.hear(.StartStop)
+    let _ = d.wait(60.0)
+    assert d.hear(.Cancel).is_empty()
+    assert d.s.countdown.left(d.p, d.w.now()) == 1500.0 && d.beside().is_empty() && d.s.next_look(d.p, d.w) is .None
+}
+
+test "a countdown looks at the clock only while its figures can be seen" {
+    let d = desk()
+    let _ = d.hear(.StartStop)
+    assert (d.s.next_look(d.p, d.w) ?? 0.0) < T0 + 1.1
+    d.w.asleep = true
+    assert d.s.next_look(d.p, d.w) == .Some(T0 + 1500.0)
+    d.w.asleep = false
+    d.p.set_flag(prefs.NOTCH_SHOW_TIMER, false)
+    let _ = d.hear(.News(.Settings))
+    assert d.s.next_look(d.p, d.w) == .Some(T0 + 1500.0)
+    // The others still have to know that a timer goes.
+    assert d.w.live == [world.Live { source: "timer" }]
+    d.w.tab = .Some("timer")
+    assert (d.s.next_look(d.p, d.w) ?? 0.0) < T0 + 1.1
+    // A Mac that slept over the end rings when it wakes.
+    d.w.here.now = T0 + 9000.0
+    assert d.hear(.News(.Wake))[0] == .Chime
+}
+
+test "no countdown beside a focus session" {
+    let d = desk()
+    d.w.live = [world.Live { source: "focus", right: 70.0 }]
+    assert d.hear(.StartStop).is_empty() && !d.s.countdown.active
+    assert notice(d.hear(.StartFor { seconds: 300.0, spoken: "5 Minute" })) == "timer|A focus session is running||2"
+    assert !d.s.countdown.active && d.p.number(COUNTDOWN_MINUTES) == 25.0
+    // One that stands still waits for its end, and one that runs can be stopped.
+    d.w.live = []
+    let _ = d.hear(.StartStop)
+    d.w.live = [world.Live { source: "focus", right: 70.0 }, world.Live { source: "timer", left: 24.0, right: 90.0 }]
+    let _ = d.hear(.StartStop)
+    assert d.s.countdown.active && !d.s.countdown.running
+    let _ = d.hear(.StartStop)
+    assert !d.s.countdown.running
+}
+
+test "a timer from the launcher takes the place of the one that runs" {
+    let d = desk()
+    let _ = d.hear(.StartStop)
+    let _ = d.wait(100.0)
+    assert notice(d.hear(.StartFor { seconds: 300.0, spoken: "5 Minute" })) == "timer|5 Minute timer started||2"
+    assert d.s.countdown == Countdown { active: true, running: true, length: 300.0, rest: 300.0, ends_at: T0 + 400.0 }
+    assert d.p.number(COUNTDOWN_MINUTES) == 5.0
+}
+
+test "a long countdown gets more room beside the notch" {
+    let d = desk()
+    let _ = d.hear(.StartFor { seconds: 6001.0, spoken: "x" })
+    assert d.w.live == [world.Live { source: "timer", left: 24.0, right: 99.0 }]
+    let _ = d.wait(3.0)
+    assert d.w.live == [world.Live { source: "timer", left: 24.0, right: 90.0 }]
+}
+
+fn act(ask: Ask) -> Option<world.MediaAct> { if ask is .Shared(.Media(one)) { .Some(one) } else { .None } }
+
+test "the sleep timer turns the music down, pauses it and puts the volume back" {
+    let d = desk()
+    d.plays("Blue")
+    assert d.hear(.Sleep(.Some(15))) == [.Watch(true)] && d.beside() == ["sleep timer"]
+    assert d.s.sleep.label(T0) == "15:00" && d.s.sleep.label(T0 + 0.5) == "15:00" && d.s.sleep.label(T0 + 1.0) == "14:59"
+    assert d.wait(899.0).is_empty()
+    assert d.wait(1.0) == [.Watch(false), .ReadVolume { fade: 10 }] && d.beside().is_empty()
+    let first = d.hear(.Volume { now: 60.0, fade: 10 })
+    assert act(first[0]) == .Some(.Volume(54.0))
+    let rest = [act(a) for a in d.wait(9.5)]
+    assert rest == [Option.Some(world.MediaAct.Volume(48.0)), .Some(.Volume(42.0)), .Some(.Volume(36.0)), .Some(.Volume(30.0)), .Some(.Volume(24.0)), .Some(.Volume(18.0)), .Some(.Volume(12.0)), .Some(.Volume(6.0)), .Some(.Volume(0.0))]
+    assert [act(a) for a in d.wait(1.0)] == [Option.Some(world.MediaAct.Toggle)]
+    assert [act(a) for a in d.wait(2.0)] == [Option.Some(world.MediaAct.Volume(60.0))] && d.s.fade is .None && d.s.next_look(d.p, d.w) is .None
+}
+
+test "music that is paused already is left alone" {
+    let d = desk()
+    d.plays("Blue")
+    let _ = d.hear(.Sleep(.Some(15)))
+    d.w.media.playing = false
+    assert d.wait(900.0) == [.Watch(false)]
+    // Paused by hand during the fade it is not started again.
+    d.w.media.playing = true
+    let _ = d.hear(.Volume { now: 50.0, fade: 2 })
+    d.w.media.playing = false
+    assert [act(a) for a in d.wait(4.0)] == [Option.Some(world.MediaAct.Volume(0.0)), .Some(.Volume(50.0))]
+}
+
+test "the sleep timer waits for the end of the track" {
+    let d = desk()
+    d.plays("Blue")
+    let _ = d.hear(.Sleep(.None))
+    assert d.s.sleep.label(T0) == "track" && d.s.next_look(d.p, d.w) is .None
+    assert d.hear(.News(.Facts)).is_empty()
+    d.plays("Green")
+    assert d.hear(.News(.Facts)) == [.Watch(false), .ReadVolume { fade: 0 }]
+    assert d.hear(.Volume { now: 40.0, fade: 0 }).is_empty()
+    assert [act(a) for a in d.wait(0.5)] == [Option.Some(world.MediaAct.Toggle)] && [act(a) for a in d.wait(1.0)] == [Option.Some(world.MediaAct.Volume(40.0))]
+}
+
+test "the menu of the sleep timer" {
+    let d = desk()
+    assert titles(d.s.sleep_menu(d.w)) == ["15 minutes", "30 minutes", "45 minutes", "60 minutes", "End of this track"]
+    let _ = d.hear(.Sleep(.Some(30)))
+    let _ = d.wait(61.0)
+    assert titles(d.s.sleep_menu(d.w))[5] == "Turn Off (28:59 left)"
+    assert d.hear(.SleepOff) == [.Watch(false)] && d.s.sleep == Sleep {} && d.beside().is_empty()
+}

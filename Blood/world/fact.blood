@@ -1,0 +1,99 @@
+/// What a feature tells the others about itself. It says so with `Ask.Publish`, and everyone finds it in
+/// the `World` from then on, with `News.Facts` when it changed.
+namespace world
+
+/// What is playing, whichever app plays it.
+@derive(Eq, Show)
+pub struct Media {
+    /// A track is there, playing or paused.
+    pub loaded: bool = false
+    pub playing: bool = false
+    pub title: str = ""
+    pub artist: str = ""
+    pub album: str = ""
+    /// The bundle id of the app that plays it.
+    pub app: str = ""
+    /// Seconds; 0 when the app does not say.
+    pub length: f64 = 0.0
+    /// The second of the track it was at, and when that was.
+    pub at: f64 = 0.0
+    pub as_of: f64 = 0.0
+    /// The cover, as pixels held under a number: `film.Source.Held { number, serial }`.
+    pub cover: Option<Held> = Option.None
+    /// The colour taken from the cover.
+    pub tint: Option<layout.Rgb> = Option.None
+}
+
+/// Pixels in a shared box. The serial tells two apart that had the same number one after the other.
+@derive(Copy, Eq, Show)
+pub struct Held { pub number: u64 = 0, pub serial: u64 = 0 }
+
+/// The second of the track that is playing now.
+pub fn Media.now_at(m: Media, now: f64) -> f64 {
+    let at = if m.playing { m.at + now - m.as_of } else { m.at }
+    if m.length > 0.0 { at.clamp(0.0, m.length) } else { std.f64.max(at, 0.0) }
+}
+
+/// Something that goes on and shows beside the closed notch: how much room it takes on each side.
+@derive(Eq, Show)
+pub struct Live {
+    /// Who it is: "music", "timer", "claude", "recording", "focus", "sleep timer" and the like.
+    pub source: str
+    pub left: f64 = 0.0
+    pub right: f64 = 0.0
+}
+
+@derive(Eq, Show)
+pub enum Fact {
+    Media(Media)
+    /// Something goes on, or with `.None` has ended.
+    Live { source: str, live: Option<Live> }
+    /// The hover card that is open: "clock", "calendar", "weather", "music" or "system".
+    Card(Option<str>)
+    /// The tab of the open notch panel, and the kinds of the tiles it shows. None while it is closed.
+    Notch { tab: Option<str>, tiles: Vec<layout.Kind> }
+    /// The Mac is kept awake, until a time or until someone ends it (0).
+    Awake(Option<f64>)
+    /// Perch itself put something on the clipboard, and this is the clipboard's count since then. The
+    /// history leaves that one out: nobody copied it.
+    OwnCopy(i64)
+}
+
+/// Writes a fact down. True when it is new.
+pub fn World.learn(mut w: World, fact: Fact) -> bool {
+    match fact {
+        .Media(m) => { if w.media == m { return false }; w.media = m.clone() }
+        .Live { source, live } => {
+            let old = w.live.find({ l => l.source == source })
+            if old == live { return false }
+            w.live.retain({ l => l.source != source })
+            if live is .Some(l) { w.live.push(l.clone()) }
+        }
+        .Card(c) => { if w.card == c { return false }; w.card = c.clone() }
+        .Notch { tab, tiles } => {
+            if w.tab == tab && w.notch_tiles == tiles { return false }
+            w.tab = tab.clone()
+            w.notch_tiles = tiles.clone()
+        }
+        .Awake(a) => { if w.awake == a { return false }; w.awake = a.clone() }
+        .OwnCopy(count) => { if w.own_copy == count { return false }; w.own_copy = count }
+    }
+    true
+}
+
+/// True while a tile of one of these kinds is on a bar or in the open notch, also while the bar is
+/// hidden at the edge of the screen or leaves the tile out. For what has to go on meanwhile, such as a
+/// graph of the last minute, or the music that brings its tile back.
+pub fn World.holds_tile(w: World, kinds: [layout.Kind]) -> bool {
+    kinds.any({ k => w.notch_tiles.any({ t => t == k }) || w.bar.has(k) || w.bar.left_out.any({ o => o == k }) || w.bars.any({ b => b.has(k) }) })
+}
+
+/// True while this tab is open, in the notch or in the panel of the menu bar.
+pub fn World.shows_tab(w: World, name: str) -> bool { w.tab is .Some(tab) && tab == name || w.panel is .Some(page) && page == name }
+
+/// True while a tile of one of these kinds can be seen, on a bar or in the open notch.
+pub fn World.shows_tile(w: World, kinds: [layout.Kind]) -> bool {
+    kinds.any({ k => w.notch_tiles.any({ t => t == k }) || (!w.bar.away && w.bar.has(k)) || w.bars.any({ b => !b.away && b.has(k) }) })
+}
+
+priv fn Bar.has(b: Bar, kind: layout.Kind) -> bool { b.spots.any({ s => s.kind == kind }) }

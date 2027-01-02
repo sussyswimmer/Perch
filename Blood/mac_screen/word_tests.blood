@@ -1,0 +1,37 @@
+/// Languages, found texts, marks of the clipboard and the looks of a folder.
+namespace mac_screen
+
+test "languages this Mac can read" {
+    assert languages_to_read(reading_languages(), ["en-US", "zh-Hans", "fr-FR"]) == ["en-US", "zh-Hans"]
+    assert languages_to_read(["vi-VT"], ["en-US"]) == ["en-US"]
+}
+
+test "a code found twice is told once" {
+    assert each_once(["b", "", "a", "b"]) == ["b", "a"]
+}
+
+test "an area counted from the top" {
+    let a = from_top(0.1, 0.7, 0.5, 0.2)
+    assert near(a.x, 0.1) && near(a.y, 0.1) && near(a.height, 0.2)
+}
+
+test "marks that keep a copy out of the history" {
+    for marks in [marks_for_history(), marks_for_snippets(), marks_for_links()] {
+        assert carries([TEXT, CONCEALED], marks) && carries([TRANSIENT], marks) && !carries([TEXT, HTML], marks) && !carries([], marks)
+    }
+    assert carries([GENERATED], marks_for_snippets()) && !carries([GENERATED], marks_for_links())
+}
+
+test "the first sign of a text" {
+    // One person made of three characters, and one flag made of two.
+    let pilot = "\u{1F469}\u{200D}\u{1F680}"
+    let flag = "\u{1F1FB}\u{1F1F3}"
+    assert first_sign("") == "" && first_sign("ab") == "a" && first_sign("${pilot}x") == pilot && first_sign("${flag}${flag}") == flag
+}
+
+test "a folder's looks" {
+    assert FolderColour.Standard.tint() is .None && FolderColour.Pink.tint() is .Some(_)
+    let all = folder_symbols()
+    assert all.len() == 32
+    assert each_once(all).len() == 32
+}

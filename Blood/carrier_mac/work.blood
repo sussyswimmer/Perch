@@ -1,0 +1,148 @@
+/// What takes time: the server, the names of this Mac, the picture of a link, and the pictures of the
+/// arrivals. On a worker.
+///
+/// What a worker makes for the loop goes into a box whose number a note brings. Every box belongs to
+/// `Hands` from then on, so that none is left behind.
+namespace carrier_mac
+
+/// The graphics chip, for asking only whether there is one.
+pub shareable extern service Chips {
+    fn device() -> Option<mac.Obj> = "MTLCreateSystemDefaultDevice"
+}
+
+pub layer Work = {
+    Kitchen, Pantry.Mac, Kinds, Chips, mac_screen.Work, mac_system.Moving, mac_system.Names, mac_system.Basic, mac_system.Machine, mac_system.Memory
+    mac.Apps, mac.Pool
+}
+
+/// The screen an arrival plays on.
+@derive(Copy, Eq, Show)
+pub struct Screen { frame: place.Rect, drop: f64, scale: f64, still: bool }
+
+pub enum Job {
+    Serve(Post)
+    Names { folder: str }
+    Key
+    Code { text: str }
+    Chip
+    /// Reads the picture and draws what the arrival needs besides.
+    Play { run: i64, file: Option<str>, count: i64, style: carrier.Style, screen: Screen }
+    Poster { style: carrier.Style }
+    Frame { run: i64, style: carrier.Style, at: f64, still: bool }
+    /// The same with what was drawn of the clay or the glass.
+    Painted { into: Into, style: carrier.Style, at: f64, guest: Chipped }
+}
+
+/// The clay comes as a picture file, and the glass as it is.
+pub enum Chipped { None, File(Vec<u8>), Drawn(carrier.Pixels) }
+
+/// What a painted moment is for.
+@derive(Copy, Eq, Show)
+pub enum Into { Poster, Frame { run: i64 } }
+
+/// What an arrival is built from, when a worker is through with it.
+struct Ready { run: i64, style: carrier.Style, file: Option<str>, count: i64, room: carrier.Room, pictures: Pictures, screen: Screen }
+
+/// The marks of the notes.
+const PICTURE: u32 = 1
+const TOOLS: u32 = 2
+const READY: u32 = 3
+const CLOSED: u32 = 4
+const FOLDER: u32 = 5
+const GLASS: u32 = 6
+/// From here on the mark is the number of a wheel.
+const WHEELS: u32 = 0x10_0000
+
+/// The longer side of the picture an arrival shows, in pixels.
+priv const LONGEST: u64 = 1000
+/// The cards of the arrivals, in pixels across.
+priv const CARD: u64 = 309
+
+/// How many pixels across such a picture is.
+fn wide_of(into: Into) -> u64 { if into == .Poster { CARD } else { (carrier.STAND_WIDE * carrier.SHARP).to_u64() } }
+
+pub fn work(job: Job, door: mac.Door, tell: |move carrier.Msg|) needs { Work } {
+    match job {
+        .Serve(post) => {
+            serve(post, tell)
+            let _ = door.knock(CLOSED, post.run)
+        }
+        .Names { folder } => tell(.Names(names_of(folder)))
+        .Key => {
+            // No key at all is better than one somebody could guess.
+            let bytes = std.sys.Random.bytes(16) catch { _ => Vec.new<u8>() }
+            if bytes.len() == 16 { tell(.Key { key: carrier.key_of(bytes) }) }
+        }
+        .Code { text } => tell(.Code(carrier.Code { text: text.clone(), picture: match mac_screen.qr_code(text) { .Some(p) => hand_over(move p, door), .None => world.Held {} } }))
+        .Chip => tell(.Chip { there: has_chip() })
+        .Play { run, file, count, style, screen } => get_ready(run, file, count, style, screen, door)
+        .Poster { style } => tell(.Poster { style, picture: painted(style, style.poster(), false, CARD, .None, door) })
+        .Frame { run, style, at, still } => tell(.Frame { run, picture: painted(style, at, still, wide_of(.Frame { run }), .None, door) })
+        .Painted { into, style, at, guest } => {
+            let pixels: Option<carrier.Pixels> = match guest {
+                .None => .None
+                .File(bytes) => match mac_screen.read_bytes(bytes, 0) { .Some(p) => .Some(carrier.Pixels { wide: p.width, high: p.height, rgba: p.rgba.clone() }), .None => Option.None }
+                .Drawn(p) => if p.rgba.is_empty() { Option.None } else { .Some(p.clone()) }
+            }
+            let picture = painted(style, at, false, wide_of(into), pixels, door)
+            tell(match into { .Poster => carrier.Msg.Poster { style, picture }, .Frame { run } => carrier.Msg.Frame { run, picture } })
+        }
+    }
+}
+
+priv fn has_chip() -> bool needs { Chips, mac.Value } {
+    let .Some(d) = Chips.device() else { return false }
+    mac.Value.release(d)
+    true
+}
+
+/// What people call this Mac, and where the phone finds it.
+priv fn names_of(folder: str) -> carrier.Names needs { Work } {
+    let list = mac_system.interfaces()
+    let address = mac_system.local_address(list)
+    carrier.Names {
+        shown: mac_system.computer_name() ?? "", local: mac_system.local_name() ?? ""
+        address: if address == "" { mac_system.shown_address(list) } else { address }
+        folder: mac.shown_name(folder), of_folder: folder.clone()
+    }
+}
+
+/// Puts pixels into a box and tells the loop that it has one more to look after.
+priv fn hand_over(move p: mac_screen.Picture, door: mac.Door) -> world.Held needs { mac.Pipe, std.sys.Clock } {
+    if p.rgba.is_empty() { return world.Held {} }
+    let number = std.hot.try_box_new_shared<mac_screen.Picture>(move p) catch { _ => 0u64 }
+    if number == 0 { return world.Held {} }
+    if !door.knock(PICTURE, number.to_i64()) {
+        let _ = std.hot.try_box_drop<mac_screen.Picture>(number)
+        return world.Held {}
+    }
+    world.Held { number, serial: std.sys.Clock.now() }
+}
+
+/// Paints a moment of an arrival on the small screen and hands it over.
+priv fn painted(style: carrier.Style, at: f64, still: bool, wide: u64, move guest: Option<carrier.Pixels>, door: mac.Door) -> world.Held needs { mac.Pipe, std.sys.Clock } {
+    // Without its clay or glass there is nothing to show but an empty screen.
+    if style.needs_chip() && !still && guest is .None { return world.Held {} }
+    let room = carrier.Room.small(carrier.STAND_WIDE, carrier.STAND_HIGH, still)
+    let arts = carrier.Arts.small(wide.to_f64(), wide.to_f64() * carrier.STAND_HIGH / carrier.STAND_WIDE)
+    arts.guest = move guest
+    hand_over(picture_of(carrier.paint(carrier.arrival(style, room), at, wide, arts)), door)
+}
+
+/// Reads the picture, turned the right way up and small. A file that is no picture plays nothing.
+priv fn get_ready(run: i64, file: Option<str>, count: i64, style: carrier.Style, screen: Screen, door: mac.Door) needs { Work } {
+    let photo = match file {
+        .None => carrier.sample()
+        .Some(path) => match mac_screen.read_picture(path, LONGEST) {
+            .Some(p) => carrier.Pixels { wide: p.width, high: p.height, rgba: p.rgba.clone() }
+            .None => return
+        }
+    }
+    if photo.wide == 0 || photo.high == 0 { return }
+    let room = carrier.Room.new(screen.frame.w, screen.frame.h, screen.drop, photo.wide.to_f64() / photo.high.to_f64(), count, screen.still)
+    let pictures = Pictures.make(photo, style, room, screen.scale)
+    let box = std.hot.try_box_new_shared<Ready>(Ready { run, style, file: file.clone(), count, room, pictures: pictures.clone(), screen }) catch { _ => 0u64 }
+    if box != 0 && door.knock(READY, box.to_i64()) { return }
+    let _ = std.hot.try_box_drop<Ready>(box)
+    pictures.drop()
+}

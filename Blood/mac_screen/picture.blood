@@ -1,0 +1,154 @@
+/// Pictures as plain numbers, so that any part of Perch can hold, cut, compare and send them.
+namespace mac_screen
+
+/// Red, green, blue and alpha, one byte each, in sRGB, the top row first. The colours are not
+/// multiplied with alpha: these are the bytes `ui.Window.upload_image` takes.
+@derive(Eq)
+pub struct Picture {
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub rgba: Vec<u8> = []
+}
+
+/// A colour in sRGB, each part from 0 to 1.
+@derive(Copy, Eq, Show)
+pub struct Ink { pub r: f64 = 0.0, pub g: f64 = 0.0, pub b: f64 = 0.0, pub a: f64 = 1.0 }
+
+/// A rectangle from the top left corner.
+@derive(Copy, Eq, Show)
+pub struct Area { pub x: f64 = 0.0, pub y: f64 = 0.0, pub width: f64 = 0.0, pub height: f64 = 0.0 }
+
+@derive(Copy, Eq, Show)
+pub struct Size { pub width: u64 = 0, pub height: u64 = 0 }
+
+/// More than any screen has, and still under a gigabyte.
+pub const MOST_PIXELS: u64 = 240_000_000
+priv const LONGEST_SIDE: u64 = 100_000
+
+/// True for a size a picture can be made in.
+pub fn can_hold(width: u64, height: u64) -> bool {
+    width > 0 && height > 0 && width <= LONGEST_SIDE && height <= LONGEST_SIDE && width * height <= MOST_PIXELS
+}
+
+/// True when the bytes are as many as the size needs.
+pub fn Picture.is_sound(p: Picture) -> bool {
+    can_hold(p.width, p.height) && p.rgba.len() == p.width * p.height * 4
+}
+
+/// A picture of one colour.
+pub fn plain(width: u64, height: u64, ink: Ink) -> Picture {
+    if !can_hold(width, height) { return Picture {} }
+    let one = [byte(ink.r), byte(ink.g), byte(ink.b), byte(ink.a)]
+    Picture { width, height, rgba: [one[i % 4] for i in 0..width * height * 4] }
+}
+
+fn byte(part: f64) -> u8 {
+    if !(part > 0.0) { return 0u8 }
+    if part >= 1.0 { return 255u8 }
+    std.f64.round(part * 255.0).to_u8()
+}
+
+/// A length as whole pixels: rounded, at least `least`, and 0 when the number means nothing.
+pub fn pixels(length: f64, least: u64) -> u64 {
+    if !(length > -1.0e9) || !(length < 1.0e9) { return 0 }
+    std.num.max(std.f64.round(std.f64.max(length, 0.0)).to_u64(), least)
+}
+
+/// The colour of the pixel in column `x` of row `y`.
+pub fn Picture.at(p: Picture, x: u64, y: u64) -> Ink {
+    if !p.is_sound() || x >= p.width || y >= p.height { return Ink { a: 0.0 } }
+    let i = (y * p.width + x) * 4
+    Ink { r: part(p.rgba[i]), g: part(p.rgba[i + 1]), b: part(p.rgba[i + 2]), a: part(p.rgba[i + 3]) }
+}
+
+priv fn part(b: u8) -> f64 { b.to_f64() / 255.0 }
+
+/// The part of a picture inside a rectangle of whole pixels. Nothing when it lies outside.
+pub fn Picture.cut(p: Picture, x: u64, y: u64, width: u64, height: u64) -> Option<Picture> {
+    if !p.is_sound() || width == 0 || height == 0 || x >= p.width || y >= p.height { return .None }
+    let wide = std.num.min(width, p.width - x)
+    let high = std.num.min(height, p.height - y)
+    let out = std.bytes.Bytes.with_capacity(wide * high * 4)
+    for row in y..y + high {
+        let from = (row * p.width + x) * 4
+        out.push_bytes(p.rgba[from..from + wide * 4])
+    }
+    .Some(Picture { width: wide, height: high, rgba: out.into_vec() })
+}
+
+/// Pictures of one width under each other. Those of another width and empty ones are left out.
+pub fn stacked(pieces: [Picture]) -> Option<Picture> {
+    let .Some(first) = pieces.find_index({ p => p.is_sound() }) else { return .None }
+    let wide = pieces[first].width
+    let high: u64 = 0
+    for p in pieces { if p.is_sound() && p.width == wide { high += p.height } }
+    if !can_hold(wide, high) { return .None }
+    let out = std.bytes.Bytes.with_capacity(wide * high * 4)
+    for p in pieces { if p.is_sound() && p.width == wide { out.push_bytes(p.rgba) } }
+    .Some(Picture { width: wide, height: high, rgba: out.into_vec() })
+}
+
+/// True when the picture has a shape of its own: at least four pixels show what is behind them.
+pub fn Picture.is_clear(p: Picture) -> bool {
+    if !p.is_sound() { return false }
+    let seen: u64 = 0
+    for i in 0..p.width * p.height {
+        if p.rgba[i * 4 + 3] < 200u8 {
+            seen += 1
+            if seen >= 4 { return true }
+        }
+    }
+    false
+}
+
+/// The picture on a ground of one colour, with nothing left to see through.
+pub fn Picture.over(p: Picture, ground: Ink) -> Picture {
+    if !p.is_sound() { return Picture {} }
+    let under = [byte(ground.r), byte(ground.g), byte(ground.b), 255u8]
+    let out = p.rgba.clone()
+    for i in 0..p.width * p.height {
+        let a = out[i * 4 + 3].to_u32()
+        if a == 255 { continue }
+        for part in 0..3 {
+            out[i * 4 + part] = ((out[i * 4 + part].to_u32() * a + under[part].to_u32() * (255 - a) + 127) / 255).to_u8()
+        }
+        out[i * 4 + 3] = 255u8
+    }
+    Picture { width: p.width, height: p.height, rgba: out }
+}
+
+/// True when every pixel hides what is behind it.
+pub fn Picture.is_solid(p: Picture) -> bool {
+    for i in 0..p.rgba.len() / 4 { if p.rgba[i * 4 + 3] != 255u8 { return false } }
+    true
+}
+
+priv fn seen(p: Picture, pixel: u64, part: u64) -> i64 {
+    let a = p.rgba[pixel * 4 + 3].to_i64()
+    if part == 3 { a } else { p.rgba[pixel * 4 + part].to_i64() * a / 255 }
+}
+
+/// How far two pictures of one size are apart as they are seen, from 0 to 1. Different sizes are 1 apart.
+pub fn difference(a: Picture, b: Picture) -> f64 {
+    if !a.is_sound() || !b.is_sound() || a.width != b.width || a.height != b.height { return 1.0 }
+    let sum: i64 = 0
+    for i in 0..a.width * a.height {
+        for part in 0..4 {
+            let gap = seen(a, i, part) - seen(b, i, part)
+            sum += if gap < 0 { -gap } else { gap }
+        }
+    }
+    sum.to_f64() / a.rgba.len().to_f64() / 255.0
+}
+
+/// Takes alpha out of colours that Core Graphics multiplied with it.
+fn freed(mut rgba: Vec<u8>) {
+    for i in 0..rgba.len() / 4 {
+        let a = rgba[i * 4 + 3].to_u32()
+        if a == 255 || a == 0 { continue }
+        for part in 0..3 {
+            let c = (rgba[i * 4 + part].to_u32() * 255 + a / 2) / a
+            rgba[i * 4 + part] = std.num.min(c, 255u32).to_u8()
+        }
+    }
+}

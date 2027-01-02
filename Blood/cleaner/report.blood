@@ -1,0 +1,95 @@
+/// What the checks from the command line print. They move nothing.
+namespace cleaner
+
+/// The rows as JSON: one object a line inside one array, so it also reads line by line.
+pub fn rows_json(rows: [Item]) -> str { "[\n${std.text.join([row_json(row) for row in rows], ",\n")}\n]" }
+
+/// The keys are in the order of the alphabet.
+priv fn row_json(row: Item) -> str {
+    let out = ""
+    if row.action is .Some(action) { out.push("\"action\":${quoted(action.command())},") }
+    out.push("\"bytes\":${row.bytes},\"category\":${quoted(row.category.name())},\"chosen\":${row.chosen},\"confidence\":${quoted(row.confidence.name())}")
+    if row.empties { out.push(",\"empties\":true") }
+    if row.locked is .Some(why) { out.push(",\"locked\":${quoted(why)}") }
+    if !row.members.is_empty() { out.push(",\"members\":[${std.text.join([quoted(m) for m in row.members], ",")}]") }
+    if row.owner_app is .Some(name) { out.push(",\"owner\":${quoted(name)}") }
+    out.push(",\"path\":${quoted(row.path)}")
+    if row.reason is .Some(why) { out.push(",\"reason\":${quoted(why)}") }
+    "{$out,\"title\":${quoted(row.title)}}"
+}
+
+/// Text as JSON writes it. A slash stays as it is.
+priv fn quoted(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        let u: u32 = c
+        match u {
+            0x22 => out.push("\\\"")
+            0x5c => out.push("\\\\")
+            0x08 => out.push("\\b")
+            0x0c => out.push("\\f")
+            0x0a => out.push("\\n")
+            0x0d => out.push("\\r")
+            0x09 => out.push("\\t")
+            _ => if u < 0x20 {
+                out.push("\\u")
+                std.text.push_hex_u64(mut out, u.to_u64(), 4)
+            } else {
+                std.text.push_char(mut out, c)
+            }
+        }
+    }
+    "$out\""
+}
+
+priv fn in_seconds(seconds: f64) -> str {
+    let out = ""
+    std.text.push_f64_ties_even(mut out, seconds, 1)
+    "$out s"
+}
+
+/// The line after --cleanup-dry-run, for a scan that took this many seconds.
+pub fn scan_note(rows: [Item], context: Context, seconds: f64, marks: Marks) -> str {
+    let sum: i64 = 0
+    for row in rows { if row.chosen { sum += row.bytes } }
+    let home = if context.real() { "" } else { ", made-up home ${context.home}" }
+    "${rows.len()} rows, ${size_text(sum, marks)} ticked, ${in_seconds(seconds)}$home"
+}
+
+/// The line after --leftovers-test.
+pub fn app_note(app: AppRecord) -> str { "${app.name} at ${app.path}, team ${app.team ?? "none"}" }
+
+/// The line of --leftovers-test when there is no such app.
+pub fn no_app_note(id: str) -> str { "No app with the bundle identifier $id" }
+
+/// The apps of --apps-check, the largest first: name, version, source, what it runs on, last opened,
+/// size and cask, with tabs between.
+pub fn apps_table(apps: [AppEntry], marks: Marks) -> str {
+    let list = [a.clone() for a in apps]
+    list.sort_by({ a, b => (b.bytes ?? 0).cmp(a.bytes ?? 0) })
+    let out = ""
+    for app in list {
+        let last = if app.last_opened is .Some(at) { to_the_second(at) } else { "never" }
+        out.push("${app.name}\t${app.version}\t${app.source.title()}\t${app.kind.title()}\t$last\t${size_text(app.bytes ?? 0, marks)}\t${app.cask ?? ""}\n")
+    }
+    out
+}
+
+priv fn to_the_second(at: std.time.Timestamp) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: std.i64.div_floor(at.ns, 1_000_000_000) * 1_000_000_000 })
+}
+
+/// The line after --apps-check.
+pub fn apps_note(apps: [AppEntry], orphans: u64, seconds: f64, now: std.time.Timestamp) -> str {
+    let unused: u64 = 0
+    let intel: u64 = 0
+    let brew: u64 = 0
+    let store: u64 = 0
+    for app in apps {
+        if app.is_unused(now) { unused += 1 }
+        if app.kind == .Intel { intel += 1 }
+        if app.source == .Homebrew { brew += 1 }
+        if app.source == .AppStore { store += 1 }
+    }
+    "${apps.len()} apps, $unused not opened in 90 days, $intel Intel only, $brew from Homebrew, $store from the App Store, $orphans leftovers of removed apps, ${in_seconds(seconds)}"
+}

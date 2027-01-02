@@ -1,0 +1,265 @@
+namespace sweeper
+
+const MOVING: [cleaner.Category; 12] = [.AppCaches, .AppLogs, .CrashReports, .BrokenSettings, .BrokenStartup, .Leftovers, .Xcode, .Developer, .Backups, .IosUpdates, .MailDownloads, .Installers]
+
+/// Those and the uninstaller.
+fn all_moving() -> Vec<cleaner.Category> {
+    let out = MOVING.to_vec()
+    out.push(.Uninstall)
+    out
+}
+
+fn row(category: cleaner.Category, path: str) -> cleaner.Item {
+    cleaner.Item { path: path.clone(), title: "Row", detail: path.clone(), bytes: 4_096, chosen: true, confidence: .Certain, category }
+}
+
+struct Went { result: cleaner.Moved, lines: Vec<str> }
+
+fn moved_with(rows: [cleaner.Item], ignored: str, answers: cleaner.Answers) -> Went needs { std.sys.Fs } {
+    let done = work_with(.Move { rows: rows.to_vec() }, ignored, answers)
+    for m in done.heard { if m is .Moved(result) { return Went { result: result.clone(), lines: done.lines.clone() } } }
+    Went { result: cleaner.Moved { failed: -1 }, lines: ["no answer"] }
+}
+
+fn moved_by(rows: [cleaner.Item]) -> Went needs { std.sys.Fs } { moved_with(rows, "", made_mac()) }
+
+/// Nothing went, and the Trash was not even asked.
+fn stays(one: cleaner.Item) -> bool needs { std.sys.Fs } {
+    let went = moved_by([one.clone()])
+    went.result.moved == 0 && went.result.bytes == 0 && went.lines.is_empty()
+}
+
+/// What the scan of one category lists.
+fn scan_of(category: cleaner.Category) -> Vec<cleaner.Item> needs { std.sys.Fs } {
+    for first in work_out(.Index { ticket: 1 }).heard {
+        let .Indexed { index, .. } = first else { continue }
+        for m in work_out(.Rule { ticket: 1, category, index: index.clone() }).heard { if m is .Found { rows, .. } { return rows.clone() ?? [] } }
+    }
+    []
+}
+
+test "every kind of row moves what was counted, and only into the Trash" {
+    provide { std.sys.MemFs } {
+        fill()?
+        for category in MOVING {
+            let rows = [cleaner.Item { chosen: true, ..r.clone() } for r in scan_of(category) if r.selectable()]
+            std.test.assert_eq("nothing found of ${category.name()}", !rows.is_empty(), true)
+            let total = ""
+            for m in work_out(.AskRows { what: .Cleanup, rows: rows.clone() }).heard { if m is .Asked(sheet) { total = sheet.question.total.clone() } }
+            let before = names_in("$HOME/.Trash").len()
+            let went = moved_by(rows)
+            std.test.assert_eq("${category.name()}: ${went.result}", went.result.failed == 0 && went.result.kept == 0 && went.result.moved > 0, true)
+            // The sum in the question is the sum that went.
+            std.test.assert_eq("${category.name()}: ${went.result} of ${cleaner.total(rows)}", went.result.bytes == cleaner.total(rows), true)
+            std.test.assert_eq(total, total.contains(cleaner.size_text(went.result.bytes, cleaner.Marks {})), true)
+            assert went.lines.len().to_i64() == went.result.moved
+            assert names_in("$HOME/.Trash").len() == before + went.lines.len()
+            // Gone from the list as well.
+            std.test.assert_eq(category.name(), scan_of(category).filter({ r => r.selectable() }).is_empty(), true)
+        }
+        // What no rule is about is where it was.
+        for path in ["$HOME/Documents/letter.txt", "$LIB/Keychains/login.keychain-db", "$AWAY/precious.txt", "$TOP/Applications/Tool.app"] { assert cleaner.is_there(path) }
+    }
+}
+
+test "a move that has to end stops between two files, and begins nothing after that" {
+    provide { std.sys.MemFs } {
+        let seen: Vec<u64> = []
+        for asks: u64 in 0..12 {
+            for name in ["one", "two", "three"] { blob("$LIB/Logs/stop-$asks/$name.log", 5_000)? }
+            let rows = [row(.AppLogs, "$LIB/Logs/stop-$asks/$name.log") for name in ["one", "two", "three"]]
+            let done = provide { cleaner.Stop.After(asks) } { work_until(.Move { rows: rows.clone() }, "", made_mac()) }
+            // Each is where it was or in the Trash, and the first ones went first.
+            let left = [cleaner.is_there(r.path) for r in rows]
+            let gone = left.filter({ there => !there }).len()
+            assert done.lines == ["trash ${rows[i].path}" for i in 0..gone] && !left[0..gone].any({ there => there })
+            if !seen.contains(gone) { seen.push(gone) }
+        }
+        assert seen == [0, 1, 2, 3]
+    }
+}
+
+test "a path outside the folders of its kind is refused" {
+    provide { std.sys.MemFs } {
+        fill()?
+        for category in all_moving() {
+            for path in ["$HOME/Documents/letter.txt", "$HOME/Documents", "$AWAY/precious.txt", "$TOP/Applications/Tool.app"] {
+                std.test.assert_eq("${category.name()} moved $path", stays(row(category, path)), true)
+                // The same as one file of a row that stands for many.
+                let many = row(category, "$LIB/Logs/DiagnosticReports")
+                many.members = [path.clone()]
+                std.test.assert_eq("${category.name()} moved $path of many", stays(many), true)
+            }
+            // The same file, named by a way around.
+            for around in ["$LIB/Caches/../../../away/precious.txt", "$LIB/Logs/DiagnosticReports/../../../Documents/letter.txt"] { std.test.assert_eq("${category.name()} moved $around", stays(row(category, around)), true) }
+        }
+        assert cleaner.is_there("$AWAY/precious.txt") && cleaner.is_there("$HOME/Documents/letter.txt")
+    }
+}
+
+test "a link that leads out is refused, as a row and on the way to one" {
+    provide { std.sys.MemFs } {
+        fill()?
+        blob("$AWAY/folder/inside.txt", 3_000)?
+        provide { cleaner.Mac.Test(made_mac()) } {
+            let context = cleaner.fake_context(HOME, .Some(TOP), stamp(TODAY))
+            for category in all_moving() {
+                let root = roots(category, context)[0].clone()
+                link("$root/way", "$AWAY/folder")?
+                for path in ["$root/way", "$root/way/inside.txt"] {
+                    std.test.assert_eq("${category.name()} lists $path", listed([row(category, path)], context).is_empty(), true)
+                    std.test.assert_eq("${category.name()} moved $path", stays(row(category, path)), true)
+                }
+                // A link in a folder that is emptied stays there.
+                let whole = row(category, root)
+                whole.empties = true
+                assert !moved_by([whole]).lines.any({ l => l.contains("/way") })
+                assert cleaner.is_link("$root/way") && cleaner.is_there("$AWAY/folder/inside.txt")
+                std.sys.Fs.remove("$root/way")?
+            }
+        }
+    }
+}
+
+test "when the folder of a rule leads out of the home folder, nothing of it is listed or moves" {
+    provide { std.sys.MemFs } {
+        fill()?
+        std.sys.Fs.rename("$LIB/Caches", "$AWAY/caches")?
+        link("$LIB/Caches", "$AWAY/caches")?
+        let one = row(.AppCaches, "$LIB/Caches/org.made.tool")
+        one.empties = true
+        assert stays(one)
+        assert scan_of(.AppCaches).is_empty()
+        // It may lead to another place in the home folder.
+        std.sys.Fs.rename("$LIB/Logs", "$HOME/logs")?
+        link("$LIB/Logs", "$HOME/logs")?
+        assert moved_by([row(.AppLogs, "$LIB/Logs/Tool/log.txt")]).result.moved == 1
+        assert cleaner.is_there("$AWAY/caches/org.made.tool/data")
+    }
+}
+
+test "a link put in after the question was answered is seen" {
+    provide { std.sys.MemFs } {
+        fill()?
+        blob("$AWAY/folder/data", 3_000)?
+        let rows = scan_of(.AppCaches)
+        assert rows.len() == 1
+        std.sys.Fs.rename("$LIB/Caches/org.made.tool", "$LIB/Caches/other")?
+        link("$LIB/Caches/org.made.tool", "$AWAY/folder")?
+        let went = moved_by(rows)
+        assert went.result.moved == 0 && went.lines.is_empty() && cleaner.is_there("$AWAY/folder/data")
+    }
+}
+
+test "protected folders are refused for every kind" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let shut = [
+            "/", "/System", "/System/Library/file", "/usr", "/usr/bin/file", "/bin", "/Library/Apple", TOP, "$TOP/Library", "$TOP/Applications"
+            HOME, LIB, "$HOME/Downloads", "$LIB/Caches", "$LIB/Application Support", "$LIB/Preferences", "$LIB/Keychains/login.keychain-db", "$LIB/Mail/V10"
+            "$LIB/Messages/chat.db", "$LIB/Photos/library", "$LIB/Mobile Documents/file", "$LIB/CloudStorage/file",
+        ]
+        for path in ["/System/Library/file", "/usr/bin/file", "/bin/file", "/Library/Apple/file", "$LIB/Mail/V10/mail", "$LIB/Messages/chat.db", "$LIB/Photos/library", "$LIB/Mobile Documents/file", "$LIB/CloudStorage/file"] { blob(path, 2_000)? }
+        for category in all_moving() { for path in shut { std.test.assert_eq("${category.name()} moved $path", stays(row(category, path)), true) } }
+        // Neither are they emptied.
+        for path in ["/", "/System", "/usr", "$LIB/Keychains", "$LIB/Mail", "$LIB/Messages", "$LIB/Photos", "$LIB/Mobile Documents", "$LIB/CloudStorage"] {
+            for category in all_moving() {
+                let whole = row(category, path)
+                whole.empties = true
+                std.test.assert_eq("${category.name()} emptied $path", stays(whole), true)
+            }
+        }
+    }
+}
+
+test "the skip list is read again at the move" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let rows = scan_of(.AppCaches)
+        // Put on the list after the scan: the folder itself, and one that it lies in.
+        for line in ["~/Library/Caches/org.made.tool", LIB] {
+            let went = moved_with(rows, line, made_mac())
+            std.test.assert_eq(line, went.result.moved == 0 && went.lines.is_empty(), true)
+        }
+        // One file of it is skipped: the rest goes.
+        let went = moved_with(rows, "~/Library/Caches/org.made.tool/data", made_mac())
+        assert went.result.moved == 1 && went.result.kept == 1 && went.lines == ["trash $LIB/Caches/org.made.tool/more"]
+        assert cleaner.is_there("$LIB/Caches/org.made.tool/data")
+    }
+}
+
+test "a cache whose app was opened since the scan stays" {
+    provide { std.sys.MemFs } {
+        fill()?
+        let rows = scan_of(.AppCaches)
+        let answers = made_mac()
+        answers.running = [cleaner.Running { id: .Some("org.made.tool"), name: "Tool" }]
+        let went = moved_with(rows, "", answers)
+        assert went.result.skipped == 1 && went.result.moved == 0 && went.lines.is_empty()
+    }
+}
+
+test "rows that are buttons or need an administrator never move" {
+    provide { std.sys.MemFs } {
+        fill()?
+        blob("$TOP/Library/Caches/system/file", 2_000_000)?
+        blob("$HOME/.Trash/thrown away", 9_000)?
+        for category in [cleaner.Category.SystemCaches, .Trash] {
+            let rows = scan_of(category)
+            std.test.assert_eq(category.name(), !rows.is_empty() && !rows.any({ r => r.selectable() }), true)
+            for one in rows {
+                assert stays(one)
+                // Even one that claims to be an ordinary row has no folder it may come from.
+                assert stays(cleaner.Item { locked: .None, action: .None, members: [], ..one.clone() })
+            }
+        }
+    }
+}
+
+test "the last look refuses by itself what the plan would already have refused" {
+    provide { std.sys.MemFs } {
+        fill()?
+        provide { cleaner.Mac.Test(made_mac()) } {
+            let context = cleaner.fake_context(HOME, .Some(TOP), stamp(TODAY))
+            context.skipped = cleaner.skipping(["$LIB/Logs/Tool"])
+            let real = resolved(context)
+            let of_app = row(.Uninstall, "$LIB/Caches/org.made.tool")
+            assert verdict("$LIB/Caches/org.made.tool", of_app, context, real) == .Move
+            for path in ["$LIB/Keychains/login.keychain-db", "$LIB/Caches", LIB, HOME, "/"] { std.test.assert_eq(path, verdict(path, of_app, context, real) == .Move, false) }
+            assert verdict("$LIB/Logs/Tool", of_app, context, real) == .Keep
+            assert verdict("$LIB/Logs/Tool/log.txt", of_app, context, real) == .Keep
+            // Links between two places of the home folder: to what is protected, and to what is skipped.
+            link("$LIB/Caches/keys", "$LIB/Keychains")?
+            link("$LIB/Caches/kept", "$LIB/Logs/Tool")?
+            assert verdict("$LIB/Caches/keys", of_app, context, real) == .Refuse
+            assert verdict("$LIB/Caches/keys/login.keychain-db", of_app, context, real) == .Refuse
+            assert verdict("$LIB/Caches/kept", of_app, context, real) == .Keep
+            assert verdict("$LIB/Caches/kept/log.txt", of_app, context, real) == .Keep
+        }
+    }
+}
+
+test "a skip list that names a link keeps what the link leads to" {
+    provide { std.sys.MemFs } {
+        fill()?
+        link("$HOME/keep", "$LIB/Caches/org.made.tool")?
+        let went = moved_with([row(.AppCaches, "$LIB/Caches/org.made.tool")], "~/keep", made_mac())
+        assert went.result.moved == 0 && went.lines.is_empty()
+    }
+}
+
+test "a folder with a disk mounted in it stays, and so does the disk" {
+    provide { std.sys.MemFs } {
+        fill()?
+        blob("$LIB/Application Support/org.made.tool/mnt/a disk/letters.txt", 5_000)?
+        blob("$LIB/Caches/org.made.tool/a disk/letters.txt", 5_000)?
+        for one in [row(.Uninstall, "$LIB/Application Support/org.made.tool"), row(.Uninstall, "$LIB/Caches/org.made.tool/a disk")] {
+            let went = moved_by([one.clone()])
+            std.test.assert_eq("${one.path}: ${went.result}", went.lines.is_empty() && went.result.failed == 1 && went.result.bytes == 0, true)
+        }
+        // What lies beside it goes all the same.
+        let went = moved_by([cleaner.Item { empties: true, ..row(.AppCaches, "$LIB/Caches/org.made.tool") }])
+        std.test.assert_eq("${went.result}", went.result.moved == 2 && went.result.failed == 1, true)
+        assert cleaner.is_there("$LIB/Caches/org.made.tool/a disk/letters.txt")
+    }
+}

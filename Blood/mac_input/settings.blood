@@ -1,0 +1,93 @@
+/// The rules of the stages, as the saved settings have them.
+namespace mac_input
+
+/// Everything Settings has on the mouse and the keyboard.
+pub struct InputRules {
+    pub wheel: WheelRules = WheelRules {}
+    pub buttons: ButtonRules = ButtonRules {}
+    pub keys: KeyRules = KeyRules {}
+}
+
+/// True when something is switched on. Without the Accessibility permission it waits.
+pub fn InputRules.wanted(r: InputRules) -> bool { r.wheel.wanted() || r.buttons.wanted() || r.keys.wanted() }
+
+/// A number from a file, kept within what makes sense.
+priv fn sane(n: f64, low: f64, high: f64, usual: f64) -> f64 { if n.is_finite() { std.num.clamp(n, low, high) } else { usual } }
+
+pub fn input_rules(t: prefs.Table) -> InputRules {
+    let map = if t.flag(prefs.MOUSE_BUTTON_KEYS) { button_map(t.json("mouse.buttonMap") ?? "") } else { std.Map.new() }
+    InputRules {
+        wheel: wheel_rules(t, map)
+        buttons: ButtonRules {
+            sides: t.flag(prefs.MOUSE_SIDE_BUTTONS)
+            filter: t.flag(prefs.MOUSE_CLICK_FILTER)
+            gap: sane(t.number(prefs.MOUSE_CLICK_GAP) / 1000.0, 0.01, 0.2, 0.04)
+            keys: map
+        }
+        keys: key_rules(t)
+    }
+}
+
+priv fn wheel_rules(t: prefs.Table, map: std.Map<i64, Combo>) -> WheelRules {
+    WheelRules {
+        invert: t.flag(prefs.MOUSE_INVERT)
+        sideways: t.flag(prefs.MOUSE_SIDEWAYS)
+        sideways_flag: match t.word(prefs.MOUSE_SIDEWAYS_KEY) { "control" => CONTROL, "command" => COMMAND, "shift" => SHIFT, _ => OPTION }
+        smooth: t.flag(prefs.MOUSE_SMOOTH)
+        linear: t.flag(prefs.MOUSE_LINEAR)
+        lines: sane(t.number(prefs.MOUSE_LINES).round(), 1.0, 10.0, 3.0).to_i64()
+        tilt_left: map.get_cloned(TILT_LEFT_SLOT)
+        tilt_right: map.get_cloned(TILT_RIGHT_SLOT)
+    }
+}
+
+priv fn key_rules(t: prefs.Table) -> KeyRules {
+    let double_tap = t.flag(prefs.KEYS_DOUBLE_TAP)
+    KeyRules {
+        super_on: t.flag(prefs.KEYS_SUPER)
+        super_code: match t.word(prefs.KEYS_SUPER_KEY) {
+            "rightCommand" => KEY_RIGHT_COMMAND
+            "rightOption" => KEY_RIGHT_OPTION
+            "rightControl" => KEY_RIGHT_CONTROL
+            _ => KEY_F18
+        }
+        super_flags: flags_of((t.whole(prefs.KEYS_SUPER_MODS) & 0xFFFFFFFF).to_u32())
+        debounce: t.flag(prefs.KEYS_DEBOUNCE)
+        debounce_gap: sane(t.number(prefs.KEYS_DEBOUNCE_GAP) / 1000.0, 0.005, 0.2, 0.03)
+        quit_hold: t.flag(prefs.KEYS_QUIT_HOLD)
+        close_hold: t.flag(prefs.KEYS_CLOSE_HOLD)
+        hold_time: sane(t.number(prefs.KEYS_HOLD_TIME), 0.3, 2.0, 0.7)
+        double_tap
+        // A second press is already a question. Asking for ⇧ as well would be one too many.
+        shift_guard: t.flag(prefs.KEYS_SHIFT_GUARD) && !double_tap
+    }
+}
+
+/// The saved list of buttons and what they press. A file that cannot be read means no buttons.
+pub fn button_map(text: str) -> std.Map<i64, Combo> {
+    let out: std.Map<i64, Combo> = std.Map.new()
+    if text == "" { return out }
+    let saved = std.json.decode<std.BTreeMap<str, Combo>>(text) catch { _ => return out }
+    for (slot, combo) in saved.entries_cloned() {
+        let n = slot.parse_i64() catch { _ => continue }
+        out.insert(n, combo)
+    }
+    out
+}
+
+/// The key for dictation, when the switch is on.
+pub fn dictation_rules(t: prefs.Table) -> TalkRules {
+    TalkRules { on: t.flag(prefs.DICTATION_ENABLED), trigger: Trigger.named(t.word(prefs.DICTATION_KEY), .RightCommand) }
+}
+
+/// The key for talking to Swoop, when Swoop and talking are on.
+pub fn swoop_rules(t: prefs.Table) -> TalkRules {
+    TalkRules { on: t.flag(prefs.SWOOP_ENABLED) && t.flag(prefs.SWOOP_TALK), trigger: Trigger.named(t.word(prefs.SWOOP_TALK_KEY), .ControlOption) }
+}
+
+/// The window ring's trigger with the keys that choose in it.
+pub fn ring_rules(t: prefs.Table, codes: [u16]) -> RingRules {
+    let set: std.Set<u16> = std.Set.new()
+    for c in codes { set.insert(c) }
+    RingRules { on: t.flag(prefs.RING_ENABLED), trigger: Trigger.named(t.word(prefs.RING_TRIGGER), .RightOption), codes: set }
+}

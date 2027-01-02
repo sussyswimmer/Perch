@@ -1,0 +1,113 @@
+/// Being told when a folder changes, or anything in a tree of folders, instead of looking again
+/// and again.
+namespace mac_system
+
+pub shareable extern service Watching {
+    fn open(@ptr path: [u8], flags: i32) -> i32 = "open"
+    fn close(fd: i32) -> i32 = "close"
+    @c_symbol("_dispatch_source_type_vnode") fn of_file() -> std.ffi.Ptr<u8>
+    fn source(kind: std.ffi.Ptr<u8>, handle: u64, mask: u64, queue: mac.Obj) -> Option<mac.Obj> = "dispatch_source_create"
+    fn set_context(source: mac.Obj, context: u64) = "dispatch_set_context"
+    fn on_change(source: mac.Obj, body: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_source_set_event_handler_f"
+    fn on_end(source: mac.Obj, body: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_source_set_cancel_handler_f"
+    fn start(source: mac.Obj) = "dispatch_resume"
+    fn cancel(source: mac.Obj) = "dispatch_source_cancel"
+    fn let_go(source: mac.Obj) = "dispatch_release"
+    @c_symbol("perch_system_folder_changed") fn changed() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("perch_system_folder_left") fn left() -> std.ffi.CFn<fn(u64) -> ()>
+
+    fn new_stream(allocator: u64, body: std.ffi.CFn<fn(u64, u64, u64, u64, u64, u64) -> ()>, mut context: StreamContext, paths: mac.Obj, since: u64, latency: f64, flags: u32) -> u64 = "FSEventStreamCreate"
+    fn set_queue(stream: u64, queue: mac.Obj) = "FSEventStreamSetDispatchQueue"
+    fn start_stream(stream: u64) -> bool = "FSEventStreamStart"
+    fn stop_stream(stream: u64) = "FSEventStreamStop"
+    fn invalidate(stream: u64) = "FSEventStreamInvalidate"
+    fn release_stream(stream: u64) = "FSEventStreamRelease"
+    @c_symbol("perch_system_tree_changed") fn tree_changed() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64, u64) -> ()>
+}
+
+/// `struct FSEventStreamContext`: macOS copies it. `info` is a number of ours and not memory.
+@repr(C) @derive(Copy)
+pub struct StreamContext {
+    pub version: i64 = 0
+    pub info: u64 = 0
+    pub retain: u64 = 0
+    pub release: u64 = 0
+    pub describe: u64 = 0
+}
+
+@c_fn("perch_system_folder_changed")
+pub fn folder_changed(context: u64) { provide { mac.Pipe } { let _ = Reply { packed: context }.say(0, 0) } }
+
+@c_fn("perch_system_folder_left")
+pub fn folder_left(context: u64) { provide { Watching } { let _ = Watching.close(Reply { packed: context }.extra()) } }
+
+@c_fn("perch_system_tree_changed")
+pub fn tree_changed(_stream: u64, info: u64, count: u64, _paths: u64, _flags: u64, _ids: u64) {
+    provide { mac.Pipe } { let _ = Reply { packed: info }.say(count.to_i64(), 0) }
+}
+
+/// A watched folder. End it with `FolderWatch.end`.
+@derive(Copy, Eq)
+pub struct FolderWatch { priv source: mac.Obj }
+
+/// O_EVTONLY with O_CLOEXEC: open only to be told, which does not keep a disk from being taken out,
+/// and not handed to programs that Perch starts.
+priv const ONLY_TO_WATCH: i32 = 0x8000 | 0x100_0000
+
+/// Writes a `Job` note with `tag` whenever something is added to, removed from or renamed in this
+/// folder, not in the folders inside it. `None` when the folder cannot be opened. Opening may wait
+/// for a question of macOS, so it belongs on a worker.
+pub fn watch_folder(path: str, box: mac.Inbox, tag: u32) -> Option<FolderWatch> needs { Watching, mac.Queue } {
+    let fd = Watching.open(c_text(path), ONLY_TO_WATCH)
+    if fd < 0 { return .None }
+    let reply = Reply.to(box, tag, fd)
+    // 2 is a write, which for a folder is a change of what is in it.
+    let made: Option<mac.Obj> = if reply.extra() == fd { Watching.source(Watching.of_file(), fd.to_u64(), 2, mac.Queue.global(0, 0)) } else { .None }
+    let .Some(source) = made else {
+        let _ = Watching.close(fd)
+        return .None
+    }
+    Watching.set_context(source, reply.packed)
+    Watching.on_change(source, Watching.changed())
+    // Closed only when macOS has let go of it, and not before.
+    Watching.on_end(source, Watching.left())
+    Watching.start(source)
+    .Some(FolderWatch { source })
+}
+
+/// Ends the watch and closes the folder. Do not use the watch afterwards.
+pub fn FolderWatch.end(w: FolderWatch) needs { Watching } {
+    Watching.cancel(w.source)
+    Watching.let_go(w.source)
+}
+
+/// A watched tree of folders. End it with `TreeWatch.end`.
+@derive(Copy, Eq)
+pub struct TreeWatch { priv stream: u64 }
+
+/// Writes a `Job` note with `tag` whenever a file changes anywhere in these folders; changes within
+/// `together` seconds come as one note, and `a` says how many there were. The folders need not
+/// exist yet. For any thread.
+pub fn watch_tree(paths: [str], box: mac.Inbox, tag: u32, together: f64 = 0.3) -> Option<TreeWatch> needs { Watching, mac.Queue, Basic } {
+    mac.pooled({ || {
+        let names: Vec<mac.Obj> = [n for p in paths if mac.ns(p) is .Some(n)]
+        if names.is_empty() { return .None }
+        let context = StreamContext { info: Reply.to(box, tag).packed }
+        // From now on; single files (16), and the first change at once (2).
+        let stream = Watching.new_stream(0, Watching.tree_changed(), mut context, mac.array_of(names), 0xFFFF_FFFF_FFFF_FFFF, together, 16 | 2)
+        if stream == 0 { return .None }
+        Watching.set_queue(stream, mac.Queue.global(0, 0))
+        let watch = TreeWatch { stream }
+        if Watching.start_stream(stream) { return .Some(watch) }
+        Watching.invalidate(stream)
+        Watching.release_stream(stream)
+        .None
+    } })
+}
+
+/// Ends the watch. Do not use it afterwards.
+pub fn TreeWatch.end(w: TreeWatch) needs { Watching } {
+    Watching.stop_stream(w.stream)
+    Watching.invalidate(w.stream)
+    Watching.release_stream(w.stream)
+}

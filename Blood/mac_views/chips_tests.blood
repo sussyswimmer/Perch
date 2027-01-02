@@ -1,0 +1,80 @@
+namespace mac_views
+
+priv const RENT: str = "0F8FAD5B-D9CB-469F-A165-70867728950E"
+priv const FOOD: str = "7C9E6679-7425-40DE-944B-E07FC1F90AE7"
+priv const LATER: str = "A3BB189E-8BF9-3888-9912-ACE4E6543002"
+
+priv fn sheet() -> Vec<SheetLine> {
+    [
+        SheetLine { id: RENT.clone(), answer: .Some("$900.00"), plain: "$900" }
+        SheetLine { id: FOOD.clone(), plain: "food" }
+        SheetLine {}
+        SheetLine { id: LATER.clone(), answer: .Some("7"), plain: "7" }
+    ]
+}
+
+test "a chip in the file becomes one mark and its id" {
+    assert take_chips("half of {ref:$RENT} + {ref:${FOOD.lower()}}") == ("half of $CHIP_MARK + $CHIP_MARK", [RENT.clone(), FOOD.clone()])
+    assert take_chips("no chips") == ("no chips", [])
+}
+
+test "what only looks like a chip stays text" {
+    for text in ["{ref:nope} {ref:", "{ref:$RENT", "{ref:${RENT}x}", "{ref:0F8FAD5BxD9CB-469F-A165-70867728950E}", "{ref:0F8FAD5B-D9CB-469F-A165-7086772895éE}"] {
+        assert take_chips(text) == (text.clone(), [])
+    }
+    // One chip behind a broken one still counts.
+    assert take_chips("{ref:{ref:$RENT}") == ("{ref:$CHIP_MARK", [RENT.clone()])
+}
+
+test "a mark that came with the text does not take a chip's place" {
+    assert take_chips("$CHIP_MARK{ref:$RENT}") == (CHIP_MARK.clone(), [RENT.clone()])
+}
+
+test "the file gets back what it held" {
+    let stored = "a {ref:$RENT} b {ref:$FOOD} c"
+    let (text, ids) = take_chips(stored)
+    let chips = [Chip { id: id.clone(), shown: "x" } for id in ids]
+    assert as_stored(text, chips) == stored
+    // A mark nobody knows is written as nothing.
+    assert as_stored("a$CHIP_MARK$CHIP_MARK", [Chip { id: "", shown: "" }]) == "a"
+}
+
+test "other apps get the answers, and nothing for a chip without one" {
+    let chips = [Chip { id: RENT.clone(), shown: "$900.00" }, Chip { id: FOOD.clone(), shown: NO_ANSWER.clone() }]
+    assert as_shown("$CHIP_MARK and $CHIP_MARK.", chips) == "$900.00 and ."
+}
+
+test "a chip shows the answer of a line above it only" {
+    assert shown_at(sheet(), RENT, 2) == "$900.00"
+    assert shown_at(sheet(), RENT, 0) == NO_ANSWER
+    assert shown_at(sheet(), FOOD, 2) == NO_ANSWER
+    assert shown_at(sheet(), LATER, 2) == NO_ANSWER
+    assert shown_at(sheet(), "gone", 2) == NO_ANSWER
+}
+
+test "a pasted chip stays a chip only below its line" {
+    let (text, chips) = landed("{ref:$RENT} + {ref:$LATER}\r\n{ref:$FOOD}", sheet(), 1)
+    assert text == "$CHIP_MARK + 7\n$CHIP_MARK"
+    assert chips == [Chip { id: RENT.clone(), shown: "$900.00" }, Chip { id: FOOD.clone(), shown: NO_ANSWER.clone() }]
+    // On the line itself it becomes the amount, and a chip for no line becomes nothing.
+    assert landed("{ref:$RENT} x 2", sheet(), 0) == ("$900 x 2", [])
+    assert landed("3 + {ref:00000000-0000-0000-0000-000000000000}", sheet(), 2) == ("3 + ", [])
+}
+
+test "unlinking writes the amounts, and nothing where no answer showed" {
+    let chips = [Chip { id: RENT.clone(), shown: "$900.00" }, Chip { id: FOOD.clone(), shown: NO_ANSWER.clone() }]
+    assert unlinked("$CHIP_MARK x 2 $CHIP_MARK", chips, sheet()) == "$900 x 2 "
+}
+
+test "a line is colored again when its text, its kind or a stretch changes" {
+    let line = SheetLine { paint: [Paint { at: 0, count: 4, part: .Soft }] }
+    let sum = paint_sum(5, line)
+    assert sum != 0 && sum == paint_sum(5, line)
+    assert sum != paint_sum(6, line)
+    assert sum != paint_sum(5, SheetLine { kind: .Subtotal, paint: [Paint { at: 0, count: 4, part: .Soft }] })
+    assert sum != paint_sum(5, SheetLine { paint: [Paint { at: 0, count: 4, part: .Dim }] })
+    assert sum != paint_sum(5, SheetLine { paint: [Paint { at: 0, count: 5, part: .Soft }] })
+    assert sum != paint_sum(5, SheetLine {})
+    // The answer is drawn beside the text, so it does not count.
+    assert sum == paint_sum(5, SheetLine { answer: .Some("1"), paint: [Paint { at: 0, count: 4, part: .Soft }] })
+}

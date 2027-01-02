@@ -1,0 +1,51 @@
+/// What the migrations put back or take away on the Mac itself.
+namespace welcome_mac
+
+/// The key of the icon site, as the Perch that searched there saved it.
+priv const ICON_SITE: (str, str) = ("dev.perch.Perch.icons", "macosicons")
+/// The file the Finder leaves in every folder it shows.
+priv const FINDERS_OWN: str = ".DS_Store"
+
+/// For any thread. All of it is done once in the life of a Mac, before the first window.
+pub layer Mending = { Calls, mac_system.Found, mac_system.Keychain, mac_screen.Work, std.Unsafe }
+
+pub layer OnThisDisk: welcome.Outside needs { Mending } {
+    fn exists(path: str) -> bool { mac.is_there(path) }
+
+    fn names(folder: str) -> Option<Vec<str>> {
+        let all = std.sys.Fs.list(folder) catch { _ => return .None }
+        .Some([one.name.clone() for one in all])
+    }
+
+    fn remove_empty(folder: str) -> bool { clear_away(folder) }
+
+    fn take_icon(path: str) -> bool { mac_screen.set_own_icon(path, .None) }
+
+    fn forget_favorites(folder: str) -> i64 { mac_system.forget_favorites(folder) }
+
+    fn forget_site_key() -> bool { mac_system.forget_secret(ICON_SITE.0, ICON_SITE.1) }
+
+    fn read(path: str) -> Option<str> { .Some(std.sys.Fs.read_text(path) catch { _ => return .None }) }
+
+    fn write_private(path: str, text: str) -> bool { save_private(path, text) }
+}
+
+/// Deletes a folder with nothing in it but the Finder's file. What came into it since it was looked at
+/// stays, as the folder itself only goes when it is empty.
+fn clear_away(folder: str) -> bool needs { std.sys.Fs } {
+    let found = std.sys.Fs.lstat(folder) catch { _ => return false }
+    if found.kind != .Dir { return false }
+    let all = std.sys.Fs.list(folder) catch { _ => return false }
+    if all.any({ one => one.name != FINDERS_OWN }) { return false }
+    if !all.is_empty() { std.sys.Fs.remove(std.path.join(folder, FINDERS_OWN)) catch { _ => return false } }
+    std.sys.Fs.remove(folder) catch { _ => return false }
+    true
+}
+
+/// Writes a file in one step, for the person alone. Makes the folder when it is missing.
+fn save_private(path: str, text: str) -> bool needs { mac_system.Moving, std.sys.Fs } {
+    let folder = path[0..path.rfind("/") ?? 0].clone()
+    if folder != "" { std.sys.Fs.make_dir_all(folder) catch { _ => {} } }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { _ => return false }
+    mac_system.set_mode(path, 0o600)
+}

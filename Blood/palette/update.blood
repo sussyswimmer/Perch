@@ -1,0 +1,236 @@
+/// Everything that can happen to the launcher, in one place.
+namespace palette
+
+pub fn update(mut s: State, move msg: Msg, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) needs { layout.Ids } {
+    let before = s.sight()
+    match move msg {
+        .News(news) => s.hear(news, b, p, w, mut out)
+        .Tick => s.tick(b, p, w, mut out)
+        .Lists(lists) => { s.lists = lists; if s.shown { s.refresh(b, p, w) } }
+        .Changed => {
+            s.tools.update(.Apply, b, p, w, mut out)
+            s.sync_keys(b, p, w, mut out)
+            if s.chatting && !b.chat.is_on() { s.leave_chat(b, p, w, mut out) }
+        }
+        .Toggle => if s.shown { s.hide(mut out) } else { s.show(b, p, w, mut out) }
+        .Show => s.show(b, p, w, mut out)
+        .Hide | .KeysLost => s.hide(mut out)
+        // Before this there was no window that could have heard the first call for the cursor.
+        .Dressed => { s.dressed = s.shown; if s.shown { s.cursor += 1 } }
+        .Slide(to) => s.slid = to
+        .SlideActions(to) => s.actions_slid = to
+        .OpenNamed { page, text } => s.open_named(page, text, b, p, w, mut out)
+        .Key(key) => if s.shown && s.route(key, b, w) is .Some(then) { update(mut s, then, b, p, w, mut out) }
+        .Typed(text) => s.typed_text(text, b, p, w, mut out)
+        // A form has more than one field, and the cursor goes from one to the next.
+        .LostCursor => if s.shown && s.form is .None { s.cursor += 1 }
+        .FieldTyped { id, text } => if s.form.clone() is .Some(filling) {
+            for f in mut filling.form.fields { if f.id == id { f.value = text.clone() } }
+            s.form = .Some(filling)
+        }
+        .Back => s.back(b, p, w, mut out)
+        .Escape => s.escape(b, p, w, mut out)
+        .Tab => s.tab(b, p, w, mut out)
+        .Pick { at, id } => {
+            // The list may have changed since it was drawn.
+            let here = if at < s.rows.len() && s.rows[at].id == id { Option.Some(at) } else { s.rows.find_index({ r => r.id == id }) }
+            if here is .Some(now) { s.at = now; s.first(b, p, w, mut out) }
+        }
+        .Select(at) => if at < s.rows.len() { s.at = at }
+        .Step { back } => s.at = launcher.stepped(s.rows.len(), s.at, back, s.page)
+        .Across { down } => s.at = launcher.grid_step(s.rows, s.at, down)
+        .First => s.first(b, p, w, mut out)
+        .TogglePanel => s.panel = if s.panel is .None && s.has_actions(b, w) { .Some(Panel {}) } else { .None }
+        .ClosePanel => s.panel = .None
+        .PanelStep { back } => if s.panel is .Some(panel) {
+            let n = launcher.matching_actions(s.actions(b, w), panel.filter).len()
+            if n > 0 { s.panel = .Some(Panel { filter: panel.filter.clone(), at: if back { (panel.at + n - 1) % n } else { (panel.at + 1) % n } }) }
+        }
+        .PanelFilter(filter) => if s.panel is .Some(_) { s.panel = .Some(Panel { filter }) }
+        .Do(deed) => s.do_deed(deed, b, p, w, mut out)
+        .Perform(row) => s.perform(row, b, p, w, mut out)
+        .Submit => s.submit(b, p, w, mut out)
+        .Settings => s.open_settings(mut out)
+        .CopyAnswer => s.copy_answer(b, w, mut out)
+        .PasteAnswer => s.paste_answer(b, w, mut out)
+        .Continue => { out.push(.Chat(.Continue)); s.focus += 1 }
+        .Send => s.send(b, mut out)
+        .StopAnswer => out.push(.Chat(.Stop))
+        .Recorded(combo) => if s.recording is .Some(row) { let id = row.id.clone(); s.set_key(id, .Some(combo), b, p, w, mut out) }
+        .StopRecording => s.stop_recording(mut out)
+        .Beep => act(mut out, .Beep)
+        .Nothing => {}
+
+        .PanelTab(tab) => if tab != s.panel_tab {
+            s.panel_tab = tab.clone()
+            let name = tab ?? ""
+            if w.demo { return }
+            if name == "processes" || name == "ports" { s.tasks.update(.Look, b.me, w.now(), mut out) }
+            if name == "disks" || name == "images" { s.tools.update(.LookForImages, b, p, w, mut out) }
+        }
+
+        .Hotkey(name) => s.hotkey(name, b, p, w, mut out)
+        .KeyRefused(name) => s.key_refused(name, b, p, w, mut out)
+        .SystemKeys => s.sync_keys(b, p, w, mut out)
+
+        .Confirmed { command, pids, answer } => s.confirmed(command, pids, answer, b, w, mut out)
+        .Declined { command, answer } => s.declined(command, answer, mut out)
+        .PortConfirmed { port, pid } => s.free_port(port, pid, b, w, mut out)
+        .ClipsConfirmed => { out.push(.Clip(.Clear)); out.push(.Lists) }
+        .KeyboardSettings => act(mut out, .KeyboardSettings)
+
+        .Guide => s.guide(true, b, p, mut out)
+        .SetCommand { id, on } => { s.set_command(id, on, b, p, w, mut out); s.refresh(b, p, w) }
+        .AddLink => { s.links.push(launcher.Shortcut { id: layout.Ids.next(), keyword: "", name: "", url: "https://" }); s.links_changed(b, p, w, mut out) }
+        .ChangeLink { at, part, text } => s.change_link(at, part, text, b, p, w, mut out)
+        .RemoveLink(at) => if at < s.links.len() { let _ = s.links.remove(at) catch { _ => return }; s.links_changed(b, p, w, mut out) }
+        .StandardLinks => { s.links = launcher.standard_shortcuts(); s.links_changed(b, p, w, mut out) }
+        .KeyRow { id, combo } => s.set_key(id, combo, b, p, w, mut out)
+        .ForgetRow(id) => s.forget_row(id, b, p, w, mut out)
+
+        .Run(id) => {
+            s.read_entries(b, p, w)
+            s.run_command(id, true, .None, b, w, mut out)
+        }
+        .RunNamed { id, name, asks } => s.run_named(id, name, asks, b, p, w, mut out)
+        .OpenNamedApp { id, name } => s.open_named_app(id, name, w, mut out)
+
+        .Apps(apps) => { s.pool.apps = apps; s.awaits_apps = false; s.sync_keys(b, p, w, mut out); s.refresh(b, p, w) }
+        .Emojis(list) => { s.emoji = list; s.reads_emoji = false; s.refresh(b, p, w) }
+        .Files { id, paths } => s.found_files(id, paths, b, p, w)
+        .Menus { pid, entries } => if s.page == Option.Some(launcher.Page.Menu) && s.front is .Some(app) && app.pid == pid {
+            s.menus = entries
+            s.loading = false
+            s.refresh(b, p, w)
+        }
+        .Windows(list) => if s.page == Option.Some(launcher.Page.Windows) {
+            s.windows = list
+            s.loading = false
+            s.refresh(b, p, w)
+        }
+        .Calendars { access, force } => {
+            if s.schedule.load(access, force, w.now()) {
+                let (from, to) = launcher.schedule_span(w.here)
+                act(mut out, .ReadCalendar { from, to })
+            } else if access != launcher.Access.Granted { s.schedule_changed(b, p, w) }
+        }
+        .CalendarAsked(_) => {
+            s.show(b, p, w, mut out)
+            s.open(.Schedule, b, p, w, mut out)
+        }
+        .CalendarChanged => if s.shown && s.memory.is_on(launcher.Page.Schedule.id()) { act(mut out, .LookAtCalendars { force: true }) }
+        .Events(list) => {
+            let fresh = layout.Ids.next()
+            s.schedule.took(list, w.now(), { => fresh.clone() })
+            s.schedule_changed(b, p, w)
+        }
+        .PortList(text) => {
+            s.ports = ports_in(text)
+            s.tasks.update(.Ports(text), b.me, w.now(), mut out)
+            if s.page is .None { s.refresh(b, p, w) }
+        }
+        .Sums { text, sum, dated } => s.summed(text, sum, dated, b, p, w, mut out)
+        .Answered { typed, answer } => s.answered(typed, answer, b, p, w)
+        .StopMenu(id) => out.push(.Menu(stop_menu(id)))
+        .Facts(facts) => s.facts = .Some(facts)
+        .Glanced { path, held } => {
+            if s.facts_for == path && path != "" { s.let_go(mut out); s.glance = .Some(held) } else { act(mut out, .LetGo(held)) }
+        }
+        .Rates(answer) => s.rates_came(answer, w, mut out)
+        .There { asked, found } => s.looked_for(asked, found, b, p, w, mut out)
+        .Copied { why, text } => s.copied(why, text, w, mut out)
+        .Selected { command, text } => s.selected(command, text, b, w, mut out)
+        .Wrote(count) => shared(mut out, .Publish(.OwnCopy(count)))
+        .ToolDone(done) => s.tool_done(done, mut out)
+        .Trashed { path, moved } => s.trashed(path, moved, b, p, w)
+        .ScriptFailed(failure) => told(mut out, launcher.script_failed(failure))
+        .LockFailed => told(mut out, launcher.lock_failed())
+        .WiFi(on) => told(mut out, launcher.wifi_changed(on))
+        .Bluetooth(on) => told(mut out, launcher.bluetooth_changed(on))
+        .Ejected { count, failed } => told(mut out, launcher.ejected(count, failed))
+        .HiddenFiles(showing) => turn_hidden_files(showing, mut out)
+        .DesktopFailed => told(mut out, launcher.desktop_failed())
+        .LeftOnClipboard => shared(mut out, world.left_on_clipboard("launcher"))
+
+        .Task(one) => s.tasks.update(one, b.me, w.now(), mut out)
+        .Tool(one) => s.tools.update(one, b, p, w, mut out)
+    }
+    s.look_closer(mut out)
+    s.keep_in_sight(before, b, w)
+}
+
+priv fn State.hear(mut s: State, news: world.News, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started => {
+            s.read(p)
+            s.look_at_links(w, mut out)
+            if p.flag(prefs.LAUNCHER_ENABLED) { s.read_apps(w, mut out) }
+            s.sync_keys(b, p, w, mut out)
+            s.tools.update(.Apply, b, p, w, mut out)
+        }
+        .Settings => {
+            let was_on = s.combo is .Some(_)
+            s.read(p)
+            s.sync_keys(b, p, w, mut out)
+            s.tools.update(.Apply, b, p, w, mut out)
+            // Switched off, it closes once. The button of the panel can still open it then.
+            if was_on && s.combo is .None && s.shown { s.hide(mut out) }
+            if !was_on && s.combo is .Some(_) {
+                if s.pool.apps.is_empty() { s.read_apps(w, mut out) }
+                s.guide(false, b, p, mut out)
+            }
+            s.refresh(b, p, w)
+        }
+        _ => {}
+    }
+}
+
+/// What is due now.
+priv fn State.tick(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let now = w.now()
+    let due: Vec<Ask> = []
+    let rest: Vec<Later> = []
+    for one in move std.mem.replace(mut s.later, []) { if now >= one.at { due.push(one.ask) } else { rest.push(one) } }
+    s.later = rest
+    out.append_move(due)
+    if s.search_at > 0.0 && now >= s.search_at { s.search_now(w, mut out) }
+    if s.toast is .Some(t) && now >= t.until { s.toast = .None }
+    if s.copied_until > 0.0 && now >= s.copied_until { s.copied_until = 0.0 }
+    s.tasks.tick(now, mut out)
+    s.tools.tick(now, mut out)
+}
+
+/// What Return does with the row that is picked.
+priv fn State.first(mut s: State, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if launcher.return_action(s.actions(b, w)) is .Some(a) { s.do_deed(a.deed.clone(), b, p, w, mut out) }
+}
+
+/// The calendar was read. Nothing moves under an open form, question or list of actions.
+priv fn State.schedule_changed(mut s: State, b: Beside, p: prefs.Table, w: world.World) {
+    if s.form is .None && s.panel is .None { s.refresh(b, p, w) }
+}
+
+/// A page by its name, or the root with something typed. "chat" begins a conversation.
+priv fn State.open_named(mut s: State, name: str, text: str, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.show(b, p, w, mut out)
+    if name == "chat" { let _ = s.builtin("chat", b, p, w, mut out); return }
+    for page in launcher.Page.values() { if page.name() == name { s.open(page, b, p, w, mut out) } }
+    if text != "" { s.typed_text(text, b, p, w, mut out) }
+}
+
+/// Reads what the detail beside a picked file shows, and gives back what it showed before.
+priv fn State.look_closer(mut s: State, mut out: Vec<Ask>) {
+    let path = if s.shown && s.page == Option.Some(launcher.Page.Files) && s.picked() is .Some(row) { row.path() ?? "" } else { "" }
+    if s.facts_for == path && (path != "" || s.glance is .None) { return }
+    s.facts_for = path.clone()
+    s.facts = .None
+    s.let_go(mut out)
+    if path == "" { return }
+    act(mut out, .ReadFacts { path: path.clone() })
+    act(mut out, .Glance { path })
+}
+
+priv fn State.let_go(mut s: State, mut out: Vec<Ask>) {
+    if s.glance is .Some(held) { act(mut out, .LetGo(held)) }
+    s.glance = .None
+}

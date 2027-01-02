@@ -1,0 +1,67 @@
+/// What only the Mac itself can say. The rules ask for it here, so a test can answer instead.
+namespace cleaner
+
+/// An app that is open.
+@derive(Eq, Show)
+pub struct Running { pub id: Option<str>, pub name: str }
+
+/// Who signed an app: the team of the maker, and the app groups it may share files in.
+@derive(Eq, Show)
+pub struct Signer { pub team: Option<str> = Option.None, pub groups: Vec<str> = [] }
+
+/// The room on a disk, in bytes. `important` counts what the Mac would clear to make room.
+@derive(Eq, Show)
+pub struct Space { pub available: i64, pub important: i64, pub total: i64, pub name: str }
+
+/// How a command ended and what it wrote. A command that could not start ends with -1 and no text.
+@derive(Eq, Show)
+pub struct Ran { pub status: i64, pub output: str }
+
+pub shareable service Mac {
+    /// The home folder of the user who runs Perch, whatever folder is scanned.
+    fn home() -> str
+    /// The home folder of the user with this short name, as ~name means it.
+    fn home_of(name: str) -> Option<str>
+    /// The number of that user, which names their folder in the Trash of other disks.
+    fn user() -> u32
+    /// Every app that is open now: its bundle identifier, and its name as the user sees it, or else
+    /// the name of its program.
+    fn running() -> Vec<Running>
+    /// Where the Mac would open the app with this bundle identifier.
+    fn app_for(id: str) -> Option<str>
+    /// Everywhere the Mac knows an app with this bundle identifier to be.
+    fn apps_for(id: str) -> Vec<str>
+    /// Who signed the app at this path. An app that is not signed has no team and no groups.
+    fn signer(path: str) -> Signer
+    /// When Spotlight saw this app opened last.
+    fn last_used(path: str) -> Option<std.time.Timestamp>
+    /// The room a file takes on disk with everything kept beside it, for a file of `len` bytes.
+    fn room(path: str, len: i64) -> i64
+    /// When a file was made.
+    fn made(path: str) -> Option<std.time.Timestamp>
+    /// The names in a folder that the Finder hides though they do not start with a dot.
+    fn hidden(folder: str) -> Vec<str>
+    /// The room on the disk a path is on.
+    fn space(path: str) -> Option<Space>
+    /// True when there is a program at this path that may be run.
+    fn can_run(path: str) -> bool
+    /// Runs a program and waits for it. What it writes to its error output is dropped, and output
+    /// that is not UTF-8 counts as none.
+    fn run(program: str, args: Vec<str>) -> Ran
+    /// Which of two names comes first in a list in the user's language, where capitals count as small
+    /// letters.
+    fn order(a: str, b: str) -> std.Ordering
+    /// A day as the user's region writes it short, such as "Jan 1, 2026".
+    fn day(at: std.time.Timestamp) -> str
+}
+
+/// Says whether the user wants a long count to end. Asked now and then.
+pub shareable service Stop { fn asked() -> bool }
+
+pub layer Stop.Never: Stop { fn asked() -> bool { false } }
+
+/// Gives up after it was asked this many times.
+pub layer Stop.After(asks: u64): Stop {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn asked() -> bool { count.fetch_add(1, .Relaxed) >= asks }
+}

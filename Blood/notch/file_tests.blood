@@ -1,0 +1,47 @@
+/// The file of the tiles, on a disk that is only in memory.
+namespace notch
+
+const OLD: str = r##"[{"id": "a", "kind": "weather", "size": "wide"}, {"id": "b", "kind": "noSuchKind", "size": "compact"}]"##
+
+test "without a file the panel has no tiles, and what is written is read again" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live, layout.Ids = layout.Ids.Live } {
+        assert load("/Perch", 5, { _ => true }) == .Loaded { tiles: [], text: "" }
+        let tiles: Vec<layout.Tile> = [layout.Tile.new(.Weather), layout.Tile.new(.Folder)]
+        tiles[1].path = .Some("/Users/me/Documents")
+        assert save("/Perch", write(tiles), "") == .Saved { well: true }
+        assert load("/Perch", 5, { _ => true }) == .Loaded { tiles, text: "" }
+        assert !std.sys.Fs.exists("/Perch/$COPY")?
+    }
+}
+
+test "a file that reading changed is kept beside the new one, and only the first time" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live } {
+        std.sys.Fs.make_dir_all("/Perch")?
+        std.sys.Fs.write("/Perch/$FILE", std.bytes.of_str(OLD))?
+        assert load("/Perch", 5, { _ => true }) is .Loaded { tiles, text } && tiles.len() == 1 && text == OLD
+        assert save("/Perch", "[]", OLD) == .Saved { well: true }
+        assert std.sys.Fs.read_text("/Perch/$COPY")? == OLD
+        assert save("/Perch", "[]", "another") == .Saved { well: true }
+        assert std.sys.Fs.read_text("/Perch/$COPY")? == OLD
+    }
+}
+
+test "a file this version cannot read is moved aside and not written over" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live } {
+        std.sys.Fs.make_dir_all("/Perch")?
+        std.sys.Fs.write("/Perch/$FILE", std.bytes.of_str("not a list"))?
+        assert load("/Perch", 5, { _ => true }) == .Loaded { tiles: [], text: "" }
+        assert std.sys.Fs.read_text("/Perch/notch-unreadable-5.json")? == "not a list"
+    }
+}
+
+test "a disk that does not answer is not an empty panel, and a failed save is told" {
+    provide { std.sys.MemFs, std.sys.Random = std.sys.Random.Live } {
+        // The folder is a link to a disk that is not connected.
+        std.sys.Fs.symlink("/Volumes/Away/Perch", "/Perch")?
+        assert load("/Perch", 5, { _ => true }) == .Stuck
+        assert save("/Perch", "[]", "") == .Saved { well: false }
+        // Nor is anything written while the old file has no copy.
+        assert save("/Perch", "[]", OLD) == .Saved { well: false }
+    }
+}

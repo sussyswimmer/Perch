@@ -1,0 +1,86 @@
+/// The two checks on the command line, `--switcher-list` and `--switcher-go`.
+namespace switcher_mac
+
+/// What the switcher would show now. Titles are counted, not told.
+pub fn describe() -> Vec<str> needs { Loop, std.Unsafe } {
+    let found = scan([])
+    // The windows Accessibility lists, by number: the ones a card can raise at once. The rest are on
+    // another Space and are raised once macOS has gone there.
+    let here: Vec<u32> = []
+    let asked = std.Set.new<i32>()
+    for e in found.entries {
+        if !e.is_window() || asked.contains(e.pid) { continue }
+        asked.insert(e.pid)
+        mac.pooled() { for one in mac_windows.windows_of(e.pid, mac_windows.PATIENCE) { let n = one.number(); if n != 0 { here.push(n) } } }
+    }
+    // Without a display it is counted for this size.
+    let screen = place.Rect { w: 1440.0, h: 900.0 }
+    let keys = mac_windows.key_display()
+    if mac_windows.displays().find({ d => d.id == keys }) is .Some(d) { screen = d.visible }
+    found.report(switcher.Facts { trusted: mac_windows.is_trusted(), see: mac_screen.may_see(), spaces_known: mac_windows.are_spaces_known(), screen_w: screen.w, screen_h: screen.h, here })
+}
+
+/// Where a walk to a window ended.
+struct Ended {
+    window: u32
+    pid: i32
+    brought: mac_windows.Brought
+    /// Whether the other windows of the app were left where they were.
+    alone: bool = false
+    /// The app in front, or 0.
+    front: i32 = 0
+    /// Its window with the keys, and the window on top of all others.
+    focused: Option<u32> = Option.None
+    top: Option<u32> = Option.None
+    /// Whether Accessibility and the window server give it the same title. Nothing when it is not listed.
+    same: Option<bool> = Option.None
+}
+
+fn Ended.is_right(e: Ended) -> bool { e.front == e.pid && e.focused == .Some(e.window) && e.top == .Some(e.window) }
+
+fn Ended.lines(e: Ended) -> Vec<str> {
+    let how = match e.brought { .Raised => if e.alone { "raised on this Space, alone" } else { "raised on this Space" }, .Fetched => "raised after macOS went to its Space", .App => "the app alone" }
+    let same = match e.same { .Some(yes) => if yes { "yes" } else { "no" }, .None => "not listed" }
+    [
+        "window ${e.window} of pid ${e.pid}: ${how}"
+        "app in front: ${if e.front == e.pid { "the one asked for" } else { "another (pid ${if e.front == 0 { "none" } else { "${e.front}" }})" }}"
+        "its window with the keys: ${named(e.focused, e.window)}"
+        "window on top: ${named(e.top, e.window)}"
+        "title the same in both lists: ${same}"
+    ]
+}
+
+priv fn named(found: Option<u32>, wanted: u32) -> str {
+    match found { .Some(n) => if n == wanted { "the one asked for" } else { "another (${n})" }, .None => "another (none)" }
+}
+
+/// The number of a window, as `--switcher-list` prints it after "w".
+fn window_number(text: str) -> Option<u32> {
+    let n = std.num.parse_i64(text) catch { _ => return .None }
+    if n < 0 || n > 4_294_967_295 { .None } else { .Some(n.to_u32()) }
+}
+
+/// Goes to one window the way a chosen card does, then says which app and which window ended in front.
+/// With `back` it then returns to the app that was in front. Gives the lines to print and the number to
+/// end with: 0 when all is as it should be, 1 when not, 2 when there is no such window. It changes what is
+/// in front, so it is for a window where a stray key does no harm. For `main`; it takes up to five seconds.
+pub fn go_check(text: str, back: bool) -> (Vec<str>, u8) needs { Loop, std.Unsafe, std.sys.Clock } {
+    let found: Option<mac_windows.WindowRow> = if window_number(text) is .Some(n) { mac_windows.window_row(n) } else { .None }
+    let .Some(row) = found else { return (["no window ${text}"], 2u8) }
+    if mac_windows.app_with(row.pid) is .None { return (["no window ${text}"], 2u8) }
+    let before = mac_windows.front_app()
+    let came = windowing_mac.bring_one(row.pid, row.id, row.title, row.frame, { || true })
+    std.sys.Clock.sleep(std.time.millis(900))
+    let e = Ended { window: row.id, pid: row.pid, brought: came.how, alone: came.alone, front: mac_windows.front_app() }
+    mac.pooled() {
+        if mac_windows.focused_window(row.pid, mac_windows.PATIENCE) is .Some(one) { let n = one.number(); if n != 0 { e.focused = .Some(n) } }
+        if mac_windows.find_window(row.pid, row.id, row.title, row.frame) is .Some(one) { e.same = .Some((one.text_at("AXTitle") ?? "") == row.title) }
+    }
+    e.top = mac_windows.top_window(mac_windows.window_rows(.OnScreenNoDesktop) ?? [], mac_windows.Shared.me())
+    if back && before != 0 && before != row.pid {
+        mac_windows.bring_to_front(before)
+        let _ = mac_windows.activate_app(before, false)
+        std.sys.Clock.sleep(std.time.millis(700))
+    }
+    (e.lines(), if e.is_right() { 0u8 } else { 1u8 })
+}

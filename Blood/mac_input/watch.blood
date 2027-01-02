@@ -1,0 +1,54 @@
+/// The person's own hand while Swoop works. Esc ends the work, and so does any other key or click: two
+/// hands on one mouse only get in each other's way.
+namespace mac_input
+
+@derive(Copy, Eq, Show)
+pub struct Box { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+pub fn Box.holds(b: Box, x: f64, y: f64) -> bool { x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height }
+
+@derive(Copy, Eq, Show)
+pub struct HandRules {
+    pub on: bool = false
+    /// While a question is up, the person clicks and types where they like. Esc still counts.
+    pub paused: bool = false
+    /// Where Swoop's box is, counted from the top left. A click on its button is no interruption.
+    pub box: Option<Box> = .None
+    /// The key that opens the line to write in. It brings a word in and stops nothing.
+    pub key: Option<Combo> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct Hand {
+    pub rules: HandRules = HandRules {}
+    priv taken: bool = false
+}
+
+/// True keeps the event from the app: only Esc.
+pub fn Hand.see(mut h: Hand, e: Event, mut out: Vec<Act>) -> bool {
+    // Other programs send keys and clicks too. Only a hand on the keyboard has no sender.
+    if !h.rules.on || e.sender != 0 { return false }
+    let escape = e.code == KEY_ESCAPE
+    match e.kind {
+        mac.KEY_DOWN => {
+            // The Return that began it may still be down.
+            if e.again { return escape && h.taken }
+            if escape { h.taken = true }
+            let free = h.rules.paused || (h.rules.key is .Some(c) && c.is(e.code, e.flags))
+            if escape || !free { tell(.HandSeen { escape }, mut out) }
+            escape
+        }
+        mac.KEY_UP => {
+            if !escape { return false }
+            let was = h.taken
+            h.taken = false
+            was
+        }
+        mac.LEFT_DOWN | mac.RIGHT_DOWN | mac.OTHER_DOWN => {
+            let free = h.rules.paused || (h.rules.box is .Some(b) && b.holds(e.x, e.y))
+            if !free { tell(.HandSeen { escape: false }, mut out) }
+            false
+        }
+        _ => false
+    }
+}

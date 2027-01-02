@@ -1,0 +1,60 @@
+/// What macOS says, in the words of the gauges.
+namespace gauges_mac
+
+/// Takes a reading with the sampler in the box `number`. Empty when there is none.
+fn read(number: u64, apps: [(str, str)]) -> gauges.Reading needs { Work } {
+    let taken = std.hot.try_with_box_mut<Option<mac_system.Sampler>, mac_system.Snapshot>(number, { mut kept => {
+        let sampler = kept.clone() ?? mac_system.sampler()
+        let now = sampler.sample(apps)
+        kept = .Some(move sampler)
+        now
+    } })
+    if taken is .Some(now) { reading(now) } else { gauges.Reading {} }
+}
+
+fn reading(n: mac_system.Snapshot) -> gauges.Reading {
+    gauges.Reading {
+        cpu: n.cpu
+        cores: n.cores.clone()
+        memory_used: n.memory_used.to_f64()
+        memory_total: n.memory_total.to_f64()
+        gpu: n.gpu
+        temperature: n.temperature
+        fans: n.fans.clone()
+        fan_most: n.fan_most
+        heat: n.thermal
+        disk_free: n.disk_free.to_f64()
+        disk_total: n.disk_total.to_f64()
+        battery: if n.power is .Some(p) { .Some(gauges.Battery { level: p.level, charging: p.charging, plugged: p.plugged }) } else { .None }
+        down: n.flow.down
+        up: n.flow.up
+        top_memory: loads(n.top_memory)
+        top_work: loads(n.top_work)
+    }
+}
+
+priv fn loads(list: [mac_system.AppLoad]) -> Vec<gauges.Load> { [gauges.Load { name: a.name.clone(), path: a.path.clone(), value: a.value } for a in list] }
+
+/// What the menu bar panel shows besides the readings.
+fn facts() -> gauges.Facts needs { Work } {
+    let b = mac_system.read_battery_health()
+    let address = mac_system.local_address(mac_system.interfaces())
+    gauges.Facts {
+        pressure: mac_system.memory_pressure()
+        started: mac_system.started_at().to_f64()
+        volumes: [gauges.Volume { path: v.path.clone(), name: v.name.clone(), total: v.total, free: v.free, inside: v.inside, ejectable: v.ejectable } for v in mac_system.volumes()]
+        health: gauges.Health { cycles: b.cycles, health: b.health, temperature: b.temperature, minutes_left: b.minutes_left, watts: b.watts }
+        gadgets: [gauges.Gadget { name: a.name.clone(), percent: a.percent } for a in mac_system.read_accessories()]
+        address: if address == "" { .None } else { .Some(address) }
+    }
+}
+
+/// The displays and how bright they are, where macOS can set it.
+fn screens(displays: [place.Display]) -> Vec<gauges.Screen> needs { Loop, std.Unsafe } {
+    [gauges.Screen { id: d.id, name: d.name.clone(), detail: detail(d), inside: d.built_in, brightness: mac_system.brightness(d.id) } for d in displays]
+}
+
+/// "2560 × 1664, 60 Hz", in the dots of the display.
+fn detail(d: place.Display) -> str {
+    "${(d.frame.w * d.scale).to_i64()} × ${(d.frame.h * d.scale).to_i64()}, ${d.frames_per_second} Hz"
+}

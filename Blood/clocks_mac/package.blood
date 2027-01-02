@@ -1,0 +1,23 @@
+/// The clocks on a Mac: Daylight's item in the menu bar, the chimes, the file and the message for
+/// shortcuts, and the zones of this Mac.
+Package {
+    name: "clocks_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "clocks", caps: [.Fs] }
+        Dep { name: "daylight", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["NSCalendar", "currentCalendar", "firstWeekday", "minimumDaysInFirstWeek", "component:fromDate:", "ordinalityOfUnit:inUnit:forDate:"
+            "rangeOfUnit:inUnit:forDate:", "sortedArrayUsingSelector:"]
+        macos: Link { frameworks: ["Foundation"] }
+    }
+}

@@ -1,0 +1,104 @@
+/// How bright the displays and the keyboard are, and what colours the displays show: all of it
+/// through parts of macOS that no kit declares, so every answer may be missing.
+namespace mac_system
+
+pub shareable extern service Lights {
+    fn main_display() -> u32 = "CGMainDisplayID"
+    @objc("brightnessForKeyboard:") fn keyboard(c: mac.Obj, which: u64) -> f32
+    @objc("setBrightness:forKeyboard:") fn set_keyboard(c: mac.Obj, level: f32, which: u64) -> bool
+    @objc("getBlueLightStatus:") fn night(c: mac.Obj, @ptr mut status: [u8]) -> bool
+    @objc("enabled") fn enabled(c: mac.Obj) -> bool
+    @objc("getEnabled") fn get_enabled(c: mac.Obj) -> bool
+    @objc("setEnabled:") fn enable(c: mac.Obj, on: bool) -> bool
+}
+
+priv const DISPLAY_SERVICES: std.ffi.CStr = c"/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"
+priv const CORE_BRIGHTNESS: std.ffi.CStr = c"/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness"
+priv const UNIVERSAL_ACCESS: std.ffi.CStr = c"/System/Library/PrivateFrameworks/UniversalAccess.framework/UniversalAccess"
+
+/// The display with the menu bar.
+pub fn main_display() -> u32 needs { Lights } { Lights.main_display() }
+
+/// A level between 0 and 1, when it is a number at all.
+pub fn sane_level(level: f32) -> Option<f64> {
+    let wide = level.to_f64()
+    if wide.is_finite() { .Some(std.num.clamp(wide, 0.0, 1.0)) } else { .None }
+}
+
+/// How bright a display is, 0 to 1. macOS answers for its own displays and for the few others
+/// that it can dim.
+pub fn brightness(display: u32) -> Option<f64> needs { std.Unsafe, Private } {
+    let at = mac.symbol(DISPLAY_SERVICES, c"DisplayServicesGetBrightness")
+    if at == 0 { return .None }
+    let level = 0.0f32
+    if Found.read_level(at, display, mut level) != 0 { .None } else { sane_level(level) }
+}
+
+pub fn set_brightness(display: u32, level: f64) -> bool needs { std.Unsafe, Private } {
+    let at = mac.symbol(DISPLAY_SERVICES, c"DisplayServicesSetBrightness")
+    if at == 0 || !level.is_finite() { return false }
+    Found.write_level(at, display, std.num.clamp(level, 0.0, 1.0).to_f32()) == 0
+}
+
+/// The next of the sixteen steps that the brightness keys take. `direction` is 1 or -1.
+pub fn stepped_level(now: Option<f64>, direction: f64) -> f64 {
+    std.num.clamp((((now ?? 0.5) * 16.0).round() + direction) / 16.0, 0.0, 1.0)
+}
+
+/// How bright the keyboard is, 0 to 1. None on a keyboard without light.
+pub fn keyboard_brightness() -> Option<f64> needs { Private, Lights } {
+    let .Some(c) = client_of(CORE_BRIGHTNESS, [c"KeyboardBrightnessClient"]) else { return .None }
+    let out = if knows(c, c"brightnessForKeyboard:") { sane_level(Lights.keyboard(c, 1)) } else { .None }
+    mac.Value.release(c)
+    out
+}
+
+pub fn set_keyboard_brightness(level: f64) -> bool needs { Private, Lights } {
+    if !level.is_finite() { return false }
+    let .Some(c) = client_of(CORE_BRIGHTNESS, [c"KeyboardBrightnessClient"]) else { return false }
+    let done = knows(c, c"setBrightness:forKeyboard:") && Lights.set_keyboard(c, std.num.clamp(level, 0.0, 1.0).to_f32(), 1)
+    mac.Value.release(c)
+    done
+}
+
+/// Whether Night Shift is on.
+pub fn night_shift() -> Option<bool> needs { Private, Lights } {
+    let .Some(c) = client_of(CORE_BRIGHTNESS, [c"CBBlueLightClient"]) else { return .None }
+    let status = [0u8 for _ in 0..64]
+    let told = knows(c, c"getBlueLightStatus:") && Lights.night(c, mut status)
+    mac.Value.release(c)
+    // The status starts with two flags: active now, and switched on.
+    if told { .Some(status[1] != 0) } else { .None }
+}
+
+pub fn set_night_shift(on: bool) -> bool needs { Private, Lights } { enable_client([c"CBBlueLightClient"], on) }
+
+/// Whether True Tone is on. None on a Mac without the sensor for it.
+pub fn true_tone() -> Option<bool> needs { Private, Lights } {
+    let .Some(c) = client_of(CORE_BRIGHTNESS, [c"CBTrueToneClient", c"CBAdaptationClient"]) else { return .None }
+    let out = if knows(c, c"enabled") { .Some(Lights.enabled(c)) } else if knows(c, c"getEnabled") { .Some(Lights.get_enabled(c)) } else { .None }
+    mac.Value.release(c)
+    out
+}
+
+pub fn set_true_tone(on: bool) -> bool needs { Private, Lights } { enable_client([c"CBTrueToneClient", c"CBAdaptationClient"], on) }
+
+priv fn enable_client(names: [std.ffi.CStr], on: bool) -> bool needs { Private, Lights } {
+    let .Some(c) = client_of(CORE_BRIGHTNESS, names) else { return false }
+    let done = knows(c, c"setEnabled:") && Lights.enable(c, on)
+    mac.Value.release(c)
+    done
+}
+
+/// Whether the displays show greys only.
+pub fn grayscale() -> Option<bool> needs { std.Unsafe, Private } {
+    let at = mac.symbol(UNIVERSAL_ACCESS, c"UAGrayscaleIsEnabled")
+    if at == 0 { .None } else { .Some(Found.yes(at)) }
+}
+
+pub fn set_grayscale(on: bool) -> bool needs { std.Unsafe, Private } {
+    let at = mac.symbol(UNIVERSAL_ACCESS, c"UAGrayscaleSetEnabled")
+    if at == 0 { return false }
+    Found.switch(at, on)
+    true
+}

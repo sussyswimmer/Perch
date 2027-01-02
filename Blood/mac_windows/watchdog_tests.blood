@@ -1,0 +1,259 @@
+/// The helper's script, run by a real shell with programs of our own in the place of the four it
+/// calls. Ours only write down what they were asked, and the shell knows no others, so a run changes
+/// nothing on the machine it runs on. The folders stay in /tmp, which the system empties.
+namespace mac_windows
+
+/// Keeps each setting in a file named after it. While there is a file `broken` it fails, as often as
+/// that has lines.
+priv const FAKE_DEFAULTS: str = r#"#!/bin/sh
+here="${0%/*}"
+if [ -s "$here/broken" ]; then
+  /usr/bin/tail -n +2 "$here/broken" > "$here/rest"
+  /bin/mv "$here/rest" "$here/broken"
+  exit 1
+fi
+case "$1" in
+read)
+  [ -n "$3" ] || exit 0
+  [ -f "$here/set-$3" ] || exit 1
+  IFS= read -r value < "$here/set-$3"
+  echo "$value"
+  ;;
+delete)
+  echo "$*" >> "$here/log"
+  /bin/rm "$here/set-$3"
+  ;;
+write)
+  echo "$*" >> "$here/log"
+  case "$5" in true) echo 1 ;; false) echo 0 ;; *) echo "$5" ;; esac > "$here/set-$3"
+  ;;
+esac
+"#
+
+priv const FAKE_KILLALL: str = r#"#!/bin/sh
+echo "$*" >> "${0%/*}/log"
+"#
+
+priv const FAKE_REMOVER: str = r#"#!/bin/sh
+echo "ticket taken: $2" >> "${0%/*}/log"
+/bin/rm "$2"
+"#
+
+priv const FAKE_SLEEP: str = r#"#!/bin/sh
+exec /bin/sleep 0.05
+"#
+
+/// A number no system gives a process, so it counts as a Perch that has died.
+priv const DEAD: u32 = 4194999
+
+/// Puts the four programs and the Dock's settings into `root/name`.
+priv fn desk(root: str, name: str, d: DockState) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let here = "${root}/${name}"
+    std.sys.Fs.make_dir_all(here)?
+    let chmod = std.sys.command("/bin/chmod")
+    std.sys.arg(mut chmod, "755")
+    for (tool, text) in [("defaults", FAKE_DEFAULTS), ("killall", FAKE_KILLALL), ("rm", FAKE_REMOVER), ("sleep", FAKE_SLEEP)] {
+        std.sys.write_text("${here}/${tool}", text)?
+        std.sys.arg(mut chmod, "${here}/${tool}")
+    }
+    let _ = std.sys.Process.run(chmod)?
+    if d.autohide is .Some(on) { std.sys.write_text("${here}/set-autohide", if on { "1\n" } else { "0\n" })? }
+    if d.delay is .Some(s) { std.sys.write_text("${here}/set-autohide-delay", "${s}\n")? }
+    if d.orientation is .Some(edge) { std.sys.write_text("${here}/set-orientation", "${edge}\n")? }
+    here
+}
+
+/// Runs a shell with these words to its end and gives what the programs in `here` were asked.
+priv fn asked(here: str, words: [str]) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/sh")
+    for w in words { std.sys.arg(mut cmd, w) }
+    cmd.env = .Some(["PATH=${here}", "WATCHDOG=${WATCHDOG}", "TICKET=${here}/dock-restore", "LOG=${here}/log"])
+    std.sys.timeout(mut cmd, 20000000000)
+    let _ = std.sys.Process.run(cmd)?
+    let log = std.sys.Fs.read_text("${here}/log") catch { _ => "" }
+    [l.clone() for l in log.lines()]
+}
+
+/// The helper of a Perch that is gone. `k` are the values it was started with.
+priv fn after_crash(here: str, k: DockKept) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    asked(here, watchdog_words(DEAD, "${here}/dock-restore", k))?
+}
+
+/// What Perch itself does at a quit, in the same words. The helper starts the Dock again in any case.
+priv fn at_quit(here: str, d: DockState, k: DockKept) -> Vec<str> {
+    let lines: Vec<str> = []
+    let steps = restoring_steps(d, k, false)
+    if steps.is_empty() { steps.push(.Restart) }
+    for step in steps {
+        let (_, words) = step.command()
+        lines.push(std.text.join(words, " "))
+    }
+    lines.push("ticket taken: ${here}/dock-restore")
+    lines
+}
+
+/// The Dock's settings as they are in `here`.
+priv fn dock_in(here: str) -> DockState needs { std.sys.Fs } {
+    DockState {
+        autohide: match set_in(here, "autohide") { .Some(v) => .Some(v == "1"), .None => .None }
+        delay: match set_in(here, "autohide-delay") { .Some(v) => .Some(std.num.parse_f64(v) ?? -1.0), .None => .None }
+        orientation: set_in(here, "orientation")
+    }
+}
+
+priv fn set_in(here: str, key: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("${here}/set-${key}") catch { _ => return .None }
+    .Some(text.trim().clone())
+}
+
+test "after a crash the helper does what Perch does at a quit, in every case" {
+    provide { std.os.Libc, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        let docks = [
+            DockState { autohide: .Some(true), delay: .Some(1000.0), orientation: .Some("right") }
+            DockState { autohide: .Some(false), delay: .Some(1000.0), orientation: .Some("right") }
+            DockState { autohide: .Some(true), delay: .Some(1000.0), orientation: .Some("bottom") }
+            DockState { autohide: .Some(true), delay: .Some(0.5), orientation: .Some("right") }
+            DockState {}
+        ]
+        let kepts = [
+            DockKept { saved: true, orientation: .Some("") }
+            DockKept { saved: true, autohide: "1", delay: "0.5", orientation: .Some("left") }
+            DockKept { saved: true, autohide: "0", delay: "0.0", orientation: .Some("right") }
+            DockKept { saved: true, foreign: true, orientation: .Some("bottom") }
+        ]
+        let root = std.os.temp_dir("/tmp", "perch-watchdog")?
+        let n = 0u32
+        for d in docks {
+            for k in kepts {
+                n += 1
+                let here = desk(root, "case-${n}", d)?
+                std.sys.write_text("${here}/dock-restore", ticket_text(k, DEAD, false))?
+                // What it was started with is older than the ticket.
+                assert after_crash(here, DockKept { autohide: "1", delay: "7.0", orientation: .Some("top") })? == at_quit(here, d, k)
+            }
+        }
+        assert n == 20
+    }
+}
+
+const HIDDEN: DockState = DockState { autohide: Option.Some(true), delay: Option.Some(1000.0), orientation: Option.Some("right") }
+
+test "the helper leaves the Dock alone after a quit, and with the ticket of another copy" {
+    provide { std.os.Libc, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        let kept = DockKept { saved: true, autohide: "0", delay: "0.5", orientation: .Some("left") }
+        let root = std.os.temp_dir("/tmp", "perch-watchdog")?
+        // Perch has put the Dock back itself. Another dock app's auto-hide can be on.
+        let n = 0u32
+        for d in [DockState { autohide: .Some(false), delay: .Some(0.5), orientation: .Some("left") }, DockState {}, DockState { autohide: .Some(true), delay: .Some(1000.0), orientation: .Some("left") }] {
+            n += 1
+            let here = desk(root, "quit-${n}", d)?
+            assert after_crash(here, kept)? == [] && dock_in(here) == d
+        }
+        let here = desk(root, "other", HIDDEN)?
+        std.sys.write_text("${here}/dock-restore", ticket_text(kept, 12, false))?
+        assert after_crash(here, kept)? == [] && dock_in(here) == HIDDEN
+    }
+}
+
+test "without a ticket the helper knows the values it was started with" {
+    provide { std.os.Libc, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        let root = std.os.temp_dir("/tmp", "perch-watchdog")?
+        let own = DockState { autohide: .Some(false), delay: .Some(0.5), orientation: .Some("left") }
+        let kept = DockKept { saved: true, autohide: "0", delay: "0.5", orientation: .Some("left") }
+        let none = desk(root, "none", HIDDEN)?
+        assert after_crash(none, kept)? == ["write com.apple.dock autohide -bool false", "write com.apple.dock autohide-delay -float 0.5", "write com.apple.dock orientation -string left", "Dock"]
+        assert dock_in(none) == own
+        // A file that a power cut left empty is no ticket.
+        let empty = desk(root, "empty", HIDDEN)?
+        std.sys.write_text("${empty}/dock-restore", "")?
+        let _ = after_crash(empty, kept)?
+        assert dock_in(empty) == own
+    }
+}
+
+test "the helper finishes whatever Perch had begun" {
+    provide { std.os.Libc, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        let root = std.os.temp_dir("/tmp", "perch-watchdog")?
+        let n = 0u32
+        for own in [DockState {}, DockState { autohide: .Some(false), delay: .Some(0.5), orientation: .Some("left") }, DockState { autohide: .Some(true), delay: .None, orientation: .Some("bottom") }] {
+            let kept = kept_before_hiding(own, DockKept {}, false)
+            let hiding = hiding_steps()
+            let restoring = restoring_steps(HIDDEN, kept, false)
+            for (start, steps) in [(own.clone(), hiding), (HIDDEN.clone(), restoring)] {
+                // Perch ends before the first act, or after any other.
+                let d = start.clone()
+                for done in 0..steps.len() + 1 {
+                    if done > 0 { d = after(d, steps[done - 1]) }
+                    n += 1
+                    let here = desk(root, "half-${n}", d)?
+                    std.sys.write_text("${here}/dock-restore", ticket_text(kept, DEAD, false))?
+                    let did = after_crash(here, kept)?
+                    assert dock_in(here) == own
+                    assert did.contains("Dock")
+                }
+            }
+        }
+        assert n == 30
+    }
+}
+
+test "the helper tries again when `defaults` fails, and leaves the ticket when it never works" {
+    provide { std.os.Libc, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        let root = std.os.temp_dir("/tmp", "perch-watchdog")?
+        let kept = DockKept { saved: true, autohide: "0", delay: "0.5", orientation: .Some("left") }
+        let own = DockState { autohide: .Some(false), delay: .Some(0.5), orientation: .Some("left") }
+        for times in 1..9 {
+            let here = desk(root, "once-${times}", HIDDEN)?
+            std.sys.write_text("${here}/dock-restore", ticket_text(kept, DEAD, false))?
+            std.sys.write_text("${here}/broken", std.text.repeat("x\n", times))?
+            let did = after_crash(here, kept)?
+            assert dock_in(here) == own
+            assert did.contains("ticket taken: ${here}/dock-restore")
+        }
+        let here = desk(root, "never", HIDDEN)?
+        std.sys.write_text("${here}/dock-restore", ticket_text(kept, DEAD, false))?
+        std.sys.write_text("${here}/broken", std.text.repeat("x\n", 200))?
+        assert after_crash(here, kept)? == ["Dock"]
+        assert dock_in(here) == HIDDEN && std.sys.Fs.read_text("${here}/dock-restore")? == ticket_text(kept, DEAD, false)
+    }
+}
+
+/// A new copy of Perch that writes its ticket a moment after the old one has ended.
+priv const A_NEW_COPY: str = r#"printf 'left\n0\n\n0\n%s\nagain\n' "$1" > "$TICKET"
+/bin/sh -c "$WATCHDOG" perch-watchdog "$1" "$TICKET" & helper=$!
+[ "$2" = comes ] && { /bin/sleep 0.2; printf 'left\n0\n\n0\n77\n' > "$TICKET.new"; /bin/mv "$TICKET.new" "$TICKET"; }
+wait "$helper"
+"#
+
+test "when Perch restarts, the helper waits for the new copy, and not for ever" {
+    provide { std.os.Libc, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        let root = std.os.temp_dir("/tmp", "perch-watchdog")?
+        let comes = desk(root, "comes", HIDDEN)?
+        assert asked(comes, ["-c", A_NEW_COPY, "new", "${DEAD}", "comes"])? == []
+        assert dock_in(comes) == HIDDEN
+        let stays_out = desk(root, "stays-out", HIDDEN)?
+        let _ = asked(stays_out, ["-c", A_NEW_COPY, "new", "${DEAD}", "stays out"])?
+        assert dock_in(stays_out) == DockState { autohide: .Some(false), delay: .None, orientation: .Some("left") }
+    }
+}
+
+/// A process that stands for Perch, and the helper beside it. Half a second later the helper has
+/// looked a good many times and must have done nothing.
+priv const A_LIFE: str = r#"/bin/sleep 1 & perch=$!
+printf '\n\n\n0\n%s\n' "$perch" > "$TICKET"
+/bin/sh -c "$WATCHDOG" perch-watchdog "$perch" "$TICKET" & helper=$!
+/bin/sleep 0.5
+[ -f "$LOG" ] || echo "still waiting" >> "$LOG"
+wait "$perch"
+wait "$helper"
+"#
+
+test "the helper waits for as long as Perch lives" {
+    provide { std.os.Libc, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        let hidden = DockState { autohide: .Some(true), delay: .Some(1000.0), orientation: .Some("right") }
+        let root = std.os.temp_dir("/tmp", "perch-watchdog")?
+        let here = desk(root, "life", hidden)?
+        let did = asked(here, ["-c", A_LIFE])?
+        assert did == ["still waiting", "delete com.apple.dock autohide", "delete com.apple.dock autohide-delay", "delete com.apple.dock orientation", "Dock", "ticket taken: ${here}/dock-restore"]
+    }
+}

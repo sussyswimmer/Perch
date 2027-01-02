@@ -1,0 +1,136 @@
+/// Who signed an app, and whether another app is signed by the same maker.
+namespace mac_system
+
+pub shareable extern service Signatures {
+    fn of_path(url: mac.Obj, flags: u32, mut out: Option<mac.Obj>) -> i32 = "SecStaticCodeCreateWithPath"
+    fn own(flags: u32, mut out: Option<mac.Obj>) -> i32 = "SecCodeCopySelf"
+    fn on_disk(code: mac.Obj, flags: u32, mut out: Option<mac.Obj>) -> i32 = "SecCodeCopyStaticCode"
+    fn rule_of(code: mac.Obj, flags: u32, mut out: Option<mac.Obj>) -> i32 = "SecCodeCopyDesignatedRequirement"
+    fn rule_text(rule: mac.Obj, flags: u32, mut out: Option<mac.Obj>) -> i32 = "SecRequirementCopyString"
+    fn rule_from(text: mac.Obj, flags: u32, mut out: Option<mac.Obj>) -> i32 = "SecRequirementCreateWithString"
+    fn check(code: mac.Obj, flags: u32, rule: Option<mac.Obj>) -> i32 = "SecStaticCodeCheckValidity"
+    fn facts(code: mac.Obj, flags: u32, mut out: Option<mac.Obj>) -> i32 = "SecCodeCopySigningInformation"
+}
+
+/// The code on disk at a path. Release it. Nothing when macOS cannot read it as code.
+priv fn code_at(path: str) -> Option<mac.Obj> needs { Signatures, Basic } {
+    let url = mac.file_url(path)?
+    let out: Option<mac.Obj> = .None
+    if Signatures.of_path(url, 0, mut out) == 0 { out } else { .None }
+}
+
+/// What a signature says of an app. Every text is empty when the signature lacks it.
+@derive(Eq, Show)
+pub struct Signature {
+    /// The team that signed it, ten letters and digits.
+    pub team: str = ""
+    /// The name it was signed under, mostly the bundle identifier.
+    pub identifier: str = ""
+    /// What macOS checks a newer copy against.
+    pub rule: str = ""
+    /// The groups of apps it shares files with.
+    pub groups: Vec<str> = []
+}
+
+/// Reads the signature without checking the files against it. `None` when there is no signature.
+/// Reads the disk, so it belongs on a worker.
+pub fn signature_of(app: str) -> Option<Signature> needs { Signatures, Basic } {
+    mac.pooled({ || {
+        let code = code_at(app)?
+        defer mac.Value.release(code)
+        let out: Option<mac.Obj> = .None
+        // 2 is who signed it, 4 what it must meet and may do.
+        if Signatures.facts(code, 2 | 4, mut out) != 0 { return .None }
+        let facts = out?
+        defer mac.Value.release(facts)
+        let rights = mac.entry(out, "entitlements-dict")
+        .Some(Signature {
+            team: mac.entry_text(out, "teamid")
+            identifier: mac.entry_text(out, "identifier")
+            rule: rule_of(code)
+            groups: mac.texts_of(mac.entry(rights, "com.apple.security.application-groups"))
+        })
+    } })
+}
+
+/// The team behind an app: the one in its signature, else the one its first app group is named for.
+/// Empty when neither tells. Reads the disk, so it belongs on a worker.
+pub fn team_of(app: str) -> str needs { Signatures, Basic } {
+    match signature_of(app) { .Some(s) => team_in(s), .None => "" }
+}
+
+priv fn team_in(s: Signature) -> str {
+    if s.team != "" { return s.team.clone() }
+    if s.groups.is_empty() { return "" }
+    let first = s.groups[0].split(".")
+    if !first.is_empty() && is_team(first[0]) { first[0].clone() } else { "" }
+}
+
+/// Apple's team names are ten capitals and digits.
+priv fn is_team(text: str) -> bool {
+    if text.len() != 10 { return false }
+    for b in std.bytes.of_str(text) {
+        if !(b >= 48 && b <= 57) && !(b >= 65 && b <= 90) { return false }
+    }
+    true
+}
+
+priv fn rule_of(code: mac.Obj) -> str needs { Signatures, Basic } {
+    let rule: Option<mac.Obj> = .None
+    if Signatures.rule_of(code, 0, mut rule) != 0 { return "" }
+    let .Some(held) = rule else { return "" }
+    defer mac.Value.release(held)
+    let text: Option<mac.Obj> = .None
+    if Signatures.rule_text(held, 0, mut text) == 0 { taken_text(text) } else { "" }
+}
+
+/// What a newer copy of Perch must meet: this copy's own rule, when that names a maker. Empty for a
+/// copy signed ad hoc, whose rule is only the sum of its own files. Ask once, when Perch starts:
+/// later the app on disk may be another one already.
+pub fn own_rule() -> str needs { Signatures, Basic } {
+    mac.pooled({ || {
+        let me: Option<mac.Obj> = .None
+        if Signatures.own(0, mut me) != 0 { return "" }
+        let .Some(running) = me else { return "" }
+        defer mac.Value.release(running)
+        let code: Option<mac.Obj> = .None
+        if Signatures.on_disk(running, 0, mut code) != 0 { return "" }
+        let .Some(held) = code else { return "" }
+        defer mac.Value.release(held)
+        let text = rule_of(held)
+        if names_a_maker(text) { text } else { "" }
+    } })
+}
+
+/// A rule with a certificate in it, and no sum of files.
+priv fn names_a_maker(rule: str) -> bool { rule.contains("certificate") && !rule.contains("cdhash") }
+
+/// What checking an app against a rule found.
+@derive(Copy, Eq, Show)
+pub enum Signed {
+    Right
+    /// The files at the path are no app that macOS can read.
+    Unreadable
+    /// Not signed by the maker, or changed since. The number is macOS's.
+    Wrong { status: i32 }
+}
+
+/// Checks every file of an app against its signature, and the signature against a rule, which
+/// `own_rule` gives. An empty rule checks only the files. Reads the whole app, so it belongs on a worker.
+pub fn check_signature(app: str, rule: str) -> Signed needs { Signatures, Basic } {
+    mac.pooled({ || {
+        let .Some(code) = code_at(app) else { return .Unreadable }
+        defer mac.Value.release(code)
+        let wanted: Option<mac.Obj> = .None
+        if rule != "" {
+            let .Some(text) = mac.ns(rule) else { return .Wrong { status: -1 } }
+            let status = Signatures.rule_from(text, 0, mut wanted)
+            // A rule that cannot be read must never let an app through.
+            if status != 0 || wanted is .None { return .Wrong { status: if status == 0 { -1 } else { status } } }
+        }
+        // Every kind of processor, every app inside it, and nothing in it that is not signed.
+        let status = Signatures.check(code, 1 | 8 | 16, wanted)
+        if wanted is .Some(held) { mac.Value.release(held) }
+        if status == 0 { .Right } else { .Wrong { status } }
+    } })
+}

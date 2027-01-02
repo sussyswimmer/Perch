@@ -1,0 +1,125 @@
+/// Where a scan looks, what is open, and what the user said to skip.
+namespace cleaner
+
+@derive(Eq, Show)
+pub struct Context {
+    /// The home folder that is scanned.
+    pub home: str
+    /// The top of the disk that is scanned.
+    pub root: str
+    /// The home folder of the user who runs Perch. It is never opened up by scanning another one.
+    pub own_home: str
+    /// The apps that were open when the context was made. Their caches are skipped.
+    pub running: Vec<Running> = []
+    /// The places to skip with everything below them, as they are compared. `skipping` fills it.
+    pub skipped: Vec<str> = []
+    /// False when Perch can't read the places macOS keeps behind Full Disk Access.
+    pub full_disk_access: bool = true
+    pub user: u32 = 0
+    /// The time of the scan, which tells what is old.
+    pub now: std.time.Timestamp
+}
+
+/// A scan of any home folder on any disk, with nothing open.
+pub fn plain_context(home: str, root: str, now: std.time.Timestamp) -> Context needs { std.sys.Fs, Mac } {
+    Context { home: standard(home), root: standard(root), own_home: standard(Mac.home()), user: Mac.user(), now: now }
+}
+
+/// The context of this Mac and this user, as it is now. `ignored` is the user's skip list.
+pub fn live_context(ignored: [str], now: std.time.Timestamp) -> Context needs { std.sys.Fs, Mac } {
+    let context = plain_context(Mac.home(), "/", now)
+    context.running = Mac.running()
+    context.skipped = skipping(ignored)
+    context.full_disk_access = has_full_disk_access(context.home)
+    context
+}
+
+/// A made-up home folder for the checks. Without a root of its own, the system places are read in its
+/// `root` folder, so a check never sees the real /Library or /Applications.
+pub fn fake_context(home: str, root: Option<str>, now: std.time.Timestamp) -> Context needs { std.sys.Fs, Mac } {
+    let context = plain_context(home, root ?? inside(home, "root"), now)
+    context.running = Mac.running()
+    context
+}
+
+/// True when this is the real home folder and the real disk. Commands that act on the whole Mac (brew,
+/// xcrun, tmutil) run only then.
+pub fn Context.real(context: Context) -> bool { same(context.home, context.own_home) && context.root == "/" }
+
+/// A place in the user's Library.
+pub fn Context.library(context: Context, place: str) -> str { inside(inside(context.home, "Library"), place) }
+
+/// A place on the disk, such as "Library/Caches" for /Library/Caches.
+pub fn Context.system(context: Context, place: str) -> str { inside(context.root, place) }
+
+pub fn Context.is_at_home(context: Context, path: str) -> bool needs { std.sys.Fs } { is_in(standard(path), context.home) }
+
+/// The path as a person reads it, with ~ for the home folder.
+pub fn Context.shows(context: Context, path: str) -> str needs { std.sys.Fs } {
+    let p = standard(path)
+    if is_in(p, context.home) { "~${below(p, context.home)}" } else { p }
+}
+
+/// A path as the skip list compares it, which people also write by hand: without "..", a last slash or
+/// capitals, since a Mac's disk mostly does not tell a from A. One that goes through a link also counts
+/// as the place it leads to.
+priv fn forms(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let whole = standard(rooted(path))
+    let plain = lowered(whole)
+    let real = lowered(followed(whole))
+    if same(plain, real) { [plain] } else { [plain, real] }
+}
+
+/// The skip list as `Context.skipped` keeps it.
+pub fn skipping(ignored: [str]) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for path in ignored { for form in forms(path) { out.push(form.clone()) } }
+    out
+}
+
+/// True for a path the user said to always skip, or one below it.
+pub fn Context.skips(context: Context, path: str) -> bool needs { std.sys.Fs } {
+    if context.skipped.is_empty() { return false }
+    for form in forms(path) { for s in context.skipped { if is_in(form, s) { return true } } }
+    false
+}
+
+/// True for a path that has to stay where it is: one the user said to skip, or a folder with such a
+/// path in it, which would take it along.
+pub fn Context.keeps(context: Context, path: str) -> bool needs { std.sys.Fs } {
+    context.skips(path) || context.holds_skipped(path)
+}
+
+/// True for a folder that is not on the skip list itself but has something in it that is.
+pub fn Context.holds_skipped(context: Context, path: str) -> bool needs { std.sys.Fs } {
+    if context.skipped.is_empty() || context.skips(path) { return false }
+    for form in forms(path) { for s in context.skipped { if is_in(s, form) { return true } } }
+    false
+}
+
+/// The open app that a folder of that name belongs to, if one is open. Matches the bundle identifier,
+/// the maker's part of it ("Google" for com.google.Chrome), or the app's name.
+pub fn Context.user_of(context: Context, name: str, owner_id: Option<str>) -> Option<Running> {
+    let wanted = lowered(name)
+    for app in context.running {
+        if app.id is .Some(written) {
+            let id = lowered(written)
+            if same(id, wanted) || begins(wanted, "$id.") { return .Some(app.clone()) }
+            if owner_id is .Some(owner) { if same(id, lowered(owner)) { return .Some(app.clone()) } }
+            let parts = pieces(id, ".")
+            if parts.len() > 2 && same(parts[1], wanted) { return .Some(app.clone()) }
+        }
+        let title = lowered(app.name)
+        if !title.is_empty() && (same(title, wanted) || begins(title, "$wanted ")) { return .Some(app.clone()) }
+    }
+    .None
+}
+
+/// The Full Disk Access list in System Settings, which macOS never asks for by itself.
+pub const FULL_DISK_ACCESS_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+
+/// Safari's folder can be listed only with Full Disk Access, so a refusal there means there is no grant.
+pub fn has_full_disk_access(home: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.list(inside(home, "Library/Safari")) catch { e => return e.kind is std.sys.IoKind.NotFound || e.kind is std.sys.IoKind.Invalid }
+    true
+}

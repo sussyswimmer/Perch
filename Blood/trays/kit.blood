@@ -1,0 +1,61 @@
+/// Small parts that the views of the trays share.
+namespace trays
+
+/// What the open notch holds: 780 wide less 12 on each side, and the height of its tiles.
+pub const TAB: ui.Size = ui.Size { w: 756.0, h: 112.0 }
+
+const ON: film.Ground = film.RAISED
+
+fn pt(x: f32) -> ui.Sizing { .Fixed { pt: x } }
+
+/// Figures of one width, so a clock does not jiggle.
+fn even(font: ui.Font) -> ui.Font { ui.Font { tabular_digits: true, ..font } }
+
+/// The corner of a card in the notch: that of its tiles.
+fn card_corner() -> f32 {
+    film.Tile.new(layout.Look { palette: "Notch", radius: 15.0, ..layout.palette("Dark") }, 112.0).radius()
+}
+
+/// Puts `body` at a place in a stack.
+fn place_at<M: std.Storable>(mut v: ui.View<M>, key: str, x: f32, y: f32, body: |mut ui.View<M>| -> ()) {
+    v.row(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: y } }) { mut v =>
+        body(mut v)
+        v.margin_x(x, 0.0)
+    }
+}
+
+/// Pushes what comes after it to the end of a row.
+fn push_apart<M>(mut v: ui.View<M>, key: str) { v.rect(key, ui.Box { w: .Fill, h: pt(1.0) }); v.decorative() }
+
+fn dot<M>(mut v: ui.View<M>, key: str, color: ui.Color) {
+    v.rect(key, ui.Box { w: pt(8.0), h: pt(8.0), style: v.style(ui.Style { bg: .Some(color), corners: .Circle }) })
+    v.decorative()
+}
+
+fn typed<M>(mut v: ui.View<M>, key: str, text: str, color: ui.Color, font: ui.Font) { v.text(key, text, v.style(ui.Style { color: .Some(color), font })) }
+
+/// A symbol on a light block, in the dark ink.
+fn dark_symbol<M>(mut v: ui.View<M>, key: str, name: str, size: f32, weight: u8) {
+    let side = (size * 1.3).round()
+    film.dark_glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size })
+}
+
+/// `text` cut to fit into `room`, with the cut in its middle, so that a file keeps its ending.
+fn cut_middle<M>(mut v: ui.View<M>, text: str, font: ui.Font, room: f32) -> str {
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() && cuts.len() < 400 { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    let low: u64 = 0
+    let high = cuts.len() - 1
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if v.measure_text(halves(text, cuts, middle), font) <= room { low = middle } else { high = middle }
+    }
+    halves(text, cuts, low)
+}
+
+/// The first and the last letters of a text, `keep` in all.
+priv fn halves(text: str, cuts: [u64], keep: u64) -> str {
+    let front = (keep + 1) / 2
+    "${text[0..cuts[front]].trim_end()}\u{2026}${text[cuts[cuts.len() - 1 - (keep - front)]..text.len()].trim_start()}"
+}

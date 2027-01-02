@@ -1,0 +1,196 @@
+/// Keys, clicks, moves and scrolling that Perch makes itself. Every one carries a mark, so that
+/// Perch's own taps let it pass.
+namespace mac_input
+
+pub shareable extern service Posts {
+    fn source(state: i32) -> Option<mac.Obj> = "CGEventSourceCreate"
+    fn mark(source: mac.Obj, data: i64) = "CGEventSourceSetUserData"
+    fn bare(source: Option<mac.Obj>) -> Option<mac.Obj> = "CGEventCreate"
+    fn key(source: Option<mac.Obj>, code: u16, down: bool) -> Option<mac.Obj> = "CGEventCreateKeyboardEvent"
+    fn mouse(source: Option<mac.Obj>, kind: u32, move at: objc.CgPoint, button: u32) -> Option<mac.Obj> = "CGEventCreateMouseEvent"
+    fn wheel(source: Option<mac.Obj>, units: u32, wheels: u32, down: i32, across: i32, third: i32) -> Option<mac.Obj> = "CGEventCreateScrollWheelEvent2"
+    fn text(e: mac.Obj, count: u64, @ptr units: [u16]) = "CGEventKeyboardSetUnicodeString"
+    fn put_at(e: mac.Obj, move at: objc.CgPoint) = "CGEventSetLocation"
+    fn post(to: u32, e: mac.Obj) = "CGEventPost"
+}
+
+/// Where an event enters. At the session it goes the way of a key that the system has already taken;
+/// at the hardware it also moves the pointer and goes through the taps of every program.
+priv const HARDWARE: u32 = 0
+priv const SESSION: u32 = 1
+
+// The numbers of the fields of an event.
+const FIELD_CLICKS: u32 = 1
+const FIELD_BUTTON: u32 = 3
+const FIELD_AGAIN: u32 = 8
+const FIELD_CODE: u32 = 9
+const FIELD_LINES_Y: u32 = 11
+const FIELD_LINES_X: u32 = 12
+const FIELD_SENDER: u32 = 41
+const FIELD_MARK: u32 = 42
+const FIELD_GLIDING: u32 = 88
+const FIELD_FIXED_Y: u32 = 93
+const FIELD_FIXED_X: u32 = 94
+const FIELD_POINTS_Y: u32 = 96
+const FIELD_POINTS_X: u32 = 97
+
+/// Where events say they come from, with Perch's mark. Whoever asks for it lets it go.
+priv fn our_source() -> Option<mac.Obj> needs { Posts } {
+    let .Some(s) = Posts.source(0) else { return .None }
+    Posts.mark(s, OURS)
+    .Some(s)
+}
+
+/// Makes an event with `make`, sets its modifiers, sends it, and lets everything go again.
+priv fn send(to: u32, flags: u64, make: |Option<mac.Obj>| -> Option<mac.Obj>) -> bool needs { Posts, mac.Tap, mac.Pool } {
+    let source = our_source()
+    let made = make(source)
+    if made is .Some(e) {
+        mac.Tap.set_flags(e, flags)
+        Posts.post(to, e)
+        mac.Pool.let_go(e)
+    }
+    if source is .Some(s) { mac.Pool.let_go(s) }
+    made is .Some(_)
+}
+
+/// One half of a key press. For keys that are held: whoever presses one also lets it go.
+pub fn key(code: u16, down: bool, flags: u64) needs { Posts, mac.Tap, mac.Pool } {
+    let _ = send(SESSION, flags, { source => Posts.key(source, code, down) })
+}
+
+/// Presses and lets go of one key with exactly these modifiers. Safe from any thread, and it does not wait.
+pub fn press(code: u16, flags: u64) needs { Posts, mac.Tap, mac.Pool } {
+    key(code, true, flags)
+    key(code, false, flags)
+}
+
+/// The modifiers a real keyboard sends with a key. The arrows and their neighbours carry more than what
+/// is held, and some apps look for it.
+pub fn full_flags(code: u16, held: u64) -> u64 {
+    match code {
+        KEY_LEFT | KEY_RIGHT | KEY_DOWN_ARROW | KEY_UP_ARROW => held | GLOBE | KEYPAD
+        KEY_HOME | KEY_PAGE_UP | KEY_FORWARD_DELETE | KEY_END | KEY_PAGE_DOWN => held | GLOBE
+        _ => if is_function_key(code) { held | GLOBE } else { held }
+    }
+}
+
+/// F1 to F12.
+pub fn is_function_key(code: u16) -> bool { code is 122 | 120 | 99 | 118 | 96 | 97 | 98 | 100 | 101 | 109 | 103 | 111 }
+
+@derive(Copy, Eq, Show)
+pub enum Button { Left, Right, Middle }
+
+priv fn Button.kinds(b: Button) -> (u32, u32, u32) {
+    match b { .Left => (mac.LEFT_DOWN, mac.LEFT_UP, 0), .Right => (mac.RIGHT_DOWN, mac.RIGHT_UP, 1), .Middle => (mac.OTHER_DOWN, mac.OTHER_UP, 2) }
+}
+
+priv fn mouse(to: u32, kind: u32, at: objc.CgPoint, button: u32, clicks: i64, flags: u64) needs { Posts, mac.Tap, mac.Pool } {
+    if !at.x.is_finite() || !at.y.is_finite() { return }
+    let _ = send(to, flags, { source =>
+        let made = Posts.mouse(source, kind, at, button)
+        if made is .Some(e) && kind != mac.MOVED { mac.Tap.set_number(e, FIELD_CLICKS, clicks) }
+        made
+    })
+}
+
+/// Moves the pointer to a place, counted from the top left of the first display. `held` is for the left
+/// button being down, which makes it a drag.
+pub fn move_to(x: f64, y: f64, held: bool, flags: u64) needs { Posts, mac.Tap, mac.Pool } {
+    mouse(HARDWARE, if held { mac.LEFT_DRAGGED } else { mac.MOVED }, objc.CgPoint { x, y }, 0, 1, flags)
+}
+
+/// One half of a click. `clicks` is 2 for the second click of a double click.
+pub fn button(b: Button, down: bool, x: f64, y: f64, clicks: i64, flags: u64) needs { Posts, mac.Tap, mac.Pool } {
+    let (press_kind, lift_kind, number) = b.kinds()
+    mouse(HARDWARE, if down { press_kind } else { lift_kind }, objc.CgPoint { x, y }, number, clicks, flags)
+}
+
+/// A whole click where the pointer is, without going through the hardware: for one click that stands for
+/// another, like ⌘ click for the middle button.
+pub fn click_here(b: Button, flags: u64) needs { Posts, mac.Tap, mac.Pool } {
+    let (press_kind, lift_kind, number) = b.kinds()
+    let at = pointer()
+    for kind in [press_kind, lift_kind] { mouse(SESSION, kind, at, number, 1, flags) }
+}
+
+/// Scrolls by points under a place: down and across as macOS counts them, so that up and left are more
+/// than 0.
+pub fn scroll_at(x: f64, y: f64, down: i32, across: i32, flags: u64) needs { Posts, mac.Tap, mac.Pool } {
+    if !x.is_finite() || !y.is_finite() { return }
+    let _ = send(HARDWARE, flags, { source =>
+        let made = Posts.wheel(source, 0, 2, down, across, 0)
+        if made is .Some(e) { Posts.put_at(e, objc.CgPoint { x, y }) }
+        made
+    })
+}
+
+/// Scrolls by points under the pointer, as a wheel of its own.
+pub fn scroll(down: i64, across: i64, flags: u64) needs { Posts, mac.Tap, mac.Pool } {
+    let (d, a) = (small(down), small(across))
+    let _ = send(SESSION, flags, { source => Posts.wheel(source, 0, 2, d, a, 0) })
+}
+
+priv fn small(n: i64) -> i32 { std.num.clamp(n, -1000000, 1000000).to_i32() }
+
+/// Where the pointer is, counted from the top left of the first display.
+fn pointer() -> objc.CgPoint needs { Posts, mac.Tap, mac.Pool } {
+    let .Some(e) = Posts.bare(.None) else { return objc.CgPoint { x: 0.0, y: 0.0 } }
+    let at = mac.Tap.place(e)
+    mac.Pool.let_go(e)
+    at
+}
+
+/// True for a text that is typed: one line, and not long. Anything else is pasted, which is faster and
+/// keeps an app from acting on each new line.
+pub fn is_typed(text: str) -> bool {
+    for c in text.chars() { if c is '\n' | '\r' | '\u{B}' | '\u{C}' | '\u{85}' | '\u{2028}' | '\u{2029}' { return false } }
+    std.text.grapheme_count(text) <= 160
+}
+
+/// The stretches a text is typed in: at most sixteen units each, and never half of a character that
+/// takes two. An event holds no more than about twenty.
+pub fn stretches(text: str) -> Vec<Vec<u16>> {
+    let units = std.utf16.utf8_to_utf16(text)
+    let out: Vec<Vec<u16>> = []
+    let at = 0u64
+    while at < units.len() {
+        let end = std.num.min(at + 16, units.len())
+        if end < units.len() && std.utf16.is_high_surrogate(units[end - 1]) { end -= 1 }
+        out.push([units[i] for i in at..end])
+        at = end
+    }
+    out
+}
+
+/// Takes back the last characters in the app in front. Waits between the presses, so it belongs on a worker.
+pub fn erase(count: i64) needs { Posts, mac.Tap, mac.Pool, Threads } {
+    for _ in 0..std.num.clamp(count, 0, 1000) {
+        press(KEY_DELETE, 0)
+        let _ = Threads.rest(1500)
+    }
+}
+
+/// Waits until the person lets go of ⌘, ⌥, ⌃ and ⇧, and for a second at most: a modifier that is still
+/// down would turn the next key into a command. Belongs on a worker.
+pub fn wait_for_free_keys() needs { Reads, Threads } {
+    for _ in 0..40 {
+        if modifiers() & HELD == 0 { return }
+        let _ = Threads.rest(25000)
+    }
+}
+
+/// Types a text into the app in front, whatever the keyboard layout. Waits between the stretches, so it
+/// belongs on a worker.
+pub fn type_text(text: str) needs { Posts, mac.Tap, mac.Pool, Threads } {
+    for units in stretches(text) {
+        for down in [true, false] {
+            let _ = send(SESSION, 0, { source =>
+                let made = Posts.key(source, 0, down)
+                if made is .Some(e) { Posts.text(e, units.len(), units) }
+                made
+            })
+        }
+        let _ = Threads.rest(2500)
+    }
+}

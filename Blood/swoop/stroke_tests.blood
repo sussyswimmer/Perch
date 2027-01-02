@@ -1,0 +1,38 @@
+/// Keys as a model names them, and as a person is told. Every answer here is the one of the Swift original.
+namespace swoop
+
+fn displayed(text: str) -> str {
+    let list = strokes(text) catch { No { text: why } => return "no: $why" }
+    std.text.join([s.display() for s in list], " ")
+}
+
+fn only(text: str) -> Stroke fails { No } { strokes(text)?[0].clone() }
+
+test "keys and what is held with them" {
+    for (named, shown) in [
+        ("super+c", "⌘C"), ("cmd+shift+4", "⇧⌘4"), ("ctrl+alt+Delete", "⌃⌥Forward Delete"), ("Return", "Return"), ("kp_enter", "Enter")
+        ("Page_Down", "Page Down"), ("F5", "F5"), ("a", "A"), ("A", "⇧A"), ("?", "?"), ("plus", "+"), ("super++", "⌘+"), ("+", "+"), ("space", "Space")
+        ("Escape", "Esc"), ("super+c super+v", "⌘C ⌘V"), ("é", "É"), ("fn+F11", "fn F11"), ("meta+Left", "⌘←"), ("CMD+X", "⌘X")
+    ] { assert displayed(named) == shown }
+}
+
+test "keys there are not" {
+    assert displayed("") == "no: No key was named."
+    assert displayed("hyper+a") == "no: “hyper” in “hyper+a” is not a key to hold. Those are super, ctrl, alt, shift and fn."
+    assert displayed("ab") == "no: There is no key named “ab”."
+}
+
+test "a key by its number, or by its sign" {
+    assert only("Return")? == Stroke { mods: Mods {}, key: .Code { code: RETURN }, name: "Return" }
+    assert only("ctrl+alt+Delete")?.key == .Code { code: 117 }
+    assert only("CMD+X")? == Stroke { mods: Mods { command: true }, key: .Sign { sign: "x" }, name: "X" }
+    // A capital is the same key with Shift.
+    assert only("A")? == Stroke { mods: Mods { shift: true }, key: .Sign { sign: "a" }, name: "A" }
+}
+
+test "which keys are Return, and which put something in a field" {
+    for text in ["Return", "kp_enter"] { assert only(text)?.is_return() }
+    for text in ["space", "a", "Escape"] { assert !only(text)?.is_return() }
+    for text in ["a", "A", "?", "space", "é", "super+v"] { assert only(text)?.writes() }
+    for text in ["super+c", "ctrl+alt+Delete", "Return", "Page_Down", "super++", "meta+Left"] { assert !only(text)?.writes() }
+}

@@ -1,0 +1,428 @@
+/// The tiles Music, Listening and Sounds.
+namespace music
+
+const DOT: str = "1"
+const RECORD: [str; 7] = ["0011100", "0111110", "1111111", "1110111", "1111111", "0111110", "0011100"]
+
+/// At the height of the notch panel the tile is one of the large cards.
+const CARD_FROM: f64 = 100.0
+
+fn is_card(t: film.Tile) -> bool { t.h >= CARD_FROM }
+
+/// Draws one tile of this feature.
+pub fn tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    match one.kind {
+        .Listening => s.listening(one, t, mut v)
+        .Sounds => s.sound_tile(one, t, w, mut v, { move m => wrap(move m) })
+        _ => s.floats(one, t, mut v, { mut v =>
+            if is_card(t) { s.card_tile(one, t, p, w, pics, mut v, { move m => wrap(move m) }) } else { s.dock_tile(one, t, p, w, pics, mut v, { move m => wrap(move m) }) }
+        })
+    }
+}
+
+/// The pictures a tile wants.
+pub fn tile_pictures(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, _w: world.World) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    if one.kind != .Music { return move out }
+    let wide = (t.h * one.size.units()).round()
+    if is_card(t) {
+        if s.media.loaded { tracks.card_pictures(mut out, one.id, s.media, s.card_of(one, t, p)) } else {
+            out.push(film.lines_wanted("${one.id}.lines", film.Lines { size: 0.62, x: 0.6, y: 0.8, lines: 5, inked: t.is_light(), on: t.ground() }, wide, (t.h * 0.46).round()))
+        }
+        return move out
+    }
+    let side = if one.size == .Compact { t.h } else { t.h - 14.0 * t.u().to_f64() }
+    if s.media.loaded { tracks.want_cover(mut out, "${one.id}.art", s.media, side, side) }
+    move out
+}
+
+priv fn State.song(s: State) -> str { "${s.media.title} by ${s.media.artist}" }
+
+/// What the pointer reads while it rests on a tile. Empty where only parts of the tile have a tip.
+pub fn tip(s: State, one: layout.Tile) -> str {
+    match one.kind {
+        .Sounds => "Background sound: ${s.sounds.sound.title()}"
+        .Listening => ""
+        _ => if s.media.loaded { if one.size == .Compact { s.song() } else { "" } } else if s.installed != "" { "Open ${tracks.player_name(s.installed)}" } else { "Nothing is playing in Music or Spotify" }
+    }
+}
+
+/// The entries of a tile's own menu, above those every tile has. `tall` is true in the notch panel, where
+/// the tile is a card in one of six styles.
+pub fn tile_menu(one: layout.Tile, tall: bool, p: prefs.Table) -> Vec<film.Entry<Msg>> {
+    match one.kind {
+        .Listening => if is_last(one) { [film.item("Show This Week", Msg.Mark { id: one.id.clone(), label: .None })] } else { [film.item("Show Last Week", Msg.Mark { id: one.id.clone(), label: .Some("last") })] }
+        .Music => if !tall { [film.item("Full-Screen Player", Msg.OpenFullScreen), film.item("Float on the Desktop", Msg.Float)] } else {
+            let chosen = style_of(one, p)
+            let out: Vec<film.Entry<Msg>> = [.Title("Style")]
+            for style in tracks.CARD_STYLES { out.push(film.checked(style.title(), style == chosen, Msg.Mark { id: one.id.clone(), label: .Some(style.name()) })) }
+            out.push(.Line)
+            out.push(film.item("Float on the Desktop", Msg.Float))
+            out.push(film.item("Full-Screen Player", Msg.OpenFullScreen))
+            move out
+        }
+        _ => []
+    }
+}
+
+// --- Music ---
+
+/// How the tile of the dock is drawn: "plain", "tint" or "dark". As long as nobody chose one, the switch of
+/// an early version says whether it wears the color of the cover, and that one is on by itself.
+fn tile_style(p: prefs.Table) -> str {
+    let chosen = p.word(prefs.MUSIC_STYLE)
+    if chosen != "" { chosen } else if p.flag(prefs.MUSIC_TINT) { "tint" } else { "plain" }
+}
+
+/// What the words and buttons of the tile stand on, and in which ink: white on the dark well and on the
+/// colour of the cover, else the ink of the bar.
+fn State.paint_of(s: State, t: film.Tile, p: prefs.Table) -> (tracks.Look, bool) {
+    let plain = tracks.Look { on: t.ground(), ink: t.ink() }
+    if !s.media.loaded { return (plain, false) }
+    let style = tile_style(p)
+    if style == "dark" { return (tracks.Look { on: film.WELL, ink: film.WHITE }, true) }
+    if style == "tint" && s.media.tint is .Some(c) {
+        // Deep enough for white type; in a look of greys, a grey as light as the cover.
+        let deep = if t.look.is_vivid() { layout.Rgb { r: c.r * 0.5, g: c.g * 0.5, b: c.b * 0.5 } } else { layout.Rgb.grey(0.06 + 0.24 * c.luminance().clamp(0.0, 1.0)) }
+        return (tracks.Look { on: film.Ground { color: deep, solid: true }, ink: film.WHITE }, true)
+    }
+    (plain, false)
+}
+
+/// The corner of a picture inside the tile: the tile's corner less the space around the picture.
+priv fn inner(t: film.Tile) -> f32 { (t.radius() - 7.0 * t.u()).max(4.0) }
+
+priv fn symbol<M>(mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 1u8) {
+    let side = (size * 1.3).ceil()
+    film.glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    v.decorative()
+}
+
+priv fn State.dock_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let (look, filled) = s.paint_of(t, p)
+    let inside = ui.Box { w: .Fill, h: .Fill }
+    t.shell(mut v, "music", one.size.units()) { mut v =>
+        v.stack("layers", inside) { mut v =>
+            if filled { v.rect("ground", ui.Box { style: v.style(ui.Style { bg: .Some(look.on.fill()) }), ..inside }) }
+            if !s.media.loaded { s.idle(one, t, mut v, { move m => wrap(move m) }) } else {
+                match one.size {
+                    .Compact => s.art_button(one, t, w, pics, look, t.h.to_f32(), mut v, { move m => wrap(move m) })
+                    .Medium => s.medium(one, t, w, pics, look, mut v, { move m => wrap(move m) })
+                    .Wide => s.wide(one, t, w, pics, look, mut v, { move m => wrap(move m) })
+                }
+            }
+        }
+    }
+}
+
+/// The cover, or a record drawn in dots.
+priv fn State.art<M>(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, look: tracks.Look, side: f32, mut v: ui.View<M>) {
+    // A cover that fills the tile is cut by the tile itself.
+    let radius = if side >= t.h.to_f32() { t.radius() } else { inner(t) }
+    if s.media.cover is .Some(_) && tracks.framed(mut v, "art", pics, "${one.id}.art", radius) { return }
+    let pad = side * 0.18
+    let pitch = (side - pad * 2.0) / 7.0
+    v.col("record", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, pad: ui.Insets.all(pad), style: v.style(ui.Style { bg: .Some(look.color(0.14)), radius, squircle: true }) }) { mut v =>
+        let dot = ui.Box { w: .Fixed { pt: pitch * 0.74 }, h: .Fixed { pt: pitch * 0.74 }, style: v.style(ui.Style { bg: .Some(look.color(0.8)), corners: .Circle }) }
+        for r in 0u64..7u64 {
+            v.row_ix(r, ui.Box { w: .Fill, h: .Fixed { pt: pitch } }) { mut v =>
+                for c in 0u64..7u64 {
+                    v.row_ix(c, ui.Box { w: .Fixed { pt: pitch }, h: .Fixed { pt: pitch }, align: .Center, justify: .Center }) { mut v => if RECORD[r][c..c + 1] == DOT { v.rect("dot", dot) } }
+                }
+            }
+        }
+    }
+    v.decorative()
+}
+
+/// Artwork that plays and pauses. The symbol shows while the pointer is on the tile, and while it rests.
+priv fn State.art_button<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, w: world.World, pics: film.Pictures, look: tracks.Look, side: f32, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let whole = side >= t.h.to_f32()
+    let square = ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center }
+    let g = v.open_stack("play", square)
+    s.art(one, t, pics, look, side, mut v)
+    if s.over_for(one.id, w) is .Some(_) || !s.media.playing {
+        v.row("veil", ui.Box { style: v.style(ui.Style { bg: .Some(look.on.veil(film.BLACK, 0.45)), radius: if whole { t.radius() } else { inner(t) }, squircle: true }), ..square }) { mut v =>
+            symbol(mut v, "symbol", if s.media.playing { "pause.fill" } else { "play.fill" }, (if whole { 17.0 } else { 13.0 }) * t.u(), film.paint(film.WHITE))
+        }
+    }
+    v.end(move g)
+    let word = if s.media.playing { "Pause" } else { "Play" }
+    v.describe_label(if whole { "${word} ${s.media.title}" } else { word })
+    s.pulls(one, false, .Some(.Act { at: one.id.clone(), act: .Player(.Toggle) }), mut v, { move m => wrap(move m) })
+}
+
+/// The title and the artist. A long title runs while the pointer is on the tile.
+priv fn State.names<M>(s: State, one: layout.Tile, t: film.Tile, w: world.World, look: tracks.Look, room: f32, mut v: ui.View<M>) {
+    v.col("names", ui.Box { w: .Fixed { pt: room } }) { mut v =>
+        let run: Option<f64> = if w.still { .None } else { s.over_for(one.id, w) }
+        tracks.title(mut v, "title", tracks.Title { text: s.media.title.clone(), size: 11.0 * t.u(), weight: .Bold, color: look.color(1.0), run }, room)
+        let artist = film.fitted(mut v, s.media.artist, 9.5 * t.u(), .Medium, room)
+        t.text(mut v, "artist", artist, 9.5, look.color(0.72))
+    }
+}
+
+/// The cover, then the title, which opens the player. There is no room for a row of buttons.
+priv fn State.medium<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, w: world.World, pics: film.Pictures, look: tracks.Look, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let u = t.u()
+    let side = t.h.to_f32() - 14.0 * u
+    let room = (t.h * one.size.units()).round().to_f32() - side - 21.0 * u
+    v.row("medium", ui.Box { w: .Fill, h: .Fill, gap: 7.0 * u, align: .Center, pad: ui.Insets { left: 7.0 * u, right: 7.0 * u } }) { mut v =>
+        s.art_button(one, t, w, pics, look, side, mut v, { move m => wrap(move m) })
+        let g = v.open_row("open", ui.Box { w: .Fixed { pt: room }, align: .Center })
+        s.names(one, t, w, look, room, mut v)
+        v.end(move g)
+        v.describe_label(s.song())
+        film.tip(mut v, s.song())
+        s.pulls(one, false, .Some(.OpenPlayer), mut v, { move m => wrap(move m) })
+    }
+}
+
+priv fn State.wide<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, w: world.World, pics: film.Pictures, look: tracks.Look, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let u = t.u()
+    let side = t.h.to_f32() - 14.0 * u
+    let room = (t.h * one.size.units()).round().to_f32() - side - 75.0 * u
+    v.row("wide", ui.Box { w: .Fill, h: .Fill, gap: 8.0 * u, align: .Center, pad: ui.Insets { left: 7.0 * u, right: 7.0 * u } }) { mut v =>
+        let g = v.open_stack("player", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side } })
+        s.art(one, t, pics, look, side, mut v)
+        v.end(move g)
+        v.describe_label("Open the full-screen player")
+        film.tip(mut v, "Open the full-screen player")
+        s.pulls(one, false, .Some(.OpenFullScreen), mut v, { move m => wrap(move m) })
+        v.col("middle", ui.Box { w: .Fixed { pt: room }, gap: 3.0 * u }) { mut v =>
+            s.names(one, t, w, look, room, mut v)
+            film.tip(mut v, s.song())
+            let bar = tracks.Bar { look, size: 8.0 * u, stacked: false, thick: 3.0 * u, band: 11.0 * u, held: s.held_in(one.id), strength: 1.0, left: false }
+            tracks.progress(mut v, "bar", s.media, w.now(), bar, room, { move a => wrap(.Act { at: one.id.clone(), act: move a }) })
+        }
+        v.col("controls", ui.Box { w: .Hug, gap: 3.0 * u }) { mut v =>
+            v.row("above", ui.Box { w: .Hug, gap: 3.0 * u }) { mut v =>
+                s.control(one, t, look, "shuffle", if s.shuffle { "Turn Shuffle Off" } else { "Turn Shuffle On" }, s.shuffle, .Shuffle, mut v, { move m => wrap(move m) })
+                s.control(one, t, look, if s.media.playing { "pause.fill" } else { "play.fill" }, if s.media.playing { "Pause" } else { "Play" }, false, .Toggle, mut v, { move m => wrap(move m) })
+            }
+            v.row("below", ui.Box { w: .Hug, gap: 3.0 * u }) { mut v =>
+                s.control(one, t, look, "backward.fill", "Previous Track", false, .Back, mut v, { move m => wrap(move m) })
+                s.control(one, t, look, "forward.fill", "Next Track", false, .Next, mut v, { move m => wrap(move m) })
+            }
+        }
+    }
+}
+
+priv fn State.control<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, look: tracks.Look, name: str, label: str, on: bool, act: world.MediaAct, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let u = t.u()
+    let box = ui.Box { w: .Fixed { pt: 21.0 * u }, h: .Fixed { pt: 19.0 * u }, align: .Center, justify: .Center }
+    let under = if on { tracks.Look { on: look.on.under(look.ink, 0.2), ink: look.ink } } else { look }
+    let g = v.open_stack(name, ui.Box { style: v.style(ui.Style { pressed_opacity: .Some(0.7), transition: film.ease() }), ..box })
+    let fill = if on { look.color(0.2) } else { ui.Color.clear() }
+    v.rect("pane", ui.Box { style: v.style(ui.Style { bg: .Some(fill), radius: film.RADIUS_S * u, squircle: true, border_w: 1.0, border: .Some(look.color(if on { 0.5 } else { 0.18 })) }), ..box })
+    v.row("middle", box) { mut v => symbol(mut v, "symbol", name, 9.0 * u, under.color(if on { 1.0 } else { 0.8 }), 3u8) }
+    v.end(move g)
+    v.describe_label(label)
+    film.tip(mut v, label)
+    if act == .Shuffle { v.describe_switch(on) }
+    s.pulls(one, false, .Some(.Act { at: one.id.clone(), act: .Player(act) }), mut v, { move m => wrap(move m) })
+}
+
+/// The players the tile reads, under "Not playing".
+priv const NAMES: str = "Spotify · Music"
+
+priv fn State.idle<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let u = t.u()
+    let small = one.size == .Compact
+    // On the medium tile the names fill the line, and leave less than the usual room at both ends.
+    let words = v.measure_text(NAMES, t.type_of(9.5, .Semibold)).ceil()
+    let ends = if small { 0.0 } else { ((one.width(t.h).to_f32() - 48.0 * u - words) / 2.0).clamp(0.0, 8.0 * u) }
+    let g = v.open_row("idle", ui.Box { w: .Fill, h: .Fill, gap: 8.0 * u, align: .Center, justify: if small { .Center } else { .Start }, pad: ui.Insets.xy(ends, 0.0) })
+    if small { symbol(mut v, "note", "music.note", 18.0 * u, t.dim()) } else {
+        v.row("note", ui.Box { w: .Fixed { pt: 40.0 * u }, h: .Fixed { pt: 40.0 * u }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: inner(t), squircle: true, border_w: 1.0, border: .Some(t.faint()) }) }) { mut v => symbol(mut v, "symbol", "music.note", 15.0 * u, t.fg()) }
+        v.col("words", ui.Box { w: .Hug, gap: 2.0 * u }) { mut v =>
+            t.text(mut v, "state", "Not playing", 11.0, t.fg(), .Semibold)
+            t.label(mut v, "players", NAMES)
+        }
+    }
+    v.end(move g)
+    v.describe_label(tip(s, one))
+    s.pulls(one, false, .Some(.OpenPlayer), mut v, { move m => wrap(move m) })
+}
+
+// --- The card of the notch panel ---
+
+priv fn style_of(one: layout.Tile, p: prefs.Table) -> tracks.CardStyle {
+    tracks.CardStyle.of(one.label ?? "") ?? tracks.CardStyle.of(p.word(prefs.MUSIC_CARD_STYLE)) ?? .FullArt
+}
+
+priv fn State.card_of(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table) -> tracks.Card {
+    tracks.Card {
+        style: style_of(one, p), w: (t.h * one.size.units()).round().to_f32(), h: t.h.to_f32(), radius: t.radius(), ground: t.ground()
+        lyrics: s.lyrics_in(one.id), held: s.held_in(one.id), bare: true
+    }
+}
+
+priv fn State.card_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let c = s.card_of(one, t, p)
+    let g = v.open_stack("music", ui.Box { w: .Fixed { pt: c.w }, h: .Fixed { pt: c.h } })
+    if s.media.loaded {
+        let over = s.over_for(one.id, w)
+        let c = tracks.Card { hover: over is .Some(_), run: over, still: w.still, ..c }
+        tracks.card(mut v, "card", pics, one.id, s.now(w), w.now(), c, { move a => wrap(Msg.Act { at: one.id.clone(), act: move a }) })
+    } else {
+        v.col("nothing", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.fill()), radius: t.radius(), squircle: true, clip_children: true }) }) { mut v =>
+            v.row("band", ui.Box { w: .Fill, h: .Fixed { pt: (t.h * 0.46).round().to_f32() } }) { mut v => let _ = film.picture(mut v, "lines", pics, "${one.id}.lines") }
+            v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.text("words", "Nothing playing", v.style(ui.Style { color: .Some(t.fg()), font: film.type_of(12.0, .Semibold) }))
+            }
+        }
+    }
+    v.end(move g)
+    if !s.media.loaded {
+        v.describe_label("Nothing playing")
+        s.pulls(one, true, .Some(.OpenPlayer), mut v, { move m => wrap(move m) })
+    } else if c.is_square() {
+        v.describe_label("${if s.media.playing { "Pause" } else { "Play" }} ${s.media.title}")
+        s.pulls(one, true, .Some(.Act { at: one.id.clone(), act: .Player(.Toggle) }), mut v, { move m => wrap(move m) })
+    } else { s.pulls(one, true, .None, mut v, { move m => wrap(move m) }) }
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), { move ev =>
+        let id = if ev.kind is .Leave { "" } else { one.id.clone() }
+        if id == s.over { .Pass } else { .Send(wrap(.Over { id })) }
+    })
+}
+
+// --- Pulled out of the bar ---
+
+/// How far a press has to go before it pulls. Anything less is a click.
+const PULL_FROM: f64 = 12.0
+
+/// What a drag on the piece says: it pulls the tile out of the bar, upward in the dock and downward in the
+/// notch. `click` is what a press that stays where it is does.
+fn State.pulled(s: State, one: layout.Tile, down: bool, click: Option<Msg>, kind: ui.DragKind, dx: f64, dy: f64) -> Option<Msg> {
+    let held = s.lift is .Some(l) && l.id == one.id
+    match kind {
+        .Start => .None
+        .Move => {
+            let out = if down { dy.max(0.0) } else { dy.min(0.0) }
+            // A drag that goes mostly sideways is none that takes the tile out.
+            if !held && ((dx * dx + dy * dy).sqrt() < PULL_FROM || out.abs() <= dx.abs() * 1.2) { return .None }
+            .Some(.Lift(Lift { id: one.id.clone(), dx, dy: out }))
+        }
+        .End => if held { .Some(.Drop) } else if (dx * dx + dy * dy).sqrt() < PULL_FROM { click.clone() } else { .None }
+        .Cancel => if held { .Some(.Lift(Lift { id: "", dx: 0.0, dy: 0.0 })) } else { .None }
+    }
+}
+
+/// Makes the piece drawn last one that is clicked, and that pulls the tile.
+priv fn State.pulls<M: std.Storable>(s: State, one: layout.Tile, down: bool, click: Option<Msg>, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.on_drag({ ev: ui.DragEvent => if s.pulled(one, down, click, ev.kind, ev.dx.to_f64(), ev.dy.to_f64()) is .Some(m) { .Some(wrap(m.clone())) } else { .None } })
+    if click is .Some(m) { v.on_click(wrap(m.clone())) }
+}
+
+/// Draws the tile where the hand holds it, and the word that says it will float.
+priv fn State.floats<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<M>, body: |mut ui.View<M>| -> ()) {
+    let (x, y, far): (f32, f32, bool) = (0.0, 0.0, false)
+    if s.lift is .Some(l) && l.id == one.id { x = (l.dx * 0.4).to_f32(); y = l.dy.to_f32(); far = is_far(l) }
+    let (wide, high) = ((t.h * one.size.units()).round().to_f32(), t.h.to_f32())
+    let down = is_card(t)
+    let frame = ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, justify: if down { .Start } else { .End } }
+    v.stack("floats", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
+        // A box that grows out of the frame, with the tile at its far end.
+        v.col("place", frame) { mut v =>
+            v.col("grown", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high + y.abs() }, justify: if down { .End } else { .Start }, style: v.style(ui.Style { opacity: if far { 0.7 } else { 1.0 }, animate: true, transition: film.ease() }) }) { mut v => body(mut v) }
+            if x != 0.0 { v.margin_x(x, -x) }
+        }
+        if far {
+            v.col("where", frame) { mut v =>
+                v.col("grown", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high + y.abs() + 28.0 }, align: .Center, justify: if down { .End } else { .Start } }) { mut v =>
+                    v.row("words", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets { left: 9.0, right: 9.0 }, style: v.style(ui.Style { bg: .Some(film.LIFTED.fill()), radius: film.RADIUS_S, squircle: true, border_w: 1.0, border: .Some(film.LIFTED.white(film.STRONG)) }) }) { mut v =>
+                        v.text("float", "Let go to float", v.style(ui.Style { color: .Some(film.paint(film.INK)), font: film.type_of(11.0, .Semibold) }))
+                    }
+                }
+                if x != 0.0 { v.margin_x(x, -x) }
+            }
+        }
+    }
+}
+
+// --- Listening ---
+
+/// The week before, when the tile says so.
+priv fn is_last(one: layout.Tile) -> bool { (one.label ?? "") == "last" }
+
+priv fn State.listening<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<M>) {
+    let week = if is_last(one) { s.last_week } else { s.this_week }
+    let u = t.u()
+    let wide = one.size == .Wide
+    let rest = (t.h * one.size.units()).round().to_f32() - 16.0 * u - 62.0 * u
+    let room = if wide { (rest - 14.0 * u) / 2.0 } else { rest - 7.0 * u }
+    t.shell(mut v, "listening", one.size.units()) { mut v =>
+        v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: 7.0 * u, align: .Start, pad: ui.Insets { top: 7.0 * u, left: 8.0 * u, bottom: 7.0 * u, right: 8.0 * u } }) { mut v =>
+            v.col("total", ui.Box { w: .Fixed { pt: 62.0 * u }, gap: 1.0 * u }) { mut v =>
+                t.label(mut v, "week", if is_last(one) { "Last week" } else { "This week" })
+                let font = ui.Font { tabular_digits: true, ..t.type_of(13.0, .Bold) }
+                let text = span(week.total)
+                let long = v.measure_text(text, font)
+                if long > 62.0 * u { font = ui.Font { tabular_digits: true, ..t.type_of(13.0 * (62.0 * u / long).max(0.7), .Bold) } }
+                v.text("time", text, v.style(ui.Style { color: .Some(t.fg()), font }))
+                t.label(mut v, "listened", "listened")
+            }
+            names(t, "artists", week.artists, room, mut v)
+            if wide { names(t, "tracks", week.tracks, room, mut v) }
+        }
+    }
+}
+
+priv fn names<M: std.Storable>(t: film.Tile, key: str, all: Vec<Heard>, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    v.col(key, ui.Box { w: .Fixed { pt: room }, gap: 2.0 * u }) { mut v =>
+        if all.is_empty() { t.text(mut v, "nothing", "Nothing yet", 8.5, t.dim()) }
+        for i in 0u64..std.num.min(all.len(), 3u64) {
+            let name = film.fitted(mut v, "${i + 1}  ${all[i].name}", 8.5 * u, .Semibold, room)
+            v.text("name${i}", name, v.style(ui.Style { color: .Some(t.fg()), font: t.type_of(8.5, .Semibold) }))
+        }
+    }
+}
+
+// --- Background sounds ---
+
+const LEVELS: u64 = 14
+
+/// How high one of the bars stands, from 0 to 1.
+fn level_at(i: u64, at: f64) -> f64 {
+    let phase = at * 2.2
+    let x = i.to_f64()
+    0.25 + 0.75 * (0.5 + 0.5 * (phase + x * 0.9).sin() * (phase * 0.37 + x * 0.4).cos())
+}
+
+priv fn State.sound_tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let u = t.u()
+    let on = s.sounds.playing
+    let room = (t.h * one.size.units()).round().to_f32() - 76.0 * u
+    let pressed = v.style(ui.Style { pressed_opacity: .Some(0.7), transition: film.ease() })
+    t.shell(mut v, "sounds", one.size.units()) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Fill, gap: 7.0 * u, align: .Center, pad: ui.Insets { left: 8.0 * u, right: 8.0 * u } }) { mut v =>
+            let round = ui.Box { w: .Fixed { pt: 28.0 * u }, h: .Fixed { pt: 28.0 * u }, align: .Center, justify: .Center }
+            let g = v.open_stack("play", ui.Box { style: pressed, ..round })
+            v.rect("pane", ui.Box { style: v.style(ui.Style { bg: .Some(t.faint()), corners: .Circle }), ..round })
+            v.row("middle", round) { mut v => symbol(mut v, "symbol", if on { "pause.fill" } else { "play.fill" }, 11.0 * u, t.fg(), 3u8) }
+            v.end(move g)
+            v.on_click(wrap(.PlaySound))
+            v.describe_label("${if on { "Pause" } else { "Play" }} ${s.sounds.sound.title()}")
+            v.col("middle", ui.Box { w: .Fixed { pt: room }, gap: 3.0 * u }) { mut v =>
+                let name = film.fitted(mut v, s.sounds.problem ?? s.sounds.sound.title(), 11.0 * u, .Bold, room)
+                t.text(mut v, "name", name, 11.0, t.fg(), .Bold)
+                let (high, each) = (12.0 * u, (room - 2.0 * (LEVELS - 1).to_f32()) / LEVELS.to_f32())
+                let look = v.style(ui.Style { bg: .Some(if on { film.paint(t.accent()) } else { t.faint() }), corners: .Capsule, animate: true, transition: if w.still { .Snap } else { .Curve(motion.Spring { duration: 0.3, bounce: 0.0 }) } })
+                v.row("levels", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: high }, gap: 2.0, align: .Center }) { mut v =>
+                    for i in 0u64..LEVELS {
+                        let level = if on { level_at(i, if w.still { 0.0 } else { w.now() }).to_f32() } else { 0.18 }
+                        v.rect("level${i}", ui.Box { w: .Fixed { pt: each }, h: .Fixed { pt: (high * level).max(2.0) }, style: look })
+                    }
+                }
+                v.decorative()
+            }
+            let g = v.open_row("more", ui.Box { w: .Fixed { pt: 18.0 * u }, h: .Fixed { pt: 28.0 * u }, align: .Center, justify: .Center, style: pressed })
+            symbol(mut v, "symbol", "chevron.up", 8.0 * u, t.fg(), 3u8)
+            v.end(move g)
+            v.on_click(wrap(.SoundPanel { id: one.id.clone() }))
+            v.describe_label("Choose a sound and its volume")
+        }
+    }
+}

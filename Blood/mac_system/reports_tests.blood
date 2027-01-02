@@ -1,0 +1,47 @@
+namespace mac_system
+
+test "the battery of headphones is the mean of what they tell" {
+    let report = "{\"SPBluetoothDataType\":[{\"device_connected\":[{\"Mouse\":{}},{\"Buds\":{\"device_batteryLevelLeft\":\"80%\",\"device_batteryLevelRight\":\"60%\",\"device_batteryLevelCase\":\"10%\"}}]}]}"
+    assert headphones_in(report, "Buds") is .Some(v) && std.f64.abs(v - 0.7) < 0.0001
+    assert headphones_in(report, "Mouse") is .None
+    assert headphones_in(report, "Other") is .None
+    assert headphones_in("", "Buds") is .None
+}
+
+test "the speed is read behind whatever stands before it" {
+    assert speed_in("note\n{\"dl_throughput\": 250000000, \"ul_throughput\": 1500000.5}") == .Some((250000000.0, 1500000.5))
+    assert speed_in("{\"dl_throughput\": 2}") is .None
+    assert speed_in("No network") is .None
+}
+
+test "Perch knows its own work" {
+    provide { Facts } {
+        let n = 0u64
+        for i: u64 in 0..3_000_000 { n = n ^ i * 7 }
+        assert own_work() > 0.0 || n == 1
+        assert MacVersion { major: 15, minor: 2, patch: 0 }.reaches(15) && !MacVersion { major: 14, minor: 9, patch: 0 }.reaches(15)
+        assert MacVersion { major: 14, minor: 4, patch: 0 }.reaches(14, 4) && !MacVersion { major: 14, minor: 3, patch: 9 }.reaches(14, 4)
+    }
+}
+
+@target(os: "macos")
+test "files are copied, moved and swapped" {
+    provide { Moving, Facts, std.sys.SystemFs, Plists, std.sys.SystemProcess } {
+        assert mac_version().major >= 13 && awake_time() > 0.0
+        let folder = "${temporary_folder()}/perch-moving-test"
+        std.sys.Fs.remove_tree(folder) catch { _ => () }
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write("${folder}/a", [1, 2])?
+        assert copy_item("${folder}/a", "${folder}/b") is .None
+        assert same_contents("${folder}/a", "${folder}/b")
+        assert copy_item("${folder}/a", "${folder}/b") is .Some(_)
+        std.sys.Fs.write("${folder}/b", [3])?
+        assert swap_places("${folder}/a", "${folder}/b")
+        assert std.sys.Fs.read("${folder}/a")? == [3]
+        assert move_item("${folder}/a", "${folder}/c") is .None && !(std.sys.Fs.exists("${folder}/a")?)
+        assert set_mode("${folder}/c", 0o400) && !can_write("${folder}/c") && !can_run("${folder}/c")
+        assert set_changed("${folder}/c", 1_000_000.0)
+        let _ = read_accessories()
+        std.sys.Fs.remove_tree(folder)?
+    }
+}

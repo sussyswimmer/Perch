@@ -1,0 +1,90 @@
+/// What shows beside a narrow list: the picture of a file, a date, a note, and the facts about them.
+namespace palette
+
+/// The icon of a file, which stands there until the picture of what is in it comes.
+const FILE_ICON: f32 = 120.0
+priv const FACT: f32 = 28.0
+/// The room under the facts, which the buttons take.
+priv const FACTS_END: f32 = 54.0
+
+fn facts_high(count: u64) -> f32 { if count == 0 { FACTS_END } else { 10.0 + 20.0 + FACT * count.to_f32() + FACTS_END } }
+
+/// The room for the picture of a file over its facts.
+fn file_room(facts: u64) -> (f64, f64) { ((DETAIL_WIDE - 56.0).to_f64(), (BODY - facts_high(facts) - 46.0).to_f64()) }
+
+fn State.beside_list(s: State, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let id = if s.picked() is .Some(row) { row.id.clone() } else { return }
+    match s.detail(w) {
+        // A clip is drawn by who keeps it.
+        .Nothing | .Clip(_) => {}
+        .File { path, facts } => beside(mut v, id, facts) { mut v =>
+            let g = v.open_row("well", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(film.pane_style(film.WELL, film.RADIUS_L)) })
+            let corner = ui.Style { radius: film.RADIUS_S, squircle: true }
+            if film.picture(mut v, "picture", pics, "launcher file $path", corner) || film.picture(mut v, "icon", pics, "launcher icon $path") { v.decorative() }
+            v.end(move g)
+        }
+        .Event { title, time, call, notes, facts } => beside(mut v, id, facts, false) { mut v => event(title, time, call, notes, mut v) }
+        .Note { text, facts } => beside(mut v, id, facts) { mut v =>
+            let g = v.open_col("well", ui.Box { w: .Fill, h: .Fill, style: v.style(film.pane_style(film.WELL, film.RADIUS_L)) })
+            v.scroll("text", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v => typed(mut v, "text", text, film.WELL.ink(film.INK, 0.9), ui.Font { line_height: 18.0, ..film.type_of(13.0) }) }
+            v.end(move g)
+        }
+    }
+}
+
+/// The large part, and the facts under it. The id of the row is in the key, so a long text begins at
+/// its top when another row is picked.
+priv fn beside(mut v: ui.View<Msg>, id: str, facts: [(str, str)], framed: bool = true, body: |mut ui.View<Msg>| -> ()) {
+    v.col("beside place", at(BESIDE + 1.0, BAR + RULE)) { mut v =>
+        v.col("beside $id", sized(DETAIL_WIDE, BODY)) { mut v =>
+            let pad = if framed { ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: 0.0 } } else { ui.Insets.all(0.0) }
+            v.col("top", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => body(mut v) }
+            if facts.is_empty() { v.spacer("foot", .Fill, pt(FACTS_END)) } else { fact_list(facts, mut v) }
+        }
+    }
+}
+
+priv fn fact_list(facts: [(str, str)], mut v: ui.View<Msg>) {
+    let room = DETAIL_WIDE - 36.0
+    v.col("facts", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: FACTS_END } }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: pt(20.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v => film.label(mut v, "name", "Information", film.GROUND) }
+        for i in 0..facts.len() {
+            if i > 0 { film.rule(mut v, "rule ${i}", film.GROUND) }
+            let (name, value) = (facts[i].0.clone(), facts[i].1.clone())
+            v.row("fact ${i}", ui.Box { w: .Fill, h: pt(if i > 0 { FACT - 0.5 } else { FACT }), gap: 12.0, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                let font = film.type_of(12.5)
+                typed(mut v, "name", name, film.GROUND.white(film.LABEL), font)
+                typed(mut v, "value", cut_line(mut v, value, font, room - v.measure_text(name, font) - 12.0, .Middle), film.GROUND.ink(film.INK, 0.9), font)
+            }
+            v.describe_label("$name, $value")
+        }
+    }
+}
+
+priv fn event(title: str, time: str, call: Option<str>, notes: str, mut v: ui.View<Msg>) {
+    v.scroll("event", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        let room = DETAIL_WIDE - 32.0
+        v.row("title", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            v.col("dot place", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(film.INK)), radius: 3.5 }), ..sized(7.0, 7.0) })
+                v.decorative()
+            }
+            let font = film.type_of(18.0, .Semibold)
+            line_list(mut v, "text", lines_of(mut v, title, font, room - 15.0), film.paint(film.INK), font)
+            v.describe_label(title)
+            v.describe_heading()
+        }
+        film.words(mut v, "time", time, 13.0, film.GROUND, film.SECONDARY)
+        if call is .Some(host) {
+            v.row("call", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                film.symbol(mut v, "symbol", "video.fill", 12.0, film.GROUND, 1.0, 1u8)
+                film.words(mut v, "host", host, 12.0, film.GROUND, 1.0, .Medium)
+            }
+        }
+        if notes != "" {
+            v.col("notes", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                typed(mut v, "text", notes, film.GROUND.white(film.SECONDARY), ui.Font { line_height: 17.0, ..film.type_of(12.5) })
+            }
+        }
+    }
+}

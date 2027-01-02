@@ -1,0 +1,58 @@
+namespace gauges
+
+test "numbers are written as the C library writes them, from their exact value" {
+    assert whole(0.5) == "0"
+    assert whole(1.5) == "2"
+    assert whole(2.5) == "2"
+    assert whole(99.499999) == "99"
+    assert whole(-3.6) == "-4"
+    assert tenths(0.25) == "0.2"
+    assert tenths(0.75) == "0.8"
+    // The nearest number to 0.15 lies below it, the nearest to 0.35 too, and that to 0.45 above.
+    assert tenths(0.15) == "0.1"
+    assert tenths(0.35) == "0.3"
+    assert tenths(0.45) == "0.5"
+    assert tenths(9.95) == "9.9"
+    assert tenths(9.96) == "10.0"
+    assert tenths(1e-20) == "0.0"
+    assert tenths(-1.25) == "-1.2"
+}
+
+test "a percentage rounds halves up" {
+    assert percent(0.0) == "0%"
+    assert percent(0.27) == "27%"
+    assert percent(0.125) == "13%"
+    assert percent(0.994) == "99%"
+    assert percent(1.0) == "100%"
+    assert degrees(57.5) == "58°"
+}
+
+test "sizes of memory and disk" {
+    assert bytes(0.0) == "0 MB"
+    assert bytes(322.0 * MIB) == "322 MB"
+    assert bytes(GIB) == "1.0 GB"
+    assert bytes(11.4 * GIB) == "11.4 GB"
+    assert bytes(99.96 * GIB) == "100.0 GB"
+    assert bytes(100.0 * GIB) == "100 GB"
+    assert bytes(31_920_000_000.0) == "29.7 GB"
+    assert bytes(494_380_000_000.0) == "460 GB"
+}
+
+test "speeds" {
+    assert rate(0.0) == "0 B/s"
+    assert rate(1023.0) == "1023 B/s"
+    assert rate(992_000.0) == "969 KB/s"
+    assert rate(1_048_576.0) == "1.0 MB/s"
+    assert short_rate(512.0) == "512B"
+    assert short_rate(49_600.0) == "48K"
+    assert short_rate(2_621_440.0) == "2.5M"
+    assert short_rate(10_485_760.0) == "10M"
+    assert megabits(486_000_000.0) == "486 Mbps"
+    assert megabits(41_000_000.0) == "41.0 Mbps"
+}
+
+test "spans of time" {
+    assert span(274_320.0) == "3d 4h"
+    assert span(7_980.0) == "2h 13m"
+    assert span(59.0) == "0m"
+}

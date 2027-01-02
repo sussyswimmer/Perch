@@ -1,0 +1,186 @@
+/// Drags into and out of a window, played with a stand-in for the drag: a small object that answers
+/// what macOS's own would, with a real pasteboard in it.
+///
+/// No test here names the host of a window: the library that knows one is only in the app itself.
+namespace mac_menus
+
+/// Where the stand-in says the pointer is, from the lower left corner of the window.
+@c_fn("perch_menus_test_place")
+pub fn place_body(_me: mac.Obj, _cmd: objc.ObjcSel) -> objc.CgPoint { objc.CgPoint.new(30.0, 60.0) }
+
+/// Copy and move, as Finder offers.
+@c_fn("perch_menus_test_offer")
+pub fn offer_body(_me: mac.Obj, _cmd: objc.ObjcSel) -> u64 { 1 | 16 }
+
+/// The drag came from another app.
+@c_fn("perch_menus_test_source")
+pub fn source_body(_me: mac.Obj, _cmd: objc.ObjcSel) -> Option<mac.Obj> { .None }
+
+@c_fn("perch_menus_test_board")
+pub fn board_body(me: mac.Obj, _cmd: objc.ObjcSel) -> Option<mac.Obj> {
+    provide { mac.Class, objc.Runtime } { mac.Class.attached(me, sel(c"perchBoard")) }
+}
+
+extern service StandIn {
+    fn add_place(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> objc.CgPoint>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_offer(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_get(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> Option<mac.Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("perch_menus_test_place") fn place_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> objc.CgPoint>
+    @c_symbol("perch_menus_test_offer") fn offer_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> u64>
+    @c_symbol("perch_menus_test_source") fn source_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> Option<mac.Obj>>
+    @c_symbol("perch_menus_test_board") fn board_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> Option<mac.Obj>>
+    @objc_class("NSPasteboard") fn board_cls() -> objc.ObjcClass
+    @objc("pasteboardWithUniqueName") fn board(c: objc.ObjcClass) -> mac.Obj
+    @objc("clearContents") fn clear(board: mac.Obj) -> i64
+    @objc("writeObjects:") fn write(board: mac.Obj, things: mac.Obj) -> bool
+    @objc("releaseGlobally") fn forget(board: mac.Obj)
+    @objc("draggingEntered:") fn enter(v: mac.Obj, info: mac.Obj) -> u64
+    @objc("draggingUpdated:") fn move_on(v: mac.Obj, info: mac.Obj) -> u64
+    @objc("draggingExited:") fn leave(v: mac.Obj, info: Option<mac.Obj>)
+    @objc("prepareForDragOperation:") fn ready(v: mac.Obj, info: mac.Obj) -> bool
+    @objc("performDragOperation:") fn drop_now(v: mac.Obj, info: mac.Obj) -> bool
+    @objc("hitTest:") fn hit(v: mac.Obj, move at: objc.CgPoint) -> Option<mac.Obj>
+    @objc("superview") fn above(v: mac.Obj) -> Option<mac.Obj>
+    @objc("draggingSession:sourceOperationMaskForDraggingContext:") fn mask(source: mac.Obj, session: mac.Obj, where_to: i64) -> u64
+    @objc("draggingSession:endedAtPoint:operation:") fn end(source: mac.Obj, session: mac.Obj, move at: objc.CgPoint, done: u64)
+}
+
+fn stand_in(board: mac.Obj) -> Option<mac.Obj> needs { StandIn, Menus, mac.Class, mac.Value, objc.Runtime } {
+    let cls = match mac.known_class(c"PerchTestDrag") {
+        .Some(c) => c
+        .None => {
+            let .Some(made) = mac.Class.pair(Menus.root(), c"PerchTestDrag", 0) else { return .None }
+            let _ = StandIn.add_place(made, sel(c"draggingLocation"), StandIn.place_body(), c"{CGPoint=dd}@:")
+            let _ = StandIn.add_offer(made, sel(c"draggingSourceOperationMask"), StandIn.offer_body(), c"Q@:")
+            let _ = StandIn.add_get(made, sel(c"draggingSource"), StandIn.source_body(), c"@@:")
+            let _ = StandIn.add_get(made, sel(c"draggingPasteboard"), StandIn.board_body(), c"@@:")
+            mac.Class.register(made)
+            made
+        }
+    }
+    let out = mac.Class.fresh(cls)
+    mac.Class.attach(out, sel(c"perchBoard"), board, 1)
+    .Some(out)
+}
+
+/// A pasteboard of its own with these things on it. `StandIn.forget` ends it.
+fn board_with(things: [Load]) -> mac.Obj needs { StandIn, Carrying, mac.Class, mac.Value, mac.Text } {
+    let board = StandIn.board(StandIn.board_cls())
+    let _ = StandIn.clear(board)
+    let made: Vec<mac.Obj> = []
+    for l in things { if thing_of(l) is .Some(t) { made.push(t) } }
+    let _ = StandIn.write(board, mac.array_of(made))
+    for t in made { mac.Value.release(t) }
+    board
+}
+
+fn plain_view() -> mac.Obj needs { Asking, Basic } {
+    Asking.view(Basic.alloc(Asking.view_cls()), rect(Area { width: 200.0, height: 100.0 }))
+}
+
+@target(os: "macos")
+test "a point is counted from the upper left corner in either kind of view" {
+    provide { All } {
+        let box = mac.Inbox { reader: -1, writer: -1 }
+        let under = plain_view()
+        let .Some(spot) = drops_on(under, Takes {}, 1, box) else { assert false; return }
+        assert !Basic.flipped(under) && Basic.flipped(spot.view)
+        assert inside(under, 10.0, 30.0).y == 70.0 && inside(spot.view, 10.0, 30.0).y == 30.0
+        spot.remove()
+        mac.Value.release(under)
+    }
+}
+
+@target(os: "macos")
+test "the drop view covers the window, asks for its kinds, lets clicks through and goes" {
+    provide { StandIn, All } {
+        let box = mac.Inbox { reader: -1, writer: -1 }
+        let under = plain_view()
+        let .Some(spot) = drops_on(under, Takes { own: ["app.perch.item"] }, 1, box) else { assert false; return }
+        let v = mac.Value.retain(spot.view)
+        assert StandIn.above(v) == .Some(under)
+        assert Basic.bounds(v).size.width == 200.0 && Basic.bounds(v).size.height == 100.0
+        let kinds = mac.texts_of(Dropping.types(v))
+        assert kinds.len() == 2 && kinds.contains("app.perch.item") && kinds.contains(FILE_TYPE)
+        assert StandIn.hit(v, objc.CgPoint.new(50.0, 50.0)) is .None
+        spot.remove()
+        assert StandIn.above(v) is .None
+        mac.Value.release(v)
+        mac.Value.release(under)
+    }
+}
+
+@target(os: "macos")
+test "a drag enters, moves, leaves and drops, and each step is told" {
+    provide { StandIn, All } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let under = plain_view()
+        let board = board_with([Load { file: "/etc/hosts" }, Load { text: "words", own: [Form { kind: "app.perch.item", text: "3" }] }])
+        let .Some(info) = stand_in(board) else { assert false; return }
+        let takes = Takes { texts: true, own: ["app.perch.item"] }
+        let .Some(spot) = drops_on(under, takes, 21, box) else { assert false; return }
+
+        assert StandIn.enter(spot.view, info) == 1
+        let .Some(first) = box.take() else { assert false; return }
+        assert first.tag == 21
+        let entered = drag_of(first)
+        assert entered.phase == .Entered && !entered.from_perch && entered.items.len() == 2
+        assert entered.x == 30.0 && entered.y == 40.0
+        // The path of a file on the Mac, where /etc is a link, may be written either way.
+        assert entered.items[0].file.ends_with("/etc/hosts")
+        assert entered.items[1].text == "words" && entered.items[1].form("app.perch.item") == .Some("3")
+
+        assert StandIn.move_on(spot.view, info) == 1
+        assert box.take() is .Some(n) && drag_of(n).phase == .Moved
+        // The pointer rests, so there is nothing to tell.
+        assert StandIn.move_on(spot.view, info) == 1 && box.take() is .None
+        spot.allow(false)
+        assert StandIn.move_on(spot.view, info) == 0 && !StandIn.drop_now(spot.view, info) && box.take() is .None
+        spot.allow(true)
+        StandIn.leave(spot.view, .Some(info))
+        assert box.take() is .Some(n) && drag_of(n).phase == .Left
+        StandIn.leave(spot.view, .None)
+        assert box.take() is .Some(n) && drag_of(n).phase == .Left
+
+        assert StandIn.ready(spot.view, info) && StandIn.drop_now(spot.view, info)
+        let .Some(last) = box.take() else { assert false; return }
+        let dropped = drag_of(last)
+        assert dropped.phase == .Dropped && dropped.items.len() == 2
+        spot.remove()
+        mac.Value.release(info)
+        mac.Value.release(under)
+        StandIn.forget(board)
+    }
+}
+
+@target(os: "macos")
+test "a thing goes out as its file, its words or both" {
+    provide { StandIn, All } {
+        let .Some(file) = thing_of(Load { file: "/etc/hosts" }) else { assert false; return }
+        assert mac.Value.is_kind(file, mac.Value.url_cls())
+        mac.Value.release(file)
+        let .Some(both) = thing_of(Load { file: "/etc/hosts", text: "hosts" }) else { assert false; return }
+        assert mac.ns(TEXT_TYPE) is .Some(k) && mac.str_of(Dropping.form(both, k)) == "hosts"
+        assert mac.ns(FILE_TYPE) is .Some(k) && mac.str_of(Dropping.form(both, k)).starts_with("file:///")
+        mac.Value.release(both)
+        assert thing_of(Load {}) is .None
+    }
+}
+
+@target(os: "macos")
+test "the source of a drag allows a copy only, and tells the end" {
+    provide { StandIn, All } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        for (done, told) in [(1u64, 1i64), (0u64, 0i64)] {
+            let .Some(source) = drag_source(0, 33, box) else { assert false; return }
+            assert StandIn.mask(source, source, 0) == 1 && StandIn.mask(source, source, 1) == 1
+            StandIn.end(source, source, objc.CgPoint.new(0.0, 0.0), done)
+            assert box.take() == .Some(mac.Note { kind: .Job, tag: 33, a: told })
+        }
+        let .Some(quiet) = drag_source(0, 0, box) else { assert false; return }
+        StandIn.end(quiet, quiet, objc.CgPoint.new(0.0, 0.0), 1)
+        assert box.take() is .None
+    }
+}

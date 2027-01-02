@@ -1,0 +1,9 @@
+/// Everything this package and its callers ask of macOS, as one layer.
+namespace mac_views
+
+pub layer All = {
+    Views, Kinds, PassBodies, Layers, Motions, Blurs, Touches, Films, Players, Later, Faces, Fields, Pickers, Sizes, Hovers, Cameras, Metals, Pixels, Lined, Arrivals, Drawing, Memory, Clays, ClayViews,
+    Editors, Pages, Papers, Typing, Kit, Boards, Tokens, Styles, Rows, Dividers,
+    mac.Windows, mac.Class, mac.Value, mac.Text, mac.Pipe, mac.Pool, mac.Loader,
+    objc.Runtime, objc.BlockSys, objc.DarwinBlockRuntime,
+}

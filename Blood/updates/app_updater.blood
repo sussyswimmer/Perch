@@ -1,0 +1,131 @@
+/// The Updates tab of Applications: when Perch looks, what it keeps of the answers, and its words.
+namespace updates
+
+/// An answer this old is asked for again when the tab opens.
+const FRESH_FOR: f64 = 43_200.0
+/// The quiet check of the switch "weekly": this long after the last one.
+const WEEK: f64 = 604_800.0
+/// Seconds from the switch to the first look whether a week has passed, and between looks.
+pub const WEEKLY_FIRST_LOOK: f64 = 90.0
+pub const WEEKLY_LOOK_EVERY: f64 = 21_600.0
+
+pub struct AppUpdater {
+    pub updates: Vec<AppUpdate> = []
+    pub checking: bool = false
+    pub checked_at: Option<f64> = Option.None
+    /// Homebrew is updating.
+    pub busy: bool = false
+    pub note: Option<str> = Option.None
+    /// The look whose answers count.
+    pub ticket: i64 = 0
+    /// The look under way is the weekly one.
+    pub weekly: bool = false
+}
+
+/// A notice at the notch.
+@derive(Eq, Show)
+pub struct Notice { pub symbol: str, pub title: str, pub detail: str, pub hold: f64 }
+
+/// The question before Homebrew updates apps, with the command it will run.
+@derive(Eq, Show)
+pub struct Upgrade {
+    pub title: str
+    pub text: str
+    pub buttons: [str; 2] = ["Update", "Cancel"]
+    /// What to give to brew.
+    pub arguments: Vec<str>
+    priv casks: Vec<str>
+    priv first: str
+}
+
+/// Starts a look and gives its ticket for `finish`. None when one is under way, or when the last is not
+/// old enough and nobody forces another.
+pub fn AppUpdater.begin(mut a: AppUpdater, force: bool, now: f64) -> Option<i64> {
+    if a.checking { return .None }
+    if !force && a.checked_at is .Some(at) && now - at < FRESH_FOR { return .None }
+    a.checking = true
+    a.note = .None
+    a.ticket = a.ticket + 1
+    .Some(a.ticket)
+}
+
+/// Starts the quiet check when its switch is on and more than a week has passed since `last`. The caller
+/// then keeps `now` as "cleaner.weeklyChecked".
+pub fn AppUpdater.begin_weekly(mut a: AppUpdater, on: bool, last: Option<f64>, now: f64) -> Option<i64> {
+    if !on || a.checking || last is .Some(at) && !(now - at > WEEK) { return .None }
+    a.weekly = true
+    a.begin(true, now)
+}
+
+/// Takes the answers, sorted. After a weekly check there is a notice when apps are behind.
+pub fn AppUpdater.finish(mut a: AppUpdater, ticket: i64, found: Vec<AppUpdate>, now: f64) -> Option<Notice> {
+    if ticket != a.ticket { return .None }
+    a.updates = found.clone()
+    a.checking = false
+    a.checked_at = .Some(now)
+    let quiet = a.weekly
+    a.weekly = false
+    if !quiet || found.is_empty() { return .None }
+    let title = if found.len() == 1 { "1 app update" } else { "${found.len()} app updates" }
+    .Some(Notice { symbol: "arrow.down.app.fill", title, detail: "In Perch Cleaner", hold: 6.0 })
+}
+
+/// The updates Homebrew can do.
+pub fn AppUpdater.casks(a: AppUpdater) -> Vec<AppUpdate> { [u.clone() for u in a.updates if u.source is .Homebrew] }
+
+/// The question for these apps, or none when Homebrew has nothing to do with them, is at work or is not
+/// there (`brew`).
+pub fn AppUpdater.upgrade(a: AppUpdater, list: [AppUpdate], brew: bool) -> Option<Upgrade> {
+    let casks: Vec<str> = []
+    for u in list { if u.cask is .Some(cask) { casks.push(cask.clone()) } }
+    if casks.is_empty() || a.busy || !brew { return .None }
+    let first = list[0].name.clone()
+    let arguments: Vec<str> = ["upgrade", "--cask"]
+    for cask in casks { arguments.push(cask.clone()) }
+    .Some(Upgrade {
+        title: if casks.len() == 1 { "Update ${first} with Homebrew?" } else { "Update ${casks.len()} apps with Homebrew?" }
+        text: "brew upgrade --cask ${std.text.join(casks, " ")}"
+        arguments, casks, first
+    })
+}
+
+/// The user said yes.
+pub fn AppUpdater.begin_upgrade(mut a: AppUpdater) {
+    a.busy = true
+    a.note = .None
+}
+
+/// Homebrew is done, with this exit status.
+pub fn AppUpdater.finish_upgrade(mut a: AppUpdater, asked: Upgrade, status: i32) {
+    a.busy = false
+    if status != 0 {
+        a.note = .Some("Homebrew could not update them. Try it in Terminal.")
+        return
+    }
+    a.updates = [u.clone() for u in a.updates if !(if u.cask is .Some(cask) { asked.casks.any({ c => same_text(c, cask) }) } else { false })]
+    a.note = .Some(if asked.casks.len() == 1 { "${asked.first} is up to date." } else { "${asked.casks.len()} apps are up to date." })
+}
+
+/// The label at the top of the tab.
+pub fn AppUpdater.status(a: AppUpdater) -> str {
+    if a.busy { return "Homebrew is updating" }
+    if a.checking { return "Checking for updates" }
+    if a.checked_at.is_none() { return "Updates" }
+    if a.updates.len() == 1 { "1 update" } else { "${a.updates.len()} updates" }
+}
+
+/// When the list was made, unless a look is under way. `ago` is that in the words of the user's language
+/// ("2 minutes ago").
+pub fn AppUpdater.checked(a: AppUpdater, now: f64, ago: str) -> Option<str> {
+    if a.checking { return .None }
+    .Some(if now - a.checked_at? >= 60.0 { "Checked ${ago}" } else { "Checked just now" })
+}
+
+/// What stands in the place of an empty list.
+pub fn AppUpdater.empty(a: AppUpdater) -> str { if a.checking { "Checking" } else if a.checked_at.is_none() { " " } else { "Every app is up to date" } }
+
+/// True when "Check Again" can be clicked. The buttons of the rows wait only for Homebrew (`busy`).
+pub fn AppUpdater.can_check(a: AppUpdater) -> bool { !a.checking && !a.busy }
+
+/// The button under the list, when Homebrew has more than one to do.
+pub fn AppUpdater.all_title(a: AppUpdater) -> Option<str> { if a.casks().len() > 1 { .Some("Update All with Homebrew…") } else { .None } }

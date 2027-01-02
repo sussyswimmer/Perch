@@ -1,0 +1,207 @@
+/// Hiding, the places on the screen, and what files are let go over.
+namespace berth
+
+/// A desk with both docks and hiding on.
+priv fn hiding() -> Desk needs { layout.Ids } {
+    let k = desk(3)
+    k.p.set_flag(prefs.AUTOHIDE, true)
+    let _ = k.say(.News(.Started))
+    k
+}
+
+test "each bar hides by itself, a while after the pointer left it" {
+    provide { Ids.Counting } {
+        let k = hiding()
+        let middle = 1440.0 + 960.0
+        // The bar of the second display is at its own lower edge, far below the first one.
+        assert k.look(middle, -150.0).is_empty()
+        assert k.look(middle, -150.0, 0.2).is_empty()
+        // The pointer was never on the third one.
+        assert k.look(middle, -150.0, 0.2) == [Ask.Slide { display: 3, up: false }]
+        assert k.look(middle, 300.0).is_empty()
+        assert k.look(middle, 300.0, 0.2).is_empty()
+        assert k.look(middle, 300.0, 0.2) == [Ask.Slide { display: 2, up: false }]
+        assert k.look(middle, 300.0, 5.0).is_empty()
+        assert k.s.docks[0].hidden && k.s.docks[1].hidden
+        // Only the edge of its own display brings one back.
+        assert k.look(middle, -150.0).is_empty()
+        assert k.look(middle, 0.0).is_empty()
+        assert k.look(middle, -178.0) == [Ask.Slide { display: 2, up: true }]
+        assert !k.s.docks[0].hidden && k.s.docks[1].hidden
+        assert k.look(-640.0, 101.0) == [Ask.Slide { display: 3, up: true }]
+    }
+}
+
+test "the edge beside a hidden bar does not bring it back" {
+    provide { Ids.Counting } {
+        let k = hiding()
+        let _ = k.look(0.0, 500.0, 1.0)
+        assert k.s.docks[0].hidden
+        let Option.Some(m) = k.s.docks[0].measured(k.d, k.p) else { assert false; return }
+        assert k.look(m.window.x - 1.0, -180.0).is_empty()
+        assert k.look(m.window.right() + 1.0, -180.0).is_empty()
+        // Under the edge is another display.
+        assert k.look(m.window.x + 20.0, -181.0).is_empty()
+        assert k.look(m.window.x + 20.0, -180.0) == [Ask.Slide { display: 2, up: true }]
+    }
+}
+
+test "a bar stays while something that belongs to it is open" {
+    provide { Ids.Counting } {
+        let k = hiding()
+        k.d.held = true
+        assert k.look(0.0, 500.0, 10.0).is_empty()
+        k.d.held = false
+        assert k.look(0.0, 500.0, 0.2).is_empty()
+        assert k.look(0.0, 500.0, 0.2).len() == 2
+    }
+}
+
+test "the delay is the one in the settings, and without hiding every bar comes back" {
+    provide { Ids.Counting } {
+        let k = hiding()
+        k.p.set_number(prefs.HIDE_DELAY, 2.0)
+        assert k.look(0.0, 500.0, 1.9).is_empty()
+        assert k.look(0.0, 500.0, 0.2).len() == 2
+        k.p.set_flag(prefs.AUTOHIDE, false)
+        assert needs_pointer(k.s, k.p)
+        assert k.look(0.0, 500.0) == [Ask.Slide { display: 2, up: true }, Ask.Slide { display: 3, up: true }]
+        assert !needs_pointer(k.s, k.p)
+        assert k.look(0.0, 500.0, 100.0).is_empty()
+    }
+}
+
+test "what shows on a hidden bar is not under the pointer, and its window leaves the mouse alone" {
+    provide { Ids.Counting } {
+        let k = hiding()
+        let _ = k.say(.On { display: 2, what: .Over { id: "b" } })
+        assert k.s.docks[0].over == "b"
+        let _ = k.look(0.0, 500.0, 1.0)
+        assert k.s.docks[0].over == ""
+        let bar = k.s.bars(k.d, k.p)[0].clone()
+        assert bar.away && bar.over == ""
+        // A change of the displays keeps it where it is.
+        let _ = k.say(.News(.Displays))
+        assert k.s.docks[0].hidden
+    }
+}
+
+/// The room for a grown icon is no whole number, and the window library counts in short ones.
+priv fn whole(r: place.Rect) -> place.Rect { place.Rect { x: r.x.round(), y: r.y.round(), w: r.w.round(), h: r.h.round() } }
+
+test "a bar stands in the middle of its display, and its tiles are known by their place" {
+    provide { Ids.Counting } {
+        let k = desk()
+        k.d.names.insert(MAIL.clone(), "Mail.app")
+        k.d.bundles.insert(MAIL.clone(), "com.apple.mail")
+        let _ = k.say(.News(.Started))
+        let bar = k.s.bars(k.d, k.p)[0].clone()
+        // An icon, the Trash and a clock of medium width, two gaps of 8 and 10 on each side.
+        let wide = 52.0 + 52.0 + tile("c", .DigitalClock, .Medium).width(52.0) + 36.0
+        assert whole(bar.rect) == place.Rect { x: 1440.0 + (1920.0 - wide) / 2.0, y: -172.0, w: wide, h: 71.0 }
+        assert [one.id.clone() for one in bar.spots] == ["b", "t", "c"]
+        assert whole(bar.spots[0].rect) == place.Rect { x: whole(bar.rect).x + 10.0, y: -172.0 + 11.0, w: 52.0, h: 52.0 }
+        assert bar.spots[0].bundle_id == "com.apple.mail" && bar.spots[0].name == "Mail"
+        assert bar.look == .Some(k.d.layout.spaces[1].look.clone())
+        assert !bar.away && !bar.busy
+    }
+}
+
+test "the icons keep the size that is set where the first dock would shrink them, and the bar is cut off" {
+    provide { Ids.Counting } {
+        let k = desk(3)
+        k.d.layout.spaces[1].tiles = [icon("t${i}", "/Applications/${i}.app") for i in 0..40]
+        k.w.displays.swap(1, 2)
+        let _ = k.say(.News(.Started))
+        let Option.Some(m) = k.s.docks[0].measured(k.d, k.p) else { assert false; return }
+        assert k.s.docks[0].display == 3 && m.face.icon_size(m.prefs) == 52.0
+        assert m.window.x == -1280.0 && m.window.w == 1280.0
+        assert m.full.w == 2460.0 && m.cut == 590.0
+        // The piece under a point is the one drawn there: the two in the middle touch the gap at 640.
+        let Option.Some(one) = m.piece_at(630.0, m.full.h.to_f64() - 30.0) else { assert false; return }
+        assert one.id == "t19"
+        assert k.s.bars(k.d, k.p)[0].spots[0].rect.x == -1280.0 - 590.0 + 34.0
+    }
+}
+
+test "no open apps without a tile, no song and no edit mode here, and a music tile stays" {
+    provide { Ids.Counting } {
+        let k = desk()
+        k.d.layout.spaces[1].tiles.push(tile("m", .Music, .Wide))
+        k.p.set_flag(prefs.SHOW_RUNNING, true)
+        k.p.set_flag(prefs.MEDIA_HIDE_IDLE, true)
+        k.d.running = [dock.Running { pid: 7, name: "Notes", bundle_id: "notes", path: NOTES.clone() }]
+        k.d.song = .Some(layout.palette("Graphite"))
+        k.d.editing = true
+        let _ = k.say(.News(.Started))
+        let bar = k.s.bars(k.d, k.p)[0].clone()
+        assert [one.id.clone() for one in bar.spots] == ["b", "t", "c", "m"]
+        assert bar.look == .Some(k.d.layout.spaces[1].look.clone()) && bar.busy
+        let Option.Some(m) = k.s.docks[0].measured(k.d, k.p) else { assert false; return }
+        assert !m.face.editing && !m.prefs.flag(prefs.PREVIEWS) && !m.prefs.flag(prefs.SHOW_SPACES)
+        assert k.p.flag(prefs.PREVIEWS) && k.p.flag(prefs.SHOW_SPACES)
+    }
+}
+
+/// The middle of a piece in the window of the second display.
+fn Desk.at(k: Desk, id: str) -> (f64, f64) {
+    let bar = k.s.bars(k.d, k.p)[0].clone()
+    let Option.Some(m) = k.s.docks[0].measured(k.d, k.p) else { return (0.0, 0.0) }
+    let Option.Some(one) = bar.spot(id) else { return (0.0, 0.0) }
+    (one.rect.x + one.rect.w / 2.0 - m.window.x, m.window.far() - one.rect.y - one.rect.h / 2.0)
+}
+
+priv fn Desk.drop(mut k: Desk, id: str, files: [str], folders: [str] = [], link: str = "") -> Vec<Ask> needs { layout.Ids } {
+    let (x, y) = k.at(id)
+    k.say(.On { display: 2, what: .Dropped { x, y, files: [f.clone() for f in files], folders: [f.clone() for f in folders], link: link.clone() } })
+}
+
+test "files go to the app, the Trash or the Shelf they are let go over" {
+    provide { Ids.Counting } {
+        let k = desk()
+        let _ = k.say(.News(.Started))
+        assert k.drop("b", ["/a.txt"], ["/Folder"]) == [Ask.Shared(.OpenWith { files: ["/a.txt", "/Folder"], app: MAIL.clone() })]
+        assert k.drop("t", ["/a.txt"]) == [Ask.DroppedOn { tile: tile("t", .Trash), files: ["/a.txt"] }]
+        // A clock has no use for them, nor has an app for a link, and the bar is given nothing new.
+        assert k.drop("c", ["/a.txt", NOTES.clone()], ["/Folder"]).is_empty()
+        assert k.drop("b", [], [], "https://example.com").is_empty()
+        assert k.say(.On { display: 2, what: .Dropped { x: 3.0, y: 3.0, files: [NOTES.clone()], folders: [], link: "" } }).is_empty()
+        assert k.saved == 1
+    }
+}
+
+test "what would take the files is known while they are held, and forgotten after" {
+    provide { Ids.Counting } {
+        let k = desk()
+        let _ = k.say(.News(.Started))
+        for (id, aim, takes) in [("t", "t", true), ("b", "", true), ("c", "", false)] {
+            let (x, y) = k.at(id)
+            let _ = k.say(.On { display: 2, what: .Aimed { x, y, files: true } })
+            assert k.s.docks[0].aim == aim && k.s.docks[0].takes == takes
+        }
+        let (x, y) = k.at("t")
+        let _ = k.say(.On { display: 2, what: .Aimed { x, y, files: false } })
+        assert k.s.docks[0].aim == "" && !k.s.docks[0].takes
+        let _ = k.say(.On { display: 2, what: .Aimed { x, y, files: true } })
+        let _ = k.say(.On { display: 2, what: .AimLost })
+        assert k.s.docks[0].aim == "" && !k.s.docks[0].takes
+        let _ = k.say(.On { display: 2, what: .Aimed { x, y, files: true } })
+        let _ = k.drop("t", ["/a.txt"])
+        assert k.s.docks[0].aim == "" && !k.s.docks[0].takes
+    }
+}
+
+test "a group takes apps, each once and nine at most" {
+    provide { Ids.Counting } {
+        let k = desk()
+        k.d.layout.spaces[1].tiles = [layout.Tile { paths: .Some([MAIL.clone()]), ..tile("g", .AppGroup) }]
+        let _ = k.say(.News(.Started))
+        let _ = k.drop("g", [MAIL.clone(), NOTES.clone(), "/a.txt"])
+        assert k.d.layout.spaces[1].tiles[0].paths == .Some([MAIL.clone(), NOTES.clone()])
+        assert k.saved == 2
+        // Nothing new, nothing to save.
+        assert k.drop("g", ["/a.txt", MAIL.clone()]).is_empty()
+        let _ = k.drop("g", ["/Applications/${i}.app" for i in 0..12])
+        assert (k.d.layout.spaces[1].tiles[0].paths ?? []).len() == 9
+    }
+}

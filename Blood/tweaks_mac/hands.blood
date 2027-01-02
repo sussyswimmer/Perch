@@ -1,0 +1,507 @@
+/// What the tweaks do through macOS. `Hands` is kept by the loop; `work` runs on a worker. Both need
+/// `std.Unsafe` beside their layer.
+namespace tweaks_mac
+
+pub layer Loop = {
+    mac_menus.All, mac_input.All, mac_windows.All, mac_sound.Worker, mac_screen.Work, mac.Queue, mac.Kinds
+    mac_system.Reading, mac_system.FileReading, mac_system.Moving, mac_system.BroadcastWork, mac_system.Watching, mac_system.Tasks, mac_system.Processes, mac_system.Private
+    std.sys.Process, std.sys.Fs, Body
+}
+
+/// Seconds between two looks at the permission, the keyboard's letters and what could not begin. macOS says
+/// nothing when the permission goes, and a tap that outlives it can hold up every key.
+priv const LOOK_AGAIN: f64 = 4.0
+/// Seconds until Finder or the folder for downloads is tried once more.
+priv const HEAR_AGAIN: f64 = 30.0
+/// The extension for Finder is switched on in System Settings, which tells nobody.
+priv const EXTENSION_AGAIN: f64 = 2.0
+
+pub struct Hands {
+    taps: mac_input.Taps
+    /// The boxes that the tap and the workers share with the loop.
+    shared: u64
+    kept: u64
+    settling: u64
+    ears: u64
+    wires: Wires
+
+    look_at: f64 = 0.0
+    hear_at: f64 = 0.0
+    extension_at: f64 = 0.0
+    /// The settings that the jobs below were made from, by their version.
+    settled: Option<u64> = Option.None
+    /// What the taps were told last: the settings by their version, and what goes with them.
+    desk_told: Option<(u64, bool, bool, bool)> = Option.None
+    line_told: Option<(u64, bool)> = Option.None
+    inputs: mac_input.InputRules = mac_input.InputRules {}
+    rules: tweaks.KeyRules = tweaks.KeyRules {}
+    line: Option<mac_input.Line> = Option.None
+    events: u64 = 0
+    /// The names of the keys, as the layout of the keyboard has them, and the same with ⌘ held.
+    typed: Vec<str> = []
+    letters: tweaks.Letters = tweaks.Letters {}
+    front: str = ""
+    /// A press of ⌘Q or ⌘W that is held back: its key, its number and when its time is up.
+    hold: Option<(u16, i64, f64)> = Option.None
+
+    wishes: Option<Vec<tweaks.Wish>> = Option.None
+    caps: Option<(bool, bool)> = Option.None
+    watching: tweaks.Watching = tweaks.Watching {}
+    /// Ends the worker that looks.
+    watch: Option<mac.Halt> = Option.None
+    cloak: mac_input.Cloak
+    pads: Option<mac_input.Trackpads> = Option.None
+    fingers: u64 = 0
+    requests: Option<mac_system.Broadcast> = Option.None
+    recorder: Option<mac_input.Monitor> = Option.None
+    recorder_window: i64 = 0
+    names: Vec<str> = []
+    search: Option<mac.Halt> = Option.None
+    choosing: Option<tweaks.Choosing> = Option.None
+    sign: u64 = 0
+    inspector: u64 = 0
+}
+
+priv fn boxed<T: std.Storable>(move value: T) -> u64 { match std.hot.try_box_new_shared<T>(move value) { .Ok(n) => n, .Err(_) => 0 } }
+
+pub fn start(_p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<tweaks.Msg, Job>) -> Hands needs { Loop, std.Unsafe } {
+    out.heard.push(.Here { me: mac_system.own_pid() })
+    out.heard.push(.May(mac_windows.is_trusted()))
+    if !w.demo {
+        out.jobs.push(.FreeMic)
+        out.jobs.push(.Begin { own_folder: w.dir.clone() })
+    }
+    Hands {
+        taps: mac_input.Taps.open(door.box)
+        shared: boxed<Shared>(Shared { door })
+        kept: boxed<Kept>(Kept { folder: w.dir.clone() })
+        settling: boxed<Settling>(Settling {})
+        ears: boxed<Ears>(Ears {})
+        wires: Wires { eye: boxed<Eye>(Eye {}), typing: boxed<Typing>(Typing {}), bell: boxed<Bell>(Bell {}) }
+        cloak: mac_input.Cloak.new()
+        look_at: w.now() + LOOK_AGAIN
+    }
+}
+
+/// Brings what macOS does in line with the state.
+pub fn keep(mut h: Hands, s: tweaks.State, p: prefs.Table, w: world.World, door: mac.Door, host: |tweaks.Win| -> u64, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    let again = w.now() >= h.look_at
+    if again {
+        h.look_at = w.now() + LOOK_AGAIN
+        let may = mac_windows.is_trusted()
+        if may != s.may { out.heard.push(.May(may)) }
+    }
+    h.dress(s, w, host, door, mut out)
+    // In the demo nothing outside of Perch is touched.
+    if !s.runs(w) { return }
+    let rules = tweaks.watching(p, w, s.may)
+    h.see_to_settings(s, p, w, mut out)
+    h.see_to_keys(s, p, w, again)
+    h.see_to_desk(s, p, w, rules.typing is .Some(_), again)
+    h.see_to_caps(p, mut out)
+    h.see_to_hold(w, mut out)
+    h.see_to_watch(rules, mut out)
+    h.see_to_pads(s, p, w, door, again)
+    h.see_to_ears(s, p, w, door, mut out)
+}
+
+pub fn take(mut h: Hands, ask: tweaks.Ask, _s: tweaks.State, _p: prefs.Table, w: world.World, door: mac.Door, _host: |tweaks.Win| -> u64, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    match ask {
+        // The app's own part of the work.
+        .Shared(_) | .Menu(_) | .Question(_) | .Grab { .. } | .WhoHas { .. } => {}
+        .AllowControl => {
+            let _ = mac.pooled() { mac_windows.ask_for_trust() }
+            out.heard.push(.May(mac_windows.is_trusted()))
+        }
+        .HidePointer => h.hide_pointer(true)
+        .Choose(what) => h.choose(what, door)
+        .SeeBluetooth => out.heard.push(.Bluetooth(mac_system.has_bluetooth()))
+        .Do(what) => h.order(what, w, mut out)
+    }
+}
+
+/// Which worker does it. Short and in order, beside others, or the one that types.
+priv fn Hands.order(mut h: Hands, what: tweaks.Work, w: world.World, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    match what {
+        .Leave(_) | .Use | .Center | .NextInput | .CapVolume { .. } | .Light { .. } | .Names(_) | .GoBack { .. } | .ReadExtension | .TurnExtension { .. } => out.jobs.push(.Do(what.clone()))
+        .ClearClipboard { quiet } => out.long.push(.ClearClipboard { quiet })
+        .Fit { quiet } => out.long.push(.Fit { quiet })
+        .Settle { name } => if wait_for(h.settling, name) { out.long.push(.Settle { settling: h.settling, folder: downloads_folder(w.home) }) }
+        .FindUsers { serial, combo } => {
+            if h.search is .Some(old) { old.raise() }
+            let halt = mac.Halt.new()
+            h.search = .Some(halt)
+            if h.typed.is_empty() { h.typed = mac_input.typed_keys() }
+            let at = combo.code.to_u64()
+            let key: Option<str> = if at < h.typed.len() && h.typed[at] != "" { .Some(h.typed[at].clone()) } else { .None }
+            out.long.push(.FindUsers { serial, combo, system: held_by_macos(combo), key, halt })
+        }
+        .ClearNotices | .TopNotice | .OpenMenuItem(_) | .MakeFile(_) | .MoveIn { .. } | .Invite { .. } | .PutAway { .. } => {
+            out.long.push(.DoIn { what: what.clone(), downloads: downloads_folder(w.home), own_folder: w.dir.clone(), bell: h.wires.bell })
+        }
+        .ReadCodes | .FlushNames | .MailLink | .NotesLink | .Export { .. } | .Import { .. } | .Reset(_) | .ToggleApp { .. } | .EnsureWindow | .CloseFinder | .Invert | .Select { .. } | .Move { .. } | .PasteFile { .. } | .ListWindows | .OpenWindow { .. } => {
+            out.long.push(.Do(what.clone()))
+        }
+    }
+}
+
+/// Whether macOS itself has this combination, by the list in its settings for the keyboard.
+priv fn held_by_macos(combo: launcher.Combo) -> bool needs { Loop, std.Unsafe } {
+    let all: Vec<launcher.SystemKey> = [launcher.SystemKey { on: k.on, code: k.code, mods: k.mods } for k in mac_input.system_shortcuts()]
+    launcher.held_by_system(all).contains(combo)
+}
+
+/// One panel at a time, and it opens without holding up the loop.
+priv fn Hands.choose(mut h: Hands, what: tweaks.Choosing, door: mac.Door) needs { Loop, std.Unsafe } {
+    if h.choosing is .Some(_) { return }
+    h.choosing = .Some(what.clone())
+    let prompt = what.prompt()
+    let opening: mac_menus.Opening = match what {
+        .SaveAs { app } => {
+            mac_menus.choose_place_later(0, mac_menus.Saving { name: tweaks.settings_file(app.name), kinds: [mac_menus.KIND_PLIST] }, door.tag(PICKED), door.box)
+            return
+        }
+        .File => mac_menus.Opening { kinds: [mac_menus.KIND_PLIST], prompt }
+        .AirDropFolder => mac_menus.Opening { files: false, folders: true, new_folders: true, prompt }
+        .MoveTo { copy, paths } => mac_menus.Opening { files: false, folders: true, new_folders: true, prompt, message: tweaks.move_message(copy, paths) }
+        .Rule | .Stays | .Export | .Reset | .Into { .. } => mac_menus.Opening { kinds: [mac_menus.KIND_APP], start: "/Applications", prompt }
+    }
+    mac_menus.choose_files_later(0, opening, door.tag(PICKED), door.box)
+}
+
+/// Takes the notes of this feature, and every note of the event taps and monitors.
+pub fn note(mut h: Hands, n: mac.Note, s: tweaks.State, p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    if mac_input.heard(n) is .Some(said) { h.said(said, p, w, door, mut out); return }
+    if n.area() != door.area { return }
+    match n.mark() {
+        DEED => for (deed, app) in deeds_of(h.shared) { h.do_deed(deed, app, mut out) }
+        HIDE => if h.watching.hide is .Some(_) { h.hide_pointer(true) }
+        SHOW => h.hide_pointer(false)
+        RENAME => out.long.push(.Rename)
+        REQUEST => if h.requests is .Some(r) {
+            let idle = idle_for()
+            for text in r.texts() { out.heard.push(.NewFileAsked { text: text.clone(), idle }) }
+        }
+        // Every note has to be read: a window in it is kept for the reader.
+        FINDER => if mac_windows.ax_news(n) is .Some(news) {
+            if news.window is .Some(window) { window.let_go() }
+            out.heard.push(.FinderNews)
+        }
+        ATTACHED => out.heard.push(.FinderNews)
+        DOWNLOADS => out.jobs.push(.ListDownloads { folder: downloads_folder(w.home) })
+        PICKED => h.picked(n, mut out)
+        _ => {}
+    }
+    let _ = s
+}
+
+/// Seconds since a button or a key was touched last: whoever clicked a menu in Finder did it just now.
+priv fn idle_for() -> f64 needs { Loop } {
+    let least = 1.0e9
+    for kind in [mac.LEFT_DOWN, mac.LEFT_UP, mac.RIGHT_UP, mac.KEY_DOWN] { least = least.min(mac_input.Reads.idle(0, kind)) }
+    least
+}
+
+priv fn Hands.picked(mut h: Hands, n: mac.Note, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    let paths = mac.pooled() { mac_menus.chosen(n) }
+    let what = std.mem.replace(mut h.choosing, .None)
+    let .Some(c) = what else { return }
+    if paths.is_empty() { return }
+    let path = paths[0].clone()
+    match c {
+        .Rule | .Stays | .Export | .Reset | .Into { .. } => out.jobs.push(.NameApp { what: c.clone(), path })
+        .SaveAs { .. } | .File | .AirDropFolder | .MoveTo { .. } => out.heard.push(.Chosen { what: c.clone(), picked: .Some(tweaks.Named { id: "", name: tweaks.name_of(path), path }) })
+    }
+}
+
+/// Word of the taps and of our own monitor.
+priv fn Hands.said(mut h: Hands, said: mac_input.Said, p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    match said {
+        .Missed => { let _ = h.taps.follow() }
+        .HoldBegan { code, serial } => {
+            let wait = h.inputs.keys.hold_time
+            h.hold = .Some((code, serial, w.now() + wait))
+            h.show_sign(said, w, mut out)
+        }
+        .WantsShift { .. } | .WantsSecond { .. } => h.show_sign(said, w, mut out)
+        .HoldEnded => {
+            h.hold = .None
+            out.heard.push(.SignAway)
+        }
+        .Media { key } => if p.flag(prefs.SOUND_MEDIA_TARGET) { out.long.push(.TellPlayer { player: p.word(prefs.SOUND_MEDIA_APP), key }) }
+        .KeyTyped => if typed(h.wires.typing, mac_input.uptime()) { out.jobs.push(.MuteMic { typing: h.wires.typing }) }
+        .FingersTapped => if h.pads is .Some(_) { out.long.push(.MiddleClick { at: mac_input.uptime() }) }
+        .Watched { mark, what } => if mark.to_u32() == door.area && what.kind == mac.KEY_DOWN && !what.again { out.heard.push(.Pressed { code: what.code, mods: carbon_of(what.held) }) }
+        _ => {}
+    }
+}
+
+priv fn Hands.show_sign(h: Hands, said: mac_input.Said, w: world.World, mut out: mac.Out<tweaks.Msg, Job>) {
+    let app = if w.front_app() is .Some(a) { a.name.clone() } else { "" }
+    out.heard.push(.SignShown { text: mac_input.hold_text(said, app), seconds: mac_input.sign_seconds(said, h.inputs.keys.hold_time) })
+}
+
+/// The modifiers as hot keys count them.
+fn carbon_of(held: u64) -> u32 {
+    let out = 0u32
+    if held & mac_input.COMMAND != 0 { out |= launcher.COMMAND }
+    if held & mac_input.OPTION != 0 { out |= launcher.OPTION }
+    if held & mac_input.CONTROL != 0 { out |= launcher.CONTROL }
+    if held & mac_input.SHIFT != 0 { out |= launcher.SHIFT }
+    out
+}
+
+priv fn Hands.do_deed(h: Hands, deed: tweaks.Deed, app: str, mut out: mac.Out<tweaks.Msg, Job>) {
+    match deed {
+        .Type { code, flags } => out.long.push(.Press { code, flags, app: app.clone() })
+        .NewTab { x, y } => out.long.push(.NewTab { x, y })
+        .PasteFile { kind } => out.long.push(.Do(.PasteFile { kind }))
+        .Reopen => out.heard.push(.Act { id: "finderReopen", front: [] })
+        .CloseAll => out.long.push(.Do(.CloseFinder))
+        .WasCut { board } => out.long.push(.CheckCut { wire: h.shared, before: board })
+    }
+}
+
+/// Hides the pointer, or shows it again. The worker that looks has to know which.
+priv fn Hands.hide_pointer(mut h: Hands, on: bool) needs { Loop, std.Unsafe } {
+    if on { if !h.cloak.hidden() { let _ = mac.pooled() { h.cloak.hide() } } } else if h.cloak.hidden() { h.cloak.show() }
+    let hidden = h.cloak.hidden()
+    let _ = surely<Eye, ()>(h.wires.eye, { mut e => e.hidden = hidden })
+}
+
+// MARK: Keeping in line
+
+priv fn Hands.see_to_settings(mut h: Hands, s: tweaks.State, p: prefs.Table, w: world.World, mut out: mac.Out<tweaks.Msg, Job>) {
+    if s.page == "finder" && w.now() >= h.extension_at {
+        h.extension_at = w.now() + EXTENSION_AGAIN
+        out.jobs.push(.Do(.ReadExtension))
+    }
+    if h.settled == .Some(p.version) { return }
+    h.settled = .Some(p.version)
+    h.see_to_names(p, mut out)
+    let wanted = tweaks.wishes(p, true)
+    // The first time also when nothing is wanted: a run that crashed may have left something.
+    if h.wishes is .Some(old) && old == wanted { return }
+    h.wishes = .Some(wanted.clone())
+    out.jobs.push(.Hold { kept: h.kept, wishes: move wanted })
+}
+
+/// The tap for Finder and Safari. It runs only while a setting needs it, and only for the events that one needs.
+priv fn Hands.see_to_keys(mut h: Hands, s: tweaks.State, p: prefs.Table, w: world.World, again: bool) needs { Loop, std.Unsafe } {
+    let front = if w.front_app() is .Some(a) { a.bundle_id.clone() } else { "" }
+    if front != h.front {
+        h.front = front.clone()
+        let _ = surely<Shared, ()>(h.shared, { mut it => it.wire.front = front.clone() })
+    }
+    let now = (p.version, s.may)
+    if h.line_told != .Some(now) || again && h.rules.any() {
+        h.line_told = .Some(now)
+        h.rules = tweaks.key_rules(p, s.may, h.letters)
+        if h.rules.any() {
+            h.letters = finder_letters(mac_input.command_keys())
+            h.rules = tweaks.key_rules(p, s.may, h.letters)
+        }
+        let _ = surely<Shared, ()>(h.shared, { mut it => it.wire.follow(h.rules) })
+    } else if !again { return }
+    let wanted = events_of(h.rules)
+    let runs = h.line is .Some(line) && line.running()
+    if runs && wanted == h.events { return }
+    h.stop_line()
+    if wanted == 0 || !mac_windows.is_trusted() { return }
+    h.line = start_line(wanted, h.shared)
+    if h.line is .Some(_) { h.events = wanted }
+}
+
+priv fn Hands.stop_line(mut h: Hands) needs { Loop, std.Unsafe } {
+    if h.line is .Some(line) { line.stop() }
+    h.line = .None
+    h.events = 0
+    // A release may go by unseen.
+    let _ = surely<Shared, ()>(h.shared, { mut it => it.wire.reset() })
+}
+
+/// The wheel, the buttons and the keys everywhere, the play keys, and word that someone types.
+priv fn Hands.see_to_desk(mut h: Hands, s: tweaks.State, p: prefs.Table, w: world.World, types: bool, again: bool) needs { Loop, std.Unsafe } {
+    // A play key goes to the chosen player only while that is open. Nothing else opens it.
+    let plays = s.may && p.flag(prefs.SOUND_MEDIA_TARGET) && mac_sound.player_of(p.word(prefs.SOUND_MEDIA_APP)) is .Some(one) && w.runs(one.id())
+    let now = (p.version, s.may, plays, types)
+    if h.desk_told != .Some(now) {
+        h.desk_told = .Some(now)
+        h.inputs = if s.may { mac_input.input_rules(p) } else { mac_input.InputRules {} }
+        let _ = h.taps.desk({ mut d =>
+            d.set_inputs(h.inputs.clone())
+            d.media = plays
+            // A play key with no player open has macOS open Music. The players shut it again.
+            d.music = s.may && p.flag(prefs.SOUND_MUSIC_BLOCK)
+            d.typing = types
+        })
+        h.taps.read_keys()
+    } else if !again { return }
+    let _ = h.taps.follow()
+}
+
+/// Caps Lock sends another key only while the tap is there that makes the super key of it.
+priv fn Hands.see_to_caps(mut h: Hands, p: prefs.Table, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop } {
+    let now = (h.inputs.keys.needs_caps() && h.taps.running(), p.flag(prefs.KEYS_CAPS_NO_DELAY))
+    if h.caps == .Some(now) { return }
+    h.caps = .Some(now)
+    out.jobs.push(.Caps { kept: h.kept, as_super: now.0, without_wait: now.1 })
+}
+
+/// The time of a held ⌘Q or ⌘W is up.
+priv fn Hands.see_to_hold(mut h: Hands, w: world.World, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop } {
+    let .Some((code, serial, at)) = h.hold else { return }
+    if w.now() < at { return }
+    h.hold = .None
+    if h.taps.hold_over(code, serial) { out.heard.push(.SignAway) }
+}
+
+/// The worker that looks now and then. It lives only while a setting needs it.
+priv fn Hands.see_to_watch(mut h: Hands, rules: tweaks.Watching, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    if rules != h.watching {
+        let types = rules.typing is .Some(_)
+        let _ = surely<Eye, ()>(h.wires.eye, { mut e => e.rules = rules.clone() })
+        let _ = surely<Typing, ()>(h.wires.typing, { mut t => t.wanted = types })
+        h.watching = rules.clone()
+    }
+    if rules.hide is .None && h.cloak.hidden() { h.hide_pointer(false) }
+    if rules.any() == (h.watch is .Some(_)) { return }
+    if h.watch is .Some(old) {
+        old.raise()
+        h.watch = .None
+        return
+    }
+    let halt = mac.Halt.new()
+    h.watch = .Some(halt)
+    out.long.push(.Watch { halt, wires: h.wires })
+}
+
+/// A tap with several fingers. The trackpads forget Perch while the Mac sleeps, so they are asked anew.
+priv fn Hands.see_to_pads(mut h: Hands, s: tweaks.State, p: prefs.Table, w: world.World, door: mac.Door, again: bool) needs { Loop, std.Unsafe } {
+    let wanted = s.may && !w.asleep && p.flag(prefs.MOUSE_TRACKPAD_MIDDLE)
+    let fingers = mac_input.tap_fingers(p.number(prefs.MOUSE_MIDDLE_FINGERS))
+    if !wanted {
+        if h.pads is .Some(old) { old.stop() }
+        h.pads = .None
+        h.fingers = 0
+        return
+    }
+    if h.pads is .Some(pads) {
+        if fingers != h.fingers { pads.want(fingers) }
+    } else {
+        // A Mac without a trackpad is not asked at every turn of the loop.
+        if h.fingers != 0 && !again { return }
+        h.pads = mac.pooled() { mac_input.Trackpads.start(fingers, door.box) }
+    }
+    h.fingers = fingers
+}
+
+priv fn Hands.see_to_ears(mut h: Hands, s: tweaks.State, p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    let asked = p.flag(prefs.FINDER_NEW_FILE)
+    if asked != (h.requests is .Some(_)) {
+        if h.requests is .Some(r) { r.end() }
+        h.requests = if asked { mac_system.hear_broadcast(tweaks.NEW_FILE_REQUEST, door.box, door.tag(REQUEST)) } else { .None }
+    }
+    let folder = tweaks.drop_rules(p, true).any()
+    let finder = if s.may && tweaks.wants_windows(p) { finder_of(w) } else { 0 }
+    let changed = surely<Ears, bool>(h.ears, { mut e =>
+        let changed = e.wants_folder != folder || e.wants_finder != finder
+        e.wants_folder = folder
+        e.wants_finder = finder
+        changed
+    }) ?? false
+    if !changed && (w.now() < h.hear_at || !is_deaf(h.ears)) { return }
+    h.hear_at = w.now() + HEAR_AGAIN
+    out.long.push(.Listen { ears: h.ears, downloads: downloads_folder(w.home) })
+}
+
+priv fn finder_of(w: world.World) -> i32 { match w.apps.find({ a => a.bundle_id == tweaks.FINDER }) { .Some(a) => a.pid, .None => 0 } }
+
+/// The names of the apps whose ids are in the lists of the settings.
+priv fn Hands.see_to_names(mut h: Hands, p: prefs.Table, mut out: mac.Out<tweaks.Msg, Job>) {
+    let ids: Vec<str> = [r.bundle.clone() for r in tweaks.quit_rules(p)]
+    ids.append_move(tweaks.app_list(p.word(prefs.APPS_QUIT_EXCLUDE)))
+    for id in tweaks.TERMINALS { ids.push(id.clone()) }
+    if ids == h.names { return }
+    h.names = ids.clone()
+    out.jobs.push(.Do(.Names(move ids)))
+}
+
+/// Gives the sign its level and its Spaces, and the inspector its keys.
+priv fn Hands.dress(mut h: Hands, s: tweaks.State, w: world.World, host: |tweaks.Win| -> u64, door: mac.Door, mut out: mac.Out<tweaks.Msg, Job>) needs { Loop, std.Unsafe } {
+    let sign = if s.sign is .Some(_) { host(.Sign) } else { 0 }
+    if sign != 0 && sign != h.sign { put_on(sign); out.heard.push(.Dressed(.Sign)) }
+    h.sign = sign
+    let inspector = if s.inspector is .Some(_) { host(.Inspector) } else { 0 }
+    if inspector != 0 && inspector != h.inspector {
+        let _ = mac_menus.without_buttons(inspector, true)
+        mac_windows.come_forward()
+        out.heard.push(.Dressed(.Inspector))
+    }
+    h.inspector = inspector
+    // A window that is new has its number a moment later.
+    if s.sign is .Some(_) && sign == 0 || s.inspector is .Some(_) && inspector == 0 { out.again = true }
+    h.record(inspector, door)
+    let _ = w
+}
+
+/// Word of the keys that go to the inspector, and only to that window.
+priv fn Hands.record(mut h: Hands, inspector: u64, door: mac.Door) needs { Loop, std.Unsafe } {
+    let window = if inspector == 0 { 0i64 } else { mac_menus.window_number(inspector) ?? 0 }
+    if window == h.recorder_window { return }
+    if h.recorder is .Some(m) { m.stop() }
+    h.recorder = if window == 0 { .None } else { mac_input.watch_own([mac.KEY_DOWN], door.area.to_u8(), door.box, mac_input.Rule { keep: .EveryKey, window }) }
+    h.recorder_window = window
+}
+
+/// The sign only shows, so every click goes through it.
+priv fn put_on(host: u64) needs { Loop, std.Unsafe } {
+    mac.pooled() {
+        let _ = mac_menus.set_level(host, mac_menus.LEVEL_POP_UP)
+        let _ = mac_menus.set_spaces(host, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
+        let _ = mac_menus.set_shadow(host, false)
+        let _ = mac_menus.set_click_through(host, true)
+    }
+}
+
+/// Where the keys are that Finder and Safari have commands on.
+/// A letter that no key types stays at its place on a US keyboard.
+fn finder_letters(keys: [str]) -> tweaks.Letters {
+    let us = tweaks.Letters {}
+    tweaks.Letters {
+        c: mac_input.key_for(keys, "c") ?? us.c
+        x: mac_input.key_for(keys, "x") ?? us.x
+        v: mac_input.key_for(keys, "v") ?? us.v
+        t: mac_input.key_for(keys, "t") ?? us.t
+        q: mac_input.key_for(keys, "q") ?? us.q
+        open: mac_input.key_for(keys, "[") ?? us.open
+        close: mac_input.key_for(keys, "]") ?? us.close
+    }
+}
+
+// MARK: The end
+
+/// Perch quits: everything that was changed outside of it goes back, at once.
+pub fn end(mut h: Hands, _s: tweaks.State) needs { Loop, std.Unsafe } {
+    if h.watch is .Some(old) { old.raise() }
+    h.watch = .None
+    if h.search is .Some(old) { old.raise() }
+    h.taps.close()
+    h.stop_line()
+    if h.recorder is .Some(m) { m.stop() }
+    h.recorder = .None
+    if h.pads is .Some(pads) { pads.stop() }
+    h.pads = .None
+    if h.requests is .Some(r) { r.end() }
+    h.requests = .None
+    end_old(h.ears, true)
+    if h.cloak.hidden() { h.cloak.show() }
+    let _ = surely<Typing, ()>(h.wires.typing, { mut t => t.wanted = false })
+    unmute_mic(h.wires.typing, .None, 0.0)
+    // First, because no job changes anything once this is done. A demo held nothing, and what the record
+    // names then is held by a Perch that still runs.
+    if h.wishes is .Some(_) || h.caps is .Some(_) { give_back(h.kept) }
+    // The wait of Caps Lock has no way back but a restart of the Mac, which the settings then say.
+    if h.caps is .Some(_) { let _ = mac.pooled() { mac_input.caps_without_wait(false) } }
+    // The boxes stay: a worker may still look into them, and Perch ends anyway.
+}

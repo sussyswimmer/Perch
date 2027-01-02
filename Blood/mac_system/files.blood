@@ -1,0 +1,234 @@
+/// What macOS knows of a file, the contents of a folder, and the room things take on disk.
+namespace mac_system
+
+pub shareable extern service Files {
+    @objc("contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:") fn contents(f: mac.Obj, folder: mac.Obj, keys: mac.Obj, options: u64, error: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:") fn walker(f: mac.Obj, folder: mac.Obj, keys: mac.Obj, options: u64, on_error: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("nextObject") fn next(walker: mac.Obj) -> Option<mac.Obj>
+    @objc("lastPathComponent") fn name(url: mac.Obj) -> Option<mac.Obj>
+    @objc_class("UTType") fn types() -> objc.ObjcClass
+    @objc("typeWithFilenameExtension:") fn type_of(c: objc.ObjcClass, extension: mac.Obj) -> Option<mac.Obj>
+    @objc("typeWithIdentifier:") fn type_named(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("conformsToType:") fn conforms(t: mac.Obj, to: mac.Obj) -> bool
+    @objc("identifier") fn type_name(t: mac.Obj) -> Option<mac.Obj>
+    @objc("localizedDescription") fn type_text(t: mac.Obj) -> Option<mac.Obj>
+}
+
+/// What the files calls need; for any thread.
+pub layer FileReading = { Basic, Urls, Dates, Files }
+
+/// What macOS knows of one file. Times are seconds since 1970.
+@derive(Show)
+pub struct FileFacts {
+    pub path: str
+    pub name: str = ""
+    /// A folder, also when it is an app or another package; also a link's own answer, which is no.
+    pub folder: bool = false
+    pub package: bool = false
+    pub link: bool = false
+    pub regular: bool = false
+    /// The length of its bytes, and the room it takes on disk.
+    pub size: Option<i64> = .None
+    pub taken: Option<i64> = .None
+    pub created: Option<f64> = .None
+    pub modified: Option<f64> = .None
+    /// When it came into its folder.
+    pub added: Option<f64> = .None
+    /// The type's name in the person's language, such as "PNG image".
+    pub type_text: str = ""
+    /// The type's own name, such as "public.png".
+    pub type_name: str = ""
+}
+
+/// The constants for the facts, looked up once for many files.
+@derive(Copy)
+priv struct FactKeys {
+    folder: Option<mac.Obj>, package: Option<mac.Obj>, link: Option<mac.Obj>, regular: Option<mac.Obj>
+    size: Option<mac.Obj>, taken: Option<mac.Obj>, bare: Option<mac.Obj>
+    created: Option<mac.Obj>, modified: Option<mac.Obj>, added: Option<mac.Obj>, kind: Option<mac.Obj>
+}
+
+priv fn key(name: std.ffi.CStr) -> Option<mac.Obj> needs { mac.Loader, Memory } { constant(FOUNDATION, name) }
+
+priv fn fact_keys() -> FactKeys needs { mac.Loader, Memory } {
+    FactKeys {
+        folder: key(c"NSURLIsDirectoryKey"), package: key(c"NSURLIsPackageKey"), link: key(c"NSURLIsSymbolicLinkKey")
+        regular: key(c"NSURLIsRegularFileKey"), size: key(c"NSURLFileSizeKey")
+        taken: key(c"NSURLTotalFileAllocatedSizeKey"), bare: key(c"NSURLFileAllocatedSizeKey")
+        created: key(c"NSURLCreationDateKey"), modified: key(c"NSURLContentModificationDateKey")
+        added: key(c"NSURLAddedToDirectoryDateKey"), kind: key(c"NSURLContentTypeKey")
+    }
+}
+
+priv fn FactKeys.list(k: FactKeys) -> mac.Obj needs { mac.Value } {
+    let all: Vec<mac.Obj> = [o for one in [k.folder, k.package, k.link, k.regular, k.size, k.taken, k.bare, k.created, k.modified, k.added, k.kind] if one is .Some(o)]
+    mac.array_of(all)
+}
+
+priv fn held(table: mac.Obj, key: Option<mac.Obj>) -> Option<mac.Obj> needs { mac.Value } { mac.Value.get(table, key?) }
+
+priv fn held_yes(table: mac.Obj, key: Option<mac.Obj>) -> bool needs { mac.Value } {
+    match held(table, key) { .Some(n) => mac.Value.bool_of(n), .None => false }
+}
+
+priv fn held_whole(table: mac.Obj, key: Option<mac.Obj>) -> Option<i64> needs { mac.Value } { .Some(mac.Value.i64_of(held(table, key)?)) }
+
+priv fn held_time(table: mac.Obj, key: Option<mac.Obj>) -> Option<f64> needs { mac.Value, Dates } { .Some(Dates.since_1970(held(table, key)?)) }
+
+priv fn read_facts(url: mac.Obj, k: FactKeys, list: mac.Obj) -> Option<FileFacts> needs { FileReading } {
+    let t = Urls.facts(url, list, .None)?
+    let kind = held(t, k.kind)
+    .Some(FileFacts {
+        path: mac.str_of(mac.Value.path_of(url)), name: mac.str_of(Files.name(url))
+        folder: held_yes(t, k.folder), package: held_yes(t, k.package), link: held_yes(t, k.link), regular: held_yes(t, k.regular)
+        size: held_whole(t, k.size)
+        taken: match held_whole(t, k.taken) { .Some(n) => .Some(n), .None => held_whole(t, k.bare) }
+        created: held_time(t, k.created), modified: held_time(t, k.modified), added: held_time(t, k.added)
+        type_text: match kind { .Some(o) => mac.str_of(Files.type_text(o)), .None => "" }
+        type_name: match kind { .Some(o) => mac.str_of(Files.type_name(o)), .None => "" }
+    })
+}
+
+/// The facts of one file or folder; of a link, its own. `None` when nothing is there. Reads the
+/// disk, so a worker is the better place.
+pub fn about_file(path: str) -> Option<FileFacts> needs { FileReading } {
+    mac.pooled({ || {
+        let url = mac.file_url(path)?
+        let k = fact_keys()
+        read_facts(url, k, k.list())
+    } })
+}
+
+/// The facts of everything in a folder, in no order; hidden files only when asked for. `None` when
+/// macOS does not let Perch read it, or there is no such folder. Waits, so it belongs on a worker.
+pub fn folder_facts(path: str, hidden: bool = false) -> Option<Vec<FileFacts>> needs { FileReading } {
+    mac.pooled({ || {
+        let k = fact_keys()
+        let list = k.list()
+        let urls = folder_urls(path, hidden, list)?
+        .Some([f for u in mac.items_of(.Some(urls)) if read_facts(u, k, list) is .Some(f)])
+    } })
+}
+
+/// The paths of everything in a folder, in no order. See `folder_facts`. Waits, so it belongs on a worker.
+pub fn folder_paths(path: str, hidden: bool = false) -> Option<Vec<str>> needs { FileReading } {
+    mac.pooled({ || {
+        let urls = folder_urls(path, hidden, mac.array_of([]))?
+        .Some([mac.str_of(mac.Value.path_of(u)) for u in mac.items_of(.Some(urls))])
+    } })
+}
+
+priv fn folder_urls(path: str, hidden: bool, keys: mac.Obj) -> Option<mac.Obj> needs { Files, Urls, mac.Value, mac.Text } {
+    let url = mac.file_url(path)?
+    // 4 leaves out what is hidden.
+    Files.contents(Urls.files(Urls.files_cls()), url, keys, if hidden { 0 } else { 4 }, .None)
+}
+
+/// When a file came to its folder, or else when it last changed: what "newest first" goes by.
+pub fn FileFacts.arrived(f: FileFacts) -> f64 { f.added ?? f.modified ?? -1.0e12 }
+
+/// What Finder calls this kind of file, such as "Folder" or "Application". Empty when it is gone.
+pub fn kind_of_file(path: str) -> str needs { Urls, Basic } {
+    mac.pooled({ || match mac.file_url(path) {
+        .Some(url) => mac.str_of(fact(facts_of(url, [c"NSURLLocalizedTypeDescriptionKey"]), c"NSURLLocalizedTypeDescriptionKey"))
+        .None => ""
+    } })
+}
+
+pub const IMAGES: str = "public.image"
+pub const MOVIES: str = "public.movie"
+pub const SOUNDS: str = "public.audio"
+pub const ICONS: str = "com.apple.icns"
+
+/// Whether files with this ending are of a type, such as `IMAGES`.
+pub fn ending_fits(ending: str, of: str) -> bool needs { Files, Basic } {
+    mac.pooled({ || {
+        let .Some(e) = mac.ns(ending) else { return false }
+        let .Some(n) = mac.ns(of) else { return false }
+        let .Some(t) = Files.type_of(Files.types(), e) else { return false }
+        match Files.type_named(Files.types(), n) { .Some(wanted) => Files.conforms(t, wanted), .None => false }
+    } })
+}
+
+// --- The room on disk ---
+
+@derive(Copy)
+priv struct SizeKeys { taken: Option<mac.Obj>, bare: Option<mac.Obj>, regular: Option<mac.Obj>, links: Option<mac.Obj>, file: Option<mac.Obj> }
+
+priv fn size_keys() -> SizeKeys needs { mac.Loader, Memory } {
+    SizeKeys {
+        taken: key(c"NSURLTotalFileAllocatedSizeKey"), bare: key(c"NSURLFileAllocatedSizeKey"), regular: key(c"NSURLIsRegularFileKey")
+        links: key(c"NSURLLinkCountKey"), file: key(c"NSURLFileResourceIdentifierKey")
+    }
+}
+
+/// How often the walk asks whether to give up, in files.
+priv const ASK_EVERY: u64 = 2048
+
+/// The room that a file, or a folder with all that is in it, takes on disk. A file with several
+/// hard links counts once; links to other places are not followed; what cannot be read counts as
+/// nothing. `stop` is asked now and then: with true the walk ends with what it has counted so far.
+/// Waits for the disk, so it belongs on a worker.
+pub fn size_on_disk(path: str, stop: || -> bool) -> i64 needs { Files, Urls, Basic } {
+    mac.pooled({ || {
+        let .Some(url) = mac.file_url(path) else { return 0 }
+        let k = size_keys()
+        let wanted: Vec<mac.Obj> = [o for one in [k.taken, k.bare, k.regular, k.links, k.file] if one is .Some(o)]
+        let list = mac.array_of(wanted)
+        if Urls.facts(url, list, .None) is .Some(t) && held_yes(t, k.regular) { return room_of(t, k) }
+        let .Some(walker) = Files.walker(Urls.files(Urls.files_cls()), url, list, 0, .None) else { return 0 }
+        let seen = mac.Value.new_dict(mac.Value.dict_cls())
+        let total: i64 = 0
+        loop {
+            // A pool for each batch, or a big folder would fill the memory before the walk ends.
+            let (room, more) = mac.pooled({ || walk_some(walker, k, list, seen) })
+            total = total + room
+            if !more || stop() { break }
+        }
+        total
+    } })
+}
+
+/// Counts the next files of a walk, and whether there may be more.
+priv fn walk_some(walker: mac.Obj, k: SizeKeys, list: mac.Obj, seen: mac.Obj) -> (i64, bool) needs { Files, Urls, mac.Value } {
+    let total: i64 = 0
+    for _ in 0..ASK_EVERY {
+        let .Some(item) = Files.next(walker) else { return (total, false) }
+        let .Some(t) = Urls.facts(item, list, .None) else { continue }
+        if !held_yes(t, k.regular) { continue }
+        if (held_whole(t, k.links) ?? 1) > 1 && seen_before(held(t, k.file), seen) { continue }
+        total = total + room_of(t, k)
+    }
+    (total, true)
+}
+
+priv fn seen_before(file: Option<mac.Obj>, seen: mac.Obj) -> bool needs { mac.Value } {
+    let .Some(f) = file else { return false }
+    if mac.Value.get(seen, f) is .Some(_) { return true }
+    mac.Value.put(seen, f, f)
+    false
+}
+
+priv fn room_of(t: mac.Obj, k: SizeKeys) -> i64 needs { mac.Value } { held_whole(t, k.taken) ?? held_whole(t, k.bare) ?? 0 }
+
+/// Keeps a folder out of Time Machine and other backups, or lets it back in.
+pub fn keep_out_of_backups(path: str, out: bool = true) -> bool needs { Urls, Basic } {
+    mac.pooled({ || {
+        let .Some(url) = mac.file_url(path) else { return false }
+        let .Some(k) = key(c"NSURLIsExcludedFromBackupKey") else { return false }
+        let error: Option<mac.Obj> = .None
+        Urls.set_fact(url, .Some(mac.yes_no(out)), k, mut error)
+    } })
+}
+
+/// Whether the person gave Perch Full Disk Access. Safari's folder can be listed only with it, so a
+/// refusal there means there is no grant; macOS asks nobody anything for it.
+pub fn full_disk_access(home: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.list("${home}/Library/Safari")?
+        true
+    } catch {
+        // A Mac where the folder is missing says nothing of the grant, and that counts as yes.
+        std.sys.IoError { kind, .. } => kind is .NotFound
+    }
+}

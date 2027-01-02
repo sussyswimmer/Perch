@@ -1,0 +1,104 @@
+/// What a device on the network sent: the request line, the headers and the words behind the question
+/// mark. Everything in here comes from outside and may be anything.
+namespace carrier
+
+@derive(Eq, Show)
+pub struct Request {
+    pub method: str
+    /// Without the percent signs. It is only ever compared with the few names this server knows.
+    pub path: str
+    priv words: Vec<(str, str)> = []
+    priv headers: Vec<(str, str)> = []
+}
+
+/// A word from the address. When it is there twice, the last one counts.
+pub fn Request.word(r: Request, name: str) -> Option<str> { last_of(r.words, name) }
+
+/// A header by its name in small letters. When it is there twice, the last one counts.
+pub fn Request.header(r: Request, name: str) -> Option<str> { last_of(r.headers, name) }
+
+priv fn last_of(pairs: [(str, str)], name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for (key, value) in pairs { if key == name { found = .Some(value.clone()) } }
+    found
+}
+
+/// The size of what follows, when the sender says one that is a whole number above 0.
+pub fn Request.length(r: Request) -> Option<i64> {
+    let text = r.header("content-length")?
+    let digits = text.strip_prefix("+") ?? text
+    if digits.is_empty() || !std.bytes.of_str(digits).all({ b => b >= 48 && b <= 57 }) { return .None }
+    let length = std.text.parse_i64(digits) catch { _ => return .None }
+    if length > 0 { .Some(length) } else { .None }
+}
+
+/// Where the headers end, and where what follows them begins.
+pub fn head_end(bytes: [u8], from: u64 = 0) -> Option<(u64, u64)> {
+    let i = from
+    while i + 4 <= bytes.len() {
+        if bytes[i] == 13 && bytes[i + 1] == 10 && bytes[i + 2] == 13 && bytes[i + 3] == 10 { return .Some((i, i + 4)) }
+        i += 1
+    }
+    .None
+}
+
+/// Reads the head of a request. None when its first line is not one.
+pub fn read_head(head: [u8]) -> Option<Request> {
+    let lines = std.text.from_utf8_lossy(head).split("\r\n")
+    if lines.is_empty() { return .None }
+    let parts = [p.clone() for p in lines[0].split(" ") if !p.is_empty()]
+    if parts.len() < 2 { return .None }
+    let (path, query) = target(parts[1])
+    let r = Request { method: parts[0].clone(), path: plain(path) }
+    if query is .Some(text) {
+        for item in text.split("&") {
+            if item.is_empty() { continue }
+            let (name, value) = cut(item, "=")
+            r.words.push((plain(name), plain(value ?? "")))
+        }
+    }
+    for line in lines[1..lines.len()] {
+        let (name, value) = cut(line, ":")
+        if value is .Some(v) { r.headers.push((name.lower(), v.trim())) }
+    }
+    .Some(r)
+}
+
+/// The path and the words of an address on this server. One that names another place has no path here.
+priv fn target(text: str) -> (str, Option<str>) {
+    let (address, _) = cut(text, "#")
+    let (path, query) = cut(address, "?")
+    (if path.starts_with("/") { path } else { "" }, query)
+}
+
+/// A text before and after the first `mark`.
+fn cut(text: str, mark: str) -> (str, Option<str>) {
+    let at = std.text.find(text, mark) catch { _ => return (text.clone(), .None) }
+    (text[0..at].clone(), .Some(text[at + mark.len()..text.len()].clone()))
+}
+
+/// The text a percent sign and two digits stand for. What is none stays as it is, and text that is no
+/// text then is left out.
+fn plain(text: str) -> str {
+    if !text.contains("%") { return text.clone() }
+    let from = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < from.len() {
+        if from[i] == 37 && i + 2 < from.len() && digit(from[i + 1]) is .Some(high) && digit(from[i + 2]) is .Some(low) {
+            out.push(high * 16 + low)
+            i += 3
+        } else {
+            out.push(from[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_slice(out) catch { _ => "" }
+}
+
+priv fn digit(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { .Some(b - 48) }
+    else if b >= 65 && b <= 70 { .Some(b - 55) }
+    else if b >= 97 && b <= 102 { .Some(b - 87) }
+    else { .None }
+}

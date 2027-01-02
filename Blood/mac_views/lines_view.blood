@@ -1,0 +1,326 @@
+/// The line field on the screen: a clear layer Metal draws into at 30 frames a second while its
+/// window is in front and can be seen. Otherwise it holds still and costs nothing.
+namespace mac_views
+
+pub extern service Lined {
+    @c_symbol("perch_lines_entered") fn entered() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_lines_resized") fn resized() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, move objc.CgSize) -> ()>
+    @c_symbol("perch_lines_sharper") fn sharper() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_lines_rested") fn rested() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_lines_tick") fn tick() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_lines_look") fn look() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_lines_step") fn step() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_lines_moved") fn moved() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_lines_end") fn end() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @objc_super("viewDidEndLiveResize") fn super_rested(o: mac.Obj, c: objc.ObjcClass)
+    @objc("inLiveResize") fn stretching(v: mac.Obj) -> bool
+    @objc("occlusionState") fn seen(w: mac.Obj) -> u64
+    @objc("isMiniaturized") fn folded(w: mac.Obj) -> bool
+    @objc("isKeyWindow") fn in_front(w: mac.Obj) -> bool
+    @objc("displayLinkWithTarget:selector:") fn link(v: mac.Obj, me: mac.Obj, s: objc.ObjcSel) -> Option<mac.Obj>
+    @objc("setPreferredFrameRateRange:") fn set_rate(l: mac.Obj, move r: Rate)
+    @objc("addToRunLoop:forMode:") fn start(l: mac.Obj, main: mac.Obj, mode: mac.Obj)
+    @objc("invalidate") fn stop(l: mac.Obj)
+    @objc_class("NSRunLoop") fn loop_cls() -> objc.ObjcClass
+    @objc("mainRunLoop") fn main_loop(c: objc.ObjcClass) -> mac.Obj
+    @objc("removeTrackingArea:") fn unwatch(v: mac.Obj, area: mac.Obj)
+}
+
+/// What a field remembers between frames. `field`, `link` and `area` are owned here.
+struct Lines {
+    gpu: Gpu
+    spec: LineSpec
+    started: f64
+    grid: Option<Grid> = .None
+    field: Option<mac.Obj> = .None
+    link: Option<mac.Obj> = .None
+    area: Option<mac.Obj> = .None
+    width: u64 = 0
+    height: u64 = 0
+    scale: f64 = 2.0
+    frame: i64 = 0
+    lamp: Lamp = Lamp {}
+    goal: Lamp = Lamp {}
+    lit_until: f64 = 0.0
+}
+
+/// One frame ready to be drawn.
+struct Plate { uniforms: Vec<f32>, field: mac.Obj }
+
+/// Runs `work` on what the view remembers, in place: the grid is too large to copy every frame.
+fn in_lines<R>(o: mac.Obj, work: |mut Lines| -> R) -> Option<R> needs { mac.Class, mac.Value, objc.Runtime } {
+    std.hot.try_with_box_mut<Lines, R>(mac.recall(o, c"perchState").to_u64(), work)
+}
+
+@c_fn("perch_lines_entered")
+pub fn lines_entered(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { Lined, Metals, Pixels, Kinds, Views, Hovers, Later, Layers, mac.Class, mac.Value, mac.Text, mac.Pool, objc.Runtime } {
+        if mac.known_class(c"PerchLines") is .Some(c) { Kinds.super_entered(me, c) }
+        stop_listening(me)
+        let .Some(w) = Views.window(me) else { stop_lines(me); return }
+        for name in ["NSWindowDidChangeOcclusionStateNotification", "NSWindowDidBecomeKeyNotification", "NSWindowDidResignKeyNotification", "NSWindowDidMiniaturizeNotification"] {
+            listen(me, c"perchLook:", name, .Some(w))
+        }
+        rebuild_lines(me)
+    }
+}
+
+@c_fn("perch_lines_resized")
+pub fn lines_resized(me: mac.Obj, _cmd: objc.ObjcSel, move size: objc.CgSize) {
+    provide { Lined, Metals, Pixels, Kinds, Views, Later, Layers, mac.Class, mac.Value, mac.Text, mac.Pool, objc.Runtime } {
+        if mac.known_class(c"PerchLines") is .Some(c) { Kinds.super_resize(me, c, size) }
+        // While a window is dragged larger or smaller the field is built again once it rests.
+        if Lined.stretching(me) { step_once(me, 1, 0.15) } else { rebuild_lines(me) }
+    }
+}
+
+@c_fn("perch_lines_sharper")
+pub fn lines_sharper(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { Lined, Metals, Pixels, Kinds, Views, Later, Layers, mac.Class, mac.Value, mac.Text, mac.Pool, objc.Runtime } {
+        if mac.known_class(c"PerchLines") is .Some(c) { Kinds.super_sharpness(me, c) }
+        rebuild_lines(me)
+    }
+}
+
+@c_fn("perch_lines_rested")
+pub fn lines_rested(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { Lined, Metals, Pixels, Views, Later, Layers, mac.Class, mac.Value, mac.Text, mac.Pool, objc.Runtime } {
+        if mac.known_class(c"PerchLines") is .Some(c) { Lined.super_rested(me, c) }
+        drop_step(me, 1)
+        rebuild_lines(me)
+    }
+}
+
+@c_fn("perch_lines_step")
+pub fn lines_step(me: mac.Obj, _cmd: objc.ObjcSel, _arg: Option<mac.Obj>) {
+    provide { Lined, Metals, Pixels, Views, Layers, mac.Class, mac.Value, mac.Text, mac.Pool, objc.Runtime } { rebuild_lines(me) }
+}
+
+@c_fn("perch_lines_look")
+pub fn lines_look(me: mac.Obj, _cmd: objc.ObjcSel, _note: Option<mac.Obj>) {
+    provide { Lined, Views, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } { update_lines(me) }
+}
+
+@c_fn("perch_lines_tick")
+pub fn lines_tick(me: mac.Obj, _cmd: objc.ObjcSel, _link: Option<mac.Obj>) {
+    provide { Metals, Views, Layers, mac.Class, mac.Value, mac.Pool, objc.Runtime } {
+        let now = Layers.now()
+        let _ = in_lines<()>(me) { mut s =>
+            s.lamp = eased(s.lamp, s.goal, now < s.lit_until)
+            s.frame = (s.frame + 1) % 997
+        }
+        draw_lines(me, now)
+    }
+}
+
+@c_fn("perch_lines_moved")
+pub fn lines_moved(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { Hovers, Views, Layers, mac.Class, mac.Value, objc.Runtime } {
+        let .Some(e) = event else { return }
+        let (x, y) = place_in(me, e)
+        let (wide, now) = (Views.bounds(me).size.width, Layers.now())
+        let _ = in_lines<()>(me) { mut s => s.follow(x, y, wide, now) }
+    }
+}
+
+@c_fn("perch_lines_end")
+pub fn lines_end(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { Lined, Later, mac.Class, mac.Value, objc.Runtime } {
+        stop_listening(me)
+        drop_steps(me)
+        stop_lines(me)
+        let held: Option<(Option<mac.Obj>, Option<mac.Obj>)> = in_lines<(Option<mac.Obj>, Option<mac.Obj>)>(me) { mut s => (s.field, s.area) }
+        let_go<Lines>(me)
+        let .Some(pair) = held else { return }
+        for o in [pair.0, pair.1] { if o is .Some(x) { mac.Value.release(x) } }
+    }
+}
+
+/// The light runs after the pointer: most of the way in a few frames, and out again when it rests.
+fn eased(now: Lamp, goal: Lamp, lit: bool) -> Lamp {
+    let bright = if lit { 1.3 } else { 0.0 }
+    Lamp { s: now.s + (goal.s - now.s) * 0.16, d: now.d + (goal.d - now.d) * 0.16, gain: now.gain + (bright - now.gain) * 0.08 }
+}
+
+/// Aims the light at the pointer, in points from the top left of a view `wide` points wide. A light
+/// that is out starts where the pointer is instead of flying there.
+fn Lines.follow(mut s: Lines, x: f64, y: f64, wide: f64, now: f64) {
+    if s.spec.light != .Pointer { return }
+    let .Some(g) = s.grid else { return }
+    let (at, along) = g.sample((if s.spec.mirror { wide - x } else { x }) * s.scale, y * s.scale)
+    s.goal = Lamp { s: along, d: at }
+    if s.lamp.gain < 0.02 { s.lamp = Lamp { s: along, d: at, gain: s.lamp.gain } }
+    s.lit_until = now + 1.4
+}
+
+fn Lines.plate(s: Lines, now: f64) -> Option<Plate> {
+    let .Some(g) = s.grid else { return .None }
+    let .Some(field) = s.field else { return .None }
+    let still = !moves(s.spec)
+    let t = if still { still_time(s.spec) } else { (now - s.started) * s.spec.speed + 6.0 }
+    let lamp = if still { Lamp {} } else { s.lamp }
+    .Some(Plate { uniforms: line_uniforms(s.spec, g, s.width, s.height, t, if still { 1 } else { s.frame }, lamp), field })
+}
+
+/// A new field of lines, not yet in a window. Clicks go through it. Nothing when this Mac cannot
+/// draw it. For the loop only.
+pub fn lines(spec: LineSpec, g: Gpu) -> Option<Native> needs { Lined, Metals, Pixels, PassBodies, Kinds, Views, Hovers, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    if !g.has_lines() { return .None }
+    let .Some(d) = mac.Obj.of(g.device) else { return .None }
+    let .Some(c) = lines_class() else { return .None }
+    let v = Views.init(Views.alloc(c), objc.CgRect.zero())
+    Views.set_layer(v, metal_layer(d))
+    Views.set_layered(v, true)
+    if !hold(v, Lines { gpu: g, spec, started: Layers.now() }) { mac.Value.release(v); return .None }
+    aim_lines(v)
+    .Some(native(v))
+}
+
+/// Changes what the lines look like. For the loop only.
+pub fn set_lines(v: Native, spec: LineSpec) needs { Lined, Metals, Pixels, Views, Hovers, Layers, mac.Class, mac.Value, mac.Text, mac.Pool, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    let same = in_lines<bool>(o) { mut s =>
+        let same = s.spec == spec
+        s.spec = spec
+        same
+    }
+    if same != .Some(false) { return }
+    aim_lines(o)
+    rebuild_lines(o)
+}
+
+fn lines_class() -> Option<objc.ObjcClass> needs { Lined, PassBodies, Kinds, Views, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchLines") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchLines") else { return .None }
+    let _ = Kinds.add_hit(made, sel(c"hitTest:"), PassBodies.hit(), c"@@:{CGPoint=dd}")
+    let _ = Kinds.add_plain(made, sel(c"viewDidMoveToWindow"), Lined.entered(), c"v@:")
+    let _ = Kinds.add_size(made, sel(c"setFrameSize:"), Lined.resized(), c"v@:{CGSize=dd}")
+    let _ = Kinds.add_plain(made, sel(c"viewDidChangeBackingProperties"), Lined.sharper(), c"v@:")
+    let _ = Kinds.add_plain(made, sel(c"viewDidEndLiveResize"), Lined.rested(), c"v@:")
+    let _ = Kinds.add_with(made, sel(c"perchTick:"), Lined.tick(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchLook:"), Lined.look(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchStep:"), Lined.step(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"mouseMoved:"), Lined.moved(), c"v@:@")
+    let _ = Kinds.add_plain(made, sel(c"perchEnd"), Lined.end(), c"v@:")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Watches the pointer while the light follows it and the window has the keys.
+fn aim_lines(o: mac.Obj) needs { Lined, Hovers, Views, mac.Class, mac.Value, objc.Runtime } {
+    let state = in_lines<(bool, Option<mac.Obj>)>(o) { mut s => (s.spec.light == .Pointer, s.area) }
+    let .Some(now) = state else { return }
+    if now.0 == (now.1 is .Some(_)) { return }
+    let area: Option<mac.Obj> = if now.0 {
+        .Some(Hovers.init(Views.alloc(Hovers.cls()), objc.CgRect.zero(), 0x01 | 0x02 | 0x20 | 0x200, o, .None))
+    } else { .None }
+    if area is .Some(a) { Hovers.add(o, a) }
+    if now.1 is .Some(old) { Lined.unwatch(o, old); mac.Value.release(old) }
+    let _ = in_lines<()>(o) { mut s => s.area = area }
+}
+
+/// Works the grid out again for the view's size and draws one frame at once.
+fn rebuild_lines(o: mac.Obj) needs { Lined, Metals, Pixels, Views, Layers, mac.Class, mac.Value, mac.Text, mac.Pool, objc.Runtime } {
+    let .Some(w) = Views.window(o) else { return }
+    let .Some(metal) = Views.layer(o) else { return }
+    let (scale, size) = (Views.sharpness(w), Views.bounds(o).size)
+    let (width, height) = ((size.width * scale).round().to_u64(), (size.height * scale).round().to_u64())
+    if width < 2 || height < 2 || width > LONGEST || height > LONGEST { return }
+    Layers.set_sharpness(metal, scale)
+    Metals.set_size(metal, objc.CgSize.new(width.to_f64(), height.to_f64()))
+    let what = in_lines<(LineSpec, Gpu)>(o) { mut s => (s.spec, s.gpu) }
+    let .Some(pair) = what else { return }
+    let g = grid_for(pair.0, width, height, scale)
+    let field = grid_texture(pair.1, g)
+    let old = in_lines<Option<mac.Obj>>(o) { mut s =>
+        let old = s.field
+        s.grid = .Some(g.clone())
+        s.field = field
+        s.width = width
+        s.height = height
+        s.scale = scale
+        old
+    }
+    if old is .Some(.Some(x)) { mac.Value.release(x) }
+    draw_lines(o, Layers.now())
+    update_lines(o)
+}
+
+/// The grid as a texture of two numbers a point, owned by the caller.
+fn grid_texture(g: Gpu, grid: Grid) -> Option<mac.Obj> needs { Metals } {
+    let .Some(d) = mac.Obj.of(g.device) else { return .None }
+    let .Some(t) = new_texture(d, TWO_FLOATS, grid.across, grid.down, false, 1) else { return .None }
+    Metals.fill_numbers(t, Region { width: grid.across, height: grid.down }, 0, grid.data, grid.across * 8)
+    .Some(t)
+}
+
+/// Runs the clock only while the window is in front and can be seen.
+fn update_lines(o: mac.Obj) needs { Lined, Views, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let state = in_lines<(bool, bool)>(o) { mut s => (moves(s.spec), s.link is .Some(_)) }
+    let .Some(now) = state else { return }
+    let wanted = now.0 && in_view(o)
+    if wanted && !now.1 { start_lines(o) } else if !wanted { stop_lines(o) }
+}
+
+fn in_view(o: mac.Obj) -> bool needs { Lined, Views } {
+    let .Some(w) = Views.window(o) else { return false }
+    Lined.seen(w) & 2 != 0 && !Lined.folded(w) && Lined.in_front(w)
+}
+
+fn start_lines(o: mac.Obj) needs { Lined, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(link) = Lined.link(o, o, sel(c"perchTick:")) else { return }
+    Lined.set_rate(link, Rate { least: 24.0, most: 30.0, liked: 30.0 })
+    Lined.start(link, Lined.main_loop(Lined.loop_cls()), word("kCFRunLoopCommonModes"))
+    let kept = mac.Value.retain(link)
+    let _ = in_lines<()>(o) { mut s => s.link = .Some(kept) }
+}
+
+fn stop_lines(o: mac.Obj) needs { Lined, mac.Class, mac.Value, objc.Runtime } {
+    let link = in_lines<Option<mac.Obj>>(o) { mut s =>
+        let old = s.link
+        s.link = .None
+        old
+    }
+    if link is .Some(.Some(l)) { Lined.stop(l); mac.Value.release(l) }
+}
+
+fn draw_lines(o: mac.Obj, now: f64) needs { Metals, Views, mac.Class, mac.Value, mac.Pool, objc.Runtime } {
+    let plate = in_lines<(Gpu, Option<Plate>)>(o) { mut s => (s.gpu, s.plate(now)) }
+    let .Some(pair) = plate else { return }
+    let .Some(p) = pair.1 else { return }
+    let .Some(metal) = Views.layer(o) else { return }
+    let .Some(q) = mac.Obj.of(pair.0.queue) else { return }
+    // Each frame's objects go back at once; the layer has only two pictures to lend.
+    mac.pooled() {
+        let .Some(drawable) = Metals.drawable(metal) else { return }
+        let .Some(commands) = Metals.commands(q) else { return }
+        encode_lines(commands, Metals.texture_of(drawable), pair.0, p)
+        Metals.present(commands, drawable)
+        Metals.commit(commands)
+    }
+}
+
+fn encode_lines(commands: mac.Obj, target: mac.Obj, g: Gpu, p: Plate) needs { Metals } {
+    let .Some(pipeline) = mac.Obj.of(g.lines) else { return }
+    let .Some(e) = open_pass(commands, target) else { return }
+    Metals.use_pipeline(e, pipeline)
+    Metals.give_numbers(e, p.uniforms, p.uniforms.len() * 4, 0)
+    Metals.give_texture(e, p.field, 0)
+    Metals.draw(e, 3, 0, 3)
+    Metals.end(e)
+}
+
+/// The lines as a picture of `width` by `height` pixels, for a picture of the window or a place
+/// where no native view can be: rows from the top, four bytes a pixel in the order blue, green,
+/// red, alpha, multiplied by alpha. It stands still whatever the light. Waits, so it belongs on a worker.
+pub fn lines_picture(spec: LineSpec, g: Gpu, width: u64, height: u64, scale: f64) -> Option<Vec<u8>> needs { Metals, mac.Value, mac.Pool } {
+    if !g.has_lines() || width < 2 || height < 2 || width >= LONGEST || height >= LONGEST || !scale.is_finite() { return .None }
+    let grid = grid_for(spec, width, height, scale.max(1.0))
+    mac.pooled() {
+        let .Some(field) = grid_texture(g, grid) else { return .None }
+        let plate = Plate { uniforms: picture_uniforms(spec, grid, width, height), field }
+        let out = drawn_off_screen(g, width, height) { commands, target => encode_lines(commands, target, g, plate) }
+        mac.Value.release(field)
+        out
+    }
+}

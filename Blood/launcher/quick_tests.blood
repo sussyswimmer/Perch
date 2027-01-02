@@ -1,0 +1,97 @@
+/// Quick commands. The programs and scripts that run hold nothing that was typed.
+namespace launcher
+
+test "the commands are in the order of the lists" {
+    let ids = [c.id.clone() for c in quick_commands([])]
+    assert std.text.join(ids, " ") == "sleep lock restart trash wifi bluetooth eject dark hidden awake shutdown logout displaysleep screensaver quitall hideothers unhide desktop mute volumeup volumedown volume0 volume25 volume50 volume75 volume100"
+}
+
+test "commands of other parts come last" {
+    let all = quick_commands([QuickCommand { id: "x", title: "X", symbol: "x", keywords: [] }])
+    assert all[all.len() - 1].id == "x"
+    assert find_command(all, "x") is .Some(_)
+    assert find_command(all, "y") is .None
+}
+
+test "what cannot be undone is asked first" {
+    let asking = [c.id.clone() for c in quick_commands([]) if c.confirm is .Some(_)]
+    assert asking == ["restart", "trash", "shutdown", "logout", "quitall"]
+    let .Some(c) = find_command(quick_commands([]), "trash") else { assert false; return }
+    assert c.confirm == .Some(Question { question: "Empty the Trash?", detail: "Items in the Trash are deleted permanently.", button: "Empty Trash" })
+}
+
+test "the volume in a script is a number from 0 to 100" {
+    for (level, said) in [(50i64, "50"), (0, "0"), (100, "100"), (101, "100"), (-1, "0"), (i64.MIN, "0"), (i64.MAX, "100")] {
+        assert set_volume(level) == .Script("set volume output volume ${said}", "Could not change the volume")
+    }
+}
+
+priv fn doing_of(id: str) -> Doing {
+    for c in quick_commands([]) { if c.id == id { return c.doing.clone() } }
+    .Other
+}
+
+test "what the commands run" {
+    assert doing_of("sleep") == .Process("/usr/bin/pmset", ["sleepnow"])
+    assert doing_of("displaysleep") == .Process("/usr/bin/pmset", ["displaysleepnow"])
+    assert doing_of("restart") == .Script("tell application \"System Events\" to restart", "Could not restart")
+    assert doing_of("dark") == .Script("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode", "Could not change the appearance")
+    assert doing_of("mute") == .Script("set volume output muted (not (output muted of (get volume settings)))", "Could not change the sound")
+    assert doing_of("volumeup") == .Script("set volume output volume ((output volume of (get volume settings)) + 6)", "Could not change the volume")
+    assert hidden_files(false) == [.Process("/usr/bin/defaults", ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", "true"]), .Process("/usr/bin/killall", ["Finder"])]
+    assert hidden_files(true)[0] == .Process("/usr/bin/defaults", ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", "false"])
+}
+
+test "the name of a network port is one argument of its program, whatever it holds" {
+    assert wifi_fallback("en0; rm -rf ~", true) == .Process("/usr/sbin/networksetup", ["-setairportpower", "en0; rm -rf ~", "on"])
+    assert wifi_fallback("en0", false) == .Process("/usr/sbin/networksetup", ["-setairportpower", "en0", "off"])
+}
+
+priv fn asked(typed: str) -> str { std.text.join([c.id.clone() for c in matching_commands(quick_commands([]), typed)], " ") }
+
+test "a command is found by the start of a word" {
+    assert asked("sleep") == "sleep awake displaysleep"
+    assert asked("WI") == "wifi"
+    assert asked("caff") == "awake"
+    assert asked("") == ""
+    assert asked("zzz") == ""
+    // The amount is a word of the title, so a digit finds it. Three letters may be inside a word.
+    assert asked("5") == "volume50"
+    assert asked("75%") == "volume75"
+    assert asked("een") == "lock screensaver"
+    assert asked("ee") == ""
+}
+
+test "the app in front is told from Perch" {
+    assert in_front(.Some(5), .Some(7), 9) == [5, 7]
+    assert in_front(.Some(5), .Some(5), 9) == [5]
+    assert in_front(.Some(9), .Some(7), 9) == [7]
+    assert in_front(.None, .None, 9).len() == 0
+}
+
+test "Finder and Perch stay open" {
+    assert !can_quit(.Some("com.apple.finder"), [])
+    assert !can_quit(.Some("com.example.perch"), ["com.example.perch"])
+    assert can_quit(.Some("com.apple.Safari"), ["com.example.perch"])
+    assert can_quit(.None, ["com.example.perch"])
+}
+
+test "only drives that can be taken out are ejected" {
+    assert !(Volume { name: "Macintosh HD", root: .Some(true), ejectable: .Some(true) }).can_eject()
+    assert (Volume { name: "USB", ejectable: .Some(true) }).can_eject()
+    assert (Volume { name: "Card", removable: .Some(true) }).can_eject()
+    assert (Volume { name: "Disk", internal: .Some(false) }).can_eject()
+    assert !(Volume { name: "Data", internal: .Some(true) }).can_eject()
+    assert !(Volume { name: "Unknown" }).can_eject()
+}
+
+test "what the notices say" {
+    assert ejected(0, []).title == "Nothing to eject"
+    assert ejected(1, []).title == "Ejected 1 drive"
+    assert ejected(2, []).title == "Ejected 2 drives"
+    assert ejected(3, ["A", "B"]) == Notice { symbol: "exclamationmark.triangle.fill", title: "Still in use: A, B", detail: "Quit the apps that use it, then try again" }
+    assert awake_changed(true) == Notice { symbol: "cup.and.saucer.fill", title: "Keeping the Mac awake", detail: "Run the command again to stop" }
+    assert wifi_changed(.None).title == "No Wi-Fi on this Mac"
+    assert bluetooth_changed(.None).title == "Bluetooth cannot be switched here"
+    assert hidden_files_changed(false).title == "Hidden files are showing"
+}

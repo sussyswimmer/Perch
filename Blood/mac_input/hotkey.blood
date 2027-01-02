@@ -1,0 +1,89 @@
+/// Hot keys: key combinations that come to Perch whatever app is in front. They need no permission.
+namespace mac_input
+
+@repr(C) @derive(Copy)
+pub struct HotKeyId { signature: u32, number: u32 }
+
+@repr(C) @derive(Copy)
+pub struct HotKeyKind { class: u32, kind: u32 }
+
+pub extern service HotKeyCalls {
+    fn target() -> u64 = "GetApplicationEventTarget"
+    fn handle(target: u64, body: std.ffi.CFn<fn(u64, u64, u64) -> i32>, count: u64, kinds: HotKeyKind, context: u64, mut handler: u64) -> i32 = "InstallEventHandler"
+    fn unhandle(handler: u64) -> i32 = "RemoveEventHandler"
+    fn take(code: u32, mods: u32, move id: HotKeyId, target: u64, options: u32, mut taken: u64) -> i32 = "RegisterEventHotKey"
+    fn let_go(taken: u64) -> i32 = "UnregisterEventHotKey"
+    @c_symbol("perch_input_hotkey") fn body() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+}
+
+/// What the handler itself calls.
+pub shareable extern service HotKeyReads {
+    fn part(event: u64, name: u32, kind: u32, actual: u64, size: u64, actual_size: u64, mut into: HotKeyId) -> i32 = "GetEventParameter"
+}
+
+/// PRK3: tells Perch's hot keys from any other in the same app.
+priv const SIGNATURE: u32 = 0x50524B33
+priv const KEYBOARD: u32 = 0x6B657962  // keyb
+priv const HOT_KEY_PRESSED: u32 = 5
+priv const DIRECT_OBJECT: u32 = 0x2D2D2D2D  // ----
+priv const HOT_KEY_ID: u32 = 0x686B6964  // hkid
+priv const NOT_HANDLED: i32 = -9874
+
+/// A hot key was pressed. `writer` is the inbox of the app.
+@c_fn("perch_input_hotkey")
+pub fn on_hot_key(_next: u64, event: u64, writer: u64) -> i32 {
+    provide { HotKeyReads, mac.Pipe } {
+        let id = HotKeyId { signature: 0, number: 0 }
+        if HotKeyReads.part(event, DIRECT_OBJECT, HOT_KEY_ID, 0, 8, 0, mut id) != 0 { return NOT_HANDLED }
+        if id.signature != SIGNATURE { return NOT_HANDLED }
+        let _ = mac.Inbox { reader: -1, writer: (writer & 0x7FFFFFFF).to_i32() }.put(Said.HotKey { number: id.number }.note())
+        0
+    }
+}
+
+/// The hot keys that Perch holds, each under a number of the caller's. For the loop only.
+pub struct HotKeys {
+    priv handler: u64 = 0
+    priv writer: i32
+    priv taken: std.Map<u32, u64> = std.Map.new()
+}
+
+/// No hot key yet. Each press comes as `Said.HotKey` into `inbox`.
+pub fn HotKeys.open(inbox: mac.Inbox) -> HotKeys { HotKeys { writer: inbox.writer } }
+
+/// Takes a combination for a number, in place of the one the number had. False when macOS refuses, which
+/// it does when another app holds it alone.
+pub fn HotKeys.take(mut h: HotKeys, combo: Combo, number: u32) -> bool needs { HotKeyCalls } {
+    h.let_go(number)
+    if !h.listen() { return false }
+    let taken = 0u64
+    if HotKeyCalls.take(combo.code, combo.mods, HotKeyId { signature: SIGNATURE, number }, HotKeyCalls.target(), 0, mut taken) != 0 { return false }
+    if taken == 0 { return false }
+    let _ = h.taken.insert(number, taken)
+    true
+}
+
+/// The handler is set once, with the first hot key.
+priv fn HotKeys.listen(mut h: HotKeys) -> bool needs { HotKeyCalls } {
+    if h.handler != 0 { return true }
+    if h.writer < 0 { return false }
+    let kind = HotKeyKind { class: KEYBOARD, kind: HOT_KEY_PRESSED }
+    let handler = 0u64
+    if HotKeyCalls.handle(HotKeyCalls.target(), HotKeyCalls.body(), 1, kind, h.writer.to_u64(), mut handler) != 0 { return false }
+    h.handler = handler
+    handler != 0
+}
+
+/// Gives a combination back to the app in front.
+pub fn HotKeys.let_go(mut h: HotKeys, number: u32) needs { HotKeyCalls } {
+    if h.taken.remove(number) is .Some(taken) { let _ = HotKeyCalls.let_go(taken) }
+}
+
+pub fn HotKeys.holds(h: HotKeys, number: u32) -> bool { h.taken.contains(number) }
+
+/// Gives everything back. For when Perch quits.
+pub fn HotKeys.close(mut h: HotKeys) needs { HotKeyCalls } {
+    for number in h.taken.keys() { h.let_go(number) }
+    if h.handler != 0 { let _ = HotKeyCalls.unhandle(h.handler) }
+    h.handler = 0
+}

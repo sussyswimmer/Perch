@@ -1,0 +1,91 @@
+/// Drawing into pictures with Core Graphics, and pictures in and out of it.
+namespace mac_screen
+
+pub shareable extern service Cg {
+    fn release(o: mac.Obj) = "CFRelease"
+    fn space(name: mac.Obj) -> Option<mac.Obj> = "CGColorSpaceCreateWithName"
+    fn canvas(memory: u64, width: u64, height: u64, bits: u64, row: u64, space: mac.Obj, layout: u32) -> Option<mac.Obj> = "CGBitmapContextCreate"
+    fn memory(canvas: mac.Obj) -> u64 = "CGBitmapContextGetData"
+    fn finish(canvas: mac.Obj) -> Option<mac.Obj> = "CGBitmapContextCreateImage"
+    fn provider(data: mac.Obj) -> Option<mac.Obj> = "CGDataProviderCreateWithCFData"
+    fn image(width: u64, height: u64, bits: u64, pixel_bits: u64, row: u64, space: mac.Obj, layout: u32, from: mac.Obj, decode: u64, smooth: bool, intent: i32) -> Option<mac.Obj> = "CGImageCreate"
+    fn width(image: mac.Obj) -> u64 = "CGImageGetWidth"
+    fn height(image: mac.Obj) -> u64 = "CGImageGetHeight"
+    fn paint(canvas: mac.Obj, move at: objc.CgRect, image: mac.Obj) = "CGContextDrawImage"
+    fn quality(canvas: mac.Obj, level: i32) = "CGContextSetInterpolationQuality"
+    fn ink(canvas: mac.Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn fill(canvas: mac.Obj, move at: objc.CgRect) = "CGContextFillRect"
+    fn blend(canvas: mac.Obj, mode: i32) = "CGContextSetBlendMode"
+    fn save(canvas: mac.Obj) = "CGContextSaveGState"
+    fn restore(canvas: mac.Obj) = "CGContextRestoreGState"
+    fn rounded(move at: objc.CgRect, across: f64, down: f64, turn: u64) -> Option<mac.Obj> = "CGPathCreateWithRoundedRect"
+    fn add_path(canvas: mac.Obj, path: mac.Obj) = "CGContextAddPath"
+    fn clip(canvas: mac.Obj) = "CGContextClip"
+    fn begin_layer(canvas: mac.Obj, extra: Option<mac.Obj>) = "CGContextBeginTransparencyLayer"
+    fn end_layer(canvas: mac.Obj) = "CGContextEndTransparencyLayer"
+    @objc("dataWithBytesNoCopy:length:freeWhenDone:") fn view_of(c: objc.ObjcClass, memory: u64, count: u64, free: bool) -> mac.Obj
+}
+
+/// Red, green, blue, alpha, multiplied with alpha: the layout Core Graphics draws in.
+priv const MULTIPLIED: u32 = 1
+/// The same bytes with alpha left out of the colours.
+priv const STRAIGHT: u32 = 3
+
+/// How carefully a picture is made smaller or larger.
+@derive(Copy, Eq, Show)
+pub enum Care { Low, Medium, High }
+
+fn level_of(care: Care) -> i32 { match care { .Low => 2, .Medium => 4, .High => 3 } }
+
+/// The sRGB colour space, to be released.
+fn srgb() -> Option<mac.Obj> needs { Work } {
+    let .Some(name) = mac.ns("kCGColorSpaceSRGB") else { return .None }
+    Cg.space(name)
+}
+
+/// A new picture on which `work` draws. The canvas counts from the bottom left, as Core Graphics does.
+fn drawn(width: u64, height: u64, care: Care, work: |mac.Obj| -> ()) -> Option<Picture> needs { Work } {
+    if !can_hold(width, height) { return .None }
+    let .Some(space) = srgb() else { return .None }
+    defer Cg.release(space)
+    let .Some(canvas) = Cg.canvas(0, width, height, 8, width * 4, space, MULTIPLIED) else { return .None }
+    defer Cg.release(canvas)
+    Cg.quality(canvas, level_of(care))
+    work(canvas)
+    let memory = Cg.memory(canvas)
+    if memory == 0 { return .None }
+    let rgba = mac.bytes_of(.Some(Cg.view_of(mac.Value.data_cls(), memory, width * height * 4, false)))
+    freed(mut rgba)
+    .Some(Picture { width, height, rgba })
+}
+
+/// An image of Core Graphics as a picture of the given size.
+fn of_image(image: mac.Obj, width: u64, height: u64, care: Care) -> Option<Picture> needs { Work } {
+    drawn(width, height, care) { canvas => Cg.paint(canvas, whole(width, height), image) }
+}
+
+/// An image of Core Graphics in its own size.
+fn as_it_is(image: mac.Obj) -> Option<Picture> needs { Work } {
+    of_image(image, Cg.width(image), Cg.height(image), .Low)
+}
+
+fn whole(width: u64, height: u64) -> objc.CgRect { objc.CgRect.new(0.0, 0.0, width.to_f64(), height.to_f64()) }
+
+/// The picture as an image of Core Graphics, to be released.
+fn to_image(p: Picture) -> Option<mac.Obj> needs { Work } {
+    if !p.is_sound() { return .None }
+    let .Some(space) = srgb() else { return .None }
+    defer Cg.release(space)
+    let .Some(from) = Cg.provider(mac.data_of(p.rgba)) else { return .None }
+    defer Cg.release(from)
+    Cg.image(p.width, p.height, 8, 32, p.width * 4, space, STRAIGHT, from, 0, true, 0)
+}
+
+/// The picture at another size, pulled to fit it. Waits, so it belongs on a worker.
+pub fn sized(p: Picture, width: u64, height: u64, care: Care) -> Option<Picture> needs { Work } {
+    mac.pooled() {
+        let .Some(image) = to_image(p) else { return .None }
+        defer Cg.release(image)
+        of_image(image, width, height, care)
+    }
+}

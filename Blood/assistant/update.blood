@@ -1,0 +1,155 @@
+/// The rules of the AI answers and of the door for assistants.
+namespace assistant
+
+/// How long "Copied" stays.
+const COPIED: f64 = 1.6
+/// How long an icon may take to go before the assistant is told that it stays.
+const GOING: f64 = 3.0
+/// Perch itself, which no model may quit.
+const PERCH: str = "dev.perch.Perch"
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let before = s.chat.extent()
+    s.hear(move msg, p, w, mut out)
+    if s.chat.seen && s.chat.extent() != before { out.push(.ScrollToEnd) }
+}
+
+priv fn State.hear(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => match news {
+            .Settings => s.see_resets(false, p, w, mut out)
+            .Quitting => s.chat.reset(mut out)
+            _ => {}
+        }
+        .Opened => { s.chat.seen = true; if !w.demo { s.chat.reset(mut out) } }
+        .Closed => {
+            s.chat.seen = false
+            if !s.chat.is_acting() { s.chat.cancel(mut out) }
+        }
+        .Ask { text, commands } => if !w.demo { s.chat.reset(mut out); s.chat.ask(text, false, commands, p, mut out) }
+        .Send { text, commands } => if !w.demo && !s.chat.is_busy() {
+            if !s.chat.continuing { s.chat.reset(mut out) }
+            s.chat.ask(text, false, commands, p, mut out)
+        }
+        .AskAbout { text, commands } => if !w.demo { s.chat.reset(mut out); s.chat.ask(text, true, commands, p, mut out) }
+        .Continue => s.chat.continuing = true
+        .Stop => s.chat.cancel(mut out)
+        .Forget => if !w.demo { s.chat.reset(mut out) }
+        .Undo => if s.can_undo() { out.push(.PutBack(std.mem.replace(mut s.changed, Record {}))) }
+        .Undone(note) => out.push(.Shared(world.tell("assistant", "arrow.uturn.backward.circle.fill", note)))
+        .VolumeFailed => out.push(.Shared(.Tell {
+            source: "assistant", symbol: "exclamationmark.triangle.fill", title: "Could not change the volume"
+            detail: "Allow Perch under Privacy & Security, Automation", seconds: 3.5
+        }))
+        .Set(change) => out.push(.Shared(.Set(change)))
+        .OpenSettings => out.push(.Shared(.Settings { pane: "launcher" }))
+        .OpenLink(address) => if web_host(address) is .Some(_) { out.push(.Shared(.OpenAddress(address.clone()))) }
+
+        .Heard { id, piece } => s.chat.hear(id, piece)
+        .Replied { id, answer } => s.chat.replied(id, answer, w, p, mut out)
+        .Broke { id, why } => s.chat.fail(id, why)
+        .Found { id, names } => s.chat.found(id, names, w, p, mut out)
+        .Said { id, yes } => s.chat.answered(id, yes, w, p, mut out)
+        .Did { id, outcome, record } => {
+            for one in record.changes { s.changed.changes.push(one.clone()) }
+            for one in record.made { s.changed.made.push(one.clone()) }
+            s.chat.did(id, outcome, w, p, mut out)
+        }
+
+        .AnswersShown => { s.key_note = ""; if !w.demo { out.push(.LookForKey(chosen(p))) } }
+        .PickProvider => out.push(.Menu([film.checked(v.title(), v == chosen(p), Msg.Choose(v)) for v in [Provider.Claude, .DeepSeek]]))
+        .Choose(v) => {
+            s.key_note = ""
+            out.push(.Shared(.Set(prefs.word(prefs.AI_PROVIDER, v.account()))))
+            out.push(.LookForKey(v))
+        }
+        .AddKey => out.push(.TakeKey(chosen(p)))
+        .RemoveKey => { s.key_note = ""; out.push(.DropKey(chosen(p))) }
+        .HasKey { provider, saved } => s.know_key(provider, saved)
+        .KeyGiven { provider, saved } => {
+            s.key_note = if saved { "Saved in the Keychain." } else { "The Keychain did not take the key." }
+            out.push(.LookForKey(provider))
+        }
+        .OpenKeyPage => out.push(.Shared(.OpenAddress(chosen(p).key_page())))
+
+        .LinksShown => if !w.demo {
+            // What an earlier click said may no longer be so.
+            s.links.notes = []
+            s.links.stuck = []
+            out.push(.LookAtLinks)
+        }
+        .Connect { client, on } => s.connect(client, on, mut out)
+        .CopyCommand(command) => {
+            out.push(.Shared(.Copy(command.clone())))
+            s.links.copied = command
+            s.links.copied_until = w.now() + COPIED
+        }
+        .Program(path) => s.links.program = path
+        .Connected(all) => s.links.connected = all.clone()
+        .Linked { client, on, note, known, place } => {
+            s.links.busy.retain({ one => one != client })
+            s.links.say(client, .Some(note))
+            s.links.stuck.retain({ one => one != client })
+            if on && !known { s.links.stuck.push(client) }
+            if place is .Some(path) { out.push(.Shared(.Set(prefs.word(CLAUDE_SETTINGS, path)))) }
+            // Connecting an assistant is meant to let it in.
+            if on && known { out.push(.Shared(.Set(prefs.turn(ASSISTANTS, true)))) }
+            out.push(.LookAtLinks)
+        }
+
+        .Knock { asked } => if lets_in(p) { out.push(.Around { asked }) }
+        .Around { asked, around } => if lets_in(p) { out.push(.Answer { asked, around }) }
+        .Dealt { asked, deal } => s.deal(asked, deal, p, w, mut out)
+
+        .Tick => {
+            if s.links.copied_until != 0.0 && w.now() >= s.links.copied_until { s.links.copied = ""; s.links.copied_until = 0.0 }
+            s.see_resets(true, p, w, mut out)
+        }
+    }
+}
+
+priv fn State.know_key(mut s: State, v: Provider, saved: bool) {
+    s.keys.retain({ one => one.0 != v })
+    s.keys.push((v, saved))
+}
+
+priv fn State.connect(mut s: State, c: Client, on: bool, mut out: Vec<Ask>) {
+    if s.links.busy.contains(c) || s.links.program == "" { return }
+    if on && is_away(s.links.program) { s.links.say(c, .Some(MOVE_FIRST)); return }
+    s.links.busy.push(c)
+    s.links.say(c, .None)
+    out.push(.Link { client: c, on })
+}
+
+priv fn State.deal(mut s: State, asked: str, deal: Deal, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match deal {
+        .Say(reply) => out.push(.Reply { asked: asked.clone(), reply: reply.clone() })
+        // The services put the picture in before they answer.
+        .Picture { name, .. } => out.push(.Reply { asked: asked.clone(), reply: no_picture(name) })
+        .Adopt { path, file, moves, trimmed, reply } => {
+            // The switch may have been turned off since.
+            if !lets_in(p) { return }
+            out.push(.Adopt { path: path.clone(), file: file.clone(), moves, trimmed })
+            out.push(.Reply { asked: asked.clone(), reply: reply.clone() })
+        }
+        .Reset { path, keys, reply } => {
+            if !lets_in(p) { return }
+            out.push(.ResetIcon { path: path.clone() })
+            s.resets.push(Resetting { asked: asked.clone(), path: path.clone(), keys: keys.clone(), reply: reply.clone(), until: w.now() + GOING })
+            s.see_resets(false, p, w, mut out)
+        }
+    }
+}
+
+/// Tells the assistants whose icons are gone, and when it is `late`, those whose icon stays.
+priv fn State.see_resets(mut s: State, late: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.resets.is_empty() { return }
+    let (own, finder) = (p.pairs(prefs.CUSTOM_ICONS), p.words(prefs.ICONS_IN_FINDER))
+    let left: Vec<Resetting> = []
+    for one in move std.mem.replace(mut s.resets, []) {
+        let stays = finder.contains(one.path) || own.any({ k => one.keys.contains(k.0) })
+        if stays && !(late && w.now() >= one.until) { left.push(move one); continue }
+        out.push(.Reply { asked: one.asked.clone(), reply: joined(read(one.reply) ?? .Null, [("stays", yes(stays))]).encode() })
+    }
+    s.resets = left
+}

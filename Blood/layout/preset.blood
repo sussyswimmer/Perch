@@ -1,0 +1,76 @@
+/// Ready-made sets of tiles and colors.
+namespace layout
+
+@derive(Copy, Eq, Show)
+pub struct Pick { pub kind: Kind, pub size: Size }
+
+pub struct Preset {
+    pub name: str
+    pub categories: Vec<Category>
+    pub palette: str
+    pub picks: Vec<Pick>
+}
+
+/// A kind in its usual size.
+priv fn a(kind: Kind) -> Pick { Pick { kind, size: kind.default_size() } }
+
+priv fn sized(kind: Kind, size: Size) -> Pick { Pick { kind, size } }
+
+/// A preset that ends with the open apps, Downloads and the Trash.
+priv fn preset(name: str, categories: [Category], palette: str, picks: [Pick]) -> Preset {
+    let all = picks.to_vec()
+    for k in [Kind.ActiveApps, Kind.Downloads, Kind.Trash] { all.push(a(k)) }
+    Preset { name: name.clone(), categories: categories.to_vec(), palette: palette.clone(), picks: all }
+}
+
+pub fn presets() -> Vec<Preset> { [
+    preset("Control Room", [.System, .Clock], "Dark", [a(.DotClock), a(.Monitor), a(.Network)])
+    preset("Activity", [.System, .Clock], "Dark", [sized(.DotClock, .Wide), a(.Cpu), a(.Ram), a(.TopCpu)])
+    preset("Deep Work", [.Focus, .Calendar], "Dark", [a(.DigitalClock), sized(.Pomodoro, .Wide), sized(.Events, .Wide)])
+    preset("Daybreak", [.Weather, .Calendar, .Music], "Light", [sized(.Weather, .Wide), sized(.Date, .Compact), a(.MonthGrid), a(.Music)])
+    preset("Listening Room", [.Music, .Clock], "Dark", [a(.NumeralClock), sized(.Music, .Wide), a(.DaysLeft)])
+    preset("Millennium", [.Clock, .System, .Music], "Light", [
+        a(.DigitalClock), sized(.Date, .Compact), sized(.Cpu, .Compact), sized(.Ram, .Compact), sized(.Battery, .Compact), a(.Music)
+    ])
+    preset("Thermals", [.System], "Dark", [a(.DotClock), a(.Monitor), a(.TopCpu), a(.Disk)])
+    preset("Countdown", [.Calendar, .Focus], "Dark", [sized(.DaysLeft, .Wide), a(.Daylight), a(.Date), a(.Pomodoro)])
+    preset("World Desk", [.Clock, .Weather, .Calendar], "Sky", [sized(.TimeConverter, .Wide), a(.Weather), sized(.Date, .Compact)])
+    preset("Garden Party", [.Music, .Weather, .Calendar], "Blossom", [sized(.Date, .Compact), a(.Weather), sized(.Music, .Wide)])
+    preset("Night Swim", [.System, .Music], "Ocean", [a(.DigitalClock), a(.Cpu), a(.Ram), a(.Music)])
+    Preset { name: "Bare Minimum", categories: [.Clock], palette: "Dark", picks: [a(.DotClock), a(.ActiveApps), a(.Trash)] }
+] }
+
+/// One line that lists what the preset holds.
+pub fn Preset.summary(p: Preset) -> str {
+    std.text.join([k.kind.info().title.clone() for k in p.picks if k.kind != Kind.Trash], " · ")
+}
+
+/// The tiles a preset gives a Space that has `tiles`: its own, with those that hold the user's own
+/// things kept in front of the open apps.
+pub fn Preset.tiles(p: Preset, tiles: [Tile]) -> Vec<Tile> needs { Ids } {
+    let out: Vec<Tile> = []
+    for k in p.picks {
+        if k.kind == Kind.ActiveApps {
+            for t in tiles { if t.kind is .Folder | .AppGroup | .App | .Link | .Spacer { out.push(t.clone()) } }
+        }
+        // Every numerals clock of a preset is the round one.
+        let label: Option<str> = if k.kind == Kind.NumeralClock { .Some("round") } else { .None }
+        out.push(Tile { size: k.size, label, ..Tile.new(k.kind) })
+    }
+    out
+}
+
+pub fn Layout.apply_preset(mut l: Layout, p: Preset) needs { Ids } {
+    let here = l.space()
+    l.spaces[l.current].tiles = p.tiles(here.tiles)
+    l.spaces[l.current].look = palette(p.palette)
+    l.before_preset = .Some(here)
+}
+
+/// Puts back the tiles and colors from before the last preset. Nothing happens the second time.
+pub fn Layout.undo_preset(mut l: Layout) {
+    let .Some(before) = l.before_preset.clone() else { return }
+    l.before_preset = .None
+    l.spaces[l.current].tiles = before.tiles.clone()
+    l.spaces[l.current].look = before.look.clone()
+}

@@ -1,0 +1,86 @@
+/// What the loop's half keeps in mind. The tests for macOS itself run only there.
+namespace folders_mac
+
+test "a folder that changes while it is read is read once more, and not once for each change" {
+    let h = Hands {}
+    let out = mac.Out.new<folders.Msg, Job>()
+    for _ in 0..3 { h.read("/a", true, mut out) }
+    h.read("/b", false, mut out)
+    assert out.long.len() == 2 && h.reading.len() == 2
+    h.was_read(1, mut out)
+    assert out.long.len() == 3 && out.long[2] is .Read { number, path, newest_first } && number == 3 && path == "/a" && newest_first
+    h.was_read(3, mut out)
+    h.was_read(2, mut out)
+    assert out.long.len() == 3 && h.reading.is_empty()
+}
+
+test "the Trash is looked at once more when it changed meanwhile" {
+    let h = Hands {}
+    let out = mac.Out.new<folders.Msg, Job>()
+    for _ in 0..3 { h.look("/t", mut out) }
+    assert out.jobs.len() == 1 && h.look_again
+}
+
+test "a small picture is kept while it is wanted, and its box goes with the folder" {
+    let h = Hands { asked: [Asked { number: 7, path: "/a/one.png" }] }
+    let out = mac.Out.new<folders.Msg, Job>()
+    let box = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    let late = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    assert box != 0 && late != 0
+    h.hold(7, box, mut out)
+    assert out.heard == [folders.Msg.Thumb(folders.Thumb { path: "/a/one.png", number: box, serial: 7 })]
+    // Nobody asked for this one, or nobody does any more.
+    h.hold(8, late, mut out)
+    assert out.heard.len() == 1 && !is_there(late) && is_there(box)
+    h.drop_pictures()
+    assert !is_there(box) && h.asked.is_empty()
+}
+
+fn is_there(box: u64) -> bool { std.hot.try_with_box<mac_screen.Picture, bool>(box, { _p => true }) ?? false }
+
+test "a change is told for the watch it belongs to" {
+    let h = Hands { watched: [Watched { number: 4, id: "tile", path: "/a" }] }
+    let out = mac.Out.new<folders.Msg, Job>()
+    h.changed(4, mut out)
+    h.changed(5, mut out)
+    assert out.heard == [folders.Msg.Changed { id: "tile" }]
+}
+
+test "the numbers of pictures and watches never meet" {
+    let h = Hands { last: ROUND - 1 }
+    assert PICTURES + h.number() < WATCHES && WATCHES + h.last < 0x100_0000
+    assert h.number() == 1
+}
+
+test "a drag tells where it is, and its files when they are let go" {
+    let out = mac.Out.new<folders.Msg, Job>()
+    dragged(mac_menus.Drag { phase: .Entered, x: 3.0, y: 4.0 }, mut out)
+    dragged(mac_menus.Drag { phase: .Left, x: 0.0, y: 0.0 }, mut out)
+    dragged(mac_menus.Drag { phase: .Dropped, x: 5.0, y: 6.0, items: [mac_menus.Load { file: "/a" }, mac_menus.Load { text: "no file" }] }, mut out)
+    assert out.heard == [folders.Msg.Hover { x: 3.0, y: 4.0 }, folders.Msg.Away, folders.Msg.Dropped { x: 5.0, y: 6.0, files: ["/a"] }]
+}
+
+@target(os: "macos")
+test "a folder is listed in the Finder's order or by arrival, without hidden files" {
+    provide { mac_screen.Work, mac_system.Urls, mac_system.Dates, mac_system.Files, mac_system.Memory, std.sys.SystemFs } {
+        let folder = "/tmp/perch-folders-test"
+        std.sys.Fs.remove_tree(folder) catch { _ => () }
+        std.sys.Fs.make_dir_all("${folder}/Sub") catch { _ => assert false }
+        for name in ["file 10.txt", "file 2.txt", ".hidden"] { std.sys.Fs.write("${folder}/${name}", [1]) catch { _ => assert false } }
+        let .Some(files) = files_in(folder, false) else {
+            assert false
+            return
+        }
+        assert [f.name() for f in files] == ["file 2.txt", "file 10.txt", "Sub"]
+        assert files[2].folder && !files[2].package && !files[0].folder
+        assert (files_in(folder, true) ?? []).len() == 3
+        assert files_in("${folder}/none", false) is .None
+        assert in_order(["b", "C", "a"], c"localizedCaseInsensitiveCompare:") == ["a", "b", "C"]
+        std.sys.Fs.remove_tree(folder) catch { _ => () }
+    }
+}
+
+@target(os: "macos")
+test "macOS says how fast a double click is" {
+    provide { Button } { assert double_click() > 0.05 && double_click() < 10.0 }
+}

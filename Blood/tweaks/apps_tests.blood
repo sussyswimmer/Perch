@@ -1,0 +1,107 @@
+namespace tweaks
+
+fn rule(bundle: str, minutes: f64, hide: bool) -> QuitRule { QuitRule { id: "r-$bundle", bundle: bundle.clone(), name: bundle.clone(), minutes, hide } }
+
+fn open_mac(now: f64) -> world.World {
+    let w = world.World.new(now)
+    w.apps = [world.App { pid: 1, name: "Mail", bundle_id: "mail" }, world.App { pid: 2, name: "Maps", bundle_id: "maps" }, world.App { pid: 3, name: "Finder", bundle_id: "com.apple.finder" }, world.App { pid: 9, name: "Perch", bundle_id: "dev.perch.Perch" }]
+    w.front = 1
+    w
+}
+
+test "the list is saved and read back, and the list of the older Perch is read" {
+    let p = prefs.Table.new()
+    assert quit_rules(p).is_empty()
+    let all = [rule("mail", 30.0, false), rule("a \"b\"\\c", 5.0, true)]
+    p.apply(rules_change(all))
+    assert quit_rules(p) == all
+    p.set_word(prefs.APPS_AUTO_QUIT_RULES, "[{\"minutes\":45,\"hide\":true,\"id\":\"A-1\",\"name\":\"Maps\",\"bundle\":\"com.apple.Maps\"}]")
+    assert quit_rules(p) == [QuitRule { id: "A-1", bundle: "com.apple.Maps", name: "Maps", minutes: 45.0, hide: true }]
+}
+
+test "a list with one bad rule quits nobody" {
+    let p = prefs.Table.new()
+    for text in ["[{\"id\":\"1\",\"bundle\":\"a\",\"name\":\"A\",\"minutes\":5,\"hide\":false},{\"bundle\":\"b\"}]", "{", "null", "[1]", "[{\"id\":\"1\",\"bundle\":\"a\",\"name\":\"A\",\"minutes\":\"5\",\"hide\":false}]"] {
+        p.set_word(prefs.APPS_AUTO_QUIT_RULES, text)
+        assert quit_rules(p).is_empty()
+    }
+}
+
+test "an app goes when its time is over, and not a moment before" {
+    let u = Unused {}
+    let rules = [rule("maps", 5.0, false)]
+    // Noticed now, so its time begins now.
+    assert u.sweep(rules, open_mac(1000.0), false, []).is_empty()
+    assert u.sweep(rules, open_mac(1300.0), false, []).is_empty()
+    assert u.sweep(rules, open_mac(1300.5), false, []) == [Leave { pid: 2, hide: false }]
+    // An app that says no to it gets its whole time again.
+    assert u.sweep(rules, open_mac(1301.0), false, []).is_empty()
+    u.saw("maps", 1500.0)
+    assert u.sweep(rules, open_mac(1700.0), false, []).is_empty()
+}
+
+test "the app in front, an app in a call and every app while a camera is on stay" {
+    let u = Unused {}
+    u.saw("maps", 1.0)
+    u.saw("mail", 1.0)
+    let rules = [rule("mail", 5.0, false), rule("maps", 5.0, false)]
+    assert u.sweep(rules, open_mac(9000.0), true, []).is_empty()
+    assert u.sweep(rules, open_mac(9000.0), false, [2]).is_empty()
+    assert u.sweep(rules, open_mac(9000.0), false, [1]) == [Leave { pid: 2, hide: false }]
+}
+
+test "a rule that hides hides once per time, and never what is hidden" {
+    let u = Unused {}
+    u.saw("maps", 1.0)
+    let rules = [rule("maps", 5.0, true)]
+    assert u.sweep(rules, open_mac(1000.0), false, []) == [Leave { pid: 2, hide: true }]
+    assert u.sweep(rules, open_mac(1001.0), false, []).is_empty()
+    let w = open_mac(2000.0)
+    w.apps[1].hidden = true
+    assert u.sweep(rules, w, false, []).is_empty()
+}
+
+test "an app that quit and came back starts anew, and less than a minute is a minute" {
+    let u = Unused {}
+    u.saw("maps", 1.0)
+    let rules = [rule("maps", 0.0, false)]
+    let w = open_mac(1000.0)
+    w.apps = []
+    assert u.sweep(rules, w, false, []).is_empty()
+    assert u.sweep(rules, open_mac(1001.0), false, []).is_empty()
+    assert u.sweep(rules, open_mac(1061.0), false, []).is_empty()
+    assert u.sweep(rules, open_mac(1061.5), false, []) == [Leave { pid: 2, hide: false }]
+}
+
+test "the front, Finder, Perch and the apps on the list stay when the others quit" {
+    let p = prefs.Table.new()
+    let w = open_mac(0.0)
+    assert others([1], p, w, 9) == .Some([2])
+    p.set_word(prefs.APPS_QUIT_EXCLUDE, "maps")
+    assert others([1], p, w, 9) == .Some([])
+    p.set_word(prefs.APPS_QUIT_EXCLUDE, "other\nmail")
+    assert others([2], p, w, 9) == .Some([])
+}
+
+test "a list of apps is read with lines and with commas" {
+    assert app_list("a\n b ,c\n\n") == ["a", "b", "c"] && app_list("").is_empty()
+}
+
+test "without an app in front nobody is asked to quit" {
+    let p = prefs.Table.new()
+    assert others([], p, open_mac(0.0), 9) == .None && others([9], p, open_mac(0.0), 9) == .None && others([0], p, open_mac(0.0), 9) == .None
+}
+
+test "a license has two answers and one that Return gives" {
+    assert is_license(2, true) && !is_license(1, true) && !is_license(3, false)
+    assert shows_licenses("com.apple.DiskImages.UIAgent", "") && shows_licenses("", "DiskImages UI Agent") && !shows_licenses("com.apple.finder", "Finder")
+}
+
+test "what was done is said, and what failed is not said to be done" {
+    let out = Change.Exported { app: "Mail", file: "/Users/x/Mail Settings.plist", own_files: false }
+    assert change_notice(out, true) == launcher.Notice { symbol: "square.and.arrow.up.fill", title: "Exported the settings of Mail", detail: "Mail Settings.plist" }
+    assert change_notice(out, false).title == "Could not export the settings of Mail"
+    assert change_notice(.Exported { app: "Chat", file: "/a", own_files: true }, true).detail == "This app keeps more settings in its own files"
+    assert change_notice(.Imported { app: "Mail" }, false) == launcher.Notice { symbol: WARNING, title: "Could not import the settings" }
+    assert change_notice(.Reset { app: "Mail" }, true).title == "Permissions of Mail reset"
+}

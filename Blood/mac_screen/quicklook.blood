@@ -1,0 +1,112 @@
+/// Quick Look: small pictures of what is in a file, and the panel that shows a file.
+namespace mac_screen
+
+pub shareable extern service Glance {
+    @objc_class("QLThumbnailGenerator") fn maker_cls() -> objc.ObjcClass
+    @objc("sharedGenerator") fn maker(c: objc.ObjcClass) -> mac.Obj
+    @objc_class("QLThumbnailGenerationRequest") fn ask_cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithFileAtURL:size:scale:representationTypes:") fn ask(o: mac.Obj, url: mac.Obj, move size: objc.CgSize, scale: f64, kinds: u64) -> mac.Obj
+    @objc("generateBestRepresentationForRequest:completionHandler:") fn make(maker: mac.Obj, ask: mac.Obj, done: objc.ObjcBlock<fn(Option<mac.Obj>, Option<mac.Obj>) -> ()>)
+    @objc("CGImage") fn image(made: mac.Obj) -> Option<mac.Obj>
+}
+
+/// What is in the file, not the icon of its kind.
+priv const CONTENT: u64 = 4
+
+/// Asks for a picture of what is in a file, at most `width` by `height` points at `scale` pixels to a
+/// point. A note with `tag` brings it for `glance_of`; files without a look of their own fail. False,
+/// and no note, for a path that is none. For the loop only.
+pub fn glance(path: str, width: f64, height: f64, scale: f64, tag: u32, box: mac.Inbox) -> bool needs { Glance, Shots, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(url) = mac.file_url(path) else { return false }
+    if !(width >= 1.0) || !(height >= 1.0) || !(scale > 0.0) { return false }
+    let ask = Glance.ask(Glance.alloc(Glance.ask_cls()), url, objc.CgSize.new(width, height), scale, CONTENT)
+    let done = Shots.on_answer() { made, failed => answer(box, tag, made, failed) }
+    Glance.make(Glance.maker(Glance.maker_cls()), ask, done)
+    objc.block_release(move done)
+    mac.Value.release(ask)
+    true
+}
+
+/// The picture a note of `glance` brings, or nothing when it failed. Ends the note. Copies every
+/// pixel, so it belongs on a worker.
+pub fn glance_of(note: mac.Note) -> Option<Picture> needs { Work } {
+    defer let_go(note)
+    let .Some(made) = mac.Obj.of(note.b) else { return .None }
+    mac.pooled() {
+        let .Some(image) = Glance.image(made) else { return .None }
+        as_it_is(image)
+    }
+}
+
+pub extern service Panel {
+    @objc_class("QLPreviewPanel") fn cls() -> objc.ObjcClass
+    @objc("sharedPreviewPanelExists") fn exists(c: objc.ObjcClass) -> bool
+    @objc("sharedPreviewPanel") fn shared(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("setDataSource:") fn set_source(panel: mac.Obj, source: Option<mac.Obj>)
+    @objc("reloadData") fn reload(panel: mac.Obj)
+    @objc("makeKeyAndOrderFront:") fn show(panel: mac.Obj, from: Option<mac.Obj>)
+    @objc("orderOut:") fn hide(panel: mac.Obj, from: Option<mac.Obj>)
+    @objc("isVisible") fn visible(panel: mac.Obj) -> bool
+    @objc_class("NSApplication") fn app_cls() -> objc.ObjcClass
+    @objc("sharedApplication") fn app(c: objc.ObjcClass) -> mac.Obj
+    @objc("activateIgnoringOtherApps:") fn activate(app: mac.Obj, on: bool)
+    @objc_class("NSObject") fn root() -> objc.ObjcClass
+    @c_symbol("perch_screen_glance_count") fn count_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> i64>
+    @c_symbol("perch_screen_glance_item") fn item_body() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, i64) -> Option<mac.Obj>>
+    fn add_count(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> i64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_item(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, i64) -> Option<mac.Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
+}
+
+/// The panel asks how many files it shows.
+@c_fn("perch_screen_glance_count")
+pub fn glance_count(_me: mac.Obj, _cmd: objc.ObjcSel, _panel: Option<mac.Obj>) -> i64 { 1 }
+
+/// The panel asks for the file, which hangs on its source.
+@c_fn("perch_screen_glance_item")
+pub fn glance_item(me: mac.Obj, _cmd: objc.ObjcSel, _panel: Option<mac.Obj>, _at: i64) -> Option<mac.Obj> {
+    provide { mac.Class, Names } { mac.Class.attached(me, Names.selector(c"perchGlanceFile")) }
+}
+
+priv fn source_class() -> Option<objc.ObjcClass> needs { Panel, Names, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchGlanceSource") is .Some(c) { return .Some(c) }
+    let .Some(made) = mac.Class.pair(Panel.root(), c"PerchGlanceSource", 0) else { return .None }
+    let _ = Panel.add_count(made, Names.selector(c"numberOfPreviewItemsInPreviewPanel:"), Panel.count_body(), c"q@:@")
+    let _ = Panel.add_item(made, Names.selector(c"previewPanel:previewItemAtIndex:"), Panel.item_body(), c"@@:@q")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Kept as long as what it hangs on.
+priv const KEPT: u64 = 1
+
+/// Shows a file in the Quick Look panel and brings Perch to the front for it, so that the keys go
+/// there. Perch's own panels lie over it and have to step aside first. False when there is no panel.
+/// For the loop only.
+pub fn show_file(path: str) -> bool needs { Panel, Names, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(url) = mac.file_url(path) else { return false }
+    Panel.activate(Panel.app(Panel.app_cls()), true)
+    let .Some(panel) = Panel.shared(Panel.cls()) else { return false }
+    let .Some(cls) = source_class() else { return false }
+    let source = mac.Class.fresh(cls)
+    mac.Class.attach(source, Names.selector(c"perchGlanceFile"), url, KEPT)
+    Panel.set_source(panel, .Some(source))
+    // The panel does not keep its source, so the source hangs on the panel and goes with the next one.
+    mac.Class.attach(panel, Names.selector(c"perchGlanceSource"), source, KEPT)
+    mac.Value.release(source)
+    Panel.reload(panel)
+    Panel.show(panel, .None)
+    true
+}
+
+/// Closes the Quick Look panel if it is open. For the loop only.
+pub fn hide_file() needs { Panel } {
+    if !Panel.exists(Panel.cls()) { return }
+    if Panel.shared(Panel.cls()) is .Some(panel) { Panel.hide(panel, .None) }
+}
+
+/// True while the Quick Look panel is open. For the loop only.
+pub fn shows_file() -> bool needs { Panel } {
+    if !Panel.exists(Panel.cls()) { return false }
+    match Panel.shared(Panel.cls()) { .Some(panel) => Panel.visible(panel), .None => false }
+}

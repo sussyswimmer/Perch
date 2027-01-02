@@ -1,0 +1,85 @@
+/// The cleaner in the settings: the plate with what the last measure found, the places it skips, and
+/// whether it may read the whole disk.
+namespace sweeper
+
+const PLATE_HIGH: f32 = 150.0
+/// What the settings window has beside the plate: its list of pages, the line, and the margins.
+const BESIDE_PLATE: f32 = 240.0 + 1.0 + 2.0 * film.FORM_MARGIN
+
+/// The page "cleaner". `pics` holds the drawing that `pane_pictures` names.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if id != "cleaner" { return }
+    v.scope("cleaner", { move m => wrap(move m) }) { mut v =>
+        film.form(mut v, "form") { mut v =>
+            s.plate(w, pics, mut v)
+            film.card(mut v, "skips", "Places Perch Cleaner Skips", { mut v => film.plain_row(mut v, "places") { mut v => places(mut v, p.word(prefs.CLEANUP_IGNORE)) } }, "One folder per line")
+            film.card(mut v, "access", "Access") { mut v =>
+                film.row(mut v, "disk", "Full Disk Access", "") { mut v =>
+                    film.words(mut v, "state", if s.access == .Some(true) { "Allowed" } else { "Not allowed" }, 13.0, film.RAISED, film.SECONDARY)
+                    film.button(mut v, "open", "Open Settings\u{2026}", film.RAISED, film.ButtonSpec {}, .OpenAccess)
+                }
+            }
+        }
+    }
+}
+
+/// The pictures of the page.
+pub fn pane_pictures(id: str, s: State) -> Vec<film.Want> { if id == "cleaner" { [want(p) for p in s.held if p.name == "plate"] } else { [] } }
+
+/// "3.2 GB found, 1.1 GB ticked".
+fn State.found(s: State, w: world.World) -> str {
+    let marks = marks_of(w)
+    let bytes = cleaner.total([r.clone() for r in s.cleanup.scan.items if r.category != .Purgeable])
+    if s.cleanup.scan.scanning { return "Measuring\u{2026}" }
+    if bytes <= 0 { return "Caches, logs, leftovers and the Trash" }
+    let ticked = cleaner.total([r.clone() for r in s.cleanup.scan.items if r.chosen && r.selectable()])
+    "${cleaner.size_text(bytes, marks)} found, ${cleaner.size_text(ticked, marks)} ticked"
+}
+
+priv fn State.plate(s: State, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    v.col("plate", ui.Box { w: .Fill, h: .Hug, style: v.style(film.pane_style(film.RAISED)) }) { mut v =>
+        v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: PLATE_HIGH }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            art(mut v, "art", pics, "plate", PLATE, (v.width() - BESIDE_PLATE).max(1.0), PLATE_HIGH, false)
+            v.col("name", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 20.0, top: 0.0, right: 20.0, bottom: 2.0 } }) { mut v => film.heading(mut v, "text", cleaner.WINDOW_TITLE, 22.0) }
+        }
+        v.row("under", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.all(20.0) }) { mut v =>
+            film.words(mut v, "found", s.found(w), 13.0, film.RAISED, film.SECONDARY)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            solid(mut v, "open", "Open Perch Cleaner", 36.0, true, .Show(.Some(.Cleanup)))
+        }
+    }
+}
+
+/// One field for each line, because a field holds one line here.
+priv fn places(mut v: ui.View<Msg>, text: str) {
+    let lines = text.split("\n")
+    v.col("lines", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        for i in 0..lines.len() {
+            let style = v.style(ui.Style {
+                radius: film.RADIUS_S, squircle: true, pad: ui.Insets.xy(7.0, 0.0), font: ui.Font.sized(12.0, ui.FACE_MONO), caret_ink: .Some(film.paint(film.INK))
+                color: .Some(if lines[i].is_empty() { film.WELL.white(film.LABEL) } else { film.paint(film.INK) })
+                bg: .Some(film.WELL.fill()), border_w: 1.0, border: .Some(film.WELL.white(film.HAIRLINE))
+            })
+            let whole = text.clone()
+            v.field("line-${i}", "Places Perch Cleaner skips, line ${i + 1}", lines[i], ui.FieldSpec { h: .Fixed { pt: 26.0 }, style }, { move t => .Places { text: with_line(whole, i, .Some(t)) } })
+            v.on_key(.Enter, ui.Mods {}, .Places { text: after_line(text, i) })
+            if lines[i].is_empty() && lines.len() > 1 { v.on_key(.Backspace, ui.Mods {}, .Places { text: with_line(text, i, .None) }) }
+        }
+    }
+}
+
+/// The text with another line in place of one of its lines, or without it.
+fn with_line(text: str, at: u64, line: Option<str>) -> str {
+    let out: Vec<str> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() { if i != at { out.push(lines[i].clone()) } else if line is .Some(l) { out.push(l.clone()) } }
+    std.text.join(out, "\n")
+}
+
+/// The text with an empty line after one of its lines.
+fn after_line(text: str, at: u64) -> str {
+    let out: Vec<str> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() { out.push(lines[i].clone()); if i == at { out.push("") } }
+    std.text.join(out, "\n")
+}

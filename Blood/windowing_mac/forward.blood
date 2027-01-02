@@ -1,0 +1,112 @@
+/// One window to the front, and the other windows of its app stay where they are.
+///
+/// The ways macOS describes cannot do that: an app that is told through Accessibility to be the one in
+/// front takes all its windows along. The window server can, and its function is not described by Apple.
+/// It is looked for by name, and where it is missing the window comes with the others of its app.
+namespace windowing_mac
+
+pub shareable extern service Front {
+    /// The window server's own number of an app, eight bytes.
+    @indirect fn number_of(at: u64, pid: i32, mut app: u64) -> i32
+    @indirect fn put(at: u64, mut app: u64, window: u32, how: u32) -> i32
+}
+
+/// As if the user had clicked on the window: this one alone.
+priv const AS_CLICKED: u32 = 0x200
+
+/// The looks at where the window is, and the time between two, in milliseconds.
+priv const LOOKS: u32 = 25
+priv const LOOK_MS: i64 = 40
+/// So often the window is raised once more when its app is in front with the keys in another window, and at
+/// every how many-th look: an app needs a moment to say where its keys are now.
+priv const RAISES: u32 = 3
+priv const RAISE_EVERY: u32 = 3
+
+/// What one look sees: whether the app is the one in front, whether the window lies over those of all other
+/// apps, whether it lies over its own app's too, and whether it has the keys. An app that does not say where
+/// the keys are counts as if it had.
+@derive(Copy, Eq, Show)
+struct Seen { app: bool, over: bool, top: bool, keys: bool }
+
+@derive(Copy, Eq, Show)
+enum Next { Wait, Raise, Done, Other }
+
+/// What the looks have seen so far.
+@derive(Copy, Eq, Show)
+struct Coming { looks: u32 = 0, raises: u32 = 0, came: bool = false }
+
+/// The next act. `Other` is for a window that never came: it is brought the other way then. One that was in
+/// front and is so no longer was left by the user, and that is not undone. What hangs on a window, as a
+/// browser's search field, is a window too and stays over it, so that alone does not say that it never came.
+fn Coming.look(mut c: Coming, seen: Seen) -> Next {
+    c.looks += 1
+    if seen.app && seen.over {
+        c.came = true
+        if (seen.top && seen.keys) || c.raises >= RAISES { return .Done }
+    } else if c.came && !seen.app {
+        return .Done
+    }
+    if c.looks >= LOOKS { return if c.came { .Done } else { .Other } }
+    if !seen.app || c.raises >= RAISES || c.looks % RAISE_EVERY != 0 { return .Wait }
+    c.raises += 1
+    .Raise
+}
+
+/// How a window came. Not alone means that the other windows of its app may have come with it.
+@derive(Copy, Eq, Show)
+pub struct Came { pub how: mac_windows.Brought, pub alone: bool = false }
+
+/// Brings this one window of an app forward, from this Space or another one. `wanted` is asked while it
+/// waits. For a worker or `main`.
+pub fn bring_one(pid: i32, number: u32, title: str, frame: place.Rect, wanted: || -> bool) -> Came needs { mac_windows.ForWorkers, Front, std.Unsafe, std.sys.Clock } {
+    if bring_alone(pid, number, title, frame, wanted) { return Came { how: .Raised, alone: true } }
+    Came { how: mac_windows.bring_window(pid, number, title, frame, wanted) }
+}
+
+/// False when the window is not on the screen now or did not come, so it has to be brought the other way.
+priv fn bring_alone(pid: i32, number: u32, title: str, frame: place.Rect, wanted: || -> bool) -> bool needs { mac_windows.ForWorkers, Front, std.Unsafe, std.sys.Clock } {
+    let (number_of, put) = (mac_windows.anywhere(c"GetProcessForPID"), mac_windows.anywhere(c"_SLPSSetFrontProcessWithOptions"))
+    if number == 0 || number_of == 0 || put == 0 || !(mac_windows.window_rows(.OnScreenNoDesktop) ?? []).any({ r => r.id == number }) { return false }
+    let app = 0u64
+    if Front.number_of(number_of, pid, mut app) != 0 { return false }
+    // First over the others of its app, so that the keys go to it when the app comes.
+    if !raise(pid, number, title, frame) || Front.put(put, mut app, number, AS_CLICKED) != 0 { return false }
+    let c = Coming {}
+    loop {
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+        if !wanted() { return true }
+        match c.look(look_at(pid, number)) {
+            .Wait => {}
+            .Raise => { let _ = raise(pid, number, title, frame) }
+            .Done => return true
+            .Other => return false
+        }
+    }
+}
+
+priv fn look_at(pid: i32, number: u32) -> Seen needs { mac_windows.ForWorkers, std.Unsafe } {
+    let me = mac_windows.Shared.me()
+    let rows = [r.clone() for r in (mac_windows.window_rows(.OnScreenNoDesktop) ?? []) if r.layer == 0 && r.pid != me]
+    let (over, top) = (lies_over(rows, number, pid), rows.len() > 0 && rows[0].id == number)
+    if mac_windows.front_app() != pid { return Seen { app: false, over, top, keys: false } }
+    let keys = mac.pooled() { match mac_windows.focused_window(pid, mac_windows.PATIENCE) { .Some(w) => w.number(), .None => 0u32 } }
+    Seen { app: true, over, top, keys: keys == number || keys == 0 }
+}
+
+/// Whether no window of another app comes before this one in a list from front to back.
+fn lies_over(rows: [mac_windows.WindowRow], number: u32, pid: i32) -> bool {
+    for r in rows {
+        if r.id == number { return true }
+        if r.pid != pid { return false }
+    }
+    false
+}
+
+/// The handle of the window ends with its pool, so it is found and raised in one step.
+priv fn raise(pid: i32, number: u32, title: str, frame: place.Rect) -> bool needs { mac_windows.ForWorkers, std.Unsafe } {
+    mac.pooled() {
+        let .Some(w) = mac_windows.find_window(pid, number, title, frame) else { return false }
+        w.raise()
+        true
+    }
+}

@@ -1,0 +1,139 @@
+/// The tiles that only show the time or the date. A click on any of them opens the Calendar app.
+namespace clocks
+
+/// The highlight of today. Color only in the vivid look; white otherwise.
+fn day_color(t: film.Tile) -> ui.Color { if t.look.is_vivid() { film.paint(t.accent()) } else { t.fg() } }
+
+/// The width of a tile. Its height is `t.h`.
+fn width_of(one: layout.Tile, t: film.Tile) -> f32 { (t.h * one.size.units()).round().to_f32() }
+
+fn State.dot_clock<M>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let now = parts_now(p, w)
+    // Seconds need the room of the wide tile.
+    let text = if one.size == .Wide { "${now.hour}:${now.minute}:${now.second}" } else { "${now.hour}:${now.minute}" }
+    let edge = 3.0 * t.u()
+    let (wide, high) = (width_of(one, t) - 2.0 * edge, t.h.to_f32() - 2.0 * edge)
+    dots(mut v, "dots", wide, high, globe.dot_display(text, wide.to_f64(), high.to_f64()), t.shade(LIT), t.shade(OUT), t.fg())
+    v.describe_label(text)
+}
+
+fn State.digital_clock<M>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let now = parts_now(p, w)
+    if one.size == .Compact {
+        v.col("time", ui.Box { w: .Hug, align: .Center }) { mut v =>
+            tight(t, mut v, "hour", now.hour, 20.0, t.fg(), .Bold, 21.0)
+            tight(t, mut v, "minute", now.minute, 20.0, t.dim(), .Bold, 21.0)
+        }
+        return
+    }
+    let half = if now.meridiem == "" { "24H" } else { now.meridiem }
+    let day = s.page_now(w).weekday
+    let side = v.measure_text(half, t.type_of(9.5, .Semibold)).max(v.measure_text(day, t.type_of(9.5, .Semibold)))
+    v.row("time", ui.Box { w: .Hug, gap: 6.0 * t.u(), align: .Center }) { mut v =>
+        figures(t, mut v, "clock", "${now.hour}:${now.minute}", 27.0, t.fg(), .Bold, width_of(one, t) - 22.0 * t.u() - side)
+        v.col("side", ui.Box { w: .Hug, gap: 3.0 * t.u(), align: .Start }) { mut v =>
+            t.label(mut v, "half", half)
+            t.label(mut v, "day", day)
+        }
+    }
+}
+
+/// The date with a clear day number.
+fn State.date<M>(s: State, one: layout.Tile, t: film.Tile, w: world.World, mut v: ui.View<M>) {
+    let page = s.page_now(w)
+    if one.size == .Compact { day_block(t, page, mut v); return }
+    v.row("date", ui.Box { w: .Fill, h: .Fill, gap: 9.0 * t.u(), pad: ui.Insets.xy(8.0 * t.u(), 0.0), align: .Center }) { mut v =>
+        day_block(t, page, mut v)
+        v.rect("rule", ui.Box { w: points(1.0), h: points(t.h.to_f32() - 18.0 * t.u()), style: v.style(ui.Style { bg: .Some(t.faint()) }) })
+        v.decorative()
+        v.col("more", ui.Box { w: .Fill, gap: 3.0 * t.u(), align: .Start }) { mut v =>
+            figures(t, mut v, "month", page.month_year.upper(), 9.0, t.fg(), .Bold)
+            t.label(mut v, "week", "Week ${page.week}")
+            t.label(mut v, "day", "Day ${page.year_day}")
+        }
+    }
+}
+
+priv fn day_block<M>(t: film.Tile, page: Page, mut v: ui.View<M>) {
+    v.col("block", ui.Box { w: .Hug, align: .Center }) { mut v =>
+        tight(t, mut v, "weekday", page.weekday.upper(), 8.5, day_color(t), .Bold, 9.0)
+        tight(t, mut v, "day", page.date, 25.0, t.fg(), .Bold, 28.0)
+    }
+}
+
+/// The month as a heat-map: one rounded square per day, lined up under its weekday.
+fn State.month_grid<M>(s: State, one: layout.Tile, t: film.Tile, w: world.World, mut v: ui.View<M>) {
+    let page = s.page_now(w)
+    let month = page.month.upper()
+    let day = "${page.day}"
+    let (wide, high) = (width_of(one, t), t.h.to_f32())
+    let (u, across) = (t.u(), 10.0 * t.u())
+    if one.size == .Compact {
+        v.col("month", ui.Box { w: .Fill, h: .Fill, gap: 4.0 * u, pad: ui.Insets.xy(across, 9.0 * u) }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: points(11.0 * u), align: .Baseline, justify: .SpaceBetween }) { mut v =>
+                figures(t, mut v, "name", month, 8.5, day_color(t))
+                figures(t, mut v, "day", day, 10.0, t.fg())
+            }
+            s.squares(t, page, wide - 2.0 * across, high - 33.0 * u, mut v)
+        }
+    } else {
+        let side = v.measure_text(month, mono(t, 8.5, .Bold)).max(v.measure_text(day, mono(t, 23.0, .Bold)))
+        v.row("month", ui.Box { w: .Fill, h: .Fill, gap: 8.0 * u, pad: ui.Insets.xy(across, 7.0 * u), align: .Center }) { mut v =>
+            v.col("head", ui.Box { w: .Hug, align: .Start }) { mut v =>
+                tight(t, mut v, "name", month, 8.5, day_color(t), .Bold, 9.0)
+                tight(t, mut v, "day", day, 23.0, t.fg(), .Bold, 26.0)
+            }
+            s.squares(t, page, wide - 2.0 * across - 8.0 * u - side, high - 14.0 * u, mut v)
+        }
+    }
+    v.describe_label(page.full)
+}
+
+priv fn State.squares<M>(s: State, t: film.Tile, page: Page, wide: f32, high: f32, mut v: ui.View<M>) {
+    let lead = page.lead(s.first_day)
+    let rows = (lead + page.month_days + 6) / 7
+    let pitch = (wide / 7.0).min(high / rows.to_f32())
+    let side = pitch * 0.74
+    // The grid leans to the right edge, under the day number.
+    let (left, top): (f32, f32) = (wide - pitch * 7.0 + (pitch - side) / 2.0, (high - pitch * rows.to_f32()) / 2.0 + (pitch - side) / 2.0)
+    let (past, now, next) = (t.shade(0.5), day_color(t), t.faint())
+    v.stack("squares", ui.Box { w: points(wide), h: points(high) }) { mut v =>
+        for i in 0..page.month_days {
+            let at = lead + i
+            let ink = if i + 1 == page.day { now } else if i + 1 < page.day { past } else { next }
+            let pad = ui.Insets { left: left + (at % 7).to_f32() * pitch, top: top + (at / 7).to_f32() * pitch }
+            v.col_at("square", i.to_u64(), ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+                v.rect("square", ui.Box { w: points(side), h: points(side), style: v.style(ui.Style { bg: .Some(ink), radius: side * 0.28, squircle: true }) })
+                v.decorative()
+            }
+        }
+    }
+}
+
+/// What is left of this month, or of the year on the wide tile, as a field of dots.
+fn State.days_left<M>(s: State, one: layout.Tile, t: film.Tile, w: world.World, mut v: ui.View<M>) {
+    let page = s.page_now(w)
+    let year = one.size == .Wide
+    let (at, total) = if year { (page.year_day, page.year_days) } else { (page.day, page.month_days) }
+    let name = if year { "${page.year}" } else { page.month }
+    let rest = total - at
+    let (columns, rows): (u64, u64) = match one.size { .Compact => (7, 5), .Medium => (11, 3), .Wide => (53, 7) }
+    let field = globe.DotField { columns, rows, filled: (at - 1).to_u64(), total: total.to_u64(), marked: .Some((at - 1).to_u64()), by_column: year }
+    let u = t.u()
+    let (wide, line): (f32, f32) = (width_of(one, t) - 18.0 * u, if one.size == .Compact { 8.0 } else { 11.0 })
+    let high = t.h.to_f32() - (18.0 + line) * u
+    v.col("left", ui.Box { w: .Fill, h: .Fill, gap: 4.0 * u, pad: ui.Insets.xy(9.0 * u, 7.0 * u) }) { mut v =>
+        dots(mut v, "dots", wide, high, field.layout(wide.to_f64(), high.to_f64()), t.shade(LIT), t.faint(), day_color(t))
+        v.row("line", ui.Box { w: .Fill, h: points(line * u), align: .Center, justify: .SpaceBetween }) { mut v =>
+            if one.size == .Compact {
+                let room = (wide - 2.0 * u) / 2.0
+                figures(t, mut v, "name", name, 6.5, t.dim(), .Semibold, room)
+                figures(t, mut v, "rest", "$rest left", 6.5, t.dim(), .Semibold, room)
+            } else {
+                t.label(mut v, "name", name)
+                t.label(mut v, "rest", if rest == 1 { "1 day left" } else { "$rest days left" })
+            }
+        }
+    }
+    v.describe_label("$rest days left in $name")
+}

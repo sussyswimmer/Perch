@@ -1,0 +1,101 @@
+/// The small gauges of the tiles: a ring, a line graph and a segmented meter.
+namespace film
+
+/// Samples a line graph is wide.
+pub const HISTORY: u64 = 30
+
+priv const TOP: f32 = -1.5707964
+priv const TURN: f32 = 6.2831855
+
+priv fn flat(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink } }
+
+/// A ring filled clockwise from the top.
+pub fn Tile.ring<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, side: f32, value: f64, color: ui.Color, width: f32 = 4.0) {
+    let faint = t.faint()
+    let level = value.clamp(0.004, 1.0).to_f32()
+    v.canvas_static(key, ui.Size { w: side, h: side }) { mut c =>
+        let center = ui.canvas.Pt.new(side * 0.5, side * 0.5)
+        let radius = (side - width) * 0.5
+        c.arc(center, radius, 0.0, TURN, flat(width, faint))
+        c.arc(center, radius, TOP, TOP + TURN * level, flat(width, color))
+    }
+    v.describe_range(value.to_f32(), 0.0, 1.0)
+}
+
+/// Where the samples of a line graph fall, oldest first, the newest at the right edge.
+pub fn spark_points(samples: [f64], top: f64, w: f64, h: f64, history: u64 = HISTORY) -> Vec<(f64, f64)> {
+    let n = samples.len()
+    if n < 2 { return Vec.new() }
+    let step = w / (history - 1).to_f64()
+    let start = w - step * (n - 1).to_f64()
+    [(start + i.to_f64() * step, h - 1.0 - (samples[i] / top).clamp(0.0, 1.0) * (h - 2.0)) for i in 0..n]
+}
+
+priv fn highest(a: [f64], b: [f64]) -> f64 {
+    let top: f64 = 0.0
+    for x in a { top = top.max(x) }
+    for x in b { top = top.max(x) }
+    top
+}
+
+@derive(Copy)
+pub struct Spark {
+    pub color: ui.Color
+    pub second_color: ui.Color = ui.Color.clear()
+    /// The value at the top edge. None scales to the largest sample.
+    pub ceiling: Option<f64> = .Some(1.0)
+}
+
+/// A line graph of recent samples, newest at the right edge, with a faint fill under the first line.
+pub fn Tile.sparkline<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, size: ui.Size, values: [f64], spec: Spark, second: [f64] = []) {
+    let top = (spec.ceiling ?? highest(values, second)).max(0.0001)
+    let (w, h) = (size.w.to_f64(), size.h.to_f64())
+    let main = spark_points(values, top, w, h)
+    let other = spark_points(second, top, w, h)
+    let ground = t.ground()
+    let area = spec.color.with_alpha(strength(ground.color, t.ink(), 0.1).to_f32())
+    v.canvas_static(key, size) { mut c =>
+        line_of(mut c, other, spec.second_color)
+        for i in 1..main.len() {
+            let (a, b) = (main[i - 1], main[i])
+            let (ax, ay, bx, by) = (a.0.to_f32(), a.1.to_f32(), b.0.to_f32(), b.1.to_f32())
+            c.tri_solid(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(bx, by), ui.canvas.Pt.new(bx, size.h), area, 0u32)
+            c.tri_solid(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(bx, size.h), ui.canvas.Pt.new(ax, size.h), area, 0u32)
+        }
+        line_of(mut c, main, spec.color)
+    }
+}
+
+priv fn line_of(mut c: ui.canvas.Ctx, points: [(f64, f64)], ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.4, ink, caps: ui.CAP_ROUND }
+    for i in 1..points.len() {
+        let (a, b) = (points[i - 1], points[i])
+        c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), st)
+    }
+}
+
+/// How many segments of a meter are lit. Anything above a hundredth lights at least one.
+pub fn lit_segments(value: f64, count: u64) -> u64 {
+    if value > 0.01 { std.num.max<u64>(1, (value.min(1.0) * count.to_f64()).round().to_u64()) } else { 0 }
+}
+
+/// A level shown as lit square segments, like the meter of a tape deck. A tall one fills upward.
+pub fn Tile.meter<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, size: ui.Size, value: f64, color: ui.Color, segments: u64 = 12, vertical: bool = false) {
+    let count = std.num.max<u64>(segments, 1)
+    let gap: f32 = 1.5
+    let length = ((if vertical { size.h } else { size.w }) - gap * (count - 1).to_f32()) / count.to_f32()
+    if length <= 0.0 { return }
+    let lit = lit_segments(value, count)
+    let (on_ink, off_ink) = (v.style(ui.Style { bg: .Some(color) }), v.style(ui.Style { bg: .Some(t.faint()) }))
+    let b = ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, gap }
+    if vertical {
+        v.col(key, b) { mut v =>
+            for i in 0..count { v.row_at("segment", i, ui.Box { w: .Fill, h: .Fixed { pt: length }, style: if count - 1 - i < lit { on_ink } else { off_ink } }) { mut _v => } }
+        }
+    } else {
+        v.row(key, b) { mut v =>
+            for i in 0..count { v.row_at("segment", i, ui.Box { w: .Fixed { pt: length }, h: .Fill, style: if i < lit { on_ink } else { off_ink } }) { mut _v => } }
+        }
+    }
+    v.describe_range(value.to_f32(), 0.0, 1.0)
+}

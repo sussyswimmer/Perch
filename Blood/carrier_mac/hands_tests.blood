@@ -1,0 +1,204 @@
+/// What the hands decide by themselves, with real files and pipes of this computer.
+namespace carrier_mac
+
+priv layer Files = { std.sys.SystemFs, std.sys.Clock.Live, mac.Pipe }
+
+priv fn place_for(name: str) -> str needs { Files } {
+    let root = "/tmp/perch-carrier-hands-${name}-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all(root) catch { _ => assert false }
+    root
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    let folder = path[0..path.len() - carrier.last_part(path).len() - 1]
+    std.sys.Fs.make_dir_all(folder) catch { _ => assert false }
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => assert false }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "" } }
+
+test "the settings of a wheel of before come along once, and the nearest wheel wins" {
+    provide { Files } {
+        let root = place_for("adopt")
+        defer std.sys.Fs.remove_tree(root) catch { _ => {} }
+        adopt_settings(root)
+        assert std.sys.Fs.list(root)?.is_empty()
+        put("${root}/${carrier.GRAPE}/settings.json", "grape")
+        put("${root}/${carrier.GRAPE}/shortcuts.json", "grape keys")
+        put("${root}/${carrier.EARLIER}/settings.json", "earlier")
+        put("${root}/${carrier.EARLIER}/notes.txt", "stays")
+        adopt_settings(root)
+        assert read("${root}/${carrier.HELPER}/settings.json") == "earlier"
+        // What the nearest one does not have is not taken from another.
+        assert !std.sys.Fs.exists("${root}/${carrier.HELPER}/shortcuts.json")?
+        assert !std.sys.Fs.exists("${root}/${carrier.HELPER}/notes.txt")?
+        assert read("${root}/${carrier.EARLIER}/settings.json") == "earlier"
+    }
+}
+
+test "settings that are there are never replaced" {
+    provide { Files } {
+        let root = place_for("keep")
+        defer std.sys.Fs.remove_tree(root) catch { _ => {} }
+        put("${root}/${carrier.GRAPE}/settings.json", "grape")
+        std.sys.Fs.make_dir_all("${root}/${carrier.HELPER}")?
+        adopt_settings(root)
+        assert !std.sys.Fs.exists("${root}/${carrier.HELPER}/settings.json")?
+        put("${root}/${carrier.HELPER}/settings.json", "mine")
+        adopt_settings(root)
+        assert read("${root}/${carrier.HELPER}/settings.json") == "mine"
+    }
+}
+
+test "Grape's settings are taken when there is no other wheel" {
+    provide { Files } {
+        let root = place_for("grape")
+        defer std.sys.Fs.remove_tree(root) catch { _ => {} }
+        put("${root}/${carrier.GRAPE}/settings.json", "grape")
+        put("${root}/${carrier.GRAPE}/shortcuts.json", "keys")
+        adopt_settings(root)
+        assert read("${root}/${carrier.HELPER}/settings.json") == "grape" && read("${root}/${carrier.HELPER}/shortcuts.json") == "keys"
+    }
+}
+
+test "only a wheel whose Perch is gone counts as lost" {
+    let own = "dev.perch.Perch"
+    assert !is_orphan(812, own, own)
+    // launchd takes over what lost its parent.
+    assert is_orphan(1, "", own)
+    assert is_orphan(900, "com.apple.Terminal", own)
+    // Nobody knows who started it: then it is left alone.
+    assert !is_orphan(0, "", own)
+}
+
+test "nothing but a wheel is ended by force" {
+    assert is_wheel(carrier.HELPER) && is_wheel(carrier.EARLIER)
+    for id in ["", "dev.perch.Perch", carrier.GRAPE, "com.apple.finder", "dev.perch.Perch.wheel.other"] { assert !is_wheel(id) }
+}
+
+test "the wheel learns that it belongs to Perch, and its colour" {
+    assert surroundings("#FF9F2E") == [("GRAPE_EMBEDDED", "1"), ("GRAPE_HOST_ACCENT", "#FF9F2E")]
+    assert helper_path("/Applications/Perch.app") == "/Applications/Perch.app/Contents/Helpers/Perch Wheel.app/Contents/MacOS/PerchWheel"
+}
+
+priv fn hands() -> Hands { Hands { pages: "/pages", temp: "/temp" } }
+
+priv fn rules(key: str) -> carrier.Rules { carrier.Rules { key: key.clone(), folder: "/Users/someone/Pictures/Perch", look: "courier", mac: "Studio" } }
+
+priv fn serves(out: mac.Out<carrier.Msg, Job>) -> Vec<Post> {
+    let all: Vec<Post> = []
+    for job in out.long { if job is .Serve(post) { all.push(post.clone()) } }
+    all
+}
+
+priv fn desk_of(number: u64) -> Option<Desk> { std.hot.try_with_box<Desk, Desk>(number, { d => d.clone() }) }
+
+test "a server that is switched off is told to stop, and the next one waits for the port" {
+    provide { Files } {
+        let (h, s, w) = (hands(), carrier.State.new(), world.World.new(0.0))
+        let first = mac.Out.new<carrier.Msg, Job>()
+        h.listen(1, rules(KEY), s, w, mut first)
+        let begun = serves(first)
+        assert begun.len() == 1 && begun[0].run == 1 && begun[0].pages == "/pages" && begun[0].temp == "/temp" && begun[0].port == carrier.PORT
+        assert desk_of(begun[0].desk) is .Some(d) && d.rules == rules(KEY) && !d.stop
+        h.hush()
+        assert desk_of(begun[0].desk) is .Some(d) && d.stop
+        assert begun[0].wake.take() is .Some(_)
+        // Off and on again before the first one is through.
+        let second = mac.Out.new<carrier.Msg, Job>()
+        h.listen(2, rules(KEY), s, w, mut second)
+        assert serves(second).is_empty()
+        h.closed(1, mut second)
+        let next = serves(second)
+        assert next.len() == 1 && next[0].run == 2
+        assert desk_of(begun[0].desk) is .None
+        h.hush()
+        h.closed(2, mut second)
+        assert h.server is .None && h.leaving.is_empty() && serves(second).len() == 1
+    }
+}
+
+test "a server that waited and was switched off again never begins" {
+    provide { Files } {
+        let (h, s, w) = (hands(), carrier.State.new(), world.World.new(0.0))
+        let out = mac.Out.new<carrier.Msg, Job>()
+        h.listen(1, rules(KEY), s, w, mut out)
+        h.hush()
+        h.listen(2, rules(KEY), s, w, mut out)
+        h.hush()
+        h.closed(1, mut out)
+        assert serves(out).len() == 1 && h.server is .None && h.leaving.is_empty()
+    }
+}
+
+test "new rules reach the server that runs, and wake it" {
+    provide { Files } {
+        let (h, s, w) = (hands(), carrier.State.new(), world.World.new(0.0))
+        let out = mac.Out.new<carrier.Msg, Job>()
+        h.listen(1, rules(KEY), s, w, mut out)
+        let post = serves(out)[0].clone()
+        h.change(rules("ffeeddccbbaa99887766554433221100"), s, w)
+        assert desk_of(post.desk) is .Some(d) && d.rules.key == "ffeeddccbbaa99887766554433221100" && !d.stop
+        assert post.wake.take() is .Some(_)
+        h.hush()
+        h.closed(1, mut out)
+    }
+}
+
+test "a server that could not listen is forgotten" {
+    provide { Files } {
+        let (h, s, w) = (hands(), carrier.State.new(), world.World.new(0.0))
+        let out = mac.Out.new<carrier.Msg, Job>()
+        h.listen(4, rules(KEY), s, w, mut out)
+        h.closed(4, mut out)
+        assert h.server is .None
+        // Nothing is left to change or to stop.
+        h.change(rules("x"), s, w)
+        h.hush()
+        assert h.leaving.is_empty()
+    }
+}
+
+test "a picture that was handed over goes once nobody has shown it for a while" {
+    let h = hands()
+    let number = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    h.pictures.push(Held { number })
+    let s = carrier.State.new()
+    s.code.picture = world.Held { number, serial: 1 }
+    let out = mac.Out.new<carrier.Msg, Job>()
+    for _ in 0..10 { h.keep_pictures(s, mut out) }
+    assert h.pictures.len() == 1 && !out.again
+    s.code = carrier.Code {}
+    h.keep_pictures(s, mut out)
+    h.keep_pictures(s, mut out)
+    assert h.pictures.len() == 1 && out.again
+    h.keep_pictures(s, mut out)
+    assert h.pictures.is_empty() && !std.hot.try_box_drop<mac_screen.Picture>(number)
+}
+
+test "only the clay and the glass wait for the graphics chip" {
+    let screen = Screen { frame: place.Rect { w: 1440.0, h: 900.0 }, drop: 16.0, scale: 2.0, still: false }
+    for style in carrier.STYLES {
+        let chip = style == .Clay || style == .Glass
+        assert Job.Play { run: 1, file: .None, count: 1, style, screen }.needs_tools() == chip
+        // With less motion all of them are the same plain fade.
+        assert !Job.Play { run: 1, file: .None, count: 1, style, screen: Screen { still: true, ..screen } }.needs_tools()
+        assert Job.Poster { style }.needs_tools() == chip
+        assert !Job.Frame { run: 1, style, at: 0.5, still: true }.needs_tools() && Job.Frame { run: 1, style, at: 0.5, still: false }.needs_tools() == chip
+    }
+    assert !Job.Key.needs_tools()
+}
+
+test "colours that were multiplied by their alpha are divided again" {
+    assert straight([10, 20, 30, 255, 0, 0, 0, 0, 64, 32, 0, 128]) == [30u8, 20, 10, 255, 0, 0, 0, 0, 0, 64, 128, 128]
+    // More colour than alpha cannot be, and does not run over.
+    assert straight([200, 200, 200, 100]) == [255u8, 255, 255, 100]
+}
+
+test "every change has the name the system knows it by" {
+    assert key_path(.Opacity) == "opacity" && key_path(.Place) == "position" && key_path(.X) == "position.x" && key_path(.Y) == "position.y"
+    assert key_path(.Scale) == "transform.scale" && key_path(.ScaleX) == "transform.scale.x" && key_path(.Turn) == "transform.rotation.z" && key_path(.TurnY) == "transform.rotation.y"
+    assert key_path(.ShiftX) == "transform.translation.x" && key_path(.ShiftY) == "transform.translation.y"
+    assert key_path(.Wide) == "lineWidth" && key_path(.Drawn) == "strokeEnd" && key_path(.Birth) == "birthRate" && key_path(.Source) == "emitterPosition"
+    assert [ease_name(e) for e in [carrier.Ease.Out, .In, .Both, .Even]] == ["easeOut", "easeIn", "easeInEaseOut", "linear"]
+}

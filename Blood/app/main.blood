@@ -1,0 +1,678 @@
+namespace perch
+
+const BUNDLE_ID: str = "dev.perch.Perch"
+const SAVE_DELAY: f64 = layout.SAVE_DELAY
+
+const SYSTEM_SETTINGS: str = "com.apple.systempreferences"
+
+/// How often the system Dock is looked at while it is put away.
+const DOCK_WATCH: f64 = 2.0
+
+/// How often the pointer is looked at while someone wants to know, and how long the loop sleeps else.
+const LOOK_MS: u64 = 120
+const IDLE_MS: u64 = 60_000
+const LOOK_LEAST: f64 = 0.1
+
+/// Who a `.Job` note in the inbox is for. With 0 it only wakes the loop.
+const MARK_MAC: u32 = 1
+const MARK_SIGNAL: u32 = 2
+const MARK_DROP: u32 = 3
+const MARK_SYSTEM_DOCK: u32 = 4
+const MARK_LINK: u32 = 5
+
+/// What a worker may use.
+pub layer Worker = {
+    mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, mac_views.Metals, mac.Class, mac.Value, mac.Text, mac.Pool, std.sys.Fs
+    notes_mac.Work, folders_mac.Work, hover_mac.Work, library_mac.Work, settings_mac.Work, gauges_mac.Work, clocks_mac.Work, outside_mac.Work, music_mac.Work
+    notch_mac.Work, trays_mac.Work, clips_mac.Work, players_mac.Work, assistant_mac.Work, palette_mac.Work
+    switcher_mac.Work, dictate_mac.Work, carrier_mac.Work, shots_mac.Work, paper_mac.Work, windowing_mac.Work, hand_mac.Work, tweaks_mac.Work, sweeper_mac.Work, welcome_mac.Work, std.sys.Clock, std.sys.Process
+}
+
+/// What the loop may use as well.
+pub layer Loop = {
+    Worker, mac_menus.All, mac_windows.Screens, mac_system.Styling, mac_system.Facts, mac.Kinds
+    std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.Unsafe, layout.Ids, ui.WindowHost
+    notes_mac.Loop, folders_mac.Loop, hover_mac.Loop, library_mac.Loop, settings_mac.Loop, gauges_mac.Loop, clocks_mac.Loop, outside_mac.Loop, music_mac.Loop
+    notch_mac.Loop, trays_mac.Loop, clips_mac.Loop, players_mac.Loop, assistant_mac.Loop, assistant_mac.Desk, palette_mac.Loop
+    switcher_mac.Loop, dictate_mac.Loop, carrier_mac.Loop, shots_mac.Loop, paper_mac.Loop, windowing_mac.Loop, hand_mac.Loop, tweaks_mac.Loop, sweeper_mac.Loop
+    welcome_mac.Loop, welcome_mac.Gating, welcome_mac.Arriving, welcome.Outside, berth_mac.Loop
+}
+
+/// The services of macOS, each once.
+pub layer Mac = {
+    mac_menus.All, mac_windows.All, mac_screen.Work, mac_screen.Panel, mac_screen.Desk, mac_screen.Layers, mac_screen.Printer, mac_views.All, mac_input.All, mac.Kinds
+    mac_sound.All
+    Talking, folders_mac.Button, library_mac.Sizes, clocks_mac.Calendars, clocks_mac.Order, outside_mac.Weeks, music_mac.Sqlite
+    trays_mac.Button, clips_mac.Pointer, assistant_mac.Ports, assistant_mac.Secrets, assistant_mac.Program, assistant_mac.Wire, assistant_mac.OverThePort
+    palette_mac.Bars, palette_mac.Dice, palette_mac.OnMac, palette_mac.OnSystem
+    dictate_mac.Bundle, carrier_mac.Scenery, carrier_mac.Panels, carrier_mac.Kinds, carrier_mac.Chips, carrier_mac.Strokes, carrier_mac.Aside, carrier_mac.Pantry.Mac
+    shots_mac.Pointer, shots_mac.Steps, shots_mac.Pins, paper_mac.Naming
+    windowing_mac.Body, shots_mac.Taking, hand_mac.Mine, hand_mac.Secrets, tweaks_mac.Body, sweeper_mac.Bits
+    welcome_mac.Places, welcome_mac.OwnRule, welcome_mac.OnThisDisk, welcome.OnScreen, berth_mac.Loop
+}
+
+/// `mac_system` one by one: its own layers of everything hold the clock and the files of `std.sys.Host` too.
+pub layer Talking = {
+    mac_system.Styling, mac_system.Facts, mac_system.Announcer, mac_system.Attributes, mac_system.Batteries, mac_system.Broadcasts
+    mac_system.Calendars, mac_system.CalendarQuestion, mac_system.Dates, mac_system.Ears, mac_system.Ejector, mac_system.Files, mac_system.Found
+    mac_system.Kettle, mac_system.Keychain, mac_system.Lights, mac_system.Machine, mac_system.Memory, mac_system.Movers, mac_system.Names
+    mac_system.Optional, mac_system.PlaceNames, mac_system.Places, mac_system.Plists, mac_system.Processes, mac_system.Radio, mac_system.Recycler
+    mac_system.Region, mac_system.Registry, mac_system.Scripts, mac_system.Settings, mac_system.Shapes, mac_system.Signals, mac_system.Signatures
+    mac_system.Sockets, mac_system.Spotlight, mac_system.Tasks, mac_system.Trash, mac_system.Urls, mac_system.Watching, mac_system.Web
+    mac_system.Words, mac_system.Writers
+}
+
+fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1e9 }
+
+/// What the loop keeps for itself.
+struct Desk {
+    box: mac.Inbox
+    dir: str
+    saved_in: Option<mac.Obj>
+    keeper: layout.Keeper
+    /// When a layout that changed is to be written, until the keeper knows of it; 0 for no change.
+    save_at: f64 = 0.0
+    raised: bool = false
+    /// The dock is off the screen because its switch is off.
+    dock_out: bool = false
+    /// The apps macOS has been asked to open and has not answered for, by their number.
+    opening: std.Map<u32, str> = std.Map.new()
+    opened: u32 = 0
+    drops: Option<mac_menus.DropSpot> = Option.None
+    /// Lets clicks through the clear parts of the windows.
+    passage: Option<mac_menus.Passage> = Option.None
+    /// What the system Dock was last told: away, or back.
+    dock_away: Option<bool> = Option.None
+    /// A worker still sees to the system Dock. One at a time, so the last word is the one that counts.
+    dock_busy: bool = false
+    dock_seen: f64 = 0.0
+    /// Someone waits for a window, so the loop comes round again at once.
+    again: bool = false
+    /// The messages handled up to the last turn.
+    turns: u64 = 0
+    gallery: Gallery = Gallery {}
+    /// When the pointer was looked at last.
+    looked: f64 = 0.0
+    /// What is held over the bar has files among it.
+    files: bool = false
+    /// The popover's window has its shape.
+    dressed: u64 = 0
+    /// The card's window that lets clicks through, and what of it does not.
+    card: u64 = 0
+    card_solid: Vec<mac_menus.Area> = []
+    /// The tips each window has.
+    tipped: Vec<Tipped> = []
+    /// A new copy of Perch waits for this one to end.
+    relaunching: bool = false
+    /// The cursor is to go into the field of the launcher, as soon as its window is there.
+    cursor: bool = false
+    /// The same for the line of Swoop.
+    line: bool = false
+    /// The same for the words on a picture, in the window of this editor.
+    words: Option<u64> = Option.None
+}
+
+/// Gives the layout to a worker when it is due. `last` also gives what is not certain to be on the disk.
+fn save_layout(s: core.State, mut desk: Desk, lanes: Lanes, last: bool) {
+    if desk.save_at != 0.0 { desk.keeper.changed(desk.save_at); desk.save_at = 0.0 }
+    if desk.keeper.due(s.dock.layout, s.world.now(), last) is .Some(parcel) { lanes.send(0, .SaveLayout(move parcel)) }
+}
+
+/// After the last save: one that failed is done once more, and the settings learn that the looks are this
+/// version's. They were saved before the answer was there.
+fn end_saving(mut s: core.State, mut desk: Desk, answers: std.sync.Channel<Answer>) needs { Loop } {
+    let round = Round {}
+    while answers.try_recv() is .Ok(answer) { if answer is .Saved { well } { hear_saved(well, s.world.now(), mut desk, mut round) } }
+    if desk.keeper.due(s.dock.layout, s.world.now(), true) is .Some(parcel) { hear_saved(parcel.write(), s.world.now(), mut desk, mut round) }
+    if !round.heard.any({ m => m is .LooksSaved }) { return }
+    let none = ui.Cmds.new<core.Msg>()
+    core.update(mut s, .LooksSaved, mut none)
+    mac.save_settings(desk.saved_in, mut s.prefs)
+}
+
+/// Reads the layout file again that the disk did not give out. Until then the dock shows another one,
+/// which is never saved.
+fn read_again(s: core.State, mut desk: Desk, mut round: Round) needs { std.sys.Fs, layout.Ids } {
+    let now = s.world.now()
+    if !desk.keeper.reads_again(now) { return }
+    let found = open_layout(desk.dir, s.prefs, now, || s.dock.layout.clone())
+    let _ = desk.keeper.take(found, now)
+    if !found.stuck && !found.fresh { round.heard.push(.Dock(.Take(move found.layout))) }
+}
+
+fn open_layout(dir: str, t: prefs.Table, now: f64, start: || -> layout.Layout) -> layout.Found needs { std.sys.Fs, layout.Ids } {
+    let moved = layout.Moved { film: t.flag(prefs.FILM_MOVED), soft: t.flag(prefs.SOFT_MOVED) }
+    layout.load(dir, moved, now.to_i64(), { name => is_zone(name) }, || start())
+}
+
+/// Tells the person, in the notch, what is wrong with the layout file.
+fn trouble(title: str) -> core.Msg { .Settings(.Ask(world.tell("dock", "exclamationmark.triangle", title, "Perch tries again"))) }
+
+/// Takes in how a save went.
+fn hear_saved(well: bool, now: f64, mut desk: Desk, mut round: Round) {
+    let what = desk.keeper.heard(well, now)
+    if what.tell { round.heard.push(trouble("Your dock could not be saved")) }
+    if what.looks { round.heard.push(.LooksSaved) }
+}
+
+/// Puts the system Dock away or back as the settings say, and keeps it there.
+fn see_to_system_dock(s: core.State, mut desk: Desk, lanes: Lanes) {
+    if desk.dock_busy { return }
+    let away = s.hides_system_dock()
+    let job: Job = if desk.dock_away != .Some(away) { .SystemDock { hide: away, asked: desk.dock_away is .Some(_) } }
+        else if away && s.world.now() - desk.dock_seen >= DOCK_WATCH { .WatchSystemDock { dragging: s.dock.drag is .Some(_) } }
+        else { return }
+    desk.dock_away = .Some(away)
+    desk.dock_seen = s.world.now()
+    desk.dock_busy = lanes.send_long(move job)
+}
+
+/// The tips a window was given last.
+struct Tipped { win: core.Win, host: u64, tips: Vec<runner.TipPart> }
+
+/// Reads what macOS and the workers said since the last turn.
+fn listen(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, answers: std.sync.Channel<Answer>, mut round: Round) needs { Loop } {
+    let apps_changed = false
+    while desk.box.take() is .Some(note) {
+        if hands.note(note, s, desk.box, lanes, mut round) { continue }
+        match note.kind {
+            .AppLaunched | .AppQuit | .AppActivated | .AppHidden | .AppShown => apps_changed = true
+            .SpaceChanged => round.heard.push(.News(.Space))
+            .WillSleep => round.heard.push(.News(.Sleep))
+            .DidWake => round.heard.push(.News(.Wake))
+            .Opened => {
+                let why = mac.why_not(note)
+                if desk.opening.remove(note.tag) is .Some(path) && why is .Some(detail) { round.heard.push(.Dock(.Failed { path, detail })) }
+            }
+            .Job => {
+                if note.tag == MARK_SYSTEM_DOCK { desk.dock_busy = false }
+                if note.tag == MARK_SIGNAL { r.request_quit() }
+                if note.tag == MARK_MAC && mac_menus.event_of(note) is .Some(event) {
+                    if take_in(event, mut s.world) is .Some(news) { round.heard.push(.News(news)) }
+                }
+                if note.tag == MARK_LINK { round.heard.push(.Link(mac_menus.link_of(note))) }
+                if mac_input.heard(note) is .Some(.HotKey { number }) { hands.hot_key(note, number, s, desk.box, lanes, mut round) }
+                if note.tag == MARK_DROP { if dropped(note, mut desk.files) is .Some(msg) { round.heard.push(msg) } }
+            }
+            _ => {}
+        }
+    }
+    if apps_changed { hear_apps(mut s.world, mut round) }
+    while answers.try_recv() is .Ok(answer) {
+        match move answer {
+            .Say(msg) => round.heard.push(move msg)
+            .Painted { number, picture } => desk.gallery.take(number, picture, mut r)
+            .Saved { well } => hear_saved(well, s.world.now(), mut desk, mut round)
+        }
+    }
+}
+
+/// Reads the open apps, and says when they or the one in front changed.
+fn hear_apps(mut w: world.World, mut round: Round) needs { mac.Workspace, mac.Text } {
+    let front = w.front
+    if !see_apps(mut w) { return }
+    round.heard.push(.News(.Apps))
+    if w.front != front { round.heard.push(.News(.Front)) }
+}
+
+/// True for a folder, and for a link to one.
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let there = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { _ => return false }
+    there.kind == .Dir
+}
+
+/// What is held or let go over the bar. An app is a folder to the disk and a file to everyone else.
+/// Only the first word about a drag says what it carries, so `held` keeps whether files are among it.
+fn dropped(note: mac.Note, mut held: bool) -> Option<core.Msg> needs { mac.Value, mac.Text, std.sys.Fs } {
+    let drag = mac_menus.drag_of(note)
+    match drag.phase {
+        .Entered => { held = drag.items.any({ one => one.file != "" }); return .Some(.Dock(.Aimed { x: drag.x, y: drag.y, files: held })) }
+        .Moved => return .Some(.Dock(.Aimed { x: drag.x, y: drag.y, files: held }))
+        .Left => return .Some(.Dock(.AimLost))
+        .Dropped => {}
+    }
+    let files: Vec<str> = []
+    let folders: Vec<str> = []
+    let link = ""
+    for one in drag.items {
+        if one.file != "" {
+            let folder = is_folder(one.file)
+            if folder && !one.file.ends_with(".app") { folders.push(one.file.clone()) } else { files.push(one.file.clone()) }
+        } else if link == "" { link = one.link.clone() }
+    }
+    .Some(.Dock(.Dropped { x: drag.x, y: drag.y, files: move files, folders: move folders, link }))
+}
+
+/// What the loop does after every turn of the windows: lets the features take in what was heard,
+/// does what they ask for, and brings the windows in line with them.
+fn turn(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, answers: std.sync.Channel<Answer>) needs { Loop } {
+    let round = Round {}
+    listen(mut s, mut r, mut desk, mut hands, lanes, answers, mut round)
+    look_at_pointer(s, mut r, mut desk, mut round)
+    read_again(s, mut desk, mut round)
+    settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
+    // A window of another app can have come to the front on another screen meanwhile.
+    if s.turns != desk.turns { desk.turns = s.turns; s.world.keys_on = mac_windows.key_display() }
+    round.again = false
+    hands.keep(s, r, desk.box, desk.passage, lanes, mut round)
+    settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
+    see_to_cursor(mut s, mut r, mut desk)
+    desk.again = round.again || desk.cursor || desk.line || desk.words is .Some(_)
+    if desk.gallery.is_due(s.turns, [(win, handle_of(r, win)) for win in r.shown()]) { desk.gallery.see(mut s, mut r, lanes) }
+    save_layout(s, mut desk, lanes, false)
+    mac.save_settings(desk.saved_in, mut s.prefs)
+    see_to_system_dock(s, mut desk, lanes)
+    see_to_dock_window(s, r.window_handle(.Dock), r.is_open(.Dock), mut desk)
+    see_to_popover(handle_of(r, .Popover), mut desk)
+    see_to_card(s, handle_of(r, .Hover(.Card)), mut desk)
+    see_to_tips(r, mut desk)
+}
+
+/// Tells the state where the pointer is, while someone wants to know. The loop then wakes up for it, and
+/// nothing is drawn again when nothing changed.
+fn look_at_pointer(s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut round: Round) needs { mac_windows.Mouse } {
+    let wanted = s.needs_pointer()
+    r.set_idle_wait_ms(if wanted { LOOK_MS } else { IDLE_MS })
+    if !wanted || s.world.now() - desk.looked < LOOK_LEAST { return }
+    desk.looked = s.world.now()
+    let m = mac_windows.mouse_now()
+    round.heard.push(.Pointer { x: m.x, y: m.y, pressed: m.pressed, clicks: m.clicks })
+}
+
+/// Lets the features answer until nobody has anything to say.
+fn settle(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
+    hand_out(mut s, mut r, mut desk, mut hands, lanes, mut round)
+    while !round.heard.is_empty() {
+        let none = ui.Cmds.new<core.Msg>()
+        for msg in std.mem.replace(mut round.heard, []) {
+            hands.look_near(mut s)
+            core.update(mut s, msg.clone(), mut none)
+        }
+        hand_out(mut s, mut r, mut desk, mut hands, lanes, mut round)
+    }
+    if s.redraw { s.redraw = false; r.invalidate_all() } else { for win in s.stirred { r.invalidate(win) } }
+    s.stirred = []
+}
+
+fn area(r: ui.Rect) -> mac_menus.Area { mac_menus.Area { x: r.x.to_f64(), y: r.y.to_f64(), width: r.w.to_f64(), height: r.h.to_f64() } }
+
+/// What may be dropped on the dock.
+fn takes() -> mac_menus.Takes { mac_menus.Takes { links: true } }
+
+/// What the window library cannot do for the dock's window.
+fn see_to_dock_window(s: core.State, host: u64, open: bool, mut desk: Desk) needs { Loop } {
+    if !open { return }
+    if !desk.raised { desk.raised = mac.make_dock(host) }
+    if desk.drops is .None { desk.drops = mac_menus.take_drops(host, takes(), MARK_DROP, desk.box) }
+    if desk.passage is .Some(p) {
+        let (always, kept) = s.dock.solid(s.prefs)
+        let _ = p.set(host, mac_menus.Shape { solid: [area(always)], kept: [area(kept)], drops: takes().kinds() })
+    }
+    let out = !s.prefs.flag(prefs.DOCK_ENABLED)
+    if out != desk.dock_out {
+        desk.dock_out = out
+        let _ = if out { mac_menus.take_out(host) } else { mac_menus.bring_front(host) }
+    }
+    // A new size puts the window back over the edge, also while it is to stay below.
+    if s.dock.hidden && mac_menus.frame_of(host) is .Some(f) && f.y >= 0.0 && mac_menus.alpha_of(host) == .Some(0.0) {
+        let _ = mac_menus.set_frame(host, mac_menus.Area { y: 0.0 - f.height, ..f })
+    }
+}
+
+/// Puts the cursor into the field of the launcher, the one for the words on a picture or the line of Swoop.
+/// Without it no key does anything there.
+fn see_to_cursor(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk) needs { ui.WindowHost } {
+    if desk.words is .Some(id) {
+        let typing = s.shots.editor(id) is .Some(e) && e.sheet.editing is .Some(_)
+        if !typing || r.send(mut s, .Shots(.Editor { id }), .Woken, { mut _s, move _m, mut c => c.focus(shots.words_id()) }) { desk.words = .None }
+    }
+    if desk.line {
+        let field = hand.field_id(s.hand)
+        if !s.hand.writes() || r.send(mut s, .Hand(.Box), .Woken, { mut _s, move _m, mut c => c.focus(field) }) { desk.line = false }
+    }
+    if !desk.cursor { return }
+    if !s.palette.shown { desk.cursor = false; return }
+    let field = palette.field_id(s.palette)
+    if r.send(mut s, .Launcher(.Launcher), .Woken, { mut _s, move _m, mut c => c.focus(field) }) { desk.cursor = false }
+}
+
+/// Gives the popover round corners, a shadow and its place above everything else.
+fn see_to_popover(host: u64, mut desk: Desk) needs { Loop } {
+    if host == desk.dressed { return }
+    desk.dressed = host
+    if host == 0 { return }
+    let _ = mac_menus.set_level(host, mac_menus.LEVEL_POP_UP)
+    let _ = mac_menus.round_corners(host, film.SHEET_RADIUS.to_f64(), true)
+    let _ = mac_menus.set_shadow(host, true)
+}
+
+/// Lets clicks through beside the card, whose window is larger than what it shows.
+fn see_to_card(s: core.State, host: u64, mut desk: Desk) needs { Loop } {
+    let .Some(p) = desk.passage else { return }
+    if host != desk.card {
+        if desk.card != 0 { p.drop(desk.card) }
+        desk.card = host
+        desk.card_solid = []
+    }
+    if host == 0 { return }
+    let shape = hover_mac.shape(s.hover, s.world)
+    if shape.solid == desk.card_solid { return }
+    let _ = p.set(host, shape)
+    desk.card_solid = shape.solid.clone()
+}
+
+/// Gives the windows the tips their views ask for. A window whose tips come from the feature's own half
+/// asks for none here and is left alone.
+fn see_to_tips(r: runner.Runner<core.Win, core.Msg>, mut desk: Desk) needs { Loop } {
+    // A window that was closed and opened again has none.
+    if desk.tipped.any({ one => one.host != handle_of(r, one.win) }) { desk.tipped = [one.clone() for one in desk.tipped if one.host == handle_of(r, one.win)] }
+    for win in r.shown() {
+        let host = handle_of(r, win)
+        if host == 0 { continue }
+        let tips = r.tips(win)
+        let same = if desk.tipped.find({ one => one.win == win }) is .Some(one) { one.tips == tips } else { tips.is_empty() }
+        if same { continue }
+        let _ = mac_menus.set_tips(host, [mac_menus.Tip { x: one.place.x.to_f64(), y: one.place.y.to_f64(), width: one.place.w.to_f64(), height: one.place.h.to_f64(), text: one.text.clone() } for one in tips])
+        desk.tipped = [one.clone() for one in desk.tipped if one.win != win]
+        desk.tipped.push(Tipped { win, host, tips: move tips })
+    }
+}
+
+/// The app's windows, and what else wakes the loop.
+fn shell(s: core.State, desk: Desk, mut sh: runner.Shell<core.Win, core.Msg>) {
+    core.shell(s, mut sh)
+    sh.fd(desk.box.reader, .Woken)
+    if s.hides_system_dock() { sh.every("system dock", std.time.seconds(2), .Woken) }
+    let pace = if desk.save_at != 0.0 { 200 } else { desk.keeper.pace() }
+    if pace != 0 { sh.every("save", std.time.millis(pace), .Woken) }
+    // With all the windows there can be, one that is waited for may not come for a while.
+    if desk.again { sh.every("again", std.time.millis(if sh.items.len() < core.MOST_WINDOWS { 8 } else { 200 }), .Woken) }
+    // It is silent, too, about its own keys. They can only change while its settings are in front.
+    if s.world.front_app() is .Some(app) && app.bundle_id == SYSTEM_SETTINGS { sh.every("system keys", std.time.seconds(3), .Woken) }
+    // macOS says nothing when it takes back the right to follow the keys, so the snippets look for it.
+    if !s.clips.watched(s.prefs, s.world).is_empty() { sh.every("snippets", std.time.seconds(3), .Woken) }
+}
+
+/// What follows `name` on the command line: "" when nothing does, and none when the name is not there.
+priv fn argument(name: str) -> Option<str> needs { std.sys.Env } {
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(one) { if one == name { return .Some(std.sys.Env.arg(i + 1) ?? "") }; i += 1 }
+    .None
+}
+
+/// The two looks at the windows on ⌘ Tab without the keys: what it would list, and whether it brings the
+/// window with a number to the front.
+priv fn try_switcher() -> Option<u8> needs { Loop, std.sys.Stdio } {
+    let (lines, code) = if argument("--switcher-list") is .Some(_) { (switcher_mac.describe(), 0u8) }
+        else if argument("--switcher-go") is .Some(which) { switcher_mac.go_check(which, argument("--back") is .Some(_)) }
+        else { return .None }
+    for line in lines { std.sys.Stdio.write_out("$line\n") catch { _ => {} } }
+    .Some(code)
+}
+
+/// True when this copy was started in a terminal to print something and end.
+fn is_asked_for_lines(args: [str]) -> bool { args.any({ a => a == "--switcher-list" || a == "--switcher-go" }) || updates.command(args) is .Some(.Check | .Verify { .. } | .Install { .. } | .Relaunch { .. }) }
+
+/// Whether the stills of the displays have all of their pixels, without showing or saving anything.
+priv fn try_freezing() -> u8 needs { Loop, std.sys.Stdio } {
+    let (lines, code) = shots_mac.freeze_check(mac_windows.displays())
+    for line in lines { std.sys.Stdio.write_out("$line\n") catch { _ => {} } }
+    code
+}
+
+/// The looks of the cleaner, and the question which updates there are, without a window. They list, and say yes
+/// to nothing.
+priv fn try_cleaner() -> Option<u8> needs { Loop, std.sys.Stdio } {
+    let words: Vec<str> = []
+    while std.sys.Env.arg(words.len()) is .Some(word) { words.push(word) }
+    if sweeper.check_in(words) is .None { return .None }
+    let id = mac.own_bundle_id()
+    let w = world.World.new(seconds())
+    look_around(mut w, own_folder())
+    let table = mac.load_settings(if id == "" { BUNDLE_ID } else { id })
+    let told = mac.pooled({ => sweeper_mac.check(words, table, w) })?
+    std.sys.Stdio.write_out(told.text) catch { _ => {} }
+    for note in told.notes { std.sys.Stdio.eprintln(note) }
+    .Some(told.code)
+}
+
+/// Where Perch keeps what is its own.
+fn own_folder() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Perch" }
+
+/// The windows from the first to the last, with all that is heard and asked for meanwhile. The `lanes` are
+/// closed at the end, so the workers finish what is waiting and stop.
+fn live(mut s: core.State, mut desk: Desk, move lanes: Lanes, answers: std.sync.Channel<Answer>, keys: mac.Turn, unread: bool) needs { Loop } {
+    let r = runner.Runner.open<core.Win, core.Msg>()
+    r.hairline = film.RULE_INK
+    let round = Round {}
+    let hands = Hands.start(s, desk.box, keys, lanes, mut round)
+    round.heard.push(.News(.Started))
+    for id in wanted() { round.heard.push(.Run(id.clone())) }
+    if unread { round.heard.push(trouble("Your dock could not be read")) }
+    settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
+    while r.next(mut s, { s, mut sh => shell(s, desk, mut sh) }, core.draw, { mut s, move m, mut c => s.world.here.now = seconds(); hands.look_near(mut s); core.update(mut s, move m, mut c) }) {
+        s.world.here.now = seconds()
+        mac.pooled() { turn(mut s, mut r, mut desk, mut hands, lanes, answers) }
+    }
+    // The last words: what is not saved yet goes to the workers before they end. What was typed a moment
+    // ago may not have been heard yet.
+    listen(mut s, mut r, mut desk, mut hands, lanes, answers, mut round)
+    round.heard.push(.News(.Quitting))
+    settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
+    save_layout(s, mut desk, lanes, true)
+    mac.save_settings(desk.saved_in, mut s.prefs)
+    hands.end(s)
+    if desk.passage is .Some(p) { p.stop() }
+    // Nobody answers the windows any more.
+    r.close()
+    Lanes.close(move lanes, s.hides_system_dock())
+}
+
+/// The workers, around the life of the windows. It is apart from `run` and from `live`, because the compiler
+/// does not take so many channels and tasks in one function with the rest.
+fn staffed(mut s: core.State, mut desk: Desk, unread: bool) needs { Loop } {
+    let box = desk.box
+    let first = std.sync.Channel.new<Job>(0)
+    let second = std.sync.Channel.new<Job>(0)
+    let third = std.sync.Channel.new<Job>(0)
+    let fourth = std.sync.Channel.new<Job>(0)
+    let fifth = std.sync.Channel.new<Job>(0)
+    let slow = std.sync.Channel.new<Job>(0)
+    let texts = std.sync.Channel.new<Job>(0)
+    let launches = std.sync.Channel.new<Job>(0)
+    let hunts = std.sync.Channel.new<Job>(0)
+    let scripts = std.sync.Channel.new<Job>(0)
+    let talk = std.sync.Channel.new<Job>(0)
+    let sessions = std.sync.Channel.new<Job>(0)
+    let windows = std.sync.Channel.new<Job>(0)
+    let moves = std.sync.Channel.new<Job>(0)
+    let swoops = std.sync.Channel.new<Job>(0)
+    let requests = std.sync.Channel.new<Job>(0)
+    let sweep = std.sync.Channel.new<Job>(0)
+    let scans = std.sync.Channel.new<Job>(0)
+    let trash = std.sync.Channel.new<Job>(0)
+    let swaps = std.sync.Channel.new<Job>(0)
+    let answers = std.sync.Channel.new<Answer>(0)
+    // Swoop and the worker that types never have the keys at once.
+    let keys = mac.Turn.new()
+    scope {
+        let one = fork { work(first, answers, box) }
+        let two = fork { work(second, answers, box) }
+        let three = fork { work(third, answers, box) }
+        let four = fork { work(fourth, answers, box) }
+        let five = fork { work(fifth, answers, box) }
+        let typist = fork { work(texts, answers, box, keys) }
+        let long = fork { crew(slow, answers, box) }
+        let launching = fork { launcher_crew(launches, scripts, hunts, answers, box) }
+        let lasting = fork { session_crew(talk, sessions, answers, box) }
+        let reaching = fork { reach_crew(windows, moves, swoops, requests, answers, box) }
+        let sweeping = fork { sweep_crew(sweep, scans, answers, box) }
+        let mover = fork { moving_crew(trash, swaps, answers, box) }
+        let lanes = Lanes {
+            one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink(), typing: texts.sink()
+            launcher: launches.sink(), hunts: hunts.sink(), scripts: scripts.sink(), talk: talk.sink(), sessions: sessions.sink()
+            windows: windows.sink(), moves: moves.sink(), hand: swoops.sink(), requests: requests.sink()
+            sweep: sweep.sink(), scans: scans.sink(), trash: trash.sink(), swaps: swaps.sink()
+        }
+        live(mut s, mut desk, move lanes, answers, keys, unread)
+        let patience = Patience { looks: FILE_LOOKS }
+        while !(one.is_finished() && two.is_finished() && three.is_finished() && four.is_finished() && five.is_finished() && typist.is_finished() && mover.is_finished()) && patience.holds() {}
+        let well = patience.looks != 0
+        if !well {
+            // The one for the sound saves nothing.
+            save_rest(first, box)
+            save_rest(second, box)
+            save_rest(third, box)
+            save_rest(fourth, box)
+        }
+        end_saving(mut s, mut desk, answers)
+        // Nobody else sees to the system Dock now.
+        if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
+        patience.looks = if well { LAST_LOOKS } else { 0 }
+        while !(long.is_finished() && launching.is_finished() && lasting.is_finished() && reaching.is_finished() && sweeping.is_finished()) && patience.holds() {}
+        // What waits behind a question of macOS about the Keychain.
+        if !reaching.is_finished() { save_rest(swoops, box) }
+        // What still goes on does so by itself, or has to end with Perch.
+        if patience.looks == 0 { std.sys.Process.exit(0) }
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+        std.tasks.Task.join_ok(move four)
+        std.tasks.Task.join_ok(move five)
+        std.tasks.Task.join_ok(move typist)
+        std.tasks.Task.join_ok(move long)
+        std.tasks.Task.join_ok(move launching)
+        std.tasks.Task.join_ok(move lasting)
+        std.tasks.Task.join_ok(move reaching)
+        std.tasks.Task.join_ok(move sweeping)
+        std.tasks.Task.join_ok(move mover)
+    }
+    std.sync.Channel.release(move first)
+    std.sync.Channel.release(move second)
+    std.sync.Channel.release(move third)
+    std.sync.Channel.release(move fourth)
+    std.sync.Channel.release(move fifth)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move texts)
+    std.sync.Channel.release(move launches)
+    std.sync.Channel.release(move hunts)
+    std.sync.Channel.release(move scripts)
+    std.sync.Channel.release(move talk)
+    std.sync.Channel.release(move sessions)
+    std.sync.Channel.release(move windows)
+    std.sync.Channel.release(move moves)
+    std.sync.Channel.release(move swoops)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move sweep)
+    std.sync.Channel.release(move scans)
+    std.sync.Channel.release(move trash)
+    std.sync.Channel.release(move swaps)
+    std.sync.Channel.release(move answers)
+}
+
+/// What does without a window of ours and without a license: the talk of an assistant with the Perch that
+/// runs, and the looks for those who build it. None of them changes anything.
+priv fn answered() -> Option<u8> needs { Loop, std.sys.Stdio } {
+    // An assistant started this copy to talk to the one that runs.
+    if argument("--mcp") is .Some(_) { return .Some(assistant_mac.serve_assistant()) }
+    if argument("--freeze-check") is .Some(_) { return .Some(try_freezing()) }
+    try_cleaner()
+}
+
+/// The start, in an order that matters. Nothing of the settings or the layout is read while the copy before
+/// this one may still write them, and nothing of Perch is there before its license is.
+fn run() -> u8 needs { Loop, std.sys.Stdio } {
+    if answered() is .Some(code) { return code }
+    let box = mac.Inbox.open() catch { _ => return 1 }
+    // macOS tells both only while the first window of the program opens, and that can be the one of the license.
+    let heard = welcome_mac.listen(door(core.WELCOME, box))
+    let links = mac_menus.take_links(MARK_LINK, box)
+    let code = admitted(box)
+    if links is .Some(door) { door.close() }
+    heard.stop()
+    code
+}
+
+/// The place of the one Perch, and its license.
+priv fn admitted(box: mac.Inbox) -> u8 needs { Loop, std.sys.Stdio } {
+    let args = welcome_mac.arguments()
+    // First the copy that an update replaced has to be gone, or this one would take it for the one that runs.
+    if !welcome_mac.take_over(args) || welcome_mac.is_probe(args) { return 0 }
+    let id = mac.own_bundle_id()
+    let table = mac.load_settings(if id == "" { BUNDLE_ID } else { id })
+    let saved_in: Option<mac.Obj> = if id == "" { .None } else { mac.defaults() }
+    let seat = welcome_mac.Seat.find(own_folder())
+    if welcome_mac.license_lines(args, seat, mut table, saved_in) is .Some(code) { return code }
+    // The Perch that is there already shows its settings then. What a terminal asks for is answered beside it.
+    if !is_asked_for_lines(args) && berth_mac.is_second_copy() { return 0 }
+    // It is never seen, and without it no field of Perch knows ⌘C and ⌘V.
+    let _ = mac_menus.install_main_menu()
+    // While it is locked only the license window is there, and the system Dock. Nothing when the person quits.
+    let .Some(paid) = welcome_mac.license_to_start(seat, mut table, saved_in) else {
+        // The system Dock is back by now. What a run that was cut off had set elsewhere goes back here, unless
+        // another Perch holds it: what a terminal asks for comes this far beside one.
+        if !berth_mac.is_second_copy() { tweaks_mac.give_back_left(own_folder()) }
+        return 0
+    }
+    if try_switcher() is .Some(code) { return code }
+    if welcome_mac.update_lines(args) is .Some(code) { return code }
+    unlocked(box, move table, saved_in, move paid)
+}
+
+/// Perch itself.
+priv fn unlocked(box: mac.Inbox, move table: prefs.Table, saved_in: Option<mac.Obj>, move paid: license.License) -> u8 needs { Loop } {
+    let dir = own_folder()
+    let found = open_layout(dir, table, seconds(), || first_layout(table))
+    let keeper = layout.Keeper.at(dir)
+    let unread = keeper.take(found, seconds())
+    // What older versions left behind, once. It waits for a start on which the layout can be read.
+    let healed = if found.stuck { welcome.Healed {} } else { welcome.heal(mut table, mut found.layout, dir) }
+    let s = core.State.new(move table, move found.layout)
+    s.welcome = welcome.State.new(move paid, mac.own_version())
+    let desk = Desk { box, dir: dir.clone(), saved_in, keeper, passage: mac_menus.follow_pointer() }
+    if healed.moved_tiles { desk.save_at = seconds() + SAVE_DELAY }
+    s.world.here.now = seconds()
+    look_around(mut s.world, dir)
+    mac.watch_workspace(box)
+    let _ = mac_menus.watch_mac(EVENTS, MARK_MAC, box)
+    let signals = mac_menus.watch_signals(MARK_SIGNAL, box)
+    mac.be_accessory()
+
+    staffed(mut s, mut desk, unread)
+    mac_menus.SignalWatch.stop(move signals)
+    0
+}
+
+/// What to start with, from `--run ID` on the command line: an id of `core.State.run`.
+fn wanted() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(word) {
+        i += 1
+        if word == "--run" && std.sys.Env.arg(i) is .Some(id) { out.push(id); i += 1 }
+    }
+    out
+}
+
+/// The apps kept by an early version, or those of the system Dock.
+fn first_layout(t: prefs.Table) -> layout.Layout needs { mac.Defaults, mac.Value, mac.Text, mac.Apps, layout.Ids } {
+    let apps = t.words(prefs.PINNED)
+    if apps.is_empty() { apps = mac.dock_apps() }
+    layout.first(apps, layout.Extras { shortcuts: t.flag(prefs.SHOW_SHORTCUTS), shelf: t.flag(prefs.SHOW_SHELF), trash: t.flag(prefs.SHOW_TRASH) })
+}
+
+/// True for the name of a time zone, as macOS lists them.
+fn is_zone(name: str) -> bool needs { std.sys.Fs } {
+    if name == "" || name.contains("..") || name.starts_with("/") { return false }
+    std.sys.Fs.exists("/usr/share/zoneinfo/${name}") catch { _ => false }
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.Unsafe, std.tasks.Tasks = std.tasks.PoolTasks
+        Mac, mac_windows.Helpers
+        // It calls Accessibility by address, and such a layer can only be provided here.
+        hand_mac.Sights = hand_mac.SightsLive
+        layout.Ids = layout.Ids.Live, ui.WindowHost
+    } { run() }
+}

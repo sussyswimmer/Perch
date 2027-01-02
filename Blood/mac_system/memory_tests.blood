@@ -1,0 +1,14 @@
+namespace mac_system
+
+priv fn sample() -> [u8; 8] { [1u8, 2u8, 0u8, 0u8, 80u8, 101u8, 0u8, 9u8] }
+
+test "numbers are read low byte first and stop at the end" {
+    assert whole_at(sample(), 0, 4) == 513
+    assert u32_at(sample(), 0) == 513
+    assert whole_at(sample(), 6, 4) == 0
+}
+
+test "a fixed field ends at its first zero" {
+    assert field_text(sample(), 4, 4) == "Pe"
+    assert field_text(sample(), 7, 40) == "\t"
+}

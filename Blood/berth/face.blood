@@ -1,0 +1,91 @@
+/// A dock of another display as the dock's own code draws and measures it.
+namespace berth
+
+/// Wider than any bar. The icons of these docks keep the size that is set, however narrow the display:
+/// only the first dock makes them smaller to fit.
+priv const ROOM: f32 = 100000.0
+
+/// The Space a display shows, or nothing until it was given one.
+pub fn Berth.space(b: Berth, d: dock.State) -> Option<layout.Space> { d.layout.on_display(b.key) }
+
+/// The dock with this display's Space alone. It is never edited here and keeps its own colors whatever
+/// plays, and a music tile stays when nothing does.
+pub fn Berth.face(b: Berth, d: dock.State) -> Option<dock.State> {
+    let .Some(space) = b.space(d) else { return .None }
+    .Some(dock.State {
+        layout: layout.Layout { spaces: [space], current: 0, displays: std.BTreeMap.new() }
+        running: d.running.clone(), front: d.front.clone(), launching: d.launching.clone(), bundles: d.bundles.clone()
+        names: d.names.clone(), own_icons: d.own_icons.clone(), still: d.still, playing: true
+        screen: ui.Size { w: ROOM, h: b.screen.h.to_f32() }, hidden: b.hidden, over: b.over.clone(), aim: b.aim.clone()
+    })
+}
+
+/// The settings as these docks read them: no keys for the Spaces above the bar and no apps without a tile
+/// on it, and a name over every app, as no windows are shown there.
+pub fn face_prefs(p: prefs.Table) -> prefs.Table {
+    let out = p.clone()
+    for f in [prefs.SHOW_SPACES, prefs.SHOW_RUNNING, prefs.PREVIEWS] { out.set_flag(f, false) }
+    out
+}
+
+/// A dock measured: how it is drawn, its window on the screen while it is up, and how much of each side
+/// the display has no room for.
+pub struct Measured { pub face: dock.State, pub prefs: prefs.Table, pub window: place.Rect, pub full: ui.Size, pub cut: f32 }
+
+pub fn Berth.measured(b: Berth, d: dock.State, p: prefs.Table) -> Option<Measured> {
+    let .Some(face) = b.face(d) else { return .None }
+    let own = face_prefs(p)
+    let full = face.window_size(own)
+    let w = full.w.to_f64().min(b.screen.w)
+    let window = place.Rect { x: b.screen.x + (b.screen.w - w) / 2.0, y: b.screen.y, w, h: full.h.to_f64() }
+    .Some(Measured { face: move face, prefs: move own, window, full, cut: ((full.w.to_f64() - w) / 2.0).to_f32() })
+}
+
+/// A part of the full bar, in its window from the upper left.
+priv fn Measured.in_window(m: Measured, r: ui.Rect) -> ui.Rect { ui.Rect { x: r.x - m.cut, ..r } }
+
+/// A part of the window on the screen.
+priv fn Measured.on_screen(m: Measured, r: ui.Rect) -> place.Rect {
+    let it = m.in_window(r)
+    place.Rect { x: m.window.x + it.x.to_f64(), y: m.window.far() - (it.y + it.h).to_f64(), w: it.w.to_f64(), h: it.h.to_f64() }
+}
+
+/// The parts of the window that take clicks: always, and only while the pointer comes from there.
+pub fn Measured.solid(m: Measured) -> (ui.Rect, ui.Rect) {
+    let (always, kept) = m.face.solid(m.prefs)
+    (m.in_window(always), m.in_window(kept))
+}
+
+/// The piece of the bar under a point of the window.
+pub fn Measured.piece_at(m: Measured, x: f64, y: f64) -> Option<dock.Place> { m.face.piece_at(m.prefs, x + m.cut.to_f64(), y) }
+
+/// The bar as the other features see the first one, with every tile where it stands on the screen.
+pub fn Berth.bar(b: Berth, d: dock.State, p: prefs.Table) -> Option<world.Bar> {
+    let .Some(m) = b.measured(d, p) else { return .None }
+    let (pieces, bar, radius) = m.face.pieces(m.prefs)
+    .Some(world.Bar {
+        rect: m.on_screen(bar), radius, side: m.face.icon_size(m.prefs), look: .Some(m.face.look())
+        spots: [spot(d, one, m.on_screen(one.rect)) for one in pieces]
+        over: b.over.clone(), aim: b.aim.clone(), away: b.hidden, busy: d.editing || d.drag is .Some(_)
+    })
+}
+
+priv fn spot(d: dock.State, one: dock.Piece, rect: place.Rect) -> world.Spot {
+    let out = world.Spot { id: one.id.clone(), kind: one.kind, path: one.path.clone(), rect }
+    // Before the app behind the path was looked up there is only the path, and that is no name.
+    if one.kind == .App && d.names.contains(one.path) { out.bundle_id = d.bundle(one.path); out.name = d.name(one.path) }
+    out
+}
+
+/// The bars of all these docks.
+pub fn State.bars(s: State, d: dock.State, p: prefs.Table) -> Vec<world.Bar> {
+    let out: Vec<world.Bar> = []
+    for b in s.docks { if b.bar(d, p) is .Some(one) { out.push(one) } }
+    out
+}
+
+/// The tiles a window shows, whose pictures have to be there.
+pub fn tiles(win: Win, s: State, d: dock.State) -> Vec<layout.Tile> {
+    let Win.Dock(display) = win
+    if s.on(display) is .Some(b) && b.space(d) is .Some(space) { space.tiles } else { [] }
+}

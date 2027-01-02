@@ -1,0 +1,125 @@
+/// The recorder. What was said lies in memory, and for the moment the helper needs to read it in one
+/// file in this person's folder for temporary files. Nothing of it is kept or logged.
+namespace dictate_mac
+
+/// The take that runs, and the files that wait for the helper.
+struct Deck {
+    /// The box of the recording, or 0.
+    tape: u64 = 0
+    files: Vec<str> = []
+    /// A file is being written.
+    writes: bool = false
+    /// Perch ends. Nothing is recorded or written any more.
+    closed: bool = false
+}
+
+/// Only this person may read a recording.
+priv const PRIVATE: u32 = 0o600
+/// So many samples are turned into bytes at a time.
+priv const PIECE: u64 = 16_384
+
+/// Switches the microphone on. What went wrong comes back.
+fn record(deck: u64, take: u64, box: mac.Inbox, tag: u32) -> Option<dictate.Msg> needs { Work, std.Unsafe } {
+    let _ = stop_tape(take_tape(deck))
+    if held<Deck, bool>(deck, { mut d => d.closed }) ?? true { return .None }
+    let tape = match mac_sound.start_recording(box, tag) {
+        .Ok(r) => box_of<mac_sound.Recording>(move r)
+        .Err(why) => return .Some(.NotStarted { take, why })
+    }
+    // Perch may have ended meanwhile, and then nobody would switch the microphone off again.
+    let kept = held<Deck, bool>(deck, { mut d => if !d.closed { d.tape = tape }; !d.closed }) ?? false
+    if !kept { let _ = stop_tape(tape) }
+    .None
+}
+
+priv fn take_tape(deck: u64) -> u64 needs { mac_input.Threads } { held<Deck, u64>(deck, { mut d => std.mem.replace(mut d.tape, 0) }) ?? 0 }
+
+/// Switches the microphone off and gives what it heard.
+priv fn stop_tape(tape: u64) -> Vec<f32> needs { RecorderEnd, std.Unsafe } {
+    match std.hot.try_box_take<mac_sound.Recording>(tape) { .Some(r) => mac_sound.stop_recording(move r), .None => [] }
+}
+
+/// The take is thrown away.
+fn drop_take(deck: u64) needs { RecorderEnd, mac_input.Threads, std.Unsafe } { let _ = stop_tape(take_tape(deck)) }
+
+/// How loud it is now, while a take runs.
+fn level_of(deck: u64) -> Option<f64> needs { std.Unsafe } {
+    let tape = std.hot.try_with_box<Deck, u64>(deck, { d => d.tape }) ?? 0
+    std.hot.try_with_box<mac_sound.Recording, f64>(tape, { r => mac_sound.recording_level(r).to_f64() })
+}
+
+/// Ends the take. One that is long enough lies in a file of `folder` after that, for the helper.
+fn finish(deck: u64, take: u64, folder: str) -> dictate.Msg needs { Work, std.Unsafe } {
+    let sound = stop_tape(take_tape(deck))
+    keep_take(deck, take, sound, "${folder}/perch-dictation-${layout.Ids.next()}.f32")
+}
+
+fn keep_take(deck: u64, take: u64, sound: [f32], file: str) -> dictate.Msg needs { mac_input.Threads, std.sys.Fs } {
+    let samples = sound.len()
+    let may = samples >= dictate.FEWEST_SAMPLES && (held<Deck, bool>(deck, { mut d =>
+        d.writes = !d.closed
+        if d.writes { d.files.push(file.clone()) }
+        d.writes
+    }) ?? false)
+    if !may { return .Recorded { take, samples: std.num.min(samples, dictate.FEWEST_SAMPLES - 1), file: "", trouble: "" } }
+    let trouble = save_sound(file, sound)
+    let _ = held<Deck, ()>(deck, { mut d => d.writes = false })
+    match trouble {
+        .None => .Recorded { take, samples, file: file.clone(), trouble: "" }
+        .Some(why) => {
+            forget_file(deck, file)
+            .Recorded { take, samples, file: "", trouble: "The recording could not be saved for a moment. ${why}" }
+        }
+    }
+}
+
+/// The samples as the helper reads them: 32-bit floats, the lowest byte first, one after the other. The file
+/// is there whole or not at all. Gives what went wrong. Also for Swoop, whose takes the same helper reads.
+pub fn save_sound(path: str, sound: [f32]) -> Option<str> needs { std.sys.Fs } {
+    let file = std.sys.AtomicFile.create(path, PRIVATE) catch { e => return .Some("${std.sys.IoKind.message(e.kind)}.") }
+    let at: u64 = 0
+    while at < sound.len() {
+        let next = std.num.min(at + PIECE, sound.len())
+        file.write_all(bytes_of(sound[at..next])) catch { e => {
+            std.sys.AtomicFile.abort(move file)
+            return .Some("${std.sys.IoKind.message(e.kind)}.")
+        } }
+        at = next
+    }
+    std.sys.AtomicFile.commit(move file) catch { e => return .Some("${std.sys.IoKind.message(e.kind)}.") }
+    .None
+}
+
+fn bytes_of(sound: [f32]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for s in sound {
+        let bits = s.to_bits()
+        for shift in [0u32, 8, 16, 24] { out.push(((bits >> shift) & 0xFF).to_u8()) }
+    }
+    out
+}
+
+/// The helper has read it, or nobody will. Only a file that was written here is taken away.
+fn forget_file(deck: u64, file: str) needs { mac_input.Threads, std.sys.Fs } {
+    let ours = held<Deck, bool>(deck) { mut d =>
+        let there = d.files.any({ one => one == file })
+        d.files.retain({ one => one != file })
+        there
+    } ?? false
+    if ours { std.sys.Fs.remove(file) catch { _ => {} } }
+}
+
+/// Perch ends: the microphone goes off, and no recording stays on the disk.
+fn close_deck(deck: u64) needs { RecorderEnd, mac_input.Threads, std.sys.Fs, std.Unsafe } {
+    let _ = held<Deck, ()>(deck, { mut d => d.closed = true })
+    drop_take(deck)
+    clear_files(deck)
+}
+
+/// Lets no file come any more, and takes away those that are there, also the one that is being written.
+fn clear_files(deck: u64) needs { mac_input.Threads, std.sys.Fs } {
+    let _ = held<Deck, ()>(deck, { mut d => d.closed = true })
+    wait_while({ || held<Deck, bool>(deck, { mut d => d.writes }) ?? false })
+    let left = held<Deck, Vec<str>>(deck, { mut d => std.mem.replace(mut d.files, []) }) ?? []
+    for file in left { std.sys.Fs.remove(file) catch { _ => {} } }
+}

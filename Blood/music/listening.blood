@@ -1,0 +1,75 @@
+/// A local record of what played for thirty seconds or more, for the numbers of the week.
+namespace music
+
+/// The track that is being listened to, until it is written.
+pub struct Session {
+    key: str = ""
+    title: str = ""
+    artist: str = ""
+    started: f64 = 0.0
+    seconds: f64 = 0.0
+    /// When the seconds were last added up.
+    last: f64 = 0.0
+}
+
+/// One row of the record. `started` is in seconds since 1970.
+@derive(Eq, Show)
+pub struct Play { pub title: str, pub artist: str, pub started: f64, pub seconds: f64 }
+
+@derive(Eq, Show)
+pub struct Heard { pub name: str, pub seconds: f64 }
+
+/// The numbers of a week.
+@derive(Eq, Show)
+pub struct Week { pub artists: Vec<Heard> = [], pub tracks: Vec<Heard> = [], pub total: f64 = 0.0 }
+
+/// A track has to play this long to count.
+priv const LEAST: f64 = 30.0
+/// The most seconds that count at once: what is over it was sleep.
+priv const MOST: f64 = 10.0
+
+/// Counts on. The answer is the track that just ended, when it played long enough.
+fn Session.step(mut s: Session, key: str, m: world.Media, is_on: bool, now: f64) -> Option<Play> {
+    // Switched off in the settings: the track under way is written if it counts, then nothing more.
+    let wanted = if is_on { key.clone() } else { "" }
+    let out: Option<Play> = .None
+    if wanted != s.key {
+        out = s.close()
+        s.key = wanted
+        s.title = m.title.clone()
+        s.artist = m.artist.clone()
+        s.started = now
+    } else if wanted != "" && m.playing {
+        s.seconds += (now - s.last).clamp(0.0, MOST)
+    }
+    s.last = now
+    out
+}
+
+/// What is left to write, and a fresh start.
+fn Session.close(mut s: Session) -> Option<Play> {
+    let seconds = s.seconds
+    s.seconds = 0.0
+    if seconds < LEAST || s.title == "" { .None } else { .Some(Play { title: s.title.clone(), artist: s.artist.clone(), started: s.started, seconds }) }
+}
+
+/// Where a week starts and ends, the one that runs (0) or one before. Weeks start on Monday.
+pub fn week_of(here: almanac.Here, back: i64) -> (f64, f64) {
+    let today = almanac.wall(here.zone, here.now).day
+    let monday = today - (almanac.week_day(today) + 5) % 7 - 7 * back
+    (almanac.instant(here.zone, monday, 0).to_f64(), almanac.instant(here.zone, monday + 7, 0).to_f64())
+}
+
+/// A length of time in hours and minutes.
+pub fn span(seconds: f64) -> str {
+    let minutes = (seconds / 60.0).floor().to_i64()
+    if minutes >= 60 { "${minutes / 60}h ${minutes % 60}m" } else { "${minutes}m" }
+}
+
+/// The record, as the Swift app keeps it.
+pub const LOG_FILE: str = "listening.db"
+pub const LOG_TABLE: str = "CREATE TABLE IF NOT EXISTS plays(title TEXT, artist TEXT, started REAL, seconds REAL)"
+pub const LOG_ADD: str = "INSERT INTO plays VALUES (?, ?, ?, ?)"
+pub const LOG_ARTISTS: str = "SELECT artist, SUM(seconds) AS s FROM plays WHERE started >= ? AND started < ? GROUP BY artist ORDER BY s DESC LIMIT 5"
+pub const LOG_TRACKS: str = "SELECT title || ' · ' || artist, SUM(seconds) AS s FROM plays WHERE started >= ? AND started < ? GROUP BY title, artist ORDER BY s DESC LIMIT 5"
+pub const LOG_TOTAL: str = "SELECT 'all', IFNULL(SUM(seconds), 0) FROM plays WHERE started >= ? AND started < ?"

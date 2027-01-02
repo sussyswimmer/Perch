@@ -1,0 +1,44 @@
+/// Made-up content for pictures of Perch that are taken without a player.
+namespace tracks
+
+/// A cover of `side` pixels, as rows of red, green, blue and alpha: a warm gradient with the outlines of
+/// a few discs.
+pub fn demo_cover(side: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let scale = 600.0 / side.to_f64()
+    let discs: [(f64, f64, f64, [f64; 3]); 3] = [(300.0, 350.0, 250.0, [1.0, 0.86, 0.3]), (340.0, 350.0, 180.0, [1.0, 0.68, 0.5]), (380.0, 350.0, 110.0, [1.0, 0.5, 0.7])]
+    for row in 0..side {
+        for column in 0..side {
+            let (x, y) = ((column.to_f64() + 0.5) * scale, (row.to_f64() + 0.5) * scale)
+            // The gradient runs down and a little to the right, from orange to purple.
+            let t = (((x - 300.0) * 0.5 + (y - 300.0) * 0.866) / 819.6 + 0.5).clamp(0.0, 1.0)
+            let ink = [0.98 + (0.36 - 0.98) * t, 0.42 + (0.12 - 0.42) * t, 0.24 + (0.5 - 0.24) * t]
+            for d in discs {
+                let (cx, cy, r, c) = d
+                if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r { for i in 0..3 { ink[i] = ink[i] + (c[i] - ink[i]) * 0.55 } }
+            }
+            for i in 0..3 { out.push((ink[i] * 255.0).round().clamp(0.0, 255.0).to_u8()) }
+            out.push(255u8)
+        }
+    }
+    out
+}
+
+/// The colour that cover has on average.
+pub const DEMO_TINT: layout.Rgb = layout.Rgb { r: 0.83, g: 0.43, b: 0.39 }
+
+/// A track that plays. `cover` is whatever holds `demo_cover`.
+pub fn demo_now(at: f64, cover: Option<world.Held>) -> Now {
+    let lines: Vec<Line> = []
+    for text in ["A slow tide under glass", "counts the hours back to shore", "and nothing here is heavy", "nothing here at all", "let the quiet carry"] {
+        lines.push(Line { at: 100.0 + 15.0 * lines.len().to_f64(), text: text.clone() })
+    }
+    Now {
+        media: world.Media {
+            loaded: true, playing: true, title: "Weightless", artist: "Marconi Union", album: "Ambient Transmissions", app: SPOTIFY
+            length: 485.0, at: 131.0, as_of: at, cover, tint: .Some(DEMO_TINT)
+        }
+        shuffle: true
+        lyrics: Lyrics { finding: .Synced, lines }
+    }
+}

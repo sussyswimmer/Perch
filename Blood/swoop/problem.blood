@@ -1,0 +1,21 @@
+/// What a person reads when a service refuses.
+namespace swoop
+
+/// `detail` is what the service itself said, when it said something.
+pub fn problem(service: Service, status: i64, detail: Option<str>) -> str {
+    let name = service.title()
+    match status {
+        401 => "$name did not accept the API key. Check it in Settings, Swoop."
+        402 => if service == .Openai {
+            "The OpenAI account behind the key has no credit left, or has reached its limit. A ChatGPT plan does not pay for this."
+        } else { "The $name account has no credit left." }
+        403 => "$name refused the request: ${detail ?? "the key may not have access to this model."}"
+        404 => "This key cannot use the model. Choose another one in Settings, Swoop."
+        413 => TOO_LONG
+        429 => "$name is limiting requests for this key. Try again in a moment."
+        code if code >= 500 && code <= 599 => "$name is busy right now. Try again in a moment."
+        _ => match detail { .Some(said) => "$name answered with an error ($status): $said", .None => "$name answered with an error ($status)." }
+    }
+}
+
+const TOO_LONG: str = "This has become too long to go on with. Ask again to begin anew."

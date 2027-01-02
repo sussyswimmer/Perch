@@ -1,0 +1,13 @@
+/// What a caller provides to use this package.
+namespace mac_sound
+
+/// For a worker: everything that waits. Two things are provided beside it: `std.Unsafe`, with which
+/// the mixer and the recorder reach the memory they share with macOS, and a `std.sys.Process` for
+/// `headphone_battery`.
+pub layer Worker = {
+    Hal, Ear, Process, Camera, Memory, Mixer, Taps, Microphone, SoundFile, Problem, Script, Automation, KeyEvent,
+    mac.Value, mac.Text, mac.Pipe, mac.Pool, mac.Queue, mac.Loader, mac.Class, mac.Workspace, objc.Runtime
+}
+
+/// For the loop: the same, and what only the loop may do.
+pub layer All = { Worker, Chime, Looper, Consent, KeyWatch, objc.BlockSys, objc.DarwinBlockRuntime }

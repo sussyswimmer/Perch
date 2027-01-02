@@ -1,0 +1,111 @@
+/// The listening log: the file of the Swift app, through the SQLite that comes with macOS. Its table and
+/// its questions stand in `music`.
+namespace music_mac
+
+pub shareable extern service Sqlite {
+    fn open(path: std.ffi.CStr, mut db: Option<Db>, flags: i32, system: Option<std.ffi.CStr>) -> i32 = "sqlite3_open_v2"
+    fn close(db: Db) -> i32 = "sqlite3_close"
+    fn set_patience(db: Db, millis: i32) -> i32 = "sqlite3_busy_timeout"
+    fn prepare(db: Db, sql: std.ffi.CStr, size: i32, mut made: Option<Question>, rest: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_prepare_v2"
+    fn put_text(q: Question, at: i32, text: std.ffi.CStr, size: i32, keeper: i64) -> i32 = "sqlite3_bind_text"
+    fn put_number(q: Question, at: i32, x: f64) -> i32 = "sqlite3_bind_double"
+    fn step(q: Question) -> i32 = "sqlite3_step"
+    fn text(q: Question, column: i32) -> Option<std.ffi.CStr> = "sqlite3_column_text"
+    fn number(q: Question, column: i32) -> f64 = "sqlite3_column_double"
+    fn finish(q: Question) -> i32 = "sqlite3_finalize"
+}
+
+/// An open file.
+@repr(transparent) @derive(Copy, Eq)
+pub struct Db { priv raw: u64 }
+
+/// A question that was made ready.
+@repr(transparent) @derive(Copy, Eq)
+pub struct Question { priv raw: u64 }
+
+priv const OK: i32 = 0
+priv const ROW: i32 = 100
+priv const DONE: i32 = 101
+/// Reading, writing, and making the file when there is none.
+priv const READ_WRITE_CREATE: i32 = 6
+/// SQLite keeps a copy of the text.
+priv const COPY: i64 = -1
+/// How long to wait for another program that is writing, in milliseconds.
+priv const PATIENCE: i32 = 800
+
+/// A value to put in the place of a question mark.
+enum Value { Text(str), Number(f64) }
+
+/// Opens the log in this folder, which is made with it. Close it again with `close_log`.
+fn open_log(dir: str) -> Option<Db> needs { Sqlite, std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) catch { _ => {} }
+    let db: Option<Db> = .None
+    let code = provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str("${dir}/${music.LOG_FILE}") catch { _ => return .None }
+        Sqlite.open(path, mut db, READ_WRITE_CREATE, .None)
+    }
+    // SQLite hands over a file that it could not open, too, so that it can be asked why.
+    let .Some(d) = db else { return .None }
+    if code != OK { let _ = Sqlite.close(d); return .None }
+    let _ = Sqlite.set_patience(d, PATIENCE)
+    let _ = tell(d, music.LOG_TABLE, [])
+    .Some(d)
+}
+
+fn close_log(d: Db) needs { Sqlite } { let _ = Sqlite.close(d) }
+
+/// Makes a question ready and fills its question marks.
+priv fn asked(d: Db, sql: str, values: [Value]) -> Option<Question> needs { Sqlite } {
+    let q: Option<Question> = .None
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(sql) catch { _ => return .None }
+        if Sqlite.prepare(d, text, -1, mut q, .None) != OK { return .None }
+    }
+    let .Some(one) = q else { return .None }
+    let at: i32 = 0
+    for value in values {
+        at += 1
+        let code = match value {
+            .Number(x) => Sqlite.put_number(one, at, x)
+            .Text(text) => provide { std.mem.Arena } {
+                // A title with a zero in it ends there, as it does in the Swift app.
+                let words = std.ffi.CStr.from_str(until_zero(text)) catch { _ => c"" }
+                Sqlite.put_text(one, at, words, -1, COPY)
+            }
+        }
+        if code != OK { let _ = Sqlite.finish(one); return .None }
+    }
+    .Some(one)
+}
+
+fn until_zero(text: str) -> str {
+    let at = text.find("\0") catch { _ => return text.clone() }
+    text[0..at].clone()
+}
+
+/// Says something to the file that has no answer. True when it was done.
+fn tell(d: Db, sql: str, values: [Value]) -> bool needs { Sqlite } {
+    let .Some(q) = asked(d, sql, values) else { return false }
+    let done = Sqlite.step(q) == DONE
+    let _ = Sqlite.finish(q)
+    done
+}
+
+/// The names and seconds that started between two moments.
+priv fn heard(d: Db, sql: str, span: (f64, f64)) -> Vec<music.Heard> needs { Sqlite } {
+    let out: Vec<music.Heard> = []
+    let .Some(q) = asked(d, sql, [.Number(span.0), .Number(span.1)]) else { return move out }
+    while Sqlite.step(q) == ROW {
+        let name = if Sqlite.text(q, 0) is .Some(text) { text.to_str() catch { _ => "" } } else { "" }
+        out.push(music.Heard { name, seconds: Sqlite.number(q, 1) })
+    }
+    let _ = Sqlite.finish(q)
+    move out
+}
+
+fn week(d: Db, span: (f64, f64)) -> music.Week needs { Sqlite } {
+    let total = heard(d, music.LOG_TOTAL, span)
+    music.Week { artists: heard(d, music.LOG_ARTISTS, span), tracks: heard(d, music.LOG_TRACKS, span), total: if total.is_empty() { 0.0 } else { total[0].seconds } }
+}
+
+fn add_play(d: Db, p: music.Play) -> bool needs { Sqlite } { tell(d, music.LOG_ADD, [.Text(p.title.clone()), .Text(p.artist.clone()), .Number(p.started), .Number(p.seconds)]) }

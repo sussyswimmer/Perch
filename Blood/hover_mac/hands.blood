@@ -1,0 +1,234 @@
+/// What the cards and the previews do through macOS. `Hands` is kept by the loop; `work` runs on a
+/// worker, and needs `std.Unsafe` beside its layer for the number of a window.
+namespace hover_mac
+
+pub layer Work = { mac_screen.Work, mac_windows.ForWorkers, mac.Pipe }
+pub layer Loop = { mac_menus.All, mac_screen.All, mac_windows.ForWorkers }
+
+/// On the mark of a note that a worker sends. macOS brings objects in its notes, a worker the number of
+/// a box, and nothing else tells the two apart.
+const READY: u32 = 0x800000
+
+/// Something macOS was asked for and has not answered. Its mark is on the answer.
+@derive(Copy)
+struct Wait { mark: u32, turn: u64, what: Wanted }
+
+@derive(Copy)
+enum Wanted {
+    List { pid: i32 }
+    Picture { id: u32 }
+}
+
+pub struct Hands {
+    card: u64 = 0
+    preview: u64 = 0
+    /// What the preview showed when its shadow was drawn.
+    shown: Option<hover.Inside> = Option.None
+    /// How often its shadow is still to be drawn again: now, and when the window has its new size.
+    shadow: u8 = 0
+    /// The card was allowed to take the keys, and has taken them.
+    typing: bool = false
+    has_keys: bool = false
+    /// The last look at an app's windows that was asked for.
+    turn: u64 = 0
+    waits: Vec<Wait> = []
+    mark: u32 = 0
+    /// The pictures of that look, by the numbers of their boxes.
+    boxes: Vec<u64> = []
+    serial: u64 = 0
+}
+
+pub enum Job {
+    /// Makes pixels of the picture a note brought.
+    Develop { mark: u32, turn: u64, id: u32, note: mac.Note }
+    Front { app: world.App, thumb: hover.Thumb }
+    Shut { turn: u64, pid: i32, thumb: hover.Thumb }
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<hover.Msg, Job>) -> Hands { Hands {} }
+
+/// The part of the card's window that takes clicks. The app tells it to the one that follows the
+/// pointer whenever it changed; all else of that window lets clicks through.
+pub fn shape(s: hover.State, w: world.World) -> mac_menus.Shape {
+    if !s.is_up() { return mac_menus.Shape {} }
+    let Option.Some(card) = s.card else { return mac_menus.Shape {} }
+    let Option.Some(stand) = s.stand(w) else { return mac_menus.Shape {} }
+    let r = stand.solid(card.topic)
+    mac_menus.Shape { solid: [mac_menus.Area { x: r.x.to_f64(), y: r.y.to_f64(), width: r.w.to_f64(), height: r.h.to_f64() }] }
+}
+
+/// Brings what macOS shows in line with the state. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: hover.State, _p: prefs.Table, _w: world.World, _door: mac.Door, host: |hover.Win| -> u64, mut out: mac.Out<hover.Msg, Job>) needs { Loop } {
+    let card = if s.card is .Some(_) { host(.Card) } else { 0 }
+    // A card that went and came within one turn has its old window, and still has to be shown.
+    if card != h.card || (card != 0 && !s.dressed) {
+        h.card = card
+        h.typing = false
+        h.has_keys = false
+        if card != 0 { dress(card, false); out.heard.push(.Dressed(.Card)) }
+    }
+    if s.card is .Some(_) && card == 0 { out.again = true }
+    h.keep_keys(s, mut out)
+    let Option.Some(one) = s.preview else { h.preview = 0; return }
+    let preview = host(.Preview)
+    if preview == 0 { out.again = true; return }
+    if preview != h.preview || !s.preview_dressed {
+        h.preview = preview
+        h.shown = .None
+        dress(preview, true)
+        out.heard.push(.Dressed(.Preview))
+    }
+    let now = one.inside()
+    if h.shown != .Some(now) {
+        h.shown = .Some(now)
+        h.shadow = 2
+    }
+    if h.shadow > 0 {
+        h.shadow -= 1
+        let _ = mac_menus.redo_shadow(preview)
+        if h.shadow > 0 { out.again = true }
+    }
+}
+
+pub fn take(mut h: Hands, ask: hover.Ask, _s: hover.State, _p: prefs.Table, _w: world.World, door: mac.Door, _host: |hover.Win| -> u64, mut out: mac.Out<hover.Msg, Job>) needs { Loop } {
+    match ask {
+        .Look { turn, pid } => {
+            h.forget()
+            h.turn = turn
+            let see = mac_screen.may_see()
+            out.heard.push(.Allowed { turn, see, control: mac_windows.is_trusted() })
+            if see { mac.pooled() { mac_screen.look_up(false, false, door.tag(h.wait(.List { pid })), door.box) } }
+        }
+        .Forget => h.forget()
+        .Front { app, thumb } => out.jobs.push(.Front { app: app.clone(), thumb: thumb.clone() })
+        .Shut { turn, pid, thumb } => out.jobs.push(.Shut { turn, pid, thumb: thumb.clone() })
+        .AskToSee => { let _ = mac.pooled() { mac_screen.ask_to_see() } }
+        // The app passes these on.
+        .Shared(_) => {}
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: hover.State, _w: world.World, door: mac.Door, mut out: mac.Out<hover.Msg, Job>) needs { Loop } {
+    if n.mark() & READY != 0 {
+        if h.ready(n.mark() & ~READY, n.a.to_u64()) is .Some(msg) { out.heard.push(msg) }
+        return
+    }
+    let found = h.waits.find({ w => w.mark == n.mark() })
+    let Option.Some(wait) = found else { mac_screen.let_go(n); return }
+    match wait.what {
+        .Picture { id } => out.jobs.push(.Develop { mark: n.mark(), turn: wait.turn, id, note: n })
+        .List { pid } => {
+            h.came(wait)
+            h.list(wait.turn, pid, n, door, mut out)
+        }
+    }
+}
+
+/// Lets go of everything.
+pub fn end(mut h: Hands, _s: hover.State) needs { Loop } { h.forget() }
+
+pub fn work(job: Job, door: mac.Door, tell: |move hover.Msg|) needs { Work, std.Unsafe } {
+    match job {
+        .Develop { mark, turn, id, note } => {
+            let number: u64 = 0
+            if mac_screen.grabbed(note) is .Some(picture) {
+                number = match std.hot.try_box_new_shared<mac_screen.Picture>(move picture) { .Ok(n) => n, .Err(_) => 0 }
+            }
+            // A full inbox takes no note.
+            if !door.knock(mark | READY, number.to_i64()) { drop_box(number); tell(.Taken { turn, id, picture: .None }) }
+        }
+        .Front { app, thumb } => mac.pooled() { bring(app, thumb) }
+        .Shut { turn, pid, thumb } => mac.pooled() {
+            let Option.Some(window) = find(pid, thumb) else { return }
+            let _ = window.close()
+            tell(.Shut { turn, id: thumb.id })
+        }
+    }
+}
+
+/// Puts a window over the Dock, on every Space.
+priv fn dress(host: u64, shadow: bool) needs { Loop } {
+    let _ = mac_menus.set_level(host, mac_menus.LEVEL_DOCK + 1)
+    let _ = mac_menus.set_spaces(host, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE)
+    let _ = mac_menus.set_shadow(host, shadow)
+    // The whole preview takes clicks. What the card takes, `shape` says.
+    if shadow { let _ = mac_menus.set_click_through(host, false) }
+}
+
+/// The card takes the keyboard only for someone who types into it: otherwise every look at the clock
+/// would take the keys away from the app in front.
+priv fn Hands.keep_keys(mut h: Hands, s: hover.State, mut out: mac.Out<hover.Msg, Job>) needs { Loop } {
+    let wanted = s.typing && h.card != 0
+    if wanted != h.typing {
+        h.typing = wanted
+        h.has_keys = false
+        if h.card != 0 { let _ = mac_menus.set_takes_keys(h.card, wanted) }
+        if wanted { let _ = mac_menus.front_with_keys(h.card) }
+    }
+    if !wanted { return }
+    let now = mac_menus.has_keys(h.card)
+    if now { h.has_keys = true } else if h.has_keys { h.has_keys = false; out.heard.push(.KeysGone) }
+}
+
+/// The mark for something macOS is asked for.
+fn Hands.wait(mut h: Hands, what: Wanted) -> u32 {
+    h.mark = h.mark % (READY - 1) + 1
+    h.waits.push(Wait { mark: h.mark, turn: h.turn, what })
+    h.mark
+}
+
+/// A worker is done with a picture. `number` is its box, or 0 when there was nothing to see.
+fn Hands.ready(mut h: Hands, mark: u32, number: u64) -> Option<hover.Msg> {
+    let Option.Some(wait) = h.waits.find({ w => w.mark == mark }) else { drop_box(number); return .None }
+    h.came(wait)
+    let Wanted.Picture { id } = wait.what else { return .None }
+    if number == 0 { return .Some(.Taken { turn: wait.turn, id, picture: .None }) }
+    h.boxes.push(number)
+    h.serial += 1
+    .Some(.Taken { turn: wait.turn, id, picture: .Some(world.Held { number, serial: h.serial }) })
+}
+
+priv fn Hands.came(mut h: Hands, wait: Wait) { h.waits = [w for w in h.waits if w.mark != wait.mark] }
+
+/// The pictures go. What macOS still brings finds nobody who waits for it, and goes too.
+fn Hands.forget(mut h: Hands) {
+    for number in h.boxes { drop_box(number) }
+    h.boxes = []
+    h.waits = []
+}
+
+/// The windows of the app are known: says so, and asks for a picture of each.
+priv fn Hands.list(mut h: Hands, turn: u64, pid: i32, n: mac.Note, door: mac.Door, mut out: mac.Out<hover.Msg, Job>) needs { Loop } {
+    let Option.Some(content) = mac_screen.content_of(n) else { out.heard.push(.Found { turn, thumbs: [] }); return }
+    let windows = mac_screen.windows_to_preview(content.windows(), pid)
+    out.heard.push(.Found { turn, thumbs: [hover.Thumb { id: w.id, title: w.title.clone(), frame: place.Rect { x: w.at.x, y: w.at.y, w: w.at.width, h: w.at.height } } for w in windows] })
+    for w in windows {
+        let asked = false
+        if mac_screen.preview_size(w.at) is .Some(size) {
+            let tag = door.tag(h.wait(.Picture { id: w.id }))
+            asked = mac.pooled() { mac_screen.grab_window(content, w.id, mac_screen.Shot { size, hiding: [] }, tag, door.box) }
+            if !asked { h.waits.truncate(h.waits.len() - 1) }
+        }
+        if !asked { out.heard.push(.Taken { turn, id: w.id, picture: .None }) }
+    }
+    content.end()
+}
+
+priv fn drop_box(number: u64) {
+    if number == 0 { return }
+    // A worker that scales the picture holds it for a moment.
+    for _ in 0..1000 { if std.hot.try_box_drop<mac_screen.Picture>(number) { return } }
+}
+
+priv fn find(pid: i32, t: hover.Thumb) -> Option<mac_windows.Element> needs { Work, std.Unsafe } {
+    if !mac_windows.is_trusted() { return .None }
+    mac_windows.find_window(pid, t.id, t.title, t.frame)
+}
+
+/// With Accessibility the window comes to the front, without it the app alone.
+priv fn bring(app: world.App, t: hover.Thumb) needs { Work, std.Unsafe } {
+    if !mac_windows.is_trusted() { let _ = mac_windows.open_path(app.path); return }
+    if find(app.pid, t) is .Some(window) { window.raise() }
+    mac_windows.bring_to_front(app.pid)
+    let _ = mac_windows.activate_app(app.pid, false)
+}

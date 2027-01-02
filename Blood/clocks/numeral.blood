@@ -1,0 +1,64 @@
+/// The clock with the four large numerals, drawn over the whole tile.
+namespace clocks
+
+/// The face is the whole tile, so this draws its own pane. It follows the Mac: light in the light
+/// look, black in the dark one.
+fn State.numeral_clock<M>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let round = one.label == .Some(globe.ROUND_LABEL)
+    let side = t.h.to_f32()
+    let light = t.is_light()
+    let (face, ink) = if light { (film.WHITE, film.BLACK) } else { (film.BLACK, film.WHITE) }
+    let on = film.Ground { color: face }
+    let hand = film.mixed(film.BLACK, film.WHITE, if light { globe.HAND_ON_LIGHT } else { globe.HAND_ON_DARK })
+    let wall = almanac.wall(w.here.zone, w.now())
+    let clock = globe.Clock { hour: (wall.second / 3600).to_u64(), minute: (wall.second / 60 % 60).to_u64(), second: (wall.second % 60).to_u64() }
+    let drawn = globe.numeral_face(t.h, t.h, clock, p.flag(prefs.ANALOG_SECONDS), round)
+    let shape = ui.Style { bg: .Some(film.paint(face)), radius: if round { side / 2.0 } else { t.radius() }, squircle: !round, border_w: 1.0, border: .Some(t.edge()), clip_children: true }
+    v.stack("face", ui.Box { w: points(side), h: points(side), style: v.style(shape) }) { mut v =>
+        let font = ui.Font { tabular_digits: true, ..film.type_of(drawn.font_size.to_f32(), .Bold) }
+        for i in 0..drawn.numerals.len() {
+            let n = drawn.numerals[i]
+            numeral(mut v, i, n, font, on.ink(ink, globe.NUMERAL_INK))
+        }
+        if drawn.date_size is .Some(size) { date_plate(mut v, s.page_now(w).brief, size.to_f32(), side, face, ink) }
+        v.canvas_static("hands", ui.Size { w: side, h: side }) { mut c =>
+            for line in drawn.hands {
+                let color = match line.tone { .Ink => film.paint(ink, line.opacity), .Face => film.paint(face, line.opacity), .Hand => film.paint(hand, line.opacity) }
+                c.line(
+                    ui.canvas.Pt.new(line.from.x.to_f32(), line.from.y.to_f32()), ui.canvas.Pt.new(line.to.x.to_f32(), line.to.y.to_f32())
+                    ui.canvas.StrokeStyle { width: line.width.to_f32(), ink: color, caps: ui.CAP_ROUND }
+                )
+            }
+            for spot in drawn.hub { disc(mut c, spot.middle.x, spot.middle.y, spot.width, film.paint(match spot.tone { .Ink => ink, .Face => face, .Hand => hand })) }
+        }
+        v.decorative()
+    }
+}
+
+/// Large enough to run over the edge: it hangs in the middle of a box that ends as far beyond its
+/// middle as the edge lies before it.
+priv fn numeral<M>(mut v: ui.View<M>, i: u64, n: globe.Numeral, font: ui.Font, ink: ui.Color) {
+    let text = "${n.hour}"
+    let pad = ui.Insets { left: (n.middle.x.to_f32() - v.measure_text(text, font) / 2.0).max(0.0) }
+    v.col_at("numeral", i, ui.Box { w: .Fill, h: points(n.middle.y.to_f32() * 2.0), pad, justify: .Center }) { mut v =>
+        v.text("text", text, v.style(ui.Style { color: .Some(ink), font }))
+    }
+}
+
+/// The date on a small plate under the hub. The numeral behind it still shows through a little.
+priv fn date_plate<M>(mut v: ui.View<M>, text: str, size: f32, side: f32, face: layout.Rgb, ink: layout.Rgb) {
+    let on = film.Ground { color: face }
+    let font = film.type_of(size, .Semibold)
+    let tag = globe.date_tag(side.to_f64(), side.to_f64(), v.measure_text(text, font).to_f64(), (size * 1.2).to_f64())
+    let (w, h) = (points(tag.width.to_f32()), points(tag.height.to_f32()))
+    let over = film.Ground { color: film.mixed(face, ink, globe.NUMERAL_INK) }
+    let base = ui.Style { bg: .Some(over.veil(face, globe.TAG_FACE)), radius: tag.tag_corner(film.RADIUS_XS.to_f64()).to_f32(), squircle: true }
+    let tint = ui.Style { bg: .Some(on.veil(ink, globe.TAG_INK)), ..base }
+    v.col("date", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: tag.x.to_f32(), top: tag.y.to_f32() } }) { mut v =>
+        v.stack("plate", ui.Box { w, h, style: v.style(base) }) { mut v =>
+            v.row("tint", ui.Box { w, h, align: .Center, justify: .Center, style: v.style(tint) }) { mut v =>
+                v.text("text", text, v.style(ui.Style { color: .Some(on.ink(ink, globe.DATE_INK)), font }))
+            }
+        }
+    }
+}

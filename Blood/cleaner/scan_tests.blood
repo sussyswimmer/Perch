@@ -1,0 +1,97 @@
+/// The list while a scan runs, and the skip list as text.
+namespace cleaner
+
+fn row(path: str, category: Category, chosen: bool = true) -> Item { Item { category, chosen, ..found(path) } }
+
+fn ticks_of(s: Scan) -> Vec<str> { ["${if r.chosen { "+" } else { "-" }}${r.path}" for r in s.items] }
+
+test "rows come in the order of the rules, and a path found twice stays with the first" {
+    let all: std.Map<Category, Vec<Item>> = std.Map.new()
+    all.insert(.AppLogs, [row("/b", .AppLogs), row("/a", .AppLogs)])
+    all.insert(.AppCaches, [row("/a", .AppCaches)])
+    all.insert(.Trash, [Item { action: .Some(.EmptyTrash), ..row("/a", .Trash) }])
+    all.insert(.Xcode, [row("/x", .Xcode)])
+    assert [r.id() for r in merge(all, [.AppCaches, .AppLogs, .Trash])] == ["appCaches:/a", "appLogs:/b", "trash:/a"]
+}
+
+test "a scan fills in rule by rule and keeps what the user ticked meanwhile" {
+    let s = Scan {}
+    let work = s.begin(RULES).get()?
+    assert s.scanning && work.rules.len() == 17 && s.begin(RULES).is_none() && s.begin_again([.Trash]).is_none()
+    s.take(.AppLogs, [row("/log", .AppLogs)], work.ticket)
+    s.take(.AppCaches, [row("/cache", .AppCaches)], work.ticket)
+    assert ticks_of(s) == ["+/cache", "+/log"] && s.finished == [.AppLogs, .AppCaches]
+    tick(mut s.items, ["appLogs:/log"], false)
+    s.take(.Trash, [], work.ticket)
+    assert ticks_of(s) == ["+/cache", "-/log"]
+    s.end(work.ticket, TODAY)
+    assert !s.scanning && s.scanned_at == .Some(TODAY)
+    // Running one group again replaces only its rows, and a choice made before still counts.
+    let again = s.begin_again([.AppLogs]).get()?
+    assert [r.id for r in again.rules] == [.AppLogs] && s.finished == [.AppCaches, .Trash]
+    s.take(.AppLogs, [row("/log", .AppLogs), row("/new", .AppLogs)], again.ticket)
+    assert ticks_of(s) == ["+/cache", "-/log", "+/new"]
+    s.end(again.ticket, TODAY)
+    assert s.begin_again([.Uninstall]).is_none()
+}
+
+test "a stopped scan keeps its rows and takes no late ones" {
+    let s = Scan {}
+    let work = s.begin(RULES).get()?
+    s.take(.AppCaches, [row("/cache", .AppCaches)], work.ticket)
+    s.cancel()
+    s.take(.AppLogs, [row("/log", .AppLogs)], work.ticket)
+    s.end(work.ticket, TODAY)
+    assert ticks_of(s) == ["+/cache"] && !s.scanning && s.scanned_at.is_none()
+    let next = s.begin(RULES).get()?
+    assert s.items == [] && next.ticket > work.ticket
+}
+
+test "what the user skips leaves the list, with all below it" {
+    let s = Scan {}
+    let work = s.begin(RULES).get()?
+    s.take(.AppCaches, [row("/c/a", .AppCaches), row("/c/a/b", .AppCaches), row("/c/ab", .AppCaches)], work.ticket)
+    s.leave_out("/c/a")
+    assert ticks_of(s) == ["+/c/ab"]
+    s.take(.AppLogs, [], work.ticket)
+    assert ticks_of(s) == ["+/c/ab"]
+}
+
+test "only boxes can be ticked" {
+    let rows: Vec<Item> = [row("/a", .AppLogs, false), Item { locked: .Some("x"), ..row("/b", .AppLogs, false) }, Item { action: .Some(.EmptyTrash), ..row("/c", .Trash, false) }]
+    tick(mut rows, ["appLogs:/a", "appLogs:/b", "trash:/c"], true)
+    assert [r.chosen for r in rows] == [true, false, false] && paths_of(picked(rows)) == ["/a"]
+    assert groups(rows) == [.AppLogs, .Trash] && total(rows) == 15
+}
+
+test "the skip list is one path a line, by hand or by the menu" {
+    let a = Answers {}
+    a.homes.insert("ann", "/Users/ann")
+    provide { std.sys.MemFs, Mac.Test(a) } {
+        assert skip_list("~/a\n  /b c/ \n\nrelative\n~\n~ann/x\n~nobody/x\n\u{200b}/z") == ["$HOME/a", "/b c/", HOME, "/Users/ann/x", "/z"]
+        assert skip_list("") == []
+        assert skip_list_with("", "$HOME/a/../b", HOME) == "~/b"
+        assert skip_list_with("~/b\n\n", "/opt/x/", HOME) == "~/b\n/opt/x"
+        assert skip_list_with("/q\n ~/b \n", "$HOME/b", HOME) == "/q\n ~/b \n"
+        assert skip_list_with("/q", HOME, HOME) == "/q\n$HOME"
+        assert skip_list_with("/q", "/Users/youx/a", HOME) == "/q\n/Users/youx/a"
+    }
+}
+
+test "Cleanup scans, moves and presses buttons one at a time" {
+    let c = Cleanup {}
+    c.begin_move()
+    assert c.begin().is_none() && c.is_busy()
+    let work = c.end_move(Moved { moved: 1, bytes: 2_000 }, Marks {}).get()?
+    assert c.note == .Some("Moved 2 KB to the Trash. Empty the Trash to get the room back.") && !c.moving && c.scan.scanning
+    let bin = Item { action: .Some(.EmptyTrash), ..row("/t", .Trash, false) }
+    c.scan.take(.Trash, [bin.clone()], work.ticket)
+    c.scan.end(work.ticket, TODAY)
+    assert c.action(bin) == .Some(.EmptyTrash) && c.action(row("/a", .AppLogs)).is_none() && c.action(Item { locked: .Some("x"), ..bin.clone() }).is_none()
+    c.begin_action(bin)
+    assert c.acting == .Some(.Trash) && c.action(bin).is_none()
+    let again = c.end_action(bin, "Emptied the Trash.").get()?
+    assert [r.id for r in again.rules] == [.Trash] && c.acting.is_none() && c.note == .Some("Emptied the Trash.")
+    c.scan.cancel()
+    assert c.begin().is_some() && c.note.is_none()
+}

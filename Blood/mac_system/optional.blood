@@ -1,0 +1,39 @@
+/// Classes and functions that macOS has but no kit declares. Each is looked up by name and asked
+/// for before it is used, so that a macOS without it costs nothing but the feature.
+namespace mac_system
+
+pub shareable extern service Optional {
+    fn class_named(name: std.ffi.CStr) -> Option<objc.ObjcClass> = "objc_getClass"
+    fn selector(name: std.ffi.CStr) -> objc.ObjcSel = "sel_registerName"
+    @objc("respondsToSelector:") fn knows(o: mac.Obj, s: objc.ObjcSel) -> bool
+    @objc("new") fn fresh(c: objc.ObjcClass) -> Option<mac.Obj>
+}
+
+/// The functions themselves, by the address `mac.symbol` gave.
+pub shareable extern service Found {
+    @indirect fn answer(at: u64) -> i32
+    @indirect fn yes(at: u64) -> bool
+    @indirect fn tell(at: u64, value: i32)
+    @indirect fn switch(at: u64, on: bool)
+    @indirect fn read_level(at: u64, display: u32, mut level: f32) -> i32
+    @indirect fn write_level(at: u64, display: u32, level: f32) -> i32
+    @indirect fn new_list(at: u64, allocator: u64, kind: mac.Obj, nothing: u64) -> Option<mac.Obj>
+    @indirect fn list_items(at: u64, list: mac.Obj, seed: u64) -> Option<mac.Obj>
+    @indirect fn item_place(at: u64, item: mac.Obj, flags: u32, error: u64) -> Option<mac.Obj>
+    @indirect fn remove_item(at: u64, list: mac.Obj, item: mac.Obj) -> i32
+    @indirect fn notify(at: u64, name: mac.Obj, nothing: u64)
+}
+
+/// For any worker. Calling a function by its address also needs `std.Unsafe`, which the language wants
+/// named beside a layer, never in one.
+pub layer Private = { Basic, Optional, Found }
+
+/// A new object of the first of these classes that a library has. Whoever gets one releases it.
+priv fn client_of(library: std.ffi.CStr, names: [std.ffi.CStr]) -> Option<mac.Obj> needs { Optional, mac.Loader } {
+    // The library need not be in Perch yet. Loading it again costs nothing.
+    let _ = mac.Loader.load(library, 1)
+    for name in names { if Optional.class_named(name) is .Some(c) { return Optional.fresh(c) } }
+    .None
+}
+
+priv fn knows(o: mac.Obj, name: std.ffi.CStr) -> bool needs { Optional } { Optional.knows(o, Optional.selector(name)) }

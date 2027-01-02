@@ -1,0 +1,81 @@
+/// Releases on GitHub: the question Perch asks once a day and the answer it gets.
+namespace updates
+
+pub const LATEST: str = "https://api.github.com/repos/sussyswimmer/Perch/releases/latest"
+pub const PAGE: str = "https://github.com/sussyswimmer/Perch/releases/latest"
+/// The file of a release that holds the app. Scripts/package.sh makes it.
+pub const ASSET: str = "Perch.zip"
+/// Seconds between two checks nobody asked for.
+pub const CHECK_EVERY: f64 = 86400.0
+/// A download larger than this is not a copy of Perch.
+pub const LARGEST: i64 = 1_000_000_000
+
+@derive(Eq, Show)
+pub struct Release {
+    pub version: str
+    pub notes: str = ""
+    pub page: str = PAGE
+    /// Perch.zip of the release, or none when the release has none.
+    pub download: Option<str> = Option.None
+    pub size: i64 = 0
+}
+
+/// A request the app makes for this package: a GET with these headers.
+@derive(Eq, Show)
+pub struct Request {
+    pub url: str
+    pub headers: Vec<(str, str)>
+    /// Seconds without an answer before the app gives up.
+    pub timeout: f64
+}
+
+/// The question about the newest release. It says which version asks and nothing else.
+pub fn latest_request(current: str) -> Request {
+    Request { url: LATEST, headers: [("Accept", "application/vnd.github+json"), ("User-Agent", "Perch/${current}")], timeout: 15.0 }
+}
+
+/// The request for the file of a release.
+pub fn download_request(link: str, current: str) -> Request {
+    Request { url: link.clone(), headers: [("User-Agent", "Perch/${current}")], timeout: 60.0 }
+}
+
+/// A release from GitHub's JSON, or none when it is a draft, a trial version or not a release at all.
+/// `allow_file` lets a test point at a zip on this Mac.
+pub fn read_release(data: [u8], allow_file: bool) -> Option<Release> {
+    let json = read_json(data)?
+    if !json.is_object() { return .None }
+    let tag = text_at(json, "tag_name")?
+    if is_true_at(json, "draft") || is_true_at(json, "prerelease") { return .None }
+    let download: Option<str> = .None
+    let size: i64 = 0
+    for asset in objects_at(json, "assets") {
+        if text_at(asset, "name") != Option.Some(ASSET) { continue }
+        let .Some(link) = Address.read(text_at(asset, "browser_download_url") ?? "") else { continue }
+        if !link.is_secure() && !(allow_file && link.is_file()) { continue }
+        download = .Some(link.text)
+        size = cut_at(asset, "size")
+    }
+    let page: str = PAGE
+    if Address.read(text_at(json, "html_url") ?? "") is .Some(link) && link.is_secure() { page = link.text }
+    .Some(Release { version: plain(tag), notes: text_at(json, "body") ?? "", page, download, size })
+}
+
+/// What came of asking GitHub.
+@derive(Eq, Show)
+pub enum Answer {
+    Newest { release: Release }
+    /// No release yet.
+    Nothing
+    Failed { text: str }
+}
+
+/// When no answer came at all.
+pub fn unreachable() -> Answer { .Failed { text: "GitHub could not be reached." } }
+
+/// What an answer with this status and these bytes says.
+pub fn read_answer(status: i64, data: [u8]) -> Answer {
+    if status == 404 { return .Nothing }
+    if status != 200 { return .Failed { text: "GitHub answered with error ${status}." } }
+    if read_release(data, false) is .Some(release) { return .Newest { release } }
+    .Failed { text: "GitHub's answer could not be read." }
+}

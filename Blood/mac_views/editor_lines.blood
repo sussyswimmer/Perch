@@ -1,0 +1,163 @@
+/// What the app hands back for each line: its colors, its answer and what its names stand for, and
+/// the chips that show the answers of other lines.
+namespace mac_views
+
+/// Shows what was worked out for the text of change `version`, one entry for each line in order.
+/// False, and nothing happens, when the text was changed since, which another `Changed` tells of, or
+/// while an input method is in the middle of a word: try again soon then. For the loop only.
+pub fn set_sheet_lines(v: Native, version: i64, lines: [SheetLine]) -> bool needs { EditorWork } {
+    let .Some(home) = v.obj() else { return false }
+    let .Some(d) = desk_of(home) else { return false }
+    let .Some(storage) = Typing.storage(d.text) else { return false }
+    // Colors set in the middle of a composed character would break the composition.
+    if Fields.composing(d.text) { return false }
+    let fits = in_sheet<bool>(home) { mut s =>
+        if s.version != version || lines.len() != s.starts.len() { return false }
+        s.lines = [l.clone() for l in lines]
+        true
+    }
+    if fits != .Some(true) { return false }
+    // A value shown over a name may be an old one now.
+    hide_tip(home)
+    color_lines(home, storage)
+    renew_chips(home, storage)
+    place_rows(home)
+    // Lines colored again are laid out again; the answers follow in the text view's next pass.
+    Typing.set_loose(d.text, true)
+    true
+}
+
+/// A line to color: where it is, with its newline, and the chips in it.
+priv struct Row { at: Range, line: SheetLine, marks: Vec<u64> }
+
+/// Colors the lines whose text or reading changed since they were last colored. Coloring the whole
+/// sheet would lay all of it out again after every pause in typing.
+priv fn color_lines(home: mac.Obj, storage: mac.Obj) needs { EditorWork } {
+    let none: Vec<Row> = []
+    let rows = in_sheet<Vec<Row>>(home) { mut s =>
+        let out: Vec<Row> = []
+        for i in 0..s.lines.len() {
+            let sum = paint_sum(s.sums[i], s.lines[i])
+            if s.painted[i] == sum { continue }
+            s.painted[i] = sum
+            let (start, end) = (s.starts[i], if i + 1 < s.starts.len() { s.starts[i + 1] } else { s.total })
+            out.push(Row { at: Range { start, count: end - start }, line: s.lines[i].clone(), marks: [m for m in s.marks if m >= start && m < end] })
+        }
+        out
+    } ?? none
+    if rows.is_empty() { return }
+    Typing.open(storage)
+    for r in rows { color_line(storage, r) }
+    Typing.close(storage)
+}
+
+priv fn color_line(storage: mac.Obj, r: Row) needs { EditorWork } {
+    let long = mac.Value.byte_count(storage)
+    if r.at.count == 0 || r.at.start > long || r.at.count > long - r.at.start { return }
+    // The whole line and its newline, so a line that stops being a heading loses its room too. Its
+    // chips stay.
+    let name = word("NSAttachment")
+    let kept: Vec<(u64, mac.Obj)> = []
+    for m in r.marks { if Typing.look(storage, name, m, 0) is .Some(a) { kept.push((m, mac.Value.retain(a))) } }
+    Typing.dress(storage, base_looks(false), r.at)
+    for k in kept {
+        Typing.add_look(storage, name, k.1, Range { start: k.0, count: 1 })
+        mac.Value.release(k.1)
+    }
+    for p in r.line.paint {
+        if stretch_in(r.at.start, p.at, p.count, long) is .Some(at) { Typing.dress_more(storage, added_looks(p.part), at) }
+    }
+    if r.line.kind != .Heading { return }
+    // The marks of a heading are quieter than its words.
+    let marks = heading_marks(part_of(storage, r.at))
+    if marks > 0 { Typing.add_look(storage, word("NSColor"), color_of(DIM), Range { start: r.at.start, count: marks }) }
+}
+
+/// Each chip shows the answer of its line now, or a dash when that line is gone, is not above it or
+/// has no answer.
+priv fn renew_chips(home: mac.Obj, storage: mac.Obj) needs { EditorWork } {
+    let marks = in_sheet<Vec<u64>>(home, { mut s => s.marks.clone() }) ?? []
+    let others: Vec<(u64, Chip)> = []
+    for m in marks {
+        let .Some(old) = token_at(storage, m) else { continue }
+        let now = in_sheet<str>(home, { mut s => shown_at(s.lines, old.id, line_at(s.starts, m)) }) ?? old.shown
+        if now != old.shown { others.push((m, Chip { id: old.id.clone(), shown: now })) }
+    }
+    if others.is_empty() { return }
+    Typing.open(storage)
+    for o in others { Typing.add_look(storage, word("NSAttachment"), new_token(o.1), Range { start: o.0, count: 1 }) }
+    Typing.close(storage)
+}
+
+/// Puts a chip for the answer of `line` at the caret, in place of the selection. Only a line below
+/// can have one: otherwise macOS's alert sound comes and this says false. For the loop only.
+pub fn insert_chip(v: Native, line: u64) -> bool needs { EditorWork } {
+    match v.obj() { .Some(home) => chip_at_caret(home, line), .None => false }
+}
+
+fn chip_at_caret(home: mac.Obj, line: u64) -> bool needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return false }
+    let r = Typing.chosen(d.text)
+    let chip = in_sheet<Option<Chip>>(home) { mut s =>
+        let here = line_at(s.starts, r.start)
+        // A line without an id is one the app has not seen yet.
+        if line >= s.lines.len() || here <= line || s.lines[line].id.is_empty() { return .None }
+        .Some(Chip { id: s.lines[line].id.clone(), shown: match s.lines[line].answer { .Some(a) => a.clone(), .None => NO_ANSWER.clone() } })
+    } ?? .None
+    if !Fields.composing(d.text) { if chip is .Some(c) { return replace_in(home, r, CHIP_MARK, [c]) } }
+    Typing.beep()
+    false
+}
+
+/// Puts a chip at the caret for the nearest line above it that has an answer. The alert sound comes
+/// and this says false when there is none. For the loop only.
+pub fn insert_chip_above(v: Native) -> bool needs { EditorWork } {
+    let .Some(home) = v.obj() else { return false }
+    let .Some(d) = desk_of(home) else { return false }
+    let at = Typing.chosen(d.text).start
+    let above = in_sheet<Option<u64>>(home) { mut s =>
+        let i = std.num.min(line_at(s.starts, at), s.lines.len())
+        while i > 0 {
+            i -= 1
+            if s.lines[i].answer is .Some(_) { return .Some(i) }
+        }
+        .None
+    } ?? .None
+    if above is .Some(line) { return chip_at_caret(home, line) }
+    Typing.beep()
+    false
+}
+
+/// Turns the chips of a line into the answers they show, as plain text. For the loop only.
+pub fn unlink_line(v: Native, line: u64) needs { EditorWork } {
+    let .Some(home) = v.obj() else { return }
+    if in_sheet<Option<Range>>(home, { mut s => line_range(s.starts, line, s.total) }) is .Some(.Some(r)) { unlink_in(home, r) }
+}
+
+/// Turns the chip the text's menu was last opened on into the answer it shows. For the loop only.
+pub fn unlink_asked(v: Native) needs { EditorWork } {
+    let .Some(home) = v.obj() else { return }
+    let asked = in_sheet<Option<Range>>(home) { mut s =>
+        let was = s.asked
+        s.asked = .None
+        was
+    } ?? .None
+    if asked is .Some(r) { unlink_in(home, r) }
+}
+
+priv fn unlink_in(home: mac.Obj, r: Range) needs { EditorWork } {
+    let .Some(storage) = storage_of(home) else { return }
+    let chips = tokens_in(storage, r, in_sheet<Vec<u64>>(home, { mut s => s.marks.clone() }) ?? [])
+    if chips.is_empty() { return }
+    let text = part_of(storage, r)
+    let plain = in_sheet<str>(home, { mut s => unlinked(text, chips, s.lines) }) ?? text
+    let _ = replace_in(home, r, plain, [])
+}
+
+/// True when a line has chips, for the command that unlinks them. For the loop only.
+pub fn line_has_chips(v: Native, line: u64) -> bool needs { mac.Class, mac.Value, objc.Runtime } {
+    let .Some(home) = v.obj() else { return false }
+    in_sheet<bool>(home) { mut s =>
+        match line_range(s.starts, line, s.total) { .Some(r) => s.marks.any({ m => m >= r.start && m - r.start < r.count }), .None => false }
+    } ?? false
+}

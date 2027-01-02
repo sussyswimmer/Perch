@@ -1,0 +1,21 @@
+/// What a link tile may open, and its name.
+namespace film
+
+test "an address is completed, and one that runs something is refused" {
+    assert address(" example.com/a b ") == .Some("https://example.com/a%20b")
+    assert address("localhost:3000") == .Some("http://localhost:3000")
+    assert address("mailto:me@example.com") == .Some("mailto:me@example.com")
+    assert address("raycast://extensions") == .Some("raycast://extensions")
+    for no in ["", "  ", "file:///etc/passwd", "SSH://host", "javascript://x", "my site.com"] { assert address(no) is .None }
+    assert host("https://me@www.example.com:8080/a?b#c") == "www.example.com"
+    assert host("mailto:me@example.com") == ""
+}
+
+test "a link goes by its own name, else by its site" {
+    let link = layout.Tile { id: "l", kind: .Link, size: .Compact, path: .Some("https://www.example.com/x") }
+    assert link_name(link) == "example.com"
+    assert link_name(layout.Tile { label: .Some("Mine"), ..link.clone() }) == "Mine"
+    assert link_name(layout.Tile { path: .Some("raycast://extensions"), ..link.clone() }) == "extensions"
+    assert link_name(layout.Tile { path: .Some("file:///etc/passwd"), ..link.clone() }) == "file:///etc/passwd"
+    assert link_name(layout.Tile { path: .None, ..link.clone() }) == "Link"
+}

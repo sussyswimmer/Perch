@@ -1,0 +1,78 @@
+/// Where this Mac is, for the weather. Asked only with the location setting on.
+namespace globe
+
+/// Rounded to about a kilometer: enough for the weather, and all that leaves this Mac.
+@derive(Eq, Show)
+pub struct Fix {
+    pub name: str
+    pub latitude: f64
+    pub longitude: f64
+}
+
+/// The place to ask the weather of.
+pub fn Fix.spotted(f: Fix) -> Spotted { Spotted { query: "@here", name: f.name.clone(), latitude: f.latitude, longitude: f.longitude } }
+
+@derive(Eq, Show)
+pub struct Locator {
+    pub fix: Option<Fix> = .None
+    /// Why there is no place, in words for Settings.
+    pub problem: Option<str> = .None
+    /// When the place was last confirmed, in seconds since 1970.
+    fixed_at: Option<f64> = .None
+    asked: Option<f64> = .None
+}
+
+/// What macOS says about finding this Mac: not decided yet, off, or allowed.
+@derive(Copy, Eq, Show)
+pub enum Permission { Undecided, Off, Allowed }
+
+/// What to ask macOS.
+@derive(Copy, Eq, Show)
+pub enum Ask { Nothing, Permission, Place }
+
+pub const LOCATION_OFF: str = "Location is off for Perch in System Settings, Privacy & Security. The city below is used instead."
+pub const LOCATION_LOST: str = "Perch could not find where this Mac is. The city below is used instead."
+
+/// True when the place is to be asked for at a look at the weather: there is none, or the Mac may
+/// have moved since, which is so after half an hour.
+pub fn Locator.due(l: Locator, now: f64) -> bool { l.fix is .None || more_than(1800.0, l.fixed_at, now) }
+
+/// At most once a minute.
+pub fn Locator.request(mut l: Locator, permission: Permission, now: f64) -> Ask {
+    if !more_than(60.0, l.asked, now) { return .Nothing }
+    l.asked = .Some(now)
+    match permission {
+        .Undecided => .Permission
+        .Off => { l.problem = .Some(LOCATION_OFF); .Nothing }
+        .Allowed => .Place
+    }
+}
+
+priv fn more_than(seconds: f64, since: Option<f64>, now: f64) -> bool { if since is .Some(at) { now - at > seconds } else { true } }
+
+pub fn Locator.permission_changed(mut l: Locator, permission: Permission) -> Ask {
+    match permission {
+        .Undecided => .Nothing
+        .Off => { l.problem = .Some(LOCATION_OFF); .Nothing }
+        .Allowed => { l.problem = .None; .Place }
+    }
+}
+
+/// Takes in where macOS says this Mac is. Gives back the spot to name, unless it is still the same:
+/// then there is nothing to name again, and no new forecast to fetch.
+pub fn Locator.found(mut l: Locator, latitude: f64, longitude: f64, now: f64) -> Option<Spot> {
+    let spot = Spot { latitude: (latitude * 100.0).round() / 100.0, longitude: (longitude * 100.0).round() / 100.0 }
+    l.fixed_at = .Some(now)
+    if l.fix is .Some(f) { if f.latitude == spot.latitude && f.longitude == spot.longitude { return .None } }
+    .Some(spot)
+}
+
+/// Takes in the name of the spot: its town, or else whatever the place is called. Refresh the weather
+/// with `force` after it.
+pub fn Locator.named(mut l: Locator, spot: Spot, move town: Option<str>, move place: Option<str>) {
+    l.fix = .Some(Fix { name: town ?? (place ?? "Here"), latitude: spot.latitude, longitude: spot.longitude })
+    l.problem = .None
+}
+
+/// Takes in that macOS could not say.
+pub fn Locator.lost(mut l: Locator) { if l.fix is .None { l.problem = .Some(LOCATION_LOST) } }

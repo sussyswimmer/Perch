@@ -1,0 +1,50 @@
+/// Text read from the screen, what the model is asked about selected text, and the made up rows for
+/// pictures of the app.
+namespace launcher
+
+test "only the languages this macOS reads are asked for" {
+    assert reading_languages(.None) == ["en-US"]
+    assert reading_languages(.Some(["fr-FR"])) == ["en-US"]
+    assert reading_languages(.Some(["zh-Hans", "en-US", "fr-FR"])) == ["en-US", "zh-Hans"]
+}
+
+test "a click is not a box" {
+    assert !is_box(6.0, 50.0)
+    assert !is_box(50.0, 0.0)
+    assert is_box(6.5, 6.5)
+}
+
+test "the lines that were read are copied as one text" {
+    let (text, said) = read_lines(["a", "b"])
+    assert text == .Some("a\nb")
+    assert said.title == "Copied 2 lines"
+    assert said.detail == "a"
+    let (_, said) = read_lines(["a"])
+    assert said.title == "Copied 1 line"
+    let (text, said) = read_lines([])
+    assert text == .None
+    assert said.detail == "Nothing was copied"
+}
+
+test "a password field is not read for the model" {
+    assert selected_text(.Some("AXSecureTextField"), { => .Some("secret") }) == .None
+    assert selected_text(.Some("AXTextArea"), { => .Some("words") }) == .Some("words")
+    assert selected_text(.None, { => .Some("words") }) == .Some("words")
+    assert selected_text(.Some("AXTextArea"), { => .Some("  \n") }) == .None
+}
+
+test "the selected text follows the question, and is cut" {
+    for c in ask_commands() {
+        let q = c.question("x".repeat(100000))
+        assert starts(q, "${c.instruction}\n\nx")
+        assert count(q) == count(c.instruction) + 2 + LONGEST_SELECTION
+    }
+}
+
+test "the pictures of the app show what the app has" {
+    let all = all_entries(full_kit(), { _ => true })
+    assert [r.title.clone() for r in demo_quick(all)] == ["Clipboard History", "Search Files", "Search Emoji & Symbols", "AI Chat", "My Schedule", "Floating Notes"]
+    assert demo_home(all).len() == 14
+    assert demo_results()[6].section == "Use “no” with…"
+    assert demo_form().value("keyword") == "w"
+}

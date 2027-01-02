@@ -1,0 +1,56 @@
+namespace mac_system
+
+test "a program's output and status come back, its complaints do not" {
+    provide { std.sys.SystemProcess } {
+        let ran = run("/bin/sh", ["-c", "printf 'a b'; echo no >&2; exit 3"])
+        assert ran == Ran { status: 3, out: "a b" }
+        assert run("/bin/echo", ["it's", "\"two\""]).out == "it's \"two\"\n"
+    }
+}
+
+test "a program that is not there says so" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, Signals } {
+        let ran = run("/nowhere/tool", [])
+        assert ran.status == -1 && ran.out == "" && ran.why == "The file “tool” doesn’t exist."
+        assert run_within("/nowhere/tool", [], 1.0).status == -1
+        assert run_quietly("/nowhere/tool", [], "", 1.0).status == -1
+    }
+}
+
+test "both outputs come back in order, cut to length" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, Signals } {
+        let ran = run_within("/bin/sh", ["-c", "echo one; echo two >&2; echo three"], 20.0)
+        assert ran == Ran { status: 0, out: "one\ntwo\nthree\n" }
+        assert run_within("/bin/sh", ["-c", "echo 123456"], 20.0, 4).out == "1234"
+    }
+}
+
+test "a program that takes too long is asked to end, and its words are kept" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, Signals } {
+        let ran = run_within("/bin/sh", ["-c", "echo early; exec sleep 30"], 0.5)
+        assert ran == Ran { status: 15, out: "early\n", late: true }
+        let quiet = run_quietly("/bin/sleep", ["30"], "/", 0.3)
+        assert quiet == Ran { status: 15, late: true }
+    }
+}
+
+test "a quiet run gives the status" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, Signals } {
+        assert run_quietly("/bin/sh", ["-c", "test \"$$PWD\" = / && exit 4"], "/").status == 4
+        assert run_quietly("/bin/sh", ["-c", "exit 5"], "", 20.0) == Ran { status: 5 }
+    }
+}
+
+test "only real processes can be signalled" {
+    provide { Signals, std.sys.Clock.Live } {
+        assert !stop_process(0, true) && !stop_process(1, true) && !stop_process(-1, true)
+        assert !is_running(0) && !is_running(99_999_999)
+        assert wait_gone(99_999_999, 1.0)
+    }
+}
+
+test "the last part of a path" {
+    assert last_part("/Applications/Perch.app") == "Perch.app"
+    assert last_part("/Volumes/Disk/") == "Disk"
+    assert last_part("/") == ""
+}

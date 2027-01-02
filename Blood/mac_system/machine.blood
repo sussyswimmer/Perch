@@ -1,0 +1,32 @@
+/// Small facts about macOS and about Perch itself.
+namespace mac_system
+
+pub shareable extern service Facts {
+    fn usage(who: i32, @ptr mut out: [u8]) -> i32 = "getrusage"
+    @objc_class("NSProcessInfo") fn cls() -> objc.ObjcClass
+    @objc("processInfo") fn info(c: objc.ObjcClass) -> mac.Obj
+    @objc("systemUptime") fn uptime(i: mac.Obj) -> f64
+    @objc("operatingSystemVersion") fn version(i: mac.Obj) -> MacVersion
+}
+
+/// `NSOperatingSystemVersion`, such as 15.2.0.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct MacVersion { pub major: i64, pub minor: i64, pub patch: i64 }
+
+pub fn mac_version() -> MacVersion needs { Facts } { Facts.version(Facts.info(Facts.cls())) }
+
+/// Whether this macOS is at least that one.
+pub fn MacVersion.reaches(v: MacVersion, major: i64, minor: i64 = 0) -> bool { v.major > major || v.major == major && v.minor >= minor }
+
+/// Seconds this Mac was awake since it started. It never jumps, so it is the clock for intervals.
+pub fn awake_time() -> f64 needs { Facts } { Facts.uptime(Facts.info(Facts.cls())) }
+
+/// Seconds of processor time that Perch has used so far.
+pub fn own_work() -> f64 needs { Facts } {
+    // Twice a `struct timeval`, for its own code and for macOS on its behalf; 144 bytes in all.
+    let out: Vec<u8> = [0u8 for _ in 0..144]
+    if Facts.usage(0, mut out) != 0 { return 0.0 }
+    time_in(out, 0) + time_in(out, 16)
+}
+
+priv fn time_in(bytes: [u8], at: u64) -> f64 { whole_at(bytes, at, 8).to_f64() + u32_at(bytes, at + 8).to_f64() / 1_000_000.0 }

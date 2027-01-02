@@ -1,0 +1,106 @@
+/// The music in the hover card over the dock, 288 by 284, and the marks beside the closed notch.
+namespace music
+
+priv const CARD_W: f32 = 288.0
+priv const CARD_H: f32 = 284.0
+priv const PAD: f32 = 16.0
+priv const BANNER: f32 = 124.0
+
+/// The pictures the card "music" wants.
+pub fn card_pictures(name: str, s: State) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    if name == "music" && !s.lyrics_in(CARD) { tracks.want_cover(mut out, "card.cover", s.media, (CARD_W - PAD * 2.0).to_f64(), BANNER.to_f64()) }
+    move out
+}
+
+priv fn linear(x: f64) -> f64 { if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) } }
+
+/// A bar of middle brightness under white ink: a coloured one, not graphite.
+priv fn is_deep(t: film.Tile) -> bool {
+    let c = t.bar.color
+    !t.is_light() && 1.05 / (0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) + 0.05) < 12.0
+}
+
+/// A field on the card: lighter than a bright bar, darker than a deep colour, so that small print stays
+/// clear.
+priv fn cell(t: film.Tile) -> ui.Color {
+    if t.is_light() { t.bar.ink(film.WHITE, 0.5) } else if is_deep(t) { t.bar.ink(film.BLACK, 0.26) } else { t.bar.ink(t.ink(), 0.075) }
+}
+
+/// The inside of the card "music". `t` is the tile a hover card is drawn with.
+pub fn card<M: std.Storable>(name: str, s: State, t: film.Tile, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if name != "music" { return }
+    let whole = ui.Box { w: .Fixed { pt: CARD_W }, h: .Fixed { pt: CARD_H }, pad: ui.Insets.all(PAD) }
+    if !s.media.loaded {
+        v.row("music", ui.Box { align: .Center, justify: .Center, ..whole }) { mut v => v.text("words", "Not playing", v.style(ui.Style { color: .Some(t.dim()), font: film.type_of(13.0, .Medium) })) }
+        return
+    }
+    let room = CARD_W - PAD * 2.0
+    let look = tracks.Look { on: t.bar, ink: t.ink() }
+    let words = s.lyrics_in(CARD)
+    v.col("music", whole) { mut v =>
+        s.banner(t, look, words, room, w, pics, mut v)
+        v.col("names", ui.Box { w: .Fill, h: .Hug, gap: 2.0, align: .Center, pad: ui.Insets { top: 13.0 } }) { mut v =>
+            // A long title gets a little smaller before it is cut.
+            let size: f32 = 18.0
+            let long = v.measure_text(s.media.title, film.type_of(size, .Semibold))
+            if long > room { size = 18.0 * (room / long).max(0.8) }
+            let title = film.fitted(mut v, s.media.title, size, .Semibold, room)
+            v.text("title", title, v.style(ui.Style { color: .Some(t.fg()), font: film.type_of(size, .Semibold) }))
+            let artist = film.fitted(mut v, s.media.artist, 12.0, .Regular, room)
+            v.text("artist", artist, v.style(ui.Style { color: .Some(t.dim()), font: film.type_of(12.0, .Regular) }))
+        }
+        v.spacer("gap", .Fill, .Fixed { pt: 5.0 })
+        let bar = tracks.Bar { look, size: 10.5, thick: 5.0, held: s.held_in(CARD), strength: t.dimness, left: false, above: true }
+        tracks.progress(mut v, "bar", s.media, w.now(), bar, room, { move a => wrap(.Act { at: CARD, act: move a }) })
+        v.spacer("rest", .Fill, .Fill)
+        v.row("buttons", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }) { mut v =>
+            knob(t, "speaker.wave.2.fill", "Volume", 12.0, true, .Volume, mut v, { move m => wrap(move m) })
+            knob(t, "shuffle", if s.shuffle { "Turn Shuffle Off" } else { "Turn Shuffle On" }, 12.0, s.shuffle, .Player(.Shuffle), mut v, { move m => wrap(move m) })
+            knob(t, "backward.fill", "Previous Track", 18.0, true, .Player(.Back), mut v, { move m => wrap(move m) })
+            knob(t, if s.media.playing { "pause.fill" } else { "play.fill" }, if s.media.playing { "Pause" } else { "Play" }, 25.0, true, .Player(.Toggle), mut v, { move m => wrap(move m) })
+            knob(t, "forward.fill", "Next Track", 18.0, true, .Player(.Next), mut v, { move m => wrap(move m) })
+            knob(t, "arrow.up.left.and.arrow.down.right", "Full-Screen Player", 11.0, true, .FullScreen, mut v, { move m => wrap(move m) })
+            knob(t, "quote.bubble", if words { "Hide Lyrics" } else { "Show Lyrics" }, 12.0, words, .Lyrics(!words), mut v, { move m => wrap(move m) })
+        }
+    }
+}
+
+/// The cover, or the lyrics in its place.
+priv fn State.banner<M: std.Storable>(s: State, t: film.Tile, look: tracks.Look, words: bool, room: f32, w: world.World, pics: film.Pictures, mut v: ui.View<M>) {
+    if !words && tracks.framed(mut v, "cover", pics, "card.cover", 11.0) { return }
+    v.row("banner", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: BANNER }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(cell(t)), radius: 11.0, squircle: true }) }) { mut v =>
+        if words { tracks.words(mut v, "words", s.now(w), w.now(), tracks.Words { look, centered: true }, room - 20.0, BANNER - 20.0) } else { symbol(mut v, "note", "music.note", 34.0, t.dim()) }
+    }
+}
+
+priv fn knob<M: std.Storable>(t: film.Tile, name: str, label: str, size: f32, lit: bool, act: tracks.Act, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let g = v.open_row(name, ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { pressed_opacity: .Some(0.7), transition: film.ease() }) })
+    symbol(mut v, "symbol", name, size, if lit { t.fg() } else { t.dim() }, 2u8)
+    v.end(move g)
+    if act is .Lyrics(_) || act == .Player(.Shuffle) { v.describe_switch(lit) }
+    v.on_click(wrap(.Act { at: CARD, act: act }))
+    v.describe_label(label)
+    film.tip(mut v, label)
+}
+
+// --- Beside the closed notch ---
+
+/// The pictures of `beside`. `side` is the height of the closed notch less ten.
+pub fn beside_pictures(source: str, left: bool, s: State, side: f64) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    if source == "music" && left { tracks.want_cover(mut out, "beside.cover", s.media, side + 2.0, side + 2.0) }
+    move out
+}
+
+/// What stands beside the closed notch: the cover at the left, the waves at the right. They dim once the
+/// music rests. The waves stay white; the colour of the song is kept for the cover.
+pub fn beside<M: std.Storable>(source: str, left: bool, s: State, w: world.World, side: f32, pics: film.Pictures, mut v: ui.View<M>) {
+    if source != "music" || !s.media.loaded { return }
+    let rest = v.style(ui.Style { opacity: if s.dims(w) { 0.4 } else { 1.0 }, animate: true, transition: film.ease() })
+    v.row("music", ui.Box { w: .Hug, h: .Hug, style: rest }) { mut v =>
+        if left { tracks.cover(mut v, "cover", pics, "beside.cover", side + 2.0, tracks.cover_corner(side + 2.0)) } else {
+            tracks.wave_bars(mut v, "waves", ui.Size { w: 18.0, h: side * 0.8 }, s.media.playing && !w.still, w.now(), film.paint(film.WHITE))
+        }
+    }
+}

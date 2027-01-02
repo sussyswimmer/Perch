@@ -1,0 +1,224 @@
+/// The cleaner's window: the sections at the left, and the section that is open beside them.
+namespace sweeper
+
+@derive(Copy, Eq, Show)
+pub enum Win { Cleaner }
+
+pub const SIZE: ui.Size = ui.Size { w: 1040.0, h: 720.0 }
+pub const LEAST: ui.Size = ui.Size { w: 900.0, h: 600.0 }
+const SIDEBAR_W: f32 = 220.0
+
+/// The window, and what has to be looked at again and again. How long ago something was is counted only
+/// while the window shows it; the weekly look is the one thing that goes on without it, and only where
+/// it is switched on.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.open {
+        let kind = runner.WindowKind.Standard { initial_size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo }
+        sh.window_with(win(.Cleaner), cleaner.WINDOW_TITLE, runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.Close))
+    }
+    if w.demo { return }
+    if s.open {
+        sh.every("sweeper ago", std.time.seconds(30), wrap(.Tick))
+        sh.every("sweeper disk", std.time.seconds(60), wrap(.DiskTick))
+    }
+    if s.weekly && s.weekly_soon { sh.every("sweeper first", std.time.seconds(updates.WEEKLY_FIRST_LOOK.to_i64()), wrap(.WeeklyTick)) }
+    if s.weekly { sh.every("sweeper weekly", std.time.seconds(updates.WEEKLY_LOOK_EVERY.to_i64()), wrap(.WeeklyTick)) }
+}
+
+/// The pictures the Mac half should hold now: the drawing of the section, and the icons of the apps
+/// that stand on the screen, without their colours.
+pub fn plates(s: State, w: world.World) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.pane { out.push("plate") }
+    if !s.open { return out }
+    out.push(hero_name(.Cleanup))
+    out.push(hero_name(.Applications))
+    let seen: std.Set<str> = std.Set.new()
+    match s.module {
+        .Cleanup => if s.cleanup.screen(s.reviewing) == .Lists {
+            for category in cleaner.groups(s.cleanup.scan.items) {
+                let rows = s.rows_of(category)
+                if s.is_folded(category, rows.len()) { continue }
+                for row in rows { if row.owner_path is .Some(path) { add_grey(mut out, mut seen, path) } }
+            }
+        }
+        .Applications => if s.center.screen() == .Lists {
+            match s.center.tab {
+                .Apps => {
+                    for app in s.center.shown(stamp(w.now())) { add_grey(mut out, mut seen, app.path) }
+                    if s.center.selected is .Some(app) { add_grey(mut out, mut seen, app.path) }
+                    for part in s.center.parts { if part.owner_path is .Some(path) { add_grey(mut out, mut seen, path) } }
+                }
+                .Updates => for u in s.updater.updates { add_grey(mut out, mut seen, u.path) }
+                .Leftovers => {}
+            }
+        }
+    }
+    out
+}
+
+priv fn add_grey(mut out: Vec<str>, mut seen: std.Set<str>, path: str) {
+    let name = grey_name(path)
+    if seen.insert(name.clone()) { out.push(move name) }
+}
+
+fn hero_name(m: cleaner.Module) -> str { match m { .Cleanup => "hero-cleanup", .Applications => "hero-applications" } }
+
+/// What the window shows of the pictures the Mac half holds.
+pub fn pictures(_win: Win, s: State, w: world.World) -> Vec<film.Want> {
+    let names = plates(s, w)
+    [want(p) for p in s.held if p.name != "plate" && names.any({ n => n == p.name })]
+}
+
+fn want(p: Plate) -> film.Want {
+    let size = if p.name.starts_with("grey:") { ui.Size { w: 32.0, h: 32.0 } } else if p.name == "plate" { PLATE } else { HERO }
+    film.Want { name: p.name.clone(), source: .Held { number: p.held.number, serial: p.held.serial }, w: size.w.to_f64(), h: size.h.to_f64(), fit: .Inside }
+}
+
+pub fn draw<M: std.Storable>(_win: Win, s: State, _p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("cleaner", { move m => wrap(move m) }) { mut v => s.whole(w, pics, mut v) }
+}
+
+fn moment(at: std.time.Timestamp, w: world.World) -> cleaner.Moment { cleaner.Moment { at, offset: almanac.offset(w.here.zone, seconds_of(at).floor().to_i64()) } }
+
+/// "Measured 3 minutes ago", while nothing is being measured.
+fn measured(at: Option<std.time.Timestamp>, w: world.World) -> Option<str> { .Some(cleaner.measured(moment(at?, w), moment(stamp(w.now()), w))) }
+
+priv fn State.whole(s: State, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let wide = v.width() - SIDEBAR_W - 1.0
+    v.stack("all", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+        v.row("sides", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            s.sidebar(w, mut v)
+            v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.HAIRLINE)) }) })
+            v.decorative()
+            v.col("section", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                match s.module { .Cleanup => s.cleanup_section(w, pics, wide, mut v), .Applications => s.apps_section(w, pics, wide, mut v) }
+            }
+        }
+        // The window has no title bar of its own, so its upper edge is what it is moved by.
+        v.rect("carry", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 } })
+        v.on_drag({ ev => if ev.kind == .Start { .Some(.Carry) } else { .None } })
+        v.decorative()
+        if s.sheet is .Some(one) { sheet(one, mut v) } else { s.keys(mut v) }
+    }
+}
+
+/// Perch has no menus of its own, so the window's key commands are here.
+priv fn State.keys(s: State, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 119u32 }, cmd, .Close)
+    v.key(.Char { ch: 114u32 }, cmd, .Scan)
+    v.key(.Char { ch: 49u32 }, cmd, .Pick(.Cleanup))
+    v.key(.Char { ch: 50u32 }, cmd, .Pick(.Applications))
+    let (screen, busy) = match s.module { .Cleanup => (s.cleanup.screen(s.reviewing), s.cleanup.is_busy()), .Applications => (s.center.screen(), s.center.scanning) }
+    if screen == .Lists { v.key(.Char { ch: 91u32 }, cmd, .Back) }
+    if screen == .First && !busy { v.key(.Enter, ui.Mods {}, .Scan) }
+}
+
+priv fn State.sidebar(s: State, w: world.World, mut v: ui.View<Msg>) {
+    let marks = marks_of(w)
+    v.col("sidebar", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Fill }) { mut v =>
+        v.row("title", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 20.0, top: 54.0, right: 20.0, bottom: 18.0 } }) { mut v => film.heading(mut v, "text", cleaner.WINDOW_TITLE, 15.0) }
+        for m in [cleaner.Module.Cleanup, .Applications] {
+            let on = s.module == m
+            let look = ui.Style { radius: film.RADIUS_M, squircle: true, pad: ui.Insets.xy(12.0, 0.0), bg: .Some(if on { film.GROUND.white(film.SELECTED) } else { ui.Color.clear() }), hover_bg: .Some(film.GROUND.white(if on { film.SELECTED } else { film.HOVER })), transition: film.ease() }
+            v.row("${m.title()}-room", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.row("section", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: v.style(look) }) { mut v =>
+                    symbol(mut v, "symbol", m.symbol(), 18.0, 13.0, if on { 1.0 } else { film.LABEL })
+                    film.words(mut v, "name", m.title(), 13.0, film.GROUND, if on { 1.0 } else { film.SECONDARY }, if on { .Medium } else { .Regular })
+                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                    let side = if m == .Cleanup { s.cleanup.side(marks) } else { s.center.side() }
+                    if side is .Some(text) { film.label(mut v, "side", text, film.GROUND) }
+                }
+                v.on_click(.Pick(m))
+                v.describe_radio(on)
+                v.describe_label(m.title())
+            }
+        }
+        v.spacer("middle", .Fill, .Fill)
+        let meter = cleaner.disk_meter(s.space, marks)
+        v.col("disk", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 20.0, top: 0.0, right: 20.0, bottom: 22.0 } }) { mut v =>
+            film.label(mut v, "name", meter.name, film.GROUND)
+            let room = SIDEBAR_W - 40.0
+            v.stack("bar", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: 4.0 } }) { mut v =>
+                v.rect("track", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.GROUND.white(film.HAIRLINE)) }) })
+                v.rect("used", ui.Box { w: .Fixed { pt: (room * meter.used.to_f32()).max(4.0) }, h: .Fill, style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.GROUND.white(0.72)) }) })
+            }
+            v.decorative()
+            if meter.text is .Some(text) { film.words(mut v, "text", text, 12.0, film.GROUND, film.SECONDARY) }
+        }
+    }
+}
+
+/// What a section's first screen says and can do.
+struct Stage { line: str, running: bool, stops: bool }
+
+/// A section before anything was read, or while it is: its drawing, its name, one line, one button.
+fn stage(mut v: ui.View<Msg>, m: cleaner.Module, t: Stage, pics: film.Pictures, wide: f32, still: bool) {
+    v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+        v.spacer("above", .Fill, .Fill)
+        art(mut v, "art", pics, hero_name(m), HERO, wide, 210.0, true)
+        scan_line(mut v, "line", t.running, wide, still)
+        v.spacer("gap", .Fill, .Fixed { pt: 34.0 })
+        film.heading(mut v, "name", m.title(), 34.0)
+        v.row("about", ui.Box { w: .Fill, h: .Hug, justify: .Center, pad: ui.Insets { left: 40.0, top: 10.0, right: 40.0, bottom: 30.0 } }) { mut v => film.words(mut v, "text", t.line, 13.0, film.GROUND, film.SECONDARY) }
+        v.row("do", ui.Box { w: .Hug, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
+            if !t.running {
+                solid(mut v, "scan", "Scan", 44.0, true, .Scan, 112.0)
+            } else if t.stops {
+                lined(mut v, "stop", "Stop", Quiet { height: 44.0, still, least: 112.0 }, .Stop)
+            } else {
+                film.label(mut v, "looking", "Looking", film.GROUND)
+            }
+        }
+        v.spacer("below", .Fill, .Fill)
+    }
+}
+
+/// What a scan found: one big number and a card with a line for each kind of thing, which opens the list
+/// at that kind. `buttons` draws what stands at the lower right.
+fn summary(mut v: ui.View<Msg>, m: cleaner.Module, found: cleaner.Summary, age: Option<str>, note: Option<str>, pics: film.Pictures, wide: f32, still: bool, buttons: |mut ui.View<Msg>| -> ()) {
+    art(mut v, "art", pics, hero_name(m), HERO, wide, 150.0, true)
+    hair(mut v, "under")
+    v.row("head", ui.Box { w: .Fill, h: .Hug, gap: 14.0, align: .Baseline, pad: ui.Insets { left: 36.0, top: 26.0, right: 36.0, bottom: 18.0 } }) { mut v =>
+        film.heading(mut v, "number", found.number, 52.0)
+        caps(mut v, "unit", found.unit, film.SECONDARY)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        if age is .Some(text) { film.label(mut v, "age", text, film.GROUND) }
+        lined(mut v, "again", "Scan Again", Quiet { still }, .Scan)
+    }
+    if note is .Some(text) {
+        v.row("note", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 36.0, top: 0.0, right: 36.0, bottom: 14.0 } }) { mut v => film.words(mut v, "text", text, 13.0, film.GROUND, film.SECONDARY) }
+    }
+    v.scroll("found-${m.title()}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 20.0 } }) { mut v =>
+        if !found.lines.is_empty() {
+            v.col("card", ui.Box { w: .Fill, h: .Hug, style: v.style(film.pane_style(film.RAISED)) }) { mut v =>
+                for i in 0..found.lines.len() { summary_line(mut v, i, found.lines[i], i + 1 == found.lines.len()) }
+            }
+        }
+    }
+    hair(mut v, "over")
+    v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 76.0 }, gap: 12.0, align: .Center, justify: .End, pad: ui.Insets.xy(36.0, 0.0) }) { mut v => buttons(mut v) }
+}
+
+priv fn summary_line(mut v: ui.View<Msg>, i: u64, one: cleaner.SummaryLine, last: bool) {
+    let on = film.RAISED
+    v.stack_at("line", i, ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, style: v.style(ui.Style { hover_bg: .Some(on.white(film.HOVER)), transition: film.ease() }) }) { mut v =>
+        v.row("words", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            caps(mut v, "title", one.title, film.SECONDARY, on, true)
+            if one.count is .Some(count) { film.label(mut v, "count", count, on) }
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            mono(mut v, "value", one.value, 12.0, 1.0, on)
+            let ink = v.style(ui.Style { color: .Some(on.white(film.LABEL)), hover_color: .Some(film.paint(film.INK)), inherit_hover: true, transition: film.ease() })
+            v.icon_styled("arrow", "chevron.right", ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec { weight: 2u8, pt_size: 9.0 }, ink)
+            v.decorative()
+        }
+        if !last {
+            v.col("rule", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(on.white(film.HAIRLINE)) }) }) }
+            v.decorative()
+        }
+    }
+    v.on_click(.Open(one.opens))
+    v.describe_label("${one.title}, ${one.value}")
+}

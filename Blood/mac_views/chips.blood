@@ -1,0 +1,119 @@
+/// Chips: the places in a line where the answer of a line above it stands.
+///
+/// In the sheet's file a chip is `{ref:<line id>}`. In the editor it is one mark that draws the
+/// answer, so it moves with its line and shows the new answer whenever the line it is for changes.
+namespace mac_views
+
+priv const OPENS: str = "{ref:"
+priv const ID_LONG: u64 = 36
+
+/// A chip as the editor keeps it: the id of the line it is for, and the answer it shows.
+@derive(Eq, Show)
+struct Chip { id: str, shown: str }
+
+/// What a chip shows when its line is gone, is not above it or has no answer.
+pub const NO_ANSWER: str = "—"
+
+/// A chip with no line behind it is written as nothing.
+fn written(id: str) -> str { if id.is_empty() { "" } else { "$OPENS$id}" } }
+
+/// True for an id the way the sheet's file writes one: 36 hexadecimal digits and hyphens.
+fn is_id(text: str) -> bool {
+    if text.len() != ID_LONG { return false }
+    for i in 0..ID_LONG {
+        let b = text.byte(i)
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if dash != (b == 45) || !dash && !std.text.is_ascii_hexdigit(b) { return false }
+    }
+    true
+}
+
+/// A text from the sheet's file with a mark for each chip, and the ids of the chips in order. What
+/// only looks like a chip stays text.
+pub fn take_chips(stored: str) -> (str, Vec<str>) {
+    // A mark is only ever a chip: one already in the text would take the place of one.
+    let text = if stored.contains(CHIP_MARK) { stored.replace(CHIP_MARK, "") } else { stored.clone() }
+    let out = ""
+    let ids: Vec<str> = []
+    let at: u64 = 0
+    while std.text.find_sub_in(text, at, text.len(), OPENS) is .Some(open) {
+        let from = open + OPENS.len()
+        let to = from + ID_LONG
+        if to < text.len() && text.byte(to) == 125 && text.is_char_boundary(to) && is_id(text[from..to]) {
+            out.push(text[at..open])
+            out.push(CHIP_MARK)
+            ids.push(text[from..to].upper())
+            at = to + 1
+        } else {
+            out.push(text[at..from])
+            at = from
+        }
+    }
+    out.push(text[at..text.len()])
+    (out, ids)
+}
+
+/// A text with each mark replaced by something, in order. A mark with nothing for it is left out.
+fn filled(text: str, with: [str]) -> str {
+    if !text.contains(CHIP_MARK) { return text.clone() }
+    let out = ""
+    let pieces = text.split(CHIP_MARK)
+    for i in 0..pieces.len() {
+        if i > 0 && i <= with.len() { out.push(with[i - 1]) }
+        out.push(pieces[i])
+    }
+    out
+}
+
+/// As the sheet's file has it.
+fn as_stored(text: str, chips: [Chip]) -> str { filled(text, [written(c.id) for c in chips]) }
+
+/// For other apps: the answers in place of the chips.
+fn as_shown(text: str, chips: [Chip]) -> str { filled(text, [if c.shown == NO_ANSWER { "" } else { c.shown.clone() } for c in chips]) }
+
+/// The line with an id.
+fn line_of_id(lines: [SheetLine], id: str) -> Option<u64> {
+    for i in 0..lines.len() { if lines[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// What a chip for a line shows when it stands on line `here`.
+fn shown_at(lines: [SheetLine], id: str, here: u64) -> str {
+    let .Some(line) = line_of_id(lines, id) else { return NO_ANSWER.clone() }
+    if line >= here { return NO_ANSWER.clone() }
+    match lines[line].answer { .Some(a) => a.clone(), .None => NO_ANSWER.clone() }
+}
+
+/// What a chip turns into when it is unlinked.
+fn plain_of(lines: [SheetLine], id: str) -> str {
+    match line_of_id(lines, id) { .Some(line) => lines[line].plain.clone(), .None => "" }
+}
+
+/// Lines from a sheet as they go in on line `here`: a chip for a line above where it lands stays a
+/// chip, any other becomes the answer it stood for.
+fn landed(stored: str, lines: [SheetLine], here: u64) -> (str, Vec<Chip>) {
+    let out = ""
+    let chips: Vec<Chip> = []
+    let rows = clean_lines(stored).split("\n")
+    for i in 0..rows.len() {
+        if i > 0 { out.push("\n") }
+        // The line it starts in stands above the ones after the first.
+        let above = if i > 0 { here + 1 } else { here }
+        let (text, ids) = take_chips(rows[i])
+        let with: Vec<str> = []
+        for id in ids {
+            let high = match line_of_id(lines, id) { .Some(line) => line < above, .None => false }
+            if high {
+                with.push(CHIP_MARK.clone())
+                chips.push(Chip { id: id.clone(), shown: shown_at(lines, id, above) })
+            } else { with.push(plain_of(lines, id)) }
+        }
+        out.push(filled(text, with))
+    }
+    (out, chips)
+}
+
+/// A text with the answers its chips show in place of the chips.
+fn unlinked(text: str, chips: [Chip], lines: [SheetLine]) -> str {
+    filled(text, [if c.shown == NO_ANSWER { "" } else { plain_of(lines, c.id) } for c in chips])
+}

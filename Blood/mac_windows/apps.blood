@@ -1,0 +1,191 @@
+/// Other apps: which are open, and what can be asked of them.
+///
+/// Any thread may call these. They come back at once; what was asked happens when the other app gets
+/// to it.
+namespace mac_windows
+
+pub shareable extern service Running {
+    @objc_class("NSRunningApplication") fn cls() -> objc.ObjcClass
+    @objc("runningApplicationWithProcessIdentifier:") fn with_pid(c: objc.ObjcClass, pid: i32) -> Option<mac.Obj>
+    @objc("runningApplicationsWithBundleIdentifier:") fn with_id(c: objc.ObjcClass, id: mac.Obj) -> mac.Obj
+    @objc("isTerminated") fn is_gone(app: mac.Obj) -> bool
+    @objc("URLsForApplicationsWithBundleIdentifier:") fn places(w: mac.Obj, id: mac.Obj) -> mac.Obj
+    @objc("activateFileViewerSelectingURLs:") fn reveal(w: mac.Obj, urls: mac.Obj)
+    @objc("openURL:") fn open(w: mac.Obj, url: mac.Obj) -> bool
+    @objc("openURLs:withApplicationAtURL:configuration:completionHandler:") fn open_with(w: mac.Obj, urls: mac.Obj, app: mac.Obj, how: mac.Obj, done: Option<mac.Obj>)
+    @objc("accessibilityDisplayShouldReduceMotion") fn less_motion(w: mac.Obj) -> bool
+}
+
+/// Perch's own app object, which AppKit keeps to the main thread.
+pub extern service OwnApp {
+    @objc_class("NSApplication") fn cls() -> objc.ObjcClass
+    @objc("sharedApplication") fn shared(c: objc.ObjcClass) -> mac.Obj
+    @objc("activateIgnoringOtherApps:") fn activate(app: mac.Obj, over_others: bool)
+}
+
+/// How an app shows itself.
+@derive(Copy, Eq, Show)
+pub enum AppKind {
+    /// With a place in the Dock and a menu bar.
+    Regular
+    /// Without a place in the Dock, but it can have windows: most menu bar apps.
+    Accessory
+    /// Nothing to see.
+    Background
+}
+
+/// One open app of any kind.
+@derive(Eq, Show)
+pub struct OpenApp {
+    pub pid: i32 = 0
+    pub name: str = ""
+    pub bundle_id: str = ""
+    pub path: str = ""
+    pub kind: AppKind = .Background
+    /// It is the one in front.
+    pub active: bool = false
+    pub hidden: bool = false
+}
+
+/// What every call about another app needs.
+pub layer AppReach = { Running, mac.Workspace, mac.Apps, mac.Value, mac.Text, mac.Pool }
+
+pub fn app_kind(policy: i64) -> AppKind {
+    match policy {
+        0 => .Regular
+        1 => .Accessory
+        _ => .Background
+    }
+}
+
+priv fn read_app(app: mac.Obj) -> OpenApp needs { AppReach } {
+    OpenApp {
+        pid: mac.Workspace.pid(app)
+        name: mac.str_of(mac.Workspace.name(app))
+        bundle_id: mac.str_of(mac.Workspace.bundle_id(app))
+        path: match mac.Workspace.bundle_url(app) { .Some(url) => mac.str_of(mac.Workspace.path(url)), .None => "" }
+        kind: app_kind(mac.Workspace.policy(app))
+        active: mac.Workspace.is_active(app)
+        hidden: mac.Workspace.is_hidden(app)
+    }
+}
+
+priv fn work() -> mac.Obj needs { mac.Workspace } { mac.Workspace.shared(mac.Workspace.cls()) }
+
+priv fn app_object(pid: i32) -> Option<mac.Obj> needs { AppReach } {
+    if pid <= 0 { return .None }
+    let app = Running.with_pid(Running.cls(), pid)?
+    if Running.is_gone(app) { .None } else { .Some(app) }
+}
+
+/// Every open app, also those without a place in the Dock.
+pub fn all_apps() -> Vec<OpenApp> needs { AppReach } { mac.pooled() { [read_app(a) for a in mac.items_of(.Some(mac.Workspace.running(work())))] } }
+
+/// The open app with this process number.
+pub fn app_with(pid: i32) -> Option<OpenApp> needs { AppReach } {
+    mac.pooled() { match app_object(pid) { .Some(app) => .Some(read_app(app)), .None => .None } }
+}
+
+/// The open copies of an app.
+pub fn apps_with_id(bundle_id: str) -> Vec<OpenApp> needs { AppReach } {
+    mac.pooled() {
+        let .Some(id) = mac.ns(bundle_id) else { return [] }
+        [read_app(a) for a in mac.items_of(.Some(Running.with_id(Running.cls(), id)))]
+    }
+}
+
+/// The app in front.
+pub fn app_in_front() -> Option<OpenApp> needs { AppReach } {
+    mac.pooled() { match mac.Workspace.front(work()) { .Some(app) => .Some(read_app(app)), .None => .None } }
+}
+
+/// Hides or shows all windows of an app. False when it is no longer open.
+pub fn hide_app(pid: i32, on: bool) -> bool needs { AppReach } {
+    mac.pooled() {
+        let .Some(app) = app_object(pid) else { return false }
+        if on { mac.Workspace.hide(app) } else { mac.Workspace.unhide(app) }
+    }
+}
+
+/// The ordinary Quit: an app with unsaved work still asks about it. False when it could not be asked.
+pub fn quit_app(pid: i32) -> bool needs { AppReach } {
+    mac.pooled() { match app_object(pid) { .Some(app) => mac.Workspace.quit(app), .None => false } }
+}
+
+/// Ends an app at once. Work that is not saved is lost, so a person has to have asked for it.
+pub fn force_quit_app(pid: i32) -> bool needs { AppReach } {
+    mac.pooled() { match app_object(pid) { .Some(app) => mac.Workspace.force_quit(app), .None => false } }
+}
+
+/// Brings an app forward, with its main window or with all of them. macOS may refuse when Perch is
+/// not in front itself; `bring_to_front` works then, with the Accessibility permission.
+pub fn activate_app(pid: i32, all_windows: bool) -> bool needs { AppReach } {
+    mac.pooled() { match app_object(pid) { .Some(app) => mac.Workspace.activate(app, if all_windows { 1 } else { 0 }), .None => false } }
+}
+
+/// Brings Perch itself forward, for a window of its own that takes typing. For the loop only.
+pub fn come_forward() needs { OwnApp } { OwnApp.activate(OwnApp.shared(OwnApp.cls()), true) }
+
+/// Where an app is on disk, or nothing when this Mac does not have it.
+pub fn path_of_app(bundle_id: str) -> str needs { AppReach } {
+    mac.pooled() {
+        let .Some(id) = mac.ns(bundle_id) else { return "" }
+        match mac.Apps.find(work(), id) { .Some(url) => mac.str_of(mac.Value.path_of(url)), .None => "" }
+    }
+}
+
+/// Every copy of an app on this Mac, the one macOS would open first.
+pub fn paths_of_app(bundle_id: str) -> Vec<str> needs { AppReach } {
+    mac.pooled() {
+        let .Some(id) = mac.ns(bundle_id) else { return [] }
+        [mac.str_of(mac.Value.path_of(url)) for url in mac.items_of(.Some(Running.places(work(), id)))]
+    }
+}
+
+priv fn file_urls(paths: [str]) -> Option<mac.Obj> needs { AppReach } {
+    let urls: Vec<mac.Obj> = []
+    for p in paths { if p != "" { if mac.file_url(p) is .Some(url) { urls.push(url) } } }
+    if urls.is_empty() { .None } else { .Some(mac.array_of(urls)) }
+}
+
+/// Shows files or apps in a Finder window, selected. False when there was none to show.
+pub fn reveal(paths: [str]) -> bool needs { AppReach } {
+    mac.pooled() {
+        let .Some(urls) = file_urls(paths) else { return false }
+        Running.reveal(work(), urls)
+        true
+    }
+}
+
+/// Opens an address: a web page, a mail, a pane of System Settings. False when it is not one, or no
+/// app takes it.
+pub fn open_url(address: str) -> bool needs { AppReach } {
+    if address == "" { return false }
+    mac.pooled() {
+        let .Some(text) = mac.ns(address) else { return false }
+        match mac.Value.web_url(mac.Value.url_cls(), text) { .Some(url) => Running.open(work(), url), .None => false }
+    }
+}
+
+/// Opens a file or a folder with the app it belongs to. False when it could not be opened.
+pub fn open_path(path: str) -> bool needs { AppReach } {
+    if path == "" { return false }
+    mac.pooled() { match mac.file_url(path) { .Some(url) => Running.open(work(), url), .None => false } }
+}
+
+/// Opens files with an app and brings it forward. False when there is nothing to open. An app that
+/// cannot open them says so itself.
+pub fn open_files(paths: [str], app: str) -> bool needs { AppReach } {
+    if app == "" { return false }
+    mac.pooled() {
+        let .Some(urls) = file_urls(paths) else { return false }
+        let .Some(with) = mac.file_url(app) else { return false }
+        let how = mac.Apps.how(mac.Apps.how_cls())
+        mac.Apps.set_activates(how, true)
+        Running.open_with(work(), urls, with, how, .None)
+        true
+    }
+}
+
+/// True when the user asked macOS for less motion.
+pub fn wants_less_motion() -> bool needs { AppReach } { mac.pooled() { Running.less_motion(work()) } }

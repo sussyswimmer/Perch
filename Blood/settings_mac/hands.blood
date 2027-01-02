@@ -1,0 +1,259 @@
+/// What Settings does through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+namespace settings_mac
+
+/// `std.Unsafe` is for what macOS has only by address: reading the menus of other apps.
+pub layer Work = { mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac_input.Work, mac_system.Work, std.Unsafe }
+pub layer Loop = {
+    mac_menus.All, mac_input.All, mac_sound.Consent, mac_sound.Chime, mac_screen.Work, mac_screen.Desk, mac_windows.ForWorkers
+    mac_system.Calendars, mac_system.CalendarQuestion, mac_system.Optional, layout.Ids, std.sys.Fs, std.Unsafe
+}
+
+/// The marks of the notes that come back.
+const PICKED: u32 = 1
+const PERMITTED: u32 = 2
+/// A window of Perch no longer has the keys.
+const LEFT: u32 = 3
+
+/// The list of apps is read again when it is older than this.
+const APPS_KEEP: f64 = 60.0
+/// Settings has one width; only its height can be changed.
+const TALLEST: f64 = 4000.0
+
+/// What an open window for choosing a file is for.
+enum Errand { Pick(settings.Pick), Export { text: str }, Import }
+
+pub struct Hands {
+    /// The open window, or 0. A window that was closed and opened again is another one.
+    priv host: u64 = 0
+    /// The window wants the front and the keys as soon as it shows.
+    priv wants_keys: bool = false
+    /// Where the window was last, with the height the person gave it.
+    priv at: Option<mac_menus.Area> = Option.None
+    priv keys: Keys
+    priv apps_read: f64 = 0.0
+    priv wallpaper: str = ""
+    /// A window for choosing a file is up. There is one at a time.
+    priv errand: Option<Errand> = Option.None
+    priv calendars: Option<mac_system.CalendarStore> = Option.None
+    /// The box of the snippets that wait.
+    priv line: u64 = 0
+}
+
+pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out<settings.Msg, Job>) -> Hands { Hands { keys: Keys.open(door.box), line: new_line() } }
+
+/// Gives the hot keys of a feature, in place of those with the same head before. They are taken in the
+/// next `keep`, so the caller asks for another turn.
+pub fn give_keys(mut h: Hands, head: str, keys: [settings.Wanted]) { h.keys.give(head, keys) }
+
+/// While someone records a shortcut anywhere in Perch, no hot key fires. Takes effect as `give_keys` does.
+pub fn pause_keys(mut h: Hands, on: bool) { h.keys.pause(on) }
+
+/// Whose hot key was pressed: the id it was given under.
+pub fn pressed(h: Hands, number: u32) -> Option<str> { h.keys.list.pressed(number) }
+
+/// Brings what macOS shows in line with what Settings says.
+pub fn keep(mut h: Hands, s: settings.State, _p: prefs.Table, w: world.World, _door: mac.Door, host: |settings.Win| -> u64, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
+    h.see_to_keys(s, w, mut out)
+    let now = if s.open { host(.Window) } else { 0 }
+    if now != h.host {
+        // The recorder belongs to the window that is gone.
+        if s.recording != "" { out.heard.push(.KeysLost) }
+        h.host = now
+        if now != 0 { h.dress(now); out.heard.push(.Dressed) }
+    }
+    if h.host != 0 && s.dressed && mac_menus.frame_of(h.host) is .Some(at) { h.at = .Some(at) }
+    if h.host == 0 { out.again = s.open; return }
+    if !h.wants_keys { return }
+    if !s.dressed { out.again = true; return }
+    // A window that lies in the system Dock never shows by itself, so it comes back first.
+    if mac_menus.is_in_system_dock(h.host) { let _ = mac_menus.bring_back(h.host) } else if !mac_menus.is_showing(h.host) { out.again = true; return }
+    h.wants_keys = false
+    mac_menus.activate_perch()
+    let _ = mac_menus.front_with_keys(h.host)
+}
+
+/// Takes and gives back keys. While the displays sleep nobody presses one.
+priv fn Hands.see_to_keys(mut h: Hands, s: settings.State, w: world.World, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
+    if w.asleep { return }
+    if h.keys.refresh(w.now(), s.open) is .Some(use_now) { out.heard.push(.Keys(move use_now)) }
+}
+
+/// The window library gives the window its clear bar with the three buttons; the rest is said here. It opens in the middle of the screen the first time,
+/// and then where it was closed, as high as it was.
+priv fn Hands.dress(h: Hands, host: u64) needs { Loop } {
+    let (size, least) = (settings.SIZE, settings.LEAST)
+    let _ = mac_menus.set_size_limits(host, (least.w.to_f64(), least.h.to_f64()), (size.w.to_f64(), TALLEST))
+    if h.at is .Some(at) { let _ = mac_menus.set_frame(host, at) } else { let _ = mac_menus.center_window(host) }
+}
+
+pub fn take(mut h: Hands, ask: settings.Ask, s: settings.State, p: prefs.Table, w: world.World, door: mac.Door, _host: |settings.Win| -> u64, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
+    match ask {
+        .Front => h.wants_keys = true
+        .Carry => { let _ = mac_menus.carry_window(h.host) }
+        .Beep => mac_sound.beep()
+        .Login { on } => {
+            if mac_menus.set_opens_at_login(on) is .Some(reason) { out.heard.push(.LoginFailed { reason }) }
+            out.jobs.push(facts(w))
+        }
+        .Permit(one) => h.permit(one, w, door, mut out)
+        // macOS asks, and the answer may take as long as the person likes.
+        .AskPlayer { id } => out.long.push(.AskPlayer { id: id.clone(), known: known(), home: w.home.clone() })
+        .Check { permission, why } => out.jobs.push(.Check { permission, why: why.clone(), known: known(), home: w.home.clone() })
+        .Read { pane } => h.read(pane, p, w, mut out)
+        // `shortcuts` takes its time.
+        .ReadNames => out.long.push(.Names)
+        .ReadDock => out.heard.push(.DockApps(mac.dock_apps()))
+        .Pick(pick) => h.pick(pick, door)
+        .Keys { head, keys } => { h.keys.give(head, keys); h.see_to_keys(s, w, mut out) }
+        .Recording { on } => {
+            if !on { h.keys.stop_recording() } else if !h.keys.record(h.host, door) { out.heard.push(.KeysLost) }
+            h.see_to_keys(s, w, mut out)
+        }
+        .FindUsers { id, combo } => {
+            let apps = [(a.pid, a.name.clone()) for a in w.apps if a.bundle_id != mac.own_bundle_id()]
+            out.long.push(.Users { id: id.clone(), combo, key: s.keys.keyboard().character(combo.code), apps })
+        }
+        .SaveOwn { text } => out.jobs.push(.SaveOwn { dir: w.dir.clone(), text: text.clone() })
+        .Export { text } => {
+            if h.errand is .Some(_) { return }
+            h.errand = .Some(.Export { text: text.clone() })
+            mac_menus.choose_place_later(0, mac_menus.Saving { name: settings.OWN_EXPORT, kinds: [mac_menus.KIND_JSON] }, door.tag(PICKED), door.box)
+        }
+        .Import => {
+            if h.errand is .Some(_) { return }
+            h.errand = .Some(.Import)
+            mac_menus.choose_files_later(0, mac_menus.Opening { kinds: [mac_menus.KIND_JSON] }, door.tag(PICKED), door.box)
+        }
+        .OpenFile { path } => open_file(path, mut out)
+        .Script { source } => out.long.push(.Script { source: source.clone(), home: w.home.clone() })
+        .Shortcut { name } => out.long.push(.Shortcut { name: name.clone(), home: w.home.clone() })
+        // Whatever else puts text into the app in front has to come through here too, as a second way in
+        // would mix with this one. The v is looked for with ⌘ down: some layouts have it elsewhere then.
+        .Snippet { text } => {
+            let paste = mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V
+            if stand_in_line(h.line, Placing { text: text.clone(), here: w.here.clone(), id: layout.Ids.next(), paste, goal: mac_windows.goal() }) { out.long.push(.PutIn { line: h.line }) }
+        }
+        // The app shows menus and questions, moves the keys and the list, and passes the rest on.
+        .Shared(_) | .Menu(_) | .Question(_) | .Focus | .ScrollTo { .. } | .Layout(_) | .Edit { .. } | .ResetIcon { .. } | .NewKeys { .. } => {}
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, s: settings.State, w: world.World, door: mac.Door, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
+    match mac_input.heard(n) {
+        .Some(.Watched { what, .. }) => {
+            if s.recording != "" && h.keys.records(what) { out.heard.push(.Recorded { code: what.code.to_u32(), mods: mac_input.mods_of(what.held) }) }
+            return
+        }
+        // A hot key of another feature goes to that feature, by way of the app.
+        .Some(.HotKey { number }) => {
+            if pressed(h, number) is .Some(id) && id.starts_with(settings.OWN_HEAD) { out.heard.push(.RunOwn { id: id[settings.OWN_HEAD.len()..id.len()].clone() }) }
+            return
+        }
+        _ => {}
+    }
+    if n.area() != door.area { return }
+    match n.mark() {
+        PERMITTED => out.jobs.push(facts(w))
+        PICKED => h.chosen(mac_menus.chosen(n), w, mut out)
+        LEFT => if h.keys.is_listening_to(mac_menus.window_of(n)) { out.heard.push(.KeysLost) }
+        _ => {}
+    }
+}
+
+/// Gives back every key, and the clipboard if a snippet is on it. Nothing else of Settings outlives it.
+pub fn end(mut h: Hands, _s: settings.State) needs { Loop } {
+    h.keys.close()
+    close_line(h.line)
+    if h.calendars is .Some(c) { c.close(); h.calendars = .None }
+    h.host = 0
+}
+
+priv fn Hands.chosen(mut h: Hands, paths: [str], _w: world.World, mut out: mac.Out<settings.Msg, Job>) {
+    let errand = h.errand.clone()
+    h.errand = .None
+    if paths.is_empty() { return }
+    let path = paths[0].clone()
+    match errand {
+        .Some(.Pick(pick)) => out.heard.push(.Picked { pick: pick.clone(), path })
+        .Some(.Export { text }) => out.jobs.push(.Export { path, text: text.clone() })
+        .Some(.Import) => out.jobs.push(.Import { path })
+        .None => {}
+    }
+}
+
+priv fn Hands.pick(mut h: Hands, pick: settings.Pick, door: mac.Door) needs { Loop } {
+    if h.errand is .Some(_) { return }
+    let how = match pick {
+        .FinderApp | .OwnApp { .. } => mac_menus.Opening { kinds: [mac_menus.KIND_APP], start: "/Applications" }
+        .OwnFile { .. } => mac_menus.Opening { folders: true }
+        .IconFolder => mac_menus.Opening { files: false, folders: true, prompt: "Choose" }
+    }
+    h.errand = .Some(.Pick(pick.clone()))
+    mac_menus.choose_files_later(0, how, door.tag(PICKED), door.box)
+}
+
+const PRIVACY: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_"
+
+/// Lets macOS ask where it has not yet, and opens its settings where the person has answered.
+priv fn Hands.permit(mut h: Hands, one: settings.Permission, w: world.World, door: mac.Door, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
+    let page = match one {
+        .Access => { let _ = mac_windows.ask_for_trust(); "" }
+        // macOS asks once. After that only its settings help.
+        .Screen => if mac_screen.ask_to_see() { "" } else { "ScreenCapture" }
+        .SystemAudio => "ScreenCapture"
+        .Disk => "AllFiles"
+        .Microphone => if mac_sound.microphone_permission() == .NotAsked { mac_sound.ask_for_microphone(door.box, door.tag(PERMITTED)); "" } else { "Microphone" }
+        .Calendar => if mac_system.calendar_access() == .NotAsked && h.ask_calendars(door) { "" } else { "Calendars" }
+        .Automation => "Automation"
+        .Folders => "FilesAndFolders"
+    }
+    if page != "" { let _ = mac_windows.open_url("${PRIVACY}${page}") }
+    out.jobs.push(facts(w))
+}
+
+/// False when macOS gives no way to the calendars.
+priv fn Hands.ask_calendars(mut h: Hands, door: mac.Door) -> bool needs { Loop } {
+    if h.calendars is .None { h.calendars = mac_system.open_calendars() }
+    let .Some(c) = h.calendars else { return false }
+    c.ask(door.box, door.tag(PERMITTED))
+    true
+}
+
+/// What only the loop may ask macOS. A worker adds the rest.
+fn known() -> settings.Facts needs { Loop } {
+    settings.Facts {
+        microphone: match mac_sound.microphone_permission() { .Allowed => .Yes, .Refused => .No, .NotAsked => .NotAsked }
+        login: mac_menus.opens_at_login()
+        app: mac_menus.own_path()
+        secure_input: mac_input.secure_input()
+    }
+}
+
+fn facts(w: world.World) -> Job needs { Loop } { .Facts { known: known(), home: w.home.clone() } }
+
+/// Reads what a pane shows. The name "" is for what is needed from the start.
+priv fn Hands.read(mut h: Hands, pane: str, p: prefs.Table, w: world.World, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
+    if pane == "" { out.jobs.push(.Own { dir: w.dir.clone(), now: w.now().to_i64() }); return }
+    if pane is "general" | "permissions" { out.jobs.push(facts(w)) }
+    if settings.lists_apps(pane) && (h.apps_read == 0.0 || w.now() - h.apps_read > APPS_KEEP) {
+        h.apps_read = w.now()
+        out.jobs.push(.Apps { home: w.home.clone() })
+    }
+    if pane == "shortcuts" { out.jobs.push(.Snippets { dir: w.dir.clone() }) }
+    if pane == "icons" { out.jobs.push(.Moving { dir: w.dir.clone(), icons: p.pairs(prefs.CUSTOM_ICONS) }) }
+    if settings.shows_dock(pane) {
+        let .Some(shown) = mac_screen.wallpaper_of(w.key_display().id) else { return }
+        // The picture is read again only when it is another one.
+        if shown.path == h.wallpaper { return }
+        h.wallpaper = shown.path.clone()
+        out.jobs.push(.Wallpaper { path: shown.path.clone() })
+    }
+}
+
+/// Opens what a shortcut stands for, as a double click in the Finder would.
+priv fn open_file(path: str, mut out: mac.Out<settings.Msg, Job>) needs { Loop } {
+    let there = std.sys.Fs.exists(path) catch { _ => false }
+    if there { let _ = mac_windows.open_path(path); return }
+    let parts = path.split("/")
+    out.heard.push(.Ask(world.tell("settings", "questionmark.folder", "Nothing to open", "${parts[parts.len() - 1]} is gone")))
+}

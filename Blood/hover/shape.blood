@@ -1,0 +1,151 @@
+/// The pane of a card: the bar grown upwards, with hollow shoulders where it rises from the bar's top
+/// edge. Where a card stands at an end of the bar, its side runs straight into the side of the bar.
+namespace hover
+
+/// The pane at one moment. Everything is in points from the top left of its window.
+struct Pane {
+    x: f32, w: f32, h: f32
+    /// 1 for a shoulder on that side, 0 for a side that runs down into the bar.
+    left: f32, right: f32
+    /// The top edge of the bar, and its left and right ends, height and corner.
+    line: f32, bar_x: f32, bar_w: f32, bar_h: f32, round: f32
+}
+
+/// The colors of a pane: the two ends of the bar's gradient, and the hairline.
+struct Paint { top: layout.Rgb, foot: layout.Rgb, edge: ui.Color }
+
+fn Paint.of(look: layout.Look) -> Paint {
+    let full = layout.Rgb.hex(look.bar_hex)
+    let top = if look.is_vivid() { full } else { full.greyed() }
+    let foot = if look.is_vivid() && look.bar_hex2 is .Some(low) { layout.Rgb.hex(low) } else { top }
+    let ink = if top.luminance() > 0.5 { film.BLACK } else { film.WHITE }
+    Paint { top, foot, edge: film.Ground { color: top }.ink(ink, look.border.clamp(0.0, 0.4)) }
+}
+
+/// The gradient of the bar goes on through the foot of the card. Above the bar it holds its first color.
+priv fn Paint.at(c: Paint, p: Pane, y: f32) -> ui.Color { film.paint(film.mixed(c.top, c.foot, ((y - p.line) / p.bar_h).to_f64().clamp(0.0, 1.0))) }
+
+priv fn Pane.corner(p: Pane) -> f32 { (p.h / 2.0).min(CORNER.to_f32()) }
+
+priv fn Pane.shoulder(p: Pane, side: f32) -> f32 { (p.h / 2.0).min(SHOULDER.to_f32()) * side.clamp(0.0, 1.0) }
+
+/// How far down the bar's side the card's own edge goes.
+priv fn Pane.drop(p: Pane) -> f32 { (p.round * 1.6).min(p.bar_h / 2.0) }
+
+/// A box that puts its content `x` from the left and `y` from the top of the window.
+fn at(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y } } }
+
+/// Draws the filled pane.
+fn Pane.fill<M: std.Storable>(p: Pane, c: Paint, mut v: ui.View<M>) {
+    let r = p.corner()
+    v.col("body", at(p.x, p.line - p.h)) { mut v =>
+        v.rect("fill", ui.Box { w: .Fixed { pt: p.w }, h: .Fixed { pt: p.h }, style: v.style(ui.Style { bg: .Some(film.paint(c.top)), radii: .Some(ui.CornerRadii { tl: r, tr: r }) }) })
+        v.decorative()
+    }
+    // The foot also covers the bar's own hairline.
+    let (a, b) = (p.shoulder(p.left), p.shoulder(p.right))
+    // The hairline of a shoulder starts half a point further in than the shoulder.
+    let (from, to) = (a - (if is_flush(a) { 0.0 } else { 0.5 }), b - (if is_flush(b) { 0.0 } else { 0.5 }))
+    v.col("foot", at(p.x - from, p.line)) { mut v =>
+        v.rect("fill", ui.Box { w: .Fixed { pt: p.w + from + to }, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(film.paint(c.top)) }) })
+        v.decorative()
+    }
+    let (x, y) = (p.x - 24.0, p.line - 24.0)
+    v.col("corners", at(x, y)) { mut v =>
+        v.canvas_static("fill", ui.Size { w: p.w + 48.0, h: 24.0 + p.drop() + 2.0 }) { mut ctx =>
+            for (side, size, base) in [(-1.0f32, a, p.x), (1.0f32, b, p.x + p.w)] {
+                if is_flush(size) { p.notch(c, side, base, x, y, mut ctx) } else { p.hollow(c, side, size, base, x, y, mut ctx) }
+            }
+        }
+        v.decorative()
+    }
+}
+
+/// A side with less of a shoulder than this has none.
+priv fn is_flush(size: f32) -> bool { size < 0.01 * SHOULDER.to_f32() }
+
+priv const PI: f64 = 3.141592653589793
+
+/// A shoulder is cut into this many slices.
+priv const SLICES: u64 = 12
+
+/// What lies between the upright side of the card, the bar's top edge and the hollow arc.
+priv fn Pane.hollow(p: Pane, c: Paint, side: f32, size: f32, base: f32, x: f32, y: f32, mut ctx: ui.canvas.Ctx) {
+    let tip = ui.canvas.Pt.new(base - x, p.line - y)
+    let center = (tip.x + side * size, tip.y - size)
+    // The hairline lies over the last half point and makes the smooth edge.
+    let reach = size + 0.5
+    for i in 0..SLICES {
+        let (from, to) = (slice(i), slice(i + 1))
+        // From the top of the shoulder down to where it meets the bar.
+        let q = ui.canvas.Pt.new(center.0 - side * reach * from.cos(), center.1 + reach * from.sin())
+        let r = ui.canvas.Pt.new(center.0 - side * reach * to.cos(), center.1 + reach * to.sin())
+        ctx.tri_solid(tip, q, r, film.paint(c.top), FAN)
+    }
+}
+
+priv fn slice(i: u64) -> f32 { (i.to_f64() / SLICES.to_f64() * PI / 2.0).to_f32() }
+
+/// Two sides of every slice lie against the next one: only the third is smoothed.
+priv const FAN: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
+
+/// The gap that the rounded end of the bar leaves below the card, with the hairline around that end.
+priv fn Pane.notch(p: Pane, c: Paint, side: f32, base: f32, x: f32, y: f32, mut ctx: ui.canvas.Ctx) {
+    // Half a point more than the hairline, for its soft inner side.
+    let inner = (p.round - 1.6).max(0.0)
+    // The bend of the bar's corner, as the window library draws it.
+    let bend = 2.7 - 0.7 * smooth((p.round / (p.bar_h / 2.0) - 0.55) / 0.4)
+    let (tip_x, tip_y) = (base - x, p.line + 1.0 - y)
+    let center = (tip_x - side * p.round, p.line + p.round - y)
+    let tip = ui.canvas.Pt.new(tip_x, tip_y)
+    for i in 0..SLICES {
+        let (q, r) = (bent(slice(i), bend, center, side * inner, inner, tip_y), bent(slice(i + 1), bend, center, side * inner, inner, tip_y))
+        ctx.tri(tip, q, r, c.at(p, p.line + 1.0), c.at(p, q.y + y), c.at(p, r.y + y), FAN)
+    }
+    // The sliver between the foot and the top of the bend.
+    let top = ui.canvas.Pt.new(center.0, tip_y)
+    ctx.tri(tip, top, bent(slice(SLICES), bend, center, side * inner, inner, tip_y), c.at(p, p.line + 1.0), c.at(p, p.line + 1.0), c.at(p, p.line + 1.6), FAN)
+    let end = p.line + p.drop() - y
+    let (a, b) = (ui.canvas.Pt.new(tip_x, center.1), ui.canvas.Pt.new(tip_x - side, center.1))
+    let (d, e) = (ui.canvas.Pt.new(tip_x, end), ui.canvas.Pt.new(tip_x - side, end))
+    let flat = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    if end > center.1 {
+        ctx.tri(a, b, d, c.at(p, center.1 + y), c.at(p, center.1 + y), c.at(p, end + y), flat)
+        ctx.tri(b, d, e, c.at(p, center.1 + y), c.at(p, end + y), c.at(p, end + y), flat)
+    }
+    // The wedge between the tip and the upright side.
+    ctx.tri(tip, a, b, c.at(p, p.line + 1.0), c.at(p, center.1 + y), c.at(p, center.1 + y), flat)
+}
+
+/// A point of the bar's corner, from its upright side at 0 to its top at a right angle.
+priv fn bent(turn: f32, bend: f32, center: (f32, f32), across: f32, up: f32, least: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(center.0 + across * turn.cos().max(0.0).pow(2.0 / bend), (center.1 - up * turn.sin().max(0.0).pow(2.0 / bend)).max(least))
+}
+
+priv fn smooth(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+/// Draws the hairline around the pane, open where the bar begins.
+fn Pane.edge<M: std.Storable>(p: Pane, c: Paint, mut v: ui.View<M>) {
+    let (x, y) = (p.x - 24.0, p.line - p.h)
+    v.col("edge", at(x, y)) { mut v =>
+        v.canvas_static("line", ui.Size { w: p.w + 48.0, h: p.h + p.drop() + 1.0 }) { mut ctx =>
+            let st = ui.canvas.StrokeStyle.plain(c.edge)
+            let r = p.corner() - 0.5
+            let (low, top) = (p.h + 0.5, 0.5f32)
+            let (from, to) = (24.5f32, 23.5 + p.w)
+            ctx.arc(ui.canvas.Pt.new(from + r, top + r), r, PI.to_f32(), 1.5 * PI.to_f32(), st)
+            ctx.line(ui.canvas.Pt.new(from + r, top), ui.canvas.Pt.new(to - r, top), st)
+            ctx.arc(ui.canvas.Pt.new(to - r, top + r), r, -0.5 * PI.to_f32(), 0.0, st)
+            for (side, size, at) in [(-1.0f32, p.shoulder(p.left), from), (1.0f32, p.shoulder(p.right), to)] {
+                let end = if is_flush(size) { p.h + p.drop() } else { low - size }
+                ctx.line(ui.canvas.Pt.new(at, top + r), ui.canvas.Pt.new(at, end), st)
+                if !is_flush(size) {
+                    let turn: f32 = PI.to_f32() / 2.0
+                    let begin = if side < 0.0 { 0.0 } else { turn }
+                    ctx.arc(ui.canvas.Pt.new(at + side * size, low - size), size, begin, begin + turn, st)
+                }
+            }
+        }
+        v.decorative()
+    }
+}

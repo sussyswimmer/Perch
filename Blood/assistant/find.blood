@@ -1,0 +1,91 @@
+/// Which app an assistant means by a name.
+namespace assistant
+
+/// An app or folder an assistant can name.
+@derive(Eq, Show)
+pub struct Named { pub name: str, pub path: str }
+
+@derive(Eq, Show)
+pub enum Match {
+    Found(Named)
+    /// None or several fit. The ones that come close, for the assistant to choose from.
+    Unclear(Vec<Named>)
+}
+
+priv const MOST_CLOSE: u64 = 12
+
+/// The app a person means by a name, "Chrome" for Google Chrome say. The first of two with the same
+/// name wins, so the apps of the dock go first in the list. `home` is the home folder, for paths
+/// that begin with a tilde.
+pub fn find(asked: str, apps: [Named], home: str) -> Match {
+    let wanted = launcher.trim_lines(asked)
+    while wanted.len() > 1 && wanted.ends_with("/") { wanted = wanted[0..wanted.len() - 1].clone() }
+    if wanted.is_empty() { return .Unclear([]) }
+    if wanted.starts_with("~/") { wanted = "${home}${wanted[1..]}" }
+    for one in apps { if one.path == wanted { return .Found(one.clone()) } }
+    // ~/Music is a folder, not the app of that name.
+    if wanted.starts_with("/") { return .Unclear([]) }
+    if wanted.lower().ends_with(".app") { wanted = wanted[0..wanted.len() - 4].clone() }
+    let flat = folded(wanted)
+    for one in apps { if folded(one.name) == flat || folded(one.file_name()) == flat { return .Found(one.clone()) } }
+    // Every word asked for is a word of the name. One that is only the start of a word is a guess,
+    // and Arc is not Archive Utility, so the assistant has to say which one it means.
+    let words = parts(wanted)
+    if words.is_empty() { return .Unclear([]) }
+    let close: Vec<Named> = []
+    for one in apps {
+        if close.any({ c => c.name == one.name }) { continue }
+        let own = one.words()
+        if words.all({ w => own.any({ o => o.starts_with(w) }) }) { close.push(one.clone()) }
+    }
+    if close.len() == 1 {
+        let own = close[0].words()
+        if words.all({ w => own.contains(w) }) { return .Found(close[0].clone()) }
+    }
+    close.truncate(MOST_CLOSE)
+    .Unclear(close)
+}
+
+/// The name on disk, which stays English when the Mac speaks another language.
+fn Named.file_name(n: Named) -> str {
+    without_ending(std.path.file_name(n.path) ?? "")
+}
+
+/// A file's name without its ending.
+fn without_ending(name: str) -> str {
+    let end = std.path.extension(name) ?? ""
+    if end.is_empty() { name.clone() } else { name[0..name.len() - end.len() - 1].clone() }
+}
+
+priv fn Named.words(n: Named) -> Vec<str> {
+    let out = parts(n.name)
+    for w in parts(n.file_name()) { out.push(w.clone()) }
+    out
+}
+
+/// Small letters without their accents.
+fn folded(s: str) -> str {
+    let out = ""
+    for c in launcher.lower(s).chars() { push_folded(mut out, c) }
+    out
+}
+
+priv fn push_folded(mut out: str, c: std.text.Char) {
+    match std.text.decompose(c) {
+        .Some(.Pair(a, b)) => { push_folded(mut out, a); push_folded(mut out, b) }
+        .Some(.Single(a)) => push_folded(mut out, a)
+        .None => if std.text.combining_class(c) == 0 { out.push_char(c) }
+    }
+}
+
+priv fn parts(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for c in folded(s).chars() {
+        if std.text.is_alphanumeric(c) { word.push_char(c); continue }
+        if !word.is_empty() { out.push(word) }
+        word = ""
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}

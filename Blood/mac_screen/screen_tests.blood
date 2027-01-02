@@ -1,0 +1,65 @@
+/// What needs the person's permission is only asked when it was given before: a test never shows a question.
+namespace mac_screen
+
+@target(os: "macos")
+test "the windows and displays there are" {
+    provide { All, mac.Queue, std.Unsafe } {
+        if !may_see() { return }
+        let box = mac.Inbox.open()?
+        defer box.close()
+        look_up(true, true, 3, box)
+        let .Some(note) = wait_for(box) else { assert false; return }
+        assert note.tag == 3
+        let .Some(c) = content_of(note) else { return }
+        defer c.end()
+        let displays = c.displays()
+        if displays.is_empty() { return }
+        assert displays[0].width > 0 && !grab_display(c, 0, Shot { size: Size { width: 8, height: 8 }, hiding: [] }, 4, box)
+        assert grab_display(c, displays[0].id, Shot { size: Size { width: 64, height: 40 }, hiding: [] }, 4, box)
+        let .Some(shot) = wait_for(box) else { assert false; return }
+        assert shot.tag == 4
+        if why_failed(shot) is .Some(_) { let_go(shot); return }
+        assert grabbed(shot) is .Some(p) && p.width == 64 && p.height == 40
+    }
+}
+
+@target(os: "macos")
+test "the look of a file by Quick Look" {
+    provide { All, mac.Queue, std.Unsafe } {
+        let folder = trial_folder("glance")
+        defer remove_file(folder)
+        let path = "${folder}/a.png"
+        assert save_picture(plain(300, 300, RED), path, Writing {})
+        let box = mac.Inbox.open()?
+        defer box.close()
+        assert glance(path, 64.0, 64.0, 2.0, 5, box)
+        let .Some(note) = wait_for(box) else { assert false; return }
+        assert note.tag == 5
+        let why = why_failed(note)
+        let p = glance_of(note)
+        assert p is .Some(_) || why is .Some(_)
+        if p is .Some(x) { assert x.width <= 128 && x.at(x.width / 2, x.height / 2).r > 0.9 }
+    }
+}
+
+@target(os: "macos")
+test "a note that carries nothing is let go without harm" {
+    provide { Work } {
+        let note = mac.Note { kind: .Job }
+        let_go(note)
+        assert why_failed(note) is .None && grabbed(note) is .None && glance_of(note) is .None && content_of(note) is .None
+        assert exported(note) is .Some(_) && !camera_allowed(note) && ended(note) is .None
+    }
+}
+
+@target(os: "macos")
+test "the camera, the recorder and the panel answer without asking" {
+    provide { All } {
+        let _ = camera_access()
+        let _ = can_record()
+        assert !shows_file()
+        hide_file()
+        for d in display_numbers() { if wallpaper_of(d) is .Some(w) { assert w.path != "" } }
+        assert wallpaper_of(0) is .None && !set_wallpaper(0, Wallpaper { path: "/perch/none.png" })
+    }
+}

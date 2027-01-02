@@ -1,0 +1,219 @@
+/// A hyphen between a number and a word is no minus: "3-night stay", "10-pack", "20-in monitor".
+/// What the number is to the sum depends on the rest of the line.
+namespace tally
+
+/// What the number before a hyphen is to the sum.
+@derive(Copy, Eq, Show)
+priv enum Size {
+    /// A part of it: "3-night stay x $$180".
+    Counts
+    /// No part of it, it only says which thing: "2 3-day passes x $$45", "$$45 for a 3-day pass".
+    Says
+    /// A part of it, for each of the things before it: "2 8-hour shifts x $$25/hour".
+    Each
+    /// No part of it, nor the "x" before it: "2 x 12-pack x $$6".
+    Thing
+}
+
+/// Where to read on after a hyphen, or none when something is taken away: "100-tax" with a name tax.
+fn Reader.hyphen(mut r: Reader, names: Names, i: u64) -> Option<u64> {
+    if i + 1 >= r.end || !r.is_letter(i + 1) || r.raws.is_empty() { return .None }
+    let last = r.raws.len() - 1
+    if r.raws[last].to != i || !(r.raws[last].piece is .Number(_, _)) { return .None }
+    let number = r.raws[last].from
+    let stop = r.letters_end(i + 1)
+    let typed = r.slice(i + 1, stop)
+    let word = lowered(typed)
+    if is_date_word(word) || names.starts(r.name_word(i + 1)) { return .None }
+    // "US$$50-US$$20", "USD 50-USD 20"
+    if stop < r.end && (r.code(stop) == '$' || r.code(stop) == '¥') && code_of_sign(r.slice(i + 1, stop + 1)) is .Some(_) { return .None }
+    let next = r.after_spaces(stop)
+    if (is_iso_code(typed) || is_everyday_code(typed)) && next < r.end && r.is_digit(next) { return .None }
+    // The unit of the number, a word that says nothing, or the "off" of "10%-off".
+    if r.code(i - 1) == '%' { return .Some(i + 1) }
+    if !KEYWORDS.contains(word) && op_word(word) is .None { return .Some(r.past_size(i, number, typed, stop)) }
+    // "7-in-1 hub", "9-to-5 job": all of it is one word.
+    if stop + 1 < r.end && r.code(stop) == '-' && r.is_digit(stop + 1) {
+        let j = stop + 1
+        while j < r.end && (r.is_digit(j) || r.is_letter(j)) { j += 1 }
+        return .Some(r.drop_size(number, j))
+    }
+    // "27-in to cm" is in inches.
+    if word == "in" {
+        return .Some(if r.size_of(typed, stop) == Size.Counts || r.asks_unit(stop) { i + 1 } else { r.drop_size(number, stop) })
+    }
+    r.colour(i, stop, .Word)
+    .Some(stop)
+}
+
+/// Reads a word that is no word of the parser after a number and a hyphen.
+fn Reader.past_size(mut r: Reader, i: u64, number: u64, typed: str, stop: u64) -> u64 {
+    let count = r.raws.len()
+    // "1-800-FLOWERS"
+    if count > 2 && number > 1 && r.code(number - 1) == '-' && r.raws[count - 3].to == number - 1 && r.raws[count - 3].piece is .Number(_, _) && !is_known(typed) {
+        let first = r.raws[count - 3].from
+        r.raws.truncate(count - 3)
+        r.colour(first, stop, .Word)
+        return stop
+    }
+    match r.size_of(typed, stop) {
+        .Counts => i + 1
+        .Says => r.drop_size(number, stop)
+        .Thing => {
+            // The number goes with the next call, so taking the last piece away leaves the same.
+            r.raws.truncate(count - 1)
+            r.drop_size(number, stop)
+        }
+        .Each => {
+            if r.raws[count - 2].piece is .Number(_, .Plain) {
+                let last = r.raws[count - 1].piece.number()
+                r.raws.truncate(count - 1)
+                r.add(.Op(.Times), number, number)
+                r.add(last, number, i)
+            }
+            r.add_word(i + 1, stop)
+            // "5 8-hour days": the days are what the 5 counts.
+            let next = r.after_spaces(stop)
+            if next >= r.end || !r.is_letter(next) { return stop }
+            let after = r.letters_end(next)
+            if !Unit.is_named(r.low_slice(next, after)) { return stop }
+            r.colour(next, after, .Word)
+            after
+        }
+    }
+}
+
+/// The same number again, as a piece of its own.
+fn Piece.number(p: Piece) -> Piece { if p is .Number(value, form) { .Number(value, form) } else { .Other } }
+
+/// Takes the number of a word such as "3-day" out of the sum, with the word.
+fn Reader.drop_size(mut r: Reader, number: u64, stop: u64) -> u64 {
+    r.raws.truncate(r.raws.len() - 1)
+    // All of "7-year-old", "3-day-pass" and "2-for-1".
+    let j = stop
+    while j + 1 < r.end && (r.code(j) == '-' || is_apostrophe(r.code(j))) && (r.is_letter(j + 1) || r.is_digit(j + 1)) {
+        j += 1
+        while j < r.end && (r.is_letter(j) || r.is_digit(j)) { j += 1 }
+    }
+    r.add_word(number, j)
+    r.colour(number, j, .Word)
+    j
+}
+
+/// What the last number of the line so far is to its sum. `unit` is the word after its hyphen, which
+/// ends at `stop`.
+fn Reader.size_of(r: Reader, unit: str, stop: u64) -> Size {
+    if r.raws.len() < 2 { return .Counts }
+    let before = r.raws.len() - 1
+    // What was added before is a sum of its own: "$$50 + 2 x 3-day pass $$45".
+    let term: u64 = 0
+    let price: Option<u64> = .None
+    for k in 0..before {
+        match r.raws[k].piece {
+            .Op(.Plus) => { term = k + 1; price = .None }
+            .Sign(_) => price = .Some(k)
+            _ => {}
+        }
+    }
+    // "$$45 + 3-day pass $$10": in a sum the price says how much it is.
+    if r.raws[before - 1].piece is .Op(.Plus) && r.price_ahead(stop, true) { return .Says }
+    let times = match r.raws[before - 1].piece {
+        .Number(_, _) => return if r.priced_per(unit, stop) || Unit.is_named(unit) && r.asks_unit(stop) { .Each } else { .Says }
+        .Op(op) => op == Op.Times
+        .Word => match op_word(r.raws[before - 1].low) {
+            .Some(op) => op == Op.Times
+            .None => {
+                // The price was there before it, with nothing but words in between.
+                let .Some(at) = price else { return .Counts }
+                let worked = r.raws[at..before].any({ raw => match raw.piece {
+                    .Op(_) => true
+                    .Word => op_word(raw.low) is .Some(_)
+                    _ => false
+                } })
+                return if !worked && !r.times_price(stop) { .Says } else { .Counts }
+            }
+        }
+        // "45 € 3-day ticket": the sign belongs to the number before it.
+        .Sign(_) => return if before > 1 && r.raws[before - 2].piece is .Number(_, _) { .Says } else { .Counts }
+        _ => false
+    }
+    if !times || before - term < 2 || price is .Some(_) { return .Counts }
+    if r.price_ahead(stop, false) { return .Says }
+    if !lasts(lowered(unit)) && r.times_price(stop) && !r.priced_per(unit, stop) { .Thing } else { .Counts }
+}
+
+/// Whether a price comes further on, and no "x" before it. `stopping`: nor a "+".
+fn Reader.price_ahead(r: Reader, from: u64, stopping: bool) -> bool {
+    let j = from
+    while j < r.end {
+        let code = r.code(j)
+        if stopping && code == '+' { return false }
+        if is_money_sign(code) { return true }
+        if is_times_sign(code) { return false }
+        if !r.is_letter(j) { j += 1; continue }
+        let stop = r.letters_end(j)
+        let typed = r.slice(j, stop)
+        let word = lowered(typed)
+        if op_word(word) == Option.Some(Op.Times) { return false }
+        if code_of_word(word) is .Some(_) || is_everyday_code(word) || is_iso_code(typed) { return true }
+        j = stop
+    }
+    false
+}
+
+/// Whether an "x" and a price come next, with nothing but words before them: "stay x $$180".
+fn Reader.times_price(r: Reader, from: u64) -> bool {
+    let j = from
+    while j < r.end {
+        let next = j + 1
+        let times = is_times_sign(r.code(j))
+        if r.is_letter(j) {
+            next = r.letters_end(j)
+            times = op_word(r.low_slice(j, next)) == Option.Some(Op.Times)
+        } else if !times && !r.is_space(j) && r.code(j) != '-' { return false }
+        if times {
+            let price = r.after_spaces(next)
+            return price < r.end && is_money_sign(r.code(price))
+        }
+        j = next
+    }
+    false
+}
+
+/// Whether the line goes on to ask for a unit: "2 45-lb plates in kg".
+fn Reader.asks_unit(r: Reader, from: u64) -> bool {
+    let j = from
+    while j < r.end {
+        if !r.is_letter(j) { j += 1; continue }
+        let stop = r.letters_end(j)
+        let next = r.after_spaces(stop)
+        if next < r.end && r.is_letter(next) {
+            let word = r.low_slice(j, stop)
+            if (word == "in" || word == "to" || word == "into" || word == "as") && Unit.is_named(r.low_slice(next, r.letters_end(next))) { return true }
+        }
+        j = stop
+    }
+    false
+}
+
+/// Whether the price further on is for each of this unit: "$$25/hour", "$$12 per kg".
+fn Reader.priced_per(r: Reader, unit: str, from: u64) -> bool {
+    let .Some(wanted) = Unit.find(unit) else { return false }
+    let j = from
+    while j < r.end {
+        let next = j + 1
+        let per = r.code(j) == '/'
+        if r.is_letter(j) {
+            next = r.letters_end(j)
+            per = op_word(r.low_slice(j, next)) == Option.Some(Op.Divide)
+        }
+        if per {
+            let start = r.after_spaces(next)
+            if start < r.end && r.is_letter(start) && Unit.find(r.low_slice(start, r.letters_end(start))) is .Some(found) && found.dims == wanted.dims {
+                return true
+            }
+        }
+        j = next
+    }
+    false
+}

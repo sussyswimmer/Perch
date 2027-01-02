@@ -1,0 +1,136 @@
+/// What the camera sees, mirrored: to check how you look before a call. Nothing is recorded.
+namespace mac_views
+
+/// Whether Perch may use the camera.
+@derive(Copy, Eq, Show)
+pub enum CameraRight { NotAsked, Refused, Allowed }
+
+pub extern service Cameras {
+    @objc_class("AVCaptureDevice") fn cls() -> objc.ObjcClass
+    @objc("authorizationStatusForMediaType:") fn right(c: objc.ObjcClass, kind: mac.Obj) -> i64
+    @objc("requestAccessForMediaType:completionHandler:") fn ask(c: objc.ObjcClass, kind: mac.Obj, f: objc.ObjcBlock<fn(bool) -> ()>)
+    @objc_block("repeatable") fn on_answer(f: (bool) -> ()) -> objc.ObjcBlock<fn(bool) -> ()>
+    @objc("defaultDeviceWithMediaType:") fn usual(c: objc.ObjcClass, kind: mac.Obj) -> Option<mac.Obj>
+    @objc_class("AVCaptureDeviceInput") fn input_cls() -> objc.ObjcClass
+    @objc("deviceInputWithDevice:error:") fn input(c: objc.ObjcClass, device: mac.Obj, problem: u64) -> Option<mac.Obj>
+    @objc_class("AVCaptureSession") fn session_cls() -> objc.ObjcClass
+    @objc("canAddInput:") fn can_add(s: mac.Obj, input: mac.Obj) -> bool
+    @objc("addInput:") fn add(s: mac.Obj, input: mac.Obj)
+    @objc_class("AVCaptureVideoPreviewLayer") fn layer_cls() -> objc.ObjcClass
+    @objc("layerWithSession:") fn layer(c: objc.ObjcClass, s: mac.Obj) -> mac.Obj
+    @objc("connection") fn connection(l: mac.Obj) -> Option<mac.Obj>
+    @objc("isVideoMirroringSupported") fn can_mirror(c: mac.Obj) -> bool
+    @objc("setAutomaticallyAdjustsVideoMirroring:") fn set_self_mirroring(c: mac.Obj, on: bool)
+    @objc("setVideoMirrored:") fn set_mirrored(c: mac.Obj, on: bool)
+    @objc_class("NSOperationQueue") fn line_cls() -> objc.ObjcClass
+    @objc("setMaxConcurrentOperationCount:") fn set_one_by_one(q: mac.Obj, count: i64)
+    @objc("addOperation:") fn queue(q: mac.Obj, job: mac.Obj)
+    @objc_class("NSInvocationOperation") fn job_cls() -> objc.ObjcClass
+    @objc("initWithTarget:selector:object:") fn init_job(o: mac.Obj, target: mac.Obj, s: objc.ObjcSel, arg: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("invalidateShadow") fn redraw_shadow(w: mac.Obj)
+    @c_symbol("perch_camera_end") fn end() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+}
+
+/// The session and the queue it starts and stops on, one after the other. Both are owned here.
+@derive(Copy)
+struct Mirror { session: mac.Obj, queue: mac.Obj, running: bool = false }
+
+@c_fn("perch_camera_end")
+pub fn camera_end(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { Cameras, Views, mac.Class, mac.Value, objc.Runtime } {
+        run_camera(native(me), false)
+        let .Some(m) = held<Mirror>(me) else { return }
+        let_go<Mirror>(me)
+        // The job that stops the camera holds the session until it is done.
+        mac.Value.release(m.session)
+        mac.Value.release(m.queue)
+    }
+}
+
+/// Whether the camera may be used, without asking.
+pub fn camera_right() -> CameraRight needs { Cameras, mac.Text, mac.Value } {
+    match Cameras.right(Cameras.cls(), word("vide")) { 3 => .Allowed, 0 => .NotAsked, _ => .Refused }
+}
+
+/// Asks the user for the camera. `Answered` comes to `box`, at once when they answered before.
+/// For the loop only.
+pub fn ask_camera(box: mac.Inbox, mark: u32) needs { Cameras, mac.Text, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let line = line_to(box, mark)
+    let block = Cameras.on_answer() { ok => line.say(.Answered, if ok { 1 } else { 0 }) }
+    Cameras.ask(Cameras.cls(), word("vide"), block)
+    objc.block_release(move block)
+}
+
+/// A new view of the camera, still off, or nothing when there is no camera or it may not be used. It
+/// fills a square window, drags it, and says `Clicked` with 2 for a double click and `Asked` for a
+/// right click, which closes it and opens its menu. For the loop only.
+pub fn camera(box: mac.Inbox, mark: u32) -> Option<Native> needs { Cameras, Players, Touches, Kinds, Views, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let .Some(device) = Cameras.usual(Cameras.cls(), word("vide")) else { return .None }
+    let .Some(input) = Cameras.input(Cameras.input_cls(), device, 0) else { return .None }
+    let .Some(c) = camera_class() else { return .None }
+    let session = mac.Class.fresh(Cameras.session_cls())
+    if !Cameras.can_add(session, input) { mac.Value.release(session); return .None }
+    Cameras.add(session, input)
+    let v = Views.init(Views.alloc(c), objc.CgRect.zero())
+    let queue = mac.Class.fresh(Cameras.line_cls())
+    Cameras.set_one_by_one(queue, 1)
+    if !hold(v, Mirror { session, queue }) {
+        for o in [session, queue, v] { mac.Value.release(o) }
+        return .None
+    }
+    tie(v, line_to(box, mark))
+    mac.remember(v, c"perchDrags", 1)
+    show_mirrored(v, session)
+    .Some(native(v))
+}
+
+fn show_mirrored(v: mac.Obj, session: mac.Obj) needs { Cameras, Players, Views, mac.Value, mac.Text } {
+    let l = Cameras.layer(Cameras.layer_cls(), session)
+    Players.set_fit(l, word("AVLayerVideoGravityResizeAspectFill"))
+    if Cameras.connection(l) is .Some(c) {
+        if Cameras.can_mirror(c) {
+            Cameras.set_self_mirroring(c, false)
+            Cameras.set_mirrored(c, true)
+        }
+    }
+    // Layer first: the view then hosts this one instead of making its own.
+    Views.set_layer(v, l)
+    Views.set_layered(v, true)
+}
+
+fn camera_class() -> Option<objc.ObjcClass> needs { Cameras, Touches, Kinds, Views, mac.Class, objc.Runtime } {
+    if mac.known_class(c"PerchCamera") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchCamera") else { return .None }
+    add_touch(made)
+    let _ = Kinds.add_plain(made, sel(c"perchEnd"), Cameras.end(), c"v@:")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Starts or stops the camera, and with it the green light. It takes about a second, so macOS does
+/// it off the loop. `remove` stops it as well. For the loop only.
+pub fn run_camera(v: Native, on: bool) needs { Cameras, Views, mac.Class, mac.Value, objc.Runtime } {
+    let .Some(o) = v.obj() else { return }
+    let .Some(m) = held<Mirror>(o) else { return }
+    if m.running == on { return }
+    m.running = on
+    hold_again(o, m)
+    let what = if on { sel(c"startRunning") } else { sel(c"stopRunning") }
+    let .Some(job) = Cameras.init_job(Views.alloc(Cameras.job_cls()), m.session, what, .None) else { return }
+    Cameras.queue(m.queue, job)
+    mac.Value.release(job)
+}
+
+/// The shape of the mirror: a circle, or a square with Apple's smooth corners of `radius`. The
+/// window's shadow is measured again. For the loop only.
+pub fn shape_camera(v: Native, side: f64, circle: bool, radius: f64) needs { Cameras, Views, Layers, mac.Text, mac.Value } {
+    let .Some(o) = v.obj() else { return }
+    let .Some(l) = Views.layer(o) else { return }
+    if !side.is_finite() || !radius.is_finite() { return }
+    hush()
+    Layers.set_corner(l, (if circle { side / 2.0 } else { radius }).max(0.0))
+    Layers.set_curve(l, word(if circle { "circular" } else { "continuous" }))
+    Layers.set_clips(l, true)
+    settle()
+    if Views.window(o) is .Some(w) { Cameras.redraw_shadow(w) }
+}

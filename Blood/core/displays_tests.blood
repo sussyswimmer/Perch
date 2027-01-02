@@ -1,0 +1,255 @@
+/// The docks of the other displays among the features: what hangs on a tile opens at the dock it is on.
+namespace core
+
+/// Ids in order, as a Space of its own for a display is a copy with new ones.
+layer Numbered: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "new-${count.fetch_add(1, .Relaxed) + 1}" }
+}
+
+priv fn screen(id: u32) -> place.Display {
+    let frame = place.Rect { x: 1440.0 * (id - 1).to_f64(), w: 1440.0, h: 900.0 }
+    place.Display { id, uuid: "display-${id}", frame, visible: place.Rect { h: 875.0, ..frame } }
+}
+
+/// The first display with a clock, and as many others, each with these tiles in a Space of its own.
+priv fn with_displays(count: u32, tiles: [layout.Tile]) -> State needs { layout.Ids } {
+    let s = with_tiles([piece("clock", .DigitalClock)])
+    for id in 2..count + 1 {
+        s.dock.layout.spaces.push(layout.Space { id: "space-${id}", tiles: [layout.Tile { id: if id == 2 { one.id.clone() } else { "${one.id}-${id}" }, ..one.clone() } for one in tiles], pinned: [], look: layout.palette("Light") })
+        s.world.displays.push(screen(id))
+    }
+    s.say(.News(.Displays))
+    s.asks = []
+    s
+}
+
+priv fn State.there(mut s: State, what: dock.Msg) needs { layout.Ids } { s.say(.Berth(.On { display: 2, what: what.clone() })) }
+
+/// Where a window that lies over the others begins.
+priv fn State.left_of(s: State, win: Win) -> f64 {
+    let sh = runner.Shell.new<Win, Msg>()
+    shell(s, mut sh)
+    for one in sh.items { if one.id == win && one.spec.kind is .OverlayHud { origin: .Some(at), .. } { return at.x.to_f64() } }
+    -1.0
+}
+
+/// The middle of a piece on any bar.
+priv fn State.middle(s: State, id: str) -> place.Point {
+    match s.world.spot(id) { .Some(one) => place.Point { x: one.rect.x + one.rect.w / 2.0, y: one.rect.y + one.rect.h / 2.0 }, .None => place.Point {} }
+}
+
+test "each display has a dock with a Space of its own, and keeps it while it is away" {
+    provide { Numbered } {
+        let s = with_displays(3, [piece("far", .Cpu)])
+        assert s.wins().contains(.Berth(.Dock(2))) && s.wins().contains(.Berth(.Dock(3))) && s.world.bars.len() == 2
+        assert s.world.spot("far") is .Some(one) && one.rect.x > 1440.0
+        // A gauge is read while any bar shows it.
+        assert s.world.shows_tile([.Cpu])
+        let kept = s.dock.layout.on_display("display-2")
+        let gone = s.world.displays.clone()
+        s.world.displays = [gone[0].clone()]
+        s.say(.News(.Displays))
+        assert !s.wins().any({ w => w is .Berth(_) }) && s.world.bars.is_empty() && !s.world.shows_tile([.Cpu])
+        s.world.displays = gone
+        s.say(.News(.Displays))
+        assert s.wins().contains(.Berth(.Dock(2))) && s.dock.layout.on_display("display-2") == kept
+        // One switch for all of them, and the dock itself takes them along.
+        s.say(.Set(prefs.turn(prefs.PER_DISPLAY, false)))
+        assert !s.wins().any({ w => w is .Berth(_) })
+        s.say(.Set(prefs.turn(prefs.PER_DISPLAY, true)))
+        s.say(.Set(prefs.turn(prefs.DOCK_ENABLED, false)))
+        assert !s.wins().any({ w => w is .Berth(_) }) && s.world.bars.is_empty()
+    }
+}
+
+test "the first display takes over the Space of another one, which is given the next" {
+    provide { Numbered } {
+        let s = with_displays(2, [piece("far", .Cpu)])
+        let at = s.dock.layout.spaces.find_index({ one => one.id == "space-2" }) ?? 0
+        s.say(.Dock(.Select(at)))
+        assert s.world.bar.spot("far").is_some() && s.world.bars.len() == 1
+        assert s.dock.layout.on_display("display-2") is .Some(other) && other.id != "space-2"
+        assert s.asks.contains(.Dock(.SaveLayout))
+    }
+}
+
+test "the card of a tile, the sheet of a folder and the shelf open at the dock they belong to" {
+    provide { Numbered } {
+        let s = with_displays(2, [piece("day", .DigitalClock), layout.Tile { path: .Some("/F"), ..piece("f", .Folder) }, piece("box", .Shelf)])
+        let p = s.middle("day")
+        s.there(.Over { id: "day" })
+        s.point(p.x, p.y, 1)
+        s.world.here.now = s.world.now() + 2.0
+        s.say(.Hover(.Due))
+        s.point(p.x, p.y, 1)
+        assert s.hover.card is .Some(card) && card.id == "day" && s.left_of(.Hover(.Card)) >= 1440.0
+        // It has the colors of that dock.
+        assert s.beside_card().bar.look is .Some(look) && look.bar_hex == layout.palette("Light").bar_hex
+        s.there(.Over { id: "" })
+        s.say(.Folders(.Tap { tile: s.dock.layout.tile("f") ?? piece("f", .Folder), side: 52.0, radius: 10.0 }))
+        assert s.folders.sheet is .Some(sheet) && sheet.display.x == 1440.0 && !s.hover.is_up()
+        s.say(.Folders(.Close))
+        s.wish(.Popover { name: folders.SHELF_POPOVER, by: .Spot("box"), w: 200.0, h: 120.0 })
+        assert s.world.popover is .Some(open) && open.rect.x > 1440.0
+        // While it is open that dock stays, as the first one does.
+        assert s.dock.held
+    }
+}
+
+test "a click on an app there goes past the windows, and a press with the middle button finds it" {
+    provide { Numbered } {
+        let s = with_displays(2, [layout.Tile { path: .Some("/A/Notes.app"), ..piece("notes", .App) }])
+        s.world.apps = [world.App { pid: 7, name: "Notes", bundle_id: "com.apple.Notes", path: "/A/Notes.app" }]
+        s.say(.News(.Apps))
+        s.say(.Windowing(.May(windowing.May { trusted: true })))
+        s.asks = []
+        s.there(.Press { id: "notes" })
+        s.there(.LetGo)
+        assert s.takes().any({ a => a is .Windowing(.DockFacts { click, .. }) && click.pid == 7 && click.path == "/A/Notes.app" })
+        s.there(.Over { id: "notes" })
+        assert s.told.app_over == 7
+        s.there(.Over { id: "" })
+        assert s.told.app_over == 0
+    }
+}
+
+test "what is let go over the Trash there is for the folders, and its menu is the one of the tile" {
+    provide { Numbered } {
+        let s = with_displays(2, [piece("bin", .Trash), piece("song", .Music)])
+        s.there(.Menu { id: "bin" })
+        assert s.takes().any({ a => a is .Menu(all) && all.any({ e => e is .Item(one) && one.title.contains("Trash") }) })
+        // The bar itself has a menu of its own.
+        s.there(.Menu { id: "" })
+        assert s.takes().any({ a => a is .Menu(all) && all.len() > 0 && all.any({ e => e is .Sub { .. } }) })
+    }
+}
+
+test "hiding is watched by the pointer for each bar, and a bar that is away holds no card" {
+    provide { Numbered } {
+        let s = with_displays(2, [piece("day", .DigitalClock)])
+        s.say(.Set(prefs.turn(prefs.AUTOHIDE, true)))
+        assert s.needs_pointer()
+        s.point(300.0, 600.0, 1)
+        s.world.here.now = s.world.now() + 30.0
+        s.point(300.0, 600.0, 1)
+        assert s.world.bars[0].away && s.asks.contains(.Berth(.Slide { display: 2, up: false }))
+        assert !s.world.shows_tile([.DigitalClock])
+        s.point(1440.0 + 720.0, 0.5, 1)
+        assert !s.world.bars[0].away && s.world.bar.away
+    }
+}
+
+/// Opens every window that a person can have open at the same time.
+priv fn State.open_all(mut s: State) needs { layout.Ids } {
+    for flag in [prefs.LAUNCHER_ENABLED, prefs.SWOOP_ENABLED, prefs.SHOTS_ENABLED] { s.say(.Set(prefs.turn(flag, true))) }
+    s.say(.Windowing(.May(windowing.May { trusted: true })))
+    s.say(.Paper(.Loaded { sheets: [], safe: true }))
+    s.say(.Paper(.Adopted(.Nothing)))
+    s.say(.Notes(.Loaded([])))
+    s.say(.Players(.Float))
+    s.say(.Notes(.ShowNew))
+    s.say(.Dock(.Settings { pane: "screenshots" }))
+    s.say(.Run("tool.tally"))
+    s.wish(.Library { presets: false })
+    s.library.panel.open = true
+    s.palette.shown = true
+    s.sweeper.open = true
+    s.welcome = welcome.demo()
+    s.say(.Welcome(.ShowNews))
+    for number in 7..10 { s.say(.Shots(.Annotate { shot: shot(number) })) }
+    s.say(.Hand(.Open))
+}
+
+test "with five displays there is a dock and a cover for each, and everything else gives way and comes back" {
+    provide { Numbered } {
+        let s = with_displays(5, [piece("far", .Cpu)])
+        s.open_all()
+        let before = s.wins()
+        let docks = [Win.Berth(.Dock(id)) for id: u32 in 2..6]
+        assert before.len() <= MOST_WINDOWS && docks.all({ w => before.contains(w) }) && before.contains(.Settings(.Window)) && before.contains(.Notes(.Pad))
+        s.covered()
+        s.dictate = dictate.demo(s.world)
+        let all = s.wins()
+        assert all.len() <= MOST_WINDOWS && all.contains(.Dock) && docks.all({ w => all.contains(w) })
+        for id in 1..6 { assert all.contains(.Shots(.Cover { id: id.to_u32() })) }
+        assert all.any({ w => w is .Dictate(.Pill(_)) }) && all.contains(.Hand(.Box))
+        s.dictate = dictate.State {}
+        s.say(.Shots(.Cancel))
+        assert s.wins() == before
+        // Nobody asked any of them to close: the way down was theirs alone.
+        assert s.settings.open && s.notes.open && s.paper.open && s.welcome.is_open(.News) && s.library.shop.open && s.players.floats()
+    }
+}
+
+test "the pictures of the tiles there are asked for" {
+    provide { Numbered } {
+        let s = with_displays(2, [layout.Tile { path: .Some("/F"), ..piece("f", .Folder) }])
+        s.world.dir = "/perch"
+        s.say(.Set(prefs.Change.Put { key: prefs.CUSTOM_ICONS.clone(), value: .Pairs { pairs: [("/F", "b.png")] } }))
+        assert shows(s, .Berth(.Dock(2)), "f still", "/perch/Icons/b.png")
+    }
+}
+
+/// The windows over the others that begin where no display is.
+priv fn State.lost(s: State) -> Vec<str> {
+    let sh = runner.Shell.new<Win, Msg>()
+    shell(s, mut sh)
+    let out: Vec<str> = []
+    for one in sh.items { if one.spec.kind is .OverlayHud { origin: .Some(at), .. } && place.display_at(s.world.displays, at.x.to_f64() + 1.0, at.y.to_f64() + 1.0) is .None { out.push("${one.id}") } }
+    out
+}
+
+test "what is open at a dock goes with its display" {
+    provide { Numbered } {
+        for what in ["popover", "card", "sheet", "pill"] {
+            let s = with_displays(3, [piece("far", .Cpu), layout.Tile { path: .Some("/F"), ..piece("f", .Folder) }])
+            let (at, all, rest) = (s.middle("far"), s.world.displays.clone(), s.wins())
+            match what {
+                "popover" => s.put_popover("gauges", .Spot("far"), 300.0, 200.0)
+                "card" => { s.there(.Over { id: "far" }); s.point(at.x, at.y, 1); s.world.here.now = s.world.now() + 2.0; s.say(.Hover(.Due)); s.point(at.x, at.y, 1) }
+                "sheet" => s.say(.Folders(.Tap { tile: s.dock.layout.tile("f") ?? piece("f", .Folder), side: 52.0, radius: 10.0 }))
+                _ => s.dictate = dictate.demo(s.world)
+            }
+            assert s.wins().len() > rest.len() && s.lost() == []
+            s.world.displays = [all[0].clone()]
+            s.say(.News(.Displays))
+            // The card takes a moment to fade.
+            for _ in 0..4 { s.world.here.now = s.world.now() + 0.12; s.point(700.0, 500.0, 1) }
+            let left = s.wins()
+            left.retain({ w => w != Win.Dock && !(w is .Notch(_)) && w != Win.Dictate(.Pill(1)) })
+            assert (left, s.lost()) == ([], []) && !s.needs_pointer()
+        }
+    }
+}
+
+test "there are never more windows than there can be, on however many displays" {
+    provide { Numbered } {
+        for count: u32 in 1..10 {
+            let s = with_displays(count, [piece("far", .Cpu)])
+            s.open_all()
+            let before = s.wins()
+            assert before.len() == MOST_WINDOWS && before.contains(.Dock)
+            s.covered()
+            s.dictate = dictate.demo(s.world)
+            let all = s.wins()
+            assert all.len() == MOST_WINDOWS && all.contains(.Hand(.Box))
+            for id in 1..count + 1 { assert all.contains(.Shots(.Cover { id })) }
+            s.dictate = dictate.State {}
+            s.say(.Shots(.Cancel))
+            assert s.wins() == before
+        }
+    }
+}
+
+test "a dock that is switched off has no pictures in memory" {
+    provide { Numbered } {
+        let s = with_displays(2, [layout.Tile { path: .Some("/F"), ..piece("f", .Folder) }])
+        let _ = s.dock.layout.add(layout.Tile { path: .Some("/G"), ..piece("g", .Folder) })
+        s.world.dir = "/perch"
+        s.say(.Set(prefs.Change.Put { key: prefs.CUSTOM_ICONS.clone(), value: .Pairs { pairs: [("/F", "b.png"), ("/G", "c.png")] } }))
+        assert shows(s, .Dock, "g still", "/perch/Icons/c.png")
+        s.say(.Set(prefs.turn(prefs.DOCK_ENABLED, false)))
+        assert [1u32 for one in wanted(s) if one.0 == Win.Dock || one.0 is .Berth(_)] == []
+    }
+}

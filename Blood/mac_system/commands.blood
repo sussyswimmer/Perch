@@ -1,0 +1,45 @@
+/// What the person tells the whole Mac to do: sleep, lock, start again, show the desktop.
+namespace mac_system
+
+/// Puts the Mac to sleep. Waits for the tool, so it belongs on a worker.
+pub fn sleep_now() -> bool needs { std.sys.Process } { run("/usr/bin/pmset", ["sleepnow"]).status == 0 }
+
+/// Puts every display to sleep. The Mac itself stays awake.
+pub fn sleep_displays() -> bool needs { std.sys.Process } { run("/usr/bin/pmset", ["displaysleepnow"]).status == 0 }
+
+/// Locks the screen with the call that the Lock Screen menu item makes. False when this macOS
+/// lacks it; the caller then presses Control-Command-Q.
+pub fn lock_screen() -> bool needs { std.Unsafe, Private } {
+    let at = mac.symbol(c"/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", c"SACLockScreenImmediate")
+    if at == 0 { return false }
+    let _ = Found.answer(at)
+    true
+}
+
+/// Moves every window aside, as the Show Desktop gesture does. For the loop only.
+pub fn show_desktop() -> bool needs { std.Unsafe, Private } {
+    let at = mac.symbol(c"/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", c"CoreDockSendNotification")
+    if at == 0 { return false }
+    mac.pooled({ || if mac.ns("com.apple.showdesktop.awake") is .Some(name) { Found.notify(at, name, 0) } })
+    true
+}
+
+pub enum Ending { Restart, ShutDown, LogOut }
+
+/// Asks System Events to end the session. It asks the person for leave the first time, and apps
+/// with unsaved work can still say no.
+pub fn end_session(how: Ending) -> Answer needs { Scripts, Basic } {
+    run_script("tell application \"System Events\" to ${match how { .Restart => "restart", .ShutDown => "shut down", .LogOut => "log out" }}")
+}
+
+pub fn empty_trash() -> Answer needs { Scripts, Basic } { run_script("tell application \"Finder\" to empty trash") }
+
+/// Starts Perch again once this run has ended: a shell waits for it, then opens the bundle.
+pub fn open_after_quit(bundle: str) -> bool needs { Tasks, mac.Pipe, mac.Class, Basic, Processes } {
+    start_and_forget("/bin/sh", ["-c", "while kill -0 \"$$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$$0\"", bundle.clone(), "${own_pid()}"])
+}
+
+/// Opens the bundle in a moment, for a Perch that is about to quit.
+pub fn open_soon(bundle: str) -> bool needs { Tasks, mac.Pipe, mac.Class, Basic } {
+    start_and_forget("/bin/sh", ["-c", "sleep 0.6; /usr/bin/open \"$$0\"", bundle.clone()])
+}

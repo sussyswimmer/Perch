@@ -1,0 +1,180 @@
+/// What the trays know, what can happen to them, and what they ask for: the timers, Claude Code's
+/// sessions, the camera and the microphone, the recording of the screen, the shelf and the media tools.
+namespace trays
+
+pub struct State {
+    pub countdown: Countdown = Countdown {}
+    pub sleep: Sleep = Sleep {}
+    pub fade: Option<Fade> = Option.None
+    /// Newest first.
+    pub sessions: Vec<Session> = []
+    pub hooks: Hooked = Hooked {}
+    pub sound: Inputs = Inputs {}
+    pub film: Recorder = Recorder {}
+    pub shelf: Shelf = Shelf {}
+    pub media: Media = Media {}
+}
+
+/// Whether the camera and the microphone are in use. Looked up again and again, but only while the tab
+/// "live" can be seen.
+@derive(Eq, Show)
+pub struct Inputs {
+    pub camera: bool = false
+    pub mic: bool = false
+    pub muted: bool = false
+    /// The apps that listen, as far as macOS tells.
+    pub listeners: Vec<str> = []
+    pub looked_at: f64 = 0.0
+}
+
+/// The shelf's own state. What is on it is in the settings, see `shelf_files`.
+@derive(Eq, Show)
+pub struct Shelf {
+    pub chosen: Vec<str> = []
+    /// The action at work. There is one at a time.
+    pub busy: Option<Tool> = Option.None
+    pub said: str = ""
+    pub said_until: f64 = 0.0
+    /// What files are held over.
+    pub over: Option<Spot> = Option.None
+    pub thumbs: Vec<Thumb> = []
+    /// How far the files are moved to the left, in points.
+    pub slid: f64 = 0.0
+    /// The file that was clicked last, and when.
+    pub tapped: str = ""
+    pub tapped_at: f64 = 0.0
+    /// Two clicks within this time are one double click. The Mac half knows the person's own.
+    pub double: f64 = 0.5
+    /// A file left the window with the pointer since the button went down.
+    pub pulled: bool = false
+}
+
+/// A picture of a file, held by the Mac half under a number.
+@derive(Eq, Show)
+pub struct Thumb { pub path: str, pub number: u64, pub serial: u64 }
+
+/// Where files can be dropped.
+@derive(Copy, Eq, Show)
+pub enum Spot { Files, Tool(Tool) }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// The time `next_look` asked for has come.
+    Tick
+
+    Minutes(f64)
+    StartStop
+    Cancel
+    /// A timer from the launcher: how long, and how that is said, such as "5 Minute".
+    StartFor { seconds: f64, spoken: str }
+
+    SleepMenu
+    /// None is the end of the track that plays.
+    Sleep(Option<i64>)
+    SleepOff
+    /// How loud the player is, as `Ask.ReadVolume` wanted to know, and how long it fades.
+    Volume { now: f64, fade: i64 }
+
+    Sessions(Vec<Session>)
+    Focus { id: str }
+    Hooks(Hooked)
+    /// Whether the hooks are in the settings now. Another program, or a person, can change that.
+    HooksFound(bool)
+    /// The part of the settings about them comes into sight.
+    HooksShown
+    /// Adds the hooks, or takes them out.
+    SetHooks(bool)
+
+    Inputs { camera: bool, mic: bool, muted: bool, listeners: Vec<str> }
+    Mute(bool)
+
+    /// Starts a recording or ends the one there is.
+    Record
+    Recorded(Recorded)
+
+    /// A click on an action of the shelf, and files dropped on it.
+    Use(Tool)
+    Drop { at: Spot, files: Vec<str> }
+    Over(Option<Spot>)
+    Convert { files: Vec<str>, to: Format }
+    Made { tool: Tool, files: Vec<str> }
+    NoAirDrop
+    /// The button goes down on a file, pulls it away, or goes up again. Twice opens the file.
+    Press
+    Pull { path: str }
+    Click { path: str }
+    Double { seconds: f64 }
+    /// A wheel moves the files, in a window `room` wide.
+    Slide { by: f64, room: f64 }
+    Choose { path: str }
+    FileMenu { path: str }
+    Open { path: str }
+    Reveal { path: str }
+    QuickLook { path: str }
+    Remove { path: str }
+    PaneMenu
+    Clear
+    ShowResults
+    Thumb(Thumb)
+
+    Quality(Quality)
+    ChooseMedia
+    Compress(Vec<str>)
+    Smaller(Smaller)
+    ShowSmaller { path: str }
+}
+
+/// What the Mac half says about a recording.
+@derive(Eq, Show)
+pub enum Recorded {
+    Began
+    /// It could not begin, and why.
+    Refused(str)
+    Ended { path: str }
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    /// A list of choices at the pointer.
+    Menu(Vec<film.Entry<Msg>>)
+    CloseNotch
+    /// The sound the Pomodoro ends with.
+    Chime
+    /// Keeps the reading of the player going while the sleep timer counts, though nobody looks.
+    Watch(bool)
+    /// How loud the player is, answered with `Msg.Volume`.
+    ReadVolume { fade: i64 }
+
+    ReadSessions
+    /// Answered with `Msg.HooksFound`.
+    LookAtHooks
+    SetHooks(bool)
+    /// The app of a session, by its bundle ids in the order of what is wanted. Only one that runs.
+    BringForward(Vec<str>)
+
+    /// The state of the camera and the microphone, answered with `Msg.Inputs`.
+    LookAtInputs
+    Mute(bool)
+    StartRecording { path: str }
+    StopRecording
+
+    /// Long work on files, answered with `Msg.Made`.
+    Work { tool: Tool, files: Vec<str>, to: Option<Format> }
+    /// Reads the text in pictures and copies it.
+    ReadText(Vec<str>)
+    AirDrop(Vec<str>)
+    /// Makes a folder that may not be there yet.
+    MakeFolder(str)
+    /// Lets the pointer take a file out of the window.
+    Pull { path: str }
+    QuickLook(str)
+    /// Pictures of these files, answered with `Msg.Thumb`. Those of all others are let go.
+    Draw { paths: Vec<str> }
+
+    /// The panel that picks pictures and films, answered with `Msg.Compress`.
+    ChooseMedia
+    /// Long work, answered with `Msg.Smaller`.
+    MakeSmaller { path: str, quality: Quality }
+}

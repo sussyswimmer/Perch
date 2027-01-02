@@ -1,0 +1,227 @@
+/// How names and paths compare as text. A letter with its accent is the same letter whether it is
+/// stored as one sign or as two, which is how the Mac compares them too.
+namespace cleaner
+
+priv fn is_ascii(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) >= 128 { return false } }
+    true
+}
+
+priv fn push_apart(mut out: Vec<std.text.Char>, c: std.text.Char) {
+    match std.text.decompose(c) {
+        .None => out.push(c)
+        .Some(parts) => match parts {
+            .Single(a) => push_apart(mut out, a)
+            .Pair(a, b) => {
+                push_apart(mut out, a)
+                push_apart(mut out, b)
+            }
+        }
+    }
+}
+
+/// The text with every accented letter taken apart and the accents in a fixed order. Two texts that
+/// read the same give the same bytes.
+pub fn same_form(s: str) -> str {
+    if is_ascii(s) { return s.clone() }
+    let chars: Vec<std.text.Char> = []
+    for c in s.chars() { push_apart(mut chars, c) }
+    // Accents that follow one letter go in the order of their class.
+    for i in 1..chars.len() {
+        let class = std.text.combining_class(chars[i])
+        if class == 0 { continue }
+        let at = i
+        while at > 0 && std.text.combining_class(chars[at - 1]) > class {
+            chars.swap(at - 1, at)
+            at -= 1
+        }
+    }
+    let out = ""
+    for c in chars { out.push_char(c) }
+    out
+}
+
+pub fn same(a: str, b: str) -> bool {
+    if a == b { return true }
+    if is_ascii(a) && is_ascii(b) { return false }
+    same_form(a) == same_form(b)
+}
+
+/// True when `s` starts with `start`. A start that ends halfway a letter and its accent is no start.
+pub fn begins(s: str, start: str) -> bool {
+    if is_ascii(s) && is_ascii(start) { return s.starts_with(start) }
+    let whole = same_form(s)
+    let part = same_form(start)
+    whole.starts_with(part) && on_letter(whole, part.len())
+}
+
+/// True when `s` ends with `end`.
+pub fn ends(s: str, end: str) -> bool {
+    if is_ascii(s) && is_ascii(end) { return s.ends_with(end) }
+    let whole = same_form(s)
+    let part = same_form(end)
+    whole.ends_with(part) && on_letter(whole, whole.len() - part.len())
+}
+
+/// True when a letter starts at this byte, or the text ends there.
+priv fn on_letter(s: str, at: u64) -> bool {
+    let here: u64 = 0
+    while here < at { here = std.text.next_grapheme(s, here) }
+    here == at
+}
+
+/// The text in small letters. The Turkish capital I with a dot keeps its dot, as on the Mac.
+pub fn lowered(s: str) -> str {
+    if is_ascii(s) { return s.lower() }
+    s.replace("\u{130}", "i\u{307}").lower()
+}
+
+/// The small letters that have more than one capital: the letter, then its capitals.
+priv const LONG_CAPITALS: [str; 102] = [
+    "ßSS", "ŉʼN", "ǰJ\u{30c}", "ΐΙ\u{308}\u{301}", "ΰΥ\u{308}\u{301}", "ևԵՒ", "ẖH\u{331}", "ẗT\u{308}"
+    "ẘW\u{30a}", "ẙY\u{30a}", "ẚAʾ", "ὐΥ\u{313}", "ὒΥ\u{313}\u{300}", "ὔΥ\u{313}\u{301}", "ὖΥ\u{313}\u{342}"
+    "ᾀἈΙ", "ᾁἉΙ", "ᾂἊΙ", "ᾃἋΙ", "ᾄἌΙ", "ᾅἍΙ", "ᾆἎΙ", "ᾇἏΙ", "ᾈἈΙ", "ᾉἉΙ", "ᾊἊΙ", "ᾋἋΙ", "ᾌἌΙ", "ᾍἍΙ", "ᾎἎΙ"
+    "ᾏἏΙ", "ᾐἨΙ", "ᾑἩΙ", "ᾒἪΙ", "ᾓἫΙ", "ᾔἬΙ", "ᾕἭΙ", "ᾖἮΙ", "ᾗἯΙ", "ᾘἨΙ", "ᾙἩΙ", "ᾚἪΙ", "ᾛἫΙ", "ᾜἬΙ", "ᾝἭΙ"
+    "ᾞἮΙ", "ᾟἯΙ", "ᾠὨΙ", "ᾡὩΙ", "ᾢὪΙ", "ᾣὫΙ", "ᾤὬΙ", "ᾥὭΙ", "ᾦὮΙ", "ᾧὯΙ", "ᾨὨΙ", "ᾩὩΙ", "ᾪὪΙ", "ᾫὫΙ", "ᾬὬΙ"
+    "ᾭὭΙ", "ᾮὮΙ", "ᾯὯΙ", "ᾲᾺΙ", "ᾳΑΙ", "ᾴΆΙ", "ᾶΑ\u{342}", "ᾷΑ\u{342}Ι", "ᾼΑΙ", "ῂῊΙ", "ῃΗΙ", "ῄΉΙ"
+    "ῆΗ\u{342}", "ῇΗ\u{342}Ι", "ῌΗΙ", "ῒΙ\u{308}\u{300}", "ΐΙ\u{308}\u{301}", "ῖΙ\u{342}"
+    "ῗΙ\u{308}\u{342}", "ῢΥ\u{308}\u{300}", "ΰΥ\u{308}\u{301}", "ῤΡ\u{313}", "ῦΥ\u{342}", "ῧΥ\u{308}\u{342}"
+    "ῲῺΙ", "ῳΩΙ", "ῴΏΙ", "ῶΩ\u{342}", "ῷΩ\u{342}Ι", "ῼΩΙ", "ﬀFF", "ﬁFI", "ﬂFL", "ﬃFFI", "ﬄFFL", "ﬅST", "ﬆST"
+    "ﬓՄՆ", "ﬔՄԵ", "ﬕՄԻ", "ﬖՎՆ", "ﬗՄԽ"
+]
+
+/// A letter as a capital, its accents with it.
+pub fn capital(letter: str) -> str {
+    if is_ascii(letter) { return letter.upper() }
+    let out = ""
+    for c in letter.chars() {
+        let small = ""
+        small.push_char(c)
+        let long: Option<str> = .None
+        for entry in LONG_CAPITALS { if entry.starts_with(small) { long = .Some(entry[small.len()..entry.len()].clone()) } }
+        if long is .Some(capitals) { out.push(capitals) } else { out.push_char(std.text.upper_char(c)) }
+    }
+    out
+}
+
+/// The text as the user counts it: one entry for each letter, its accents with it.
+pub fn letters(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < s.len() {
+        let next = std.text.next_grapheme(s, at)
+        out.push(s[at..next].clone())
+        at = next
+    }
+    out
+}
+
+pub fn letter_count(s: str) -> u64 {
+    if is_ascii(s) && !s.contains("\r\n") { return s.len() }
+    letters(s).len()
+}
+
+/// The text without its first `n` letters.
+pub fn without_first(s: str, n: u64) -> str {
+    let at: u64 = 0
+    let left = n
+    while left > 0 && at < s.len() {
+        at = std.text.next_grapheme(s, at)
+        left -= 1
+    }
+    s[at..s.len()].clone()
+}
+
+/// True when the text has this part in it, in whole letters. Everything has an empty part.
+pub fn holds(s: str, part: str) -> bool {
+    let (a, b) = (same_form(s), same_form(part))
+    let at: u64 = 0
+    while at + b.len() <= a.len() {
+        if a[at..a.len()].starts_with(b) && on_letter(a, at) && on_letter(a, at + b.len()) { return true }
+        at += 1
+        while at < a.len() && !a.is_char_boundary(at) { at += 1 }
+    }
+    false
+}
+
+/// The pieces between the marks. Pieces with nothing in them are left out.
+pub fn pieces(s: str, mark: str) -> Vec<str> { [p.clone() for p in all_pieces(s, mark) if !p.is_empty()] }
+
+/// The pieces between the marks, the empty ones too.
+pub fn all_pieces(s: str, mark: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let piece = ""
+    for letter in letters(s) {
+        if letter == mark {
+            out.push(piece)
+            piece = ""
+        } else {
+            piece.push(letter)
+        }
+    }
+    out.push(piece)
+    out
+}
+
+/// What comes before the first mark and all that comes after it. Marks at the start do not count, and
+/// there is no second half when nothing follows.
+pub fn halves(s: str, mark: str) -> Option<(str, str)> {
+    let all = letters(s)
+    let start: u64 = 0
+    while start < all.len() && all[start] == mark { start += 1 }
+    let end = start
+    while end < all.len() && all[end] != mark { end += 1 }
+    if end + 1 >= all.len() { return .None }
+    let first = ""
+    for i in start..end { first.push(all[i]) }
+    let rest = ""
+    for i in end + 1..all.len() { rest.push(all[i]) }
+    .Some((first, rest))
+}
+
+/// A name as it is looked up: capitals and the way accents are stored make no difference.
+pub fn key(s: str) -> str { same_form(lowered(s)) }
+
+/// True when the letter stands for a number, in any script.
+pub fn is_number(letter: str) -> bool {
+    if letter.is_empty() { return false }
+    let c = std.text.decode_char(letter, 0).c
+    std.text.is_alphanumeric(c) && !std.text.is_alphabetic(c)
+}
+
+/// True for a letter of any script, or a number.
+pub fn is_letter_or_number(letter: str) -> bool {
+    !letter.is_empty() && std.text.is_alphanumeric(std.text.decode_char(letter, 0).c)
+}
+
+/// The text from the first sign that stays to the last one.
+priv fn cut(s: str, goes: |std.text.Char| -> bool) -> str {
+    let from: Option<u64> = .None
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let next = std.text.decode_char(s, at)
+        if !goes(next.c) {
+            if from.is_none() { from = .Some(at) }
+            end = at + next.len
+        }
+        at += next.len
+    }
+    s[from ?? 0..end].clone()
+}
+
+/// The text without blanks and tabs at either end, and without the space of no width. Line ends stay.
+pub fn trimmed(s: str) -> str { cut(s, is_gap) }
+
+priv fn is_gap(c: std.text.Char) -> bool {
+    let u: u32 = c
+    u == 9 || u == 32 || u == 0xa0 || u == 0x1680 || u >= 0x2000 && u <= 0x200b || u == 0x202f || u == 0x205f || u == 0x3000
+}
+
+/// The text without line ends at either end.
+pub fn without_line_ends(s: str) -> str { cut(s, is_line_end) }
+
+priv fn is_line_end(c: std.text.Char) -> bool {
+    let u: u32 = c
+    u >= 0x0a && u <= 0x0d || u == 0x85 || u == 0x2028 || u == 0x2029
+}

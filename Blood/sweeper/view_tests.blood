@@ -1,0 +1,167 @@
+/// The window and the settings page under a pointer and a keyboard.
+namespace sweeper
+
+priv struct Shown { s: State, p: prefs.Table, w: world.World, said: Vec<str> = [] }
+
+priv fn window_of(h: Shown, mut v: ui.View<Msg>) { draw(.Cleaner, h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+
+priv fn page_of(h: Shown, mut v: ui.View<Msg>) { pane("cleaner", h.s, h.p, h.w, film.Pictures {}, mut v, { move m => m }) }
+
+priv fn note_it(mut h: Shown, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { h.said.push(told(m)); c }
+
+/// A message as a line, because not everything a message carries can be compared.
+priv fn told(m: Msg) -> str {
+    match m {
+        .Yes => "yes"
+        .No => "no"
+        .Close => "close"
+        .Scan => "scan"
+        .Back => "back"
+        .AskMove => "ask"
+        .ShowApps => "apps"
+        .ShowUpdates => "updates"
+        .Show(.Some(one)) => "show ${one.title()}"
+        .Pick(one) => "pick ${one.title()}"
+        .TickRows { ids, on } => "tick ${std.text.join(ids, " ")} $on"
+        .Uninstall { reset } => "uninstall $reset"
+        .Places { text } => "places $text"
+        _ => "something else"
+    }
+}
+
+priv fn made_up() -> Shown {
+    let w = world.World.new(1_794_561_600.0)
+    w.demo = true
+    w.home = "/Users/sam"
+    let s = demo(w)
+    s.reviewing = true
+    Shown { s, p: prefs.Table.new(), w }
+}
+
+/// What a click in the middle of the thing with this name sends.
+priv fn Shown.click(mut h: Shown, id: ui.Id, drawn: |Shown, mut ui.View<Msg>|) -> Vec<str> {
+    let g = ui.Scene.open<Msg>(2048, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    let _ = g.step_with(h, mut sh, ui.OutlineText {}, drawn)
+    h.said = []
+    let .Some(r) = g.rect_of(id) else {
+        assert false
+        return []
+    }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    g.input_with(mut h, .Down { x, y }, drawn, note_it)
+    g.input_with(mut h, .Up { x, y }, drawn, note_it)
+    h.said.clone()
+}
+
+priv fn Shown.press(mut h: Shown, keys: [(ui.KeyIn, ui.Mods)]) -> Vec<str> {
+    let g = ui.Scene.open<Msg>(2048, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    let _ = g.step_with(h, mut sh, ui.OutlineText {}, window_of)
+    h.said = []
+    for (key, mods) in keys { g.input_with(mut h, .Key { key, mods }, window_of, note_it) }
+    h.said.clone()
+}
+
+priv fn section() -> ui.Id { ui.key("cleaner").child("all").child("sides").child("section") }
+
+priv fn all_keys() -> Vec<(ui.KeyIn, ui.Mods)> {
+    let cmd = ui.Mods { cmd: true }
+    [(.Char { ch: 119u32 }, cmd), (.Char { ch: 114u32 }, cmd), (.Char { ch: 49u32 }, cmd), (.Char { ch: 50u32 }, cmd), (.Char { ch: 91u32 }, cmd)]
+}
+
+priv fn asked_for() -> Shown {
+    let h = made_up()
+    let rows = cleaner.picked(h.s.cleanup.scan.items)
+    h.s.sheet = .Some(Sheet { what: .Cleanup, rows, question: cleaner.Question { title: "Move to Trash?", lines: [cleaner.Line { path: "/Users/sam/Library/Caches/a", size: "1 MB" }], total: "1 item, 1 MB in total" } })
+    h
+}
+
+test "the button under the lists only asks, and the sheet's button is the one that says yes" {
+    let h = made_up()
+    assert h.click(section().child("foot").child("move"), window_of) == ["ask"]
+    let sheet_id = ui.key("cleaner").child("all").child("sheet")
+    let h = asked_for()
+    assert h.click(sheet_id.child("face").child("buttons").child("yes"), window_of) == ["yes"]
+    assert h.click(sheet_id.child("face").child("buttons").child("no"), window_of) == ["no"]
+    // What lies behind the question is out of reach.
+    assert h.click(section().child("foot").child("move"), window_of).is_empty()
+    assert h.click(section().child("header").child("low").child("line").child("again"), window_of).is_empty()
+}
+
+test "Return and Escape answer the question, and no other key of the window does anything then" {
+    let h = asked_for()
+    assert h.press([(.Enter, ui.Mods {})]) == ["yes"]
+    assert h.press([(.Escape, ui.Mods {})]) == ["no"]
+    assert h.press(all_keys()).is_empty()
+    let open = made_up()
+    assert open.press(all_keys()) == ["close", "scan", "pick Cleanup", "pick Applications", "back"]
+    // Without a question, Return moves nothing.
+    assert open.press([(.Enter, ui.Mods {}), (.Escape, ui.Mods {})]).is_empty()
+}
+
+test "a row is ticked by a click on it, and a locked row is not" {
+    let h = made_up()
+    let rows = section().child("groups").child("group-${cleaner.Category.AppCaches.name()}").child("rows")
+    let found = h.s.rows_of(.AppCaches)
+    assert found[0].selectable() && found[0].chosen && !found[1].selectable()
+    assert h.click(rows.child("row").index(0), window_of) == ["tick ${found[0].id()} false"]
+    assert h.click(rows.child("row").index(1), window_of).is_empty()
+}
+
+test "the button of an app asks first, and is off while something is moved" {
+    let h = made_up()
+    h.s.module = .Applications
+    h.s.center.reviewing = true
+    let buttons = section().child("apps").child("page").child("foot").child("buttons")
+    assert h.click(buttons.child("uninstall"), window_of) == ["uninstall false"]
+    assert h.click(buttons.child("reset"), window_of) == ["uninstall true"]
+    h.s.center.busy = true
+    assert h.click(buttons.child("uninstall"), window_of).is_empty() && h.click(buttons.child("reset"), window_of).is_empty()
+}
+
+test "the page in the settings has a field for each place, and Return makes another" {
+    let h = made_up()
+    h.s.pane = true
+    h.p.set_word(prefs.CLEANUP_IGNORE, "~/a\n")
+    let lines = ui.key("cleaner").child("form").child("skips").child("rows").child("places").child("lines")
+    let g = ui.Scene.open<Msg>(2048, SIZE.w, SIZE.h)
+    let sh = ui.FakeShell {}
+    let _ = g.step_with(h, mut sh, ui.OutlineText {}, page_of)
+    for (line, key, want) in [("line-0", ui.KeyIn.Enter, "~/a\n\n"), ("line-1", .Backspace, "~/a")] {
+        let .Some(r) = g.rect_of(lines.child(line)) else {
+            assert false
+            return
+        }
+        h.said = []
+        g.input_with(mut h, .Down { x: r.x + 9.0, y: r.y + 9.0 }, page_of, note_it)
+        g.input_with(mut h, .Up { x: r.x + 9.0, y: r.y + 9.0 }, page_of, note_it)
+        g.input_with(mut h, .Key { key, mods: ui.Mods {} }, page_of, note_it)
+        std.test.assert_eq(line, h.said, ["places $want"])
+    }
+    assert h.click(ui.key("cleaner").child("form").child("plate").child("under").child("open"), page_of) == ["show Cleanup"]
+}
+
+test "the count under the lists is what would be moved" {
+    let h = made_up()
+    let rows = cleaner.picked(h.s.cleanup.scan.items)
+    assert rows.len() == 2 && rows.all({ r => r.chosen && r.selectable() })
+    assert ticked_line(h.s.cleanup.scan.items, marks_of(h.w)) == "2 ticked \u{b7} ${cleaner.size_text(cleaner.total(rows), marks_of(h.w))}"
+    assert h.s.found(h.w) == "${cleaner.size_text(cleaner.found_bytes(h.s.cleanup.scan.items), marks_of(h.w))} found, ${cleaner.size_text(cleaner.total(rows), marks_of(h.w))} ticked"
+}
+
+test "pictures are wanted only for what can be seen" {
+    let h = made_up()
+    let names = plates(h.s, h.w)
+    assert names.len() > 2 && names.any({ n => n.starts_with("grey:") }) && !names.any({ n => n == "plate" })
+    h.s.held = [Plate { name: names[0].clone(), held: world.Held { number: 7, serial: 1 } }]
+    assert pictures(.Cleaner, h.s, h.w).len() == 1 && pane_pictures("cleaner", h.s).is_empty()
+    h.s.open = false
+    assert plates(h.s, h.w).is_empty()
+    h.s.pane = true
+    assert plates(h.s, h.w) == ["plate"]
+}
+
+test "the names of the pages" {
+    for (name, want) in [("", "show Cleanup"), ("cleanup", "show Cleanup"), ("apps", "apps"), ("updates", "updates")] { assert told(page(name)) == want }
+}

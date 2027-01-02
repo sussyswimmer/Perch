@@ -1,0 +1,62 @@
+/// The symbols of macOS as pictures, in one colour.
+namespace mac_screen
+
+pub shareable extern service Symbols {
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn find(c: objc.ObjcClass, name: mac.Obj, says: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc_class("NSImageSymbolConfiguration") fn look_cls() -> objc.ObjcClass
+    @objc("configurationWithPointSize:weight:") fn look(c: objc.ObjcClass, points: f64, weight: f64) -> mac.Obj
+    @objc("imageWithSymbolConfiguration:") fn with(image: mac.Obj, look: mac.Obj) -> Option<mac.Obj>
+}
+
+/// How thick the lines of a symbol are.
+@derive(Copy, Eq, Show)
+pub enum Weight { UltraLight, Thin, Light, Regular, Medium, Semibold, Bold, Heavy, Black }
+
+/// The weight as AppKit counts it.
+pub fn Weight.level(w: Weight) -> f64 {
+    match w {
+        .UltraLight => -0.8, .Thin => -0.6, .Light => -0.4, .Regular => 0.0, .Medium => 0.23
+        .Semibold => 0.3, .Bold => 0.4, .Heavy => 0.56, .Black => 0.62
+    }
+}
+
+fn symbol_image(name: str, points: f64, weight: Weight) -> Option<mac.Obj> needs { Work } {
+    let .Some(n) = mac.ns(name) else { return .None }
+    let .Some(plain) = Symbols.find(Icons.image_cls(), n, .None) else { return .None }
+    Symbols.with(plain, Symbols.look(Symbols.look_cls(), points, weight.level()))
+}
+
+/// True when this macOS has a symbol of that name. On any thread.
+pub fn has_symbol(name: str) -> bool needs { Work } {
+    mac.pooled() {
+        let .Some(n) = mac.ns(name) else { return false }
+        Symbols.find(Icons.image_cls(), n, .None) is .Some(_)
+    }
+}
+
+/// A symbol as large as a text of `points` pixels, in one colour and cut to its own size. Nothing
+/// when this macOS has no symbol of that name. Waits a little, so many of them belong on a worker.
+pub fn symbol_picture(name: str, points: f64, weight: Weight, ink: Ink) -> Option<Picture> needs { Work } {
+    if !(points > 0.0) || points > 4096.0 { return .None }
+    mac.pooled() {
+        let .Some(image) = symbol_image(name, points, weight) else { return .None }
+        let size = Icons.size(image)
+        let wide = pixels(std.f64.ceil(size.width), 1)
+        let high = pixels(std.f64.ceil(size.height), 1)
+        let at = whole(wide, high)
+        let .Some(shape) = Icons.cg(image, mut at, .None, .None) else { return .None }
+        drawn(wide, high, .High) { canvas => inked(canvas, shape, whole(wide, high), ink) }
+    }
+}
+
+/// The blend that keeps the new colour only where something was drawn.
+priv const INSIDE: i32 = 18
+
+/// Draws a shape and gives all of it one colour. The canvas has to be empty before.
+fn inked(canvas: mac.Obj, shape: mac.Obj, at: objc.CgRect, ink: Ink) needs { Cg } {
+    Cg.paint(canvas, objc.CgRect.new(at.origin.x, at.origin.y, at.size.width, at.size.height), shape)
+    Cg.blend(canvas, INSIDE)
+    Cg.ink(canvas, ink.r, ink.g, ink.b, ink.a)
+    Cg.fill(canvas, objc.CgRect.new(at.origin.x, at.origin.y, at.size.width, at.size.height))
+    Cg.blend(canvas, 0)
+}

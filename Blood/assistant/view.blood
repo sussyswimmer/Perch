@@ -1,0 +1,154 @@
+/// The conversation with an AI model, as it stands in the launcher.
+namespace assistant
+
+const WAIT_LINES: f32 = 44.0
+const SIDE: f32 = 20.0
+/// From one line of an answer to the next.
+const LINE: f32 = 20.0
+
+/// This feature has no window of its own, only a timer while something is due.
+pub fn timers<W: std.Copy + std.Eq, M>(s: State, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    if s.is_ticking() { sh.every("assistant", std.time.millis(200), wrap(.Tick)) }
+}
+
+/// Where the conversation scrolls, for the window that has it under `parent`.
+pub fn chat_id(parent: ui.Id) -> ui.Id { parent.child("answers").child("chat") }
+
+/// Whether an answer is waited for, which shows the lines of the film.
+priv fn State.is_waiting(s: State) -> bool { s.chat.turns.any({ t => t.stage is .Waiting }) }
+
+/// The pictures the conversation wants in a window of that width.
+pub fn chat_pictures(s: State, width: f64) -> Vec<film.Want> {
+    if !s.is_waiting() { return [] }
+    [film.lines_wanted("chat lines", film.Lines { shape: .Rise, size: 0.55, x: 0.3, y: 0.6, lines: 4, gap: 14.0 }, width, WAIT_LINES.to_f64())]
+}
+
+/// The conversation, `width` points wide. `room` stays free at the bottom for the buttons of the
+/// launcher that float there.
+pub fn draw_chat<M: std.Storable>(s: State, width: f32, room: f32, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.scope("answers", { move m => wrap(move m) }, { mut v => s.conversation(width, room, pics, mut v) })
+}
+
+priv fn State.conversation(s: State, width: f32, room: f32, pics: film.Pictures, mut v: ui.View<Msg>) {
+    if s.chat.turns.is_empty() {
+        v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: room } }) { mut v =>
+            film.heading(mut v, "text", "Ask Anything", 26.0)
+        }
+        return
+    }
+    v.scroll("chat", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        for i in 0..s.chat.turns.len() {
+            let one = s.chat.turns[i]
+            v.col("turn${one.id}", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                v.col("question", inset()) { mut v =>
+                    film.words(mut v, "text", short_question(mut v, one.question, width - 2.0 * SIDE), 13.0, film.GROUND, film.LABEL, .Medium)
+                    v.describe_label(one.question)
+                }
+                turn(one, width - 2.0 * SIDE, pics, mut v)
+            }
+        }
+        // Room under the last answer, so it can scroll clear of the buttons.
+        v.rect("end", ui.Box { w: .Fill, h: .Fixed { pt: room } })
+        v.decorative()
+    }
+}
+
+/// The margins at the sides. Only the lines of the film reach the edges.
+priv fn inset() -> ui.Box { ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(SIDE, 0.0) } }
+
+/// As much of a question as two lines hold.
+priv fn short_question(mut v: ui.View<Msg>, text: str, width: f32) -> str {
+    let font = film.type_of(13.0, .Medium)
+    let lines = broken([Span { text: text.clone() }], width, { s, _ => v.measure_text(s, font) })
+    if lines.len() <= 2 { return text.clone() }
+    let second = std.text.join([r.text.clone() for r in lines[1]], "")
+    let rest = if lines.len() > 2 { " ${std.text.join([r.text.clone() for r in lines[2]], "")}" } else { "" }
+    "${std.text.join([r.text.clone() for r in lines[0]], "")}\n${film.fitted(mut v, "${second}${rest}", 13.0, .Medium, width)}"
+}
+
+priv fn turn(one: Turn, width: f32, pics: film.Pictures, mut v: ui.View<Msg>) {
+    if !one.steps.is_empty() { v.col("did", inset()) { mut v => steps(one.steps, width, mut v) } }
+    match one.stage {
+        .Waiting => v.col("wait", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            v.stack("lines", ui.Box { w: .Fill, h: .Fixed { pt: WAIT_LINES } }) { mut v => let _ = film.picture(mut v, "lines", pics, "chat lines") }
+            v.decorative()
+            v.col("words", inset()) { mut v =>
+                film.words(mut v, "text", if one.steps.is_empty() { "Asking ${one.provider.title()}…" } else { "Finishing…" }, 13.0, film.GROUND, film.SECONDARY)
+                v.describe_live_polite()
+            }
+        }
+        .Failed(why) => v.col("failed", inset()) { mut v =>
+            if one.answer != "" { written_out(one.answer, width, mut v) }
+            v.row("why", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                film.symbol(mut v, "symbol", "exclamationmark.triangle.fill", 12.5, film.GROUND)
+                v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v => film.words(mut v, "text", why, 12.5, film.GROUND); v.describe_live_polite() }
+            }
+            if index(why, "Settings") is .Some(_) { film.button(mut v, "settings", "Open Launcher Settings", film.GROUND, film.ButtonSpec {}, .OpenSettings) }
+        }
+        .Streaming | .Done => v.col("said", inset()) { mut v => written_out(one.answer, width, mut v) }
+    }
+}
+
+/// What the model did on this Mac, one line for each thing.
+priv fn steps(all: [str], width: f32, mut v: ui.View<Msg>) {
+    v.col("steps", ui.Box { w: .Hug, h: .Hug, gap: 5.0, style: v.style(film.pane_style(film.RAISED, film.RADIUS_M, ui.Insets.xy(10.0, 8.0))) }) { mut v =>
+        for i in 0..all.len() {
+            v.row_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                film.symbol(mut v, "done", "checkmark", 11.0, film.RAISED, 1.0, 2u8)
+                let text = film.fitted(mut v, all[i], 12.5, .Medium, width - 42.0)
+                v.text("text", text, v.style(ui.Style { color: .Some(film.RAISED.ink(film.INK, 0.84)), font: film.type_of(12.5, .Medium) }))
+                v.describe_label("Done: ${all[i]}")
+            }
+        }
+    }
+}
+
+priv fn Span.is_plain(r: Span) -> bool { !r.leaning && !r.struck && !r.code && r.link is .None }
+
+priv fn Span.font(r: Span) -> ui.Font {
+    let base = if r.code { ui.Font.sized(14.0, ui.FACE_MONO) } else { film.type_of(14.0, if r.bold { .Bold } else { .Regular }) }
+    ui.Font { line_height: LINE, trim_line_height: false, ..base }
+}
+
+priv fn set_lines(part: [Span], width: f32, mut v: ui.View<Msg>) -> Vec<Vec<Span>> { broken(part, width, { s, r => v.measure_text(s, r.font()) }) }
+
+/// An answer with its light Markdown.
+priv fn written_out(text: str, width: f32, mut v: ui.View<Msg>) {
+    let parts = paragraphs(runs(text))
+    v.col("answer", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        for i in 0..parts.len() {
+            let part = parts[i]
+            if part.is_empty() { v.rect("gap$i", ui.Box { w: .Fill, h: .Fixed { pt: LINE } }); v.decorative(); continue }
+            // One look throughout: the text breaks into lines by itself.
+            if part.len() == 1 && part[0].is_plain() { v.text("part$i", part[0].text, look_of(part[0], mut v)); continue }
+            let lines = set_lines(part, width, mut v)
+            for j in 0..lines.len() {
+                v.row("part$i-$j", ui.Box { w: .Hug, h: .Fixed { pt: LINE }, align: .Center }) { mut v =>
+                    for k in 0..lines[j].len() { piece(lines[j][k], k, mut v) }
+                }
+            }
+        }
+    }
+}
+
+priv fn look_of(r: Span, mut v: ui.View<Msg>) -> ui.StyleId {
+    let ink = if r.link is .Some(_) { film.paint(film.INK) } else { film.GROUND.ink(film.INK, 0.94) }
+    v.style(ui.Style { color: .Some(ink), font: r.font() })
+}
+
+priv fn piece(r: Span, k: u64, mut v: ui.View<Msg>) {
+    v.stack_ix(k, ui.Box { w: .Hug, h: .Fixed { pt: LINE }, align: .Center, justify: .Center }) { mut v =>
+        v.text("text", r.text, look_of(r, mut v))
+        if r.struck {
+            v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+                v.rect("through", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(film.GROUND.ink(film.INK, 0.94)) }) })
+                v.decorative()
+            }
+        }
+    }
+    if r.link is .Some(address) {
+        v.cursor(.Pointer)
+        v.on_click(.OpenLink(address.clone()))
+        v.describe_label(r.text)
+    }
+}

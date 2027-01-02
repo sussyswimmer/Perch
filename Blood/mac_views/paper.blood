@@ -1,0 +1,127 @@
+/// A plain text of many lines: a note, a snippet, a list with one thing on each line.
+///
+/// It is the system's own text view in a scroll view, so input methods, undo, spelling, the find bar
+/// and VoiceOver behave as in any Mac app. The editor of a sheet is another view (`editor`).
+namespace mac_views
+
+pub struct PaperSpec {
+    pub text: str = ""
+    pub face: Face = Face { size: 14.0 }
+    pub ink: Ink = Ink { rgb: 0xF4F3EF }
+    /// Points between two rows, on top of the font's own.
+    pub between: f64 = 3.0
+    /// What VoiceOver calls it.
+    pub label: str = ""
+    /// Keys the app acts on instead of the text. Return is one of them only when it is named here.
+    pub keys: Vec<Key> = []
+    /// Leaves quotes, dashes and spelling as they are typed: for patterns, paths and code.
+    pub exact: bool = false
+}
+
+pub extern service Papers {
+    @objc("setString:") fn set_all(t: mac.Obj, text: mac.Obj)
+    @objc("documentView") fn page(s: mac.Obj) -> Option<mac.Obj>
+    @objc("canUndo") fn can_undo(u: mac.Obj) -> bool
+    @objc("hasVerticalScroller") fn has_bar(s: mac.Obj) -> bool
+    @objc("enclosingScrollView") fn scroll_around(v: mac.Obj) -> Option<mac.Obj>
+    @c_symbol("perch_ear_resized") fn resized() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_ear_command") fn command() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, objc.ObjcSel) -> bool>
+}
+
+@c_fn("perch_ear_command")
+pub fn ear_command(me: mac.Obj, _cmd: objc.ObjcSel, _text: Option<mac.Obj>, command: objc.ObjcSel) -> bool {
+    provide { Fields, mac.Class, mac.Value, mac.Pipe, objc.Runtime } { take_key(me, command, false) }
+}
+
+/// The text or the part of it in sight has another size.
+@c_fn("perch_ear_resized")
+pub fn ear_resized(_me: mac.Obj, _cmd: objc.ObjcSel, note: Option<mac.Obj>) {
+    provide { Papers, Typing, Views, Later, objc.Runtime } {
+        let .Some(n) = note else { return }
+        let .Some(v) = Later.about(n) else { return }
+        if Papers.scroll_around(v) is .Some(s) { fit_bar(s) }
+    }
+}
+
+/// Gives the text a scroll bar only while it does not fit. macOS leaves the empty track of one beside a
+/// short text when its bars are always to be seen, although the scroll view is told to hide it.
+priv fn fit_bar(s: mac.Obj) needs { Papers, Typing, Views, objc.Runtime } {
+    let .Some(page) = Papers.page(s) else { return }
+    let .Some(clip) = Views.content(s) else { return }
+    // A bar takes room, so a text that needs one without it needs it also beside it, and this comes to rest.
+    let needs_bar = Views.frame(page).size.height > Views.bounds(clip).size.height + 0.5
+    if Papers.has_bar(s) != needs_bar { Typing.flip(s, sel(c"setHasVerticalScroller:"), needs_bar) }
+}
+
+/// A new text, not yet in a window. Its notes (`Changed`, `Entered`, `Left`, `Pressed`) come to
+/// `box` marked `mark`; read it with `paper_text`. `Changed` also comes when something was undone in
+/// another window, so compare the text. For the loop only.
+pub fn paper(spec: PaperSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs { Papers, Typing, Styles, Fields, Faces, Views, Layers, Kinds, Later, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    let t = Typing.make(Typing.cls(), true)
+    dress_paper(t, spec)
+    let s = new_scroll(t)
+    let .Some(ear) = give_ear(s, line_to(box, mark)) else { mac.Value.release(s); return .None }
+    let v = native(s)
+    set_field_keys(v, spec.keys)
+    set_paper(v, spec.text)
+    Fields.set_ear(t, .Some(ear))
+    // Undo and Redo change the text without `textDidChange:`.
+    for name in UNDONE { listen(ear, c"textDidChange:", name, .None) }
+    Typing.flip(s, sel(c"setHasVerticalScroller:"), false)
+    for part in [Option.Some(t), Views.content(s)] {
+        let .Some(one) = part else { continue }
+        Typing.flip(one, sel(c"setPostsFrameChangedNotifications:"), true)
+        listen(ear, c"perchResized:", "NSViewFrameDidChangeNotification", .Some(one))
+    }
+    .Some(v)
+}
+
+priv fn dress_paper(t: mac.Obj, spec: PaperSpec) needs { Typing, Styles, Fields, Faces, Views, Layers, mac.Class, mac.Value, mac.Text, objc.Runtime } {
+    if spec.exact { set_switches(t) }
+    for s in [c"setRichText:", c"setImportsGraphics:", c"setDrawsBackground:", c"setHorizontallyResizable:"] { Typing.flip(t, sel(s), false) }
+    for s in [c"setAllowsUndo:", c"setUsesFindBar:", c"setIncrementalSearchingEnabled:", c"setVerticallyResizable:"] { Typing.flip(t, sel(s), true) }
+    let room = mac.Class.fresh(Styles.cls())
+    Styles.set_between(room, if spec.between.is_finite() { spec.between.max(0.0) } else { 0.0 })
+    let looks = looks_of(spec.face, spec.ink)
+    mac.Value.put(looks, room, word("NSParagraphStyle"))
+    Fields.set_font(t, spec.face.font())
+    Fields.set_ink(t, color_of(spec.ink))
+    Typing.set_room(t, room)
+    Typing.set_looks(t, looks)
+    Typing.set_caret_ink(t, color_of(spec.ink))
+    mac.Value.release(room)
+    Typing.set_least(t, objc.CgSize.new(0.0, 0.0))
+    Typing.set_most(t, objc.CgSize.new(ENDLESS, ENDLESS))
+    if Typing.container(t) is .Some(box) { Typing.flip(box, sel(c"setWidthTracksTextView:"), true) }
+    Views.set_springs(t, 2)
+    if spec.label != "" { Views.set_label(t, .Some(word(spec.label))) }
+}
+
+fn page_of(v: Native) -> Option<mac.Obj> needs { Papers } {
+    let .Some(s) = v.obj() else { return .None }
+    Papers.page(s)
+}
+
+/// All of the text. For the loop only.
+pub fn paper_text(v: Native) -> str needs { Papers, Typing, mac.Value } {
+    match page_of(v) { .Some(t) => whole_text(Typing.string(t)), .None => "" }
+}
+
+/// Puts another text in, without a note and with nothing to undo. The caret stands at its start.
+/// Nothing happens when the text is there already or while an input method is in the middle of a
+/// word. For the loop only.
+pub fn set_paper(v: Native, text: str) needs { Papers, Typing, Fields, Views, mac.Value, mac.Text } {
+    let .Some(t) = page_of(v) else { return }
+    if Fields.composing(t) || whole_text(Typing.string(t)) == text { return }
+    Papers.set_all(t, word(text))
+    Fields.select(t, Range {})
+    Typing.show_range(t, Range {})
+    if Typing.undo(t) is .Some(u) { Typing.forget_all(u) }
+}
+
+/// Gives the keys to the text. False while it is in no window. For the loop only.
+pub fn focus_paper(v: Native) -> bool needs { Papers, Views } {
+    let .Some(t) = page_of(v) else { return false }
+    let .Some(w) = Views.window(t) else { return false }
+    Views.give_keys(w, .Some(t))
+}

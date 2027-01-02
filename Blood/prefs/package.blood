@@ -1,0 +1,3 @@
+/// The user's settings: every key with its default, and the table Perch reads them from.
+/// Nothing here touches the disk; the app loads the table at start and saves what changed.
+Package { name: "prefs", version: "0.1.0" }

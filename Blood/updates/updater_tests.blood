@@ -1,0 +1,177 @@
+namespace updates.updater_tests
+
+priv fn release(version: str) -> updates.Release { updates.Release { version: version.clone(), page: "https://x.test/p", download: .Some("https://x.test/Perch.zip"), size: 84_000_000 } }
+
+priv fn newest(version: str) -> updates.Answer { .Newest { release: release(version) } }
+
+test "the daily check is due a day after GitHub last answered" {
+    let u = updates.Updater { current: "0.5.0", checked_at: 1000.0 }
+    assert !u.is_due(1000.0 + 86399.0) && u.is_due(1000.0 + 86400.0)
+    u.automatic = false
+    assert !u.is_due(1000.0 + 86400.0)
+    // A clock set back waits until it has caught up.
+    u.automatic = true
+    assert !u.is_due(0.0)
+    assert updates.Updater { current: "0.5.0" }.last_checked().is_none()
+}
+
+test "only a newer release is offered" {
+    for (version, offered) in [("0.5.1", true), ("0.5.0", false), ("0.4.9", false), ("0.5", false), ("0.10", true), ("junk", false)] {
+        let u = updates.Updater { current: "0.5.0" }
+        assert u.begin_check()
+        assert !u.begin_check()
+        let shown = u.finish_check(newest(version), true, 50.0)
+        assert u.offered().is_some() == offered && u.checked_at == 50.0
+        assert shown == (if offered { updates.Showing.InFront } else { updates.Showing.Not })
+        assert offered || u.phase is .UpToDate
+    }
+    let u = updates.Updater { current: "0.5.0" }
+    assert u.finish_check(.Nothing, true, 50.0) is .Not
+    assert u.phase is .UpToDate
+}
+
+test "a skipped version is offered only to a person who asks" {
+    let u = updates.Updater { current: "0.5.0" }
+    u.skip(release("0.6.0"))
+    assert u.finish_check(newest("0.6.0"), false, 1.0) is .Not
+    assert u.offered().is_some()
+    assert u.finish_check(newest("0.6.0"), true, 1.0) is .InFront
+    assert u.finish_check(newest("0.6.1"), false, 1.0) is .Quietly
+}
+
+test "a failed check leaves the time of the last answer" {
+    let u = updates.Updater { current: "0.5.0", checked_at: 7.0 }
+    assert u.finish_check(updates.unreachable(), true, 50.0) is .Not
+    assert u.checked_at == 7.0 && u.offered().is_none()
+    assert u.status("") == updates.Status { text: "GitHub could not be reached.", symbol: "exclamationmark.triangle" }
+    assert u.pane().title == "Perch could not check for updates"
+}
+
+test "a click on Install" {
+    let u = updates.Updater { current: "0.5.0" }
+    assert u.begin_install(.None) is .Nothing
+    u.finish_check(newest("0.6.0"), true, 1.0)
+    assert u.begin_install(.Some("No.")) is .Refused
+    assert u.phase == updates.Phase.Failed { text: "No.", release: .Some(release("0.6.0")) }
+    // Still on offer after it failed.
+    assert u.begin_install(.None) == updates.Start.Download { release: release("0.6.0"), link: "https://x.test/Perch.zip" }
+    assert u.begin_install(.None) is .Nothing
+    assert !u.begin_check()
+
+    let bare = release("0.6.0")
+    bare.download = .None
+    let v = updates.Updater { current: "0.5.0" }
+    v.finish_check(.Newest { release: bare }, true, 1.0)
+    assert v.begin_install(.Some("No.")) == updates.Start.OpenPage { url: "https://x.test/p" }
+    assert v.phase is .Available { .. }
+    assert v.menu_title() == "Check for Updates…" && v.install_title().is_none()
+}
+
+test "a download moves only the phase it belongs to" {
+    let r = release("0.6.0")
+    let u = updates.Updater { current: "0.5.0" }
+    u.progress(r, 5, 10)
+    assert u.phase is .Idle
+    u.finish_check(newest("0.6.0"), true, 1.0)
+    u.begin_install(.None)
+    u.progress(release("0.7.0"), 5, 10)
+    assert u.phase == updates.Phase.Downloading { release: r.clone(), received: 0, total: 84_000_000 }
+    u.progress(r, 5, -1)
+    assert u.phase == updates.Phase.Downloading { release: r.clone(), received: 5, total: 84_000_000 }
+    u.progress(r, 5, 10)
+    assert u.phase == updates.Phase.Downloading { release: r.clone(), received: 5, total: 10 }
+    assert !u.downloaded(r, .Cancelled)
+    assert u.phase == updates.Phase.Available { release: r.clone() }
+    assert !u.downloaded(r, .Failed { text: "Broken." })
+    assert u.phase == updates.Phase.Failed { text: "Broken.", release: .Some(r.clone()) }
+    assert u.downloaded(r, .Saved)
+    assert u.phase == updates.Phase.Installing { release: r.clone() }
+}
+
+test "the words of Settings and the menu" {
+    let u = updates.Updater { current: "0.5.0" }
+    assert u.status("now").text == "Not checked yet" && u.menu_title() == "Check for Updates…"
+    u.checked_at = 5.0
+    assert u.status("2 hours ago") == updates.Status { text: "Last checked 2 hours ago", symbol: "clock" }
+    u.phase = .Checking
+    assert u.status("").text == "Checking…"
+    u.phase = .Available { release: release("0.6.0") }
+    assert u.status("").text == "Perch 0.6.0 is available" && u.menu_title() == "Install Perch 0.6.0…"
+    assert u.settings_buttons(true) == [("Install 0.6.0…", true), ("Check Now", true), ("What's New", true)]
+    u.phase = .Installing { release: release("0.6.0") }
+    assert u.settings_buttons(false) == [("Check Now", false)]
+    u.not_reopened("0.6.0", false)
+    assert u.status("").text == "Perch 0.6.0 is installed. Quit Perch and open it again to use it."
+    u.not_reopened("0.6.0", true)
+    assert u.status("").text == "Perch 0.6.0 is installed and opens when Perch quits."
+}
+
+test "the window in each phase" {
+    let u = updates.Updater { current: "0.4.0" }
+    let titles: Vec<str> = []
+    for (name, phase) in updates.demo_phases() {
+        u.phase = phase.clone()
+        titles.push("${name}: ${u.pane().title}")
+    }
+    assert titles == [
+        "update-available: Perch 0.5.0 is available"
+        "update-downloading: Downloading Perch 0.5.0…"
+        "update-failed: Perch 0.5.0 was not installed"
+        "update-current: Perch is up to date"
+    ]
+    assert u.pane().text == "Version 0.4.0 is the newest."
+    u.phase = .Available { release: release("0.6.0") }
+    let p = u.pane()
+    assert p.text == "You have 0.4.0." && p.left[0].press is .Skip
+    assert [b.title.clone() for b in p.right] == ["Later", "Install and Relaunch"]
+    u.phase = .Downloading { release: release("0.6.0"), received: 31_000_000, total: 84_000_000 }
+    let .Some(a) = u.pane().amount else {
+        assert false
+        return
+    }
+    assert a.text == "31 MB of 84 MB" && a.spoken() == ("Downloaded", "37%")
+    u.phase = .Downloading { release: release("0.6.0"), received: 31_000_000, total: 0 }
+    assert u.pane().amount == Option.Some(updates.Amount { part: .None, text: "31 MB" })
+    u.phase = .Failed { text: "No.", release: .None }
+    assert u.pane().right[1].press == updates.Press.OpenPage { url: updates.PAGE }
+    u.phase = .Installing { release: release("0.6.0") }
+    assert u.pane().right.is_empty()
+}
+
+test "sizes in words" {
+    for (count, text) in [
+        (-1i64, "-1 byte"), (0, "Zero KB"), (1, "1 byte"), (999, "999 bytes"), (1_499, "1 KB"), (1_500, "2 KB"), (2_500, "2 KB")
+        (2_501, "3 KB"), (999_500, "1,000 KB"), (1_050_000, "1 MB"), (1_150_000, "1.2 MB"), (9_950_000, "10 MB"), (99_949_999, "99.9 MB")
+        (1_005_000_000, "1 GB"), (1_015_000_000, "1.02 GB"), (1_100_000_000, "1.1 GB"), (999_995_000_000, "1,000 GB"), (84_000_000, "84 MB")
+        (999_999_999_999_999_999, "1 EB"), (999_999_999_999_999_000, "1,000 PB"), (0x7fff_ffff_ffff_ffff, "9.22 EB")
+    ] {
+        assert updates.size_text(count) == text
+    }
+}
+
+test "a download stops when it outgrows the release" {
+    assert updates.limit(84_000_000) == 85_000_000 && updates.limit(0) == 1_000_000_000 && updates.limit(-5) == 1_000_000_000
+    assert updates.limit(0x7fff_ffff_ffff_ffff) == 0x7fff_ffff_ffff_ffff
+    let d = updates.Download.new(release("0.6.0"))
+    assert d.wrote(85_000_000, -1)
+    assert !d.wrote(1, 85_000_001)
+    assert !d.wrote(85_000_001, -1)
+    d.arrived(.Some(200), .None)
+    assert d.result(.Some("cancelled")) == updates.Fetched.Failed { text: "The download is far larger than Perch, so it was stopped." }
+    d.cancel()
+    assert d.result(.None) is .Cancelled
+}
+
+test "the end of a download" {
+    let d = updates.Download.new(release("0.6.0"))
+    assert d.result(.Some("The network went away.")) == updates.Fetched.Failed { text: "The download stopped. The network went away." }
+    assert d.result(.None) == updates.Fetched.Failed { text: "The download ended without a file." }
+    let bad = updates.Download.new(release("0.6.0"))
+    bad.arrived(.Some(404), .None)
+    assert bad.result(.None) == updates.Fetched.Failed { text: "The download failed with error 404." }
+    let full = updates.Download.new(release("0.6.0"))
+    full.arrived(.Some(200), .Some("The disk is full."))
+    assert full.result(.None) == updates.Fetched.Failed { text: "The download could not be saved. The disk is full." }
+    d.arrived(.None, .None)
+    assert d.result(.None) is .Saved
+}

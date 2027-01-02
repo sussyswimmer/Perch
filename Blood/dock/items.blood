@@ -1,0 +1,129 @@
+/// Which apps the bar shows, and how large its tiles can be.
+namespace dock
+
+pub fn State.bundle(s: State, path: str) -> str {
+    if s.bundles.get_cloned(path) is .Some(id) { return move id }
+    // Only what has a place is asked about, but an open app says its identifier itself.
+    for app in s.running { if app.path == path { return app.bundle_id.clone() } }
+    ""
+}
+
+/// True when both paths lead to the same app.
+pub fn State.same(s: State, a: str, b: str) -> bool {
+    let id = s.bundle(a)
+    a == b || id != "" && id == s.bundle(b)
+}
+
+/// An app's place and its bundle identifier name the same app.
+pub fn State.same_app(s: State, app: Running, path: str) -> bool {
+    app.path == path || app.bundle_id != "" && app.bundle_id == s.bundle(path)
+}
+
+pub fn State.app(s: State, path: str) -> Option<Running> {
+    for app in s.running { if s.same_app(app, path) { return .Some(app.clone()) } }
+    .None
+}
+
+pub fn State.is_front(s: State, path: str) -> bool { s.front != "" && s.bundle(path) == s.front }
+
+/// The paths that have a place in this Space: in groups, and with a tile of their own.
+pub fn State.placed(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in s.layout.space().tiles {
+        for p in t.paths ?? [] { out.push(p.clone()) }
+        if t.kind == .App && t.path is .Some(p) { out.push(p.clone()) }
+    }
+    out
+}
+
+/// True when the app at this path has a place in this Space, under this path or another.
+pub fn State.has_app(s: State, path: str) -> bool {
+    s.placed().any() { p => s.same(p, path) }
+}
+
+/// Open apps that have no place in this Space.
+pub fn State.unplaced(s: State) -> Vec<str> {
+    let placed = s.placed()
+    let out: Vec<str> = []
+    for app in s.running {
+        let known = placed.any() { p => s.same_app(app, p) } || out.contains(app.path)
+        if !known && app.path != "" { out.push(app.path.clone()) }
+    }
+    out
+}
+
+/// Open apps the bar shows after the last app: those not in the dock, while no Active Apps tile
+/// holds them.
+pub fn State.loose(s: State, show_running: bool) -> Vec<str> {
+    if !show_running || s.layout.has(.ActiveApps) { [] } else { s.unplaced() }
+}
+
+/// Every tile but a music tile with nothing to play, when that is to hide.
+pub fn State.visible(s: State, hide_idle_music: bool) -> Vec<layout.Tile> {
+    [t.clone() for t in s.layout.tiles() if s.editing || s.playing || !hide_idle_music || t.kind != .Music]
+}
+
+pub const DIVIDER: f64 = 5.5
+priv const DIVIDER_ID: str = "divider:running"
+
+@derive(Eq, Show)
+pub enum What { App(str), Gap(layout.Gap), Divider, Tile(layout.Tile) }
+
+/// A piece of the bar and the room it takes, from the bar's left edge. Its id is that of its tile,
+/// or the path of an open app that has none.
+@derive(Eq, Show)
+pub struct Place { pub id: str, pub what: What, pub x: f64, pub w: f64 }
+
+/// Everything in the bar, left to right, at tile height `h`.
+pub fn State.places(s: State, p: prefs.Table, h: f64) -> Vec<Place> {
+    let tiles = s.visible(p.flag(prefs.MEDIA_HIDE_IDLE))
+    let open = s.loose(p.flag(prefs.SHOW_RUNNING))
+    let last: Option<u64> = .None
+    for i in 0..tiles.len() { if tiles[i].kind == .App { last = .Some(i) } }
+    let out: Vec<Place> = []
+    for i in 0..tiles.len() {
+        let t = tiles[i]
+        let what: What = match t.kind {
+            .App => .App(t.path.clone() ?? "")
+            .Spacer => .Gap(t.gap_style())
+            _ => .Tile(t.clone())
+        }
+        out.push(Place { id: t.id.clone(), what, x: 0.0, w: t.width(h) })
+        if last == .Some(i) { add_open(mut out, open, h) }
+    }
+    if last is .None { add_open(mut out, open, h) }
+    let x = PAD_X.to_f64()
+    for i in 0..out.len() {
+        out[i].x = x
+        x += out[i].w + p.number(prefs.SPACING)
+    }
+    out
+}
+
+priv fn add_open(mut out: Vec<Place>, open: [str], h: f64) {
+    if open.is_empty() { return }
+    out.push(Place { id: DIVIDER_ID.clone(), what: .Divider, x: 0.0, w: DIVIDER })
+    for path in open { out.push(Place { id: path.clone(), what: .App(path.clone()), x: 0.0, w: h }) }
+}
+
+/// The largest whole size up to the one set at which the bar stays inside the screen. Every tile is
+/// a multiple of its height wide, so the width is a plain sum.
+pub fn State.icon_size(s: State, p: prefs.Table) -> f64 {
+    let units = 0.0
+    let fixed = 0.0
+    let pieces: u64 = 0
+    for t in s.visible(p.flag(prefs.MEDIA_HIDE_IDLE)) {
+        units += if t.kind == .Spacer { t.width(100.0) / 100.0 } else { t.size.units() }
+        pieces += 1
+    }
+    let open = s.loose(p.flag(prefs.SHOW_RUNNING)).len()
+    if open > 0 {
+        fixed += DIVIDER
+        units += open.to_f64()
+        pieces += open + 1
+    }
+    // Screen margins, the bar's own padding, and the gaps between the pieces.
+    let gaps = p.number(prefs.SPACING) * (if pieces > 1 { pieces - 1 } else { 0 }).to_f64()
+    let room = s.screen.w.to_f64() - 48.0 - 20.0 - 12.0 - fixed - gaps
+    p.number(prefs.ICON_SIZE).min((room / units.max(1.0)).floor()).max(24.0)
+}

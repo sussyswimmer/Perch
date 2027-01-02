@@ -1,0 +1,99 @@
+/// Where the windows stand, and what letting go of the frame does.
+namespace shots
+
+fn screen() -> place.Display {
+    place.Display {
+        id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { y: 80.0, w: 1440.0, h: 795.0 }, scale: 2.0
+    }
+}
+
+priv fn pt_at(x: f64, y: f64) -> place.Point { place.Point { x, y } }
+
+test "an area has whole points and stays on its display" {
+    let d = screen()
+    assert chosen_area(pt_at(100.4, 50.6), pt_at(20.2, 200.1), d) == place.Rect { x: 20.0, y: 50.0, w: 81.0, h: 151.0 }
+    assert chosen_area(pt_at(-30.0, 10.0), pt_at(2000.0, 950.0), d) == place.Rect { x: 0.0, y: 10.0, w: 1440.0, h: 890.0 }
+    assert is_area(place.Rect { w: 8.0, h: 8.0 }) && !is_area(place.Rect { w: 7.9, h: 50.0 }) && !is_area(place.Rect { w: 50.0, h: 7.0 })
+}
+
+test "an area of a second display finds its place on the screen and back" {
+    let d = place.Display { frame: place.Rect { x: -1000.0, y: 100.0, w: 1000.0, h: 600.0 } }
+    let area = place.Rect { x: 10.0, y: 20.0, w: 300.0, h: 200.0 }
+    let r = on_screen(area, d)
+    assert r == place.Rect { x: -990.0, y: 480.0, w: 300.0, h: 200.0 }
+    assert on_display(r, d) == area
+}
+
+test "a still is cut in its own pixels and never outside of it" {
+    let (r, pixels) = cut_of(2880, 1800, place.Rect { x: 10.0, y: 20.0, w: 30.0, h: 40.0 }, 1440.0)
+    assert r == place.Rect { x: 20.0, y: 40.0, w: 60.0, h: 80.0 } && pixels == 2.0
+    let (edge, _) = cut_of(2880, 1800, place.Rect { x: 1400.0, y: 880.0, w: 100.0, h: 100.0 }, 1440.0)
+    assert edge == place.Rect { x: 2800.0, y: 1760.0, w: 80.0, h: 40.0 }
+}
+
+test "the frame hangs under the housing, else under the menu bar" {
+    let d = screen()
+    assert hud_place([d.clone()], d) == place.Rect { x: 546.0, y: 875.0 - 286.0, w: 348.0, h: 286.0 }
+    let notched = place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1512.0, h: 982.0 }, visible: place.Rect { x: 1440.0, w: 1512.0, h: 945.0 }, safe_top: 38.0 }
+    let r = hud_place([d.clone(), notched.clone()], d)
+    assert r.x == 1440.0 + 582.0 && r.y == 982.0 - 38.0 - 286.0
+}
+
+test "the bar of a scrolling capture goes under, over or into the area" {
+    let d = screen()
+    assert bar_place(place.Rect { x: 400.0, y: 300.0, w: 500.0, h: 300.0 }, d).y == 236.0
+    assert bar_place(place.Rect { x: 400.0, y: 100.0, w: 500.0, h: 300.0 }, d).y == 412.0
+    assert bar_place(place.Rect { x: 400.0, y: 81.0, w: 500.0, h: 800.0 }, d).y == 881.0 - 64.0
+    // It stays on the display.
+    assert bar_place(place.Rect { x: 0.0, y: 300.0, w: 100.0, h: 300.0 }, d).x == 8.0
+    assert bar_place(place.Rect { x: 1400.0, y: 300.0, w: 40.0, h: 300.0 }, d).x == 1440.0 - 388.0
+}
+
+test "a pin lies over what it shows, and the next one a little off" {
+    let d = screen()
+    let from = place.Rect { x: 100.0, y: 200.0, w: 300.0, h: 200.0 }
+    assert pin_place(300.0, 200.0, .Some(from), [d.clone()], d, 0) == from
+    assert pin_place(300.0, 200.0, .Some(from), [d.clone()], d, 2) == place.Rect { x: 136.0, y: 164.0, w: 300.0, h: 200.0 }
+    assert pin_place(300.0, 200.0, .Some(from), [d.clone()], d, 6) == from
+    // One that is larger than most of the display is made smaller and stands in the middle.
+    let big = pin_place(1440.0, 900.0, .Some(place.Rect { w: 1440.0, h: 900.0 }), [d.clone()], d, 0)
+    assert big.w == 890.0 && big.h == 557.0 && big.x == 720.0 - 445.0
+    let middle = pin_place(300.0, 200.0, .None, [d.clone()], d, 0)
+    assert middle.x == 570.0 && middle.y == 378.0
+}
+
+test "a pin in the middle is on whole points, also where the room has an odd height" {
+    // What is left of a display of 1920 by 1080 under the menu bar of macOS 15 and of 26.
+    for high in [1055.0f64, 1049.0] {
+        let d = place.Display { id: 1, frame: place.Rect { w: 1920.0, h: 1080.0 }, visible: place.Rect { w: 1920.0, h: high } }
+        let at = pin_place(500.0, 400.0, .None, [d.clone()], d, 0)
+        assert at == place.Rect { x: 710.0, y: at.y.round(), w: 500.0, h: 400.0 }
+        assert (at.y + 200.0 - high / 2.0).abs() <= 0.5
+        let odd = pin_place(333.0, 201.0, .None, [d.clone()], d, 1)
+        assert odd.x == odd.x.round() && odd.y == odd.y.round() && odd.w == 333.0 && odd.h == 201.0
+    }
+}
+
+test "the window for marking up fits the picture and the display" {
+    let d = screen()
+    let small = editor_place(300.0, 200.0, d)
+    assert small.w == EDITOR_LEAST_WIDTH && small.h == 520.0
+    let large = editor_place(3000.0, 3000.0, d)
+    assert large.w == (1440.0f64 * 0.82).round() && large.h == (795.0f64 * 0.84).round()
+    assert editor_place(1100.0, 500.0, d).w == 1144.0 && editor_place(1100.0, 500.0, d).h == 603.0
+    assert fitted(200.0, 100.0, 400.0, 400.0) == place.Rect { x: 0.0, y: 100.0, w: 400.0, h: 200.0 }
+}
+
+test "a short and slow drag springs back, a long or a quick one throws the frame away" {
+    assert faded(0.0, 0.0) == 1.0 && faded(160.0, 0.0) == 0.5 && faded(900.0, 0.0) == 0.5 && faded(30.0, 40.0) == 1.0 - 50.0 / 320.0
+    let slow: Vec<Moment> = []
+    for i in 0..10 { note_moment(mut slow, Moment { time: i.to_f64() * 0.02, at: pt_at(i.to_f64(), 0.0) }) }
+    assert slow.len() == 5 || slow.len() == 4
+    assert parting(60.0, 0.0, slow, false) == Parting.Home
+    assert parting(0.0, 100.0, slow, false) == Parting.Away { x: 0.0, y: 280.0 }
+    assert parting(0.0, 100.0, slow, true) == Parting.Away { x: 0.0, y: 0.0 }
+    let quick = [Moment { time: 0.0, at: pt_at(0.0, 0.0) }, Moment { time: 0.05, at: pt_at(-40.0, 0.0) }]
+    assert parting(-40.0, 0.0, quick, false) == Parting.Away { x: -280.0, y: 0.0 }
+    // Two moments that are almost one say nothing about speed.
+    assert parting(-40.0, 0.0, [Moment { time: 0.0, at: pt_at(0.0, 0.0) }, Moment { time: 0.004, at: pt_at(-40.0, 0.0) }], false) == Parting.Home
+}

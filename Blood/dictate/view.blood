@@ -1,0 +1,166 @@
+/// The pill at the bottom of every display while a take goes on.
+namespace dictate
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Win {
+    /// The pill on the display with this number.
+    Pill(u32)
+}
+
+const PANEL_W: f64 = 520.0
+const PANEL_H: f64 = 80.0
+const MIDDLE_W: f32 = 46.0
+const MIDDLE_H: f32 = 16.0
+const NAME_MOST: f32 = 170.0
+const LINES: u64 = 11
+
+const SNAPPY: motion.Token = motion.Token { enter: motion.Spring { duration: 0.25, bounce: 0.1 }, exit: motion.Spring { duration: 0.25, bounce: 0.1 } }
+const SMOOTH: motion.Token = motion.Token { enter: motion.Spring { duration: 0.35, bounce: 0.14 }, exit: motion.Spring { duration: 0.35, bounce: 0.14 } }
+const RISE: motion.Token = motion.Token { enter: motion.Spring { duration: 0.4, bounce: 0.3 }, exit: motion.Spring { duration: 0.4, bounce: 0.3 } }
+const SINK: motion.Token = motion.Token { enter: motion.Spring { duration: 0.15, bounce: 0.0 }, exit: motion.Spring { duration: 0.15, bounce: 0.0 } }
+const AT_ONCE: motion.Token = motion.Token { enter: motion.Spring { duration: 0.0, bounce: 0.0 }, exit: motion.Spring { duration: 0.0, bounce: 0.0 } }
+
+priv fn wait(at: f64, w: world.World) -> std.time.Duration { std.time.millis(((at - w.now()) * 1000.0).ceil().max(1.0).to_i64()) }
+
+/// How much of the bottom of the first display the dock takes.
+priv fn dock_height(p: prefs.Table, w: world.World) -> f64 {
+    if !p.flag(prefs.DOCK_ENABLED) || p.flag(prefs.AUTOHIDE) || w.bar.away || w.bar.rect.h <= 0.0 { return 0.0 }
+    (w.bar.rect.y + w.bar.rect.h - w.first_display().frame.y).max(0.0)
+}
+
+/// Where the window of the pill lies on this display: at the bottom middle, clear of the dock.
+pub fn pill_place(d: place.Display, p: prefs.Table, w: world.World) -> place.Rect {
+    let dock = if d.id == w.first_display().id { dock_height(p, w) } else { 0.0 }
+    place.Rect { x: (d.visible.x + d.visible.w / 2.0 - PANEL_W / 2.0).round(), y: (d.visible.y + dock + 4.0).round(), w: PANEL_W, h: PANEL_H }
+}
+
+/// The windows that are open now, and the timers that run.
+///
+/// The pill is on every display, as far as there is `room` for windows: a program has only so many.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, room: u64, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.pill.up {
+        for d in w.displays[..std.num.min(w.displays.len(), room)] {
+            let at = pill_place(d, p, w)
+            let kind = runner.WindowKind.OverlayHud {
+                size: ui.Size { w: at.w.to_f32(), h: at.h.to_f32() }, origin: .Some(runner.Point.new(at.x.to_f32(), at.y.to_f32()))
+                ignores_mouse: true, visible: s.dressed || w.demo
+            }
+            sh.window_with(win(.Pill(d.id)), "Dictation", runner.WindowSpec { kind, theme: .Dark, capacity: 128 })
+        }
+    }
+    if s.beats(w) { sh.every("dictation beat", std.time.millis(33), wrap(.Beat)) }
+    let due = s.due()
+    if due != 0.0 { sh.every("dictation due ${due}", wait(due, w), wrap(.Tick)) }
+    if s.sight && !w.asleep { sh.every("dictation look", std.time.seconds(2), wrap(.Look)) }
+}
+
+/// The lines move while the pill shows a voice, or words being written.
+fn State.beats(s: State, w: world.World) -> bool { s.pill.up && s.phase != .Idle && !s.written && !w.asleep && !w.demo }
+
+/// What a window of this feature shows besides text and symbols: nothing that has to be fetched.
+pub fn pictures(_win: Win, _s: State, _w: world.World) -> Vec<film.Want> { [] }
+
+pub fn draw<M: std.Storable>(_win: Win, s: State, w: world.World, mut v: ui.View<M>) {
+    let here: f32 = if s.pill.seen { 1.0 } else { 0.0 }
+    let seen = v.spring("seen", here, if w.still { AT_ONCE } else if s.pill.seen { RISE } else { SINK })
+    let bottom = 14.0 - 18.0 * (1.0 - seen)
+    let look = ui.Style { scale: 0.78 + 0.22 * seen, anchor_x: 0.5, anchor_y: 1.0, opacity: seen.clamp(0.0, 1.0), group_opacity: true }
+    // The pill may sink below the edge of its window, so it hangs from the top of a box that moves.
+    v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: PANEL_H.to_f32() - 38.0 - bottom, specified: true } }) { mut v =>
+        v.row("pill", ui.Box { w: .Hug, h: .Hug, style: v.style(look) }) { mut v => pill(Face.of(s), w, mut v) }
+    }
+}
+
+/// What a pill shows.
+pub struct Face { pub phase: Phase, pub level: f64 = 0.0, pub hands_free: bool = false, pub written: bool = false, pub target: Option<Target> = Option.None }
+
+pub fn Face.of(s: State) -> Face { Face { phase: s.phase, level: s.level, hands_free: s.hands_free, written: s.written, target: s.target.clone() } }
+
+priv fn Face.word(f: Face) -> str { if f.written { "Done" } else if f.phase == .Writing { "Writing" } else { "Listening" } }
+
+priv fn Face.waits_for_return(f: Face) -> bool { f.hands_free && (f.phase == .Listening || f.phase == .Stopping) }
+
+/// What a screen reader says of it.
+pub fn Face.told(f: Face) -> str {
+    let into = if f.target is .Some(t) { ", into ${t.name}" } else { "" }
+    "${f.word()}${into}${if f.waits_for_return() { ", press Return to paste" } else { "" }}"
+}
+
+/// The app the words go into, lines that follow the voice, and what is happening; with the Return
+/// key while a hands-free take waits for it.
+pub fn pill<M: std.Storable>(f: Face, w: world.World, mut v: ui.View<M>) {
+    let quick = if w.still { AT_ONCE } else { SNAPPY }
+    let keyed = v.spring("return", if f.waits_for_return() { 1.0 } else { 0.0 }, quick)
+    let done = v.spring("done", if f.written { 1.0 } else { 0.0 }, quick).clamp(0.0, 1.0)
+    let hairline = film.RAISED.white(film.HAIRLINE)
+    let has_target = f.target is .Some(_)
+    let pad = ui.Insets { left: if has_target { 10.0 } else { 16.0 }, right: 16.0 - 8.0 * keyed, specified: true }
+    let look = ui.Style { corners: .Capsule, bg: .Some(film.RAISED.fill()), border_w: 1.0, border: .Some(hairline) }
+    v.row("body", ui.Box { w: .Hug, h: .Fixed { pt: 38.0 }, align: .Center, pad, style: v.style(look) }) { mut v =>
+        if f.target is .Some(t) {
+            let font = film.type_of(13.0, .Medium)
+            let name = film.fitted(mut v, t.name, 13.0, .Medium, NAME_MOST)
+            let wide = v.spring("name width", v.measure_text(name, font).ceil(), if w.still { AT_ONCE } else { SMOOTH })
+            v.row("target", ui.Box { w: .Hug, h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets { right: 10.0, specified: true } }) { mut v =>
+                v.icon_styled("icon", t.path, ui.Size { w: 20.0, h: 20.0 }, ui.IconSpec { kind: .File, tint: .Native {} }, v.style(ui.Style {}))
+                v.row("name", ui.Box { w: .Fixed { pt: wide }, h: .Hug, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("text", name, v.style(ui.Style { color: .Some(film.paint(film.INK)), font })) }
+                v.rect("rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: v.style(ui.Style { bg: .Some(hairline) }) })
+            }
+        }
+        v.stack("middle", ui.Box { w: .Fixed { pt: MIDDLE_W }, h: .Fixed { pt: MIDDLE_H }, align: .Center, justify: .Center }) { mut v =>
+            if done < 1.0 {
+                v.row("voice", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: 1.0 - done, group_opacity: true }) }) { mut v =>
+                    lines(mut v, "lines", Voice { level: f.level, writing: f.phase == .Writing, at: w.now() })
+                }
+            }
+            if done > 0.0 {
+                let mark = ui.Style { scale: 0.4 + 0.6 * done, anchor_x: 0.5, anchor_y: 0.5, opacity: done }
+                v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(mark) }) { mut v => film.symbol(mut v, "symbol", "checkmark", 12.0, film.RAISED, 1.0, 3u8) }
+            }
+        }
+        let word = f.word()
+        let wide = v.spring("word width", v.measure_text(word.upper(), ui.Font.sized(11.0, ui.FACE_MONO)).ceil(), quick)
+        v.row("word", ui.Box { w: .Fixed { pt: wide + 10.0 }, h: .Hug, style: v.style(ui.Style { clip_children: true }), pad: ui.Insets { left: 10.0, specified: true } }) { mut v => film.label(mut v, "text", word, film.RAISED) }
+        if keyed > 0.01 {
+            let grown = keyed.clamp(0.0, 1.0)
+            v.row("return", ui.Box { w: .Fixed { pt: 34.0 * keyed }, h: .Fixed { pt: 18.0 }, justify: .End, style: v.style(ui.Style { scale: 0.5 + 0.5 * keyed, anchor_x: 0.5, anchor_y: 0.5, opacity: grown, group_opacity: true }) }) { mut v =>
+                let cap = ui.Style { radius: 5.0, squircle: true, bg: .Some(film.RAISED.white(0.08)), border_w: 1.0, border: .Some(hairline) }
+                v.row("cap", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: v.style(cap) }) { mut v => film.symbol(mut v, "symbol", "return", 10.0, film.RAISED, 1.0, 3u8) }
+            }
+        }
+    }
+    v.describe_label(f.told())
+}
+
+/// What the upright lines follow. `at` is the time, in seconds: they stand still while it does.
+pub struct Voice { pub level: f64 = 0.0, pub writing: bool = false, pub at: f64 = 0.0 }
+
+/// How high line `i` is, from 0 to 1: with the voice while it is heard, and as a pulse that runs
+/// along them while the words are written.
+pub fn Voice.height(v: Voice, i: u64) -> f64 {
+    let n = i.to_f64()
+    let high = if v.writing {
+        let turn = (LINES + 6).to_f64()
+        let gone = v.at * 12.0
+        let away = n - (gone - (gone / turn).floor() * turn - 3.0)
+        0.18 + 0.7 * (-1.0 * away * away / 2.5).exp()
+    } else {
+        let shape = 0.4 + 0.6 * ((n + 0.5) / LINES.to_f64() * std.f64.PI).sin()
+        let wobble = 0.72 + 0.28 * (v.at * 9.0 + n * 1.7).sin()
+        (v.level * shape * wobble).max(0.14)
+    }
+    high.min(1.0)
+}
+
+/// Thin upright lines in 46 by 16 points. Another feature that listens shows the same.
+pub fn lines<M>(mut v: ui.View<M>, key: str, voice: Voice) {
+    v.row(key, ui.Box { w: .Fixed { pt: MIDDLE_W }, h: .Fixed { pt: MIDDLE_H }, align: .Center }) { mut v =>
+        for i in 0..LINES {
+            let high = (MIDDLE_H.to_f64() * voice.height(i)).max(2.0).to_f32()
+            v.row("line ${i}", ui.Box { w: .Fixed { pt: MIDDLE_W / LINES.to_f32() }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.rect("bar", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: high }, style: v.style(ui.Style { radius: 0.75, bg: .Some(film.paint(film.INK)) }) })
+            }
+        }
+    }
+    v.decorative()
+}

@@ -1,0 +1,54 @@
+namespace mac_system
+
+test "the list of processes keeps names with spaces and puts the busiest first" {
+    let text = "    1     0   0.0  12000 root             /sbin/launchd\n  512     1  12.5 204800 me               /Applications/My App.app/Contents/MacOS/My App\n  600   512  12,5 409600 me               helper -x\nrubbish\n"
+    let rows = process_rows(text)
+    assert rows.map({ r => r.pid }) == [600, 512, 1]
+    assert rows[1] == ProcessRow { pid: 512, parent: 1, cpu: 0.125, memory: 209715200.0, user: "me", name: "My App", path: "/Applications/My App.app/Contents/MacOS/My App" }
+    assert process_rows("").is_empty()
+}
+
+test "ports are listed once for each program" {
+    let got = ports_in("p300\ncnode\nn*:3000\nn[::1]:3000\nn127.0.0.1:80\np400\ncruby\nn*:3000\nn*:*\n")
+    assert got.len() == 3
+    assert got[0] == OpenPort { port: 80, address: "127.0.0.1", pid: 300, name: "node" }
+    assert got[1].port == 3000 && got[2].port == 3000 && got[1].pid != got[2].pid
+}
+
+test "an app's helpers count toward the app" {
+    let use = AppUse {}
+    add_use(mut use.apps, "/A.app", 10, 1)
+    add_use(mut use.apps, "/B.app", 30, 2)
+    add_use(mut use.apps, "/A.app", 5, 4)
+    assert use.apps == [("/A.app", 15u64, 5u64), ("/B.app", 30u64, 2u64)]
+    assert first_prefix(["/A.app/", "/B.app/"], "/B.app/Contents/x") == .Some(1)
+    assert first_prefix(["/A.app/"], "/A.app2/x") is .None
+}
+
+test "the apps that hold and work the most" {
+    let apps = [("A", "/A"), ("B", "/B"), ("C", "/C"), ("D", "/D")]
+    let old = AppUse { at: 10.0, apps: [("/A", 1u64, 100u64), ("/B", 1u64, 900u64), ("/C", 1u64, 0u64), ("/D", 1u64, 0u64)] }
+    let new = AppUse { at: 12.0, apps: [("/A", 5u64, 300u64), ("/B", 9u64, 100u64), ("/C", 7u64, 20u64), ("/D", 1u64, 400u64)] }
+    assert top_memory(apps, new).map({ a => a.name.clone() }) == ["B", "C", "A"]
+    let .Some(work) = top_work(apps, old, new, 0.01) else { assert false
+        return }
+    assert work == [AppLoad { name: "D", path: "/D", value: 2.0 }, AppLoad { name: "A", path: "/A", value: 1.0 }, AppLoad { name: "C", path: "/C", value: 0.1 }]
+    assert top_work(apps, AppUse {}, new, 1.0) is .None
+    assert top_work(apps, AppUse { at: 11.8, apps: old.apps.clone() }, new, 1.0) is .None
+}
+
+@target(os: "macos")
+test "this process knows itself" {
+    provide { Processes, std.sys.SystemProcess, std.sys.Clock.Live, Signals } {
+        let me = own_pid()
+        assert all_pids().contains(me)
+        assert process_path(me).starts_with("/") && process_name(me) != ""
+        assert parent_of(me) > 0 && is_running(parent_of(me))
+        assert list_processes().any({ r => r.pid == me })
+        let folder = "/usr"
+        let use = read_app_use([("System", folder)], 1.0)
+        assert use.apps.len() <= 1
+        assert kernel_tick() > 0.0 && kernel_tick() < 1e-6
+        let _ = open_ports()
+    }
+}

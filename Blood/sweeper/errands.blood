@@ -1,0 +1,170 @@
+/// The work itself, away from the window: reading folders, asking for the question, and the moves after
+/// the yes. It runs on threads of its own and answers with messages.
+namespace sweeper
+
+/// The home and the disk the work is about, as they are at this moment.
+fn context_of(o: Order) -> cleaner.Context needs { std.sys.Fs, cleaner.Mac, Tools } {
+    let skipped = cleaner.skip_list(o.ignored)
+    if Tools.made_up() is .Some(top) {
+        let context = cleaner.fake_context(cleaner.Mac.home(), .Some(top), stamp(o.now))
+        context.skipped = cleaner.skipping(skipped)
+        return context
+    }
+    cleaner.live_context(skipped, stamp(o.now))
+}
+
+/// The apps that Homebrew installed. Its list is about the whole Mac, so a made-up home has none.
+fn casks_for(context: cleaner.Context) -> std.Map<str, str> needs { cleaner.Mac } { if context.real() { cleaner.casks(context) } else { std.Map.new() } }
+
+fn running_ids() -> Vec<str> needs { cleaner.Mac } {
+    let out: Vec<str> = []
+    for app in cleaner.Mac.running() { if app.id is .Some(id) { out.push(id.clone()) } }
+    out
+}
+
+pub fn run_errand(o: Order, tell: |move Msg|) needs { std.sys.Fs, cleaner.Mac, cleaner.Stop, Tools } {
+    match o.errand {
+        .Facts => tell(.Facts { brew: cleaner.brew_path(), access: cleaner.has_full_disk_access(cleaner.Mac.home()) })
+        .Disk => tell(.Disk(cleaner.Mac.space("/")))
+        .Running => tell(.Running(running_ids()))
+        .Index { ticket } => tell(.Indexed { ticket, index: cleaner.build_index(context_of(o)) })
+        .Rule { ticket, category, index } => tell(.Found { ticket, category, rows: rule_rows(category, index, context_of(o)) })
+        .Apps { ticket } => {
+            let context = context_of(o)
+            tell(.Listed { ticket, apps: cleaner.list_apps(context, casks_for(context)), index: cleaner.build_index(context) })
+        }
+        .Orphans { ticket, index } => {
+            let context = context_of(o)
+            tell(.Orphaned { ticket, rows: listed(cleaner.orphans(context, index), context) })
+        }
+        .Sizes { ticket, paths } => {
+            let sizes: Vec<(str, i64)> = []
+            for path in paths { sizes.push((path.clone(), cleaner.room_until(path))) }
+            tell(.Sized { ticket, sizes })
+        }
+        .Parts { app, index } => {
+            let context = context_of(o)
+            let known = index.clone() ?? cleaner.build_index(context)
+            tell(.Parts { path: app.path.clone(), rows: listed(cleaner.leftovers_of(app.record(), context, known), context), index: known })
+        }
+        .AskRows { what, rows } => tell(.Asked(Sheet { what: what.clone(), rows: rows.clone(), question: cleaner.question(rows, context_of(o), o.marks) }))
+        .AskApp { app, parts, reset } => ask_app(app, parts, reset, o, { move m => tell(move m) })
+        .Move { rows } => tell(.Moved(move_rows(rows, context_of(o))))
+        .MoveApp { app, rows, reset } => move_app(app, rows, reset, o, { move m => tell(move m) })
+        .MoveOrphans { rows } => {
+            let result = move_rows(rows, context_of(o))
+            tell(.OrphansMoved { gone: [r.id() for r in rows if !cleaner.is_there(r.path)], result })
+        }
+        .Act { row } => if row.action is .Some(action) { tell(.Acted { row: row.clone(), said: act(action, o.marks) }) }
+        .Zap { app, command } => {
+            let status = if is_running(app) { -1 } else { cleaner.Mac.run(command.program, command.args.clone()).status }
+            tell(.Zapped { app: app.clone(), status, gone: !cleaner.is_there(app.path) })
+        }
+        .Quit { bundle_id } => Tools.quit(bundle_id)
+        .Look { path, apps } => {
+            let center = empty_center()
+            center.apps = apps.clone()
+            let _ = center.open(path)
+            tell(.Dropped { app: center.selected.clone(), note: center.note.clone() })
+        }
+        .Skip { path } => tell(.Skipped { path: path.clone(), from: o.ignored.clone(), text: cleaner.skip_list_with(o.ignored, path, cleaner.Mac.home()) })
+        .Access { category } => tell(.Access { category, granted: cleaner.has_full_disk_access(cleaner.Mac.home()) })
+        .ReadWeekly => tell(.WeeklyRead { last: Tools.weekly() })
+        .KeepWeekly => Tools.keep_weekly(o.now)
+        .Check { ticket, apps } => tell(.Checked { ticket, found: look_for_updates(apps, o) })
+        .Upgrade { asked, brew } => tell(.Upgraded { asked: asked.clone(), status: cleaner.Mac.run(brew, asked.arguments.clone()).status })
+    }
+}
+
+/// What a rule finds and may offer. None for one that is about the whole Mac when this is not it.
+fn rule_rows(category: cleaner.Category, index: cleaner.AppIndex, context: cleaner.Context) -> Option<Vec<cleaner.Item>> needs { std.sys.Fs, cleaner.Mac, cleaner.Stop } {
+    let rows = cleaner.run_rule(cleaner.rule_of(category)?, context, index)?
+    .Some(listed(rows, context))
+}
+
+fn is_running(app: cleaner.AppEntry) -> bool needs { cleaner.Mac } { running_ids().any({ id => cleaner.same(id, app.bundle_id) }) }
+
+/// Whether an app can be taken away or reset is asked of the Mac as it is now, not of what the window
+/// last heard.
+fn ask_app(app: cleaner.AppEntry, parts: [cleaner.Item], reset: bool, o: Order, tell: |move Msg|) needs { std.sys.Fs, cleaner.Mac, Tools } {
+    let context = context_of(o)
+    let center = empty_center()
+    center.selected = .Some(app.clone())
+    center.parts = parts.to_vec()
+    center.running = running_ids()
+    let what: What = .App { app: app.clone(), reset }
+    if center.review(reset, context) is .Some(rows) {
+        tell(.Asked(Sheet { what, rows: rows.clone(), question: cleaner.question(rows, context, o.marks) }))
+    } else {
+        tell(.NotAsked { what, note: center.note.clone(), gone: center.selected.is_none() })
+    }
+}
+
+/// The app goes first. When it can't, its data stays too.
+fn move_app(app: cleaner.AppEntry, rows: [cleaner.Item], reset: bool, o: Order, tell: |move Msg|) needs { std.sys.Fs, cleaner.Mac, cleaner.Stop, Tools } {
+    if is_running(app) {
+        tell(.AppOpened { app: app.clone() })
+        return
+    }
+    let context = context_of(o)
+    let (first, rest) = cleaner.in_turns(app, rows, reset)
+    let result = move_rows(first, context)
+    let held = !first.is_empty() && cleaner.is_there(app.path)
+    if !held { result.add(move_rows(rest, context)) }
+    tell(.AppMoved { app: app.clone(), outcome: cleaner.Outcome { result, gone: !cleaner.is_there(app.path), held, reset } })
+}
+
+fn act(action: cleaner.Action, marks: cleaner.Marks) -> str needs { cleaner.Mac, Tools } {
+    let ran = match action.job(cleaner.brew_path()) {
+        .Program { command } => cleaner.Mac.run(command.program, command.args.clone())
+        .Script { text } => cleaner.Ran { status: if Tools.script(text) { 0 } else { 1 }, output: "" }
+        .Nothing { said } => return said.clone()
+    }
+    action.said(ran, marks)
+}
+
+/// What the check has to know of an app: its own version and build, and where it says its updates are.
+fn probe_of(app: cleaner.AppEntry) -> updates.Probe needs { std.sys.Fs } {
+    let info = cleaner.bundle_info(app.path) ?? .Other
+    let feed: Option<str> = .None
+    if info.text("SUFeedURL") is .Some(written) { feed = updates.feed_address(written) }
+    updates.Probe {
+        path: app.path.clone(), name: app.name.clone(), bundle_id: app.bundle_id.clone(), short: app.version.clone()
+        build: info.text("CFBundleVersion"), feed, from_store: app.source == .AppStore, cask: app.cask.clone()
+    }
+}
+
+/// Asks Homebrew, the App Store and the apps' own servers. Nothing is downloaded but the answers.
+fn look_for_updates(known: [cleaner.AppEntry], o: Order) -> Vec<updates.AppUpdate> needs { std.sys.Fs, cleaner.Mac, cleaner.Stop, Tools } {
+    let apps = known.to_vec()
+    if apps.is_empty() {
+        let context = context_of(o)
+        apps = cleaner.list_apps(context, casks_for(context))
+    }
+    let probes = [probe_of(app) for app in apps]
+    let out: Vec<updates.AppUpdate> = []
+    if probes.any({ p => p.cask.is_some() }) && cleaner.brew_path() is .Some(brew) {
+        // Homebrew may end with an error and have answered all the same.
+        for one in updates.from_brew(probes, cleaner.Mac.run(brew, updates.outdated_command(true)).output) { out.push(one.clone()) }
+    }
+    let asked: Vec<updates.Probe> = []
+    let addresses: Vec<str> = []
+    for p in probes {
+        match p.ask() {
+            .Store { url } | .Feed { url } => {
+                asked.push(p.clone())
+                addresses.push(url.clone())
+            }
+            .Nobody | .Brew => {}
+        }
+    }
+    let replies = Tools.fetch(addresses)
+    let macos = Tools.macos()
+    for i in 0..asked.len() {
+        if i >= replies.len() { break }
+        let found = if asked[i].from_store { updates.from_store(asked[i], replies[i].body) } else { updates.from_feed(asked[i], replies[i].status, replies[i].body, macos) }
+        if found is .Some(one) { out.push(one.clone()) }
+    }
+    updates.sort_updates(mut out, { a, b => Tools.order(a, b) })
+    out
+}

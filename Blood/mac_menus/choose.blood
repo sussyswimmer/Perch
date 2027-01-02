@@ -1,0 +1,178 @@
+/// The windows in which the user picks files to open, or a place to save one.
+namespace mac_menus
+
+/// Kinds of files, by the name macOS has for them. A word that begins with a dot, such as ".csv",
+/// means the files with that ending.
+pub const KIND_APP: str = "com.apple.application"
+pub const KIND_PLIST: str = "com.apple.property-list"
+pub const KIND_JSON: str = "public.json"
+pub const KIND_IMAGE: str = "public.image"
+pub const KIND_ICNS: str = "com.apple.icns"
+pub const KIND_MOVIE: str = "public.movie"
+
+/// What may be picked, and the words of the window.
+@derive(Eq, Show)
+pub struct Opening {
+    pub files: bool = true
+    pub folders: bool = false
+    /// More than one at a time.
+    pub many: bool = false
+    pub new_folders: bool = false
+    /// The kinds of files to offer. Empty: any.
+    pub kinds: Vec<str> = []
+    /// The folder to begin in. A tilde is the home folder. Empty: where the user was last.
+    pub start: str = ""
+    /// The word on the button. Empty: "Open".
+    pub prompt: str = ""
+    pub message: str = ""
+    /// Brings Perch to the front first.
+    pub forward: bool = true
+}
+
+@derive(Eq, Show)
+pub struct Saving {
+    pub name: str
+    pub kinds: Vec<str> = []
+    pub new_folders: bool = false
+    pub start: str = ""
+    pub prompt: str = ""
+    pub message: str = ""
+    pub forward: bool = true
+}
+
+pub extern service Choosing {
+    @objc_class("NSOpenPanel") fn open_cls() -> objc.ObjcClass
+    @objc("openPanel") fn open(c: objc.ObjcClass) -> mac.Obj
+    @objc_class("NSSavePanel") fn save_cls() -> objc.ObjcClass
+    @objc("savePanel") fn save(c: objc.ObjcClass) -> mac.Obj
+    @objc("setCanChooseFiles:") fn set_files(p: mac.Obj, on: bool)
+    @objc("setCanChooseDirectories:") fn set_folders(p: mac.Obj, on: bool)
+    @objc("setAllowsMultipleSelection:") fn set_many(p: mac.Obj, on: bool)
+    @objc("setCanCreateDirectories:") fn set_new_folders(p: mac.Obj, on: bool)
+    @objc("setAllowedContentTypes:") fn set_kinds(p: mac.Obj, kinds: mac.Obj)
+    @objc("setDirectoryURL:") fn set_start(p: mac.Obj, url: mac.Obj)
+    @objc("setPrompt:") fn set_prompt(p: mac.Obj, t: mac.Obj)
+    @objc("setMessage:") fn set_message(p: mac.Obj, t: mac.Obj)
+    @objc("setNameFieldStringValue:") fn set_name(p: mac.Obj, t: mac.Obj)
+    @objc("URLs") fn urls(p: mac.Obj) -> Option<mac.Obj>
+    @objc("URL") fn url(p: mac.Obj) -> Option<mac.Obj>
+    @objc("beginWithCompletionHandler:") fn begin(p: mac.Obj, done: objc.ObjcBlock<fn(i64) -> ()>)
+    @objc_class("UTType") fn kind_cls() -> objc.ObjcClass
+    @objc("typeWithIdentifier:") fn kind(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("typeWithFilenameExtension:") fn ending(c: objc.ObjcClass, name: mac.Obj) -> Option<mac.Obj>
+    @objc("stringByExpandingTildeInPath") fn expanded(t: mac.Obj) -> mac.Obj
+}
+
+/// What these windows need of macOS.
+pub layer ChooseWork = { Choosing, AskWork }
+
+priv const OK: i64 = 1
+
+/// The kinds macOS knows among `names`.
+fn kinds_of(names: [str]) -> Vec<mac.Obj> needs { Choosing, mac.Text } {
+    let out: Vec<mac.Obj> = []
+    for name in names {
+        let by_ending = name.starts_with(".")
+        let .Some(n) = mac.ns(if by_ending { name[1..] } else { name }) else { continue }
+        let found = if by_ending { Choosing.ending(Choosing.kind_cls(), n) } else { Choosing.kind(Choosing.kind_cls(), n) }
+        if found is .Some(k) { out.push(k) }
+    }
+    out
+}
+
+/// What both windows share.
+priv fn furnish(p: mac.Obj, kinds: [str], new_folders: bool, start: str, prompt: str, message: str) needs { ChooseWork } {
+    Choosing.set_new_folders(p, new_folders)
+    let known = kinds_of(kinds)
+    if known.len() > 0 { Choosing.set_kinds(p, mac.array_of(known)) }
+    if !start.is_empty() {
+        if mac.ns(start) is .Some(t) { Choosing.set_start(p, mac.Value.file_url(mac.Value.url_cls(), Choosing.expanded(t))) }
+    }
+    if !prompt.is_empty() { if mac.ns(prompt) is .Some(t) { Choosing.set_prompt(p, t) } }
+    if !message.is_empty() { if mac.ns(message) is .Some(t) { Choosing.set_message(p, t) } }
+}
+
+/// The window is macOS's own object, which keeps it alive while it shows.
+priv fn open_window(o: Opening) -> mac.Obj needs { ChooseWork } {
+    let p = Choosing.open(Choosing.open_cls())
+    Choosing.set_files(p, o.files)
+    Choosing.set_folders(p, o.folders)
+    Choosing.set_many(p, o.many)
+    furnish(p, o.kinds, o.new_folders, o.start, o.prompt, o.message)
+    if o.forward { Basic.activate(the_app(), true) }
+    p
+}
+
+priv fn save_window(s: Saving) -> mac.Obj needs { ChooseWork } {
+    let p = Choosing.save(Choosing.save_cls())
+    if mac.ns(s.name) is .Some(t) { Choosing.set_name(p, t) }
+    furnish(p, s.kinds, s.new_folders, s.start, s.prompt, s.message)
+    if s.forward { Basic.activate(the_app(), true) }
+    p
+}
+
+priv fn paths(urls: [mac.Obj]) -> Vec<str> needs { mac.Value, mac.Text } {
+    let out: Vec<str> = []
+    for u in urls {
+        let path = mac.str_of(mac.Value.path_of(u))
+        if !path.is_empty() { out.push(path) }
+    }
+    out
+}
+
+priv fn saved_path(p: mac.Obj) -> Vec<str> needs { Choosing, mac.Value, mac.Text } {
+    match Choosing.url(p) { .Some(u) => paths([u]), .None => [] }
+}
+
+/// Lets the user pick files or folders and answers with their paths, none for Cancel. The rest of
+/// Perch waits until then. For the loop only.
+pub fn choose_files(o: Opening) -> Vec<str> needs { ChooseWork } {
+    let p = open_window(o)
+    if Asking.run(p) != OK { return [] }
+    paths(mac.items_of(Choosing.urls(p)))
+}
+
+/// Lets the user say where a file goes, and answers with its path; `None` for Cancel. macOS has
+/// asked already whether to replace a file that is there. For the loop only.
+pub fn choose_place(s: Saving) -> Option<str> needs { ChooseWork } {
+    let p = save_window(s)
+    if Asking.run(p) != OK { return .None }
+    let all = saved_path(p)
+    if all.len() == 0 { .None } else { .Some(all[0].clone()) }
+}
+
+/// As `choose_files`, but Perch goes on meanwhile. The answer is a `.Job` note with `tag`, read with
+/// `chosen`. With the host of a window that is on the screen it hangs on that window, otherwise it
+/// stands alone. For the loop only.
+pub fn choose_files_later(host: u64, o: Opening, tag: u32, box: mac.Inbox) needs { ChooseWork } {
+    let p = open_window(o)
+    let done = Asking.on_answer() { code =>
+        let found: Vec<str> = if code == OK { paths(mac.items_of(Choosing.urls(p))) } else { [] }
+        hand_over(box, tag, found.len().to_i64(), .Some(text_list(found)))
+    }
+    show_later(host, p, done)
+    objc.block_release(move done)
+}
+
+/// As `choose_place`, but Perch goes on meanwhile. Answers as `choose_files_later` does.
+pub fn choose_place_later(host: u64, s: Saving, tag: u32, box: mac.Inbox) needs { ChooseWork } {
+    let p = save_window(s)
+    let done = Asking.on_answer() { code =>
+        let found: Vec<str> = if code == OK { saved_path(p) } else { [] }
+        hand_over(box, tag, found.len().to_i64(), .Some(text_list(found)))
+    }
+    show_later(host, p, done)
+    objc.block_release(move done)
+}
+
+priv fn show_later(host: u64, p: mac.Obj, done: objc.ObjcBlock<fn(i64) -> ()>) needs { ChooseWork } {
+    if mac.Windows.of_host(host) is .Some(w) && Basic.visible(w) {
+        Asking.sheet(p, w, done)
+        return
+    }
+    Choosing.begin(p, done)
+}
+
+/// The paths in a note from `choose_files_later` or `choose_place_later`, none for Cancel. Ends what
+/// the note carries, so read it once.
+pub fn chosen(note: mac.Note) -> Vec<str> needs { mac.Value, mac.Text } { carried(note) }

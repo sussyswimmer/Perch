@@ -1,0 +1,190 @@
+/// A page about what is new: the version, its texts and pictures, and the way to the other pages.
+namespace welcome
+
+pub const NEWS_WIDTH: f64 = 760.0
+/// The least and the greatest height a person can give the window.
+pub const NEWS_LEAST: f64 = 480.0
+pub const NEWS_MOST: f64 = 4000.0
+
+const MARGIN: f32 = 56.0
+/// The width of pictures and rules, and the longest line of text.
+const COLUMN: f32 = 648.0
+const MEASURE: f32 = 580.0
+const NEWS_BAND: f32 = 176.0
+/// The white of the text on a page.
+const BODY: f64 = 0.84
+const BETWEEN: f32 = 12.0
+
+/// How high the window opens on a screen with so much room between menu bar and dock.
+pub fn news_height(room: f64) -> f64 { std.f64.max(std.f64.min(900.0, room - 60.0), NEWS_LEAST) }
+
+/// The width of one of `n` pictures beside each other.
+priv fn share_of(n: u64) -> f64 { ((COLUMN - BETWEEN * (n.to_f32() - 1.0)) / n.to_f32()).to_f64() }
+
+priv fn wanted(a: updates.Article, file: str, n: u64) -> film.Want {
+    film.Want { name: "page ${a.version} ${n} ${file}", source: .File { path: "${a.folder}/${file}" }, w: share_of(n), h: NEWS_MOST, fit: .Inside }
+}
+
+/// Every picture of a page.
+fn page_pictures(a: updates.Article) -> Vec<film.Want> {
+    let out: Vec<film.Want> = []
+    if a.hero is .Some(file) { out.push(wanted(a, file, 1)) }
+    for b in a.blocks {
+        // A block can have a picture of its own beside a row of them.
+        if b.image is .Some(file) { out.push(wanted(a, file, 1)) }
+        if b.images is .Some(all) { for file in all { out.push(wanted(a, file, all.len())) } }
+    }
+    out
+}
+
+/// Pictures beside each other, each cut round with a hairline, and the caption under them. One that is
+/// not there is left out.
+priv fn figure(mut v: ui.View<Msg>, key: str, a: updates.Article, files: [str], spoken: str, caption: Option<str>, pics: film.Pictures, pad: ui.Insets) {
+    let there: Vec<film.Shown> = []
+    for file in files { if pics.find(wanted(a, file, files.len()).name) is .Some(one) { there.push(move one) } }
+    if there.is_empty() { return }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad }) { mut v =>
+        v.row("pictures", ui.Box { w: .Fixed { pt: COLUMN }, h: .Hug, gap: BETWEEN }) { mut v =>
+            for i in 0..there.len() {
+                let one = there[i]
+                v.stack_at("picture", i, ui.Box { w: .Fixed { pt: one.w.to_f32() }, h: .Fixed { pt: one.h.to_f32() } }) { mut v =>
+                    film.cut(mut v, film.Cut { radius: film.RADIUS_L, edge: film.GROUND.white(film.HAIRLINE) }, { mut v =>
+                        if film.picture(mut v, "image", pics, one.name) { v.decorative() }
+                    })
+                }
+                v.decorative()
+            }
+        }
+        v.describe_image(spoken)
+        if caption is .Some(text) { prose(mut v, "caption", text, Prose { size: 13.0, room: MEASURE, apart: 3.0 }); v.decorative() }
+    }
+}
+
+/// A heading over as many lines as it takes.
+priv fn headline(mut v: ui.View<Msg>, key: str, text: str, size: f32, apart: f32, pad: ui.Insets) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
+        let font = ui.Font { line_height: (size * LINE).ceil() + apart, ..film.type_of(size, .Semibold) }
+        v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { color: .Some(film.paint(film.INK)), font }))
+        v.describe_heading()
+    }
+}
+
+priv fn page_rule(mut v: ui.View<Msg>, key: str, top: f32 = 0.0, bottom: f32 = 0.0) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top, bottom } }) { mut v => film.rule(mut v, "rule", film.GROUND) }
+}
+
+priv fn page_head(mut v: ui.View<Msg>, a: updates.Article, w: world.World) {
+    let enter = if w.still { ui.Style {} } else { ui.Style { fade_enter: true, enter_dy: 12.0, transition: film.sweep() } }
+    v.col("head", ui.Box { w: .Fill, h: .Hug, style: v.style(enter) }) { mut v =>
+        v.row("labels", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            film.label(mut v, "name", a.label(), film.GROUND)
+            v.spacer("space", .Fill, .Hug)
+            if a.day() is .Some(day) { film.label(mut v, "day", day_text(w, day, long_form(w.here.dates.full)), film.GROUND) }
+        }
+        let wide = v.measure_text(a.version, film.type_of(112.0, .Semibold))
+        let size = if wide > COLUMN { std.f32.max(112.0 * COLUMN / wide, 56.0) } else { 112.0 }
+        v.row("version", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 14.0 } }) { mut v => film.heading(mut v, "text", a.version, size) }
+        v.decorative()
+        headline(mut v, "title", a.title, 36.0, 2.0, ui.Insets { top: 10.0 })
+        if a.dek is .Some(text) {
+            v.row("dek", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 14.0 } }) { mut v => paragraph(mut v, text, 18.0, 6.0, film.SECONDARY) }
+        }
+    }
+}
+
+/// Text as it stands, without the marks of Markdown.
+priv fn paragraph(mut v: ui.View<Msg>, text: str, size: f32, apart: f32, strength: f64) {
+    let font = ui.Font { line_height: (size * LINE).ceil() + apart, ..film.type_of(size) }
+    v.text_box("text", text, .Fixed { pt: MEASURE }, .Hug, v.style(ui.Style { color: .Some(film.GROUND.white(strength)), font }))
+}
+
+priv fn list_row(mut v: ui.View<Msg>, at: u64, text: str) {
+    v.row_at("item", at, ui.Box { w: .Fill, h: .Hug, gap: 16.0, pad: ui.Insets.xy(0.0, 13.0) }) { mut v =>
+        v.row("place", ui.Box { w: .Hug, h: .Fixed { pt: (16.0 * LINE).ceil() }, align: .Center }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(film.GROUND.white(film.LABEL)) }) })
+        }
+        v.decorative()
+        prose(mut v, "text", text, Prose { size: 16.0, room: MEASURE, apart: 6.0, strength: BODY })
+    }
+}
+
+priv fn block(mut v: ui.View<Msg>, at: u64, b: updates.Block, a: updates.Article, pics: film.Pictures) {
+    v.col_at("block", at, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        if b.heading is .Some(text) { headline(mut v, "heading", text, 24.0, 0.0, ui.Insets { top: 26.0, bottom: 12.0 }) }
+        if b.text is .Some(text) {
+            v.row("text", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { bottom: 16.0 } }) { mut v => prose(mut v, "text", text, Prose { size: 16.0, room: MEASURE, apart: 7.0, strength: BODY }) }
+        }
+        let pad = ui.Insets { top: 10.0, bottom: 28.0 }
+        if b.image is .Some(file) { figure(mut v, "picture", a, [file.clone()], b.spoken(), b.caption, pics, pad) }
+        if b.images is .Some(files) { figure(mut v, "row", a, files, b.spoken(), b.caption, pics, pad) }
+        if b.list is .Some(items) {
+            v.col("list", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { bottom: 16.0 } }) { mut v =>
+                for i in 0..items.len() {
+                    if i > 0 { page_rule(mut v, "rule $i") }
+                    list_row(mut v, i, items[i])
+                }
+            }
+        }
+    }
+}
+
+/// The way to another page. What lights up under the pointer reaches past the column on both sides.
+priv fn other_row(mut v: ui.View<Msg>, a: updates.Article) {
+    let (on, size) = (film.GROUND, 22.0f32)
+    let look = ui.Style { radius: film.RADIUS_M, squircle: true, hover_bg: .Some(on.white(film.HOVER)), transition: film.ease() }
+    v.row("page ${a.version}", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 + (size * LINE).ceil() }, align: .Center, gap: 20.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(look) }) { mut v =>
+        v.row("version", ui.Box { w: .Fixed { pt: 92.0 }, h: .Hug }) { mut v => film.words(mut v, "text", a.version, size, on, 1.0, .Semibold) }
+        film.words(mut v, "title", film.fitted(mut v, a.title, 15.0, .Regular, COLUMN - 92.0 - 20.0 - 20.0 - 17.0 - 12.0), 15.0, on, film.SECONDARY)
+        v.spacer("space", .Fill, .Hug)
+        let arrow = ui.Style { color: .Some(on.white(film.SECONDARY)), hover_color: .Some(film.paint(film.INK)), inherit_hover: true, transition: film.ease() }
+        v.icon_styled("arrow", "arrow.right", ui.Size { w: 17.0, h: 17.0 }, ui.IconSpec { weight: 2u8, pt_size: 13.0 }, v.style(arrow))
+    }
+    v.on_click(.ShowPage { version: a.version.clone() })
+    v.describe_label("${a.version}, ${a.title}")
+    film.tip(mut v, a.hint())
+}
+
+priv fn State.news_ending(s: State, a: updates.Article, mut v: ui.View<Msg>) {
+    let side = MARGIN - 12.0
+    v.col("ending", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: side, top: 56.0, right: side, bottom: 40.0 } }) { mut v =>
+        let others = updates.others(s.start.pages, a.version)
+        let inner = ui.Insets.xy(12.0, 0.0)
+        if !others.is_empty() {
+            v.row("label", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 12.0, bottom: 12.0 } }) { mut v =>
+                film.label(mut v, "text", updates.others_title(others, a.version), film.GROUND)
+                v.describe_heading()
+            }
+            v.row("rule", ui.Box { w: .Fill, h: .Hug, pad: inner }) { mut v => film.rule(mut v, "rule", film.GROUND) }
+            for one in others {
+                other_row(mut v, one)
+                v.row("rule ${one.version}", ui.Box { w: .Fill, h: .Hug, pad: inner }) { mut v => film.rule(mut v, "rule", film.GROUND) }
+            }
+        }
+        v.row("done", ui.Box { w: .Fill, h: .Hug, justify: .End, pad: ui.Insets { top: 32.0, right: 12.0 } }) { mut v =>
+            film.button(mut v, "button", "Done", film.GROUND, film.ButtonSpec { kind: .Primary, height: 36.0 }, .Closed(.News))
+        }
+    }
+}
+
+fn State.draw_news(s: State, w: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Closed(.News))
+    v.key(.Enter, ui.Mods {}, .Closed(.News))
+    v.stack("news", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+        if s.shown_page() is .Some(a) {
+            // A name of its own for each page, so that each opens at its top.
+            v.scroll("page ${a.version}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                band(mut v, pics, NEWS_BAND, .News)
+                v.col("article", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(MARGIN, 0.0) }) { mut v =>
+                    page_head(mut v, a, w)
+                    if a.hero is .Some(file) { figure(mut v, "hero", a, [file.clone()], a.hero_alt ?? "", .None, pics, ui.Insets { top: 36.0, bottom: 28.0 }) }
+                    page_rule(mut v, "rule", if a.hero.is_none() { 36.0 } else { 8.0 }, 12.0)
+                    for i in 0..a.blocks.len() { block(mut v, i, a.blocks[i], a, pics) }
+                }
+                s.news_ending(a, mut v)
+            }
+        }
+        v.rect("grip", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_BAR } })
+        v.on_drag({ ev => if ev.kind == .Start { .Some(.Carry(.News)) } else { .None } })
+        v.decorative()
+    }
+}

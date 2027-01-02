@@ -1,0 +1,120 @@
+/// The microphone while a key is held: 16 kHz samples of one channel, and how loud the last moment was.
+///
+/// macOS turns whatever the microphone gives into these samples itself and hands them over on a
+/// thread of its own.
+namespace mac_sound
+
+/// What an audio queue calls: our number, the queue, the buffer, the time, and packets.
+pub shareable extern service Microphone {
+    fn make(format: Format, body: std.ffi.CFn<fn(u64, u64, u64, u64, u32, u64) -> ()>, tape: u64, run_loop: u64, mode: u64, flags: u32, mut queue: u64) -> i32 = "AudioQueueNewInput"
+    fn buffer(queue: u64, bytes: u32, mut buffer: u64) -> i32 = "AudioQueueAllocateBuffer"
+    fn give(queue: u64, buffer: u64, packets: u32, descriptions: u64) -> i32 = "AudioQueueEnqueueBuffer"
+    fn start(queue: u64, at: u64) -> i32 = "AudioQueueStart"
+    fn stop(queue: u64, now: bool) -> i32 = "AudioQueueStop"
+    fn end(queue: u64, now: bool) -> i32 = "AudioQueueDispose"
+    @c_symbol("perch_sound_record") fn recording() -> std.ffi.CFn<fn(u64, u64, u64, u64, u32, u64) -> ()>
+}
+
+/// The part of a queue's buffer that is read: where the samples are and how many bytes of them.
+@repr(C) @derive(Copy)
+priv struct Piece { capacity: u32, pad: u32, data: u64, bytes: u32, pad_too: u32 }
+
+@c_fn("perch_sound_record")
+pub fn record_proc(tape: u64, queue: u64, buffer: u64, _time: u64, _packets: u32, _descriptions: u64) {
+    if tape == 0 || buffer == 0 { return }
+    provide { std.Unsafe, Microphone } {
+        // After the stop the last buffers come back once more, and then they are not wanted.
+        if head_of(tape).running == 0 { return }
+        let piece = std.ffi.Ptr.from_raw<Piece>(buffer).read()
+        if piece.data != 0 { add_piece(tape, piece.data, piece.bytes.to_u64() / SAMPLE, LONGEST) }
+        let _ = Microphone.give(queue, buffer, 0, 0)
+    }
+}
+
+/// A microphone that is on. Only `stop_recording` switches it off, and takes the value with it.
+@derive(Eq, Show)
+pub struct Recording {
+    priv queue: u64
+    priv tape: u64
+    priv watches: Vec<Watch>
+}
+
+pub const NO_MICROPHONE: str = "No microphone is connected."
+pub const NO_SOUND: str = "The microphone's sound could not be read."
+pub const NO_MICROPHONE_START: str = "The microphone did not start. "
+
+priv const PLAIN_FLOATS: u32 = 9
+
+/// 16 kHz, one channel, 32-bit floats packed side by side.
+priv fn speech_format() -> Format {
+    Format { rate: RATE.to_f64(), id: PLAIN_SAMPLES, flags: PLAIN_FLOATS, packet_bytes: 4, packet_frames: 1, frame_bytes: 4, channels: 1, bits: 32 }
+}
+
+/// Switches the microphone on. Ask for the permission first: without it the samples are silence.
+/// The error is a sentence for the person. When the microphone changes or goes, which ends what it
+/// hears, a note comes: kind `Job`, `tag`, and `a` is `DEFAULT_INPUT` or `ALIVE`. Takes up to half
+/// a second, so it belongs on a worker.
+pub fn start_recording(box: mac.Inbox, tag: u32) -> Result<Recording, str> needs { Hal, Ear, Memory, Microphone, Problem, mac.Text, std.Unsafe } {
+    let device = default_input()
+    if device == 0 || stream_count(device, INPUT) == 0 { return .Err(NO_MICROPHONE) }
+    let tape = room(tape_bytes(LONGEST))
+    if tape == 0 { return .Err(NO_SOUND) }
+    let queue: u64 = 0
+    if Microphone.make(speech_format(), Microphone.recording(), tape, 0, 0, 0, mut queue) != 0 || queue == 0 {
+        Memory.free(tape)
+        return .Err(NO_SOUND)
+    }
+    set_running(tape, true)
+    if !fill(queue) {
+        switch_off(queue, tape)
+        Memory.free(tape)
+        return .Err(NO_SOUND)
+    }
+    let said = Microphone.start(queue, 0)
+    if said != 0 {
+        switch_off(queue, tape)
+        Memory.free(tape)
+        return .Err("$NO_MICROPHONE_START${why_status(said)}")
+    }
+    .Ok(Recording { queue, tape, watches: watch_microphone(device, box, tag) })
+}
+
+/// Gives the queue its empty buffers. They end with the queue.
+priv fn fill(queue: u64) -> bool needs { Microphone } {
+    for _ in 0..PIECES {
+        let buffer: u64 = 0
+        if Microphone.buffer(queue, (PIECE * SAMPLE).to_u32(), mut buffer) != 0 || buffer == 0 { return false }
+        if Microphone.give(queue, buffer, 0, 0) != 0 { return false }
+    }
+    true
+}
+
+priv fn watch_microphone(device: u32, box: mac.Inbox, tag: u32) -> Vec<Watch> needs { Ear } {
+    let out: Vec<Watch> = []
+    if watch(SYSTEM, DEFAULT_INPUT, EVERYWHERE, box, tag) is .Some(w) { out.push(w) }
+    if watch(device, ALIVE, EVERYWHERE, box, tag) is .Some(w) { out.push(w) }
+    out
+}
+
+/// Ends the queue. Both calls return only when its thread is done with the tape.
+priv fn switch_off(queue: u64, tape: u64) needs { Microphone, std.Unsafe } {
+    set_running(tape, false)
+    let _ = Microphone.stop(queue, true)
+    let _ = Microphone.end(queue, true)
+}
+
+/// How loud the last twentieth of a second was, 0 to 1. Any thread, while the recording runs.
+pub fn recording_level(r: Recording) -> f32 needs { std.Unsafe } { head_of(r.tape).level }
+
+/// How long it has recorded, in seconds; it stays at ten minutes. Any thread, while it runs.
+pub fn recorded_seconds(r: Recording) -> f64 needs { std.Unsafe } { head_of(r.tape).count.to_f64() / RATE.to_f64() }
+
+/// Switches the microphone off and gives what it heard. Nothing else may use `r` at that moment.
+/// Takes up to a tenth of a second, so it belongs on a worker.
+pub fn stop_recording(move r: Recording) -> Vec<f32> needs { Ear, Memory, Microphone, std.Unsafe } {
+    unwatch_all(r.watches)
+    switch_off(r.queue, r.tape)
+    let out = samples_on(r.tape)
+    Memory.free(r.tape)
+    out
+}

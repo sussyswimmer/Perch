@@ -1,0 +1,41 @@
+/// The lines of the Perch film, the background of its quiet places: an empty list, a header, a first
+/// step. They are a picture like any other, drawn by the app and asked for with `lines`.
+namespace film
+
+/// The line of the bird's back, level to the right and falling away to the left; or a level line.
+@derive(Copy, Eq, Show)
+pub enum LineShape { Rise, Level }
+
+/// How much light lies on the lines. Where it follows the pointer in the film, the lines wait for it at
+/// less than half the light.
+@derive(Copy, Eq, Show)
+pub enum LineLight { Still, Pointer }
+
+@derive(Copy, Eq, Show)
+pub struct Lines {
+    pub shape: LineShape = .Rise
+    /// Height of the shape (100 units) as a share of the picture's height.
+    pub size: f64 = 0.5
+    pub x: f64 = 0.5
+    pub y: f64 = 0.5
+    pub lines: u64 = 7
+    pub gap: f64 = 12.75
+    pub light: LineLight = .Still
+    pub speed: f64 = 0.6
+    pub rest: f64 = 0.12
+    pub mirror: bool = false
+    /// Black ink on a light ground.
+    pub inked: bool = false
+    /// What they are drawn on.
+    pub on: Ground = GROUND
+}
+
+/// The wish for a field of lines of that size. Ask for it anew when the size changes.
+pub fn lines_wanted(name: str, lines: Lines, w: f64, h: f64) -> Want { Want { name: name.clone(), source: .Lines(lines), w, h } }
+
+/// The strength each of the 256 steps of a field's picture has to have so that it looks on its ground as
+/// in the film.
+pub fn Lines.strengths(l: Lines) -> Vec<u8> {
+    let ink = if l.inked { BLACK } else { WHITE }
+    [(strength(l.on.color, ink, i.to_f64() / 255.0) * 255.0).round().to_u8() for i in 0..256]
+}

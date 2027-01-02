@@ -1,0 +1,51 @@
+/// When the clocks have to be drawn again. Nothing here ticks for a clock nobody can see.
+namespace clocks
+
+/// A dot clock this much wider than high shows the seconds.
+const WIDE_FROM: f64 = 3.2
+
+/// The time of the next message `Tick`, or nothing while there is nothing to wait for.
+pub fn State.next_look(s: State, p: prefs.Table, w: world.World) -> Option<f64> {
+    let now = w.now()
+    let times: Vec<f64> = []
+    let seen = !w.asleep && !w.locked
+    if seen && shows_seconds(p, w) {
+        times.push(now.floor() + 1.0)
+    } else if seen && shows_minutes(w) {
+        times.push((now / 60.0).floor() * 60.0 + 60.0)
+    }
+    if s.watch is .Some(one) {
+        for alarm in [one.alarm, one.end_alarm] { if alarm is .Some(a) { times.push(a.at.ns.to_f64() / 1_000_000_000.0) } }
+    }
+    if s.pomodoro is .Some(one) && one.running {
+        // The second the figures change, or at least every few seconds so no focus time is lost.
+        let step = if seen && shows_pomodoro(p, w) { one.remaining - (one.remaining.ceil() - 1.0) + 0.003 } else { std.f64.min(one.remaining, 4.0) }
+        times.push(s.counted + std.f64.max(step, 0.05))
+    }
+    if s.track.again != 0.0 { times.push(s.track.again) }
+    let first: Option<f64> = .None
+    for t in times { if first is .Some(f) && f <= t { continue } else { first = .Some(t) } }
+    first
+}
+
+fn shows_seconds(p: prefs.Table, w: world.World) -> bool {
+    if p.flag(prefs.ANALOG_SECONDS) && w.shows_tile([.NumeralClock]) { return true }
+    // The panel under the notch does not say how wide its tiles are.
+    w.notch_tiles.any({ k => k == .DotClock }) || has_wide_dots(w.bar) || w.bars.any({ b => has_wide_dots(b) })
+}
+
+fn has_wide_dots(b: world.Bar) -> bool { !b.away && b.spots.any({ s => s.kind == .DotClock && s.rect.w > WIDE_FROM * s.rect.h }) }
+
+fn shows_minutes(w: world.World) -> bool {
+    w.card == .Some("clock") || w.shows_tile([.DotClock, .DigitalClock, .NumeralClock, .TimeConverter])
+}
+
+fn shows_pomodoro(p: prefs.Table, w: world.World) -> bool {
+    w.shows_tile([.Pomodoro]) || w.tab == .Some("timer") || w.shows(POMODORO_PANEL) || (p.flag(prefs.NOTCH_ENABLED) && p.flag(prefs.NOTCH_SHOW_TIMER))
+}
+
+/// The one timer there is.
+fn wait<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    let .Some(at) = s.next_look(p, w) else { return }
+    sh.every("clocks", std.time.millis(std.f64.max(1.0, ((at - w.now()) * 1000.0).ceil()).to_i64()), wrap(.Tick))
+}

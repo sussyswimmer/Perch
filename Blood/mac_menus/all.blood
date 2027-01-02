@@ -1,0 +1,13 @@
+/// What a caller provides to use this package. Everything here belongs on the loop.
+///
+/// Two things are called by address and need `std.Unsafe` provided beside this layer: the space
+/// above the lock screen (`lock_space`) and the login records (`last_login`). Only `main` and tests
+/// can provide that, and the package `main` is in needs an `ffi` entry for it.
+namespace mac_menus
+
+pub layer All = {
+    Basic, Own, Passing, Netting, Gliding, Tips, Menus, MainMenu, Bar, Asking, Choosing, Sharing, Colors, Dropping, Carrying,
+    Hearing, Notices, Links, AppItself, Copies, Reopening, UserNotes, Session, SkyLight,
+    mac.Windows, mac.Workspace, mac.Apps, mac.Target, mac.Class, mac.Value, mac.Text, mac.Pipe, mac.Queue, mac.Loader,
+    objc.Runtime, objc.BlockSys, objc.DarwinBlockRuntime
+}

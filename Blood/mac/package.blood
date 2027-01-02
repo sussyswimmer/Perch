@@ -1,0 +1,41 @@
+/// Everything Perch asks of macOS. No other member declares a foreign function.
+Package {
+    name: "mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "prefs" }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "pipe", "fcntl", "read", "write", "close", "_Block_copy",
+            "NSString", "stringWithUTF8String:", "UTF8String",
+            "NSWorkspace", "sharedWorkspace", "notificationCenter", "runningApplications", "frontmostApplication",
+            "addObserverForName:object:queue:usingBlock:",
+            "retain", "release", "isKindOfClass:", "description", "isEqual:", "alloc",
+            "NSMutableArray", "array", "addObject:", "count", "objectAtIndex:",
+            "NSMutableDictionary", "dictionary", "setObject:forKey:", "objectForKey:", "allKeys",
+            "NSNumber", "numberWithLongLong:", "numberWithDouble:", "numberWithBool:", "longLongValue", "doubleValue", "boolValue",
+            "NSData", "dataWithBytes:length:", "length", "getBytes:length:",
+            "NSURL", "fileURLWithPath:", "URLWithString:", "absoluteString",
+            "NSUserDefaults", "standardUserDefaults", "initWithSuiteName:", "removeObjectForKey:", "removePersistentDomainForName:",
+            "NSObject", "new", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "objc_setAssociatedObject", "objc_getAssociatedObject", "sel_registerName", "tag", "respondsToSelector:", "perch_target_fire", "perch_target_allow",
+            "@indirect", "dlopen", "dlsym", "dispatch_get_global_queue", "dispatch_async_f", "kCFRunLoopDefaultMode", "CFRunLoopRunInMode",
+            "NSApplication", "sharedApplication", "NSMenu", "NSMenuItem", "addItem:", "setTarget:", "setAction:", "setTag:", "performActionForItemAtIndex:", "perch_test_job",
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
+            "CGEventTap*", "CGEventGet*", "CGEventSet*", "CFMachPort*", "CFRunLoop*", "kCFRunLoopCommonModes",
+            "CGEventCreateKeyboardEvent", "perch_test_tap", "NSURLSession", "sharedSession", "dataTaskWithURL:completionHandler:", "resume",
+            "AXIsProcessTrusted", "AXUIElementCreateSystemWide", "AXUIElementCopyAttributeValue",
+            "IOPSCopyPowerSourcesInfo", "IOServiceMatching", "IOServiceGetMatchingService", "IORegistryEntryCreateCFProperty",
+            "AudioObjectGetPropertyData", "NSScreen", "screens", "frame", "NSEvent", "mouseLocation",
+            "processIdentifier", "localizedName", "bundleIdentifier", "bundleURL", "path",
+            "NSArray", "NSDictionary", "persistentDomainForName:", "CFGetTypeID", "CFBooleanGetTypeID", "CFNumberIsFloatType",
+            "NSBundle", "bundleWithPath:", "mainBundle", "NSFileManager", "defaultManager", "displayNameAtPath:", "fileExistsAtPath:",
+            "URLForApplicationWithBundleIdentifier:", "NSWorkspaceOpenConfiguration", "configuration", "setActivates:",
+            "openApplicationAtURL:configuration:completionHandler:", "localizedDescription", "objectForInfoDictionaryKey:",
+            "blood_mac_nswindow", "setLevel:", "level", "setCollectionBehavior:", "setActivationPolicy:",
+            "activationPolicy", "isActive", "isHidden", "activateWithOptions:", "terminate", "forceTerminate", "hide", "unhide",
+        ]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "IOKit", "CoreAudio"] }
+    }
+}

@@ -1,0 +1,211 @@
+/// The hooks Perch can add to Claude Code's settings. They write one small file for each session, which
+/// Perch then shows beside the notch.
+///
+/// The settings belong to the person. So Perch does not write the file anew: it puts its entries into
+/// the text or takes them out of it, and every other byte stays.
+namespace trays
+
+/// A hook with this in its command is Perch's.
+pub const HOOK_MARK: str = "Perch/claude-hook.sh"
+pub const HOOK_SCRIPT: str = "claude-hook.sh"
+
+/// The events of Claude Code Perch hears, and the word the script gets for each.
+const HOOKED: [(str, str); 3] = [("UserPromptSubmit", "working"), ("Notification", "notify"), ("Stop", "done")]
+
+/// Why the settings stay as they are.
+const NOT_JSON: str = "~/.claude/settings.json is not valid JSON. Perch left it alone."
+const ODD_HOOKS: str = "The hooks in ~/.claude/settings.json have a form Perch does not know. Perch left them alone."
+
+/// The command of a hook: the script in Perch's folder `dir`, and a word.
+fn command_of(dir: str, word: str) -> str { "\"${dir}/${HOOK_SCRIPT}\" ${word}" }
+
+/// Whether the settings have a hook of Perch's, for whichever event.
+pub fn has_hooks(text: str) -> bool {
+    let .Some(root) = root_of(text) else { return false }
+    for hooks in pieces_of(text, root) {
+        if hooks.name != "hooks" || !is_object(text, hooks.value) { continue }
+        for event in pieces_of(text, hooks.value) { if find_ours(text, event) is .Some(_) { return true } }
+    }
+    false
+}
+
+/// A hook of Perch's: the places of the entry and of the hook in it.
+struct Ours { entry: u64, hook: u64, alone: bool }
+
+/// The first hook of Perch's in the list of an event.
+fn find_ours(text: str, event: Piece) -> Option<Ours> {
+    if !is_list(text, event.value) { return .None }
+    let entries = pieces_of(text, event.value)
+    for i in 0..entries.len() {
+        let all = hooks_in(text, entries[i])
+        for k in 0..all.len() { if is_ours(text, all[k]) { return .Some(Ours { entry: i, hook: k, alone: all.len() == 1 }) } }
+    }
+    .None
+}
+
+/// The hooks of an entry. An entry may have some that are not Perch's.
+fn hooks_in(text: str, entry: Piece) -> Vec<Piece> { match list_in(text, entry) { .Some(at) => pieces_of(text, at), .None => [] } }
+
+fn list_in(text: str, entry: Piece) -> Option<u64> {
+    if !is_object(text, entry.value) { return .None }
+    for part in pieces_of(text, entry.value) { if part.name == "hooks" && is_list(text, part.value) { return .Some(part.value) } }
+    .None
+}
+
+fn is_ours(text: str, hook: Piece) -> bool { command_in(text, hook).contains(HOOK_MARK) }
+
+fn command_in(text: str, hook: Piece) -> str {
+    if !is_object(text, hook.value) { return "" }
+    for part in pieces_of(text, hook.value) {
+        if part.name == "command" { return std.json.decode<str>(text[part.value..part.to]) catch { _ => "" } }
+    }
+    ""
+}
+
+/// The settings with Perch's hooks for the script in `dir`, or without them, or why they stay as they
+/// are. `before` is the copy made when the hooks were added: if nobody has written the settings since,
+/// that is what they become again, to the last space.
+pub fn hooked(text: str, before: Option<str>, dir: str, on: bool) -> Result<str, str> {
+    if root_of(text) is .None { return .Err(NOT_JSON) }
+    if on {
+        if stands_right(text, dir) { return .Ok(text.clone()) }
+        return with_hooks(without_hooks(text), dir)
+    }
+    if before is .Some(old) && root_of(old) is .Some(_) && !has_hooks(old) && with_hooks(old, dir) == .Ok(text.clone()) { return .Ok(old.clone()) }
+    .Ok(without_hooks(text))
+}
+
+/// The settings of somebody who had none.
+pub fn first_settings(dir: str) -> str { match with_hooks("{}", dir) { .Ok(text) => "${text}\n", .Err(_) => "{}\n" } }
+
+/// Every event has Perch's hook once and with the right command.
+fn stands_right(text: str, dir: str) -> bool {
+    let .Some(root) = root_of(text) else { return false }
+    let found: Vec<str> = []
+    for hooks in pieces_of(text, root) {
+        if hooks.name != "hooks" { continue }
+        for event in pieces_of(text, hooks.value) {
+            for entry in pieces_of(text, event.value) {
+                for hook in hooks_in(text, entry) { if is_ours(text, hook) { found.push("${event.name} ${command_in(text, hook)}") } }
+            }
+        }
+    }
+    found.len() == HOOKED.len() && HOOKED.all({ one => found.contains("${one.0} ${command_of(dir, one.1)}") })
+}
+
+/// Takes Perch's hooks out of the three events. What that leaves empty goes too.
+fn without_hooks(text: str) -> str {
+    let now = text.clone()
+    loop {
+        let .Some(less) = without_one(now) else { return now }
+        now = less
+    }
+}
+
+fn without_one(text: str) -> Option<str> {
+    let root = root_of(text)?
+    let all = pieces_of(text, root)
+    for h in 0..all.len() {
+        if all[h].name != "hooks" || !is_object(text, all[h].value) { continue }
+        let events = pieces_of(text, all[h].value)
+        for e in 0..events.len() {
+            if !HOOKED.any({ one => one.0 == events[e].name }) { continue }
+            let .Some(ours) = find_ours(text, events[e]) else { continue }
+            let entries = pieces_of(text, events[e].value)
+            if !ours.alone {
+                let .Some(at) = list_in(text, entries[ours.entry]) else { continue }
+                return .Some(without_piece(text, at, pieces_of(text, at), ours.hook))
+            }
+            if entries.len() > 1 { return .Some(without_piece(text, events[e].value, entries, ours.entry)) }
+            if events.len() > 1 { return .Some(without_piece(text, all[h].value, events, e)) }
+            let less = without_piece(text, root, all, h)
+            if all.len() > 1 { return .Some(less) }
+            // Only the space the last part stood in is left.
+            let end = skip_space(std.bytes.of_str(less), root + 1)
+            return .Some("${less[..root + 1]}${less[end..]}")
+        }
+    }
+    .None
+}
+
+fn with_hooks(text: str, dir: str) -> Result<str, str> {
+    let now = text.clone()
+    for (event, word) in HOOKED {
+        match with_hook(now, event, command_of(dir, word)) { .Ok(more) => now = more, .Err(why) => return .Err(why) }
+    }
+    .Ok(now)
+}
+
+/// Adds a hook behind the ones an event has already. Of two parts with one name the last one counts.
+fn with_hook(text: str, event: str, command: str) -> Result<str, str> {
+    let .Some(root) = root_of(text) else { return .Err(NOT_JSON) }
+    let entry = [
+        Line { deep: 0, text: "{" }, Line { deep: 1, text: "\"hooks\": [" }, Line { deep: 2, text: "{" }
+        Line { deep: 3, text: "\"type\": \"command\"," }, Line { deep: 3, text: "\"command\": ${std.json.encode(command)}" }
+        Line { deep: 2, text: "}" }, Line { deep: 1, text: "]" }, Line { deep: 0, text: "}" }
+    ]
+    let list = within("\"${event}\": [", entry, "]")
+    let hooks: Option<u64> = .None
+    for one in pieces_of(text, root) { if one.name == "hooks" { hooks = .Some(one.value) } }
+    let .Some(hooks) = hooks else { return .Ok(put_last(text, root, root, within("\"hooks\": {", list, "}"))) }
+    if !is_object(text, hooks) { return .Err(ODD_HOOKS) }
+    let found: Option<u64> = .None
+    for one in pieces_of(text, hooks) { if one.name == event { found = .Some(one.value) } }
+    let .Some(found) = found else { return .Ok(put_last(text, root, hooks, list)) }
+    if !is_list(text, found) { return .Err(ODD_HOOKS) }
+    .Ok(put_last(text, root, found, entry))
+}
+
+struct Line { deep: u64, text: str }
+
+/// The line without the space behind its name.
+fn Line.close(l: Line) -> str {
+    let at = std.text.find(l.text, "\": ") catch { _ => return l.text.clone() }
+    "${l.text[..at + 2]}${l.text[at + 3..]}"
+}
+
+fn within(head: str, lines: [Line], tail: str) -> Vec<Line> {
+    let out = [Line { deep: 0, text: head.clone() }]
+    for one in lines { out.push(Line { deep: one.deep + 1, text: one.text.clone() }) }
+    out.push(Line { deep: 0, text: tail.clone() })
+    out
+}
+
+/// Adds a part to the object or list at `at`, written the way the file is: each on its own line with
+/// the file's own indent, or all on one line where the others are.
+fn put_last(text: str, root: u64, at: u64, lines: [Line]) -> str {
+    let all = pieces_of(text, at)
+    let place = if all.is_empty() { at + 1 } else { all[all.len() - 1].to }
+    let comma = if all.is_empty() { "" } else { "," }
+    let close = skip_space(std.bytes.of_str(text), at + 1)
+    let bare = all.is_empty() && at == root && close == at + 1
+    let spread = bare || text[at..(if all.is_empty() { close } else { all[0].from })].contains("\n")
+    if !spread {
+        let line = ""
+        for one in lines { line = "${line}${one.close()}" }
+        return "${text[..place]}${comma}${line}${text[place..]}"
+    }
+    let turn = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let step = step_of(text, root)
+    let edge = if all.is_empty() { "${edge_before(text, at)}${step}" } else { edge_before(text, all[0].from) }
+    let body = ""
+    for one in lines { body = "${body}${turn}${edge}${step.repeat(one.deep)}${one.text}" }
+    "${text[..place]}${comma}${body}${if bare { turn } else { "" }}${text[place..]}"
+}
+
+/// The space at the beginning of the line a place is on.
+fn edge_before(text: str, at: u64) -> str {
+    let from = at
+    while from > 0 && text.byte(from - 1) != '\n' { from -= 1 }
+    let to = from
+    while to < at && (text.byte(to) == ' ' || text.byte(to) == '\t') { to += 1 }
+    text[from..to].clone()
+}
+
+/// How much further in each level stands: as far as the first part of the whole, or two spaces.
+fn step_of(text: str, root: u64) -> str {
+    let all = pieces_of(text, root)
+    if all.is_empty() || !text[root..all[0].from].contains("\n") { return "  " }
+    let edge = edge_before(text, all[0].from)
+    if edge == "" { "  " } else { edge }
+}

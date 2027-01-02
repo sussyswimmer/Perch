@@ -1,0 +1,226 @@
+/// What may take a moment: the files of icons, the installed apps, and the pictures of sites. A
+/// worker does it.
+namespace library_mac
+
+pub layer Work = { mac_screen.Work, mac_system.Work, Sizes }
+
+pub enum Job {
+    About { path: str }
+    Judge { path: str, file: str }
+    /// `name` is the new icon's, without an ending.
+    Read { dir: str, path: str, ticket: u64, file: str, name: str }
+    Make { dir: str, path: str, ticket: u64, folder: library.Folder, name: str }
+    Paste { dir: str, path: str, name: str }
+    LookAtClipboard
+    /// `serial` is a number no other held picture of this package has.
+    Preview { folder: library.Folder, serial: u64 }
+    Drop { dir: str, files: Vec<str> }
+    TakeOff { path: str }
+    ListIcons { dir: str }
+    Resolve(Vec<str>)
+    Unpack { dir: str, file: str, serial: u64 }
+    Forget(Vec<world.Held>)
+    ListApps { home: str }
+    Site { dir: str, host: str }
+}
+
+/// A worker makes its own image, asks for its size and lets go of it, which macOS allows off the main thread.
+pub shareable extern service Sizes {
+    @objc_class("NSImage") fn cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithContentsOfFile:") fn of_file(o: mac.Obj, path: mac.Obj) -> Option<mac.Obj>
+    @objc("size") fn size(image: mac.Obj) -> objc.CgSize
+}
+
+/// How large a folder is drawn to be saved, and to be looked at.
+const MAKE_SIDE: u64 = 1024
+const LOOK_SIDE: u64 = 512
+/// The side of an icon that is saved, as the Swift app has it.
+const STILL_SIDE: u64 = 512
+const NOT_USED: str = "That picture cannot be used"
+
+/// A site has so many seconds for an answer, and a picture of its is smaller than so many bytes.
+const SITE_WAITS: f64 = 8.0
+const SITE_BYTES: u64 = 1_500_000
+
+pub fn work(job: Job, _door: mac.Door, tell: |move library.Msg|) needs { Work } {
+    match job {
+        .About { path } => tell(.About { path: path.clone(), folder: !library.is_app(path), name: mac.pooled() { mac.shown_name(path) } })
+        .Judge { path, file } => tell(.Readable { path: path.clone(), file: file.clone(), yes: can_be_icon(file) })
+        .Read { dir, path, ticket, file, name } => {
+            let result = match mac_screen.make_icon(mac_screen.Making { from: file.clone(), folder: icons_in(dir), name: name.clone() }) {
+                .Ok(made) => library.Outcome.Made { file: "${name}.png", moves: made.frames > 1, trimmed: made.trimmed }
+                .Err(why) => library.Outcome.Failed(why)
+            }
+            tell(.Made { path: path.clone(), ticket, source: "file", result })
+        }
+        .Make { dir, path, ticket, folder, name } => tell(.Made { path: path.clone(), ticket, source: "folder", result: kept(mac_screen.folder_picture(style_of(folder), MAKE_SIDE), dir, name) })
+        .Paste { dir, path, name } => paste(dir, path, name, tell)
+        .LookAtClipboard => tell(.CanPaste(mac_screen.board_has_picture(.Clipboard) || copied_file() is .Some(_)))
+        .Preview { folder, serial } => {
+            let held: Option<world.Held> = match mac_screen.folder_picture(style_of(folder), LOOK_SIDE) { .Some(p) => hold(move p, serial), .None => .None }
+            tell(.Preview(held ?? world.Held {}))
+        }
+        .Drop { dir, files } => for name in files { if is_plain_name(name) { std.sys.Fs.remove("${icons_in(dir)}/${name}") catch { _ => () } } }
+        .TakeOff { path } => {
+            let there = mac.is_there(path)
+            tell(.TakenOff { path: path.clone(), there, gone: there && (mac_screen.set_own_icon(path, .None) || !mac_screen.has_own_icon(path)) })
+        }
+        .ListIcons { dir } => tell(.Files(names_in(icons_in(dir))))
+        .Resolve(paths) => tell(.Resolved([(path.clone(), real_path(path)) for path in paths]))
+        .Unpack { dir, file, serial } => unpack(dir, file, serial, tell)
+        .Forget(held) => for one in held { let_go(one) }
+        .ListApps { home } => tell(.Apps(installed_apps(home)))
+        .Site { dir, host } => tell(.SitePicture { host: host.clone(), width: site_picture(dir, host) })
+    }
+}
+
+fn icons_in(dir: str) -> str { "${dir}/${library.ICONS}" }
+
+/// Names of files come from the settings, and only what lies in the folder itself is Perch's to take away.
+fn is_plain_name(name: str) -> bool { !name.is_empty() && !name.contains("/") && name != "." && name != ".." }
+
+fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) catch { _ => return [] }
+    [one.name.clone() for one in all]
+}
+
+// --- Icons --------------------------------------------------------------------------------------
+
+/// Whether an icon can be made from a file: by its name, or by what is in it when the name does not say.
+fn can_be_icon(file: str) -> bool needs { Work } {
+    let ending = std.path.extension(file) ?? ""
+    if !ending.is_empty() && [mac_system.IMAGES, mac_system.ICONS, mac_system.MOVIES].any({ kind => mac_system.ending_fits(ending, kind) }) { return true }
+    mac_screen.holds_picture(file)
+}
+
+/// A picture or a film that was copied in the Finder.
+fn copied_file() -> Option<str> needs { Work } {
+    let files = mac_screen.board_files(.Clipboard)
+    if !files.is_empty() && can_be_icon(files[0]) { .Some(files[0].clone()) } else { .None }
+}
+
+fn paste(dir: str, path: str, name: str, tell: |move library.Msg|) needs { Work } {
+    if copied_file() is .Some(file) { tell(.TakeFile { path: path.clone(), file }); return }
+    if !mac_screen.board_has_picture(.Clipboard) { tell(.NothingToPaste { path: path.clone() }); return }
+    tell(.Made { path: path.clone(), ticket: library.AT_ONCE, source: "file", result: kept(mac_screen.board_image(.Clipboard, MAKE_SIDE), dir, name) })
+}
+
+/// Writes a picture down as an icon: as it is, or cut to the rounded square of a Mac app icon when
+/// nothing can be seen through it.
+fn kept(p: Option<mac_screen.Picture>, dir: str, name: str) -> library.Outcome needs { Work } {
+    let .Some(from) = p else { return .Failed(NOT_USED) }
+    let .Some(icon) = mac_screen.as_icon(from, STILL_SIDE, !mac_screen.shows_through(from)) else { return .Failed(NOT_USED) }
+    let folder = icons_in(dir)
+    std.sys.Fs.make_dir_all(folder) catch { _ => () }
+    if !mac_screen.save_picture(icon, "${folder}/${name}.png", mac_screen.Writing {}) { return .Failed(NOT_USED) }
+    .Made { file: "${name}.png", moves: false, trimmed: false }
+}
+
+/// The colours stand in the same order in both packages, which a test watches.
+fn style_of(f: library.Folder) -> mac_screen.FolderStyle {
+    let all = colours()
+    mac_screen.FolderStyle { colour: if f.colour < all.len() { all[f.colour] } else { .Standard }, symbol: f.symbol.clone(), emoji: f.emoji.clone() }
+}
+
+fn colours() -> Vec<mac_screen.FolderColour> {
+    [mac_screen.FolderColour.Standard, .Blue, .Graphite, .Red, .Orange, .Yellow, .Green, .Mint, .Purple, .Pink]
+}
+
+// --- Held pictures --------------------------------------------------------------------------------
+
+/// Puts a picture where the painters find it by its number.
+fn hold(move p: mac_screen.Picture, serial: u64) -> Option<world.Held> {
+    match std.hot.try_box_new_shared<mac_screen.Picture>(move p) { .Ok(number) => .Some(world.Held { number, serial }), .Err(_) => .None }
+}
+
+/// A painter has the picture only for a moment, and then it cannot be taken away.
+fn let_go(one: world.Held) {
+    if one.number == 0 { return }
+    for _ in 0..1000 { if std.hot.try_box_drop<mac_screen.Picture>(one.number) { return } }
+}
+
+/// Where a film lies. What is asked for is the film's own file, not the still icon beside it.
+fn film_path(dir: str, file: str) -> str { "${icons_in(dir)}/${file}" }
+
+/// The frames of a moving icon. Nothing when its film is gone or one of its frames cannot be held.
+fn unpack(dir: str, file: str, serial: u64, tell: |move library.Msg|) needs { Work } {
+    let frames: Vec<world.Held> = []
+    let times: Vec<f64> = []
+    if is_plain_name(file) && mac_screen.load_film(film_path(dir, file)) is .Some(film) {
+        let whole = film.times.len() == film.frames.len()
+        for p in film.frames {
+            if !whole { break }
+            let .Some(one) = hold(p.clone(), serial) else { whole = false; break }
+            frames.push(one)
+        }
+        if whole { times = film.times.clone() } else { for one in frames { let_go(one) }; frames = [] }
+    }
+    tell(.Unpacked { file: file.clone(), frames: move frames, times: move times })
+}
+
+// --- Apps ----------------------------------------------------------------------------------------
+
+fn real_path(path: str) -> str needs { mac.Pool, mac.Text, mac_screen.Icons } {
+    mac.pooled() {
+        let .Some(p) = mac.ns(path) else { return path.clone() }
+        mac.str_of(.Some(mac_screen.Icons.real_path(p)))
+    }
+}
+
+/// The folders apps lie in. `inside` is what lies in /Applications: some apps come in a folder of their own.
+fn app_folders(home: str, inside: [str]) -> Vec<str> {
+    let out: Vec<str> = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", "${home}/Applications", "/System/Library/CoreServices/Applications"]
+    for name in inside { if !name.ends_with(".app") && !name.starts_with(".") { out.push("/Applications/${name}") } }
+    out
+}
+
+/// The apps that are installed, by the name and in the order of the Finder.
+fn installed_apps(home: str) -> Vec<library.Known> needs { Work } {
+    let paths: Vec<str> = []
+    for folder in app_folders(home, names_in("/Applications")) {
+        for name in names_in(folder) { if name.ends_with(".app") { paths.push("${folder}/${name}") } }
+    }
+    paths.push("/System/Library/CoreServices/Finder.app")
+    let seen = std.BTreeSet.new<str>()
+    let out: Vec<library.Known> = []
+    for path in paths {
+        if seen.contains(path) { continue }
+        seen.insert(path.clone())
+        out.push(library.Known { path: path.clone(), name: mac.pooled() { mac.shown_name(path) } })
+    }
+    out.sort_by({ a, b => mac_system.finder_order(a.name, b.name) })
+    out
+}
+
+// --- Sites ---------------------------------------------------------------------------------------
+
+/// The picture of a site, in points across, or 0 without one. What is on the disk counts; otherwise
+/// the site itself is asked, and its answer is kept as it came.
+fn site_picture(dir: str, host: str) -> f64 needs { Work } {
+    let folder = "${dir}/${library.LINKS}"
+    let file = "${folder}/${library.site_file(host)}"
+    let saved = points_across(file)
+    if saved > 0.0 { return saved }
+    for path in ["/apple-touch-icon.png", "/favicon.ico"] {
+        let answer = mac_system.fetch(mac_system.Ask { url: "https://${host}${path}", patience: SITE_WAITS, limit: SITE_BYTES.to_i64() }, { || false })
+        if answer.status != 200 || answer.trouble is .Some(_) || answer.body.is_empty() || answer.body.len() >= SITE_BYTES { continue }
+        if mac_screen.facts_of_bytes(answer.body) is .None { continue }
+        std.sys.Fs.make_dir_all(folder) catch { _ => () }
+        std.sys.Fs.write_atomic(file, answer.body) catch { _ => continue }
+        return points_across(file)
+    }
+    0.0
+}
+
+/// A picture file's width in points, or 0 for a file that is no picture.
+fn points_across(file: str) -> f64 needs { Work } {
+    if mac_screen.facts_of(file) is .None { return 0.0 }
+    mac.pooled() {
+        let .Some(path) = mac.ns(file) else { return 0.0 }
+        let .Some(image) = Sizes.of_file(Sizes.alloc(Sizes.cls()), path) else { return 0.0 }
+        let size = Sizes.size(image)
+        mac.Value.release(image)
+        size.width
+    }
+}

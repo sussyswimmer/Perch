@@ -1,0 +1,580 @@
+/// The calculator's contract: lines and the answers they must give, in US English with fixed rates
+/// and a fixed clock. The rows are those of the Swift app's `--calc-check`, in its order.
+namespace tally
+
+/// 10:13 in the morning of 9 June 2026, at Greenwich.
+const NOW: f64 = 1781000000.0
+
+/// Units per US dollar, fixed so the answers do not move with the market.
+fn rates() -> Map<str, f64> {
+    let out: Map<str, f64> = Map.new()
+    let table: [(str, f64); 7] = [("USD", 1.0), ("EUR", 0.92), ("GBP", 0.79), ("JPY", 150.0), ("VND", 25400.0), ("AUD", 1.52), ("CAD", 1.37)]
+    for (code, rate) in table { out.insert(code.clone(), rate) }
+    out
+}
+
+fn engine(notation: bool) -> tally.Engine {
+    tally.Engine {
+        rates: rates(), format: tally.Format { locale: tally.Locale.en_us(), notation }, definitions: tally.Definitions.none()
+        now: NOW, zone: time.TimeZone.utc(), seed: 7
+    }
+}
+
+/// The rows of a table that do not hold, one to a line, each with the answer it got. Rows are written
+/// "input | answer". An empty answer means none, "*" any, "~€" one that starts with €.
+fn wrong(table: str, launcher: bool) -> str {
+    let inputs: Vec<str> = []
+    let wanted: Vec<str> = []
+    for line in std.text.split(table, "\n") {
+        // A row with no answer ends at its bar.
+        let bar = if line.ends_with(" |") { line.len() - 2 } else { std.text.find(line, " | ") ?? 0 }
+        if bar == 0 { continue }
+        inputs.push(std.text.trim(line[0..bar]).clone())
+        wanted.push(std.text.trim(line[bar + 2..line.len()]).clone())
+    }
+    let answers: Vec<Option<str>> = []
+    if launcher {
+        let e = engine(false)
+        for input in inputs { answers.push(if e.answer(input) is .Some(found) { found.answer.clone() } else { .None }) }
+    } else {
+        let lines = [tally.LineInput { id: "$i", text: inputs[i].clone() } for i in 0..inputs.len()]
+        for found in engine(true).evaluate(lines.view_of(), tally.Definitions.none(), { _ => .None }) { answers.push(found.answer.clone()) }
+    }
+    let out: Vec<str> = []
+    for i in 0..inputs.len() {
+        let want = wanted[i].clone()
+        let got = answers[i].clone() ?? ""
+        let fine = if want == "*" { got != "" } else if want.starts_with("~") { got.starts_with(want[1..want.len()]) } else { got == want }
+        if !fine { out.push("${inputs[i]}  ->  ${if got == "" { "no answer" } else { got }}, expected ${if want == "" { "none" } else { want }}") }
+    }
+    std.text.join(out, "\n")
+}
+
+const OPERATORS: str = r#"
+30 + 20 | 50
+30 plus 20 | 50
+3,000 - 12 | 2,988
+3,000 minus 12 | 2,988
+3 × 4 | 12
+3 * 4 | 12
+3 x 4 | 12
+3 times 4 | 12
+3 multiplied by 4 | 12
+1,000 / 200 | 5
+1,000 ÷ 200 | 5
+1,000 divided by 200 | 5
+3 ^ 2 | 9
+3 ** 2 | 9
+3 to the power of 2 | 9
+21 mod 5 | 1
+remainder of 21 divided by 5 | 1
+"#
+
+test "operators" { assert wrong(OPERATORS, false) == "" }
+
+const PERCENTAGES: str = r#"
+200 + 10% | 220
+10% on 200 | 220
+200 - 10% | 180
+10% off 200 | 180
+10% of 200 | 20
+25% × 200 | 50
+50 as a % of $300 | 16.67%
+30 as a % of 200 | 15%
+220 as a % on 200 | 10%
+30 as a % off 200 | 85%
+20 is 10% of what | 200
+180 is 10% off what | 200
+220 is 10% on what | 200
+10% on what is $200 | $181.82
+10% off what is $200 | $222.22
+50 to 75 is what % | 50%
+40 to 90 as % | 125%
+180 is what % off 200 | 10%
+180 is what % on 150 | 20%
+20 is what % of 200 | 10%
+if 20 is 30%, what is 60% | 40
+100% + 45% | 145%
+2/3 of 600 | 400
+50 as x of 5 | 10x
+20 to 40 as x | 2x
+50 to 75 is what x | 1.5x
+50% as fraction | 1/2
+20% as dec | 0.2
+$100 as number | 100
+"#
+
+test "percentages, fractions and multipliers" { assert wrong(PERCENTAGES, false) == "" }
+
+const UNIT_ROWS: str = r#"
+10 km in m | 10,000 m
+days in 3 weeks | 21 days
+100 pounds in kg | 45.36 kg
+10m × 10m | 100 m²
+5 hours 30 minutes to seconds | 19,800 s
+meters in 10 km | 10,000 m
+km m | 1 km = 1,000 m
+5 km cast miles | 5 mi
+3 operations/second × 5 minutes | 900 operations
+$30 × 4 days | $120.00
+300 + 20 km | 320 km
+1km + 1,000m | 2 km
+1 cm in px at 326 ppi | 128.35 px
+90 degrees in hours | 6h 0m 0s
+240 km in miles | 149.13 mi
+"#
+
+test "units, conversions and rates" { assert wrong(UNIT_ROWS, false) == "" }
+
+const CURRENCIES: str = r#"
+$200 + €200 | ~€
+$100 in EUR | ~€
+$100 in EUR | €92.00
+€50 in USD | $54.35
+100 GBP in JPY | ¥18,987
+5,000 yen in dollars | $33.33
+USD 100 + 10% | $110.00
+"#
+
+test "currencies" { assert wrong(CURRENCIES, false) == "" }
+
+const MORE_UNIT_ROWS: str = r#"
+10 km / 2 h | 5 km/h
+$60/day x 5 days | $300.00
+hotel 4 nights x $180 | $720.00
+5 ft 3 in to cm | 160.02 cm
+1 GiB in MiB | 1,024 MiB
+2 hours 30 min in h | 2.5 h
+100 °F in °C | 37.78 °C
+1.5M + 500k | 2M
+1e3 + 1 | 1,001
+2(3 + 4) | 14
+21 % 5 | 1
+0.5 as % | 50%
+1/3 | 0.33
+1 / 0 |
+"#
+
+test "more arithmetic and units" { assert wrong(MORE_UNIT_ROWS, false) == "" }
+
+const LAUNCHER: str = r#"
+lunch was $55 + 25% tip | $68.75
+$1,200 + 15% tax | $1,380.00
+15% of 230 | 34.5
+5 km to mi | 3.11 mi
+2+2 | 4
+(3+4)*2 | 14
+2^10 | 1,024
+10/4 | 2.5
+1,000 x 3 | 3,000
+-5+3 | -2
+30 c to f | 86 °F
+300 k to c | 26.85 °C
+50 kmh to mph | 31.07 mph
+1 gb to mb | 1,000 MB
+2 h to min | 120 min
+45 usd to vnd | ₫1,143,000
+usd to vnd | $1.00 = ₫25,400
+km m | 1 km = 1,000 m
+safari |
+iphone 15 |
+5 km |
+$100 |
+1password |
+I won 5 games |
+time in tokyo |
+5pm london in sf |
+17:30 tokyo to nyc |
+in 10 days |
+3 weeks from now |
+days until dec 25 |
+monday in 3 weeks |
+top 10 of 2024 |
+windows 11 |
+define 3d |
+"#
+
+test "the Launcher asks one line at a time" { assert wrong(LAUNCHER, true) == "" }
+
+const NAMES: str = r#"
+discount = 10% | 10%
+monthly rent = $1,900 // 2018 | $1,900.00
+monthly rent = $2,150 // 2019 | $2,150.00
+monthly rent / 4 people | $537.50
+"#
+
+test "names" { assert wrong(NAMES, false) == "" }
+
+const COMMENTS: str = r#"
+# This is a heading |
+--- |
+Cost of iPhone: $999 | $999.00
+// 1 + 2 |
+$128 + $45 // on 10-02-2019 | $173.00
+$999 (for iPhone 16) | $999.00
+Boeing "747" is $386.8M | $386.8M
+"#
+
+test "comments and formatting" { assert wrong(COMMENTS, false) == "" }
+
+const MORE_NAMES: str = r#"
+price = $12 | $12.00
+tax rate = 8% | 8%
+price + tax rate | $12.96
+price x 3 | $36.00
+items = 4 | 4
+items += 2 | 6
+items x price | $72.00
+my_rent = $500 | $500.00
+my rent / 2 | $250.00
+--- |
+price |
+"#
+
+test "more names" { assert wrong(MORE_NAMES, false) == "" }
+
+const SUBTOTALS: str = r#"
+subtotal |
+# Trip |
+Flights: $1,240 | $1,240.00
+hotel 4 nights x $180 | $720.00
+subtotal | $1,960.00
++ 8% tax | $2,116.80
+food $60 x 5 | $300.00
+total | $2,416.80
+# A subtotal stops at a heading |
+$100 | $100.00
+# Heading |
+$20 | $20.00
+$30 | $30.00
+subtotal | $50.00
+$5 | $5.00
+--- |
+$7 | $7.00
+subtotal | $7.00
+$10 | $10.00
+- $4 | $6.00
+snacks = subtotal | $6.00
+snacks x 2 | $12.00
+Food: total | $25.00
+Subtotal: |
+- eggs 12 | 12
+- milk 3 | 3
+* bread 2 | 2
+20 + 5 | 25
+- 5 | 20
+-5 | *
+$100 | $100.00
+/ $50 | 2
+# A count among money is left out |
+nights = 3 | 3
+$10 x nights | $30.00
+subtotal | $30.00
+# A name used below is not added up |
+rate = $50 | $50.00
+crew = 8 | 8
+subtotal |
+rate x crew | $400.00
+fee = $25 | $25.00
+subtotal | $425.00
+# Mixed kinds add up the kind most share |
+$12 lunch | $12.00
+5 km walk | 5 km
+$8 coffee | $8.00
+subtotal | $20.00
+per person = 3 | 3
+$120 per 4 | $30.00
+"#
+
+test "subtotals and totals" { assert wrong(SUBTOTALS, false) == "" }
+
+const LAUNCHER_SHEET: str = r#"
+rent = $5 + $3 |
+subtotal |
+total |
+5 + 5 = 10 | 10
+"#
+
+test "the Launcher leaves the lines of a sheet alone" { assert wrong(LAUNCHER_SHEET, true) == "" }
+
+const TAGS: str = r#"
+$20 lunch #food | $20.00
+$30 dinner #food | $30.00
+total of #food | $50.00
+average of #food | $25.00
+"#
+
+test "tags" { assert wrong(TAGS, false) == "" }
+
+const FUNCTIONS: str = r#"
+larger of 100 and 200 | 200
+smaller of 5 and 10 | 5
+half of 175 | 87.5
+midpoint between 150 and 300 | 225
+random number between 1 and 10 | *
+gcd of 20 and 30 | 10
+lcm of 5 and 8 | 40
+10 permutation 3 | 720
+25 combination 3 | 2,300
+clamp 26 between 5 and 25 | 25
+6 is to 60 as 8 is to what | 80
+"#
+
+test "functions" { assert wrong(FUNCTIONS, false) == "" }
+
+const DATES: str = r#"
+June 20 + 3 weeks | 11 July
+3 weeks from today | *
+20 June + 3 weeks | 11 July
+June 20th + 10 days | 30 June
+3 days after June 20 | 23 June
+2 weeks before June 20 | 6 June
+2030-01-31 + 1 month | 28 February 2030
+June 20, 2030 - 1 year | 20 June 2029
+days between June 1 and June 20 | 19 days
+weeks between June 1 and June 29 | 4 weeks
+June 20 - June 1 | 19 days
+June 1 to June 20 | 19 days
+workdays between June 1 and June 13 | 10 days
+today + 1 day | *
+2 weeks ago | *
+days until tomorrow | 1 day
+9:30am + 2h 45m | 12:15 PM
+14:45 - 30 min | 2:15 PM
+3pm + 90 minutes | 4:30 PM
+5pm - 9:30am | 7.5 h
+noon + 1 hour | 1:00 PM
+2030-06-20 as iso | 2030-06-20
+86400 as date | *
+June 20 x 2 |
+maybe 5 | 5
+I may need 3 more | 3
+"#
+
+test "dates and times" { assert wrong(DATES, false) == "" }
+
+const HYPHENS: str = r#"
+T-shirt $20 | $20.00
+Wi-Fi $10 | $10.00
+$30 check-in fee | $30.00
+x-ray $200 | $200.00
+COVID-19 test $40 | $40.00
+F-150 $30,000 | $30,000.00
+and/or $5 | $5.00
+3-night stay x $180 | $540.00
+10-pack batteries $12 | $12.00
+2 T-shirts x $20 | $40.00
+5km-3km | 2 km
+$50-$20 | $30.00
+4 people-1 | 3
+rent = $1,000 | $1,000.00
+tax = 8% | 8%
+rent-tax | $920.00
+rent-5 | $995.00
+tax-free $50 | $50.00
+# Names with a digit or an apostrophe |
+q1 = $500 | $500.00
+q2 = $700 | $700.00
+mom's = $40 | $40.00
+q2-q1 | $200.00
+$1,000-q1 | $500.00
+q2-mom's | $660.00
+# A minus after the unit of a rate, and before a currency with letters |
+$120/month-10% | $108.00/month
+100 km/h-20 km/h | 80 km/h
+US$50-US$20 | $30.00
+USD 50-USD 20 | $30.00
+# Numbers inside a word |
+7-in-1 hub $40 | $40.00
+9-to-5 job $4,000 | $4,000.00
+2 3-day passes x $45 | $90.00
+2 12-packs x $8 | $16.00
+2 x 3-day pass $45 | $90.00
+$45 x 3-day pass | $135.00
+27-in to cm | 68.58 cm
+$300 27-in monitor | $300.00
+$45 for a 3-day pass | $45.00
+$999 MacBook 14-inch | $999.00
+$8 for a 12-pack + $2 | $10.00
+2 x 27-in monitor $300 | $600.00
+2 x 3-day pass 45 USD | $90.00
+# The size counts when the price is for each of its unit |
+2 x 8-hour shifts x $25/hour | $400.00
+2 8-hour shifts x $25/hour | $400.00
+5 8-hour days x $30/hour | $1,200.00
+3x 8-hour shift x $25/hour | $600.00
+2 5-kg bags x $12/kg | $120.00
+# A dash before the price |
+T-shirt - $20 | $20.00
+5-star hotel - $200 | $200.00
+7-in-1 hub - $40 | $40.00
+Refund - $20 | -$20.00
+T-shirt - 20 EUR | €20.00
+Wi-Fi - 40 | 40
+T-shirt - 2 x $20 | $40.00
+Wi-Fi bill: refund - $20 | -$20.00
+8-hour shift - 30 min | 7.5 h
+$45 + 3-day pass $10 | $55.00
+$50 + 2 x 3-day pass $45 | $140.00
+12-pack - 3 | 9
+# All of a word goes, not its first half |
+$12 gift for 7-year-old son | $12.00
+$40 for 2-year-old's toys | $40.00
+$20 for a 2-for-1 deal | $20.00
+$12 at 7-Eleven + $5 | $17.00
+45 € 3-day ticket | €45.00
+# What a pack holds is no part of the price, how long a stay lasts is |
+2 x 12-pack soda x $6 | $12.00
+3 x 6-pack beer x $9 + $2 | $29.00
+2 x 3-night stay x $180 | $1,080.00
+$200 deposit, 3-night stay x $180 | $540.00
+"#
+
+test "words with hyphens" { assert wrong(HYPHENS, false) == "" }
+
+const RATES: str = r#"
+40 hours x $25/hour | $1,000.00
+40 hours x $25 per hour | $1,000.00
+$25/hour x 40 hours | $1,000.00
+5 days x $60/day | $300.00
+2 people x $50/day x 5 days | $500.00
+3 x $25/hour | $75.00/h
+300 km x 6 L/100km | 18 L
+100 km / 50 km/h | 2 h
+4 nights x $180 / 2 people | $360.00
+40 hours x $25/hour-20% | $800.00
+$25/hour x 40 hours/week | $1,000.00/week
+3 nights x $120/night | $360.00
+4 nights at Hilton x $180/night | $720.00
+3 people x $25 per person | $75.00
+3 nights x 120 USD/night | $360.00
+$120/night for 3 nights | $120.00
+$25 per hour-20% | $20.00/h
+$50/night-20% | $40.00
+guests = 4 | 4
+$600 / the guests | $150.00
+$100 / people (4) | $25.00
+$25/person (4) | $100.00
+$30/class (8) | $240.00
+1200 € / Personen (2) | €600.00
+$25/person, $100 total | $100.00
+Apt 4/B $1,200 | $1,200.00
+120 €/night for 3 nights | €120.00
+100 USD/night for 3 nights | $100.00
+$20 per COVID-19 test | $20.00
+$30 per B-12 shot | $30.00
+# A rate leaves the hours beside it an answer |
+8.5 h + 7 h at $20/h | 15.5 h
+12 ft x 15 ft tiles at $4/sq ft | 180 ft²
+# A count written on its x |
+3x $25 | $75.00
+3x $25 shirts | $75.00
+3x eggs $2 | $6.00
+2x $5 + 3x $4 | $22.00
+$25 x3 | $75.00
+$25 shirt x3 | $75.00
+4 nights x3 | 12
+3x iPhone 15 $999 | $999.00
+$60,000 BMW X5 | $60,000.00
+2 x4 lumber $5 | $5.00
+2x 500g pasta $3 | $3.00
+1x 1TB SSD $80 | $80.00
+10x zoom lens $300 | $300.00
+2x digital scale x $25 | $50.00
+2x 500g pasta 3 dollars | $3.00
+$45 in SF | $45.00
+# A price is not lost to the size beside it |
+8x10 rug $200 | $200.00
+3/$10 deal | $10.00
+w/ tax $50 | $50.00
+$100 USD in EUR | €92.00
+$450 USD + $35 | $485.00
+rent $1,500 CAD | CA$1,500.00
+$240 / party size 8 | $30.00
+$240 / party members (6) | $40.00
+Trade-in - $8,000 | -$8,000.00
+3-day discount - $50 | -$50.00
+2 45-lb plates in kg | 40.82 kg
+AC/DC adapter $15 | $15.00
+Tesla Model X - $80,000 | $80,000.00
+9am-5pm x $20 | $20.00
+Zimmer 3/A 850 € | €850.00
+size 8-10 dress $30 | $30.00
+W32/L34 jeans $50 | $50.00
+$45,000 2022 bmw x3 | $45,000.00
+$999 iPhone X + $50 case | $1,049.00
+$999 iPhone X - $50 | $949.00
+iPhone X $999 | $999.00
+iPhone X $999 + $50 | $1,049.00
+Tesla Model X $80,000 - $7,500 | $72,500.00
+tickets x $45 + $10 | $55.00
+$100 / $20 | 5
+$60/200 as % | 30%
+beer $6 (x2) + $3 | $9.00
+# A sum goes on across a place |
+4 nights at Hilton x $180 | $720.00
+4 nights at the Hilton in Paris x $180 | $720.00
+3 tickets to Hanoi x $50 | $150.00
+3 bags of rice x $20 | $60.00
+$180 at Hilton + $50 | $230.00
+5 °C to -3 °C | -3 °C
+5 in pipe / 2 | 2.5 in
+10% off lunch $20 | $18.00
+$1,200 flat in Berlin x 12 | $14,400.00
+# What follows the mark is no amount |
+$50 at Nike - shoes | $50.00
+$40 on food + drinks | $40.00
+$60 on dinner per person | $60.00
+5 km to work - bike | 5 km
+"#
+
+test "rates and counts" { assert wrong(RATES, false) == "" }
+
+const LAUNCHER_HYPHENS: str = r#"
+3x $25 | $75.00
+40 hours x $25/hour | $1,000.00
+wi-fi |
+t-shirt $20 |
+windows 11 x64 |
+Windows 11 X64 |
+windows 10 x32 |
+2x iphone 15 |
+2024 bmw x5 |
+7-in-1 hub |
+9-to-5 mac |
+1-800-CONTACTS |
+2x 32gb ram |
+2x 3 kg | 6 kg
+2x 500g flour to lb | 2.2 lb
+3x 20 min intervals in hours | 1 h
+covid-19 |
+"#
+
+test "the Launcher and hyphens and counts" { assert wrong(LAUNCHER_HYPHENS, true) == "" }
+
+const MORE_TAGS: str = r#"
+$12 coffee #food #treat | $12.00
+$8 bus #travel | $8.00
+$30 dinner #food | $30.00
+sum of #food | $42.00
+count of #food | 2
+median of #food | $21.00
+total of #treat | $12.00
+total of #nothing |
+total | $50.00
+larger of 5 km and 3000 m | 5 km
+smaller of $5 and $3 | $3.00
+half of $90 | $45.00
+maximum of 3 and 9 | 9
+midpoint of 10 and 20 | 15
+gcd of 12 and 18 | 6
+lcm of 4 and 6 | 12
+5 choose 2 | 10
+clamp 3 between 5 and 25 | 5
+clamp 12 between 5 and 25 | 12
+2 is to 4 as $10 is to what | $20.00
+rent and bills $900 | $900.00
+half the cake 2 | 2
+"#
+
+test "more tags and functions" { assert wrong(MORE_TAGS, false) == "" }

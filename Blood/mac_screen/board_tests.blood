@@ -1,0 +1,71 @@
+/// The clipboard's ways on a board of the test's own. The person's clipboard is never touched.
+namespace mac_screen
+
+fn own_board(name: str) -> Board { .Named("perch.test.${name}") }
+
+@target(os: "macos")
+test "text goes on a board and comes back" {
+    provide { Work } {
+        let b = own_board("text")
+        defer end_board(b)
+        let before = board_count(b)
+        let put = put_text(b, "Perch", Putting { marks: [TRANSIENT] })
+        assert put is .Some(n) && n > before && n == board_count(b)
+        assert board_text(b) == .Some("Perch") && carries(board_types(b), marks_for_history())
+        assert board_data(b, TEXT, 100) is .Some(d) && d.len() == 5
+        assert board_data(b, TEXT, 5) is .None && board_data(b, HTML, 100) is .None
+        assert clear_board(b) > before && board_text(b) is .None && board_types(b).is_empty()
+    }
+}
+
+@target(os: "macos")
+test "one thing in several forms" {
+    provide { Work } {
+        let b = own_board("forms")
+        defer end_board(b)
+        let forms = [Form { kind: HTML, bytes: std.bytes.of_str("<b>Perch</b>") }, Form { kind: TEXT, bytes: std.bytes.of_str("Perch") }]
+        assert put_forms(b, forms, Putting { marks: [], only_here: true }) is .Some(_)
+        assert board_data(b, HTML, 100) is .Some(d) && d.len() == 12
+        assert board_text(b) == .Some("Perch") && !board_has_picture(b) && board_file_count(b) == 0
+    }
+}
+
+@target(os: "macos")
+test "files on a board" {
+    provide { Work } {
+        let b = own_board("files")
+        defer end_board(b)
+        assert put_files(b, ["/etc/hosts", "/System/Library"]) is .Some(_)
+        assert board_file_count(b) == 2 && board_files(b).len() == 2
+        assert board_files(b)[0].ends_with("/etc/hosts")
+    }
+}
+
+@target(os: "macos")
+test "a picture on a board" {
+    provide { Work } {
+        let b = own_board("picture")
+        defer end_board(b)
+        let p = plain(40, 20, RED)
+        assert put_picture(b, p, 2.0) is .Some(_) && board_has_picture(b)
+        assert board_picture(b, 0, 1_000_000) is .Some(back) && back.width == 40 && difference(back, p) < 0.02
+        assert board_picture(b, 0, 10) is .None
+    }
+}
+
+@target(os: "macos")
+test "a board is put back as it was, unless someone copied since" {
+    provide { Work } {
+        let b = own_board("back")
+        defer end_board(b)
+        let forms = [Form { kind: TEXT, bytes: std.bytes.of_str("old") }, Form { kind: "perch.test", bytes: [1u8, 2u8] }]
+        assert put_forms(b, forms, Putting { marks: [] }) is .Some(_)
+        let .Some(kept) = board_items(b, 30_000_000) else { assert false; return }
+        let .Some(ours) = put_text(b, "new", Putting { marks: [TRANSIENT], only_here: true }) else { assert false; return }
+        assert put_back(b, kept, [TRANSIENT], ours) is .Some(_) && board_text(b) == .Some("old")
+        assert board_data(b, "perch.test", 10) == .Some([1u8, 2u8]) && carries(board_types(b), [TRANSIENT])
+        let .Some(again) = put_text(b, "new", Putting { marks: [] }) else { assert false; return }
+        let _ = put_text(b, "copied since", Putting { marks: [] })
+        assert put_back(b, kept, [], again) is .None && board_text(b) == .Some("copied since")
+    }
+}

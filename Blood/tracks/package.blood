@@ -1,0 +1,14 @@
+/// The pieces every player of Perch is drawn with: the cover, the title that runs, the bar with the
+/// times, the record, the lyrics, the buttons and the music cards. They hold nothing themselves, so
+/// the dock, the notch, the hover card and the big players can all use them.
+Package {
+    name: "tracks"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "film" }
+        Dep { name: "layout" }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

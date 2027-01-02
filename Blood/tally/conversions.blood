@@ -1,0 +1,59 @@
+/// Turning an amount into another unit, a percentage, a fraction or a date.
+namespace tally
+
+fn Engine.convert(e: Engine, a: Amount, unit: Unit) -> Option<Amount> {
+    if a.form != Form.Plain { return .None }
+    if a.is_bare() { return .Some(e.amount(a.base, unit)) }
+    if a.dims == unit.dims {
+        let currencies = a.currencies.clone()
+        if unit.currency is .Some(code) { add_codes(mut currencies, [code.clone()]) }
+        return .Some(Amount { unit: .Some(unit.clone()), currencies, ..a.clone() })
+    }
+    // The sky turns 15° an hour, so 90° is 6 hours.
+    if a.dims.is(.Angle) && unit.dims.is(.Time) {
+        let clock = Unit { clock: unit.symbol == "h", ..unit.clone() }
+        return .Some(Amount { base: a.base * 180.0 / std.f64.PI / 15.0 * 3600.0, dims: Dims.of(.Time), unit: .Some(clock) })
+    }
+    if a.dims.is(.Time) && unit.dims.is(.Angle) {
+        return .Some(Amount { base: a.base / 3600.0 * 15.0 * std.f64.PI / 180.0, dims: Dims.of(.Angle), unit: .Some(unit.clone()) })
+    }
+    .None
+}
+
+/// "5 km cast miles": the same number, another unit.
+fn Engine.cast(e: Engine, a: Amount, unit: Unit) -> Option<Amount> {
+    if a.form == Form.Plain { .Some(e.amount(e.shown(a), unit)) } else { .None }
+}
+
+/// "1 cm in px at 326 ppi": a length times a density, or pixels over one.
+fn Engine.at_density(e: Engine, a: Amount, density: Amount, unit: Unit) -> Option<Amount> {
+    if e.multiply(a, density) is .Some(found) && found.dims == unit.dims { return e.convert(found, unit) }
+    if e.divide(a, density) is .Some(found) && found.dims == unit.dims { return e.convert(found, unit) }
+    .None
+}
+
+priv fn as_form(a: Amount, form: Form) -> Option<Amount> {
+    if a.form == form { return .Some(a.clone()) }
+    if a.is_bare() { .Some(Amount { base: a.base, form }) } else { .None }
+}
+
+/// "as dec", "as number": the number alone. A percentage gives its share: 20% is 0.2.
+fn Engine.as_number(e: Engine, a: Amount) -> Amount { Amount.number(if a.form == Form.Plain { e.shown(a) } else { a.base }) }
+
+fn Engine.as_fraction(e: Engine, a: Amount) -> Option<Amount> {
+    let number = e.as_number(a).base
+    let text = e.format.fraction(number)?
+    .Some(Amount { base: number, text: .Some(text) })
+}
+
+/// "km m": how many of the second unit one of the first is.
+fn Engine.pair(e: Engine, a: Unit, b: Unit) -> Option<Amount> {
+    if a.dims != b.dims || a == b { return .None }
+    let one = e.amount(1.0, a)
+    let left = if a.currency is .Some(code) { e.format.money(1.0, code) } else { "1 ${a.label(1.0)}" }
+    let value = e.value(one, b)
+    let right = if b.currency is .Some(code) { e.format.money(value, code) } else { e.format.quantity(value, b) }
+    if b.currency is .Some(code) { add_codes(mut one.currencies, [code.clone()]) }
+    one.text = .Some("$left = $right")
+    .Some(one)
+}

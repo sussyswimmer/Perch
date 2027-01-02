@@ -1,0 +1,319 @@
+/// The Spaces of the dock and every change the user can make to them.
+namespace layout
+
+/// New ids for tiles and Spaces.
+pub service Ids { fn next() -> str }
+
+/// Random ids in the form the Swift app writes.
+pub layer Ids.Live: Ids needs { std.sys.Random } {
+    fn next() -> str { (std.Uuid.v4() catch { _ => std.Uuid.nil() }).text().upper() }
+}
+
+@derive(Eq, Show)
+pub struct Space {
+    pub id: str
+    pub tiles: Vec<Tile>
+    /// The row of pinned apps of layouts saved before Perch 0.6. Empty once read.
+    pub pinned: Vec<str>
+    pub look: Look
+}
+
+/// The whole layout.
+@derive(Eq, Show)
+pub struct Layout {
+    /// Never empty.
+    pub spaces: Vec<Space>
+    /// The Space on the main display.
+    pub current: u64
+    /// The Space each other display shows, by the display's name.
+    pub displays: std.BTreeMap<str, str>
+    /// The Space as it was before the last preset, for one step of undo.
+    pub before_preset: Option<Space> = .None
+}
+
+pub fn Tile.new(kind: Kind) -> Tile needs { Ids } { Tile { id: Ids.next(), kind, size: kind.default_size() } }
+
+pub fn Tile.app(path: str) -> Tile needs { Ids } { Tile { path: .Some(path.clone()), ..Tile.new(.App) } }
+
+/// Width of a tile `h` points tall. A gap is narrower than a tile of the same size.
+pub fn Tile.width(t: Tile, h: f64) -> f64 {
+    let share = if t.kind != Kind.Spacer { t.size.units() } else {
+        match t.size { .Compact => 0.25, .Medium => 0.55, .Wide => 1.0 }
+    }
+    (h * share).round()
+}
+
+priv const SPACER: str = "spacer:"
+
+/// The looks of a gap.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Gap { Small, Medium, Large, Line }
+
+/// A gap tile with the given look. A line is a compact gap with the label "line".
+pub fn Tile.gap(style: Gap) -> Tile needs { Ids } {
+    let size: Size = match style { .Small | .Line => .Compact, .Medium => .Medium, .Large => .Wide }
+    Tile { size, label: if style == Gap.Line { Option.Some("line") } else { Option.None }, ..Tile.new(.Spacer) }
+}
+
+pub fn Tile.gap_style(t: Tile) -> Gap {
+    if t.label is .Some(l) && l == "line" { return .Line }
+    match t.size { .Compact => .Small, .Medium => .Medium, .Wide => .Large }
+}
+
+/// Apps and gaps as tiles of their own, in the order given: app paths, and the
+/// `spacer:<style>:<id>` entries of the old row of pinned apps.
+pub fn solo_tiles(entries: [str]) -> Vec<Tile> needs { Ids } {
+    let out: Vec<Tile> = []
+    for entry in entries {
+        if !entry.starts_with(SPACER) { out.push(Tile.app(entry)); continue }
+        let parts = std.text.split(entry, ":")
+        let style: Option<Gap> = if parts.len() >= 3 { Gap.from_name(parts[1]) } else { Option.None }
+        out.push(Tile.gap(style ?? Gap.Medium))
+    }
+    out
+}
+
+pub fn Layout.space(l: Layout) -> Space { l.spaces[l.current].clone() }
+
+pub fn Layout.tiles(l: Layout) -> Vec<Tile> { l.spaces[l.current].tiles.clone() }
+
+pub fn Layout.has(l: Layout, kind: Kind) -> bool { holds(l.spaces[l.current], kind) }
+
+priv fn holds(s: Space, kind: Kind) -> bool { s.tiles.any({ t => t.kind == kind }) }
+
+priv fn index_of(s: Space, id: str) -> Option<u64> { s.tiles.find_index({ t => t.id == id }) }
+
+priv fn space_index(l: Layout, id: str) -> Option<u64> { l.spaces.find_index({ s => s.id == id }) }
+
+/// The Space a tile is in and its place there, the current Space first. The dock of another display
+/// shows a Space that is not the current one, and its tiles are changed where they are.
+pub fn Layout.home(l: Layout, id: str) -> Option<(u64, u64)> {
+    if index_of(l.spaces[l.current], id) is .Some(i) { return .Some((l.current, i)) }
+    for s in 0..l.spaces.len() { if index_of(l.spaces[s], id) is .Some(i) { return .Some((s, i)) } }
+    .None
+}
+
+pub fn Layout.tile(l: Layout, id: str) -> Option<Tile> {
+    match l.home(id) { .Some((s, i)) => .Some(l.spaces[s].tiles[i].clone()), .None => .None }
+}
+
+priv fn inserted(tiles: [Tile], at: u64, more: [Tile]) -> Vec<Tile> {
+    let out: Vec<Tile> = []
+    for i in 0..tiles.len() {
+        if i == at { for m in more { out.push(m.clone()) } }
+        out.push(tiles[i].clone())
+    }
+    if at >= tiles.len() { for m in more { out.push(m.clone()) } }
+    out
+}
+
+/// Adds a tile to the current Space at the place its kind goes: apps, links and gaps after the last
+/// app, or in front of the utilities; widgets in front of the apps; the rest at the end. False when
+/// the Space has one already and may have only one.
+pub fn Layout.add(mut l: Layout, tile: Tile) -> bool {
+    if tile.kind.is_single() && l.has(tile.kind) { return false }
+    let tiles = l.tiles()
+    let at = tiles.len()
+    if tile.kind is .App | .Link | .Spacer {
+        let last: Option<u64> = .None
+        let end: Option<u64> = .None
+        for i in 0..tiles.len() {
+            if tiles[i].kind is .Apps | .App | .Spacer { last = .Some(i + 1) }
+            if end is .None && is_utility(tiles[i].kind) { end = .Some(i) }
+        }
+        at = last ?? end ?? at
+    } else if tile.kind.info().category != Category.Apps {
+        for i in 0..tiles.len() { if tiles[i].kind is .Apps | .App { at = i; break } }
+    }
+    l.spaces[l.current].tiles = inserted(tiles, at, [tile.clone()])
+    true
+}
+
+/// Puts a tile right after the one with this id in the current Space, or where its kind goes when
+/// the Space has no such tile.
+pub fn Layout.add_after(mut l: Layout, tile: Tile, id: str) {
+    let .Some(i) = index_of(l.spaces[l.current], id) else { let _ = l.add(tile); return }
+    l.spaces[l.current].tiles = inserted(l.spaces[l.current].tiles, i + 1, [tile.clone()])
+}
+
+/// Apps a group can hold.
+pub const GROUP_ROOM: u64 = 9
+
+/// Puts an app into a group and takes its own tile away. A full group takes no more, and the app
+/// keeps its tile. With no group named, a new one stands in the app's place.
+pub fn Layout.group(mut l: Layout, path: str, into: str) needs { Ids } {
+    let here = l.tiles()
+    let own = here.find_index({ t => t.kind == Kind.App && t.path == .Some(path.clone()) })
+    if into == "" {
+        let made = Tile { paths: .Some([path.clone()]), ..Tile.new(.AppGroup) }
+        if own is .Some(i) { l.spaces[l.current].tiles[i] = made } else { l.spaces[l.current].tiles.push(made) }
+        return
+    }
+    let .Some((s, i)) = l.home(into) else { return }
+    let apps = [p.clone() for p in l.spaces[s].tiles[i].paths ?? []]
+    if !apps.contains(path) {
+        if apps.len() >= GROUP_ROOM { return }
+        apps.push(path.clone())
+    }
+    l.spaces[s].tiles[i].paths = .Some(apps)
+    if own is .Some(at) { let _ = l.remove(here[at].id) }
+}
+
+priv fn is_utility(k: Kind) -> bool { k is .ActiveApps | .Downloads | .Shelf | .Shortcuts | .Trash }
+
+/// Adds a widget at the end of any Space.
+pub fn Layout.add_to(mut l: Layout, kind: Kind, space: str) needs { Ids } {
+    let .Some(s) = space_index(l, space) else { return }
+    if kind.is_single() && holds(l.spaces[s], kind) { return }
+    l.spaces[s].tiles.push(Tile.new(kind))
+}
+
+/// Each of these is false when no Space has the tile: it is then in the notch panel, which keeps its
+/// own list.
+pub fn Layout.remove(mut l: Layout, id: str) -> bool {
+    let .Some((s, _)) = l.home(id) else { return false }
+    l.spaces[s].tiles = [t.clone() for t in l.spaces[s].tiles if t.id != id]
+    true
+}
+
+/// Puts a changed tile in the place of the one with its id.
+pub fn Layout.replace(mut l: Layout, tile: Tile) -> bool {
+    let .Some((s, i)) = l.home(tile.id) else { return false }
+    l.spaces[s].tiles[i] = tile.clone()
+    true
+}
+
+pub fn Layout.move_by(mut l: Layout, id: str, offset: i64) -> bool {
+    let .Some((s, i)) = l.home(id) else { return false }
+    let to = i.to_i64() + offset
+    if to >= 0 && to < l.spaces[s].tiles.len().to_i64() { l.spaces[s].tiles.swap(i, to.to_u64()) }
+    true
+}
+
+/// One step of a live drag. Swaps the tile with its neighbor once it is dragged past most of it, and
+/// returns how far the tile's own place moved. The margin past the middle keeps the two from
+/// swapping back and forth at the boundary.
+pub fn Layout.drag(mut l: Layout, id: str, offset: f64, spacing: f64, h: f64) -> f64 {
+    let .Some(i) = index_of(l.spaces[l.current], id) else { return 0.0 }
+    let n = l.spaces[l.current].tiles.len()
+    if offset == 0.0 || (offset < 0.0 && i == 0) || (offset > 0.0 && i + 1 == n) { return 0.0 }
+    let neighbor = if offset > 0.0 { i + 1 } else { i - 1 }
+    let slot = l.spaces[l.current].tiles[neighbor].width(h) + spacing
+    if offset.abs() <= slot * 0.6 { return 0.0 }
+    l.spaces[l.current].tiles.swap(i, neighbor)
+    if offset > 0.0 { slot } else { 0.0 - slot }
+}
+
+pub fn Layout.set_look(mut l: Layout, look: Look) { l.spaces[l.current].look = look.clone() }
+
+/// Takes an app out of a group and gives it a tile of its own right after the group, unless the
+/// Space has one.
+pub fn Layout.ungroup(mut l: Layout, path: str, id: str) needs { Ids } {
+    let .Some((s, i)) = l.home(id) else { return }
+    let rest = [p.clone() for p in l.spaces[s].tiles[i].paths ?? Vec.new<str>() if p != path]
+    l.spaces[s].tiles[i].paths = .Some(rest)
+    if l.spaces[s].tiles.any({ t => t.kind == Kind.App && t.path == .Some(path.clone()) }) { return }
+    l.spaces[s].tiles = inserted(l.spaces[s].tiles, i + 1, [Tile.app(path)])
+}
+
+/// The Space a display other than the main one shows, if it has one.
+pub fn Layout.on_display(l: Layout, key: str) -> Option<Space> {
+    let .Some(id) = l.displays.get_cloned(key) else { return .None }
+    if id == l.spaces[l.current].id { return .None }
+    match space_index(l, id) { .Some(i) => .Some(l.spaces[i].clone()), .None => .None }
+}
+
+priv fn display_of(l: Layout, space: str) -> Option<str> {
+    for (key, id) in l.displays.entries_cloned() { if id == space { return .Some(key.clone()) } }
+    .None
+}
+
+priv fn with_new_ids(tiles: [Tile]) -> Vec<Tile> needs { Ids } { [Tile { id: Ids.next(), ..t.clone() } for t in tiles] }
+
+/// Gives a display a Space of its own the first time it is seen: one no display shows, or else a
+/// copy of the current one. True when something changed.
+pub fn Layout.ensure_display(mut l: Layout, key: str) -> bool needs { Ids } {
+    if l.on_display(key) is .Some(_) { return false }
+    for s in l.spaces {
+        if s.id != l.spaces[l.current].id && display_of(l, s.id) is .None {
+            l.displays.insert(key.clone(), s.id.clone())
+            return true
+        }
+    }
+    let here = l.space()
+    let copy = Space { id: Ids.next(), tiles: with_new_ids(here.tiles), ..here }
+    l.displays.insert(key.clone(), copy.id.clone())
+    l.spaces.push(copy)
+    true
+}
+
+/// Shows a Space on another display. A Space is on one display at a time, so the two trade places.
+pub fn Layout.show_on(mut l: Layout, space: str, key: str) {
+    let .Some(here) = l.displays.get_cloned(key) else { return }
+    if here == space || space_index(l, space) is .None { return }
+    if space == l.spaces[l.current].id {
+        // Without a Space to give the main display in return, nothing changes.
+        let .Some(i) = space_index(l, here) else { return }
+        l.current = i
+        l.before_preset = .None
+    } else if display_of(l, space) is .Some(other) {
+        l.displays.insert(other, here)
+    }
+    l.displays.insert(key.clone(), space.clone())
+}
+
+/// Shows a Space on the main display. A display that showed it takes the one the main display leaves.
+pub fn Layout.select(mut l: Layout, i: u64) {
+    if i >= l.spaces.len() || i == l.current { return }
+    if display_of(l, l.spaces[i].id) is .Some(other) { l.displays.insert(other, l.spaces[l.current].id.clone()) }
+    l.current = i
+    l.before_preset = .None
+}
+
+pub fn Layout.cycle(mut l: Layout, offset: i64) {
+    let n = l.spaces.len().to_i64()
+    l.select(((l.current.to_i64() + offset % n + n) % n).to_u64())
+}
+
+/// Adds a Space after the current one and shows it: a copy, or a clock and the apps of this one.
+pub fn Layout.add_space(mut l: Layout, duplicate: bool) needs { Ids } {
+    let here = l.space()
+    let tiles = if duplicate { with_new_ids(here.tiles) } else {
+        let out: Vec<Tile> = [Tile.new(.DotClock)]
+        for t in with_new_ids([t.clone() for t in here.tiles if t.kind.is_app_or_gap()]) { out.push(t.clone()) }
+        out.push(Tile.new(.ActiveApps))
+        out.push(Tile.new(.Trash))
+        out
+    }
+    let new = Space { id: Ids.next(), tiles, pinned: if duplicate { here.pinned.clone() } else { Vec.new<str>() }, look: here.look.clone() }
+    let spaces: Vec<Space> = []
+    for i in 0..l.spaces.len() {
+        spaces.push(l.spaces[i].clone())
+        if i == l.current { spaces.push(new.clone()) }
+    }
+    l.spaces = spaces
+    l.select(l.current + 1)
+}
+
+/// Removes a Space, never the last one. No display loses its own Space where one is free.
+pub fn Layout.remove_space(mut l: Layout, i: u64) {
+    if l.spaces.len() <= 1 || i >= l.spaces.len() { return }
+    let gone = l.spaces[i].id.clone()
+    forget(mut l, gone)
+    l.spaces = [l.spaces[n].clone() for n in 0..l.spaces.len() if n != i]
+    if l.current > i || l.current == l.spaces.len() { l.current -= 1 }
+    l.before_preset = .None
+    let here = l.spaces[l.current].id.clone()
+    if display_of(l, here) is .None { return }
+    for n in 0..l.spaces.len() {
+        if display_of(l, l.spaces[n].id) is .None { l.current = n; return }
+    }
+    forget(mut l, here)
+}
+
+/// Displays that showed this Space show none.
+priv fn forget(mut l: Layout, space: str) {
+    let kept: std.BTreeMap<str, str> = std.BTreeMap.new()
+    for (key, id) in l.displays.entries_cloned() { if id != space { kept.insert(key.clone(), id.clone()) } }
+    l.displays = kept
+}

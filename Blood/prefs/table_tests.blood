@@ -1,0 +1,65 @@
+namespace prefs
+
+test "a missing key has its default and a default is never saved" {
+    let t = Table.new()
+    assert t.flag(MAGNIFY)
+    assert t.number(MAGNIFY_SCALE) == 1.3
+    assert t.whole(KEYS_SUPER_MODS) == 6912
+    assert t.word(RING_TRIGGER) == "rightOption"
+    assert t.take_changes() == []
+}
+
+test "only what changed is handed over, once" {
+    let t = Table.new()
+    t.load("iconSize", .Number { value: 64.0 })
+    assert t.take_changes() == []
+    t.set_number(ICON_SIZE, 64.0)
+    assert t.take_changes() == []
+    t.set_number(ICON_SIZE, 48.0)
+    t.flip(MAGNIFY)
+    t.set_number(ICON_SIZE, 44.0)
+    assert t.take_changes() == ["iconSize", "magnify"]
+    assert !t.flag(MAGNIFY)
+    t.forget("magnify")
+    assert t.flag(MAGNIFY) && !t.has("magnify")
+    assert t.take_changes() == ["magnify"]
+    assert t.take_changes() == []
+}
+
+test "values written by another tool are still understood" {
+    let t = Table.new()
+    t.load("magnify", .Whole { value: 0 })
+    t.load("iconSize", .Whole { value: 60 })
+    t.load("autohide", .Word { text: "YES" })
+    t.load("spacing", .Word { text: "12.5" })
+    assert !t.flag(MAGNIFY)
+    assert t.number(ICON_SIZE) == 60.0
+    assert t.flag(AUTOHIDE)
+    assert t.number(SPACING) == 12.5
+}
+
+test "lists and data come back as they were" {
+    let t = Table.new()
+    t.set_json("keys.launcher", "{\"code\":49}")
+    assert t.json("keys.launcher") == .Some("{\"code\":49}")
+    assert split_list(" a, b ,,c") == ["a", "b", "c"]
+    assert split_lines("one\n\n two ") == ["one", "two"]
+}
+
+test "a table of numbers is read in either form, and only whole numbers count uses" {
+    let t = Table.new()
+    assert t.counts(LAUNCHER_USES).is_empty() && t.amounts(RATES_VALUES).is_empty()
+    t.apply(counts(LAUNCHER_USES, [("app./A.app", 3), ("b", 1)]))
+    t.apply(amounts(RATES_VALUES, [("USD", 1.0), ("EUR", 0.9)]))
+    assert t.counts(LAUNCHER_USES) == [("app./A.app", 3), ("b", 1)]
+    assert t.amounts(RATES_VALUES) == [("USD", 1.0), ("EUR", 0.9)]
+    assert t.take_changes() == [LAUNCHER_USES.clone(), RATES_VALUES.clone()]
+    // What holds only whole numbers on disk may still be meant as numbers, and the other way round.
+    assert t.amounts(LAUNCHER_USES) == [("app./A.app", 3.0), ("b", 1.0)]
+    assert t.counts(RATES_VALUES).is_empty()
+    t.load(LAUNCHER_USES, .Amounts { amounts: [("b", 2.0)] })
+    assert t.counts(LAUNCHER_USES) == [("b", 2)]
+    // A table of texts is none of both, and an empty table has no form.
+    t.load(LAUNCHER_USES, .Pairs { pairs: [("b", "2")] })
+    assert t.counts(LAUNCHER_USES).is_empty() && t.amounts(LAUNCHER_USES).is_empty()
+}

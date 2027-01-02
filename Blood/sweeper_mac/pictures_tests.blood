@@ -1,0 +1,41 @@
+namespace sweeper_mac
+
+priv fn line(move rgba: Vec<u8>) -> mac_screen.Picture { mac_screen.Picture { width: rgba.len() / 4, height: 1, rgba } }
+
+test "a drawing shows the ground where it is black, and its own light where it is white" {
+    let ground = layout.Rgb { r: 0.2, g: 0.4, b: 0.6 }
+    let out = lit(line([0, 0, 0, 0, 255, 255, 255, 10, 128, 0, 0, 255]), ground)
+    assert out.width == 3 && out.height == 1 && out.is_sound()
+    assert out.rgba[0..4] == [51u8, 102, 153, 255]
+    assert out.rgba[4..8] == [255u8, 255, 255, 255]
+    // 1 - (1 - 0.2) * (1 - 128/255), of 255.
+    assert out.rgba[8] == 153 && out.rgba[9] == 102 && out.rgba[10] == 153
+}
+
+test "the card of the settings has its own ground" {
+    assert ground_of("plate") == film.RAISED.color
+    assert ground_of("hero-cleanup") == film.GROUND.color && ground_of("hero-applications") == film.GROUND.color
+}
+
+test "an icon is told from a drawing by its name" {
+    assert icon_path("grey:/Applications/A: B.app") == .Some("/Applications/A: B.app")
+    assert icon_path("plate") is .None && icon_path("hero-cleanup") is .None
+}
+
+test "every picture the window asks for is an icon or one of the three drawings" {
+    let w = world.World.new(1.0)
+    let s = sweeper.demo(w)
+    let names = sweeper.plates(s, w)
+    assert !names.is_empty()
+    for name in names { assert icon_path(name).is_some() || name == "plate" || name == "hero-cleanup" || name == "hero-applications" }
+}
+
+test "a picture is held until it is let go, and only once" {
+    let box = hold(line([1, 2, 3, 255]))
+    assert box != 0
+    assert std.hot.try_with_box<mac_screen.Picture, u64>(box, { p => p.width }) == .Some(1)
+    let_go(box)
+    assert std.hot.try_with_box<mac_screen.Picture, u64>(box, { p => p.width }) is .None
+    // Neither a picture that is gone nor one that never was does any harm.
+    let_go(0)
+}

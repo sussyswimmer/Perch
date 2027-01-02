@@ -1,0 +1,44 @@
+/// Pictures of the screen and places in them. Every answer here is the one of the Swift original.
+namespace swoop
+
+const LAPTOP: Area = Area { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }
+
+test "how large a picture is sent" {
+    assert fit(1440.0, 900.0, Sight {}) == (1440, 900)
+    assert fit(3456.0, 2234.0, Sight {}) == (1882, 1216)
+    assert fit(6016.0, 3384.0, Sight {}) == (1920, 1080)
+    assert fit(1.0, 1.0, Sight {}) == (1, 1)
+    assert fit(5120.0, 2880.0, Service.Deepseek.sight()) == (1600, 900)
+    assert fit(800.0, 600.0, Service.Deepseek.sight()) == (800, 600)
+}
+
+test "a place in a picture on the screen" {
+    let same = Frame.of(LAPTOP, Sight {})
+    assert same.point(720.0, 450.0) == .Some(Spot { x: 720.0, y: 450.0 })
+    assert same.point(-1.0, 5.0) == .None
+    assert same.pixel(Spot { x: 720.0, y: 450.0 }) == (720, 450)
+    assert same.pixel(Spot { x: -1.0, y: 5.0 }) == (0, 5)
+    // The edge belongs to the last pixel.
+    assert same.point(1440.0, 900.0) == .Some(Spot { x: 1439.0, y: 899.0 })
+}
+
+test "a display beside the first one" {
+    let beside = Frame.of(Area { x: -1920.0, y: 200.0, width: 1920.0, height: 1080.0 }, Service.Deepseek.sight())
+    assert (beside.width, beside.height) == (1600, 900)
+    assert beside.point(0.0, 0.0) == .Some(Spot { x: -1920.0, y: 200.0 })
+    assert beside.pixel(Spot { x: 0.0, y: 0.0 }) == (1600, 0)
+}
+
+test "a part of a picture on the display" {
+    let same = Frame.of(LAPTOP, Sight {})
+    assert same.part([720.0, 450.0, 1000.0, 800.0]) == .Some(Area { x: 720.0, y: 450.0, width: 280.0, height: 350.0 })
+    assert same.part([1440.0, 900.0, 0.0, 0.0]) == .None
+    let beside = Frame.of(Area { x: -1920.0, y: 200.0, width: 1920.0, height: 1080.0 }, Service.Deepseek.sight())
+    assert beside.part([0.0, 0.0, 800.0, 450.0]) == .Some(Area { x: 0.0, y: 0.0, width: 960.0, height: 540.0 })
+}
+
+test "a square tells pixels from thousandths" {
+    for (x, y) in [(1180.0f64, 690.0f64), (1220.0, 730.0), (1140.0, 650.0)] { assert aim(Spot { x, y }) == .Some(.Pixels) }
+    for (x, y) in [(810.0f64, 758.0f64), (850.0, 798.0)] { assert aim(Spot { x, y }) == .Some(.Thousandths) }
+    for (x, y) in [(1221.0f64, 690.0f64), (1092.0, 228.0), (750.0, 250.0), (1.0, 1.0), (1456.0, 910.0)] { assert aim(Spot { x, y }) == .None }
+}

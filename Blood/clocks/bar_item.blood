@@ -1,0 +1,59 @@
+/// The readout in the menu bar. The Mac half compares it after every message and shows what changed.
+namespace clocks
+
+@derive(Eq, Show)
+pub struct BarItem {
+    /// A PNG with two pixels a point, or nothing.
+    pub picture: Vec<u8> = []
+    pub width: f64 = 0.0
+    pub text: str = ""
+    /// The tool tip, and what a screen reader says.
+    pub tip: str = ""
+    /// Nothing is going.
+    pub idle: bool = false
+}
+
+/// What the item is made from. While this stays the same the item does, and nothing is drawn.
+@derive(Eq, Show)
+pub struct BarKey {
+    settings: daylight.Settings
+    now: Option<daylight.Now>
+    next: Option<std.time.Timestamp>
+    next_name: Option<str>
+    day: str
+    twenty_four: bool
+}
+
+/// Nothing while the item is switched off. Between ranges it may stand there and not be seen: then
+/// there is a key, but no `bar_item`, and it keeps its place in the menu bar.
+pub fn bar_key(s: State, p: prefs.Table, w: world.World) -> Option<BarKey> {
+    let .Some(one) = s.watch else { return .None }
+    if !one.running || !one.settings.enabled || !one.settings.menu_bar { return .None }
+    .Some(BarKey { settings: one.settings.clone(), now: one.now.clone(), next: one.next, next_name: one.next_name.clone(), day: dated(w, "yyyy-MM-dd"), twenty_four: counts_to_24(p, w) })
+}
+
+/// How much of the drawing is filled, and how many hours the range has.
+fn glyph_share(one: daylight.Watch) -> (f64, i64) {
+    let .Some(now) = one.now else { return (0.0, 8) }
+    (now.share(one.settings.remaining), (daylight.seconds_between(now.start, now.end) / 3600.0).ceil().to_i64())
+}
+
+/// The words beside the drawing. With neither chosen the item would be empty, so the share stands in.
+fn readout_text(one: daylight.Watch) -> str {
+    let text = if one.now is .Some(now) { now.readout(one.settings.menu_text, one.settings.remaining) } else { "" }
+    if one.settings.menu_graphic || text != "" { return text }
+    if one.now is .Some(now) { daylight.percent_text(now.share(one.settings.remaining)) } else { "–" }
+}
+
+/// Nothing while the item is switched off, or rests between ranges when it should not.
+pub fn bar_item(s: State, p: prefs.Table, w: world.World) -> Option<BarItem> {
+    let .Some(one) = s.watch else { return .None }
+    let chosen = one.settings.clone()
+    if !one.running || !chosen.enabled || !chosen.menu_bar || (one.now is .None && !chosen.show_while_idle) { return .None }
+    let (share, hours) = glyph_share(one)
+    .Some(BarItem {
+        picture: if chosen.menu_graphic { glyph_png(chosen.menu_style, share, hours) } else { [] }
+        width: if chosen.menu_graphic { glyph_width(chosen.menu_style) } else { 0.0 }
+        text: readout_text(one), tip: daylight_summary(one, p, w), idle: one.now is .None
+    })
+}

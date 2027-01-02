@@ -1,0 +1,255 @@
+/// What is under a place, and what the keys go to, in other apps.
+namespace hand_mac
+
+/// How long an app may take to answer one question, in seconds.
+priv const PATIENCE: f64 = 0.6
+/// So far up from the words or the picture on a button the button itself is looked for.
+priv const LEVELS: u32 = 4
+/// So many things inside one without a name are asked for theirs.
+priv const INSIDE: u64 = 3
+/// A label is no longer than this.
+priv const LONGEST_LABEL: u64 = 300
+/// A window that is thinner than this cannot be seen.
+priv const CLEAR: f64 = 0.01
+
+/// What the eyes ask of macOS, so that the rules here run on any computer in the tests.
+pub service Sights {
+    fn me() -> i32
+    /// The windows on the screen from front to back. macOS always names some, such as its menu bar: none at
+    /// all means that it gave no list.
+    fn rows() -> Vec<mac_windows.WindowRow>
+    /// The bundle ID and the name of an open app. Empty when it is gone.
+    fn app(pid: i32) -> (str, str)
+    fn element(pid: i32) -> Option<mac_windows.Element>
+    /// What macOS finds at a place, whoever has it.
+    fn at(x: f64, y: f64) -> Option<mac_windows.Element>
+    fn at_in(pid: i32, x: f64, y: f64) -> Option<mac_windows.Element>
+    fn pid(e: mac_windows.Element) -> i32
+    fn text(e: mac_windows.Element, name: str) -> Option<str>
+    fn other(e: mac_windows.Element, name: str) -> Option<mac_windows.Element>
+    /// The same, and whether the app was too busy to say.
+    fn asked(e: mac_windows.Element, name: str) -> (Option<mac_windows.Element>, bool)
+    fn children(e: mac_windows.Element, most: u64) -> Vec<mac_windows.Element>
+    /// Perch may look into other apps.
+    fn trusted() -> bool
+    /// The display at a place, and how large one is.
+    fn display_at(x: f64, y: f64) -> Option<u32>
+    fn bounds(display: u32) -> place.Rect
+    /// Has an app name what is in its windows, and lets it stop again.
+    fn wake(pid: i32) -> bool
+    fn rest(pid: i32)
+}
+
+priv fn patient(e: Option<mac_windows.Element>) -> Option<mac_windows.Element> needs { mac_windows.Reach } {
+    if e is .Some(it) { it.set_limit(PATIENCE) }
+    e
+}
+
+pub layer SightsLive: Sights needs { mac_windows.Reach, mac_windows.AppReach, mac_windows.Lists, mac_windows.Shown, mac_system.Processes } {
+    fn me() -> i32 { mac_system.own_pid() }
+    fn rows() -> Vec<mac_windows.WindowRow> { mac_windows.window_rows(.OnScreen) ?? [] }
+    fn app(pid: i32) -> (str, str) {
+        match mac_windows.app_with(pid) { .Some(a) => (a.bundle_id.clone(), a.name.clone()), .None => ("", "") }
+    }
+    fn element(pid: i32) -> Option<mac_windows.Element> { mac_windows.app_element(pid, PATIENCE) }
+    fn at(x: f64, y: f64) -> Option<mac_windows.Element> {
+        let .Some(all) = mac_windows.everything(PATIENCE) else { return .None }
+        patient(all.under(x, y))
+    }
+    fn at_in(pid: i32, x: f64, y: f64) -> Option<mac_windows.Element> {
+        let .Some(app) = mac_windows.app_element(pid, PATIENCE) else { return .None }
+        patient(app.under(x, y))
+    }
+    fn pid(e: mac_windows.Element) -> i32 { e.pid() }
+    fn text(e: mac_windows.Element, name: str) -> Option<str> { e.text_at(name) }
+    fn other(e: mac_windows.Element, name: str) -> Option<mac_windows.Element> { patient(e.one_at(name)) }
+    fn asked(e: mac_windows.Element, name: str) -> (Option<mac_windows.Element>, bool) {
+        let (said, value) = e.ask(name)
+        (patient(mac_windows.as_element(value)), said == .Busy)
+    }
+    fn children(e: mac_windows.Element, most: u64) -> Vec<mac_windows.Element> {
+        let all = e.all_at("AXChildren")
+        let some = all[0..std.num.min(most, all.len())].to_vec()
+        for one in some { one.set_limit(PATIENCE) }
+        some
+    }
+    fn trusted() -> bool { mac_windows.is_trusted() }
+    fn display_at(x: f64, y: f64) -> Option<u32> { mac_windows.display_under(x, y) }
+    fn bounds(display: u32) -> place.Rect { mac_windows.display_bounds(display) }
+    fn wake(pid: i32) -> bool { mac_windows.wake_app(pid) }
+    fn rest(pid: i32) { mac_windows.rest_app(pid) }
+}
+
+/// The name of a thing as the person reads it, and what it is.
+fn describe(e: mac_windows.Element, app: str, name: str) -> swoop.Thing needs { Sights } {
+    let thing = swoop.Thing { role: Sights.text(e, "AXRole") ?? "", app: app.clone(), app_name: name.clone() }
+    match Sights.text(e, "AXSubrole") ?? "" {
+        "AXSecureTextField" => thing.secure = true
+        "AXSearchField" => thing.role = "AXSearchField"
+        "AXSwitch" => thing.role = "AXSwitch"
+        _ => {}
+    }
+    let words: Vec<str> = []
+    for attribute in ["AXTitle", "AXDescription"] {
+        let text = (Sights.text(e, attribute) ?? "").trim().clone()
+        if text != "" && !words.any({ w => w == text }) { words.push(text) }
+    }
+    if words.is_empty() && Sights.other(e, "AXTitleUIElement") is .Some(title) {
+        let text = Sights.text(title, "AXValue") ?? (Sights.text(title, "AXTitle") ?? "")
+        if text != "" { words.push(text) }
+    }
+    // The value of a field is what the person wrote in it. It is nobody's name.
+    if words.is_empty() && thing.role == "AXStaticText" && Sights.text(e, "AXValue") is .Some(text) { words.push(text) }
+    if words.is_empty() && !thing.is_text() {
+        for child in Sights.children(e, INSIDE) {
+            let text = Sights.text(child, "AXValue") ?? (Sights.text(child, "AXTitle") ?? (Sights.text(child, "AXDescription") ?? ""))
+            if text != "" { words.push(text) }
+        }
+    }
+    if words.is_empty() && Sights.text(e, "AXHelp") is .Some(help) { words.push(help) }
+    thing.label = hand.first_of(std.text.join(words, " "), LONGEST_LABEL)
+    if thing.is_text() {
+        let hints: Vec<str> = []
+        for attribute in ["AXPlaceholderValue", "AXIdentifier", "AXDOMIdentifier", "AXRoleDescription"] {
+            if Sights.text(e, attribute) is .Some(text) { hints.push(text) }
+        }
+        thing.hint = std.text.join(hints, " ")
+    } else if thing.role == "AXMenuItem" { thing.hint = Sights.text(e, "AXMenuItemCmdChar") ?? "" }
+    thing
+}
+
+priv fn is_pressed(role: str) -> bool {
+    role is "AXButton" | "AXMenuItem" | "AXMenuButton" | "AXPopUpButton" | "AXLink" | "AXCheckBox" | "AXSwitch" | "AXRadioButton" | "AXSlider" | "AXDockItem"
+}
+
+/// The app whose window is the first under a place, Perch's own left out.
+fn owner_at(at: swoop.Spot, rows: [mac_windows.WindowRow]) -> Option<(i32, str)> needs { Sights } {
+    let me = Sights.me()
+    for w in rows {
+        if w.pid == me || w.alpha <= CLEAR || !w.frame.holds(at.x, at.y) { continue }
+        // The menu bar and the pointer. Clicks there go to the app in front.
+        if w.owner == "Window Server" { continue }
+        return .Some((w.pid, w.owner.clone()))
+    }
+    .None
+}
+
+/// What a click at this place would hit.
+fn look_under(at: swoop.Spot) -> hand.Under needs { Sights } {
+    let rows = Sights.rows()
+    let found = found_under(at, rows)
+    // An app that gives no element is known by its window alone.
+    if rows.is_empty() && !found.closed { return hand.Under { unknown: true } }
+    found
+}
+
+priv fn found_under(at: swoop.Spot, rows: [mac_windows.WindowRow]) -> hand.Under needs { Sights } {
+    let below = owner_at(at, rows)
+    if below is .Some((pid, owner)) {
+        let (app, _) = Sights.app(pid)
+        if swoop.is_closed(app, owner) { return hand.Under { closed: true } }
+    }
+    let hit = Sights.at(at.x, at.y)
+    let pid = match hit { .Some(e) => Sights.pid(e), .None => 0 }
+    // A clear pane of Perch may lie over the place and let the click through to this app.
+    if hit is .None || pid == Sights.me() {
+        let .Some((other, _)) = below else { return hand.Under {} }
+        pid = other
+        hit = Sights.at_in(pid, at.x, at.y)
+    }
+    let .Some(first) = hit else { return hand.Under {} }
+    let (app, name) = Sights.app(pid)
+    if swoop.is_closed(app, name) { return hand.Under { closed: true } }
+    let own = describe(first, app, name)
+    if own.is_text() || own.secure || is_pressed(own.role) { return hand.Under { thing: .Some(own) } }
+    // The words or the picture on a button are found before the button is.
+    let e = first
+    for _ in 0..LEVELS {
+        let .Some(up) = Sights.other(e, "AXParent") else { break }
+        if is_pressed(Sights.text(up, "AXRole") ?? "") {
+            let button = describe(up, app, name)
+            if button.label == "" { button.label = own.label.clone() }
+            return hand.Under { thing: .Some(button) }
+        }
+        e = up
+    }
+    hand.Under { thing: .Some(own) }
+}
+
+/// What the keys go to in the app in front.
+fn look_at_keys(pid: i32) -> hand.Fields needs { Sights } {
+    let (app, name) = Sights.app(pid)
+    let .Some(all) = Sights.element(pid) else { return hand.Fields {} }
+    let (focus, silent) = Sights.asked(all, "AXFocusedUIElement")
+    let out = hand.Fields { silent }
+    if focus is .Some(e) { out.focus = .Some(describe(e, app, name)) }
+    if silent { return out }
+    if Sights.other(all, "AXFocusedWindow") is .Some(window) && Sights.other(window, "AXDefaultButton") is .Some(button) {
+        out.standard = .Some(describe(button, app, name))
+    }
+    out
+}
+
+fn title_of(pid: i32) -> str needs { Sights } {
+    let .Some(all) = Sights.element(pid) else { return "" }
+    let .Some(window) = Sights.other(all, "AXFocusedWindow") else { return "" }
+    Sights.text(window, "AXTitle") ?? ""
+}
+
+/// Windows that no picture may show. Nothing when nobody knows which those are.
+fn closed_windows() -> Option<Vec<u32>> needs { Sights } {
+    let known: Vec<(i32, bool)> = []
+    let out: Vec<u32> = []
+    let rows = Sights.rows()
+    if rows.is_empty() { return .None }
+    for w in rows {
+        let seen: Option<bool> = .None
+        for (pid, closed) in known { if pid == w.pid { seen = .Some(closed) } }
+        let closed = match seen {
+            .Some(it) => it
+            .None => {
+                let (app, _) = Sights.app(w.pid)
+                let it = swoop.is_closed(app, w.owner)
+                known.push((w.pid, it))
+                it
+            }
+        }
+        if closed { out.push(w.id) }
+    }
+    .Some(out)
+}
+
+/// What became of a picture without the closed windows. It is not safe when they are not known.
+enum Without<T> { Made(T), NotTaken, NotSafe }
+
+/// So often a picture is taken anew because a closed window came up meanwhile.
+priv const AGAIN: u32 = 3
+
+/// Takes a picture that shows neither `own` nor a closed window. One can open while it is being taken, so
+/// they are looked for once more before anybody gets it.
+fn without_closed<T: std.Storable>(own: [u32], take: |[u32]| -> Option<T>) -> Without<T> needs { Sights } {
+    let hiding = own.to_vec()
+    let .Some(before) = closed_windows() else { return .NotSafe }
+    for id in before { if !hiding.contains(id) { hiding.push(id) } }
+    for _ in 0..AGAIN {
+        let .Some(shot) = take(hiding) else { return .NotTaken }
+        let .Some(after) = closed_windows() else { return .NotSafe }
+        let known = hiding.len()
+        for id in after { if !hiding.contains(id) { hiding.push(id) } }
+        if hiding.len() == known { return .Made(shot) }
+    }
+    .NotSafe
+}
+
+/// A window has to be larger than this to say on which display an app is.
+priv const LEAST: f64 = 60.0
+
+/// The middle of the largest window of an app, to find the display it is on.
+fn middle_of(pid: i32) -> Option<swoop.Spot> needs { Sights } {
+    let best = place.Rect {}
+    for w in Sights.rows() {
+        if w.pid == pid && w.layer == 0 && w.frame.w * w.frame.h > best.w * best.h { best = w.frame }
+    }
+    if best.w <= LEAST || best.h <= LEAST { return .None }
+    .Some(swoop.Spot { x: best.x + best.w / 2.0, y: best.y + best.h / 2.0 })
+}

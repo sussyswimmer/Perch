@@ -1,0 +1,139 @@
+/// The way of a window, on a made-up one.
+namespace mac_windows
+
+test "the spring starts soft, is most of the way in the first half and never goes past" {
+    assert progress(0.0) == 0.0
+    assert progress(-3.0) == 0.0
+    assert progress(0.02) < 0.1
+    assert progress(0.14) > 0.8
+    let last = 0.0
+    for i in 1..60 {
+        let now = progress(i.to_f64() / 100.0)
+        assert now > last && now < 1.0
+        last = now
+    }
+    assert progress(0.5) > 0.999
+}
+
+test "a growing window moves first and a shrinking one shrinks first" {
+    let small = place.Rect { x: 10.0, y: 10.0, w: 100.0, h: 100.0 }
+    let big = place.Rect { x: 0.0, y: 0.0, w: 200.0, h: 200.0 }
+    assert parts_of(small, big, true) == [.Place, .Size]
+    assert parts_of(big, small, true) == [.Size, .Place]
+    assert parts_of(big, small, false) == [.Place]
+    assert parts_of(big, big, true) == []
+    assert parts_of(big, place.Rect { x: 5.0, ..big }, true) == [.Place]
+    assert parts_of(big, place.Rect { w: 250.0, ..big }, true) == [.Size]
+}
+
+test "the steps follow the display, between 30 and 120 a second" {
+    assert tick_of(60) == 1.0 / 60.0
+    assert tick_of(0) == 1.0 / 30.0
+    assert tick_of(-5) == 1.0 / 30.0
+    assert tick_of(240) == 1.0 / 120.0
+}
+
+/// How the made-up window answers.
+@derive(Copy)
+struct Manners { place: Said = .Done, size: Said = .Done, slow_ms: i64 = 0 }
+
+struct Trip { at: place.Rect, orders: Vec<str>, patience: Vec<f64>, landings: u32 }
+
+shareable service Diary {
+    fn orders() -> Vec<str>
+    fn patience_set() -> Vec<f64>
+    fn landings() -> u32
+}
+
+priv fn new_trip(at: place.Rect) -> std.sync.Mutex<Trip> { std.sync.Mutex.new(Trip { at, orders: [], patience: [], landings: 0 }) }
+
+layer Traveller.Fake(at: place.Rect, manners: Manners): Traveller, Diary needs { std.sys.Clock } {
+    let trip: std.sync.Mutex<Trip> = new_trip(at)
+
+    fn move_to(w: Element, x: f64, y: f64) -> Said {
+        if manners.slow_ms > 0 { std.sys.Clock.sleep(std.time.millis(manners.slow_ms)) }
+        trip.with { mut t => t.orders.push("place"); if manners.place == .Done { t.at = place.Rect { x, y, ..t.at } } }
+        manners.place
+    }
+    fn resize_to(w: Element, width: f64, height: f64) -> Said {
+        trip.with { mut t => t.orders.push("size"); if manners.size == .Done { t.at = place.Rect { w: width, h: height, ..t.at } } }
+        manners.size
+    }
+    fn patience(w: Element, seconds: f64) { trip.with { mut t => t.patience.push(seconds) } }
+    fn land(w: Element, to: place.Rect) -> Option<place.Rect> {
+        trip.with { mut t =>
+            t.landings += 1
+            t.at = if manners.size == .Done { to } else { place.Rect { x: to.x, y: to.y, ..t.at } }
+            .Some(t.at)
+        }
+    }
+
+    fn orders() -> Vec<str> { trip.with { mut t => t.orders.clone() } }
+    fn patience_set() -> Vec<f64> { trip.with { mut t => t.patience.clone() } }
+    fn landings() -> u32 { trip.with { mut t => t.landings } }
+}
+
+priv const START: place.Rect = place.Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 }
+priv const END: place.Rect = place.Rect { x: 600.0, y: 200.0, w: 800.0, h: 600.0 }
+
+/// A handle that is never given to macOS.
+priv fn nobody() -> Element fails { std.Malformed } {
+    let .Some(obj) = mac.Obj.of(8) else { fail std.Malformed { at: 0 } }
+    Element { obj }
+}
+
+test "a glide takes many steps, lands on the frame and gives the patience back" {
+    provide { Traveller.Fake(START, Manners {}), std.sys.Clock.Test } {
+        let w = nobody()?
+        let t0 = std.sys.Clock.now()
+        assert travel(w, START, END, tick_of(60)) { Way.GoOn } == .Landed { frame: .Some(END) }
+        let took = (std.sys.Clock.now() - t0).to_f64() / 1e9
+        assert took > 0.3 && took <= 0.52
+        assert Diary.orders().len() > 30
+        assert Diary.patience_set() == [0.25, 0.0]
+        assert Diary.landings() == 1
+    }
+}
+
+test "a window that cannot be sized still glides to its place" {
+    provide { Traveller.Fake(START, Manners { size: .Refused { code: -25200 } }), std.sys.Clock.Test } {
+        let w = nobody()?
+        assert travel(w, START, END, tick_of(60)) { Way.GoOn } == .Landed { frame: .Some(place.Rect { x: 600.0, y: 200.0, ..START }) }
+        assert [1u8 for o in Diary.orders() if o == "size"].len() == 1
+        assert [1u8 for o in Diary.orders() if o == "place"].len() > 15
+    }
+}
+
+test "an app that does not answer gets the last frame and no more steps" {
+    for silent in [Said.Busy, Said.Gone] {
+        provide { Traveller.Fake(START, Manners { place: silent }), std.sys.Clock.Test } {
+            let w = nobody()?
+            let landing = travel(w, START, END, tick_of(60)) { Way.GoOn }
+            assert landing is .Landed
+            assert Diary.orders() == ["place", "size"]
+            assert Diary.landings() == 1
+        }
+    }
+}
+
+test "a slow app loses steps, not time" {
+    provide { Traveller.Fake(START, Manners { slow_ms: 200 }), std.sys.Clock.Test } {
+        let w = nobody()?
+        let t0 = std.sys.Clock.now()
+        let _ = travel(w, START, END, tick_of(60)) { Way.GoOn }
+        assert (std.sys.Clock.now() - t0).to_f64() / 1e9 < 0.71
+        assert [1u8 for o in Diary.orders() if o == "place"].len() <= 4
+    }
+}
+
+test "a newer glide ends this one: where it is for the same window, at its end for another" {
+    provide { Traveller.Fake(START, Manners {}), std.sys.Clock.Test } {
+        let w = nobody()?
+        assert travel(w, START, END, tick_of(60)) { Way.Leave } == .TakenOver
+        assert Diary.landings() == 0
+        assert travel(w, START, END, tick_of(60)) { Way.Land } == .Landed { frame: .Some(END) }
+        assert Diary.landings() == 1
+        assert Diary.orders() == []
+        assert Diary.patience_set() == [0.25, 0.0, 0.25, 0.0]
+    }
+}

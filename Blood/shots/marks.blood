@@ -1,0 +1,190 @@
+/// What is drawn on a screenshot, in the pixels of the picture with y growing downwards, and the
+/// drawing of it: each tool, the words being typed, the crop and taking back.
+namespace shots
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Arrow, Box, Highlight, Text, Blur, Step, Crop }
+
+pub const TOOLS: [Tool; 7] = [.Arrow, .Box, .Highlight, .Text, .Blur, .Step, .Crop]
+
+pub fn Tool.title(t: Tool) -> str {
+    match t { .Arrow => "Arrow", .Box => "Box", .Highlight => "Highlight", .Text => "Text", .Blur => "Pixelate", .Step => "Steps", .Crop => "Crop" }
+}
+
+pub fn Tool.symbol(t: Tool) -> str {
+    match t {
+        .Arrow => "arrow.up.right", .Box => "rectangle", .Highlight => "highlighter", .Text => "textformat"
+        .Blur => "checkerboard.rectangle", .Step => "1.circle", .Crop => "crop"
+    }
+}
+
+/// The colors to draw with.
+pub const PALETTE: [str; 6] = ["#FF453A", "#FFD60A", "#32D74B", "#0A84FF", "#FFFFFF", "#000000"]
+
+@derive(Copy, Eq, Show)
+pub struct Spot { pub x: f64, pub y: f64 }
+
+@derive(Eq, Show)
+pub struct Mark {
+    pub id: u64
+    pub tool: Tool
+    pub start: Spot
+    pub end: Spot
+    /// The way of the highlighter.
+    pub points: Vec<Spot> = []
+    pub text: str = ""
+    pub number: i64 = 0
+    /// Its place in the palette.
+    pub color: u64 = 0
+}
+
+pub fn between(a: Spot, b: Spot) -> place.Rect {
+    place.Rect { x: a.x.min(b.x), y: a.y.min(b.y), w: (b.x - a.x).abs(), h: (b.y - a.y).abs() }
+}
+
+pub fn Mark.rect(m: Mark) -> place.Rect { between(m.start, m.end) }
+
+/// The whole pixels a rectangle touches.
+pub fn whole_rect(r: place.Rect) -> place.Rect {
+    let (x, y) = (r.x.floor(), r.y.floor())
+    place.Rect { x, y, w: r.right().ceil() - x, h: r.far().ceil() - y }
+}
+
+/// What two rectangles have in common. Empty when they do not meet.
+pub fn common(a: place.Rect, b: place.Rect) -> place.Rect {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y))
+    place.Rect { x, y, w: (a.right().min(b.right()) - x).max(0.0), h: (a.far().min(b.far()) - y).max(0.0) }
+}
+
+/// A picture and what was drawn on it.
+@derive(Eq, Show)
+pub struct Sheet {
+    pub w: f64
+    pub h: f64
+    pub marks: Vec<Mark> = []
+    pub draft: Option<Mark> = .None
+    pub crop: Option<place.Rect> = .None
+    pub tool: Tool = .Arrow
+    pub color: u64 = 0
+    /// The mark whose words are being typed.
+    pub editing: Option<u64> = .None
+    /// The press that ended the words makes nothing new until it is let go.
+    ignore: bool = false
+    next: u64 = 1
+}
+
+pub fn Sheet.new(w: f64, h: f64) -> Sheet { Sheet { w, h } }
+
+/// The width of a thin line, in pixels of the picture. Everything else is a multiple of it.
+pub fn Sheet.unit(s: Sheet) -> f64 { (s.w.max(s.h) / 420.0).clamp(2.0, 10.0) }
+
+priv fn Sheet.inside(s: Sheet, at: Spot) -> Spot { Spot { x: at.x.clamp(0.0, s.w), y: at.y.clamp(0.0, s.h) } }
+
+priv fn Sheet.fresh(mut s: Sheet, tool: Tool, start: Spot, end: Spot) -> Mark {
+    let id = s.next
+    s.next += 1
+    Mark { id, tool, start, end, color: s.color }
+}
+
+/// The pointer went down or moved, with the first point of the press and the one now.
+pub fn Sheet.drag(mut s: Sheet, first: Spot, now: Spot) {
+    if s.editing is .Some(_) {
+        // A click away from the words ends them, and makes nothing new.
+        s.commit()
+        s.ignore = true
+    }
+    if s.ignore { return }
+    let (start, end) = (s.inside(first), s.inside(now))
+    if s.tool is .Text | .Step { return }
+    if s.draft is .None {
+        let mark = s.fresh(s.tool, start, if s.tool is .Highlight { start } else { end })
+        if s.tool is .Highlight { mark.points.push(start) }
+        s.draft = .Some(move mark)
+    }
+    let .Some(mark) = s.draft.take() else { return }
+    if mark.tool is .Highlight { mark.points.push(end) }
+    mark.end = end
+    s.draft = .Some(move mark)
+}
+
+/// The pointer was let go.
+pub fn Sheet.drop(mut s: Sheet, last: Spot) {
+    let draft = s.draft.take()
+    if s.ignore {
+        s.ignore = false
+        return
+    }
+    let at = s.inside(last)
+    let unit = s.unit()
+    match s.tool {
+        .Text => {
+            let mark = s.fresh(.Text, at, at)
+            s.editing = .Some(mark.id)
+            s.marks.push(move mark)
+        }
+        .Step => {
+            let number = s.marks.count({ m => m.tool is .Step }).to_i64() + 1
+            let mark = s.fresh(.Step, at, at)
+            s.marks.push(Mark { number, ..mark })
+        }
+        .Crop => {
+            s.crop = .None
+            if draft is .Some(d) {
+                let area = whole_rect(d.rect())
+                if area.w >= 16.0 && area.h >= 16.0 { s.crop = .Some(area) }
+            }
+        }
+        .Highlight => if draft is .Some(d) && d.points.len() > 2 { s.marks.push(d.clone()) }
+        .Arrow => if draft is .Some(d) && (d.end.x - d.start.x).abs() + (d.end.y - d.start.y).abs() > unit * 3.0 { s.marks.push(d.clone()) }
+        .Box | .Blur => if draft is .Some(d) && d.rect().w > unit * 2.0 && d.rect().h > unit * 2.0 { s.marks.push(d.clone()) }
+    }
+}
+
+/// The press went to something else: what was being drawn is given up.
+pub fn Sheet.give_up(mut s: Sheet) {
+    s.draft = .None
+    s.ignore = false
+}
+
+pub fn Sheet.type_words(mut s: Sheet, text: str) {
+    let .Some(id) = s.editing else { return }
+    for m in mut s.marks { if m.id == id { m.text = text.clone() } }
+}
+
+/// The words are done. Empty ones leave no mark.
+pub fn Sheet.commit(mut s: Sheet) {
+    let .Some(id) = s.editing else { return }
+    s.editing = .None
+    s.marks.retain({ m => m.id != id || !std.text.trim(m.text).is_empty() })
+}
+
+pub fn Sheet.choose(mut s: Sheet, tool: Tool) {
+    s.commit()
+    s.tool = tool
+}
+
+/// Takes back the words being typed, else the last mark, else the crop.
+pub fn Sheet.undo(mut s: Sheet) {
+    if s.editing is .Some(id) {
+        s.editing = .None
+        s.marks.retain({ m => m.id != id })
+    } else if !s.marks.is_empty() {
+        s.marks.truncate(s.marks.len() - 1)
+    } else {
+        s.crop = .None
+    }
+}
+
+pub fn Sheet.can_undo(s: Sheet) -> bool { !s.marks.is_empty() || s.crop is .Some(_) }
+
+/// The part of the picture that is kept, in whole pixels. Nothing when no pixel is left.
+pub fn Sheet.kept(s: Sheet) -> Option<place.Rect> {
+    let full = place.Rect { x: 0.0, y: 0.0, w: s.w, h: s.h }
+    let area = whole_rect(common(s.crop ?? full, full))
+    if area.w >= 1.0 && area.h >= 1.0 { .Some(area) } else { .None }
+}
+
+/// The crop to show: the one being pulled, else the one that is set.
+pub fn Sheet.shown_crop(s: Sheet) -> Option<place.Rect> {
+    if s.draft is .Some(d) && d.tool is .Crop { .Some(d.rect()) } else { s.crop }
+}

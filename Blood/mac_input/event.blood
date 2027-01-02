@@ -1,0 +1,181 @@
+/// One key press, click or turn of the wheel as the stages see it, and what they may ask for.
+///
+/// A stage is a pure function: it reads the event, its own rules and what it remembers, and answers
+/// whether the event is kept from the app in front. Nothing here calls macOS.
+namespace mac_input
+
+// The modifier bits of an event.
+pub const CAPS_LOCK: u64 = 0x10000
+pub const SHIFT: u64 = 0x20000
+pub const CONTROL: u64 = 0x40000
+pub const OPTION: u64 = 0x80000
+pub const COMMAND: u64 = 0x100000
+pub const KEYPAD: u64 = 0x200000
+pub const GLOBE: u64 = 0x800000
+/// The four modifiers a shortcut is made of.
+pub const HELD: u64 = 0x1E0000
+
+// The bits the keyboard driver sets for one key of a pair.
+pub const RIGHT_COMMAND_BIT: u64 = 0x10
+pub const RIGHT_OPTION_BIT: u64 = 0x40
+pub const RIGHT_CONTROL_BIT: u64 = 0x2000
+
+// Keys by their place on the keyboard.
+pub const KEY_C: u16 = 8
+pub const KEY_V: u16 = 9
+pub const KEY_Q: u16 = 12
+pub const KEY_W: u16 = 13
+pub const KEY_RIGHT_BRACKET: u16 = 30
+pub const KEY_LEFT_BRACKET: u16 = 33
+pub const KEY_RETURN: u16 = 36
+pub const KEY_N: u16 = 45
+pub const KEY_TAB: u16 = 48
+pub const KEY_GRAVE: u16 = 50
+pub const KEY_DELETE: u16 = 51
+pub const KEY_ESCAPE: u16 = 53
+pub const KEY_RIGHT_COMMAND: u16 = 54
+pub const KEY_RIGHT_OPTION: u16 = 61
+pub const KEY_RIGHT_CONTROL: u16 = 62
+pub const KEY_ENTER: u16 = 76
+pub const KEY_F18: u16 = 79
+pub const KEY_HOME: u16 = 115
+pub const KEY_PAGE_UP: u16 = 116
+pub const KEY_FORWARD_DELETE: u16 = 117
+pub const KEY_END: u16 = 119
+pub const KEY_PAGE_DOWN: u16 = 121
+pub const KEY_LEFT: u16 = 123
+pub const KEY_RIGHT: u16 = 124
+pub const KEY_DOWN_ARROW: u16 = 125
+pub const KEY_UP_ARROW: u16 = 126
+
+/// The keys of the shortcuts that stages know by their letter. Which key has the letter depends on the
+/// layout, so these are right for a US keyboard until `letters_of` has read the one in use.
+@derive(Copy, Eq, Show)
+pub struct Letters {
+    pub q: u16 = KEY_Q
+    pub w: u16 = KEY_W
+    /// ⌘[ and ⌘], which go back and forward.
+    pub back: u16 = KEY_LEFT_BRACKET
+    pub forward: u16 = KEY_RIGHT_BRACKET
+}
+
+/// The key that has Q or W, which are named `KEY_Q` and `KEY_W` whatever the keyboard.
+pub fn Letters.key(l: Letters, name: u16) -> u16 { match name { KEY_Q => l.q, KEY_W => l.w, _ => name } }
+
+/// Written into every event Perch makes itself, so that its own stages let it pass untouched.
+pub const OURS: i64 = 0x50455243
+
+/// What a key press types, as macOS gives it: UTF-16, at most eight units.
+@derive(Copy, Eq, Show)
+pub struct Typed {
+    pub units: [u16; 8] = [0u16; 8]
+    pub count: u64 = 0
+}
+
+pub fn Typed.of(text: str) -> Typed {
+    let t = Typed {}
+    for u in std.utf16.utf8_to_utf16(text) {
+        if t.count < 8 {
+            t.units[t.count] = u
+            t.count += 1
+        }
+    }
+    t
+}
+
+pub fn Typed.text(t: Typed) -> str {
+    let units: Vec<u16> = [t.units[i] for i in 0..std.num.min(t.count, 8)]
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+/// An event in plain numbers. `kind` is one of `mac.KEY_DOWN`, `mac.LEFT_DOWN` and the rest. Only the
+/// fields that belong to its kind are filled in.
+@derive(Copy, Eq, Show)
+pub struct Event {
+    pub kind: u32
+    /// The modifiers, with the bits of the single keys.
+    pub flags: u64 = 0
+    pub code: u16 = 0
+    /// A key held down comes again and again.
+    pub again: bool = false
+    pub typed: Typed = Typed {}
+    /// Where the pointer is, counted from the top left of the first display.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// 0 left, 1 right, 2 the wheel's own click, 3 and 4 the side buttons.
+    pub button: i64 = 0
+    pub clicks: i64 = 0
+    /// True for a trackpad or a Magic Mouse, whose scrolling has no steps.
+    pub gliding: bool = false
+    pub lines_y: i64 = 0
+    pub lines_x: i64 = 0
+    pub points_y: f64 = 0.0
+    pub points_x: f64 = 0.0
+    /// A stage gave the wheel other numbers, so they are written back.
+    pub turned: bool = false
+    /// The number a special key carries: its key, and whether it went down.
+    pub special: i64 = 0
+    /// True when Perch made the event.
+    pub ours: bool = false
+    /// The process that sent it; 0 for a hand on the keyboard or the mouse.
+    pub sender: i64 = 0
+    /// True while the left or the right mouse button is down. Filled in when modifiers change.
+    pub pressed: bool = false
+    /// Whether the keyboard itself says that the super key is down. Filled in for a press or a change of the
+    /// modifiers while there is a super key.
+    pub super_key: Option<bool> = .None
+    /// Seconds since the Mac started, without the time it slept.
+    pub now: f64 = 0.0
+}
+
+/// The modifiers of a shortcut that are down, and no other bit.
+pub fn Event.held(e: Event) -> u64 { e.flags & HELD }
+pub fn Event.has(e: Event, flag: u64) -> bool { e.flags & flag != 0 }
+
+/// What a stage wants done once the event has been answered.
+@derive(Copy, Eq, Show)
+pub enum Act {
+    /// Press and let go of a key.
+    Press { code: u16, flags: u64 }
+    /// The smooth scroller has distance to pay out.
+    Glide
+    /// Word for the feature, on the loop.
+    Tell { said: Said }
+}
+
+/// The key combination of an action, as the hot key service and the saved settings have it.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Combo {
+    pub code: u32
+    pub mods: u32
+}
+
+// The modifier bits of `Combo`.
+pub const COMBO_COMMAND: u32 = 0x100
+pub const COMBO_SHIFT: u32 = 0x200
+pub const COMBO_OPTION: u32 = 0x800
+pub const COMBO_CONTROL: u32 = 0x1000
+
+priv const PAIRS: [(u32, u64); 4] = [(COMBO_COMMAND, COMMAND), (COMBO_SHIFT, SHIFT), (COMBO_OPTION, OPTION), (COMBO_CONTROL, CONTROL)]
+
+/// The bits of `Combo` as the bits of an event.
+pub fn flags_of(mods: u32) -> u64 {
+    let out = 0u64
+    for (bit, flag) in PAIRS { if mods & bit != 0 { out |= flag } }
+    out
+}
+
+/// The bits of an event as the bits of `Combo`.
+pub fn mods_of(flags: u64) -> u32 {
+    let out = 0u32
+    for (bit, flag) in PAIRS { if flags & flag != 0 { out |= bit } }
+    out
+}
+
+/// True when the press `code` with `flags` is this combination and nothing else is held.
+pub fn Combo.is(c: Combo, code: u16, flags: u64) -> bool { c.code == code.to_u32() && flags_of(c.mods) == flags & HELD }
+
+/// The press of a combination. Nothing for a key no keyboard has, which a file could hold.
+pub fn Combo.press(c: Combo) -> Option<Act> {
+    if c.code > 0xFFFF { .None } else { .Some(.Press { code: c.code.to_u16(), flags: flags_of(c.mods) }) }
+}

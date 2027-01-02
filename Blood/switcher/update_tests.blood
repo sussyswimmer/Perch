@@ -1,0 +1,449 @@
+namespace switcher
+
+/// The switcher with a world around it, a clock, and a Mac half that answers as the real one does.
+struct Bench {
+    s: State = State {}
+    w: world.World
+    p: prefs.Table
+    /// What ⌘ Tab finds.
+    found: Vec<Entry> = []
+    see: bool = true
+    area: Option<place.Rect> = .Some(place.Rect { x: 0.0, y: 60.0, w: 1440.0, h: 816.0 })
+    mouse: place.Point = place.Point {}
+    /// The list is held back.
+    slow: bool = false
+    command_down: bool = true
+    /// What was asked for, in short words.
+    log: Vec<str> = []
+    hold_at: f64 = 0.0
+    turn: u64 = 0
+}
+
+priv fn card(n: u32, app: str, title: str, pid: i32) -> Entry {
+    Entry { id: "w${n}", window: .Some(n), pid, app: app.clone(), path: "/Applications/${app}.app", title: title.clone(), frame: place.Rect { w: 1440.0, h: 900.0 } }
+}
+
+priv fn bench() -> Bench {
+    let w = world.World.new(1000.0)
+    w.front = 1
+    let finder = Entry { id: "a9", pid: 9, app: "Finder", bundle_id: FINDER }
+    Bench { w: move w, p: prefs.Table.new(), found: [card(1, "Notes", "Shopping list", 1), card(2, "Maps", "Directions", 2), card(3, "Café", "Wi-Fi", 3), card(4, "Notes", "Ideas", 1), card(5, "Mail", "Inbox", 5), finder] }
+}
+
+priv fn Bench.tell(mut b: Bench, move msg: Msg) {
+    let out: Vec<Ask> = []
+    update(mut b.s, move msg, b.p, b.w, mut out)
+    for a in out { b.take(a) }
+}
+
+priv fn Bench.take(mut b: Bench, a: Ask) {
+    match a {
+        .Scan { turn, recent: _ } => {
+            b.turn = turn
+            if !b.slow { b.answer() }
+        }
+        .Finish { session } => b.log.push("finish ${session}")
+        .Pictures { turn: _, windows, high } => b.log.push("pictures ${windows} ${high.to_i64()}")
+        .Bring(e) => b.log.push("bring ${e.id}")
+        .Close(e) => b.log.push("close ${e.id}")
+        .Quit { pid } => b.log.push("quit ${pid}")
+        .Pointer { over } => b.tell(.PointerAt { over: over.clone(), x: b.mouse.x, y: b.mouse.y })
+        .Hold => if !b.command_down { b.tell(.Released) }
+        .Announce(text) => b.log.push("say ${text}")
+        .Look => b.tell(.May { trusted: false, see: true })
+        .AllowControl => b.log.push("allow control")
+        .AllowSight => b.log.push("allow sight")
+    }
+}
+
+priv fn Bench.answer(mut b: Bench) { b.tell(.Found(Found { turn: b.turn, entries: b.found.clone(), see: b.see, front: b.w.front, area: b.area.clone() })) }
+
+priv fn Bench.pass(mut b: Bench, seconds: f64) {
+    let end = b.w.here.now + seconds
+    while b.w.here.now < end - 0.0001 {
+        b.w.here.now += if b.s.shown || b.s.show_at != 0.0 { 0.01 } else { 0.25 }
+        if b.s.alarm.at != 0.0 && b.w.here.now >= b.s.alarm.at { b.tell(.Due) }
+        if b.s.phase == .Open && b.w.here.now >= b.hold_at {
+            b.hold_at = b.w.here.now + 0.2
+            b.tell(.Hold)
+        }
+    }
+}
+
+/// One letter after the other.
+priv fn Bench.keys(mut b: Bench, text: str) {
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.text.next_grapheme(text, at)
+        b.tell(.Key(.Typed { text: text[at..end].clone() }))
+        at = end
+    }
+}
+
+/// What was asked for since the last look.
+priv fn Bench.said(mut b: Bench) -> str {
+    let out = ""
+    for l in b.log { out = if out == "" { l.clone() } else { "${out}, ${l}" } }
+    b.log = []
+    out
+}
+
+priv fn Bench.marked(b: Bench) -> str { if b.s.selection < b.s.entries.len() { b.s.entries[b.s.selection].id.clone() } else { "" } }
+
+priv fn Bench.ids(b: Bench) -> str {
+    let out = ""
+    for e in b.s.entries { out = if out == "" { e.id.clone() } else { "${out} ${e.id}" } }
+    out
+}
+
+/// Open, and on the screen.
+priv fn up() -> Bench {
+    let b = bench()
+    b.tell(.Began { session: 1, backwards: false })
+    b.pass(0.12)
+    let _ = b.said()
+    b
+}
+
+test "a quick press goes to the window before, without a panel" {
+    let b = bench()
+    b.tell(.Began { session: 4, backwards: false })
+    assert b.s.is_open() && !b.s.shown && b.marked() == "w2"
+    b.pass(0.1)
+    assert !b.s.shown && b.said() == ""
+    b.tell(.Key(.Commit))
+    assert b.said() == "finish 4, bring w2"
+    assert !b.s.is_open() && b.s.entries.is_empty()
+    b.pass(1.0)
+    assert !b.s.shown && b.said() == ""
+}
+
+test "the panel comes when the key stays down, with pictures from the mark outwards" {
+    let b = bench()
+    b.tell(.Began { session: 1, backwards: false })
+    b.pass(0.12)
+    assert b.s.shown && b.said() == "pictures [2, 1, 3, 4, 5] 352, say Maps, Directions"
+    let r = b.s.rect()
+    assert r.w == b.s.plan.w && r.x == (720.0 - r.w / 2.0).round() && r.y == (468.0 - r.h / 2.0).round()
+}
+
+test "the mark starts on the first card when that is another app's, and on the last one backwards" {
+    let b = bench()
+    b.w.front = 7
+    b.tell(.Began { session: 1, backwards: false })
+    assert b.marked() == "w1"
+    let b = bench()
+    b.tell(.Began { session: 1, backwards: true })
+    assert b.marked() == "a9"
+    let b = bench()
+    b.found = [card(1, "Notes", "", 1)]
+    b.tell(.Began { session: 1, backwards: false })
+    assert b.marked() == "w1"
+}
+
+test "the mark goes round, and Tab in the same hold is a step" {
+    let b = up()
+    b.tell(.Began { session: 2, backwards: false })
+    assert b.marked() == "w3" && b.said() == "say Café, Wi-Fi"
+    b.tell(.Began { session: 3, backwards: true })
+    b.tell(.Key(.Step { by: -1 }))
+    b.tell(.Key(.Step { by: -1 }))
+    assert b.marked() == "a9" && b.said() == "say Maps, Directions, say Notes, Shopping list, say Finder"
+    b.tell(.Key(.Step { by: 1 }))
+    assert b.marked() == "w1"
+    b.tell(.Key(.Commit))
+    // The newest session is the one that ends.
+    assert b.said() == "say Notes, Shopping list, finish 3, bring w1"
+}
+
+test "up and down go to the nearest card, and stay where there is no row" {
+    let b = up()
+    assert b.s.plan.rows == [[0u64, 1, 2, 3], [4, 5]]
+    b.tell(.Key(.Row { by: -1 }))
+    assert b.marked() == "w2" && b.said() == ""
+    b.tell(.Key(.Row { by: 1 }))
+    assert b.marked() == "w5"
+    b.tell(.Key(.Row { by: 1 }))
+    assert b.marked() == "w5"
+    b.tell(.Key(.Row { by: -1 }))
+    assert b.marked() == "w2"
+}
+
+test "keys that come before the list wait for it" {
+    let b = bench()
+    b.slow = true
+    b.tell(.Began { session: 1, backwards: false })
+    b.tell(.Began { session: 2, backwards: false })
+    b.tell(.Key(.Step { by: 1 }))
+    b.tell(.Key(.Commit))
+    assert b.said() == ""
+    b.answer()
+    assert b.said() == "say Café, Wi-Fi, say Notes, Ideas, finish 2, bring w4"
+    // An answer for an opening that is over opens nothing.
+    b.answer()
+    assert !b.s.is_open()
+}
+
+test "without a window or a display the keys are given back" {
+    let b = bench()
+    b.found = []
+    b.tell(.Began { session: 5, backwards: false })
+    assert b.said() == "finish 5" && !b.s.is_open() && !b.s.is_warm()
+    let b = bench()
+    b.area = .None
+    b.tell(.Began { session: 6, backwards: false })
+    assert b.said() == "finish 6" && !b.s.is_open()
+}
+
+test "a missed release is noticed" {
+    let b = up()
+    b.command_down = false
+    b.pass(0.25)
+    assert b.said() == "finish 1, bring w2" && !b.s.is_open()
+}
+
+test "Esc ends it and brings nothing" {
+    let b = up()
+    b.tell(.Key(.Cancel))
+    assert b.said() == "finish 1" && !b.s.is_open() && !b.s.shown
+    b.tell(.Key(.Cancel))
+    b.tell(.Key(.Commit))
+    assert b.said() == ""
+}
+
+test "letters keep the windows that have them, and the mark on its window" {
+    let b = up()
+    b.tell(.Key(.Step { by: 2 }))
+    assert b.marked() == "w4"
+    let _ = b.said()
+    b.keys(" ")
+    assert b.s.filter == "" && b.ids() == "w1 w2 w3 w4 w5 a9"
+    b.keys("no")
+    assert b.ids() == "w1 w4" && b.marked() == "w4" && b.s.filter == "no"
+    assert b.said() == "pictures [4, 2, 5, 1] 352, say Notes, Ideas, pictures [4, 1] 352, say Notes, Ideas"
+    // A letter that leaves nothing is not taken.
+    b.keys("x")
+    assert b.s.filter == "no" && b.said() == ""
+    b.keys("tes i")
+    assert b.ids() == "w4" && b.s.filter == "notes i"
+    for _ in 0..7 { b.tell(.Key(.Erase)) }
+    assert b.s.filter == "" && b.ids() == "w1 w2 w3 w4 w5 a9" && b.marked() == "w4"
+    let _ = b.said()
+    b.tell(.Key(.Erase))
+    assert b.said() == ""
+    // The mark goes to the first card when its own window is gone.
+    b.keys("cafe")
+    assert b.ids() == "w3" && b.marked() == "w3"
+}
+
+test "typing brings the panel at once" {
+    let b = bench()
+    b.tell(.Began { session: 1, backwards: false })
+    b.keys("m")
+    assert b.s.shown && b.ids() == "w2 w5" && b.marked() == "w2"
+    assert b.said() == "pictures [2, 5] 352, say Maps, Directions"
+    b.pass(0.3)
+    assert b.said() == ""
+}
+
+test "W closes the marked window, and its card goes only once it was closed" {
+    let b = up()
+    b.tell(.Key(.CloseWindow))
+    assert b.said() == "close w2" && b.ids() == "w1 w2 w3 w4 w5 a9"
+    b.tell(.Gone { id: "w2" })
+    assert b.ids() == "w1 w3 w4 w5 a9" && b.marked() == "w3" && b.said() == "say Café, Wi-Fi"
+    b.tell(.Key(.Step { by: 2 }))
+    b.tell(.Gone { id: "w1" })
+    assert b.marked() == "w5"
+    // It was closed after the switcher went.
+    b.tell(.Key(.Cancel))
+    let _ = b.said()
+    b.tell(.Gone { id: "w3" })
+    assert b.said() == ""
+}
+
+test "W does nothing to an app without a window" {
+    let b = up()
+    b.tell(.Key(.Step { by: -2 }))
+    assert b.marked() == "a9"
+    let _ = b.said()
+    b.tell(.Key(.CloseWindow))
+    assert b.said() == ""
+}
+
+test "Q quits the marked app, and all its cards go" {
+    let b = up()
+    b.tell(.Key(.Step { by: 2 }))
+    let _ = b.said()
+    b.tell(.Key(.QuitApp))
+    assert b.said() == "quit 1, say Mail, Inbox" && b.ids() == "w2 w3 w5 a9" && b.marked() == "w5"
+    b.tell(.Key(.Typed { text: "n" }))
+    assert b.ids() == "w2 w5 a9"
+}
+
+test "Q never quits the Finder" {
+    let b = up()
+    b.tell(.Key(.Step { by: -2 }))
+    let _ = b.said()
+    b.tell(.Key(.QuitApp))
+    assert b.said() == "" && b.ids() == "w1 w2 w3 w4 w5 a9"
+}
+
+test "with a filter W and Q are letters of it" {
+    let b = up()
+    b.found = []
+    b.keys("i")
+    let _ = b.said()
+    b.tell(.Key(.Erase))
+    b.keys("m")
+    let _ = b.said()
+    let all = b.ids()
+    b.tell(.Key(.CloseWindow))
+    b.tell(.Key(.QuitApp))
+    assert b.said() == "" && b.ids() == all && b.s.filter == "m"
+    b.tell(.Key(.Erase))
+    b.keys("c")
+    b.tell(.Key(.Erase))
+    b.keys(" ")
+    b.keys("i")
+    b.tell(.Key(.Erase))
+    b.keys("-")
+    b.tell(.Key(.Erase))
+    assert b.s.filter == ""
+    let b = bench()
+    b.found = [card(1, "Notes", "a wq", 1), card(2, "Maps", "a", 2)]
+    b.tell(.Began { session: 1, backwards: false })
+    b.keys("a")
+    b.keys(" ")
+    b.tell(.Key(.CloseWindow))
+    b.tell(.Key(.QuitApp))
+    assert b.s.filter == "a wq" && b.ids() == "w1" && !b.said().contains("close")
+}
+
+test "nothing is closed or quit before the panel can be seen" {
+    let b = bench()
+    b.tell(.Began { session: 1, backwards: false })
+    b.tell(.Key(.CloseWindow))
+    b.tell(.Key(.QuitApp))
+    assert b.said() == "" && b.ids() == "w1 w2 w3 w4 w5 a9"
+}
+
+test "when the last card goes the switcher ends" {
+    let b = bench()
+    b.found = [card(1, "Notes", "", 1), card(2, "Notes", "", 1)]
+    b.tell(.Began { session: 8, backwards: false })
+    b.pass(0.2)
+    let _ = b.said()
+    b.tell(.Key(.QuitApp))
+    assert b.said() == "quit 1, finish 8" && !b.s.is_open()
+}
+
+test "a pointer that rests marks nothing until it moved and came to a card" {
+    let b = bench()
+    b.mouse = place.Point { x: 500.0, y: 400.0 }
+    b.tell(.Began { session: 1, backwards: false })
+    b.tell(.Over { id: "w5" })
+    b.pass(0.2)
+    b.mouse.x = 503.0
+    b.tell(.Over { id: "w5" })
+    assert b.marked() == "w2"
+    b.mouse.x = 503.5
+    b.tell(.Over { id: "w4" })
+    assert b.marked() == "w4"
+    b.tell(.Over { id: "" })
+    assert b.marked() == "w4"
+    // The cards move under it: it rests again.
+    b.keys("i")
+    let _ = b.said()
+    b.tell(.Over { id: "w1" })
+    assert b.marked() == "w4" && b.said() == ""
+    b.mouse.y = 390.0
+    b.tell(.Over { id: "w1" })
+    assert b.marked() == "w1" && b.said() == "say Notes, Shopping list"
+}
+
+test "a click goes to the window" {
+    let b = up()
+    b.tell(.Pick { id: "w5" })
+    assert b.said() == "finish 1, bring w5"
+    b.tell(.Pick { id: "w5" })
+    assert b.said() == ""
+}
+
+test "the last pictures are there at once the next time, and go after a while" {
+    let b = up()
+    let first = world.Held { number: 3, serial: 1 }
+    b.tell(.Taken { turn: b.s.turn, window: 2, picture: first })
+    b.tell(.Taken { turn: b.s.turn, window: 5, picture: world.Held { number: 4, serial: 1 } })
+    assert b.s.entries[1].picture == .Some(first) && b.s.held().len() == 2
+    // One that comes too late is let go.
+    b.tell(.Taken { turn: b.s.turn - 1, window: 1, picture: world.Held { number: 9, serial: 1 } })
+    assert b.s.entries[0].picture is .None && b.s.held().len() == 2
+    b.tell(.Key(.Cancel))
+    b.tell(.Taken { turn: b.s.turn, window: 1, picture: world.Held { number: 9, serial: 1 } })
+    assert b.s.held().len() == 2
+    b.pass(80.0)
+    assert b.s.is_warm()
+    // The window 5 is gone in the meantime.
+    b.found.retain({ e => e.id != "w5" })
+    b.tell(.Began { session: 2, backwards: false })
+    assert b.s.entries[1].picture == .Some(first) && b.s.held() == [first]
+    b.tell(.Key(.Cancel))
+    b.pass(89.0)
+    assert b.s.is_warm() && b.s.held().len() == 1
+    b.pass(2.0)
+    assert !b.s.is_warm() && b.s.held().is_empty() && b.s.alarm.at == 0.0
+}
+
+test "without Screen Recording no picture is asked for" {
+    let b = bench()
+    b.see = false
+    b.tell(.Began { session: 1, backwards: false })
+    b.pass(0.2)
+    assert b.s.pictures_off && b.said() == "say Maps, Directions"
+}
+
+test "turned off it ends, lets everything go and gives late keys back" {
+    let b = up()
+    b.tell(.Taken { turn: b.s.turn, window: 2, picture: world.Held { number: 3, serial: 1 } })
+    b.p.set_flag(prefs.SWITCHER, false)
+    b.tell(.News(.Settings))
+    assert b.said() == "finish 1" && !b.s.is_open() && !b.s.is_warm() && b.s.held().is_empty()
+    b.tell(.Began { session: 2, backwards: false })
+    assert b.said() == "finish 2" && !b.s.is_open()
+}
+
+test "it ends when Perch loses the keys or quits" {
+    let b = up()
+    b.tell(.Lost)
+    assert b.said() == "finish 1" && !b.s.is_open()
+    let b = up()
+    b.tell(.News(.Quitting))
+    assert b.said() == "finish 1" && !b.s.is_open()
+    let b = bench()
+    b.slow = true
+    b.tell(.Began { session: 1, backwards: false })
+    b.tell(.Lost)
+    b.answer()
+    assert b.said() == "finish 1" && !b.s.is_open()
+}
+
+test "the apps are remembered in the order they were in front, while it is on" {
+    let b = bench()
+    for pid in [3i32, 5, 3, 0, 7] { b.w.front = pid; b.tell(.News(.Front)) }
+    assert b.s.recent == [7i32, 3, 5]
+    for pid in 100i32..200 { b.w.front = pid; b.tell(.News(.Front)) }
+    assert b.s.recent.len() == 64 && b.s.recent[0] == 199
+    b.p.set_flag(prefs.SWITCHER, false)
+    b.w.front = 1
+    b.tell(.News(.Front))
+    assert b.s.recent[0] == 199
+}
+
+test "the permissions are looked at only while their line is in sight" {
+    let b = bench()
+    b.tell(.Look)
+    assert b.s.may is .None
+    b.tell(.Sight(true))
+    assert b.s.may == .Some(May { trusted: false, see: true })
+}

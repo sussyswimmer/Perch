@@ -1,0 +1,147 @@
+/// One thing that was copied, and the rules of the list that they make.
+namespace clips
+
+/// So many clips are kept, for so many seconds. Those with a star or in a folder do not count and stay.
+pub const LIMIT: u64 = 500
+pub const MAX_AGE: f64 = 2_592_000.0
+/// A longer text is kept whole in a file of its own; the list holds this many characters of it.
+pub const TEXT_LIMIT: u64 = 20_000
+/// Nothing of this many bytes or more is kept.
+pub const BYTE_LIMIT: u64 = 12_000_000
+
+@derive(Eq, Show)
+pub struct Clip {
+    pub id: str
+    pub kind: launcher.ClipKind
+    /// The text, the address of a link, or the hex value of a color.
+    pub text: Option<str> = .None
+    /// The file with all of a text that is too long for the list.
+    pub full: Option<str> = .None
+    /// Where copied files and screenshots are.
+    pub paths: Option<Vec<str>> = .None
+    /// The file with a copied picture, or with a screenshot that Perch took.
+    pub image: Option<str> = .None
+    /// The app it was copied in, by its path.
+    pub app: Option<str> = .None
+    /// Seconds since 1970.
+    pub date: f64
+    pub pinned: bool = false
+    pub folder: Option<str> = .None
+    /// The title of a link, and the file with its picture.
+    pub title: Option<str> = .None
+    pub preview: Option<str> = .None
+}
+
+/// The row of cards to show.
+@derive(Eq, Show)
+pub enum Filter {
+    Of(launcher.ClipFilter)
+    Folder(str)
+}
+
+/// A clip that the person wants to keep.
+pub fn Clip.stays(c: Clip) -> bool { c.pinned || c.folder is .Some(_) }
+
+/// Where the picture or the file of a clip is, for dragging and for a look at it.
+pub fn Clip.file(c: Clip, dir: str) -> Option<str> {
+    if c.image is .Some(name) { return .Some("${dir}/${name}") }
+    if c.paths is .Some(all) && !all.is_empty() { .Some(all[0].clone()) } else { .None }
+}
+
+/// The files of Perch's own that go away with a clip.
+pub fn Clip.files(c: Clip) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in [c.image.clone(), c.preview.clone(), c.full.clone()] { if f is .Some(name) { out.push(name.clone()) } }
+    out
+}
+
+/// The clip as the launcher lists it. `dir` is the folder of the clips.
+pub fn Clip.listed(c: Clip, dir: str) -> launcher.Clip {
+    launcher.Clip {
+        id: c.id.clone(), kind: c.kind, text: c.text.clone(), title: c.title.clone(), paths: c.paths.clone() ?? []
+        picture: if c.image is .Some(name) { .Some("${dir}/${name}") } else { .None }, date: c.date, pinned: c.pinned
+    }
+}
+
+priv fn Filter.takes(f: Filter, c: Clip) -> bool {
+    match f {
+        .Folder(name) => c.folder is .Some(mine) && mine == name
+        .Of(.Recent) => true
+        .Of(.Text) => c.kind == .Text
+        .Of(.Code) => c.kind == .Code
+        .Of(.Files) => c.kind == .File
+        .Of(.Screenshots) => c.kind == .Screenshot
+        .Of(.Images) => c.kind == .Image
+        .Of(.Colors) => c.kind == .Color
+        .Of(.Links) => c.kind == .Link
+    }
+}
+
+pub fn Filter.title(f: Filter) -> str { match f { .Of(one) => one.title(), .Folder(name) => name.clone() } }
+
+/// The clips behind a filter, those with a star first.
+pub fn shown(clips: [Clip], filter: Filter) -> Vec<Clip> {
+    let fits = [c.clone() for c in clips if filter.takes(c)]
+    let out = [c.clone() for c in fits if c.pinned]
+    out.append_move([c.clone() for c in fits if !c.pinned])
+    out
+}
+
+/// Takes what is too old or too much out of the list, and gives the files that go with it.
+pub fn trim(mut clips: Vec<Clip>, now: f64) -> Vec<str> {
+    let kept: u64 = 0
+    let gone: Vec<str> = []
+    let out: Vec<Clip> = []
+    for c in clips {
+        if c.stays() { out.push(c.clone()) }
+        else if kept < LIMIT && c.date > now - MAX_AGE { kept += 1; out.push(c.clone()) }
+        else { gone.append_move(c.files()) }
+    }
+    clips = out
+    gone
+}
+
+/// Whether two clips begin the same. `rest` tells of the files of two long texts whether they agree.
+priv fn same_start(kept: Clip, new: Clip) -> bool {
+    (kept.kind == new.kind || new.full is .Some(_)) && kept.text == new.text && kept.paths == new.paths && kept.image is .None && new.image is .None
+}
+
+/// The files that have to be compared with the one of a long text before it can go into the list.
+pub fn to_compare(clips: [Clip], new: Clip) -> Vec<str> {
+    if new.full is .None { return [] }
+    [(c.full ?? "").clone() for c in clips if c.full is .Some(_) && same_start(c, new)]
+}
+
+/// Puts a clip in front. The same thing copied again keeps its star and its folder, and the file that
+/// is there already stays, because the index on disk and the rows of an open launcher name it. `same`
+/// is the file of a kept text that has the same rest. Gives the files to delete.
+pub fn add(mut clips: Vec<Clip>, move new: Clip, same: Option<str>, now: f64) -> Vec<str> {
+    let gone: Vec<str> = []
+    let found: Option<u64> = .None
+    for i in 0..clips.len() {
+        let kept = clips[i].clone()
+        if !same_start(kept, new) { continue }
+        let goes_on = match new.full {
+            .None => kept.full is .None
+            // Perch used to cut a long text at the limit. The whole one takes the place of the cut one.
+            .Some(_) => match kept.full { .None => launcher.count(kept.text ?? "") == TEXT_LIMIT, .Some(file) => same is .Some(s) && s == file }
+        }
+        if goes_on { found = .Some(i); break }
+    }
+    if found is .Some(at) {
+        let old = clips.remove(at) catch { _ => return gone }
+        if old.full is .Some(file) && new.full is .Some(mine) {
+            gone.push(mine.clone())
+            new.full = .Some(file.clone())
+            new.id = old.id.clone()
+        }
+        new.kind = old.kind
+        new.pinned = old.pinned
+        new.folder = old.folder.clone()
+        new.title = old.title.clone()
+        new.preview = old.preview.clone()
+    }
+    clips.insert(0, new) catch { _ => return gone }
+    gone.append_move(trim(mut clips, now))
+    gone
+}

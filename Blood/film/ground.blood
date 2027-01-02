@@ -1,0 +1,78 @@
+/// What lies under a drawing, and translucent ink on top of it.
+///
+/// The Swift app's looks are written as "white at 12 percent", mixed in sRGB. `ui` mixes translucent
+/// colors inside a window in linear light, where the same 12 percent comes out far too bright. So a
+/// view never passes such a number to `ui`: it asks the ground it stands on for the mixed color.
+namespace film
+
+@derive(Copy, Eq, Show)
+pub struct Ground {
+    /// The color the eye sees there.
+    pub color: layout.Rgb
+    /// False where the desktop shows through and `color` is only the likely one. Ink on it stays
+    /// translucent, at the strength that gives the right mix on that color.
+    pub solid: bool = true
+}
+
+pub const WHITE: layout.Rgb = layout.Rgb { r: 1.0, g: 1.0, b: 1.0 }
+pub const BLACK: layout.Rgb = layout.Rgb { r: 0.0, g: 0.0, b: 0.0 }
+
+/// A color at full strength, or at `alpha` where `ui` mixes as the Swift app did: a window's own
+/// background over the desktop.
+pub fn paint(c: layout.Rgb, alpha: f64 = 1.0) -> ui.Color {
+    ui.Color.from_rgb((byte(c.r) << 16u32) | (byte(c.g) << 8u32) | byte(c.b), alpha.clamp(0.0, 1.0).to_f32())
+}
+
+priv fn byte(x: f64) -> u32 { (x.clamp(0.0, 1.0) * 255.0 + 0.5).floor().to_u32() }
+
+/// `ink` at `alpha` over `under`, mixed in sRGB.
+pub fn mixed(under: layout.Rgb, ink: layout.Rgb, alpha: f64) -> layout.Rgb {
+    let a = alpha.clamp(0.0, 1.0)
+    layout.Rgb { r: under.r + (ink.r - under.r) * a, g: under.g + (ink.g - under.g) * a, b: under.b + (ink.b - under.b) * a }
+}
+
+/// The light a channel stands for.
+priv fn light(x: f64) -> f64 { if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) } }
+
+/// The channel that stands for a light.
+priv fn shown(x: f64) -> f64 { if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 } }
+
+/// `ink` at `alpha` over the live screen, where a window has nothing of its own below it. What a color
+/// adds is its light times its strength, and macOS reads the product as sRGB before it lays the window
+/// over the rest, in sRGB as the Swift app did. Plain white at a tenth would add more than a third. So
+/// the ink is darkened until it adds the tenth. Black adds nothing and is right at the strength written.
+pub fn over_screen(ink: layout.Rgb, alpha: f64) -> ui.Color {
+    let a = alpha.clamp(0.0, 1.0)
+    if a <= 0.0 { return ui.Color.clear() }
+    paint(layout.Rgb { r: shown(light(ink.r * a) / a), g: shown(light(ink.g * a) / a), b: shown(light(ink.b * a) / a) }, a)
+}
+
+/// The strength at which `ui` has to lay `ink` over `under` for the eye to see the sRGB mix.
+pub fn strength(under: layout.Rgb, ink: layout.Rgb, alpha: f64) -> f64 {
+    let goal = mixed(under, ink, alpha)
+    // The channel with the widest gap decides: on the others a small error cannot be seen.
+    let (r, g, b) = ((ink.r - under.r).abs(), (ink.g - under.g).abs(), (ink.b - under.b).abs())
+    let (from, to, want) = if g >= r && g >= b { (under.g, ink.g, goal.g) } else if r >= b { (under.r, ink.r, goal.r) } else { (under.b, ink.b, goal.b) }
+    if (to - from).abs() < 0.004 { return alpha.clamp(0.0, 1.0) }
+    ((light(want) - light(from)) / (light(to) - light(from))).clamp(0.0, 1.0)
+}
+
+/// `ink` at `alpha` on this ground.
+pub fn Ground.ink(g: Ground, ink: layout.Rgb, alpha: f64) -> ui.Color {
+    if alpha <= 0.0 { return ui.Color.clear() }
+    if g.solid { paint(mixed(g.color, ink, alpha)) } else { paint(ink, strength(g.color, ink, alpha)) }
+}
+
+/// The same ink left translucent, for something that fades or lies over more than one color.
+pub fn Ground.veil(g: Ground, ink: layout.Rgb, alpha: f64) -> ui.Color { paint(ink, strength(g.color, ink, alpha)) }
+
+pub fn Ground.white(g: Ground, alpha: f64) -> ui.Color { g.ink(WHITE, alpha) }
+
+pub fn Ground.black(g: Ground, alpha: f64) -> ui.Color { g.ink(BLACK, alpha) }
+
+/// The ground of what stands on a box filled with `ink` at `alpha`.
+pub fn Ground.under(g: Ground, ink: layout.Rgb, alpha: f64) -> Ground {
+    Ground { color: mixed(g.color, ink, alpha), solid: g.solid || alpha >= 1.0 }
+}
+
+pub fn Ground.fill(g: Ground) -> ui.Color { paint(g.color) }

@@ -1,0 +1,95 @@
+/// The menus of the Calculator, and the questions it asks.
+namespace paper
+
+priv fn entry(title: str, enabled: bool, move msg: Msg) -> film.Entry<Msg> { .Item(film.Item { title: title.clone(), msg, enabled }) }
+
+/// The menu of a sheet: copying it, saving it in another form, and what it is to the other sheets and to
+/// the dock. A sheet with nothing on it has nothing to copy or to save.
+pub fn Sheet.menu(s: Sheet) -> Vec<film.Entry<Msg>> {
+    let filled = !s.is_blank()
+    let id = s.id
+    let out: Vec<film.Entry<Msg>> = [entry("Copy with Answers", filled, .CopyText { id: id.clone() }), entry("Copy as Image", filled, .CopyPicture { id: id.clone() }), .Line]
+    if filled { out.push(.Sub { title: "Export", items: [film.item(form.title(), .Export { id: id.clone(), form }) for form in FORMS] }) }
+    else { out.push(entry("Export", false, .Tick)) }
+    out.push(.Line)
+    out.push(film.checked("Shorten Large Numbers", s.notation, .Notation { id: id.clone() }))
+    out.push(film.checked("Definition Sheet", s.defines, .Define { id: if s.defines { .None } else { .Some(id.clone()) } }))
+    out.push(film.checked("Show on Dock Tile", s.pinned, .Pin { id: if s.pinned { .None } else { .Some(id.clone()) } }))
+    out.push(.Line)
+    out.push(film.item("Delete Sheet", .Delete { id: id.clone() }))
+    out
+}
+
+pub const FORMS: [Form; 3] = [.Text, .Pdf, .Html]
+pub const MODES: [tally.TotalMode; 4] = [.Sum, .Average, .Count, .Median]
+
+/// The menu of the foot: what it shows of the lines above it.
+pub fn total_menu(mode: tally.TotalMode, has_figure: bool) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = [film.checked(total_name(one), one == mode, .Total(one)) for one in MODES]
+    out.push(.Line)
+    out.push(entry("Copy", has_figure, .CopyTotal))
+    out.push(film.item("Hide Total", .ShowTotal { on: false }))
+    out
+}
+
+/// The menu of an answer.
+pub fn answer_menu(line: Line, at: u64) -> Vec<film.Entry<Msg>> {
+    let out: Vec<film.Entry<Msg>> = [film.item("Copy", .Edit(.CopyAnswer { line: at })), film.item("Insert Reference", .Edit(.Insert { line: at }))]
+    if !tally.split_references(line.text).references.is_empty() { out.push(film.item("Unlink References", .Edit(.Unlink { line: at }))) }
+    out.push(.Line)
+    let id = line.id
+    let places: Vec<film.Entry<Msg>> = [film.checked("Automatic", line.decimals is .None, .Decimals { line: id.clone(), places: .None }), .Line]
+    for n in [0i64, 1, 2, 3, 4, 5, 6] { places.push(film.checked("$n", line.decimals == .Some(n), .Decimals { line: id.clone(), places: .Some(n) })) }
+    out.push(.Sub { title: "Decimal Places", items: places })
+    out
+}
+
+/// The menu a chip with a number has of its own.
+pub fn chip_menu(id: str) -> Vec<film.Entry<Msg>> { [film.item("Delete Sheet", .Delete { id: id.clone() })] }
+
+/// So many sheets the menu of the tile names.
+priv const MOST: u64 = 12
+
+/// The sheets the tile can show, above the entries every tile has.
+pub fn State.tile_menu(s: State) -> Vec<film.Entry<Msg>> {
+    let pinned = s.sheets.any({ one => one.pinned })
+    let out: Vec<film.Entry<Msg>> = [film.checked("Sheet Edited Last", !pinned, .Pin { id: .None })]
+    let all = newest_first(s.sheets)
+    for i in 0..std.num.min(all.len(), MOST) { out.push(film.checked(all[i].title(), all[i].pinned, .Pin { id: .Some(all[i].id.clone()) })) }
+    out.push(.Line)
+    out.push(film.item("New Sheet", .ShowNew))
+    out
+}
+
+/// The choice of one sheet in the settings. An empty sheet is only in it when it is the chosen one.
+priv fn State.sheets_to_choose(s: State, chosen: Option<str>) -> Vec<Sheet> {
+    [one.clone() for one in newest_first(s.sheets) if !one.is_blank() || chosen == .Some(one.id.clone())]
+}
+
+fn State.define_menu(s: State) -> Vec<film.Entry<Msg>> {
+    let now: Option<str> = match s.defining() { .Some(one) => .Some(one.id.clone()), .None => .None }
+    let out: Vec<film.Entry<Msg>> = [film.checked("None", now is .None, .Define { id: .None })]
+    for one in s.sheets_to_choose(now) { out.push(film.checked(one.title(), one.defines, .Define { id: .Some(one.id.clone()) })) }
+    out
+}
+
+fn State.pin_menu(s: State) -> Vec<film.Entry<Msg>> {
+    let now: Option<str> = match s.pinned() { .Some(one) => .Some(one.id.clone()), .None => .None }
+    let out: Vec<film.Entry<Msg>> = [film.checked("Edited last", now is .None, .Pin { id: .None })]
+    for one in s.sheets_to_choose(now) { out.push(film.checked(one.title(), one.pinned, .Pin { id: .Some(one.id.clone()) })) }
+    out
+}
+
+fn delete_question(s: Sheet) -> film.Question<Msg> {
+    film.Question {
+        title: "Delete “${s.title()}”?", detail: "The sheet cannot be brought back."
+        answers: [film.Answer { title: "Delete", msg: .Some(.Remove { id: s.id.clone() }), danger: true }, film.Answer { title: "Cancel", msg: .None }]
+    }
+}
+
+fn not_saved_question(reason: str) -> film.Question<Msg> {
+    film.Question {
+        title: "The sheet was not saved", detail: if reason == "" { "The sheet could not be put into this form." } else { reason.clone() }
+        answers: [film.Answer { title: "OK", msg: .None }]
+    }
+}

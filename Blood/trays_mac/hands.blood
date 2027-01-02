@@ -1,0 +1,341 @@
+/// What the trays do through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+///
+/// What a worker makes for the loop, such as a picture, comes in a box whose number a note brings.
+/// Every box belongs to `Hands` from then on, so that none is left behind.
+namespace trays_mac
+
+pub layer Loop = {
+    mac_menus.All, mac_screen.Work, mac_screen.Panel, mac_windows.AppReach, mac_system.Watching, std.sys.Fs, std.sys.Clock, Button
+}
+
+/// The marks of the notes.
+priv const DROPS: u32 = 1
+priv const CONTENT: u32 = 3
+priv const BEGAN: u32 = 4
+priv const STOPPED: u32 = 5
+priv const PICKED: u32 = 6
+const WRITTEN: u32 = 7
+const READY: u32 = 8
+const PICTURE: u32 = 9
+const WATCHED: u32 = 10
+const CHANGED: u32 = 11
+const READ: u32 = 12
+/// From here on a mark is the number of a picture that was asked for.
+const PICTURES: u32 = 0x10_0000
+/// The numbers start over after this many.
+const ROUND: u32 = 0xEF_FFFF
+
+/// The side of a file on the shelf, in points.
+priv const SIDE: f64 = 58.0
+
+/// Where the notch shows one of our tabs: the handle of its window, or 0, and where in the window the
+/// tab's upper left corner lies.
+@derive(Copy, Eq, Show)
+pub struct Panel { pub host: u64 = 0, pub x: f64 = 0.0, pub y: f64 = 0.0, pub wide: f64 = 756.0 }
+
+struct Asked { number: u32, path: str }
+
+struct Held { path: str, box: u64 }
+
+/// A recording of the screen. Nothing runs yet while macOS lists the displays.
+struct Film { path: str, runs: Option<mac_screen.Recording> = Option.None, stopping: bool = false }
+
+/// A film that is being made smaller. `runs` is there once it is being written.
+struct Copy { path: str, made: str, runs: Option<mac_screen.Export> = Option.None }
+
+pub struct Hands {
+    door: mac.Door
+    panel: Panel = Panel {}
+    drops: Option<mac_menus.DropSpot> = Option.None
+    /// What files are held over, as it was told last.
+    over: Option<trays.Spot> = Option.None
+    last: u32 = 0
+    /// Small pictures that were asked for and are still wanted, and the boxes of those that came.
+    asked: Vec<Asked> = []
+    pictures: Vec<Held> = []
+    /// The box of the watch over the sessions' folder.
+    watch: u64 = 0
+    reading: bool = false
+    read_again: bool = false
+    film: Option<Film> = Option.None
+    copy: Option<Copy> = Option.None
+    choosing: bool = false
+    /// Quick Look was opened from the shelf.
+    looks: bool = false
+}
+
+fn Hands.number(mut h: Hands) -> u32 { h.last = h.last % ROUND + 1; h.last }
+
+/// A word for hidden names that no other job has, in this run of Perch or an earlier one.
+fn Hands.word(mut h: Hands, w: world.World) -> str { "${(w.now() * 1000.0).to_i64()}-${h.number()}" }
+
+pub fn start(_p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<trays.Msg, Job>) -> Hands needs { Loop } {
+    out.heard.push(.Double { seconds: double_click() })
+    if !w.demo { out.jobs.push(.Begin { home: w.home.clone(), dir: w.dir.clone(), now: w.now() }) }
+    Hands { door }
+}
+
+/// Brings what macOS shows in line with what the trays say. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, _s: trays.State, _p: prefs.Table, w: world.World, door: mac.Door, panel: Panel, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    let shelf = if w.tab == .Some("shelf") { panel.host } else { 0 }
+    if shelf != h.panel.host || h.drops is .None && shelf != 0 {
+        if h.drops is .Some(spot) { spot.remove() }
+        h.drops = if shelf == 0 { .None } else { mac_menus.take_drops(shelf, mac_menus.Takes {}, door.tag(DROPS), door.box) }
+        if h.over is .Some(_) { h.over = .None; out.heard.push(.Over(.None)) }
+    }
+    h.panel = Panel { host: shelf, ..panel }
+}
+
+/// Does one thing that was asked. `panel` is the window of the notch with our tab.
+pub fn take(mut h: Hands, ask: trays.Ask, _s: trays.State, _p: prefs.Table, w: world.World, door: mac.Door, panel: Panel, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    match ask {
+        .ReadSessions => h.read(w, mut out)
+        .LookAtHooks => out.jobs.push(.LookAtHooks { home: w.home.clone() })
+        .SetHooks(on) => out.jobs.push(.SetHooks { home: w.home.clone(), dir: w.dir.clone(), on })
+        .BringForward(ids) => bring_forward(ids)
+        .LookAtInputs => out.jobs.push(.LookAtInputs)
+        .Mute(on) => out.jobs.push(.Mute(on))
+        .StartRecording { path } => h.begin_film(path, door, mut out)
+        .StopRecording => h.stop_film(door)
+        .Work { tool, files, to } => {
+            out.long.push(.Work { tool, files: files.clone(), to, folder: trays.output_folder(w.dir), mark: h.word(w) })
+        }
+        .AirDrop(files) => if !mac_menus.share_files(mac_menus.AIR_DROP, files) { out.heard.push(.NoAirDrop) }
+        // Opened right after, so it has to be there by then.
+        .MakeFolder(path) => std.sys.Fs.make_dir_all(path) catch { _ => {} }
+        .Pull { path } => {
+            let cargo = mac_menus.Cargo { items: [mac_menus.Load { file: path.clone() }] }
+            let _ = mac_menus.drag_out(panel.host, cargo, 0, door.box)
+        }
+        .QuickLook(path) => h.looks = mac_screen.show_file(path)
+        .Draw { paths } => h.draw(paths, finest(w), door)
+        .ChooseMedia => {
+            if h.choosing { return }
+            h.choosing = true
+            let what = mac_menus.Opening { many: true, kinds: [mac_menus.KIND_IMAGE, mac_menus.KIND_MOVIE], prompt: "Compress" }
+            mac_menus.choose_files_later(0, what, door.tag(PICKED), door.box)
+        }
+        .MakeSmaller { path, quality } => {
+            let mark = h.word(w)
+            h.copy = .Some(Copy { path: path.clone(), made: film_name(path, mark) })
+            out.long.push(.MakeSmaller { path: path.clone(), quality, mark })
+        }
+        // The app does these.
+        .Shared(_) | .Menu(_) | .CloseNotch | .Chime | .Watch(_) | .ReadVolume { .. } | .ReadText(_) => {}
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: trays.State, w: world.World, door: mac.Door, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    if n.kind != .Job { return }
+    match n.mark() {
+        DROPS => h.dragged(mac_menus.drag_of(n), mut out)
+        CONTENT => h.listed(n, w, door, mut out)
+        BEGAN => h.began(mac_screen.ended(n), mut out)
+        STOPPED => {
+            // The Swift app says that it is saved whatever macOS answers here.
+            let _ = mac_screen.ended(n)
+            h.stopped(mut out)
+        }
+        PICKED => {
+            h.choosing = false
+            let files = mac_menus.chosen(n)
+            if !files.is_empty() { out.heard.push(.Compress(files)) }
+        }
+        READY => h.write_copy(film_in(n.b.to_u64()), door)
+        WRITTEN => {
+            let .Some(one) = h.copy else { mac_screen.let_go(n); return }
+            out.long.push(.EndFilm { note: n, path: one.path.clone(), made: one.made.clone() })
+            h.copy = .None
+        }
+        PICTURE => h.hold(n.a.to_u32(), n.b.to_u64(), mut out)
+        WATCHED => { end_watch(h.watch); h.watch = n.b.to_u64() }
+        CHANGED => h.read(w, mut out)
+        READ => {
+            h.reading = false
+            if h.read_again { h.read_again = false; h.read(w, mut out) }
+        }
+        _ => {
+            let mark = n.mark()
+            if mark >= PICTURES { h.came(mark - PICTURES, n, mut out) }
+        }
+    }
+}
+
+/// Ends the watch and lets go of every picture. A recording is stopped, and a copy that is being written
+/// is taken away. Nothing else outside Perch was changed.
+pub fn end(mut h: Hands, _s: trays.State) needs { Loop } {
+    if h.drops is .Some(spot) { spot.remove() }
+    h.drops = .None
+    h.panel = Panel {}
+    end_watch(h.watch)
+    h.watch = 0
+    h.forget([])
+    if h.copy is .Some(one) && one.runs is .Some(film) { film.stop(); trays.drop_file(one.made) }
+    h.copy = .None
+    if h.looks { mac_screen.hide_file() }
+    h.close_film()
+}
+
+/// So often macOS's answer is looked for before Perch ends without it, 20 ms apart.
+priv const LAST_LOOKS: u64 = 150
+
+/// Waits until the file of a recording is whole. Perch ends right after this, and a film that is cut
+/// off there cannot be played. Nobody else reads the notes any more.
+priv fn Hands.close_film(mut h: Hands) needs { Loop } {
+    h.stop_film(h.door)
+    if h.film is .Some(film) && film.stopping {
+        for _ in 0..LAST_LOOKS {
+            while h.door.box.take() is .Some(n) { if n.kind == .Job && n.tag == h.door.tag(STOPPED) { h.film = .None; return } }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+    }
+    h.film = .None
+}
+
+/// The folder can change many times in a second, and one reading at a time is enough.
+fn Hands.read(mut h: Hands, w: world.World, mut out: mac.Out<trays.Msg, Job>) {
+    if h.reading { h.read_again = true; return }
+    h.reading = true
+    out.jobs.push(.ReadSessions { dir: w.dir.clone(), now: w.now() })
+}
+
+/// The first of these apps that is open comes to the front with all its windows.
+priv fn bring_forward(ids: [str]) needs { Loop } {
+    for id in ids {
+        let open = mac_windows.apps_with_id(id)
+        if open.is_empty() { continue }
+        let _ = mac_windows.activate_app(open[0].pid, true)
+        return
+    }
+}
+
+const ASK_FIRST: str = "Allow Screen Recording for Perch, then restart Perch."
+const TOO_OLD: str = "Recording needs macOS 15 or later."
+
+/// The displays are listed first, and the recording begins with the answer.
+priv fn Hands.begin_film(mut h: Hands, path: str, door: mac.Door, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    if h.film is .Some(_) { return }
+    if !mac_screen.can_record() { out.heard.push(refused(TOO_OLD)); return }
+    if !mac_screen.may_see() {
+        let _ = mac_screen.ask_to_see()
+        out.heard.push(refused(ASK_FIRST))
+        return
+    }
+    h.film = .Some(Film { path: path.clone() })
+    mac_screen.look_up(false, false, door.tag(CONTENT), door.box)
+}
+
+fn refused(why: str) -> trays.Msg { trays.Msg.Recorded(trays.Recorded.Refused(why.clone())) }
+
+fn failed(why: str) -> trays.Msg { refused("The recording did not start: $why") }
+
+/// The displays are known. The first one is the main one, which is recorded as finely as it is drawn.
+priv fn Hands.listed(mut h: Hands, n: mac.Note, w: world.World, door: mac.Door, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    let why = mac_screen.why_failed(n)
+    let content = mac_screen.content_of(n)
+    let .Some(film) = h.film else { if content is .Some(c) { c.end() }; return }
+    let .Some(c) = content else {
+        h.film = .None
+        out.heard.push(failed(why ?? "macOS gave no displays."))
+        return
+    }
+    defer c.end()
+    let all = c.displays()
+    if all.is_empty() { h.film = .None; out.heard.push(failed("No display is connected.")); return }
+    let shown = all[0]
+    let scale = if w.displays.find({ d => d.id == shown.id }) is .Some(d) { d.scale } else { 2.0 }
+    let size = mac_screen.Size { width: (shown.width.to_f64() * scale).to_u64(), height: (shown.height.to_f64() * scale).to_u64() }
+    // Two recordings within one second would have the same name.
+    let path = trays.free_path(film.path)
+    match mac_screen.start_recording(c, shown.id, size, path, door.tag(BEGAN), door.box) {
+        .Ok(one) => h.film = .Some(Film { path, runs: .Some(one) })
+        .Err(what) => { h.film = .None; out.heard.push(failed(what)) }
+    }
+}
+
+/// macOS says whether it records now.
+priv fn Hands.began(mut h: Hands, why: Option<str>, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    let .Some(what) = why else { out.heard.push(.Recorded(.Began)); return }
+    if h.film is .Some(film) && film.runs is .Some(one) { one.end() }
+    h.film = .None
+    out.heard.push(failed(what))
+}
+
+/// Ends only what Perch itself began, and only once.
+priv fn Hands.stop_film(mut h: Hands, door: mac.Door) needs { Loop } {
+    let .Some(film) = h.film else { return }
+    let .Some(one) = film.runs else { return }
+    if film.stopping { return }
+    h.film = .Some(Film { path: film.path.clone(), runs: .Some(one), stopping: true })
+    one.stop(door.tag(STOPPED), door.box)
+}
+
+priv fn Hands.stopped(mut h: Hands, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    let .Some(film) = h.film else { return }
+    if film.runs is .Some(one) { one.end() }
+    out.heard.push(.Recorded(.Ended { path: film.path.clone() }))
+    h.film = .None
+}
+
+/// A film is ready to be written smaller.
+priv fn Hands.write_copy(mut h: Hands, film: Option<mac_screen.Export>, door: mac.Door) needs { Loop } {
+    let .Some(one) = film else { return }
+    let .Some(copy) = h.copy else { one.drop(); return }
+    h.copy = .Some(Copy { path: copy.path.clone(), made: copy.made.clone(), runs: .Some(one) })
+    one.start(door.tag(WRITTEN), door.box)
+}
+
+/// Files are held over the shelf or let go there. macOS shows that they are taken only over a part that
+/// takes them.
+priv fn Hands.dragged(mut h: Hands, drag: mac_menus.Drag, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    let over = h.told(drag, mut out)
+    if h.drops is .Some(spot) && drag.phase is .Entered | .Moved { spot.allow(over is .Some(_)) }
+}
+
+fn Hands.told(mut h: Hands, drag: mac_menus.Drag, mut out: mac.Out<trays.Msg, Job>) -> Option<trays.Spot> {
+    let at = trays.spot_at(drag.x - h.panel.x, drag.y - h.panel.y, h.panel.wide.to_f32())
+    let over = if drag.phase is .Entered | .Moved { at } else { .None }
+    if over != h.over { h.over = over; out.heard.push(.Over(over)) }
+    if drag.phase is .Dropped && at is .Some(spot) {
+        let files = [one.file.clone() for one in drag.items if one.file != ""]
+        if !files.is_empty() { out.heard.push(.Drop { at: spot, files }) }
+    }
+    over
+}
+
+/// Pixels to a point on the finest display.
+priv fn finest(w: world.World) -> f64 {
+    let most: f64 = 1.0
+    for d in w.displays { most = most.max(d.scale) }
+    if w.displays.is_empty() { 2.0 } else { most }
+}
+
+/// Asks for the pictures that are missing and lets go of those nobody wants any more.
+priv fn Hands.draw(mut h: Hands, paths: [str], scale: f64, door: mac.Door) needs { Loop } {
+    h.forget(paths)
+    for path in paths {
+        if h.asked.any({ one => one.path == path }) || h.pictures.any({ one => one.path == path }) { continue }
+        let number = h.number()
+        if mac_screen.glance(path, SIDE, SIDE, scale, door.tag(PICTURES + number), door.box) { h.asked.push(Asked { number, path: path.clone() }) }
+    }
+}
+
+fn Hands.forget(mut h: Hands, wanted: [str]) {
+    for one in h.pictures { if !wanted.any({ path => path == one.path }) { free(one.box) } }
+    h.pictures.retain({ one => wanted.any({ path => path == one.path }) })
+    h.asked.retain({ one => wanted.any({ path => path == one.path }) })
+}
+
+/// A small picture is there. Copying its pixels is work for a worker.
+priv fn Hands.came(h: Hands, number: u32, n: mac.Note, mut out: mac.Out<trays.Msg, Job>) needs { Loop } {
+    if h.asked.any({ one => one.number == number }) { out.jobs.push(.Keep { number, note: n }) } else { mac_screen.let_go(n) }
+}
+
+/// Keeps a picture's box, or throws it away when its file has left the shelf meanwhile.
+fn Hands.hold(mut h: Hands, number: u32, box: u64, mut out: mac.Out<trays.Msg, Job>) {
+    let path = if h.asked.find({ one => one.number == number }) is .Some(one) { one.path.clone() } else { "" }
+    if path == "" { free(box); return }
+    h.asked.retain({ one => one.number != number })
+    h.pictures.push(Held { path: path.clone(), box })
+    out.heard.push(.Thumb(trays.Thumb { path, number: box, serial: number.to_u64() }))
+}

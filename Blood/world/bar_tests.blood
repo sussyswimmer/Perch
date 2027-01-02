@@ -1,0 +1,126 @@
+namespace world
+
+fn on_screen() -> World {
+    let w = World.new(0.0)
+    w.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 } }]
+    w.bar.rect = place.Rect { x: 400.0, y: 6.0, w: 600.0, h: 80.0 }
+    w.bar.spots = [Spot { id: "a", rect: place.Rect { x: 410.0, y: 14.0, w: 56.0, h: 56.0 } }]
+    w
+}
+
+test "a popover stands over its tile and stays on the screen" {
+    let w = on_screen()
+    let Option.Some(r) = w.popover_place(.Spot("a"), 100.0, 50.0) else { assert false; return }
+    assert r.x == 388.0 && r.y > 86.0 && r.w == 100.0 && r.h == 50.0
+    let Option.Some(wide) = w.popover_place(.Spot("a"), 1000.0, 50.0) else { assert false; return }
+    assert wide.x == 8.0
+    assert w.popover_place(.Spot("gone"), 100.0, 50.0) is .None
+}
+
+test "a popover hangs under what is at the top" {
+    let w = on_screen()
+    let Option.Some(r) = w.popover_place(.Under(place.Rect { x: 1400.0, y: 870.0, w: 30.0, h: 20.0 }), 200.0, 100.0) else { assert false; return }
+    assert r.y + r.h == 862.0 && r.x + r.w == 1432.0
+}
+
+test "a popover goes below a button that has no room above it" {
+    let w = on_screen()
+    let button = place.Rect { x: 700.0, y: 700.0, w: 18.0, h: 18.0 }
+    let Option.Some(small) = w.popover_place(.At(button), 200.0, 44.0) else { assert false; return }
+    assert small.y == 726.0
+    let Option.Some(tall) = w.popover_place(.At(button), 200.0, 300.0) else { assert false; return }
+    assert tall.y + tall.h == 692.0
+}
+
+priv fn aim(by: Anchor, wide: f64, high: f64) -> Option<(f64, bool)> {
+    let w = on_screen()
+    w.popover_arrow(Popover { name: "x", by: by.clone(), rect: w.popover_place(by, wide, high)? }, 24.0)
+}
+
+test "the arrow of a popover points at what it hangs on" {
+    let w = on_screen()
+    assert aim(.Spot("a"), 100.0, 50.0) == .Some((50.0, false))
+    // The screen pushed the popover aside, and the arrow stays over the tile, whose middle is at 438.
+    assert aim(.Spot("a"), 1000.0, 50.0) == .Some((430.0, false))
+    // So near the corner that the arrow would stick out of it.
+    assert aim(.Under(place.Rect { x: 1430.0, y: 870.0, w: 10.0, h: 20.0 }), 200.0, 100.0) == .Some((176.0, true))
+    assert aim(.At(place.Rect { x: 700.0, y: 700.0, w: 18.0, h: 18.0 }), 200.0, 300.0) == .Some((100.0, true))
+    assert aim(.Spot("gone"), 100.0, 50.0) is .None
+    assert w.popover_arrow(Popover { name: "x", by: .Spot("a"), rect: place.Rect { x: 400.0, y: 20.0, w: 100.0, h: 100.0 } }, 24.0) is .None
+}
+
+test "a fact is news once" {
+    let w = on_screen()
+    let on = Fact.Live { source: "music", live: .Some(Live { source: "music", left: 26.0, right: 24.0 }) }
+    assert w.learn(on) && !w.learn(on) && w.live.len() == 1
+    assert w.learn(.Live { source: "music", live: .None }) && w.live.is_empty()
+    assert !w.learn(.Live { source: "music", live: .None })
+    assert w.learn(.OwnCopy(7)) && !w.learn(.OwnCopy(7)) && w.own_copy == 7
+    assert w.learn(.Notch { tab: .Some("home"), tiles: [.Cpu] }) && w.shows_tile([.Cpu, .Ram]) && !w.shows_tile([.Disk])
+}
+
+test "a hidden bar still holds its tiles" {
+    let w = on_screen()
+    w.bar.spots = [Spot { id: "a", kind: .Cpu }]
+    assert w.shows_tile([.Cpu]) && w.holds_tile([.Ram, .Cpu]) && !w.holds_tile([.Ram])
+    w.bar.away = true
+    assert !w.shows_tile([.Cpu]) && w.holds_tile([.Cpu])
+    w.bar.spots = []
+    assert !w.holds_tile([.Cpu])
+    w.bar.left_out = [.Music]
+    assert w.holds_tile([.Music]) && !w.shows_tile([.Music])
+}
+
+test "a track runs on while it plays" {
+    let m = Media { loaded: true, playing: true, length: 100.0, at: 90.0, as_of: 10.0 }
+    assert m.now_at(15.0) == 95.0 && m.now_at(60.0) == 100.0
+    assert Media { playing: false, ..m }.now_at(60.0) == 90.0
+}
+
+/// A second display to the right with a dock of its own.
+fn on_two() -> World {
+    let w = on_screen()
+    w.displays.push(place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1000.0, h: 700.0 } })
+    let spots: Vec<Spot> = [Spot { id: "b", kind: .Weather, rect: place.Rect { x: 1700.0, y: 14.0, w: 56.0, h: 56.0 } }, Spot { id: "both", name: "there" }]
+    w.bars = [Bar { rect: place.Rect { x: 1600.0, y: 6.0, w: 600.0, h: 70.0 }, side: 48.0, spots }]
+    w.bar.spots.push(Spot { id: "both", name: "here" })
+    w
+}
+
+test "a popover opens over the dock it was clicked in" {
+    let w = on_two()
+    let Option.Some(r) = w.popover_place(.Spot("b"), 100.0, 50.0) else { assert false; return }
+    assert r.x == 1678.0 && r.y == 84.0
+    let Option.Some(wide) = w.popover_place(.Spot("b"), 900.0, 50.0) else { assert false; return }
+    assert wide.x == 1448.0
+    assert w.popover_place(.Spot("gone"), 100.0, 50.0) is .None
+    assert w.screen_of(w.bars[0]).x == 1440.0 && w.screen_of(w.bar).x == 0.0
+}
+
+test "the piece under the pointer is looked for on every dock" {
+    let w = on_two()
+    assert w.over() == "" && w.under() is .None && w.spot("") is .None
+    w.bars[0].over = "b"
+    assert w.over() == "b" && w.under() is .Some(s) && s.kind == .Weather
+    assert w.spot("a") is .Some(_) && w.spot("b") is .Some(_)
+    assert w.seen_from("b").bar.side == 48.0 && w.seen_from("a").bar.side == 56.0 && w.seen_from("gone").bar.side == 56.0
+    w.bars[0].aim = "b"
+    assert w.aims_at("b") && !w.aims_at("a") && !w.aims_at("")
+}
+
+test "an app on two docks is the one under the pointer" {
+    let w = on_two()
+    assert w.spot("both") is .Some(s) && s.name == "here"
+    w.bars[0].over = "both"
+    assert w.spot("both") is .Some(t) && t.name == "there"
+}
+
+test "a tile is seen on any dock that is up" {
+    let w = on_two()
+    assert w.shows_tile([.Weather]) && w.holds_tile([.Weather]) && !w.all_away()
+    w.bar.away = true
+    assert w.shows_tile([.Weather]) && !w.all_away()
+    w.bars[0].away = true
+    assert !w.shows_tile([.Weather]) && w.holds_tile([.Weather]) && w.all_away()
+    assert w.all_spots().len() == 4
+}

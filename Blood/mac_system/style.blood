@@ -1,0 +1,74 @@
+/// How the person's region writes dates, times and numbers, for the packages that write them without
+/// a Mac.
+namespace mac_system
+
+pub shareable extern service Shapes {
+    @objc("dateFormat") fn pattern(w: mac.Obj) -> Option<mac.Obj>
+    @objc("standaloneMonthSymbols") fn lone_months(c: mac.Obj) -> Option<mac.Obj>
+    @objc("standaloneWeekdaySymbols") fn lone_weekdays(c: mac.Obj) -> Option<mac.Obj>
+    @objc("minusSign") fn minus(w: mac.Obj) -> Option<mac.Obj>
+}
+
+/// For any thread.
+pub layer Styling = { Writing, Shapes }
+
+/// Read it at the start, and again when the region changes. What macOS does not tell stays as it is in
+/// the United States.
+pub fn date_style() -> almanac.DateStyle needs { Styling } {
+    let usual = almanac.DateStyle.en_us()
+    mac.pooled({ || {
+        let l = Region.current(Region.cls())
+        let c = Region.calendar(Region.calendars())
+        almanac.DateStyle {
+            time: or_else(shape_of("jmm", l), usual.time), day: or_else(shape_of("yMMMd", l), usual.day)
+            both: or_else(own_shape(2, 1), usual.both)
+            brief: or_else(shape_of("EEEMMMd", l), usual.brief), named: or_else(shape_of("EEEEMMMMd", l), usual.named)
+            full: or_else(shape_of("EEEEMMMMdy", l), usual.full)
+            months: twelve(mac.texts_of(Region.months(c)), usual.months)
+            short_months: twelve(mac.texts_of(Region.short_months(c)), usual.short_months)
+            lone_months: twelve(mac.texts_of(Shapes.lone_months(c)), usual.lone_months)
+            days: seven(mac.texts_of(Region.weekdays(c)), usual.days)
+            short_days: seven(mac.texts_of(Region.short_weekdays(c)), usual.short_days)
+            lone_days: seven(mac.texts_of(Shapes.lone_weekdays(c)), usual.lone_days)
+            am: or_else(mac.str_of(Region.am(c)), usual.am), pm: or_else(mac.str_of(Region.pm(c)), usual.pm)
+        }
+    } })
+}
+
+pub fn number_style() -> almanac.NumberStyle needs { Styling } {
+    let usual = almanac.NumberStyle {}
+    mac.pooled({ || {
+        let l = Region.current(Region.cls())
+        let minus = ""
+        if Optional.fresh(Writers.number_cls()) is .Some(w) {
+            minus = mac.str_of(Shapes.minus(w))
+            mac.Value.release(w)
+        }
+        almanac.NumberStyle { decimal: or_else(mac.str_of(Region.decimal(l)), usual.decimal), grouping: mac.str_of(Region.grouping(l)), minus: or_else(minus, usual.minus) }
+    } })
+}
+
+/// The pattern behind macOS's own styles for the day and the time. Only these have the word between
+/// the two, as in "Jan 9, 2026 at 11:06 PM".
+priv fn own_shape(day: u64, time: u64) -> str needs { Styling } {
+    let .Some(w) = Optional.fresh(Region.writers()) else { return "" }
+    Writers.set_day(w, day)
+    Writers.set_time(w, time)
+    let shape = mac.str_of(Shapes.pattern(w))
+    mac.Value.release(w)
+    shape
+}
+
+/// The names of a list when there are twelve of them, else the usual ones. A calendar with thirteen
+/// months is not one Perch counts in.
+fn twelve(names: [str], usual: [str; 12]) -> [str; 12] {
+    let out = usual.clone()
+    if names.len() == 12 { for i in 0..12 { out[i] = names[i].clone() } }
+    out
+}
+
+fn seven(names: [str], usual: [str; 7]) -> [str; 7] {
+    let out = usual.clone()
+    if names.len() == 7 { for i in 0..7 { out[i] = names[i].clone() } }
+    out
+}

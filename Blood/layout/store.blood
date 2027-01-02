@@ -1,0 +1,52 @@
+/// The layout on disk: `layout.json` in Perch's folder in Application Support.
+namespace layout
+
+pub const FILE: str = "layout.json"
+
+/// A layout as it was found on disk.
+pub struct Found {
+    pub layout: Layout
+    /// The file's text and the names to keep it under, for `keep` before the first save.
+    pub original: str = ""
+    pub copies: Vec<str> = []
+    /// True when reading changed the layout: save it a few seconds after launch, and only then
+    /// say in the settings that the looks were moved.
+    pub changed: bool = false
+    /// True for a layout that was not there before. The looks need no move then.
+    pub fresh: bool = false
+    /// The file is there, but it can neither be read nor be moved aside. The layout here stands in for
+    /// it, and is never saved.
+    pub stuck: bool = false
+}
+
+/// Reads the layout in `dir`. A file this version cannot read is moved aside, never written over.
+/// `start` makes the layout of a first launch.
+pub fn load(dir: str, moved: Moved, now: i64, is_zone: |str| -> bool, start: || -> Layout) -> Found needs { Ids, std.sys.Fs } {
+    match open_file("${dir}/${FILE}", now, { text => found_in(text, moved, { zone => is_zone(zone) }) }) {
+        .Read(found) => move found
+        .New => Found { layout: start(), fresh: true }
+        .Stuck => Found { layout: start(), stuck: true }
+    }
+}
+
+priv fn found_in(text: str, moved: Moved, is_zone: |str| -> bool) -> Option<Found> needs { Ids } {
+    let o = read(text, moved, { zone => is_zone(zone) })?
+    .Some(Found { layout: move o.layout, original: text.clone(), copies: move o.copies, changed: o.changed })
+}
+
+/// Keeps the file as it was, under each name that has no copy yet. False when one of them is still
+/// missing: then the file may not be written over.
+pub fn keep(dir: str, original: str, copies: [str]) -> bool needs { std.sys.Fs } {
+    for name in copies {
+        let to = "${dir}/${name}"
+        let there = std.sys.Fs.exists(to) catch { _ => return false }
+        if !there && write_file(to, original, MODE) is .Some(_) { return false }
+    }
+    true
+}
+
+/// Writes the layout in one step, so a crash leaves the old file or the new one.
+pub fn save(dir: str, json: str) -> bool needs { std.sys.Fs } { write_file("${dir}/${FILE}", json, MODE) is .None }
+
+/// Nothing in the layout is secret.
+const MODE: u32 = 0o644

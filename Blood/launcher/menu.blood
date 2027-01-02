@@ -1,0 +1,87 @@
+/// The commands in the menus of the app in front.
+namespace launcher
+
+/// The menus of another app. Each call waits on that app, so it belongs on a worker. A number stands
+/// for a part of a menu.
+pub service Menus {
+    /// The menu bar of an app, or nothing when the app does not give one.
+    fn bar(pid: i32) -> Option<u64>
+    fn children(element: u64) -> Vec<u64>
+    /// Empty when it has none.
+    fn title(element: u64) -> str
+    /// True when it does not say.
+    fn enabled(element: u64) -> bool
+    /// The character of its keys, or an empty text.
+    fn key(element: u64) -> str
+    /// The bits that go with the character: 1 for ⇧, 2 for ⌥, 4 for ⌃, and 8 for no ⌘.
+    fn modifiers(element: u64) -> i64
+    fn press(element: u64)
+}
+
+@derive(Eq, Show)
+pub struct MenuEntry {
+    pub id: str
+    pub title: str
+    /// The menus above it: "File › Export".
+    pub path: str
+    pub keys: str
+    pub element: u64
+}
+
+priv const DEEPEST_MENU: u64 = 5
+priv const MOST_ENTRIES: u64 = 1500
+priv const SCAN_TIME: u64 = 2000000000
+
+/// Every command in the menu bar of an app that can be chosen now. Gives up after two seconds.
+pub fn scan_menus(pid: i32) -> Vec<MenuEntry> needs { Menus, std.sys.Clock } {
+    let .Some(bar) = Menus.bar(pid) else { return [] }
+    let s = MenuScan { end: std.sys.Clock.now() + SCAN_TIME }
+    // The first menu is the Apple menu, the same in every app.
+    let tops = Menus.children(bar)
+    for i in 1..tops.len() {
+        if s.is_late() { break }
+        let top = tops[i]
+        let title = Menus.title(top)
+        let inner = Menus.children(top)
+        if inner.len() > 0 { s.walk(inner[0], title, 0) }
+    }
+    s.out
+}
+
+priv struct MenuScan { out: Vec<MenuEntry> = [], end: u64 }
+
+priv fn MenuScan.is_late(s: MenuScan) -> bool needs { std.sys.Clock } { std.sys.Clock.now() >= s.end }
+
+priv fn MenuScan.is_done(s: MenuScan) -> bool needs { std.sys.Clock } { s.out.len() >= MOST_ENTRIES || s.is_late() }
+
+priv fn MenuScan.walk(mut s: MenuScan, menu: u64, path: str, depth: u64) needs { Menus, std.sys.Clock } {
+    if depth >= DEEPEST_MENU || s.is_done() { return }
+    for item in Menus.children(menu) {
+        if s.is_done() { return }
+        let title = trim(Menus.title(item))
+        if title == "" { continue }
+        let inner = Menus.children(item)
+        if inner.len() > 0 { s.walk(inner[0], "${path} › ${title}", depth + 1); continue }
+        if !Menus.enabled(item) { continue }
+        s.out.push(MenuEntry { id: "${s.out.len()}.${title}", title, path: path.clone(), keys: menu_keys(item), element: item })
+    }
+}
+
+priv fn menu_keys(item: u64) -> str needs { Menus } {
+    let key = Menus.key(item)
+    if key == "" { return "" }
+    let bits = Menus.modifiers(item)
+    let out = ""
+    if bits & 4 != 0 { out.push("⌃") }
+    if bits & 2 != 0 { out.push("⌥") }
+    if bits & 1 != 0 { out.push("⇧") }
+    if bits & 8 == 0 { out.push("⌘") }
+    out.push(upper(key))
+    out
+}
+
+/// Chooses a command. The app may have built its menus again since they were read, so the command is
+/// pressed only while it still has the name the user chose.
+pub fn press_menu(entry: MenuEntry) needs { Menus } {
+    if same(trim(Menus.title(entry.element)), entry.title) { Menus.press(entry.element) }
+}

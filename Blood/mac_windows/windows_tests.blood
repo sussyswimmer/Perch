@@ -1,0 +1,130 @@
+/// The decisions about windows that need no Mac.
+namespace mac_windows
+
+priv const PLACE: place.Rect = place.Rect { x: 40.0, y: 60.0, w: 800.0, h: 600.0 }
+
+priv fn like(title: str, x: f64, y: f64) -> Likeness { Likeness { title: .Some(title.clone()), place: .Some((x, y)) } }
+
+test "a window without a number is found by title and place, then place, then title" {
+    assert pick_window([like("A", 40.0, 60.0), like("B", 41.0, 61.0)], "B", PLACE) == .Some(1)
+    assert pick_window([like("A", 400.0, 60.0), like("C", 43.9, 60.0)], "B", PLACE) == .Some(1)
+    assert pick_window([like("A", 400.0, 60.0), like("B", 900.0, 60.0)], "B", PLACE) == .Some(1)
+    assert pick_window([like("A", 44.0, 60.0)], "B", PLACE) == .None
+    assert pick_window([Likeness {}], "", PLACE) == .None
+    // Two that cannot be told apart: the one in front.
+    assert pick_window([like("B", 40.0, 60.0), like("B", 40.0, 60.0)], "B", PLACE) == .Some(0)
+}
+
+test "the buttons of a title bar are known by name" {
+    assert title_button("AXCloseButton") == .Some(.Close)
+    assert title_button("AXMinimizeButton") == .Some(.Minimize)
+    assert title_button("AXZoomButton") == .Some(.Zoom)
+    assert title_button("AXFullScreenButton") == .Some(.FullScreen)
+    assert title_button("AXToolbarButton") == .None
+}
+
+test "keys go into text in these roles" {
+    for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"] { assert is_text_role(role, "") }
+    assert is_text_role("AXUnknown", "AXSearchField")
+    assert !is_text_role("AXButton", "") && !is_text_role("", "")
+}
+
+priv fn row(id: u32, pid: i32) -> WindowRow { WindowRow { id, pid, frame: PLACE, on_screen: true } }
+
+test "only windows of ordinary size count as windows of an app" {
+    assert is_window_of(row(1, 7), 7)
+    assert !is_window_of(row(1, 7), 8)
+    assert !is_window_of(WindowRow { layer: 25, ..row(1, 7) }, 7)
+    assert !is_window_of(WindowRow { alpha: 0.0, ..row(1, 7) }, 7)
+    assert !is_window_of(WindowRow { frame: place.Rect { w: 120.0, ..PLACE }, ..row(1, 7) }, 7)
+    assert !is_window_of(WindowRow { frame: place.Rect { h: 80.0, ..PLACE }, ..row(1, 7) }, 7)
+}
+
+test "the window in front leaves out Perch and everything above windows" {
+    assert top_window([WindowRow { layer: 25, ..row(1, 7) }, row(2, 99), row(3, 7), row(4, 8)], 99) == .Some(3)
+    assert top_window([row(2, 99)], 99) == .None
+}
+
+test "the answers of macOS have names" {
+    assert said(0) == .Done
+    assert said(-25204) == .Busy && said(-25202) == .Gone && said(-25211) == .NotAllowed
+    assert said(-25205) == .Refused { code: -25205 }
+    assert Said.Busy.is_silent() && Said.Gone.is_silent()
+    assert !Said.Done.is_silent() && !Said.NotAllowed.is_silent() && !said(-25205).is_silent()
+}
+
+test "a fetched window is held until it was in front twice in a row" {
+    let h = Holding {}
+    assert h.look(true) == .Wait
+    assert h.look(false) == .Raise
+    assert h.look(true) == .Wait
+    assert h.look(true) == .End
+}
+
+test "a window that does not stay in front is raised five times and then left alone" {
+    let h = Holding {}
+    for _ in 0..5 { assert h.look(false) == .Raise }
+    assert h.look(false) == .End
+}
+
+test "the keys of a menu item are drawn in the order macOS has" {
+    assert keys_text(0, "s") == "⌘S"
+    assert keys_text(7, "k") == "⌃⌥⇧⌘K"
+    assert keys_text(8, "F") == "F"
+    assert keys_text(12, "f") == "⌃F"
+    assert keys_text(0, "") == ""
+}
+
+test "a menu item is on a hot key with the same letter, or the same key without one" {
+    assert hot_key_mods(0) == 0x100 && hot_key_mods(15) == 0x1A00
+    let save = ItemKeys { key: .Some("S"), mods: .Some(1) }
+    assert is_on_keys(save, 1, 0x300, .Some("s"))
+    assert !is_on_keys(save, 1, 0x100, .Some("s"))
+    assert !is_on_keys(save, 1, 0x300, .None)
+    assert !is_on_keys(ItemKeys { key: .Some("x"), code: .Some(1), mods: .Some(0) }, 1, 0x100, .Some("s"))
+    let arrow = ItemKeys { code: .Some(123), mods: .Some(0) }
+    assert is_on_keys(arrow, 123, 0x100, .None) && is_on_keys(arrow, 123, 0x100, .Some("s"))
+    assert !is_on_keys(arrow, 124, 0x100, .None)
+    assert !is_on_keys(ItemKeys { key: .Some("s") }, 1, 0x100, .Some("s"))
+}
+
+test "what a watch gives macOS comes back whole" {
+    for event in [AxEvent.WindowCreated, AxEvent.ElementGone, AxEvent.FocusedWindow, AxEvent.MainWindow, AxEvent.TitleChanged] {
+        for writer in [0i32, 4, 65535] {
+            for tag in [0u32, 77, 0xFFFFFFFF] {
+                let .Some(context) = pack_context(writer, tag, event) else { assert false; return }
+                assert unpack_context(context) == (writer, tag, event.number())
+            }
+        }
+    }
+    assert pack_context(-1, 1, .WindowCreated) == .None
+    assert pack_context(65536, 1, .WindowCreated) == .None
+}
+
+test "a note of a watch is read back, and no other note is taken for one" {
+    let news = ax_news(mac.Note { kind: .Job, tag: 5, a: pack_news(AxEvent.WindowCreated.number(), 4711), b: 96 })
+    assert (news is .Some(n) && n.event == .WindowCreated && n.pid == 4711 && n.window is .Some(_))
+    let gone = ax_news(mac.Note { kind: .Job, a: pack_news(AxEvent.ElementGone.number(), 2147483647) })
+    assert (gone is .Some(n) && n.event == .ElementGone && n.pid == 2147483647 && n.window is .None)
+    assert ax_news(mac.Note { kind: .Picked, a: pack_news(1, 5) }) is .None
+    assert ax_news(mac.Note { kind: .Job, a: 12 }) is .None
+    assert ax_news(mac.Note { kind: .Job, a: -1 }) is .None
+}
+
+test "only browsers made from Chromium and apps with Electron have to be woken" {
+    assert has_to_be_woken("com.google.Chrome", false) && has_to_be_woken("company.thebrowser.dia", false)
+    assert has_to_be_woken("com.example.chat", true)
+    assert !has_to_be_woken("com.apple.Safari", false) && !has_to_be_woken("", false)
+}
+
+test "the three ways an app shows itself" {
+    assert app_kind(0) == .Regular && app_kind(1) == .Accessory && app_kind(2) == .Background
+}
+
+test "a text is not typed once another app is in front" {
+    assert went_on(20, 30, 10) && !went_on(20, 20, 10)
+    // A window of Perch is still closing, or macOS is between two apps.
+    assert !went_on(20, 10, 10) && !went_on(20, 0, 10)
+    // Nobody knows where it was meant to go.
+    assert !went_on(0, 30, 10)
+}

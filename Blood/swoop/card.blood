@@ -1,0 +1,33 @@
+/// Card numbers in what is typed.
+namespace swoop
+
+/// The right length, not one digit over and over, and the check digit of a card.
+priv fn is_card(digits: [u8]) -> bool {
+    let n = digits.len()
+    if n < 13 || n > 19 || digits.all({ d => d == digits[0] }) { return false }
+    let sum: u64 = 0
+    for i in 0..n {
+        let d = digits[n - 1 - i].to_u64()
+        let twice = if d > 4 { d * 2 - 9 } else { d * 2 }
+        sum += if i % 2 == 1 { twice } else { d }
+    }
+    sum % 10 == 0
+}
+
+/// Spaces and dashes may stand between the digits.
+pub fn has_card(text: str) -> bool {
+    let digits: Vec<u8> = []
+    loop (at: u64 = 0) {
+        if at >= text.len() { break }
+        let next = next_char(text, at)
+        let sign = if next == at + 1 { text.byte(at) } else { 0 }
+        if sign >= 0x30 && sign <= 0x39 {
+            digits.push(sign - 0x30)
+        } else if sign != 0x20 && sign != 0x2D {
+            if is_card(digits) { return true }
+            digits = []
+        }
+        continue(next)
+    }
+    is_card(digits)
+}

@@ -1,0 +1,36 @@
+/// Perch's settings in the user's defaults, under the names the Swift app used.
+namespace mac
+
+pub shareable extern service Defaults {
+    @objc_class("NSUserDefaults") fn cls() -> objc.ObjcClass
+    @objc("standardUserDefaults") fn standard(c: objc.ObjcClass) -> Obj
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> Obj
+    @objc("initWithSuiteName:") fn with_suite(o: Obj, name: Obj) -> Option<Obj>
+    @objc("objectForKey:") fn get(d: Obj, key: Obj) -> Option<Obj>
+    @objc("setObject:forKey:") fn put(d: Obj, o: Obj, key: Obj)
+    @objc("removeObjectForKey:") fn drop(d: Obj, key: Obj)
+    @objc("removePersistentDomainForName:") fn drop_all(d: Obj, name: Obj)
+}
+
+/// The app's own settings, or another app's when `suite` is its bundle identifier.
+pub fn defaults(suite: str = "") -> Option<Obj> needs { Defaults, Text } {
+    if suite == "" { return .Some(Defaults.standard(Defaults.cls())) }
+    let .Some(name) = ns(suite) else { return .None }
+    Defaults.with_suite(Defaults.alloc(Defaults.cls()), name)
+}
+
+pub fn saved(d: Option<Obj>, key: str) -> Option<Obj> needs { Defaults, Text } {
+    let .Some(from) = d else { return .None }
+    let .Some(k) = ns(key) else { return .None }
+    Defaults.get(from, k)
+}
+
+/// Saves `value` under `key`; `None` removes what is there.
+pub fn save(d: Option<Obj>, key: str, value: Option<Obj>) needs { Defaults, Text } {
+    let .Some(into) = d else { return }
+    let .Some(k) = ns(key) else { return }
+    match value {
+        .Some(v) => Defaults.put(into, v, k)
+        .None => Defaults.drop(into, k)
+    }
+}

@@ -1,0 +1,274 @@
+/// The editor of a sheet: the text on the left and, right of a thin rule, the answer of each line
+/// beside its first row.
+///
+/// The text view is the system's own, so typing, input methods, undo, the editing keys and VoiceOver
+/// behave as in any Mac app. The answers sit inside it, so they scroll with the text. The app reads
+/// the text when `Changed` comes, works the lines out and hands them back with `set_sheet_lines`; until
+/// then every answer moves along with its line.
+namespace mac_views
+
+/// What the editor starts with.
+pub struct EditorSpec {
+    /// What VoiceOver calls the text.
+    pub label: str = "Sheet"
+    pub columns: Columns = Columns {}
+    /// Keys the app acts on instead of the text.
+    pub keys: Vec<Key> = []
+    /// What the app adds on top of the text's own menu.
+    pub menu: Vec<Command> = []
+    /// What lines with chips are called on the clipboard.
+    pub kind: str = "com.perch.tally.lines"
+}
+
+/// The text of a sheet as its file has it, and the number of the change that made it so.
+@derive(Eq, Show)
+pub struct SheetText { pub text: str, pub version: i64 }
+
+/// The views an editor is made of. Each lives as long as the editor, which holds them.
+@derive(Copy)
+struct Desk { scroll: mac.Obj, text: mac.Obj, rule: mac.Obj, handle: mac.Obj, tip: mac.Obj, tip_text: mac.Obj }
+
+/// The name the pointer rests on.
+@derive(Copy, Eq)
+struct Rest { line: u64, at: Range }
+
+/// What an editor remembers.
+struct Sheet {
+    desk: Desk
+    columns: Columns
+    kind: str
+    menu: Vec<Command>
+    /// What is shown for each line, in the order of the lines.
+    lines: Vec<SheetLine> = []
+    /// Where each line starts, and a number for its text.
+    starts: Vec<u64> = [0]
+    sums: Vec<u64> = []
+    /// What each line was last colored for, so only lines that changed are colored again.
+    painted: Vec<u64> = []
+    /// Where the chips stand.
+    marks: Vec<u64> = []
+    /// How long the text is.
+    total: u64 = 0
+    version: i64 = 0
+    /// Names that can be finished, as they are written.
+    names: Vec<str> = []
+    /// The views beside the lines, used again from the top each time.
+    answers: Vec<mac.Obj> = []
+    rules: Vec<mac.Obj> = []
+    resting: Option<Rest> = .None
+    /// The chip the last menu was opened on.
+    asked: Option<Range> = .None
+    /// True while the editor changes the text itself, so what it puts in is not taken apart again.
+    placing: bool = false
+    /// True from a press that put the divider back until the button is let go.
+    reset: bool = false
+}
+
+/// What the editor asks of macOS.
+pub layer EditorWork = {
+    Editors, Pages, Typing, Kit, Boards, Tokens, Styles, Rows, Dividers, Fields, Faces, Later, Hovers, Touches, Kinds, PassBodies, Views, Layers, Blurs, Drawing, Metals, Pixels, Memory,
+    mac.Class, mac.Value, mac.Text, mac.Pipe, objc.Runtime, objc.BlockSys, objc.DarwinBlockRuntime
+}
+
+pub extern service Editors {
+    @objc_super("layout") fn super_layout(o: mac.Obj, c: objc.ObjcClass)
+    fn add_change(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, move Range, Option<mac.Obj>) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_finish(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, move Range, u64) -> Option<mac.Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("perch_sheet_layout") fn layout() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_sheet_entered") fn entered() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_sheet_end") fn end() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel) -> ()>
+    @c_symbol("perch_sheet_step") fn step() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_sheet_scrolled") fn scrolled() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_sheet_changed") fn changed() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_sheet_undone") fn undone() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_sheet_moved") fn moved() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_sheet_chose") fn chose() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_sheet_may") fn may() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, move Range, Option<mac.Obj>) -> bool>
+    @c_symbol("perch_sheet_finish") fn finish() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>, move Range, u64) -> Option<mac.Obj>>
+    @c_symbol("perch_sheet_key") fn key() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, objc.ObjcSel) -> bool>
+}
+
+/// The steps an editor asks for after a while.
+const PLACE: i64 = 1
+const TIP: i64 = 2
+
+/// Runs `work` on what the editor remembers, in place. macOS must not be called from inside.
+fn in_sheet<R>(home: mac.Obj, work: |mut Sheet| -> R) -> Option<R> needs { mac.Class, mac.Value, objc.Runtime } {
+    std.hot.try_with_box_mut<Sheet, R>(mac.recall(home, c"perchState").to_u64(), work)
+}
+
+fn desk_of(home: mac.Obj) -> Option<Desk> needs { mac.Class, mac.Value, objc.Runtime } { in_sheet<Desk>(home, { mut s => s.desk }) }
+
+/// The editor a view inside it belongs to. Nothing once the editor is gone.
+fn home_of(v: mac.Obj) -> Option<mac.Obj> needs { mac.Class, mac.Value, objc.Runtime } { mac.Obj.of(mac.recall(v, c"perchHome")) }
+
+@c_fn("perch_sheet_layout")
+pub fn sheet_layout(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { EditorWork } {
+        if mac.known_class(c"PerchEditor") is .Some(c) { Editors.super_layout(me, c) }
+        arrange_editor(me)
+    }
+}
+
+/// An editor that comes into a window takes the keys.
+@c_fn("perch_sheet_entered")
+pub fn sheet_entered(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { EditorWork } {
+        if mac.known_class(c"PerchEditor") is .Some(c) { Kinds.super_entered(me, c) }
+        take_keys(me)
+    }
+}
+
+@c_fn("perch_sheet_step")
+pub fn sheet_step(me: mac.Obj, _cmd: objc.ObjcSel, arg: Option<mac.Obj>) {
+    provide { EditorWork } {
+        let .Some(n) = arg else { return }
+        match mac.Value.i64_of(n) { 1 => place_rows(me), 2 => show_rested(me), _ => {} }
+    }
+}
+
+@c_fn("perch_sheet_scrolled")
+pub fn sheet_scrolled(me: mac.Obj, _cmd: objc.ObjcSel, _note: Option<mac.Obj>) {
+    provide { EditorWork } {
+        hide_tip(me)
+        step_once(me, PLACE, 0.0)
+    }
+}
+
+/// `remove` asks the editor to stop before it goes: nothing inside finds its way back to it.
+@c_fn("perch_sheet_end")
+pub fn sheet_end(me: mac.Obj, _cmd: objc.ObjcSel) {
+    provide { EditorWork } {
+        stop_listening(me)
+        drop_steps(me)
+        let .Some(d) = desk_of(me) else { return }
+        Fields.set_ear(d.text, .None)
+        let rows = in_sheet<Vec<mac.Obj>>(me, { mut s => s.answers.clone() }) ?? []
+        for v in rows {
+            drop_steps(v)
+            mac.remember(v, c"perchHome", 0)
+            let_go<Answer>(v)
+        }
+        for v in [d.text, d.handle] { mac.remember(v, c"perchHome", 0) }
+        let_go<Sheet>(me)
+    }
+}
+
+fn editor_class() -> Option<objc.ObjcClass> needs { EditorWork } {
+    if mac.known_class(c"PerchEditor") is .Some(c) { return .Some(c) }
+    let .Some(made) = start_class(Views.cls(), c"PerchEditor") else { return .None }
+    let _ = Kinds.add_plain(made, sel(c"layout"), Editors.layout(), c"v@:")
+    let _ = Kinds.add_plain(made, sel(c"viewDidMoveToWindow"), Editors.entered(), c"v@:")
+    let _ = Kinds.add_plain(made, sel(c"perchEnd"), Editors.end(), c"v@:")
+    let _ = Kinds.add_with(made, sel(c"perchStep:"), Editors.step(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchScrolled:"), Editors.scrolled(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchChose:"), Editors.chose(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"textDidChange:"), Editors.changed(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchUndone:"), Editors.undone(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"textViewDidChangeSelection:"), Editors.moved(), c"v@:@")
+    let _ = Kinds.add_command(made, sel(c"textView:doCommandBySelector:"), Editors.key(), c"B@:@:")
+    let _ = Editors.add_change(made, sel(c"textView:shouldChangeTextInRange:replacementString:"), Editors.may(), c"B@:@{_NSRange=QQ}@")
+    let _ = Editors.add_finish(made, sel(c"textView:completions:forPartialWordRange:indexOfSelectedItem:"), Editors.finish(), c"@@:@@{_NSRange=QQ}^q")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// A new editor with an empty sheet, not yet in a window. Its notes come to `box` marked `mark`:
+/// `Changed` (detail: the version), `Moved`, `Pressed`, `Chose`, `AnswerAsked`, `Dividing` and
+/// `Divided`. Nothing when macOS refuses to make it. For the loop only.
+pub fn editor(spec: EditorSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs { EditorWork } {
+    let .Some(c) = editor_class() else { return .None }
+    let .Some(text_kind) = sheet_text_class() else { return .None }
+    let home = Views.init(Views.alloc(c), objc.CgRect.zero())
+    let text = new_sheet_text(text_kind, spec.label)
+    let scroll = new_scroll(text)
+    let (rule, handle, tip) = (new_line(RULE), new_handle(), new_tip())
+    for v in [scroll, rule, handle] {
+        Views.add(home, v)
+        // The view around them holds them from here on.
+        mac.Value.release(v)
+    }
+    let desk = Desk { scroll, text, rule, handle, tip: tip.0, tip_text: tip.1 }
+    Views.add(text, desk.tip)
+    mac.Value.release(desk.tip)
+    let empty = Sheet { desk, columns: spec.columns.sound(), kind: spec.kind.clone(), menu: spec.menu.clone(), lines: [SheetLine {}], sums: line_sums(""), painted: [0] }
+    if !hold(home, move empty) { mac.Value.release(home); return .None }
+    for v in [text, handle] { mac.remember(v, c"perchHome", home.number()) }
+    tie(home, line_to(box, mark))
+    mac.remember(home, c"perchKeys", bits_of(spec.keys))
+    watch_pointer(text, true)
+    // Now that it knows what lines with chips are called, it takes them when they are dropped.
+    Typing.take_drags(text)
+    Fields.set_ear(text, .Some(home))
+    for name in UNDONE { listen(home, c"perchUndone:", name, .None) }
+    if Views.content(scroll) is .Some(clip) { listen(home, c"perchScrolled:", "NSViewBoundsDidChangeNotification", .Some(clip)) }
+    .Some(native(home))
+}
+
+/// Gives the keys to the text when its window is on the screen.
+fn take_keys(home: mac.Obj) needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return }
+    let .Some(w) = Views.window(home) else { return }
+    if Typing.seen(w) { let _ = Views.give_keys(w, .Some(d.text)) }
+}
+
+/// Puts the parts of the editor where its size wants them.
+fn arrange_editor(home: mac.Obj) needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return }
+    let size = Views.bounds(home).size
+    let whole = Spot { width: size.width, height: size.height }
+    Views.set_frame(d.scroll, whole.rect())
+    let x = divider_of(home, size.width)
+    Views.set_frame(d.rule, Spot { x, width: 1.0, ..whole }.rect())
+    Views.set_frame(d.handle, Spot { x: x - 4.0, width: 9.0, ..whole }.rect())
+    fit_text(home)
+}
+
+fn divider_of(home: mac.Obj, width: f64) -> f64 needs { mac.Class, mac.Value, objc.Runtime } {
+    (in_sheet<Columns>(home, { mut s => s.columns }) ?? Columns {}).divider(width)
+}
+
+/// Lets the text wrap at the width it has now, and puts the answers beside it again.
+fn fit_text(home: mac.Obj) needs { EditorWork } {
+    let .Some(d) = desk_of(home) else { return }
+    let .Some(box) = Typing.container(d.text) else { return }
+    let wide = (in_sheet<Columns>(home, { mut s => s.columns }) ?? Columns {}).text_width(Views.bounds(home).size.width)
+    if (Typing.size(box).width - wide).abs() > 0.5 {
+        Typing.set_size(box, objc.CgSize.new(wide, ENDLESS))
+        lay_again(d.text)
+        Typing.set_loose(d.text, true)
+        Views.set_dirty(d.text, true)
+    }
+    place_rows(home)
+}
+
+/// Gives the keys to the text. False while its window is not on the screen. For the loop only.
+pub fn focus_editor(v: Native) -> bool needs { EditorWork } {
+    let .Some(home) = v.obj() else { return false }
+    take_keys(home)
+    focused(v)
+}
+
+/// Another width for the answers: one the user chose before, or the narrow window's. For the loop
+/// only.
+pub fn set_columns(v: Native, c: Columns) needs { EditorWork } {
+    let .Some(home) = v.obj() else { return }
+    let _ = in_sheet<()>(home, { mut s => s.columns = c.sound() })
+    Typing.set_loose(home, true)
+}
+
+/// Which keys the app acts on from now on. For the loop only.
+pub fn set_editor_keys(v: Native, keys: [Key]) needs { mac.Class, mac.Value, objc.Runtime } {
+    if v.obj() is .Some(home) { mac.remember(home, c"perchKeys", bits_of(keys)) }
+}
+
+/// What the app adds to the text's menu from now on. For the loop only.
+pub fn set_commands(v: Native, menu: [Command]) needs { mac.Class, mac.Value, objc.Runtime } {
+    if v.obj() is .Some(home) { let _ = in_sheet<()>(home, { mut s => s.menu = [c.clone() for c in menu] }) }
+}
+
+/// The names Escape finishes, as they are written. macOS asks for them in the middle of a key
+/// press, so the app gives them ahead of time. For the loop only.
+pub fn set_words(v: Native, names: [str]) needs { mac.Class, mac.Value, objc.Runtime } {
+    if v.obj() is .Some(home) { let _ = in_sheet<()>(home, { mut s => s.names = [n.clone() for n in names] }) }
+}

@@ -1,0 +1,486 @@
+/// The rules of the outside: when something is read, and what a click does.
+namespace outside
+
+/// A try that failed is made again after this many seconds.
+const AGAIN: f64 = 55.0
+/// The place of the Mac is asked for at most this often, and again when it is this old.
+const PLACE_REST: f64 = 60.0
+const PLACE_AGE: f64 = 1800.0
+
+/// What is typed is saved this long after the last letter.
+const TYPING: f64 = 1.0
+
+const REFUSED: str = "Location is off for Perch in System Settings, Privacy & Security. The city below is used instead."
+const LOST: str = "Perch could not find where this Mac is. The city below is used instead."
+const CALENDAR_PRIVACY: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+
+/// The browsers that tell the address of the tab in front.
+pub const BROWSERS: [str; 2] = ["com.apple.Safari", "com.google.Chrome"]
+
+/// How wide the focus session is beside the notch.
+pub const CHIP: f64 = 70.0
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Habits(habits) => { s.habits = habits.clone(); s.settled = true }
+        .WeatherTick => s.refresh(false, p, w, mut out)
+        .RefreshWeather => s.refresh(true, p, w, mut out)
+        .Weather(answer) => s.learn_weather(answer, p, w, mut out)
+        .Located(found) => s.located(found, p, w, mut out)
+        .Named { latitude, longitude, name } => {
+            s.whereabouts.fix = .Some(Spot { query: HERE, name: name.clone(), latitude, longitude })
+            s.whereabouts.problem = .None
+            s.refresh(true, p, w, mut out)
+        }
+        .OpenWeather => out.push(.Shared(if s.sky.report is .None { .Settings { pane: "widgets" } } else { .OpenApp { path: "", bundle_id: "com.apple.weather" } }))
+        .Label { id, label } => out.push(.Label { id: id.clone(), label: label.clone() })
+        .Buttons { id, label } => {
+            out.push(.Label { id: id.clone(), label: .Some(label.clone()) })
+            if !w.demo { out.push(.ReadSwitches { all: true }) }
+        }
+        .CalendarTick => s.look_at_calendar(w, mut out)
+        .CalendarNews => s.read_in_sight(w, mut out)
+        .CalendarIs(access) => if !w.demo {
+            s.agenda.access = access
+            s.read_in_sight(w, mut out)
+        }
+        .Events { range, from, events } => {
+            s.agenda.take(range, from, events, w.here)
+            if range == .Day(.Tab) && s.slide is .None { s.open_at_hour(w.here) }
+        }
+        .OpenCalendar => s.open_calendar(mut out)
+        .OpenCalendarFromTab => {
+            if s.agenda.access == .Granted { out.push(.CloseNotch) }
+            s.open_calendar(mut out)
+        }
+        .ShowDay { seat, day } => s.show_day(seat, day, w, mut out)
+        .ShowMonth { seat, by } => match seat {
+            .Card => {
+                s.agenda.card.month = month_after(s.agenda.card.month, by)
+                s.agenda.card.busy = if w.demo && s.agenda.card.month == first_of_month(today(w)) { Agenda.demo(w.here).card.busy } else { [] }
+                s.read(.Month, w, mut out)
+            }
+            .Tab => s.agenda.tab.month = month_after(s.agenda.tab.month, by)
+        }
+        .Today => s.show_day(.Tab, today(w), w, mut out)
+        .Slide { by, start, room } => {
+            // Late in the day the line opens at its end, and the hand takes hold of what it sees.
+            if start { s.slide_from = held_slide(s.slide ?? 0.0, room) }
+            s.slide = .Some(held_slide(s.slide_from - by, room))
+        }
+        .Wheel { by, room } => s.slide = .Some(held_slide(held_slide(s.slide ?? 0.0, room) + by, room))
+        .StartFocus => s.start_focus(p, w, mut out)
+        .FocusTick => s.tick_focus(p, w, mut out)
+        .Minutes(n) => if s.session is .None { out.push(.Shared(.Set(prefs.whole(MINUTES, n)))) }
+        .NextLength => if s.session is .None { out.push(.Shared(.Set(prefs.whole(MINUTES, next_length(minutes(p)))))) }
+        .Lengths => if s.session is .None { out.push(.Menu([film.checked("${n} minutes", n == minutes(p), .Minutes(n)) for n in MORE_LENGTHS])) }
+        .FocusSettings { from_notch } => {
+            if from_notch { out.push(.CloseNotch) }
+            out.push(.Shared(.Settings { pane: "focus" }))
+        }
+        .Site { pid, address } => {
+            s.asking_site = false
+            if s.session is .Some(_) && kept_sites(p).find({ entry => is_same_site(entry, address) }) is .Some(hit) {
+                out.push(.HideApp { pid })
+                s.tell_kept_away(hit, w, mut out)
+            }
+        }
+        .AddApp => out.push(.ChooseApp)
+        .AppChosen { bundle_id } => {
+            let apps = kept_apps(p)
+            if bundle_id != "" && !apps.contains(bundle_id) {
+                apps.push(bundle_id.clone())
+                out.push(.Shared(.Set(prefs.words(APPS_KEY, apps))))
+                out.push(.NameApps(apps))
+            }
+        }
+        .RemoveApp { bundle_id } => {
+            let apps = kept_apps(p)
+            apps.retain({ id => id != bundle_id })
+            out.push(.Shared(.Set(prefs.words(APPS_KEY, apps))))
+        }
+        .AppsNamed(kept) => s.kept = kept.clone()
+        .TypeSites(text) => { s.sites = .Some(text.clone()); s.sites_at = w.now() + TYPING }
+        .SitesDone => { s.save_sites(mut out); s.sites = .None }
+        .SitesTick => if s.sites_at != 0.0 && w.now() >= s.sites_at { s.save_sites(mut out) }
+        .Press { id } => s.press(id, p, w, mut out)
+        .Flip { id } => if switch_of(id) is .Some(one) && one.sort == .System { out.push(.FlipSystem { id: id.clone() }) }
+        .SwitchesTick => out.push(.ReadSwitches { all: false })
+        .SwitchedTick => if s.look_at != 0.0 && w.now() >= s.look_at {
+            s.look_at = 0.0
+            out.push(.ReadSwitches { all: false })
+        }
+        .LookAtSwitches => out.push(.ReadSwitches { all: true })
+        .Switches(found) => if !w.demo { for one in found { s.know(one.id, one.on) } }
+        .Flipped { id, was, done } => s.tell_flipped(id, was, done, mut out)
+        .KeepAwake { minutes } => out.push(.KeepAwake { minutes })
+        .LetSleep => out.push(.LetSleep)
+        .UsageTick => out.push(.LookIdle)
+        .UsageRead(days) => if !s.usage.loaded {
+            s.usage.loaded = true
+            s.usage.days = move days
+            s.usage.track = layout.Track {}
+            s.count(p, w, mut out)
+        }
+        .UsageStuck => if s.usage.track.heard(false, w.now()) { out.push(usage_trouble("Your screen time could not be read")) }
+        .UsageSaved { well } => if s.usage.track.heard(well, w.now()) { out.push(usage_trouble("Your screen time could not be saved")) }
+        .UsageAgain => if s.usage.track.is_due(w.now()) {
+            if s.usage.loaded { s.save_usage(w, mut out) } else { s.usage.track.again = 0.0; out.push(.ReadUsage) }
+        }
+        .Idle(seconds) => if s.usage.counting { s.usage.account(seconds, is_there(w), front_path(w), w.here) }
+        .Wish(ask) => out.push(.Shared(move ask))
+    }
+    s.follow(p, w, mut out)
+}
+
+priv fn today(w: world.World) -> i64 { almanac.wall(w.here.zone, w.here.now).day }
+
+/// The displays are on and the Mac is not locked.
+priv fn is_there(w: world.World) -> bool { !w.asleep && !w.locked }
+
+priv fn front_path(w: world.World) -> str { match w.front_app() { .Some(a) => a.path.clone(), .None => "" } }
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started => {
+            s.by_location = p.flag(prefs.WEATHER_USE_LOCATION)
+            out.push(.LookAround)
+            if w.demo { return }
+            out.push(.ReadUsage)
+            if !kept_apps(p).is_empty() { out.push(.NameApps(kept_apps(p))) }
+        }
+        .Day => {
+            out.push(.LookAround)
+            s.read_in_sight(w, mut out)
+        }
+        .Front => {
+            if s.usage.counting { out.push(.LookIdle) }
+            s.meet_front(p, w, mut out)
+        }
+        .Dark => s.known.retain({ k => k.id != "dark" })
+        .Settings => {
+            let by_location = p.flag(prefs.WEATHER_USE_LOCATION)
+            if by_location != s.by_location {
+                s.by_location = by_location
+                // At once, also while the bar is away: the tile is there when it comes back.
+                if w.holds_tile([.Weather]) { s.refresh(true, p, w, mut out) }
+            }
+            s.count(p, w, mut out)
+        }
+        // The time the Mac was alone is nobody's.
+        .ScreensOn | .Wake | .Unlocked => s.usage.since = w.now()
+        .Quitting => {
+            s.save_sites(mut out)
+            s.save_usage(w, mut out)
+        }
+        _ => {}
+    }
+}
+
+/// After every message: what has come into sight is read.
+priv fn State.follow(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let was = s.sight
+    let lit = is_there(w)
+    let now = Sight {
+        weather: lit && (w.shows_tile([.Weather]) || w.card == .Some("weather"))
+        events: lit && w.shows_tile([.Events])
+        card: w.card == .Some("calendar")
+        tab: w.tab == .Some("calendar")
+        toggles: lit && w.shows_tile([.Toggles])
+        usage: lit && w.shows_tile([.ScreenTime])
+    }
+    s.sight = now
+    if now.card && !was.card { s.agenda.card = Page { events: if w.demo { s.agenda.tab.events.clone() } else { [] }, busy: if w.demo { s.agenda.card.busy.clone() } else { [] }, ..Page.at(today(w), today(w)) } }
+    // A day chosen earlier today is kept. One chosen on a day before gives way to today.
+    if now.tab && !was.tab {
+        if s.agenda.tab.chosen != today(w) { s.agenda.tab = Page.at(today(w), today(w)) } else { s.agenda.tab.month = first_of_month(s.agenda.tab.day) }
+        s.open_at_hour(w.here)
+    }
+    if (now.events && !was.events) || (now.card && !was.card) || (now.tab && !was.tab) { s.look_at_calendar(w, mut out) }
+    if now.weather { s.refresh(false, p, w, mut out) }
+    if now.toggles && !was.toggles && !w.demo { out.push(.ReadSwitches { all: true }) }
+    if now.usage && !was.usage { s.save_usage(w, mut out) }
+}
+
+// The weather.
+
+/// Asks for the weather when there is none for this place, or an old one. `force` asks anyway.
+priv fn State.refresh(mut s: State, force: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.demo || s.sky.loading || !is_there(w) { return }
+    // The weather of a guessed unit would be asked for twice. The habits come right after the start.
+    if !s.settled && !is_unit_set(p) { return }
+    let imperial = in_fahrenheit(p, s.habits)
+    let place: Option<Spot> = .None
+    if p.flag(prefs.WEATHER_USE_LOCATION) {
+        place = s.whereabouts.fix.clone()
+        if (place is .None || w.now() - s.whereabouts.fixed_at > PLACE_AGE) && w.now() - s.whereabouts.asked_at > PLACE_REST {
+            s.whereabouts.asked_at = w.now()
+            out.push(.Locate)
+        }
+    }
+    let query = city_query(p, w.here)
+    let name = match place.clone() { .Some(one) => "@${fixed(one.latitude, 2)},${fixed(one.longitude, 2)}", .None => query.clone() }
+    let key = "${name}${if imperial { "|i" } else { "|m" }}"
+    if !force {
+        if key == s.sky.fetched_for && w.now() - s.sky.fetched < GOOD_FOR { return }
+        if key == s.sky.tried_for && w.now() - s.sky.tried_at < AGAIN { return }
+    }
+    s.sky.loading = true
+    s.sky.tried_at = w.now()
+    s.sky.tried_for = key.clone()
+    // A city is looked up once.
+    if place is .None && saved_place(p) is .Some(one) && one.query == query { place = .Some(one.clone()) }
+    out.push(.Weather(Question { key, query, spot: place, imperial }))
+}
+
+priv fn saved_place(p: prefs.Table) -> Option<Spot> {
+    let .Some(text) = p.json(PLACE_KEY) else { return .None }
+    let spot = std.json.decode<Spot>(text) catch { _ => { return .None } }
+    .Some(spot)
+}
+
+priv fn State.learn_weather(mut s: State, a: Answer, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.sky.loading = false
+    if a.spot is .Some(spot) { out.push(.Shared(.Set(prefs.json(PLACE_KEY, std.json.encode(spot))))) }
+    match a.said {
+        .Found(report) => {
+            s.sky.report = .Some(report.clone())
+            s.sky.problem = .None
+            s.sky.fetched = w.now()
+            s.sky.fetched_for = a.key.clone()
+        }
+        .Failed(why) => s.fail(why, a.key)
+        .Silent => {
+            s.fail(OFFLINE, a.key)
+            s.sky.fetched = 0.0
+        }
+    }
+    // The settings may have changed on the way.
+    if s.sight.weather { s.refresh(false, p, w, mut out) }
+}
+
+/// The weather of another place is worse than none.
+priv fn State.fail(mut s: State, why: str, key: str) {
+    if s.sky.fetched_for != key { s.sky.report = .None }
+    s.sky.problem = .Some(why.clone())
+}
+
+priv fn State.located(mut s: State, found: Found, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match found {
+        .Refused => s.whereabouts.problem = .Some(REFUSED)
+        .Lost => if s.whereabouts.fix is .None { s.whereabouts.problem = .Some(LOST) }
+        .At { latitude, longitude } => {
+            // Rounded to about a kilometer: enough for the weather, and all that leaves this Mac.
+            let (x, y) = ((latitude * 100.0).round() / 100.0, (longitude * 100.0).round() / 100.0)
+            s.whereabouts.fixed_at = w.now()
+            s.whereabouts.problem = .None
+            // Still in the same place: nothing to name again, and no new forecast to fetch.
+            if s.whereabouts.fix is .Some(fix) && fix.latitude == x && fix.longitude == y { return }
+            out.push(.NamePlace { latitude: x, longitude: y })
+        }
+    }
+}
+
+// The calendar.
+
+priv fn State.look_at_calendar(mut s: State, w: world.World, mut out: Vec<Ask>) { if !w.demo { out.push(.CalendarAccess) } }
+
+priv fn State.read_in_sight(s: State, w: world.World, mut out: Vec<Ask>) {
+    if s.sight.events { s.read(.Coming, w, mut out) }
+    if s.sight.card {
+        s.read(.Day(.Card), w, mut out)
+        s.read(.Month, w, mut out)
+    }
+    if s.sight.tab { s.read(.Day(.Tab), w, mut out) }
+}
+
+priv fn State.read(s: State, range: Range, w: world.World, mut out: Vec<Ask>) {
+    if w.demo || s.agenda.access != .Granted { return }
+    let (from, to) = s.agenda.bounds(range, w.here)
+    out.push(.ReadDays { range, from, to })
+}
+
+priv fn State.open_calendar(s: State, mut out: Vec<Ask>) {
+    match s.agenda.access {
+        .NotAsked => out.push(.AskForCalendar)
+        .Denied => out.push(.Shared(.OpenAddress(CALENDAR_PRIVACY)))
+        .Granted => out.push(.Shared(.OpenApp { path: "", bundle_id: "com.apple.iCal" }))
+    }
+}
+
+priv fn State.show_day(mut s: State, seat: Seat, day: i64, w: world.World, mut out: Vec<Ask>) {
+    let events: Vec<Event> = if w.demo && day == today(w) { Agenda.demo(w.here).tab.events } else { [] }
+    match seat {
+        .Card => {
+            let month = s.agenda.card.month
+            let busy = s.agenda.card.busy.clone()
+            let page = Page.at(day, today(w))
+            if page.month == month { page.busy = busy }
+            page.events = events
+            s.agenda.card = page
+            if s.agenda.card.month != month { s.read(.Month, w, mut out) }
+        }
+        .Tab => {
+            s.agenda.tab = Page { events, ..Page.at(day, today(w)) }
+            // Where another day opens is known once its events are.
+            s.slide = .None
+            if w.demo || day == today(w) { s.open_at_hour(w.here) }
+        }
+    }
+    s.read(.Day(seat), w, mut out)
+}
+
+/// The width of an hour in the tab.
+pub const HOUR: f64 = 104.0
+
+priv fn State.open_at_hour(mut s: State, here: almanac.Here) { s.slide = .Some(first_hour(s.agenda.tab.events, s.agenda.tab.day, here).to_f64() * HOUR) }
+
+/// The line of hours ends at midnight.
+pub fn held_slide(x: f64, room: f64) -> f64 { x.min(HOUR * 24.0 - room).max(0.0) }
+
+// The focus session.
+
+/// Another timer that runs. One at a time: they share the place beside the notch.
+priv fn is_timed(w: world.World) -> bool { w.live.any({ one => one.source == "timer" || one.source == "pomodoro" || one.source == "countdown" }) }
+
+priv fn State.start_focus(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.session is .Some(_) { return }
+    if is_timed(w) { s.note = .Some(TIMER_RUNS); return }
+    s.note = .None
+    let length = (minutes(p) * 60).to_f64()
+    s.session = .Some(Session { ends: w.now() + length, length })
+    out.push(.Shared(.Publish(.Live { source: "focus", live: .Some(world.Live { source: "focus", right: CHIP }) })))
+    // What is in front when the session starts is held to the same rule as what comes later.
+    s.meet_front(p, w, mut out)
+    s.look_at_site(p, w, mut out)
+}
+
+priv fn State.tick_focus(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(one) = s.session else { return }
+    if one.left(w.now()) <= 0.0 {
+        s.session = .None
+        out.push(.Chime)
+        out.push(.Shared(.Publish(.Live { source: "focus", live: .None })))
+        out.push(.Shared(.Tell { source: "focus", symbol: "bell.fill", title: "Focus session", detail: "Time is up", seconds: 4.0 }))
+        return
+    }
+    let ticks = one.ticks + 1
+    s.session = .Some(Session { ticks, ..one })
+    if w.now() < s.told_until { out.push(.Shared(.Retell { source: "focus", detail: still_left(one, w) })) }
+    if ticks % 3 == 0 { s.look_at_site(p, w, mut out) }
+}
+
+/// Hides the app that came to the front when it is on the list.
+priv fn State.meet_front(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.session is .None { return }
+    let .Some(app) = w.front_app() else { return }
+    if app.bundle_id == "" || !kept_apps(p).contains(app.bundle_id) { return }
+    out.push(.HideApp { pid: app.pid })
+    s.tell_kept_away(if app.name == "" { "That app" } else { app.name }, w, mut out)
+}
+
+/// The address is read only while a browser is in front.
+priv fn State.look_at_site(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.asking_site || kept_sites(p).is_empty() { return }
+    let .Some(app) = w.front_app() else { return }
+    if !BROWSERS.any({ id => id == app.bundle_id }) { return }
+    s.asking_site = true
+    out.push(.ReadSite { pid: app.pid, bundle_id: app.bundle_id.clone() })
+}
+
+priv const TOLD_FOR: f64 = 5.0
+
+priv fn State.tell_kept_away(mut s: State, what: str, w: world.World, mut out: Vec<Ask>) {
+    let .Some(one) = s.session else { return }
+    s.told_until = w.now() + TOLD_FOR
+    out.push(.Shared(.Tell { source: "focus", symbol: "lock.fill", title: "${what} is blocked", detail: still_left(one, w), seconds: TOLD_FOR }))
+}
+
+priv fn still_left(one: Session, w: world.World) -> str { "${countdown(one.left(w.now()))} of focus left" }
+
+priv fn State.save_sites(mut s: State, mut out: Vec<Ask>) {
+    if s.sites_at == 0.0 { return }
+    s.sites_at = 0.0
+    if s.sites is .Some(text) { out.push(.Shared(.Set(prefs.words(SITES_KEY, read_sites(text))))) }
+}
+
+// The switches.
+
+priv fn State.know(mut s: State, id: str, on: Option<bool>) {
+    s.known.retain({ k => k.id != id })
+    s.known.push(Known { id: id.clone(), on })
+}
+
+/// A button of the tile. The button shows at once what it asks for, and then what macOS says.
+priv fn State.press(mut s: State, id: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let on = s.is_on(id, p, w)
+    match id {
+        "dnd" => {
+            out.push(.Shared(.Set(prefs.turn(DND, !on))))
+            out.push(.Shortcut(SHORTCUT))
+        }
+        "dark" | "icons" | "mic" => {
+            s.know(id, .Some(!on))
+            out.push(.Turn { id: id.clone(), on: !on })
+        }
+        "awake" => {
+            let menu: Vec<film.Entry<Msg>> = [
+                film.item("30 minutes", .KeepAwake { minutes: .Some(30) })
+                film.item("1 hour", .KeepAwake { minutes: .Some(60) })
+                film.item("Until I turn it off", .KeepAwake { minutes: .None })
+            ]
+            if on { menu.push(film.item("Turn Off", .LetSleep)) }
+            out.push(.Menu(menu))
+        }
+        "brighter" => out.push(.StepBrightness { up: true })
+        "dimmer" => out.push(.StepBrightness { up: false })
+        // These are commands of the launcher too, with their own notices.
+        "louder" => out.push(.Shared(.Run("volumeup")))
+        "quieter" => out.push(.Shared(.Run("volumedown")))
+        "mute" | "lock" => out.push(.Shared(.Run(id.clone())))
+        "wifi" => {
+            out.push(.Shared(.Run("wifi")))
+            s.look_at = w.now() + 1.5
+        }
+        _ => if switch_of(id) is .Some(_) { out.push(.FlipSystem { id: id.clone() }) }
+    }
+}
+
+priv fn State.tell_flipped(mut s: State, id: str, was: Option<bool>, done: bool, mut out: Vec<Ask>) {
+    let .Some(one) = switch_of(id) else { return }
+    let (symbol, title) = match was {
+        .None => (one.symbol.clone(), "${one.title} is not available on this Mac")
+        .Some(on) => if done { (one.symbol.clone(), "${one.title} ${if on { "off" } else { "on" }}") } else { ("exclamationmark.triangle.fill", "Could not change ${one.title}") }
+    }
+    out.push(.Shared(.Tell { source: "switch", symbol, title, detail: "", seconds: 3.5 }))
+    if was is .Some(_) { out.push(.ReadSwitches { all: true }) }
+}
+
+// The screen time.
+
+/// Counts while the switch in the settings is on. Off stops the count and keeps what was counted.
+priv fn State.count(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !s.usage.loaded || w.demo { return }
+    let wanted = p.flag(prefs.SCREEN_TIME_ENABLED)
+    if wanted == s.usage.counting { return }
+    if wanted {
+        s.usage.counting = true
+        s.usage.front = front_path(w)
+        s.usage.since = w.now()
+    } else {
+        s.save_usage(w, mut out)
+        s.usage.counting = false
+        s.usage.front = ""
+    }
+}
+
+priv fn State.save_usage(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if !s.usage.loaded || w.demo { return }
+    if s.usage.counting { s.usage.account(0.0, is_there(w), s.usage.front.clone(), w.here) }
+    s.usage.prune(w.here)
+    s.usage.track.sent()
+    out.push(.WriteUsage(s.usage.days.clone()))
+}
+
+priv fn usage_trouble(title: str) -> Ask { .Shared(world.tell("screen time", "exclamationmark.triangle", title, "Perch tries again")) }

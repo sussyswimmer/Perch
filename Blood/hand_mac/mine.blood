@@ -1,0 +1,59 @@
+/// The windows of Perch: where they take a click, and which are Swoop's own.
+namespace hand_mac
+
+pub extern service Mine {
+    @objc("windows") fn windows(app: mac.Obj) -> mac.Obj
+    @objc("trackingAreas") fn spots(view: mac.Obj) -> mac.Obj
+    @objc("options") fn options(spot: mac.Obj) -> u64
+    @objc("rect") fn rect(spot: mac.Obj) -> objc.CgRect
+}
+
+/// One window of Perch, with places that count from the bottom left of the first display.
+struct Pane {
+    number: i64 = 0
+    frame: mac_menus.Area = mac_menus.Area {}
+    seen: bool = true
+    alpha: f64 = 1.0
+    /// It lets every click through now. For a window with solid parts that only says where the pointer is.
+    turned_away: bool = false
+    /// The parts that take clicks, in the window's own places, for a window that has clear parts.
+    solid: Vec<mac_menus.Area> = []
+}
+
+/// The mark of the places that `mac_menus.Passage` has macOS watch: one for each solid part.
+priv const COMING: u64 = 0x01 | 0x80 | 0x400
+/// A window with less than this is not there for the mouse.
+priv const LEAST_ALPHA: f64 = 0.01
+
+fn area_of(r: objc.CgRect) -> mac_menus.Area { mac_menus.Area { x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height } }
+
+/// Every window of Perch, and how high the first display is. Loop only.
+fn panes_now() -> (Vec<Pane>, f64) needs { Mine, mac.Windows, mac_menus.Own, mac_menus.Basic, mac_menus.Passing, mac.Value } {
+    let app = mac.Windows.app(mac.Windows.app_cls())
+    let out: Vec<Pane> = []
+    for w in mac.items_of(.Some(Mine.windows(app))) {
+        let one = Pane {
+            number: mac_menus.Own.number(w), frame: area_of(mac.Windows.frame(w)), seen: mac_menus.Basic.visible(w)
+            alpha: mac_menus.Own.alpha(w), turned_away: mac_menus.Passing.turned_away(w)
+        }
+        if one.seen && mac_menus.Basic.content(w) is .Some(view) {
+            for spot in mac.items_of(.Some(Mine.spots(view))) { if Mine.options(spot) == COMING { one.solid.push(area_of(Mine.rect(spot))) } }
+        }
+        out.push(one)
+    }
+    let high = match mac.first_screen() { .Some((_, h)) => h, .None => 0.0 }
+    (out, high)
+}
+
+/// A click at this place, counted from the top left, would land in a window of Perch. Swoop's own are left out:
+/// they let the click through.
+fn is_mine(panes: [Pane], high: f64, own: [u32], x: f64, y: f64) -> bool {
+    let up = high - y
+    panes.any({ p => p.seen && p.alpha > LEAST_ALPHA && !is_own(own, p.number) && is_in(p.frame, x, up) && takes(p, x - p.frame.x, up - p.frame.y) })
+}
+
+priv fn is_own(own: [u32], number: i64) -> bool { own.any({ n => n.to_i64() == number }) }
+
+priv fn is_in(a: mac_menus.Area, x: f64, y: f64) -> bool { x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height }
+
+priv fn takes(p: Pane, x: f64, y: f64) -> bool { if p.solid.is_empty() { !p.turned_away } else { p.solid.any({ a => is_in(a, x, y) }) } }

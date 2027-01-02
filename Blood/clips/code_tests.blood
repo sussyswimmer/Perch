@@ -1,0 +1,23 @@
+namespace clips
+
+priv fn toned(code: str) -> str {
+    let out: Vec<str> = []
+    for line in code_lines(code, 80, 20) { for r in line { out.push("${(r.tone * 100.0).round().to_i64()}:${r.text}") } }
+    std.text.join(out, "|")
+}
+
+test "keywords, numbers, strings and comments each have their tone" {
+    assert toned("let a = 12") == "100:let|64: a = |86:12"
+    assert toned("return \"let 1\" // let 2") == "100:return|64: |72:\"let 1\"|64: |50:// let 2"
+    assert toned("letter 1.5 1.5a x1") == "64:letter |86:1.5|64: |86:1|64:.5a x1"
+    assert toned("a /* b\nc */ d") == "64:a |50:/* b|50:c */|64: d"
+    assert toned("#fff {\n# a note") == "64:#fff {|50:# a note" && toned("'it\\'s' \"open") == "72:'it\\'s'|64: \"open"
+}
+
+test "long lines are broken and only some are shown" {
+    let lines = code_lines("abcdefgh\n\tx\n\nend", 5, 3)
+    assert lines.len() == 3 && lines[0][0].text == "abcde" && lines[1][0].text == "fgh" && lines[2][0].text == "    x"
+    let words = code_lines("    let bird = wren", 14, 3)
+    assert words[0].len() == 3 && words[0][2].text == " bird =" && words[1][0].text == "wren"
+    assert code_lines("", 5, 3).is_empty() && code_lines("a\n\nb", 5, 9).len() == 3
+}

@@ -1,0 +1,96 @@
+/// Small file questions the rules all ask. Lists leave out hidden files; nothing here follows a link to
+/// another place.
+namespace cleaner
+
+/// What is in a folder, without the hidden files. A link to a folder has nothing in it.
+pub fn children(folder: str) -> Vec<str> needs { std.sys.Fs, Mac } {
+    if !is_folder(folder) { return [] }
+    let all = std.sys.Fs.list(folder) catch { _ => return [] }
+    let hidden = Mac.hidden(folder)
+    let out: Vec<str> = []
+    for one in all {
+        if one.name.starts_with(".") || one.hidden || hidden.any({ h => h == one.name }) { continue }
+        out.push(inside(folder, one.name))
+    }
+    out
+}
+
+/// False when what is in a folder may not be read.
+pub fn can_list(folder: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.list(folder) catch { _ => return false }
+    true
+}
+
+priv fn kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return .None }
+    .Some(st.kind)
+}
+
+pub fn is_folder(path: str) -> bool needs { std.sys.Fs } { kind(path) is .Some(std.sys.FileKind.Dir) }
+
+pub fn is_link(path: str) -> bool needs { std.sys.Fs } { kind(path) is .Some(std.sys.FileKind.Symlink) }
+
+pub fn modified(path: str) -> Option<std.time.Timestamp> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return .None }
+    .Some(st.modified)
+}
+
+/// The newest change to a folder or to anything right inside it. With `look_in` false only the folder
+/// itself is read, for places macOS guards, where looking in would ask the user.
+pub fn last_change(path: str, look_in: bool) -> Option<std.time.Timestamp> needs { std.sys.Fs, Mac } {
+    let newest = modified(path)
+    if !look_in { return newest }
+    for child in children(path) {
+        let date = modified(child) ?? continue
+        let later = if newest is .Some(n) { date.ns > n.ns } else { true }
+        if later { newest = .Some(date) }
+    }
+    newest
+}
+
+/// The contents of a settings file, or none when it can't be read as one.
+pub fn settings(path: str) -> Option<Plist> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { _ => return .None }
+    let p = read_plist(bytes) ?? return .None
+    if p is .Table(_) { .Some(p) } else { .None }
+}
+
+/// True when more time than this went by since.
+pub fn is_older(date: std.time.Timestamp, days: i64, now: std.time.Timestamp) -> bool {
+    now.ns - date.ns > days * 86_400_000_000_000
+}
+
+priv struct Walk { total: i64, count: u64, linked: std.Set<std.sys.FileId> }
+
+/// The room a file or a folder with everything in it takes on disk. A file with several hard links is
+/// counted once. Links to other places are not followed.
+pub fn room_of(path: str) -> i64 needs { std.sys.Fs, Mac } { provide { Stop.Never } { room_until(path) } }
+
+/// The same for a long walk, which asks now and then whether to give up, and returns what it counted so
+/// far.
+pub fn room_until(path: str) -> i64 needs { std.sys.Fs, Mac, Stop } {
+    let st = std.sys.Fs.stat(path) catch { _ => return 0 }
+    if st.kind is std.sys.FileKind.File { return Mac.room(path, st.len.to_i64()) }
+    if !(st.kind is std.sys.FileKind.Dir) { return 0 }
+    let walk = Walk { total: 0, count: 0, linked: std.Set.new() }
+    let _ = count_in(mut walk, path)
+    walk.total
+}
+
+/// False once the walk was told to stop.
+priv fn count_in(mut walk: Walk, folder: str) -> bool needs { std.sys.Fs, Mac, Stop } {
+    let all = std.sys.Fs.list(folder) catch { _ => return true }
+    for one in all {
+        let path = inside(folder, one.name)
+        walk.count += 1
+        if walk.count % 2048 == 0 && Stop.asked() { return false }
+        let st = std.sys.Fs.stat(path) catch { _ => continue }
+        if st.kind is std.sys.FileKind.Dir {
+            if !count_in(mut walk, path) { return false }
+        } else if st.kind is std.sys.FileKind.File {
+            if st.nlink > 1 { if st.file_id() is .Some(id) { if !walk.linked.insert(id) { continue } } }
+            walk.total += Mac.room(path, st.len.to_i64())
+        }
+    }
+    true
+}

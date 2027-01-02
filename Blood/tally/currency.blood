@@ -1,0 +1,75 @@
+/// Money: the signs, words and codes Tally reads, and how each currency is shown.
+namespace tally
+
+/// Signs written before or after an amount. "$$" is the US dollar.
+priv const SIGNS: [(str, str); 25] = [
+    ("$$", "USD"), ("US$$", "USD"), ("€", "EUR"), ("£", "GBP"), ("¥", "JPY"), ("₫", "VND"), ("₹", "INR")
+    ("₩", "KRW"), ("₽", "RUB"), ("₺", "TRY"), ("₱", "PHP"), ("฿", "THB"), ("₪", "ILS"), ("₴", "UAH")
+    ("₦", "NGN"), ("A$$", "AUD"), ("AU$$", "AUD"), ("C$$", "CAD"), ("CA$$", "CAD"), ("HK$$", "HKD")
+    ("S$$", "SGD"), ("NZ$$", "NZD"), ("R$$", "BRL"), ("MX$$", "MXN"), ("CN¥", "CNY")
+]
+
+/// Currency names as words. "pounds" stays a weight; "pounds sterling" is money.
+priv const WORDS: [(str, str); 26] = [
+    ("dollar", "USD"), ("dollars", "USD"), ("bucks", "USD"), ("euro", "EUR"), ("euros", "EUR"), ("yen", "JPY")
+    ("dong", "VND"), ("rupee", "INR"), ("rupees", "INR"), ("won", "KRW"), ("yuan", "CNY"), ("renminbi", "CNY")
+    ("rmb", "CNY"), ("baht", "THB"), ("peso", "MXN"), ("pesos", "MXN"), ("ruble", "RUB"), ("rubles", "RUB")
+    ("rouble", "RUB"), ("roubles", "RUB"), ("franc", "CHF"), ("francs", "CHF"), ("sterling", "GBP")
+    ("pound sterling", "GBP"), ("pounds sterling", "GBP"), ("quid", "GBP")
+]
+
+/// ISO codes taken in lower case too. Codes that are also English words ("try", "all", "cup")
+/// are left out.
+priv const EVERYDAY: str = "usd eur gbp jpy vnd cny aud cad chf hkd sgd krw inr thb nzd sek nok dkk mxn brl zar rub idr myr php twd pln czk huf ils aed sar egp ngn uah khr lak"
+
+/// The codes in everyday use, as the system lists them.
+priv const ISO: str = "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VEF VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW"
+
+/// The signs of answers. A currency that is not here shows its code.
+priv const SHOWN: [(str, str); 22] = [
+    ("USD", "$$"), ("EUR", "€"), ("GBP", "£"), ("JPY", "¥"), ("CNY", "CN¥"), ("VND", "₫"), ("INR", "₹"), ("KRW", "₩")
+    ("RUB", "₽"), ("TRY", "₺"), ("PHP", "₱"), ("THB", "฿"), ("ILS", "₪"), ("UAH", "₴"), ("NGN", "₦"), ("AUD", "A$$")
+    ("CAD", "CA$$"), ("HKD", "HK$$"), ("SGD", "S$$"), ("NZD", "NZ$$"), ("BRL", "R$$"), ("MXN", "MX$$")
+]
+
+/// Currencies shown without cents.
+priv const WHOLE: str = "JPY KRW VND CLP ISK IDR UGX PYG"
+
+priv fn paired(rows: [(str, str)]) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for (key, value) in rows { out.insert(key.clone(), value.clone()) }
+    out
+}
+
+priv const CODE_OF_SIGN: Map<str, str> = paired(SIGNS)
+priv const CODE_OF_WORD: Map<str, str> = paired(WORDS)
+priv const SIGN_OF_CODE: Map<str, str> = paired(SHOWN)
+priv fn listed(text: str) -> std.Set<str> {
+    let out = std.Set.new<str>()
+    for code in move std.text.split(text, " ") { out.insert(code) }
+    out
+}
+
+priv const EVERYDAY_CODES: std.Set<str> = listed(EVERYDAY)
+priv const ISO_CODES: std.Set<str> = listed(ISO)
+priv const WHOLE_CODES: std.Set<str> = listed(WHOLE)
+
+/// The code a sign stands for.
+priv fn code_of_sign(sign: str) -> Option<str> { CODE_OF_SIGN.lookup(sign) }
+
+/// The code a currency name in lower case stands for.
+priv fn code_of_word(word: str) -> Option<str> { CODE_OF_WORD.lookup(word) }
+
+priv fn is_iso_code(word: str) -> bool { ISO_CODES.contains(word) }
+
+priv fn is_everyday_code(word: str) -> bool { EVERYDAY_CODES.contains(word) }
+
+/// The sign an answer shows for a currency: "$$", "€", or the code and a space ("CHF ").
+pub fn currency_sign(code: str) -> str { SIGN_OF_CODE.lookup(code) ?? "$code " }
+
+/// The decimal places a currency is shown with.
+pub fn currency_places(code: str) -> u64 { if WHOLE_CODES.contains(code) { 0 } else { 2 } }
+
+pub fn Unit.money(code: str) -> Unit {
+    Unit { symbol: currency_sign(code), name: code.clone(), dims: Dims.of(.Money), scale: 1.0, currency: .Some(code.clone()) }
+}

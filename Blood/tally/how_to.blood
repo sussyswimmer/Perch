@@ -1,0 +1,48 @@
+/// The sheet How to Use shows: one sheet that uses most of what the calculator knows, answered by the
+/// calculator itself, and the clicks and keys of its window.
+namespace tally
+
+/// The example, with an empty line at its end to write on. No line holds a grouping or decimal mark,
+/// a second currency or a date that moves, so it reads the same on every Mac, and the answers come out
+/// in the Mac's own format.
+pub const EXAMPLE: str = "# Trip to Da Nang\nFlights: $$1240\nnights = 4\nhotel nights x $$180\nsubtotal\n+ 8% tax\nbeach run 5 km in miles\nJune 20 + 3 weeks\n9:30am + 2h 45m\n"
+
+/// A click or a key to know once the window is open.
+@derive(Eq, Show)
+pub struct Action {
+    title: str
+    how: str
+    /// The way in, as VoiceOver says it.
+    spoken: str
+}
+
+pub fn how_to_actions() -> Vec<Action> {
+    [
+        Action { title: "Use an answer in a line below", how: "Double-click it", spoken: "Double-click it" }
+        Action { title: "Copy an answer", how: "Hold ⌥ and double-click it", spoken: "Hold Option and double-click it" }
+        Action { title: "Show the average, count or median", how: "Click the total", spoken: "Click the total" }
+        Action { title: "Add a subtotal", how: "⌘T", spoken: "Command T" }
+        Action { title: "New sheet", how: "⌘N", spoken: "Command N" }
+    ]
+}
+
+/// A line of the example as the sheet would show it.
+pub struct ExampleLine { text: str, kind: LineKind, tokens: Vec<Span>, answer: Option<str> }
+
+pub struct Example { lines: Vec<ExampleLine>, total: Option<str> }
+
+/// The example worked out. There are no rates and no units of the user's own, so nothing kept on
+/// this Mac can change an answer.
+pub fn example(locale: Locale, now: f64, zone: time.TimeZone) -> Example {
+    let e = Engine { rates: Map.new(), format: Format { locale: locale.clone() }, definitions: Definitions.none(), now, zone: zone.clone(), seed: 0 }
+    let texts = [line.clone() for line in std.text.split(EXAMPLE, "\n") if line != ""]
+    let inputs = [LineInput { id: "$i", text: texts[i].clone() } for i in 0..texts.len()]
+    let results = e.evaluate(inputs.view_of(), Definitions.none(), { _ => .None })
+    let total: Option<str> = if e.summary(results.view_of(), .Sum) is .Some(shown) { .Some(shown.answer.clone()) } else { .None }
+    let lines: Vec<ExampleLine> = []
+    for i in 0..results.len() {
+        let r = results[i]
+        lines.push(ExampleLine { text: texts[i].clone(), kind: r.kind, tokens: r.tokens.clone(), answer: r.answer.clone() })
+    }
+    Example { lines, total }
+}

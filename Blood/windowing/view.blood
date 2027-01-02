@@ -1,0 +1,171 @@
+/// The windows of this feature: the ring at the pointer, and the pane where a window will land.
+namespace windowing
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Win { Ring, Preview }
+
+pub const RING_SIDE: f64 = 260.0
+priv const ON: film.Ground = film.GROUND
+priv const HALF: f32 = 130.0
+/// How often the settings look at the permission and at the edge tiling of macOS.
+priv const LOOK_MS: i64 = 2000
+/// Between two looks at a drag, for the step after which the pointer rests.
+priv const DRAG_MS: i64 = 50
+/// Between two looks at the permission while something needs it and no settings show.
+priv const WATCH_MS: i64 = 4000
+/// What can be seen through a dimmed pane is unknown. Its edge is mixed as if it were black.
+priv const DIMMED: film.Ground = film.Ground { color: film.BLACK }
+
+/// The ring's window is there, hidden, while the ring is on, so that it springs open at once.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.has(.Ring) {
+        let side = RING_SIDE.to_f32()
+        let origin = runner.Point.new((s.ring_at.x - RING_SIDE / 2.0).to_f32(), (s.ring_at.y - RING_SIDE / 2.0).to_f32())
+        let visible = (s.ring.drawn || s.ring_leaves != 0.0) && (s.dressed_ring || w.demo)
+        let kind = runner.WindowKind.OverlayHud { size: ui.Size { w: side, h: side }, origin: .Some(origin), visible }
+        sh.window_with(win(.Ring), "Perch", runner.WindowSpec { kind, theme: .Dark, capacity: 512 })
+    }
+    if s.has(.Preview) {
+        let f = s.preview.screen
+        let visible = (s.preview.shown || s.preview_leaves != 0.0) && (s.dressed_preview || w.demo)
+        let kind = runner.WindowKind.OverlayHud { size: ui.Size { w: f.w.to_f32(), h: f.h.to_f32() }, origin: .Some(runner.Point.new(f.x.to_f32(), f.y.to_f32())), visible }
+        sh.window_with(win(.Preview), "Perch", runner.WindowSpec { kind, theme: .Dark, capacity: 256 })
+    }
+    if s.alarm.at != 0.0 {
+        // A new number starts the timer anew.
+        let wait = ((s.alarm.at - s.alarm.from) * 1000.0).ceil().max(1.0).to_i64()
+        sh.every("windowing ${s.alarm.number}", std.time.millis(wait), wrap(.Due))
+    }
+    // The message does nothing by itself. Every turn of the loop lets the Mac half look at the permission.
+    // Nobody presses a key while the screens sleep.
+    if s.watchful && !s.in_sight && !w.asleep { sh.every("windowing watch", std.time.millis(WATCH_MS), wrap(.Look)) }
+    // A selection that is drawn with the mouse is a drag as well, and has no need of it.
+    if s.drag.moving && s.follows_drag() { sh.every("windowing drag", std.time.millis(DRAG_MS), wrap(.Look)) }
+}
+
+/// The timer of the pages "windows" and "tools", for the app to call wherever they can be seen.
+pub fn pane_timer<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    if s.in_sight && !w.asleep { sh.every("windowing look", std.time.millis(LOOK_MS), wrap(.Look)) }
+}
+
+pub fn draw<M: std.Storable>(win: Win, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    match win { .Ring => s.ring.draw(w, mut v), .Preview => s.preview.draw(p, w, mut v) }
+}
+
+priv fn even(seconds: f32) -> ui.Transition { .Curve(motion.Spring { duration: seconds, bounce: 0.0 }) }
+
+/// A box of a fixed size at a place in a stack.
+priv fn put<M: std.Storable>(mut v: ui.View<M>, key: str, x: f32, y: f32, w: f32, h: f32, look: ui.Style) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.rect("box", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(look) })
+        v.decorative()
+    }
+}
+
+/// A round box with a thin edge, in the middle of the ring.
+priv fn disc<M: std.Storable>(mut v: ui.View<M>, key: str, side: f32, fill: ui.Color, edge: ui.Color, pace: ui.Transition) {
+    put(mut v, key, HALF - side * 0.5, HALF - side * 0.5, side, side, ui.Style { bg: .Some(fill), corners: .Circle, border_w: 1.0, border: .Some(edge), transition: pace })
+}
+
+priv fn Ring.draw<M: std.Storable>(r: Ring, w: world.World, mut v: ui.View<M>) {
+    let pace = film.ease(w.still)
+    let sector: Option<u64> = if r.selection is .Some(a) { a.sector() } else { .None }
+    let middle = r.selection is .Some(_) && sector is .None
+    let look = ui.Style { opacity: if r.drawn { 1.0 } else { 0.0 }, transition: if w.still { even(0.1) } else { pace } }
+    v.stack("ring", ui.Box { w: .Fill, h: .Fill, style: v.style(look) }) { mut v =>
+        disc(mut v, "disc", 152.0, ON.fill(), ON.white(film.HAIRLINE), pace)
+        let step = motion.Token { enter: motion.Spring { duration: 0.16, bounce: 0.0 }, exit: motion.Spring { duration: 0.16, bounce: 0.0 } }
+        let strong: Vec<f32> = []
+        for i in 0..8u64 {
+            let is = if sector == .Some(i) { 1.0f32 } else { 0.0f32 }
+            strong.push(if w.still { is } else { v.spring("part $i", is, step) })
+        }
+        v.canvas_static("parts", ui.Size { w: RING_SIDE.to_f32(), h: RING_SIDE.to_f32() }) { mut c =>
+            for i in 0..8u64 {
+                let k = strong[i].clamp(0.0, 1.0)
+                let ink = ON.white(film.HAIRLINE + (1.0 - film.HAIRLINE) * k.to_f64())
+                // A little short of an eighth, so that the parts stand apart. The canvas counts with the clock.
+                let at = -(i.to_f32()) * QUARTER * 0.5
+                let half = QUARTER * 0.25 - 0.07
+                c.arc(ui.canvas.Pt.new(HALF, HALF), 56.0, at - half, at + half, ui.canvas.StrokeStyle { width: 11.0 + 5.0 * k, ink: if k >= 1.0 { film.paint(film.INK) } else { ink } })
+            }
+        }
+        if r.angle is .Some(a) {
+            let (x, y) = (HALF + (a.cos() * 68.0).to_f32(), HALF - (a.sin() * 68.0).to_f32())
+            put(mut v, "dot", x - 2.5, y - 2.5, 5.0, 5.0, ui.Style { bg: .Some(film.paint(film.WHITE, 0.9)), corners: .Circle })
+        }
+        let (fill, edge) = if middle { (film.paint(film.INK), film.paint(film.INK)) } else { (film.RAISED.fill(), film.RAISED.white(film.HAIRLINE)) }
+        disc(mut v, "middle", 50.0, fill, edge, pace)
+        if r.selection is .Some(a) {
+            v.col("sign", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: HALF - 13.0, top: HALF - 9.0 } }) { mut v =>
+                glyph(mut v, a, 26.0, 18.0, if middle { film.Ground { color: film.INK } } else { film.RAISED }, if middle { film.ON_INK } else { film.WHITE }, 1.0)
+            }
+        }
+        v.col("name", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: HALF + 98.0 - 9.0 } }) { mut v =>
+            let plate = ui.Style { pad: ui.Insets.xy(7.0, 3.0), opacity: if r.selection is .Some(_) { 1.0 } else { 0.0 }, transition: pace, ..film.pane_style(ON, film.RADIUS_XS) }
+            let font = ui.Font.sized(9.5, ui.FACE_MONO)
+            v.row("plate", ui.Box { w: .Hug, h: .Hug, style: v.style(plate) }) { mut v =>
+                v.text("text", if r.selection is .Some(a) { a.title().upper() } else { " " }, v.style(ui.Style { color: .Some(film.paint(film.INK)), font }))
+            }
+        }
+    }
+    v.decorative()
+}
+
+priv const QUARTER: f32 = 1.5707964
+
+/// A small screen with the part filled in that an action gives the window, or the sign of an action that
+/// is not a place. The place has to have this size.
+fn glyph<M: std.Storable>(mut v: ui.View<M>, a: Action, w: f32, h: f32, on: film.Ground, ink: layout.Rgb, strength: f64) {
+    v.stack("glyph", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        if a.glyph() is .Some(part) {
+            let (wide, high) = (w - 6.0, h - 6.0)
+            put(mut v, "edge", 0.0, 0.0, w, h, ui.Style { border_w: 1.0, border: .Some(on.ink(ink, strength * 0.8)) })
+            let (x, y) = (3.5 + part.x.to_f32() * wide, 3.5 + part.y.to_f32() * high)
+            put(mut v, "part", x, y, (part.w.to_f32() * wide - 1.0).max(2.0), (part.h.to_f32() * high - 1.0).max(2.0), ui.Style { bg: .Some(on.ink(ink, strength)) })
+        } else {
+            v.row("sign", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                film.glyph(mut v, "symbol", a.symbol(), ui.Size { w: 18.0, h: 18.0 }, ui.IconSpec { weight: 3u8, pt_size: 14.0 }, v.style(ui.Style { color: .Some(on.ink(ink, strength)) }))
+                v.decorative()
+            }
+        }
+    }
+    v.decorative()
+}
+
+priv fn Preview.draw<M: std.Storable>(s: Preview, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let pace = motion.Spring { duration: if w.still { 0.12 } else { 0.35 }, bounce: if w.still { 0.0 } else { 0.14 } }
+    let token = motion.Token { enter: pace, exit: pace }
+    // Under another name it has no place yet, and so it is at once where it has to be.
+    let n = s.shows
+    let x = v.spring("x $n", (s.rect.x + 6.0).to_f32(), token)
+    let y = v.spring("y $n", (s.rect.y + 6.0).to_f32(), token)
+    let wide = v.spring("w $n", (s.rect.w - 12.0).max(0.0).to_f32(), token).max(0.0)
+    let high = v.spring("h $n", (s.rect.h - 12.0).max(0.0).to_f32(), token).max(0.0)
+    let radius = p.number(prefs.RING_PREVIEW_RADIUS).to_f32()
+    v.stack("pane $n", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: if s.shown { 1.0 } else { 0.0 }, fade_enter: s.shown, transition: .Curve(pace) }) }) { mut v =>
+        put(mut v, "fill", x, y, wide, high, ui.Style { bg: .Some(film.paint(film.BLACK, 0.32)), radius, squircle: true, border_w: 2.0, border: .Some(film.paint(film.INK)) })
+        put(mut v, "line", x + 2.0, y + 2.0, (wide - 4.0).max(0.0), (high - 4.0).max(0.0), ui.Style { radius: (radius - 2.0).max(0.0), squircle: true, border_w: 1.0, border: .Some(DIMMED.veil(film.WHITE, film.HAIRLINE)) })
+    }
+    v.decorative()
+}
+
+/// For pictures: the ring with an action chosen and the pointer on its way at `angle`.
+pub fn demo_ring(action: Option<Action>, angle: Option<f64>) -> State {
+    State { on: true, ring: Ring { shown: true, drawn: true, selection: action, angle }, ring_at: place.Point { x: RING_SIDE / 2.0, y: RING_SIDE / 2.0 } }
+}
+
+/// For pictures: the pane for the left half of a display, with a gap.
+pub fn demo_preview() -> State {
+    let screen = place.Rect { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 }
+    State { preview: Preview { shown: true, rect: Action.Left.frame(screen, 10.0) ?? screen, screen, shows: 1 } }
+}
+
+/// For pictures of the settings: what this Mac would say there. `warned` has every line that warns.
+pub fn demo_settings(warned: bool) -> State {
+    let screen = place.Rect { x: 0.0, y: 0.0, w: 760.0, h: 2400.0 }
+    State {
+        known: true, in_sight: true, may: May { trusted: !warned, edge: Edge { exists: true, on: warned }, globe: if warned { 2 } else { 0 } }
+        preview: Preview { shown: true, screen }, apps: [Named { id: "com.apple.Safari", name: "Safari", path: "/Applications/Safari.app" }]
+    }
+}

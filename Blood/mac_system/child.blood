@@ -1,0 +1,206 @@
+/// Programs that stay open beside Perch: helpers, watchers, and what Perch starts and forgets.
+///
+/// For a program that runs to its end while a worker waits, see run.blood.
+namespace mac_system
+
+pub shareable extern service Tasks {
+    @objc_class("NSTask") fn cls() -> objc.ObjcClass
+    @objc("new") fn make(c: objc.ObjcClass) -> mac.Obj
+    @objc("setExecutableURL:") fn set_program(t: mac.Obj, url: mac.Obj)
+    @objc("setArguments:") fn set_arguments(t: mac.Obj, list: mac.Obj)
+    @objc("setEnvironment:") fn set_environment(t: mac.Obj, table: mac.Obj)
+    @objc("setCurrentDirectoryURL:") fn set_folder(t: mac.Obj, url: mac.Obj)
+    @objc("setStandardInput:") fn set_input(t: mac.Obj, from: mac.Obj)
+    @objc("setStandardOutput:") fn set_output(t: mac.Obj, to: mac.Obj)
+    @objc("setStandardError:") fn set_complaints(t: mac.Obj, to: mac.Obj)
+    @objc("launchAndReturnError:") fn launch(t: mac.Obj, mut error: Option<mac.Obj>) -> bool
+    @objc("processIdentifier") fn pid(t: mac.Obj) -> i32
+    @objc("isRunning") fn running(t: mac.Obj) -> bool
+    @objc("terminationStatus") fn status(t: mac.Obj) -> i32
+    @objc("terminate") fn terminate(t: mac.Obj)
+    @objc_class("NSFileHandle") fn file_cls() -> objc.ObjcClass
+    @objc("fileHandleWithNullDevice") fn nowhere(c: objc.ObjcClass) -> mac.Obj
+    @objc_class("NSPipe") fn pipe_cls() -> objc.ObjcClass
+    @objc("fileHandleForReading") fn reading(pipe: mac.Obj) -> mac.Obj
+    @objc("fileHandleForWriting") fn writing(pipe: mac.Obj) -> mac.Obj
+    @objc("fileDescriptor") fn number(file: mac.Obj) -> i32
+    @objc("closeAndReturnError:") fn close(file: mac.Obj, error: Option<mac.Obj>) -> bool
+    @objc_class("NSProcessInfo") fn info_cls() -> objc.ObjcClass
+    @objc("processInfo") fn info(c: objc.ObjcClass) -> mac.Obj
+    @objc("environment") fn environment(i: mac.Obj) -> mac.Obj
+    @objc("localizedDescription") fn reason(error: mac.Obj) -> Option<mac.Obj>
+    fn write(fd: i32, @ptr bytes: [u8], n: std.ffi.CSize) -> i64 = "write"
+    fn read(fd: i32, @ptr mut into: [u8], n: std.ffi.CSize) -> i64 = "read"
+}
+
+/// A program that runs beside Perch. Copies name the same one. End it with `Child.end`.
+@derive(Copy, Eq)
+pub struct Child {
+    priv task: mac.Obj
+    pub pid: i32
+    /// The pipes to and from it, when it was started with them.
+    priv feed: Option<mac.Obj>
+    priv answers: Option<mac.Obj>
+}
+
+/// How a program is to be started.
+pub struct Start {
+    pub program: str
+    pub args: Vec<str> = []
+    /// Names and values to add to Perch's own environment, or, with `only`, all it gets.
+    pub environment: Vec<(str, str)> = []
+    pub only: bool = false
+    pub folder: str = ""
+    /// Whether Perch will write to it. The program sees the end of that pipe when Perch ends,
+    /// however Perch ends, so a helper can quit by itself.
+    pub feed: bool = false
+    /// Whether Perch will read what it writes. Otherwise that goes nowhere.
+    pub answers: bool = false
+}
+
+/// Starts a program. Gives it, or why macOS did not start it.
+pub fn start_child(how: Start) -> std.Result<Child, str> needs { Tasks, mac.Pipe, mac.Class, Basic } {
+    mac.pooled({ || start_now(how) })
+}
+
+/// Starts a program that Perch does not follow: it outlives Perch. False when it did not start.
+pub fn start_and_forget(program: str, args: [str]) -> bool needs { Tasks, mac.Pipe, mac.Class, Basic } {
+    match start_child(Start { program: program.clone(), args: args.to_vec() }) {
+        .Ok { value } => { value.end(); true }
+        .Err { .. } => false
+    }
+}
+
+priv fn start_now(how: Start) -> std.Result<Child, str> needs { Tasks, mac.Pipe, mac.Class, Basic } {
+    let .Some(program) = mac.file_url(how.program) else { return .Err { error: "" } }
+    let task = Tasks.make(Tasks.cls())
+    Tasks.set_program(task, program)
+    Tasks.set_arguments(task, mac.array_of([o for a in how.args if mac.ns(a) is .Some(o)]))
+    if how.only || !how.environment.is_empty() { Tasks.set_environment(task, surroundings(how)) }
+    if how.folder != "" && mac.file_url(how.folder) is .Some(folder) { Tasks.set_folder(task, folder) }
+    let child = Child { task, pid: 0, feed: pipe_if(how.feed), answers: pipe_if(how.answers) }
+    child.connect()
+    let error: Option<mac.Obj> = .None
+    if Tasks.launch(task, mut error) {
+        child.pid = Tasks.pid(task)
+        child.close_far_ends()
+        return .Ok { value: child }
+    }
+    let why = match error { .Some(e) => mac.str_of(Tasks.reason(e)), .None => "" }
+    child.end()
+    .Err { error: why }
+}
+
+priv fn pipe_if(wanted: bool) -> Option<mac.Obj> needs { Tasks } {
+    if wanted { .Some(Tasks.make(Tasks.pipe_cls())) } else { .None }
+}
+
+/// Perch's own environment with the names of `how` on top, or only those.
+priv fn surroundings(how: Start) -> mac.Obj needs { Tasks, Basic } {
+    let table = mac.Value.new_dict(mac.Value.dict_cls())
+    if !how.only {
+        let own = Tasks.environment(Tasks.info(Tasks.info_cls()))
+        for key in mac.items_of(.Some(mac.Value.keys(own))) {
+            if mac.Value.get(own, key) is .Some(value) { mac.Value.put(table, value, key) }
+        }
+    }
+    for (name, value) in how.environment {
+        if mac.ns(name) is .Some(k) && mac.ns(value) is .Some(v) { mac.Value.put(table, v, k) }
+    }
+    table
+}
+
+priv const F_SETFD: i32 = 2
+priv const F_SETFL: i32 = 4
+priv const F_SETNOSIGPIPE: i32 = 73
+priv const NONBLOCK: i32 = 4
+
+priv fn Child.connect(c: Child) needs { Tasks, mac.Pipe } {
+    let nowhere = Tasks.nowhere(Tasks.file_cls())
+    Tasks.set_input(c.task, c.feed ?? nowhere)
+    Tasks.set_output(c.task, c.answers ?? nowhere)
+    Tasks.set_complaints(c.task, nowhere)
+    if c.feed is .Some(pipe) {
+        // No program but this one may hold the pipe open, and a helper that died must not end Perch.
+        let fd = Tasks.number(Tasks.writing(pipe))
+        let _ = mac.Pipe.control(fd, F_SETFD, 1) catch { _ => 0 }
+        let _ = mac.Pipe.control(fd, F_SETNOSIGPIPE, 1) catch { _ => 0 }
+    }
+    if c.answers is .Some(pipe) {
+        let fd = Tasks.number(Tasks.reading(pipe))
+        let _ = mac.Pipe.control(fd, F_SETFD, 1) catch { _ => 0 }
+        let _ = mac.Pipe.control(fd, F_SETFL, NONBLOCK) catch { _ => 0 }
+    }
+}
+
+/// The child has its own copies of its ends. While Perch held them too, neither side would notice
+/// that the other is gone.
+priv fn Child.close_far_ends(c: Child) needs { Tasks } {
+    if c.feed is .Some(pipe) { let _ = Tasks.close(Tasks.reading(pipe), .None) }
+    if c.answers is .Some(pipe) { let _ = Tasks.close(Tasks.writing(pipe), .None) }
+}
+
+/// Still running?
+pub fn Child.runs(c: Child) -> bool needs { Tasks } { Tasks.running(c.task) }
+
+/// Its exit status once it has ended.
+pub fn Child.ended(c: Child) -> Option<i64> needs { Tasks } {
+    // Asking a running program for its status is an error that ends Perch.
+    if Tasks.running(c.task) { .None } else { .Some(Tasks.status(c.task).to_i64()) }
+}
+
+/// Asks it to end.
+pub fn Child.stop(c: Child) needs { Tasks } { if Tasks.running(c.task) { Tasks.terminate(c.task) } }
+
+/// Set on the program once the pipe to it is closed: asking a closed pipe for its number ends Perch.
+priv const HUNG_UP: std.ffi.CStr = c"perchHungUp"
+
+/// Writes all of `bytes` to it. False when it no longer listens or after `hang_up`. Waits when the program is slow
+/// to read more than about 64 KB, so long texts belong on a worker.
+pub fn Child.tell(c: Child, bytes: [u8]) -> bool needs { Tasks, mac.Class, mac.Value } {
+    let .Some(pipe) = c.feed else { return false }
+    if mac.recall(c.task, HUNG_UP) != 0 { return false }
+    let fd = Tasks.number(Tasks.writing(pipe))
+    let done = 0u64
+    while done < bytes.len() {
+        let rest = bytes[done..bytes.len()]
+        let wrote = Tasks.write(fd, rest, std.ffi.CSize.from_u64(rest.len()))
+        if wrote <= 0 { return false }
+        done += wrote.to_u64()
+    }
+    true
+}
+
+/// Closes the pipe to it, which tells a helper to quit.
+pub fn Child.hang_up(c: Child) needs { Tasks, mac.Class, mac.Value } {
+    let .Some(pipe) = c.feed else { return }
+    mac.remember(c.task, HUNG_UP, 1)
+    let _ = Tasks.close(Tasks.writing(pipe), .None)
+}
+
+/// The descriptor to watch for its answers, or -1.
+pub fn Child.answers_fd(c: Child) -> i32 needs { Tasks } {
+    match c.answers { .Some(pipe) => Tasks.number(Tasks.reading(pipe)), .None => -1 }
+}
+
+/// What it has written since the last call; never waits. None once it closed its output.
+pub fn Child.hear(c: Child) -> Option<Vec<u8>> needs { Tasks } {
+    let fd = c.answers_fd()
+    let out: Vec<u8> = []
+    if fd < 0 { return .None }
+    loop {
+        let part: Vec<u8> = [0u8 for _ in 0..16384]
+        let got = Tasks.read(fd, mut part, std.ffi.CSize.from_u64(16384))
+        if got == 0 && out.is_empty() { return .None }
+        if got <= 0 { return .Some(out) }
+        out.append_cloned(part.slice(0, got.to_u64()))
+    }
+}
+
+/// Lets go of the program and closes the pipes. It goes on by itself when it still runs.
+pub fn Child.end(c: Child) needs { Tasks, mac.Class, mac.Value } {
+    c.hang_up()
+    if c.answers is .Some(pipe) { let _ = Tasks.close(Tasks.reading(pipe), .None) }
+    mac.Value.release(c.task)
+    for pipe in [c.feed, c.answers] { if pipe is .Some(o) { mac.Value.release(o) } }
+}

@@ -1,0 +1,163 @@
+namespace daylight
+
+/// A timer that goes a second at a time, in UTC from 2026-06-01 09:00.
+struct Bench {
+    timer: Pomodoro
+    t: std.time.Timestamp
+    out: Vec<PomodoroAsk> = []
+}
+
+fn bench(settings: PomodoroSettings) -> Bench {
+    let t = utc("2026-06-01 09:00:00")
+    Bench { timer: Pomodoro.open(settings, PomodoroDay {}, time.TimeZone.utc(), t), t }
+}
+
+fn Bench.toggle(mut b: Bench) { b.timer.toggle(false, b.t, mut b.out) }
+
+/// Lets `seconds` pass with a tick at each.
+fn Bench.pass(mut b: Bench, seconds: i64) {
+    for _ in 0..seconds {
+        b.t = std.time.Timestamp { ns: b.t.ns + 1_000_000_000 }
+        b.timer.tick(time.TimeZone.utc(), b.t, mut b.out)
+    }
+}
+
+const SHORT: PomodoroSettings = PomodoroSettings { focus: 2, short_break: 1, long_break: 3, cycle: 2 }
+
+test "it is ready with the minutes of a focus session" {
+    let b = bench(PomodoroSettings {})
+    assert (b.timer.title(), b.timer.clock(), b.timer.progress()) == ("Ready", "25:00", 0.0)
+    assert (b.timer.button(), b.timer.menu_button(), b.timer.skip_button()) == ("Start the timer", "Start", "Skip to Break")
+    assert b.timer.dots() == (4, 0)
+    assert b.timer.today == PomodoroDay { day: "2026-06-01" }
+}
+
+test "it counts down, and a pause keeps what is left" {
+    let b = bench(PomodoroSettings {})
+    b.toggle()
+    b.pass(61)
+    assert (b.timer.title(), b.timer.clock(), b.timer.button()) == ("Focus", "23:59", "Pause the timer")
+    b.toggle()
+    assert !b.timer.running
+    b.pass(500)
+    assert b.timer.clock() == "23:59"
+    assert b.timer.today.focus_time() == "0:01"
+    assert read_pomodoro_day(match b.out[0] { .SaveDay { json } => json, _ => "" }) == b.timer.today
+    b.toggle()
+    b.pass(1)
+    assert b.timer.clock() == "23:58"
+}
+
+test "after focus comes a break, and after the last session of a cycle a long one" {
+    let b = bench(SHORT)
+    b.toggle()
+    b.pass(120)
+    assert (b.timer.title(), b.timer.running, b.timer.done) == ("Break", true, 1)
+    assert b.out.contains(.Play { sound: "Chime", volume: 0.7 })
+    assert b.timer.dots() == (2, 1)
+    b.pass(60)
+    // Focus waits for a click.
+    assert (b.timer.title(), b.timer.running) == ("Ready", false)
+    b.toggle()
+    b.pass(120)
+    assert (b.timer.title(), b.timer.clock(), b.timer.done) == ("Long break", "3:00", 2)
+    assert b.timer.dots() == (2, 0)
+    assert b.timer.today.line() == "Sessions: 2   Focus: 4 min"
+}
+
+test "it stops between phases when it is told to" {
+    let b = bench(PomodoroSettings { auto_break: false, auto_focus: true, ..SHORT.clone() })
+    b.toggle()
+    b.pass(120)
+    assert (b.timer.title(), b.timer.running) == ("Break", false)
+    b.toggle()
+    b.pass(60)
+    assert (b.timer.title(), b.timer.running) == ("Focus", true)
+}
+
+test "a skip moves on without counting, and a reset starts the cycle over" {
+    let b = bench(SHORT)
+    b.toggle()
+    b.pass(120)
+    b.timer.skip()
+    assert (b.timer.title(), b.timer.running) == ("Ready", false)
+    b.timer.skip()
+    assert (b.timer.title(), b.timer.skip_button(), b.timer.today.sessions) == ("Break", "Skip to Focus", 1)
+    b.timer.reset()
+    assert (b.timer.title(), b.timer.done) == ("Ready", 0)
+}
+
+test "it does not start while a focus session runs, but it can be paused" {
+    let b = bench(PomodoroSettings {})
+    b.timer.toggle(true, b.t, mut b.out)
+    assert !b.timer.running
+    b.toggle()
+    b.timer.toggle(true, b.t, mut b.out)
+    assert !b.timer.running
+}
+
+test "time the Mac slept is off the clock, not added to the focus of the day" {
+    let b = bench(PomodoroSettings {})
+    b.toggle()
+    b.t = at_unix(unix(b.t) + 600)
+    b.timer.tick(time.TimeZone.utc(), b.t, mut b.out)
+    assert b.timer.clock() == "15:00"
+    assert b.timer.today.focus_seconds == 5.0
+}
+
+test "the count of the day starts again after midnight" {
+    let b = bench(PomodoroSettings {})
+    b.t = utc("2026-06-01 23:59:58")
+    b.toggle()
+    b.pass(4)
+    assert b.timer.today == PomodoroDay { day: "2026-06-02", focus_seconds: 3.0 }
+}
+
+test "the count of the day goes on when it was saved in another calendar" {
+    let t = utc("2026-06-01 23:59:58")
+    // The same day as the Swift app saves it on a Mac set to the Buddhist, and to the Japanese calendar.
+    for (day, next) in [("2569-06-01", "2569-06-02"), ("0008-06-01", "0008-06-02")] {
+        let saved = PomodoroDay { day: day.clone(), sessions: 3, focus_seconds: 4_500.0 }
+        let b = Bench { timer: Pomodoro.open(PomodoroSettings {}, saved, time.TimeZone.utc(), t), t }
+        assert b.timer.today == saved
+        b.toggle()
+        b.pass(4)
+        assert b.timer.today == PomodoroDay { day: next.clone(), focus_seconds: 3.0 }
+    }
+}
+
+test "new minutes count for a phase that has not started yet" {
+    let b = bench(PomodoroSettings {})
+    b.timer.change(PomodoroSettings { focus: 50 }, mut b.out)
+    assert b.timer.clock() == "50:00"
+    assert b.out.len() == 1
+    b.timer.change(PomodoroSettings { focus: 50 }, mut b.out)
+    assert b.out.len() == 1
+    b.toggle()
+    b.timer.change(PomodoroSettings { focus: 10 }, mut b.out)
+    assert b.timer.clock() == "50:00"
+}
+
+test "a cycle of no sessions counts as one" {
+    let b = bench(PomodoroSettings { cycle: 0, ..SHORT.clone() })
+    b.toggle()
+    b.pass(120)
+    assert b.timer.title() == "Long break"
+    assert b.timer.dots() == (1, 0)
+}
+
+test "settings are read whole or not at all" {
+    let s = PomodoroSettings { focus: 50, sound: "Bowl", volume: 0.25 }
+    assert read_pomodoro_settings(std.json.encode(s)) == s
+    for text in ["", "{}", "{\"focus\": 50}", std.text.replace(std.json.encode(s), "50", "50.5"), std.text.replace(std.json.encode(s), "true", "1")] {
+        assert read_pomodoro_settings(text) == PomodoroSettings {}
+    }
+    assert read_pomodoro_day("{\"day\":\"2026-06-01\",\"sessions\":3,\"focusSeconds\":61.5}") == PomodoroDay { day: "2026-06-01", sessions: 3, focus_seconds: 61.5 }
+    assert read_pomodoro_day("{\"day\":\"2026-06-01\",\"sessions\":3}") == PomodoroDay {}
+}
+
+test "the settings name their numbers" {
+    let s = PomodoroSettings {}
+    assert [s.focus_line(), s.short_break_line(), s.long_break_line(), s.cycle_line()] == ["Focus: 25 min", "Short break: 5 min", "Long break: 15 min", "Sessions before a long break: 4"]
+    assert PomodoroDay { focus_seconds: 3_900.0 }.focus_time() == "1:05"
+}

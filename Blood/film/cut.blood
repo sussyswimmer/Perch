@@ -1,0 +1,28 @@
+/// Something that cuts what is in it to the round shape of a pane, with an edge over all of it.
+namespace film
+
+/// How it is cut, and its edge. `over` is the edge while the pointer is there.
+pub struct Cut {
+    pub radius: f32
+    pub edge: ui.Color
+    pub over: Option<ui.Color> = Option.None
+    pub wide: f32 = 1.0
+    pub fill: Option<ui.Color> = Option.None
+    /// `.Hug` where the content gives the size.
+    pub size: ui.Sizing = .Fill
+}
+
+/// Draws `body` cut to its place, and the edge over it. `ui` cuts along a circle only, never along the
+/// fuller corner of a pane, so fill and edge keep to the circle too: with the fuller one the edge would
+/// be cut away at the corners, or lie beside what it encloses. Call it in a stack of the size wanted;
+/// what is drawn there afterwards lies over the edge.
+pub fn cut<M>(mut v: ui.View<M>, c: Cut, body: |mut ui.View<M>| -> ()) {
+    let shape = ui.Style { bg: c.fill, radius: c.radius, clip_children: true }
+    v.stack("cut", ui.Box { w: c.size, h: c.size, style: v.style(shape) }) { mut v => body(mut v) }
+    let line = ui.Style { radius: c.radius, border_w: c.wide, border: .Some(c.edge), hover_border: c.over, transition: ease() }
+    v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(line) })
+    v.decorative()
+}
+
+/// White at `alpha` over a picture, whatever color that has there.
+pub fn over_picture(alpha: f64) -> ui.Color { Ground { color: layout.Rgb.grey(0.5), solid: false }.veil(WHITE, alpha) }

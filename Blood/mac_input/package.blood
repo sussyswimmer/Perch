@@ -1,0 +1,26 @@
+/// Keyboard, pointer and event taps, as Perch asks macOS for them.
+Package {
+    name: "mac_input"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "prefs" }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "perch_input_*", "pthread_*", "sched_yield", "usleep", "clock_gettime_nsec_np",
+            "CFRunLoopTimer*", "CFRunLoopAddTimer", "CFAbsoluteTimeGetCurrent",
+            "CGEvent*", "IsSecureEventInputEnabled", "AXIsProcessTrusted",
+            "NSEvent", "eventWithCGEvent:", "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "subtype", "data1", "type", "modifierFlags", "windowNumber", "keyCode", "isARepeat", "buttonNumber",
+            "mouseLocation", "scrollingDeltaX", "scrollingDeltaY", "hasPreciseScrollingDeltas", "isDirectionInvertedFromDevice",
+            "addGlobalMonitorForEventsMatchingMask:handler:", "addLocalMonitorForEventsMatchingMask:handler:", "removeMonitor:", "_Block_copy",
+            "CGWarpMouseCursorPosition", "CGAssociateMouseAndMouseCursorPosition", "CGMainDisplayID", "CGDisplayHideCursor", "CGDisplayShowCursor", "@indirect",
+            "TISCopyCurrentASCIICapableKeyboardLayoutInputSource", "TISGetInputSourceProperty", "kTISPropertyUnicodeKeyLayoutData", "CFDataGetBytePtr",
+            "LMGetKbdType", "UCKeyTranslate", "CopySymbolicHotKeys",
+            "GetApplicationEventTarget", "InstallEventHandler", "RemoveEventHandler", "RegisterEventHotKey", "UnregisterEventHotKey", "GetEventParameter",
+            "NXOpenEventStatus", "NXCloseEventStatus", "IOHIDGetAccelerationWithKey", "IOHIDSetAccelerationWithKey",
+        ]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "IOKit"] }
+    }
+}

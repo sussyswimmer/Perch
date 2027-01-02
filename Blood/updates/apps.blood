@@ -1,0 +1,156 @@
+/// Updates for the apps in Applications, from three places: the address a Sparkle app reads its own
+/// updates from, the App Store and Homebrew. Nothing here downloads or installs an app.
+namespace updates
+
+/// Seconds for one answer, from the start to the last byte.
+pub const ANSWER_TIME: f64 = 10.0
+/// Questions under way at a time, and those to one server.
+pub const AT_ONCE: u64 = 6
+pub const AT_ONE_SERVER: u64 = 2
+
+@derive(Copy, Eq, Show)
+pub enum Source { Sparkle, AppStore, Homebrew }
+
+/// What the check needs to know about one app.
+@derive(Eq, Show)
+pub struct Probe {
+    pub path: str
+    pub name: str
+    pub bundle_id: str
+    /// The version for people (CFBundleShortVersionString).
+    pub short: str
+    /// The build number (CFBundleVersion).
+    pub build: Option<str> = Option.None
+    /// The address of its appcast, as `feed_address` gives it.
+    pub feed: Option<str> = Option.None
+    pub from_store: bool = false
+    /// Its name in Homebrew, when Homebrew put it there.
+    pub cask: Option<str> = Option.None
+}
+
+@derive(Eq, Show)
+pub struct AppUpdate {
+    pub path: str
+    pub name: str
+    pub installed: str
+    pub latest: str
+    pub source: Source
+    /// Its number in the App Store.
+    pub store_id: Option<i64> = Option.None
+    pub cask: Option<str> = Option.None
+}
+
+/// A question about one app.
+@derive(Eq, Show)
+pub enum Ask {
+    /// Nobody to ask.
+    Nobody
+    /// Homebrew answers for all of its apps at once.
+    Brew
+    Store { url: str }
+    Feed { url: str }
+}
+
+pub fn Source.title(s: Source) -> str {
+    match s {
+        .Sparkle => "Its own updater"
+        .AppStore => "App Store"
+        .Homebrew => "Homebrew"
+    }
+}
+
+/// The address to read from the SUFeedURL of an app. Plain http is asked over https instead: every
+/// appcast that matters answers there too. Any other kind of address is none.
+pub fn feed_address(written: str) -> Option<str> {
+    let address = Address.read(trim_blanks(written))?
+    match address.scheme {
+        "https" => .Some(address.text)
+        "http" => address.over_https()
+        _ => .None
+    }
+}
+
+/// The question to the App Store about the app with this identifier.
+pub fn store_address(bundle_id: str) -> str {
+    let out = "https://itunes.apple.com/lookup"
+    push_query(mut out, "bundleId", bundle_id)
+    push_query(mut out, "entity", "macSoftware")
+    out
+}
+
+/// Whom to ask about an app. One that Homebrew put there is asked of Homebrew only.
+pub fn Probe.ask(p: Probe) -> Ask {
+    if p.cask.is_some() { return .Brew }
+    if p.from_store { return .Store { url: store_address(p.bundle_id) } }
+    if p.feed is .Some(url) { .Feed { url: url.clone() } } else { .Nobody }
+}
+
+/// What an appcast says about an app. `status` is the answer of the server; only 200 counts.
+pub fn from_feed(p: Probe, status: i64, data: [u8], macos: (i64, i64, i64)) -> Option<AppUpdate> {
+    if status != 200 { return .None }
+    let found = newest(data, macos)?
+    // Sparkle compares the app's build number with sparkle:version; the short version is for people.
+    let behind = if found.version is .Some(version) && p.build is .Some(build) {
+        compare(build, version)
+    } else {
+        compare(p.short, found.short ?? found.version ?? p.short)
+    }
+    if !(behind is .Less) { return .None }
+    .Some(AppUpdate { path: p.path.clone(), name: p.name.clone(), installed: p.short.clone(), latest: found.short ?? found.version ?? "", source: .Sparkle })
+}
+
+/// What the App Store says about an app.
+pub fn from_store(p: Probe, data: [u8]) -> Option<AppUpdate> {
+    let results = objects_at(read_json(data)?, "results")
+    if results.is_empty() { return .None }
+    let latest = text_at(results[0], "version")?
+    if !(compare(p.short, latest) is .Less) { return .None }
+    let store_id = whole_at(results[0], "trackId")
+    .Some(AppUpdate { path: p.path.clone(), name: p.name.clone(), installed: p.short.clone(), latest, source: .AppStore, store_id })
+}
+
+/// What Homebrew says about its apps. `output` is what `outdated_command(true)` printed.
+pub fn from_brew(probes: [Probe], output: str) -> Vec<AppUpdate> {
+    let packages: Vec<BrewPackage> = [p.clone() for p in outdated(output) if p.cask]
+    let out: Vec<AppUpdate> = []
+    for probe in probes {
+        let .Some(cask) = probe.cask.clone() else { continue }
+        let .Some(package) = packages.find({ p => same_text(p.name, cask) }) else { continue }
+        out.push(AppUpdate {
+            path: probe.path.clone(), name: probe.name.clone(), installed: package.installed.clone(), latest: package.latest.clone()
+            source: .Homebrew, cask: .Some(cask)
+        })
+    }
+    out
+}
+
+/// The list as it shows: by name, in the Finder's order (`order`).
+pub fn sort_updates(mut list: Vec<AppUpdate>, order: (str, str) -> std.Ordering) { list.sort_by({ a, b => order(a.name, b.name) }) }
+
+/// The page of an app in the App Store.
+pub fn AppUpdate.store_page(u: AppUpdate) -> Option<str> { .Some("macappstore://apps.apple.com/app/id${u.store_id?}") }
+
+/// The button of a row. It opens the app, so that it offers its own update; opens the App Store; or asks
+/// before Homebrew runs.
+pub fn AppUpdate.action_title(u: AppUpdate) -> str {
+    match u.source {
+        .Sparkle => "Open ${u.name}"
+        .AppStore => "App Store"
+        .Homebrew => "Update…"
+    }
+}
+
+priv fn demo(name: str, installed: str, latest: str, source: Source) -> AppUpdate {
+    AppUpdate { path: "/Applications/${name}.app", name: name.clone(), installed: installed.clone(), latest: latest.clone(), source }
+}
+
+/// The list of the pictures and the demo.
+pub fn demo_updates() -> Vec<AppUpdate> {
+    let docker = demo("Docker", "4.36.0", "4.37.1", .Homebrew)
+    docker.cask = .Some("docker")
+    let final_cut = demo("Final Cut Pro", "11.0", "11.1", .AppStore)
+    final_cut.store_id = .Some(424_389_933)
+    let zoom = demo("Zoom", "6.2.11", "6.3.5", .Homebrew)
+    zoom.cask = .Some("zoom")
+    [docker, final_cut, demo("iTerm", "3.5.10", "3.5.11", .Sparkle), demo("Raycast", "1.88.0", "1.89.2", .Sparkle), zoom]
+}

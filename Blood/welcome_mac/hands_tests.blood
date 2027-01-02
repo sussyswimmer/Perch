@@ -1,0 +1,288 @@
+/// The loop half, and the steps of an install on the real disk. None of these opens a window, asks a
+/// server or touches an app that is installed here.
+namespace welcome_mac
+
+priv fn a_world(dir: str) -> world.World {
+    let w = world.World.new(1_767_961_800.5)
+    w.dir = dir.clone()
+    w
+}
+
+priv const AREA: u32 = 9
+priv fn a_door() -> mac.Door { mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: AREA } }
+priv fn note_of(mark: u32, a: i64) -> mac.Note { mac.Note { kind: .Job, tag: a_door().tag(mark), a } }
+priv fn none_out() -> mac.Out<welcome.Msg, Job> { mac.Out.new<welcome.Msg, Job>() }
+
+test "a window keeps its upper edge when it grows" {
+    let at = mac_menus.Area { x: 100.0, y: 200.0, width: 460.0, height: 250.0 }
+    let now = resized(at, (460.0, 290.0))
+    assert now.x == 100.0 && now.y == 160.0 && now.height == 290.0 && now.y + now.height == at.y + at.height
+}
+
+// On a Mac
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+/// A copy that was signed with these words.
+layer Signed(rule: str): Rule { fn words() -> str { rule.clone() } }
+
+/// The services of the loop and of a worker, each once.
+layer Everything = { mac_system.Work, mac_menus.All, mac_views.All, mac_screen.Work, mac_screen.Desk, mac.Defaults, Places, NoWindows, std.sys.Env.Test }
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "" } }
+
+@target(os: "macos")
+test "the look at the start waits for macOS, and comes once" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(""), OnThisMac } {
+            let w = a_world("/tmp")
+            let s = welcome.demo()
+            let h = start(prefs.Table.new(), w, a_door(), mut none_out())
+            let out = none_out()
+            take(mut h, .Look, s, prefs.Table.new(), w, a_door(), { _win => 0u64 }, mut out)
+            assert out.long.len() == 1 && out.long[0] is .Wait
+            out.long = []
+            note(mut h, mac.Note { kind: .Job, tag: STARTED, a: 1 }, s, w, a_door(), mut out)
+            assert out.long.is_empty()
+            note(mut h, note_of(STARTED, 0), s, w, a_door(), mut out)
+            assert out.long.is_empty() && !h.knows()
+            note(mut h, note_of(STARTED, 1), s, w, a_door(), mut out)
+            assert out.long.len() == 1 && out.long[0] is .Look { start } && start.at_login && !start.handed_over
+            note(mut h, note_of(WAITED, 0), s, w, a_door(), mut out)
+            assert out.long.len() == 1
+        }
+    }
+}
+
+@target(os: "macos")
+test "a start of which macOS says nothing is looked at all the same" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(""), OnThisMac } {
+            let w = a_world("/tmp")
+            let s = welcome.demo()
+            let out = none_out()
+            let h = start(prefs.Table.new(), w, a_door(), mut out)
+            note(mut h, note_of(WAITED, 0), s, w, a_door(), mut out)
+            assert out.long.is_empty()
+            take(mut h, .Look, s, prefs.Table.new(), w, a_door(), { _win => 0u64 }, mut out)
+            note(mut h, note_of(WAITED, 0), s, w, a_door(), mut out)
+            assert out.long.len() == 2 && out.long[1] is .Look { .. }
+        }
+    }
+}
+
+@target(os: "macos")
+test "a download is stopped by its button, by the next one and by the end of Perch" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(""), OnThisMac } {
+            let w = a_world("/tmp")
+            let s = welcome.demo()
+            let out = none_out()
+            let h = start(prefs.Table.new(), w, a_door(), mut out)
+            let release = updates.Release { version: "9.0.0" }
+            for _ in 0..3 { take(mut h, .Install { release: release.clone(), link: "https://example.invalid/Perch.zip" }, s, prefs.Table.new(), w, a_door(), { _win => 0u64 }, mut out) }
+            let stops: Vec<mac.Halt> = []
+            for job in out.long { if job is .Install { stop } { stops.push(stop) } }
+            assert stops.len() == 3 && stops[0].is_raised() && stops[1].is_raised() && !stops[2].is_raised()
+            take(mut h, .StopDownload, s, prefs.Table.new(), w, a_door(), { _win => 0u64 }, mut out)
+            assert stops[2].is_raised()
+            take(mut h, .Install { release, link: "" }, s, prefs.Table.new(), w, a_door(), { _win => 0u64 }, mut out)
+            let .Install { stop: last } = out.long[3] else {
+                assert false
+                return
+            }
+            assert !last.is_raised()
+            end(mut h, s)
+            assert last.is_raised()
+        }
+    }
+}
+
+@target(os: "macos")
+test "a key goes to one worker, and the receipt into a file for this person alone" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(""), OnThisMac } {
+            let root = folder_for("seat")
+            let w = a_world(root)
+            let s = welcome.demo()
+            let out = none_out()
+            let h = start(prefs.Table.new(), w, a_door(), mut out)
+            take(mut h, .AskServer { question: .Activate, key: MADE_UP }, s, prefs.Table.new(), w, a_door(), { _win => 0u64 }, mut out)
+            assert out.long.len() == 1 && out.heard.is_empty() && out.jobs.is_empty()
+            assert out.long[0] is .Ask { key } && key == MADE_UP
+            take(mut h, .SaveLicense { text: "{\"key\":\"x\"}" }, s, prefs.Table.new(), w, a_door(), { _win => 0u64 }, mut out)
+            let file = "$root/license.json"
+            assert text_of(file) == "{\"key\":\"x\"}"
+            assert mac_system.run("/usr/bin/stat", ["-f", "%Lp", file.clone()]).out.trim() == "600"
+            take(mut h, .RemoveLicense, s, prefs.Table.new(), w, a_door(), { _win => 0u64 }, mut out)
+            assert !(std.sys.Fs.exists(file) catch { _ => true })
+            std.sys.Fs.remove_tree(root) catch { _ => {} }
+        }
+    }
+}
+
+@target(os: "macos")
+test "what the license window does to the settings and the file" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let root = folder_for("gate")
+        let seat = Seat { device: "a", model: "b", file: "$root/license.json" }
+        let p = prefs.Table.new()
+        obey(.Mark { why: "Turned off." }, seat, mut p)
+        assert p.word(prefs.Word { key: license.LOCK_MARK, fallback: "" }) == "Turned off."
+        obey(.Unmark, seat, mut p)
+        obey(.Save { text: "{}" }, seat, mut p)
+        obey(.Restart, seat, mut p)
+        assert !p.has(license.LOCK_MARK) && text_of(seat.file) == "{}"
+        obey(.Remove, seat, mut p)
+        assert !(std.sys.Fs.exists(seat.file) catch { _ => true })
+        std.sys.Fs.remove_tree(root) catch { _ => {} }
+    }
+}
+
+@target(os: "macos")
+test "two apps change places in one step, or neither moves" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let root = folder_for("trade")
+        let (a, b) = ("$root/a", "$root/b")
+        for one in [a.clone(), b.clone()] { std.sys.Fs.make_dir_all(one) catch { _ => {} } }
+        put("$a/name", "new")
+        put("$b/name", "old")
+        assert change_places(a, b) is .Ok(_)
+        assert text_of("$a/name") == "old" && text_of("$b/name") == "new"
+        assert change_places("$root/none", b) is .Err(words) && words != ""
+        assert text_of("$b/name") == "new" && change_places("", b) is .Err(_)
+        std.sys.Fs.remove_tree(root) catch { _ => {} }
+    }
+}
+
+@target(os: "macos")
+test "a zip is listed and unpacked, and a link is no app" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(""), OnThisMac } {
+            let root = folder_for("zip")
+            let app = "$root/Perch.app/Contents"
+            std.sys.Fs.make_dir_all(app) catch { _ => {} }
+            put("$app/note", "x")
+            assert mac_system.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", "$root/Perch.app", "$root/Perch.zip"]).status == 0
+            let (status, listing) = updates.Bench.list_zip("$root/Perch.zip")
+            assert status == 0 && updates.holds_only_perch(listing)
+            assert updates.Bench.unzip("$root/Perch.zip", "$root/out") && text_of("$root/out/Perch.app/Contents/note") == "x"
+            assert updates.Bench.is_plain_folder("$root/out/Perch.app")
+            std.sys.Fs.symlink("$root/Perch.app", "$root/link.app") catch { _ => {} }
+            assert !updates.Bench.is_plain_folder("$root/link.app") && !updates.Bench.is_plain_folder("$root/none.app")
+            put("$root/bad.zip", "no zip")
+            assert updates.Bench.list_zip("$root/bad.zip").0 != 0 && !updates.Bench.unzip("$root/bad.zip", "$root/out2")
+            let .Ok(work) = updates.Bench.make_folder("$root/Perch.app") else {
+                assert false
+                return
+            }
+            assert updates.Bench.is_plain_folder(work)
+            updates.Bench.remove(work)
+            assert !updates.Bench.is_plain_folder(work)
+            std.sys.Fs.remove_tree(root) catch { _ => {} }
+        }
+    }
+}
+
+priv const OTHER: str = "/System/Applications/Calculator.app"
+/// A maker. A rule without a certificate names none, and such a copy turns every app away unread.
+priv const PERCH: str = "identifier \"dev.perch.Perch\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\""
+priv const APPLE: str = "identifier \"com.apple.calculator\" and anchor apple"
+
+/// What a small app made for a test says of itself.
+priv const ABOUT: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>Perch</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIdentifier</key><string>dev.perch.Perch</string><key>CFBundleShortVersionString</key><string>0.5.0</string></dict></plist>"
+
+/// Runs a program that has to succeed.
+priv fn does(program: str, args: [str]) needs { std.sys.Process, std.test.Asserts } {
+    let ran = mac_system.run(program, args)
+    if ran.status != 0 { std.test.fail_msg("$program ended with ${ran.status} ${ran.why}") }
+}
+
+/// Each refusal has its own words. A test that only asks for some refusal passes for the wrong reason.
+priv fn refused(found: Option<str>, words: [str]) needs { std.test.Asserts } {
+    let got = found ?? "nothing was wrong"
+    if !words.any({ w => got.contains(w) }) { std.test.fail_msg("expected: ${words[0]}, got: $got") }
+}
+
+@target(os: "macos")
+test "an app of another maker is refused, and so is every app while nobody knows the own maker" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        let own = updates.Own { id: "com.apple.calculator", version: "0.0.1", requirement: .Some(PERCH) }
+        assert facts_in("$OTHER/Contents/Info.plist").id == .Some("com.apple.calculator") && facts_in("/none").id.is_none()
+        provide { Signed(PERCH), OnThisMac } { refused(updates.verify_app(OTHER, own, false), ["not signed by the maker"]) }
+        provide { Signed(""), OnThisMac } {
+            assert updates.Bench.signature(OTHER) != (updates.Signature.Checked { status: 0 })
+            refused(updates.verify_app(OTHER, updates.Own { requirement: .None, ..own.clone() }, false), ["signed ad-hoc"])
+        }
+        provide { Signed(APPLE), OnThisMac } {
+            // The same check lets an app through that is of the maker asked for, when it is the right app.
+            refused(updates.verify_app(OTHER, own, true), ["nothing was wrong"])
+            refused(updates.verify_app(OTHER, updates.Own { id: "dev.perch.Perch", ..own.clone() }, false), ["is not Perch"])
+            refused(updates.verify_app(OTHER, updates.Own { version: "9999.0", ..own.clone() }, true), ["is not newer"])
+        }
+    }
+}
+
+@target(os: "macos")
+test "an install ends at the first trouble, and the app that was there stays" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(PERCH), OnThisMac } {
+            let root = folder_for("install")
+            let (app, other) = ("$root/Perch.app", "$root/other/Perch.app")
+            for one in [app.clone(), other.clone()] { std.sys.Fs.make_dir_all("$one/Contents") catch { _ => {} } }
+            put("$app/Contents/name", "old")
+            put("$other/Contents/name", "new")
+            put("$other/Contents/Info.plist", ABOUT)
+            assert mac_system.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", other.clone(), "$root/Perch.zip"]).status == 0
+            let own = updates.Own { id: "dev.perch.Perch", version: "0.4.0", requirement: .Some(PERCH) }
+            let release = updates.Release { version: "0.5.0", download: .Some("file://$root/Perch.zip") }
+            // Nobody signed it. It was fetched and unpacked, and only its signature is in the way.
+            refused(replace(release, app, own), ["not signed by the maker", "not an app macOS can read"])
+            assert text_of("$app/Contents/name") == "old"
+            let gone = updates.Release { download: .Some("file://$root/none.zip"), ..release.clone() }
+            assert replace(gone, app, own) is .Some(_) && text_of("$app/Contents/name") == "old"
+            std.sys.Fs.remove_tree(root) catch { _ => {} }
+        }
+    }
+}
+
+@target(os: "macos")
+test "an app of the right maker takes the place of the one that was there, and a changed one does not" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        // No certificate here to sign with. What is signed is whole all the same, and the rule asks for the name.
+        provide { Signed("identifier \"dev.perch.Perch\""), OnThisMac } {
+            let root = folder_for("replaced")
+            let (app, other) = ("$root/Perch.app", "$root/other/Perch.app")
+            for one in ["$app/Contents", "$other/Contents/MacOS", "$other/Contents/Resources"] { std.sys.Fs.make_dir_all(one) catch { _ => {} } }
+            put("$app/Contents/name", "old")
+            put("$other/Contents/Info.plist", ABOUT)
+            put("$other/Contents/Resources/name", "new")
+            does("/bin/cp", ["/usr/bin/true", "$other/Contents/MacOS/Perch"])
+            does("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", "dev.perch.Perch", other.clone()])
+            does("/usr/bin/ditto", ["-c", "-k", "--keepParent", other.clone(), "$root/Perch.zip"])
+            let own = updates.Own { id: "dev.perch.Perch", version: "0.4.0", requirement: .Some(PERCH) }
+            let release = updates.Release { version: "0.5.0", download: .Some("file://$root/Perch.zip") }
+            refused(replace(release, app, own), ["nothing was wrong"])
+            assert text_of("$app/Contents/Resources/name") == "new" && text_of("$app/Contents/name") == ""
+            // One letter of it is another one after the signature.
+            put("$other/Contents/Resources/name", "New")
+            does("/usr/bin/ditto", ["-c", "-k", "--keepParent", other.clone(), "$root/changed.zip"])
+            refused(replace(updates.Release { download: .Some("file://$root/changed.zip"), ..release.clone() }, app, own), ["not signed by the maker"])
+            assert text_of("$app/Contents/Resources/name") == "new"
+            std.sys.Fs.remove_tree(root) catch { _ => {} }
+        }
+    }
+}

@@ -1,0 +1,458 @@
+namespace tweaks
+
+/// The tweaks with a world around them, and what they asked for since the last look.
+struct Stage { s: State, p: prefs.Table, w: world.World, out: Vec<Ask> }
+
+const MAIL_PID: i32 = 11
+const FINDER_PID: i32 = 12
+const PERCH_PID: i32 = 1
+
+fn stage() -> Stage {
+    let w = world.World.new(1000.0)
+    w.home = "/Users/a"
+    w.apps = [
+        world.App { pid: PERCH_PID, name: "Perch", bundle_id: "dev.perch.Perch" }, world.App { pid: MAIL_PID, name: "Mail", bundle_id: MAIL }
+        world.App { pid: FINDER_PID, name: "Finder", bundle_id: FINDER }, world.App { pid: 13, name: "Notes", bundle_id: NOTES }
+    ]
+    w.front = MAIL_PID
+    let t = Stage { s: State.new(), p: prefs.Table.new(), w, out: [] }
+    t.say(.Here { me: PERCH_PID })
+    t.say(.News(.Started))
+    t.out = []
+    t
+}
+
+fn Stage.say(mut t: Stage, move m: Msg) { update(mut t.s, move m, t.p, t.w, mut t.out) }
+
+/// Brings an app to the front.
+fn Stage.front(mut t: Stage, pid: i32) { t.w.front = pid; t.say(.News(.Front)) }
+
+/// What was asked since the last look: the jobs, and apart from them the titles of the notices.
+fn Stage.works(mut t: Stage) -> Vec<Work> {
+    let out: Vec<Work> = []
+    for ask in std.mem.replace(mut t.out, []) { if ask is .Do(work) { out.push(work.clone()) } }
+    out
+}
+fn Stage.notices(mut t: Stage) -> Vec<str> {
+    let out: Vec<str> = []
+    for ask in std.mem.replace(mut t.out, []) { if ask is .Shared(.Tell { title, .. }) { out.push(title.clone()) } }
+    out
+}
+fn Stage.question(mut t: Stage) -> Option<film.Question<Msg>> {
+    for ask in std.mem.replace(mut t.out, []) { if ask is .Question(q) { return .Some(q.clone()) } }
+    .None
+}
+fn Stage.act(mut t: Stage, id: str) { t.say(.Act { id: id.clone(), front: [] }) }
+/// Lets the changes of the settings happen.
+fn Stage.sets(mut t: Stage) -> u64 {
+    let n: u64 = 0
+    for ask in std.mem.replace(mut t.out, []) { if ask is .Shared(.Set(change)) { n += 1; t.p.apply(change.clone()) } }
+    n
+}
+
+test "a job that needs Accessibility explains itself first, and does nothing until it is given" {
+    let t = stage()
+    for id in ["clearnotifications", "topnotification", "nowplayingmenu", "passwordsmenu", "weathermenu", "noteslink"] {
+        t.act(id)
+        let .Some(q) = t.question() else { assert false; return }
+        assert q.title == "Perch needs Accessibility for this" && q.answers.len() == 2
+        assert q.answers[0].msg == .Some(.AllowControl) && q.answers[1].msg is .None
+        t.act(id)
+        assert t.works().is_empty()
+    }
+    t.say(.May(true))
+    t.act("clearnotifications")
+    assert t.works() == [.ClearNotices]
+}
+
+test "quitting the others keeps the app in front, Finder, Perch and what stays" {
+    let t = stage()
+    t.w.apps.push(world.App { pid: 20, name: "A", bundle_id: "a.a" })
+    t.w.apps.push(world.App { pid: 21, name: "B", bundle_id: "b.b" })
+    t.p.set_word(prefs.APPS_QUIT_EXCLUDE, "b.b")
+    t.act("quitothers")
+    assert t.works() == [.Leave([Leave { pid: 13, hide: false }, Leave { pid: 20, hide: false }])]
+    // The launcher knows better what was in front.
+    t.say(.Act { id: "quitothers", front: [20] })
+    assert t.works() == [.Leave([Leave { pid: MAIL_PID, hide: false }, Leave { pid: 13, hide: false }])]
+}
+
+test "without an app in front nothing is quit" {
+    let t = stage()
+    t.s = State.new()
+    t.say(.Here { me: PERCH_PID })
+    t.act("quitothers")
+    assert t.notices() == ["No app is in front"]
+}
+
+test "an app that is left alone quits only after its time, and only with the switch on" {
+    let t = stage()
+    t.say(.LookUnused)
+    assert t.works().is_empty()
+    t.p.set_flag(prefs.APPS_AUTO_QUIT, true)
+    t.say(.LookUnused)
+    assert t.works().is_empty()
+    t.p.apply(rules_change([QuitRule { id: "1", bundle: NOTES, name: "Notes", minutes: 5.0, hide: false }]))
+    t.say(.LookUnused)
+    assert t.works() == [.Use]
+    t.front(13)
+    t.front(MAIL_PID)
+    t.w.here.now += 299.0
+    t.say(.InUse { camera: false, listening: [] })
+    assert t.works().is_empty()
+    t.w.here.now += 2.0
+    t.p.set_flag(prefs.APPS_AUTO_QUIT, false)
+    t.say(.InUse { camera: false, listening: [] })
+    assert t.works().is_empty()
+    t.p.set_flag(prefs.APPS_AUTO_QUIT, true)
+    t.say(.InUse { camera: false, listening: [] })
+    assert t.works() == [.Leave([Leave { pid: 13, hide: false }])]
+}
+
+test "the clipboard is emptied when the Mac locks only with both switches on" {
+    let t = stage()
+    t.p.set_flag(prefs.FILES_CLEAR_ON_LOCK, true)
+    t.say(.News(.Locked))
+    assert t.works().is_empty()
+    t.p.set_flag(prefs.FILES_CLEAR_CLIPBOARD, true)
+    t.say(.News(.Locked))
+    assert t.works() == [.ClearClipboard { quiet: true }]
+    t.say(.News(.Sleep))
+    assert t.works() == [.ClearClipboard { quiet: true }]
+    t.act("clearclipboard")
+    assert t.works() == [.ClearClipboard { quiet: false }]
+}
+
+test "waking turns the sound down and centers the pointer when that is on" {
+    let t = stage()
+    t.say(.News(.ScreensOn))
+    assert t.works().is_empty()
+    t.p.set_flag(prefs.SOUND_VOLUME_CAP, true)
+    t.p.set_flag(prefs.MOUSE_CENTER_ON_WAKE, true)
+    t.say(.News(.Unlocked))
+    assert t.works() == [.CapVolume { most: 0.4 }, .Center]
+}
+
+test "a command that asks the system for settings of an app changes nothing before the answer" {
+    let t = stage()
+    let app = Named { id: "a.a", name: "A", path: "/A.app" }
+    t.act("importsettings")
+    assert t.out.len() == 1 && t.out[0] is .Choose(.File)
+    t.say(.Chosen { what: .File, picked: .Some(Named { id: "", name: "", path: "/x/A.plist" }) })
+    assert t.works().is_empty()
+    t.say(.Chosen { what: .Into { file: "/x/A.plist" }, picked: .Some(app.clone()) })
+    let .Some(q) = t.question() else { assert false; return }
+    assert q.title == "Replace the settings of A?" && q.detail.contains("A.plist") && !q.calm && q.answers[0].title == "Replace" && q.answers[1].msg is .None
+    let .Some(yes) = q.answers[0].msg else { assert false; return }
+    t.say(yes.clone())
+    assert t.works() == [.Import { app: app.clone(), file: "/x/A.plist" }]
+
+    t.say(.Chosen { what: .Reset, picked: .Some(app.clone()) })
+    let .Some(r) = t.question() else { assert false; return }
+    assert r.title == "Reset the permissions of A?" && r.answers[1].msg is .None && r.answers[0].msg == .Some(.Reset(app.clone()))
+    t.say(.Chosen { what: .Reset, picked: .None })
+    assert t.out.is_empty()
+}
+
+test "exporting asks for the app and then for the place" {
+    let t = stage()
+    let app = Named { id: "a.a", name: "A", path: "/A.app" }
+    t.say(.Chosen { what: .Export, picked: .Some(app.clone()) })
+    assert t.out.len() == 1 && t.out[0] is .Choose(.SaveAs { .. })
+    t.say(.Chosen { what: .SaveAs { app: app.clone() }, picked: .Some(Named { id: "", name: "", path: "/x/A Settings.plist" }) })
+    assert t.works() == [.Export { app, file: "/x/A Settings.plist" }]
+}
+
+test "a file without an id is no app" {
+    let t = stage()
+    let none = Named { id: "", name: "x", path: "/x" }
+    for what in [Choosing.Export, .Reset, .Into { file: "/f" }, .Rule, .Stays] { t.say(.Chosen { what: what.clone(), picked: .Some(none.clone()) }) }
+    assert t.out.is_empty()
+}
+
+test "a request for a new file counts only from a hand on Finder" {
+    let text = "txt|/Users/a/Desk"
+    assert new_file_of(text) is .Some(_)
+    let t = stage()
+    t.p.set_flag(prefs.FINDER_NEW_FILE, true)
+    t.say(.NewFileAsked { text: text.clone(), idle: 0.1 })
+    assert t.works().is_empty()
+    t.front(FINDER_PID)
+    t.say(.NewFileAsked { text: text.clone(), idle: 2.0 })
+    assert t.works().is_empty()
+    t.say(.NewFileAsked { text: "txt", idle: 0.1 })
+    assert t.works().is_empty()
+    t.p.set_flag(prefs.FINDER_NEW_FILE, false)
+    t.say(.NewFileAsked { text: text.clone(), idle: 0.1 })
+    assert t.works().is_empty()
+    t.p.set_flag(prefs.FINDER_NEW_FILE, true)
+    for _ in 0..7 { t.say(.NewFileAsked { text: text.clone(), idle: 0.1 }) }
+    assert t.works().len() == 5
+}
+
+test "nothing that is there when the folder is first read counts as new" {
+    let t = stage()
+    t.say(.Listed(["old.ics"]))
+    t.p.set_flag(prefs.FILES_ICS_OPEN, true)
+    t.say(.Listed(["old.ics"]))
+    assert t.works().is_empty()
+    t.say(.Listed(["old.ics", "new.ics"]))
+    assert t.works() == [.Settle { name: "new.ics" }]
+    t.p.set_flag(prefs.FILES_ICS_STRIP_ALARMS, true)
+    t.say(.Arrived { name: "new.ics", airdrop: false })
+    assert t.works() == [.Invite { name: "new.ics", without_alarms: true }]
+    // Switched off and on again: what came meanwhile is not new.
+    t.p.set_flag(prefs.FILES_ICS_OPEN, false)
+    t.say(.News(.Settings))
+    t.p.set_flag(prefs.FILES_ICS_OPEN, true)
+    t.say(.Listed(["old.ics", "new.ics", "more.ics"]))
+    assert t.works().is_empty()
+}
+
+test "what came by AirDrop goes to the folder, and the app in front stays there" {
+    let t = stage()
+    t.p.set_flag(prefs.FILES_AIRDROP_MOVE, true)
+    t.say(.Arrived { name: "a.png", airdrop: true })
+    assert t.works().is_empty()
+    t.p.set_word(prefs.FILES_AIRDROP_FOLDER, "~/Drop")
+    t.say(.Arrived { name: "a.png", airdrop: false })
+    assert t.works().is_empty()
+    t.p.set_flag(prefs.FILES_AIRDROP_NO_FINDER, true)
+    t.say(.Arrived { name: "a.png", airdrop: true })
+    assert t.works() == [.MoveIn { name: "a.png", folder: "/Users/a/Drop" }]
+    t.w.here.now += 1.0
+    t.front(FINDER_PID)
+    assert t.works() == [.GoBack { pid: MAIL_PID }]
+    // Much later Finder comes because somebody wants it.
+    t.front(MAIL_PID)
+    t.w.here.now += 60.0
+    t.front(FINDER_PID)
+    assert t.works().is_empty()
+}
+
+test "an app that quit meanwhile is not brought back" {
+    let t = stage()
+    t.p.set_flag(prefs.FILES_AIRDROP_NO_FINDER, true)
+    t.front(FINDER_PID)
+    t.w.apps.retain({ a => a.pid != MAIL_PID })
+    t.say(.Arrived { name: "a.png", airdrop: true })
+    assert t.works().is_empty()
+}
+
+test "old downloads are put away once a day, and the day is saved first" {
+    let t = stage()
+    t.w.here.now = 1.0e9
+    t.say(.LookDownloads)
+    assert t.out.is_empty()
+    t.p.set_flag(prefs.FILES_DOWNLOADS_ARCHIVE, true)
+    t.say(.News(.Settings))
+    assert t.out.len() == 2 && t.out[0] is .Shared(.Set(_)) && t.out[1] is .Do(.PutAway { .. })
+    assert t.sets() == 1
+    t.say(.News(.Settings))
+    t.say(.LookDownloads)
+    assert t.out.is_empty()
+}
+
+test "an empty selection moves nothing, and a folder has to be chosen" {
+    let t = stage()
+    t.act("finderMoveTo")
+    assert t.works() == [.Select { copy: false }]
+    t.say(.Selected { copy: false, paths: [] })
+    assert t.notices() == ["Nothing is selected in Finder"]
+    t.say(.Selected { copy: true, paths: ["/a"] })
+    assert t.out.len() == 1 && t.out[0] is .Choose(.MoveTo { copy: true, .. })
+    t.out = []
+    t.say(.Chosen { what: .MoveTo { copy: true, paths: ["/a"] }, picked: .None })
+    assert t.out.is_empty()
+    t.say(.Chosen { what: .MoveTo { copy: true, paths: ["/a"] }, picked: .Some(Named { id: "", name: "", path: "/b" }) })
+    assert t.works() == [.Move { copy: true, paths: ["/a"], folder: "/b" }]
+}
+
+test "Finder's windows are read a moment after the first news, and only when somebody wants them" {
+    let t = stage()
+    t.p.set_flag(prefs.FINDER_REOPEN_TAB, true)
+    t.say(.FinderNews)
+    assert t.s.look_at is .None
+    t.say(.May(true))
+    t.say(.FinderNews)
+    t.w.here.now += 0.2
+    t.say(.FinderNews)
+    assert t.s.look_at == .Some(1000.35)
+    t.p.set_flag(prefs.FINDER_FIT_COLUMNS, true)
+    t.p.set_flag(prefs.FINDER_FIT_AUTO, true)
+    t.say(.LookFinder)
+    // The columns are fitted only in the app in front.
+    assert t.works() == [.ListWindows] && t.s.look_at is .None
+    t.w.front = FINDER_PID
+    t.say(.LookFinder)
+    assert t.works() == [.Fit { quiet: true }, .ListWindows]
+}
+
+test "the window that was closed last opens again" {
+    let t = stage()
+    t.act("finderReopen")
+    assert t.notices() == ["No closed Finder window to reopen"]
+    t.say(.FinderWindows("1\t/a\n2\t/b"))
+    t.say(.FinderWindows("1\t/a"))
+    t.act("finderReopen")
+    assert t.works() == [.OpenWindow { path: "/b" }]
+}
+
+test "Finder opens a window when it comes to the front without one" {
+    let t = stage()
+    t.front(FINDER_PID)
+    assert t.works().is_empty()
+    t.front(MAIL_PID)
+    t.p.set_flag(prefs.FINDER_NEW_WINDOW, true)
+    t.front(FINDER_PID)
+    assert t.works() == [.EnsureWindow]
+}
+
+test "codes are copied, and said when there are none" {
+    let t = stage()
+    t.act("key.qr")
+    assert t.out.len() == 1 && t.out[0] is .Grab { .. }
+    t.out = []
+    t.say(.Grabbed([]))
+    assert t.notices() == ["No code found"]
+    t.say(.Codes(.None))
+    assert t.notices() == ["No picture on the clipboard"]
+    t.say(.Grabbed(["a", "a"]))
+    assert t.out.len() == 2 && t.out[0] is .Shared(.Copy("a")) && t.notices() == ["Copied a code"]
+    t.say(.MailLink(""))
+    assert t.notices() == ["No message selected in Mail"]
+}
+
+test "the inspector takes only the answers for the combination it shows" {
+    let t = stage()
+    t.say(.Pressed { code: 8, mods: launcher.COMMAND })
+    assert t.out.is_empty() && t.s.inspector is .None
+    t.act("tweak.inspector")
+    t.say(.May(true))
+    // A letter alone is no combination.
+    t.say(.Pressed { code: 8, mods: 0 })
+    assert t.out.is_empty()
+    t.say(.Pressed { code: 8, mods: launcher.COMMAND })
+    assert t.out.len() == 2 && t.works() == [.FindUsers { serial: 1, combo: launcher.Combo { code: 8, mods: launcher.COMMAND } }]
+    t.say(.Pressed { code: 9, mods: launcher.COMMAND })
+    t.say(.Users { serial: 1, system: true, names: ["late"] })
+    t.say(.Own { serial: 1, names: ["late"] })
+    assert t.s.inspector is .Some(i) && i.users.is_empty() && i.own.is_empty() && i.searching && !i.system
+    t.say(.Users { serial: 2, system: true, names: ["App: Paste"] })
+    t.say(.Own { serial: 2, names: ["Show clipboard"] })
+    assert t.s.inspector is .Some(j) && j.users == ["App: Paste"] && j.own == ["Show clipboard"] && !j.searching && j.system
+    t.say(.CloseInspector)
+    t.act("tweak.inspector")
+    t.say(.Users { serial: 2, system: true, names: ["late"] })
+    assert t.s.inspector is .Some(k) && k.users.is_empty() && k.combo is .None
+}
+
+test "the lists of apps hold each app once" {
+    let t = stage()
+    let app = Named { id: "a.a", name: "A", path: "/A.app" }
+    t.say(.Chosen { what: .Rule, picked: .Some(app.clone()) })
+    assert t.sets() == 1 && quit_rules(t.p).len() == 1
+    t.say(.Chosen { what: .Rule, picked: .Some(app.clone()) })
+    assert t.out.is_empty()
+    t.say(.RuleMinutes { id: quit_rules(t.p)[0].id.clone(), minutes: 900.0 })
+    assert t.sets() == 1
+    t.say(.RuleHides { id: quit_rules(t.p)[0].id.clone(), hide: true })
+    assert t.sets() == 1 && quit_rules(t.p)[0].hide && quit_rules(t.p)[0].minutes == 480.0
+    t.say(.RemoveRule { id: quit_rules(t.p)[0].id.clone() })
+    assert t.sets() == 1 && quit_rules(t.p).is_empty()
+
+    t.p.set_word(prefs.APPS_QUIT_EXCLUDE, "b.b,c.c")
+    t.say(.Chosen { what: .Stays, picked: .Some(app.clone()) })
+    t.say(.Chosen { what: .Stays, picked: .Some(app) })
+    assert t.sets() == 2 && app_list(t.p.word(prefs.APPS_QUIT_EXCLUDE)) == ["b.b", "c.c", "a.a"]
+    t.say(.RemoveStay { id: "c.c" })
+    assert t.sets() == 1 && app_list(t.p.word(prefs.APPS_QUIT_EXCLUDE)) == ["b.b", "a.a"]
+}
+
+test "the settings of macOS are held only while Perch runs and the switch is on" {
+    let p = prefs.Table.new()
+    assert wishes(p, true).is_empty()
+    p.set_flag(prefs.FILES_NO_UNIVERSAL_CLIPBOARD, true)
+    p.set_flag(prefs.SYSTEM_NO_TEXT_CLIPPINGS, true)
+    p.set_flag(prefs.APPS_TEXT_EDIT_BLANK, true)
+    assert wishes(p, false).is_empty() && wishes(p, true).len() == 3
+    let first = wishes(p, true)[0].clone()
+    assert first.this_mac && first.restart == .Some("useractivityd") && first.value == .Flag(false)
+}
+
+test "the demo changes nothing outside" {
+    let t = stage()
+    t.w.demo = true
+    for c in commands() { t.act(c.id) }
+    for k in KEYS { t.act("key.${k.1}") }
+    t.p.set_flag(prefs.FILES_DOWNLOADS_ARCHIVE, true)
+    t.say(.News(.Settings))
+    t.say(.News(.Unlocked))
+    assert t.out.is_empty()
+}
+
+test "every command and every hot key does something" {
+    let t = stage()
+    t.say(.May(true))
+    for c in commands() {
+        t.out = []
+        t.act(c.id)
+        assert t.out.is_empty() == c.id.starts_with("toggle.")
+    }
+    for k in KEYS { t.out = []; t.act("key.${k.1}"); assert t.out.len() == 1 }
+    for f in features() { t.out = []; t.act(f.0); assert t.out.len() == 1 || t.s.inspector is .Some(_) }
+}
+
+test "the extension follows the switch for New File wherever it is turned, and once" {
+    let t = stage()
+    t.say(.News(.Settings))
+    assert t.works().is_empty()
+    t.p.set_flag(prefs.FINDER_NEW_FILE, true)
+    t.say(.News(.Settings))
+    t.say(.News(.Settings))
+    assert t.works() == [.TurnExtension { on: true }]
+    t.say(.TurnNewFile(false))
+    assert t.sets() == 1
+    t.say(.News(.Settings))
+    assert t.works().is_empty()
+    t.say(.TurnNewFile(true))
+    assert t.works() == [.TurnExtension { on: true }]
+    t.out = []
+    t.say(.PaneShown { pane: "finder" })
+    assert t.works() == [.ReadExtension]
+}
+
+test "whether macOS lets Perch switch Bluetooth is looked at when the page with its switch shows" {
+    let t = stage()
+    t.out = []
+    t.say(.PaneShown { pane: "finder" })
+    assert !t.out.contains(.SeeBluetooth)
+    t.say(.PaneShown { pane: "tools" })
+    assert t.out.contains(.SeeBluetooth) && t.s.bluetooth
+    t.say(.Bluetooth(false))
+    assert !t.s.bluetooth
+}
+
+test "a menu of the settings has a mark at what is chosen, and sends what it says" {
+    let t = stage()
+    t.p.set_word(prefs.SOUND_MEDIA_APP, "spotify")
+    t.say(.Choices(.Player))
+    let menus: u64 = 0
+    for ask in std.mem.replace(mut t.out, []) {
+        if ask is .Menu(entries) {
+            menus += 1
+            assert entries.len() == 2
+            let .Item(one) = entries[0] else { assert false; return }
+            let .Item(two) = entries[1] else { assert false; return }
+            assert one.title == "Music" && !one.checked && two.title == "Spotify" && two.checked
+            assert one.msg == Msg.Set(prefs.word(prefs.SOUND_MEDIA_APP, "music"))
+        }
+    }
+    assert menus == 1
+    for c in [Choice.Sideways, .Super, .Fingers, .Terminal] {
+        let marks: u64 = 0
+        for e in t.s.choices(c, t.p) { if e is .Item(i) && i.checked { marks += 1 } }
+        assert marks == 1
+    }
+    assert t.s.choices(.Leaving { id: "gone" }, t.p).is_empty()
+}

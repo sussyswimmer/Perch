@@ -1,0 +1,215 @@
+/// Numbers as Foundation takes them out of JSON and out of text, and puts them back.
+namespace swoop
+
+/// A long number keeps its digits: this many bits hold them, 16 in each part, the lowest first.
+priv const PARTS: u64 = 8
+
+/// The digits of a number that is too long for a Double, and how many places they stand from the ones.
+priv struct Long { below: bool, digits: str, power: i64 }
+
+priv fn is_figure(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// `parts * 10 + digit`, or none when there is no more room.
+priv fn grown(parts: [u64; 8], digit: u64) -> Option<[u64; 8]> {
+    let out = parts
+    let carry = digit
+    for i in 0..PARTS {
+        let sum = out[i] * 10 + carry
+        out[i] = sum & 0xFFFF
+        carry = sum >> 16
+    }
+    if carry == 0 { .Some(out) } else { .None }
+}
+
+/// The digits a number keeps: as many as there is room for, and no zeros at the end.
+priv fn long_of(text: str) -> Long {
+    let below = text.starts_with("-")
+    let digits = ""
+    let parts: [u64; 8] = [0; 8]
+    let power: i64 = 0
+    let full = false
+    let behind = false
+    let end = loop (at: u64 = if below { 1 } else { 0 }) {
+        if at >= text.len() { break at }
+        let b = text.byte(at)
+        if b == '.' { behind = true; continue(at + 1) }
+        if b < '0' || b > '9' { break at }
+        if !full && grown(parts, (b - '0').to_u64()) is .Some(more) {
+            parts = more
+            if digits != "" || b != '0' { digits.push_byte(b) }
+            if behind { power -= 1 }
+        } else {
+            full = true
+            if !behind { power += 1 }
+        }
+        continue(at + 1)
+    }
+    if end < text.len() { power += power_at(text, end + 1) ?? 0 }
+    while digits.ends_with("0") {
+        digits = digits[0..digits.len() - 1].clone()
+        power += 1
+    }
+    Long { below, digits, power }
+}
+
+priv fn long_amount(long: Long) -> f64 {
+    let parts: [u64; 8] = [0; 8]
+    for i in 0..long.digits.len() { parts = grown(parts, (long.digits.byte(i) - '0').to_u64()) ?? parts }
+    let sum: f64 = 0.0
+    loop (i: u64 = PARTS) {
+        if i == 0 { break }
+        sum = sum * 65536.0 + parts[i - 1].to_f64()
+        continue(i - 1)
+    }
+    // One step at a time, as Foundation does it, so the last digit comes out the same.
+    for _ in 0..std.num.max(0i64, 0 - long.power).to_u64() { sum = sum / 10.0 }
+    for _ in 0..std.num.max(0i64, long.power).to_u64() { sum = sum * 10.0 }
+    if long.below { -sum } else { sum }
+}
+
+priv fn is_whole(text: str) -> bool { text.skip_bytes(if text.starts_with("-") { 1 } else { 0 }, is_figure) == text.len() }
+
+priv fn fits_word(text: str) -> bool {
+    if text.starts_with("-") {
+        if text.len() > 19 { return false }
+        let _ = std.num.parse_i64(text) catch { std.Malformed | std.Overflow => return false }
+        return true
+    }
+    let _ = std.num.parse_u64(text) catch { std.Malformed | std.Overflow => return false }
+    true
+}
+
+/// True when Foundation keeps the digits of a number instead of making it a Double.
+priv fn is_long(text: str) -> bool {
+    let mark = text.find("e") ?? text.len()
+    if mark <= 17 { return false }
+    let power = if mark == text.len() { 0i64 } else { power_at(text, mark + 1) ?? 0 }
+    power >= -128 && power <= 127
+}
+
+/// The size of a number written in JSON. Endless when it is more than a Double holds.
+fn amount(text: str) -> f64 {
+    if is_whole(text) && fits_word(text) {
+        // There is no zero below zero among whole numbers.
+        let size = std.num.parse_f64(text) ?? 0.0
+        return if size == 0.0 { 0.0 } else { size }
+    }
+    if is_long(text) { return long_amount(long_of(text)) }
+    std.num.parse_f64(text) ?? std.f64.INFINITY
+}
+
+/// A Double in as few digits as tell it from the next one, past 2 to the 53rd as a power of ten.
+priv fn short(size: f64) -> str {
+    let out = ""
+    if size.abs() > 9_007_199_254_740_992.0 && size.abs() < 1.0e16 {
+        out.push_f64_shortest_compact(size.abs())
+        let end = loop (at: u64 = out.len()) { if out.byte(at - 1) != '0' { break at }; continue(at - 1) }
+        let rest = out[1..end]
+        return "${if size < 0.0 { "-" } else { "" }}${out[0..1]}${if rest == "" { "" } else { "." }}${rest}e+15"
+    }
+    out.push_f64_shortest_compact(size)
+    let mark = out.find("e") catch { std.NotFound => return out }
+    let below = out.byte(mark + 1) == '-'
+    let power = out[if below { mark + 2 } else { mark + 1 }..out.len()]
+    "${out[0..mark]}e${if below { "-" } else { "+" }}${if power.len() < 2 { "0" } else { "" }}$power"
+}
+
+/// A number from JSON as it is written again.
+fn rewritten(text: str) -> str {
+    if is_whole(text) && fits_word(text) { return if text == "-0" { "0" } else { text.clone() } }
+    if !is_long(text) { return short(amount(text)) }
+    let long = long_of(text)
+    if long.digits == "" { return "0" }
+    let out = if long.below { "-" } else { "" }
+    let count = long.digits.len().to_i64()
+    let point = count + long.power
+    if long.power >= 0 {
+        out.push(long.digits)
+        out.push(std.text.repeat("0", long.power.to_u64()))
+    } else if point > 0 {
+        out.push("${long.digits[0..point.to_u64()]}.${long.digits[point.to_u64()..long.digits.len()]}")
+    } else {
+        out.push("0.${std.text.repeat("0", (0 - point).to_u64())}${long.digits}")
+    }
+    out
+}
+
+// Numbers in text
+
+priv fn is_hex(b: u8) -> bool { std.enc.hex_nibble(b) != .None }
+
+/// Two to the power of `n`.
+priv fn times_two(size: f64, n: i64) -> f64 {
+    let out = size
+    let left = std.num.max(-4000i64, std.num.min(4000i64, n))
+    while left > 0 { let step = std.num.min(left, 1000i64); out = out * std.f64.pow(2.0, step.to_f64()); left -= step }
+    while left < 0 { let step = std.num.min(0 - left, 1000i64); out = out / std.f64.pow(2.0, step.to_f64()); left += step }
+    out
+}
+
+/// A number in sixteens, such as 0x1.8p3, its sign taken off.
+priv fn sixteens(text: str) -> Option<f64> {
+    let bits: u64 = 0
+    let power: i64 = 0
+    let any = false
+    let behind = false
+    let end = loop (at: u64 = 2) {
+        if at >= text.len() { break at }
+        let b = text.byte(at)
+        if b == '.' && !behind { behind = true; continue(at + 1) }
+        let .Some(digit) = std.enc.hex_nibble(b) else { break at }
+        any = true
+        if bits < 1u64 << 58 {
+            bits = bits * 16 + digit.to_u64()
+            if behind { power -= 4 }
+        } else {
+            // No room for it, but it still decides which way a tie goes.
+            if digit != 0 { bits = bits | 1 }
+            if !behind { power += 4 }
+        }
+        continue(at + 1)
+    }
+    if !any { return .None }
+    if end < text.len() {
+        if text.byte(end) != 'p' { return .None }
+        power += power_at(text, end + 1)?
+    }
+    .Some(times_two(bits.to_f64(), power))
+}
+
+/// The whole number with or without a sign that takes up the rest of the text.
+priv fn power_at(text: str, at: u64) -> Option<i64> {
+    let signed = at < text.len() && (text.byte(at) == '-' || text.byte(at) == '+')
+    let from = if signed { at + 1 } else { at }
+    if from >= text.len() || text.skip_bytes(from, is_figure) != text.len() { return .None }
+    let size = std.num.min(std.num.parse_i64(text[from..text.len()]) ?? 100_000i64, 100_000i64)
+    .Some(if signed && text.byte(at) == '-' { 0 - size } else { size })
+}
+
+priv fn is_nothing(text: str) -> bool {
+    if text == "nan" || text == "snan" { return true }
+    text.starts_with("nan(") && text.ends_with(")") && text.skip_bytes(4, { b => b == '_' || is_figure(b) || (b >= 'a' && b <= 'z') }) == text.len() - 1
+}
+
+/// A text that is a number and nothing else, as Swift reads one.
+fn double(text: str) -> Option<f64> {
+    // What stands behind a zero byte is never looked at.
+    let whole = text[0..text.find("\0") ?? text.len()].lower()
+    let signed = whole.starts_with("-") || whole.starts_with("+")
+    let size = if signed { whole[1..whole.len()].clone() } else { whole.clone() }
+    let found = if size == "inf" || size == "infinity" {
+        std.f64.INFINITY
+    } else if is_nothing(size) {
+        std.f64.NAN
+    } else if size.starts_with("0x") {
+        sixteens(size)?
+    } else {
+        let point = size.skip_bytes(0, is_figure)
+        let behind = if point < size.len() && size.byte(point) == '.' { point + 1 } else { point }
+        let end = size.skip_bytes(behind, is_figure)
+        if point == 0 && end == behind { return .None }
+        let power = if end == size.len() { 0i64 } else if size.byte(end) == 'e' { power_at(size, end + 1)? } else { return .None }
+        std.num.parse_f64("0${size[0..point]}.${size[behind..end]}0e$power") catch { std.Malformed => return .None }
+    }
+    .Some(if whole.starts_with("-") { -found } else { found })
+}

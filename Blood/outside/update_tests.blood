@@ -1,0 +1,467 @@
+/// What the clicks, the timers and the news lead to.
+namespace outside
+
+priv const T0: f64 = 1767961800.0
+
+struct Desk { s: State, p: prefs.Table, w: world.World }
+
+priv fn desk() -> Desk { Desk { s: State { settled: true }, p: prefs.Table.new(), w: world.World.new(T0) } }
+
+priv fn Desk.hear(mut d: Desk, move msg: Msg) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(mut d.s, move msg, d.p, d.w, mut out)
+    // The settings are written down as the app does it.
+    for ask in out { if ask is .Shared(.Set(change)) { d.p.apply(change.clone()) } }
+    out
+}
+
+priv fn Desk.wait(mut d: Desk, seconds: f64) { d.w.here.now = d.w.here.now + seconds }
+
+priv fn Desk.show(mut d: Desk, kinds: [layout.Kind]) -> Vec<Ask> {
+    d.w.bar.spots = [world.Spot { id: "x", kind: k } for k in kinds]
+    d.hear(.News(.Bar))
+}
+
+priv fn question(asks: [Ask]) -> Option<Question> {
+    for ask in asks { if ask is .Weather(q) { return .Some(q.clone()) } }
+    .None
+}
+
+priv fn report(city: str) -> Report { Report { city: city.clone(), temp: 1.0, feels: 1.0, wind: 1.0, code: 0, day: true, high: 1.0, low: 1.0 } }
+
+test "the weather is asked for while it can be seen, and not before" {
+    let d = desk()
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    assert question(d.hear(.News(.Settings))) is .None
+    let q = question(d.show([.Weather])) ?? Question { key: "", query: "", spot: .None, imperial: false }
+    assert q == Question { key: "Oslo|i", query: "Oslo", spot: .None, imperial: true }
+    // One question at a time.
+    assert question(d.hear(.News(.Bar))) is .None
+    let _ = d.hear(.Weather(Answer { key: "Oslo|i", said: .Found(report("Oslo")), spot: .Some(Spot { query: "Oslo", name: "Oslo", latitude: 59.9, longitude: 10.7 }) }))
+    // Good for a quarter of an hour.
+    d.wait(890.0)
+    assert question(d.hear(.WeatherTick)) is .None
+    d.wait(11.0)
+    let again = question(d.hear(.WeatherTick)) ?? q
+    // The city is known by now.
+    assert again.spot == .Some(Spot { query: "Oslo", name: "Oslo", latitude: 59.9, longitude: 10.7 })
+}
+
+test "a setting asks again, and the weather of the old place goes when the new one fails" {
+    let d = desk()
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    let _ = d.show([.Weather])
+    let _ = d.hear(.Weather(Answer { key: "Oslo|i", said: .Found(report("Oslo")) }))
+    d.p.set_word(prefs.WEATHER_UNITS, "metric")
+    assert (question(d.hear(.News(.Settings))) ?? Question { key: "", query: "", spot: .None, imperial: true }).key == "Oslo|m"
+    let _ = d.hear(.Weather(Answer { key: "Oslo|m", said: .Silent }))
+    assert d.s.sky.report is .None && d.s.sky.problem == .Some("No connection")
+    // The next try comes a minute later and not with every message.
+    assert question(d.hear(.News(.Hover))) is .None
+    d.wait(60.0)
+    assert question(d.hear(.WeatherTick)) is .Some(_)
+}
+
+test "a setting changed on the way is asked for at once" {
+    let d = desk()
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    let _ = d.show([.Weather])
+    d.p.set_word(prefs.WEATHER_CITY, "Rome")
+    assert question(d.hear(.News(.Settings))) is .None
+    let out = d.hear(.Weather(Answer { key: "Oslo|i", said: .Found(report("Oslo")) }))
+    assert (question(out) ?? Question { key: "", query: "", spot: .None, imperial: true }).query == "Rome"
+}
+
+test "the weather waits for the units of the place, unless the person chose them" {
+    let d = desk()
+    d.s.settled = false
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    assert question(d.show([.Weather])) is .None
+    let out = d.hear(.Habits(Region { imperial: false }))
+    assert question(out) == .Some(Question { key: "Oslo|m", query: "Oslo", spot: .None, imperial: false })
+    let chosen = desk()
+    chosen.s.settled = false
+    chosen.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    chosen.p.set_word(prefs.WEATHER_UNITS, "imperial")
+    assert question(chosen.show([.Weather])) is .Some(_)
+}
+
+test "the switch for the place of the Mac asks at once, also while the bar is away" {
+    let d = desk()
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    let _ = d.hear(.News(.Started))
+    d.w.bar.away = true
+    assert question(d.show([.Weather])) is .None
+    d.p.set_flag(prefs.WEATHER_USE_LOCATION, true)
+    let out = d.hear(.News(.Settings))
+    assert out.contains(.Locate) && question(out) is .Some(_)
+    // Without the tile nobody would see the answer.
+    let bare = desk()
+    bare.p.set_flag(prefs.WEATHER_USE_LOCATION, true)
+    assert bare.hear(.News(.Settings)) == []
+}
+
+test "an old report of the same place stays when the connection is gone" {
+    let d = desk()
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    let _ = d.show([.Weather])
+    let _ = d.hear(.Weather(Answer { key: "Oslo|i", said: .Found(report("Oslo")) }))
+    d.wait(1000.0)
+    let _ = d.hear(.WeatherTick)
+    let _ = d.hear(.Weather(Answer { key: "Oslo|i", said: .Silent }))
+    assert d.s.sky.report is .Some(_) && d.s.sky.problem is .Some(_)
+}
+
+test "the place of the Mac" {
+    let d = desk()
+    d.p.set_word(prefs.WEATHER_CITY, "Oslo")
+    d.p.set_flag(prefs.WEATHER_USE_LOCATION, true)
+    let _ = d.hear(.News(.Started))
+    let first = d.show([.Weather])
+    // Until the place is known the city stands in.
+    assert first.contains(.Locate) && question(first) is .Some(q) && q.query == "Oslo"
+    let _ = d.hear(.Weather(Answer { key: "Oslo|i", said: .Found(report("Oslo")) }))
+    assert d.hear(.Located(.At { latitude: 38.7167, longitude: -9.1333 })) == [.NamePlace { latitude: 38.72, longitude: -9.13 }]
+    let q = question(d.hear(.Named { latitude: 38.72, longitude: -9.13, name: "Lisbon" }))
+    assert q == .Some(Question { key: "@38.72,-9.13|i", query: "Oslo", spot: .Some(Spot { query: HERE, name: "Lisbon", latitude: 38.72, longitude: -9.13 }), imperial: true })
+    let _ = d.hear(.Weather(Answer { key: "@38.72,-9.13|i", said: .Found(report("Lisbon")) }))
+    // The same place again is nothing new.
+    d.wait(1900.0)
+    assert d.hear(.WeatherTick).contains(.Locate)
+    assert d.hear(.Located(.At { latitude: 38.7201, longitude: -9.1299 })) == []
+    // Off again: the city counts.
+    d.p.set_flag(prefs.WEATHER_USE_LOCATION, false)
+    let _ = d.hear(.Weather(Answer { key: "@38.72,-9.13|i", said: .Found(report("Lisbon")) }))
+    assert d.s.sky.loading
+}
+
+test "no place, and why" {
+    let d = desk()
+    let _ = d.hear(.Located(.Lost))
+    assert d.s.whereabouts.problem == .Some("Perch could not find where this Mac is. The city below is used instead.")
+    let _ = d.hear(.Located(.Refused))
+    assert (d.s.whereabouts.problem ?? "").starts_with("Location is off for Perch in System Settings")
+}
+
+test "a click on the weather" {
+    let d = desk()
+    assert d.hear(.OpenWeather) == [.Shared(.Settings { pane: "widgets" })]
+    d.s.sky.report = .Some(report("Oslo"))
+    assert d.hear(.OpenWeather) == [.Shared(.OpenApp { path: "", bundle_id: "com.apple.weather" })]
+}
+
+test "the calendar is asked for only on a click" {
+    let d = desk()
+    assert d.show([.Events]) == [.CalendarAccess]
+    assert d.hear(.CalendarIs(.NotAsked)) == []
+    assert d.hear(.OpenCalendar) == [.AskForCalendar]
+    let start = 1767916800.0
+    assert d.hear(.CalendarIs(.Granted)) == [.ReadDays { range: .Coming, from: start, to: start + 7.0 * 86400.0 }]
+    assert d.hear(.OpenCalendar) == [.Shared(.OpenApp { path: "", bundle_id: "com.apple.iCal" })]
+    let _ = d.hear(.CalendarIs(.Denied))
+    assert d.hear(.OpenCalendar) == [.Shared(.OpenAddress("x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"))]
+}
+
+test "the card opens on today and has its own day" {
+    let d = desk()
+    d.s.agenda.access = .Granted
+    d.w.card = .Some("calendar")
+    assert d.hear(.News(.Facts)) == [.CalendarAccess]
+    assert d.s.agenda.card.day == 20462
+    let out = d.hear(.CalendarIs(.Granted))
+    assert out.len() == 2
+    // Another day of the month leaves the dots, another month asks for them.
+    d.s.agenda.card.busy = [3]
+    assert d.hear(.ShowDay { seat: .Card, day: 20463 }).len() == 1 && d.s.agenda.card.busy == [3]
+    assert d.hear(.ShowMonth { seat: .Card, by: 1 }).len() == 1 && d.s.agenda.card.busy.is_empty()
+    assert d.s.agenda.tab.day == 0
+    d.w.card = .None
+    let _ = d.hear(.News(.Facts))
+    d.w.card = .Some("calendar")
+    let _ = d.hear(.News(.Facts))
+    assert d.s.agenda.card.day == 20462
+}
+
+test "the tab keeps a day chosen today" {
+    let d = desk()
+    d.s.agenda.access = .Granted
+    d.w.tab = .Some("calendar")
+    let _ = d.hear(.News(.Facts))
+    assert d.s.agenda.tab.day == 20462 && d.s.slide == .Some(11.0 * 104.0)
+    let _ = d.hear(.ShowDay { seat: .Tab, day: 20470 })
+    assert d.s.slide is .None
+    let from = d.s.agenda.bounds(.Day(.Tab), d.w.here).0
+    let _ = d.hear(.Events { range: .Day(.Tab), from, events: [Event { id: "a", title: "a", start: from + 15.0 * 3600.0, end: from + 16.0 * 3600.0 }] })
+    assert d.s.slide == .Some(15.0 * 104.0)
+    d.w.tab = .Some("home")
+    let _ = d.hear(.News(.Facts))
+    d.w.tab = .Some("calendar")
+    let _ = d.hear(.News(.Facts))
+    assert d.s.agenda.tab.day == 20470
+    // The next morning it is today's turn.
+    d.w.tab = .Some("home")
+    let _ = d.hear(.News(.Facts))
+    d.wait(86400.0)
+    d.w.tab = .Some("calendar")
+    let _ = d.hear(.News(.Facts))
+    assert d.s.agenda.tab.day == 20463
+}
+
+test "the line of hours follows the hand and stays on the day" {
+    let d = desk()
+    d.s.slide = .Some(300.0)
+    let _ = d.hear(.Slide { by: 0.0, start: true, room: 400.0 })
+    let _ = d.hear(.Slide { by: -50.0, start: false, room: 400.0 })
+    assert d.s.slide == .Some(350.0)
+    let _ = d.hear(.Slide { by: 900.0, start: false, room: 400.0 })
+    assert d.s.slide == .Some(0.0)
+    let _ = d.hear(.Wheel { by: 9000.0, room: 400.0 })
+    assert d.s.slide == .Some(104.0 * 24.0 - 400.0)
+}
+
+test "late in the day the hand takes hold of the hours where they stand" {
+    let d = desk()
+    // Opened at 23 o'clock: the line stands at its end, further right than that hour would be.
+    d.s.slide = .Some(23.0 * 104.0)
+    let end = 104.0 * 24.0 - 400.0
+    let _ = d.hear(.Slide { by: 0.0, start: true, room: 400.0 })
+    assert d.s.slide == .Some(end)
+    let _ = d.hear(.Slide { by: 30.0, start: false, room: 400.0 })
+    assert d.s.slide == .Some(end - 30.0)
+    d.s.slide = .Some(23.0 * 104.0)
+    let _ = d.hear(.Wheel { by: -30.0, room: 400.0 })
+    assert d.s.slide == .Some(end - 30.0)
+}
+
+priv fn mail() -> world.App { world.App { pid: 7, name: "Mail", bundle_id: "com.apple.mail", path: "/System/Applications/Mail.app" } }
+priv fn safari() -> world.App { world.App { pid: 8, name: "Safari", bundle_id: "com.apple.Safari", path: "/Applications/Safari.app" } }
+
+test "a session keeps the apps of the list away" {
+    let d = desk()
+    d.w.apps = [mail(), safari()]
+    d.w.front = 7
+    d.p.put(APPS_KEY, .Words { texts: ["com.apple.mail"] })
+    let out = d.hear(.StartFocus)
+    assert out == [
+        .Shared(.Publish(.Live { source: "focus", live: .Some(world.Live { source: "focus", right: 70.0 }) }))
+        .HideApp { pid: 7 }
+        .Shared(.Tell { source: "focus", symbol: "lock.fill", title: "Mail is blocked", detail: "25:00 of focus left", seconds: 5.0 })
+    ]
+    // A second start changes nothing, and nothing ends it early.
+    d.wait(60.0)
+    assert d.hear(.StartFocus) == [] && d.hear(.Minutes(10)) == [] && d.hear(.NextLength) == []
+    d.w.front = 8
+    assert d.hear(.News(.Front)) == []
+    d.w.front = 7
+    assert d.hear(.News(.Front)).len() == 2
+}
+
+test "the time in the notice runs down while it shows" {
+    let d = desk()
+    d.w.apps = [mail()]
+    d.w.front = 7
+    d.p.put(APPS_KEY, .Words { texts: ["com.apple.mail"] })
+    let _ = d.hear(.StartFocus)
+    for left in ["24:59", "24:58", "24:57", "24:56"] {
+        d.wait(1.0)
+        assert d.hear(.FocusTick) == [.Shared(.Retell { source: "focus", detail: "${left} of focus left" })]
+    }
+    // It is gone by now.
+    d.wait(1.0)
+    assert d.hear(.FocusTick) == []
+}
+
+test "the page in front is looked at every third second" {
+    let d = desk()
+    d.w.apps = [safari()]
+    d.w.front = 8
+    assert d.hear(.StartFocus).contains(.ReadSite { pid: 8, bundle_id: "com.apple.Safari" })
+    // The first question waits for the person, and no other is asked meanwhile.
+    for _ in 0..6 { d.wait(1.0); assert d.hear(.FocusTick) == [] }
+    assert d.hear(.Site { pid: 8, address: "" }) == []
+    let looks: i64 = 0
+    for _ in 0..6 {
+        d.wait(1.0)
+        if d.hear(.FocusTick) == [.ReadSite { pid: 8, bundle_id: "com.apple.Safari" }] {
+            looks = looks + 1
+            let _ = d.hear(.Site { pid: 8, address: "https://www.apple.com/" })
+        }
+    }
+    assert looks == 2
+    assert d.hear(.Site { pid: 8, address: "https://www.apple.com/" }) == []
+    assert d.hear(.Site { pid: 8, address: "https://www.youtube.com/watch?v=1" }) == [
+        .HideApp { pid: 8 }
+        .Shared(.Tell { source: "focus", symbol: "lock.fill", title: "youtube.com is blocked", detail: "24:48 of focus left", seconds: 5.0 })
+    ]
+}
+
+test "a session ends with a sound and a notice" {
+    let d = desk()
+    let _ = d.hear(.StartFocus)
+    d.wait(1500.0)
+    assert d.hear(.FocusTick) == [
+        .Chime
+        .Shared(.Publish(.Live { source: "focus", live: .None }))
+        .Shared(.Tell { source: "focus", symbol: "bell.fill", title: "Focus session", detail: "Time is up", seconds: 4.0 })
+    ]
+    assert d.s.session is .None
+    // What came in late is no longer of interest.
+    assert d.hear(.Site { pid: 8, address: "https://x.com" }) == []
+}
+
+test "one timer at a time" {
+    let d = desk()
+    d.w.live = [world.Live { source: "timer" }]
+    assert d.hear(.StartFocus) == [] && d.s.session is .None && d.s.note == .Some("Stop the other timer first.")
+    d.w.live = []
+    let _ = d.hear(.StartFocus)
+    assert d.s.note is .None && d.s.session is .Some(_)
+}
+
+test "the lists of the focus pane" {
+    let d = desk()
+    assert d.hear(.AppChosen { bundle_id: "com.apple.mail" }).len() == 2
+    assert d.hear(.AppChosen { bundle_id: "com.apple.mail" }) == [] && kept_apps(d.p) == ["com.apple.mail"]
+    let _ = d.hear(.RemoveApp { bundle_id: "com.apple.mail" })
+    assert kept_apps(d.p).is_empty()
+    let _ = d.hear(.TypeSites("News.com, x.com"))
+    assert d.hear(.SitesTick) == []
+    d.wait(1.5)
+    let _ = d.hear(.SitesTick)
+    assert kept_sites(d.p) == ["news.com", "x.com"] && d.s.sites is .Some(_)
+    let _ = d.hear(.SitesDone)
+    assert d.s.sites is .None && kept_sites(d.p) == ["news.com", "x.com"]
+}
+
+test "the switches are read when the tile comes into sight" {
+    let d = desk()
+    assert d.show([.Toggles]) == [.ReadSwitches { all: true }]
+    assert d.hear(.News(.Bar)) == []
+    let _ = d.hear(.Switches([Known { id: "wifi", on: .Some(true) }, Known { id: "trueTone", on: .None }]))
+    assert d.s.is_on("wifi", d.p, d.w) && !d.s.is_on("trueTone", d.p, d.w)
+}
+
+test "a button that comes into the tile is read" {
+    let d = desk()
+    let _ = d.show([.Toggles])
+    assert d.hear(.Buttons { id: "t", label: "dnd,corners" }) == [.Label { id: "t", label: .Some("dnd,corners") }, .ReadSwitches { all: true }]
+    // Another look of the weather reads no switch.
+    assert d.hear(.Label { id: "w", label: .Some(SENTENCE) }) == [.Label { id: "w", label: .Some(SENTENCE) }]
+}
+
+test "what the buttons do" {
+    let d = desk()
+    d.w.dark = true
+    assert d.hear(.Press { id: "dark" }) == [.Turn { id: "dark", on: false }] && !d.s.is_on("dark", d.p, d.w)
+    d.w.dark = false
+    let _ = d.hear(.News(.Dark))
+    d.w.dark = true
+    assert d.s.is_on("dark", d.p, d.w)
+    assert d.hear(.Press { id: "icons" }) == [.Turn { id: "icons", on: true }] && d.s.is_on("icons", d.p, d.w)
+    assert d.hear(.Press { id: "dnd" }) == [.Shared(.Set(prefs.turn(DND, true))), .Shortcut("Perch Focus")] && d.s.is_on("dnd", d.p, d.w)
+    assert d.hear(.Press { id: "louder" }) == [.Shared(.Run("volumeup"))] && d.hear(.Press { id: "lock" }) == [.Shared(.Run("lock"))]
+    assert d.hear(.Press { id: "dimmer" }) == [.StepBrightness { up: false }]
+    assert d.hear(.Press { id: "corners" }) == [.FlipSystem { id: "corners" }] && d.hear(.Press { id: "nonsense" }) == []
+    let .Menu(off) = d.hear(.Press { id: "awake" })[0].clone() else { assert false; return }
+    d.w.awake = .Some(0.0)
+    let .Menu(on) = d.hear(.Press { id: "awake" })[0].clone() else { assert false; return }
+    assert off.len() == 3 && on.len() == 4
+    let _ = d.hear(.Press { id: "wifi" })
+    assert d.hear(.SwitchedTick) == []
+    d.wait(1.6)
+    assert d.hear(.SwitchedTick) == [.ReadSwitches { all: false }] && d.hear(.SwitchedTick) == []
+}
+
+priv fn told(asks: [Ask]) -> str { if asks.len() > 0 && asks[0] is .Shared(.Tell { title, .. }) { title.clone() } else { "" } }
+
+test "what a system switch tells" {
+    let d = desk()
+    assert told(d.hear(.Flipped { id: "trueTone", was: .None, done: false })) == "True Tone is not available on this Mac"
+    assert told(d.hear(.Flipped { id: "trueTone", was: .Some(false), done: true })) == "True Tone on"
+    assert told(d.hear(.Flipped { id: "corners", was: .Some(true), done: true })) == "Hot Corners off"
+    assert told(d.hear(.Flipped { id: "corners", was: .Some(true), done: false })) == "Could not change Hot Corners"
+}
+
+test "the buttons of a tile" {
+    let one = layout.Tile { id: "t", kind: .Toggles, size: .Medium }
+    assert shown_switches(one) == ["dnd", "dark", "awake"] && shown_switches(layout.Tile { size: .Wide, ..one.clone() }).len() == 5
+    // A button just shown takes the last place, and one that is hidden goes.
+    assert switched_label(one, "wifi") == "dnd,dark,wifi,awake,icons,mic"
+    assert switched_label(one, "icons") == "dnd,dark,icons,awake,mic"
+    assert switched_label(one, "dark") == "dnd,awake,icons,mic"
+    assert chosen_switches(.Some("nonsense,lock")) == ["lock"] && chosen_switches(.Some("")).len() == 5
+}
+
+test "the screen time counts while its switch is on" {
+    let d = desk()
+    d.w.apps = [mail(), safari()]
+    d.w.front = 7
+    assert d.hear(.News(.Started)) == [.LookAround, .ReadUsage]
+    assert !d.s.usage.counting
+    let _ = d.hear(.UsageRead(read_usage("{\"2026-01-09\":{\"/a.app\":60}}") ?? std.BTreeMap.new()))
+    assert d.s.usage.counting && d.s.usage.front == "/System/Applications/Mail.app"
+    d.wait(40.0)
+    d.w.front = 8
+    assert d.hear(.News(.Front)) == [.LookIdle]
+    let _ = d.hear(.Idle(1.0))
+    assert d.s.usage.total(0, d.w.here) == 100.0 && d.s.usage.front == "/Applications/Safari.app"
+    d.wait(10.0)
+    d.p.set_flag(prefs.SCREEN_TIME_ENABLED, false)
+    let out = d.hear(.News(.Settings))
+    assert out.len() == 1 && !d.s.usage.counting && d.s.usage.total(0, d.w.here) == 110.0
+}
+
+test "the count is written when the tile comes into sight and at the end" {
+    let d = desk()
+    assert d.show([.ScreenTime]) == []
+    let _ = d.hear(.UsageRead(std.BTreeMap.new()))
+    assert d.hear(.News(.Quitting)).len() == 1
+}
+
+test "a count that the disk does not give out is never written over" {
+    provide { std.sys.MemFs } {
+        let d = desk()
+        let here = d.w.here.clone()
+        put("{\"2026-01-09\":{\"/a.app\":60}}")
+        let stuck = provide { Dead() } { load_usage("/p", here, { day => day_key(day) }) }
+        assert d.hear(move stuck) == [usage_trouble("Your screen time could not be read")]
+        // Nothing is written, not even at the end.
+        assert !d.hear(.News(.Quitting)).any({ a => a is .WriteUsage(_) }) && d.hear(.UsageAgain).is_empty()
+        d.wait(10.0)
+        assert d.hear(.UsageAgain) == [.ReadUsage] && d.hear(.UsageAgain).is_empty() && d.hear(.UsageStuck).is_empty()
+        let _ = d.hear(load_usage("/p", here, { day => day_key(day) }))
+        assert d.s.usage.total(0, here) == 60.0
+    }
+}
+
+test "a count that could not be saved is saved again, and told once" {
+    provide { std.sys.MemFs } {
+        let d = desk()
+        let _ = d.hear(.UsageRead(read_usage("{\"2026-01-09\":{\"/a.app\":60}}") ?? std.BTreeMap.new()))
+        let _ = d.hear(.News(.Quitting))
+        let failed = provide { Dead() } { save_usage("/p", d.s.usage.days, d.w.here, { day => day_key(day) }) }
+        assert d.hear(move failed) == [usage_trouble("Your screen time could not be saved")]
+        assert d.hear(.UsageAgain).is_empty()
+        d.wait(10.0)
+        assert d.hear(.UsageAgain) == [.WriteUsage(d.s.usage.days.clone())]
+        assert d.hear(.UsageSaved { well: false }).is_empty()
+        assert d.hear(.UsageSaved { well: true }).is_empty()
+        d.wait(60.0)
+        assert d.hear(.UsageAgain).is_empty()
+    }
+}
+
+test "the time the Mac was away is nobody's" {
+    let d = desk()
+    d.w.apps = [mail()]
+    d.w.front = 7
+    let _ = d.hear(.UsageRead(std.BTreeMap.new()))
+    d.w.asleep = true
+    let _ = d.hear(.News(.ScreensOff))
+    d.wait(60.0)
+    d.w.asleep = false
+    let _ = d.hear(.News(.ScreensOn))
+    d.wait(5.0)
+    let _ = d.hear(.Idle(1.0))
+    assert d.s.usage.total(0, d.w.here) == 5.0
+}

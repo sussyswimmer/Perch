@@ -1,0 +1,403 @@
+/// One test for each guard, with the whole loop: the model answers, and no deed reaches the Mac without the
+/// yes it needs.
+namespace hand
+
+test "a click with nothing at stake goes ahead" {
+    let came = go(Mac { front: mail(), under: button("Reply"), answers: [using([CLICK]), says("Done it.")] })
+    assert came.end == .Done { text: "Done it." }
+    assert came.deeds() == "down left 1 10,20, up left 1 10,20"
+    assert came.questions().is_empty()
+}
+
+test "Send waits for the yes" {
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.Yes], answers: [using([CLICK]), says("Sent.")] })
+    assert came.questions().len() == 1
+    assert came.deeds() == "down left 1 10,20, up left 1 10,20"
+    let asked = place_of(came.log, "confirm ")
+    let down = place_of(came.log, "down ")
+    assert asked < down && down < came.log.len()
+}
+
+test "a no keeps the click away" {
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.No], answers: [using([CLICK]), says("Not sent.")] })
+    assert came.deeds() == ""
+    assert came.told("The user said no to this.")
+}
+
+test "words instead of a yes are no yes" {
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.Words { text: "Add Ann first" }], answers: [using([CLICK]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("The user did not agree to this. They said: Add Ann first")
+}
+
+test "a yes that came with more words is not used" {
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.Yes], words_at_question: "Make it two", answers: [using([CLICK]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("The user agreed, and also said something.")
+    assert came.told("Make it two")
+}
+
+test "after the yes the button has to be the same one" {
+    let came = go(Mac { front: mail(), under: button("Send"), under_later: .Some(button("Delete")), replies: [.Yes], answers: [using([CLICK]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("The user agreed, but the screen has changed since. Look again before you click.")
+}
+
+test "the right button opens a menu and asks nothing" {
+    let came = go(Mac { front: mail(), under: button("Send"), answers: [using([("right_click", r#"{"coordinate":[10,20]}"#)]), says("Ok.")] })
+    assert came.questions().is_empty()
+    assert came.deeds() == "down right 1 10,20, up right 1 10,20"
+}
+
+test "with the switch off it does not ask, but for paying it does" {
+    let free = go_asking(false, Mac { front: mail(), under: button("Send"), answers: [using([CLICK]), says("Sent.")] })
+    assert free.questions().is_empty()
+    assert free.deeds() == "down left 1 10,20, up left 1 10,20"
+    let pay = go_asking(false, Mac { front: mail(), under: button("Buy Now"), replies: [.No], answers: [using([CLICK]), says("Ok.")] })
+    assert pay.questions().len() == 1
+    assert pay.deeds() == ""
+}
+
+test "what belongs to Perch is not clicked, dragged or scrolled" {
+    let calls: [(str, str)] = [
+        CLICK
+        ("left_click_drag", r#"{"start_coordinate":[1,1],"coordinate":[10,20]}"#)
+        ("scroll", r#"{"coordinate":[10,20],"scroll_direction":"down","scroll_amount":3}"#)
+        ("left_mouse_down", "{}")
+    ]
+    for call in calls {
+        let came = go(Mac { front: mail(), perch: true, under: button("Reply"), answers: [using([call.clone()]), says("Ok.")] })
+        assert came.deeds() == ""
+        assert came.told("That is a part of Perch, which cannot be clicked.")
+    }
+}
+
+test "password managers and the questions of macOS are not clicked" {
+    let came = go(Mac { front: mail(), under: Under { closed: true }, answers: [using([CLICK]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("A password manager or a question from macOS is there.")
+}
+
+test "without knowing where the password managers are, no picture is sent and the person is told" {
+    let why = "No picture was taken, because Perch could not find the windows of your password managers to leave them out."
+    let calls: Vec<str> = [using([("screenshot", "{}")]), says("Ok.")]
+    let first = go(Mac { front: mail(), safe: 0, answers: calls.clone() })
+    assert first.end == .Failed { text: why.clone() } && first.mac.sent == 0
+    // Also when the model asked for the picture, or for a closer one.
+    for one in [("screenshot", "{}"), ("zoom", r#"{"region":[0,0,100,100]}"#)] {
+        let later = go(Mac { front: mail(), safe: 1, answers: [using([one.clone()]), says("Ok.")] })
+        assert later.end == .Failed { text: why.clone() } && later.mac.sent == 1
+    }
+}
+
+test "nothing is clicked where nobody knows whose window it is" {
+    let came = go(Mac { front: mail(), under: Under { unknown: true }, answers: [using([CLICK]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("could not be seen")
+}
+
+test "nothing is typed while a password manager is in front" {
+    let came = go(Mac { front: app(70, "com.1password.1password", "1Password"), answers: [using([("type", r#"{"text":"Hi"}"#)]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("A password manager is in front. Nothing is typed there.")
+}
+
+test "nothing is typed into Perch" {
+    let came = go(Mac { front: app(1, "dev.perch.Perch", "Perch"), answers: [using([("type", r#"{"text":"Hi"}"#)]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("A window of Perch is in front.")
+}
+
+fn secret() -> Fields { Fields { focus: .Some(swoop.Thing { role: "AXTextField", label: "Password", secure: true }) } }
+
+test "a password field gets no text, no key and no Return" {
+    for call in [("type", r#"{"text":"Hi"}"#), ("key", r#"{"text":"Return"}"#), ("key", r#"{"text":"a"}"#), ("key", r#"{"text":"cmd+v"}"#), ("hold_key", r#"{"text":"a","duration":1}"#)] {
+        let came = go(Mac { front: mail(), fields: secret(), answers: [using([call.clone()]), says("Ok.")] })
+        assert came.deeds() == ""
+        assert came.told("A password field has the keyboard")
+    }
+}
+
+test "secure input alone is enough" {
+    let came = go(Mac { front: mail(), secure: true, answers: [using([("type", r#"{"text":"Hi"}"#)]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("A password field has the keyboard")
+}
+
+test "nothing is dropped on a password field" {
+    let drop: (str, str) = ("left_click_drag", r#"{"start_coordinate":[1,1],"coordinate":[10,20]}"#)
+    let came = go(Mac { front: mail(), under: Under { thing: secret().focus }, answers: [using([drop.clone()]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("A password field has the keyboard")
+}
+
+test "Paste from a menu looks at the field first" {
+    let paste = Under { thing: .Some(swoop.Thing { role: "AXMenuItem", label: "Paste", hint: "V" }) }
+    let came = go(Mac { front: mail(), fields: secret(), under: paste, answers: [using([CLICK]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("A password field has the keyboard")
+}
+
+test "an app that does not say what has the keyboard gets nothing" {
+    let came = go(Mac { front: mail(), busy: 2, answers: [using([("type", r#"{"text":"Hi"}"#)]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("The app in front is busy and does not say which field has the keyboard")
+    // It is asked twice.
+    let second = go(Mac { front: mail(), busy: 1, answers: [using([("type", r#"{"text":"Hi"}"#)]), says("Ok.")] })
+    assert second.deeds() == "insert Hi"
+}
+
+test "a line in a terminal waits for the yes" {
+    let text: (str, str) = ("type", r#"{"text":"rm -r old\n"}"#)
+    let no = go(Mac { front: terminal(), fields: field("AXTextArea", "shell"), replies: [.No], answers: [using([text.clone()]), says("Ok.")] })
+    assert no.deeds() == "insert rm -r old"
+    assert no.told("The text was typed, but Return was not pressed. Do not type it again. The user said no to this.")
+    let yes = go(Mac { front: terminal(), fields: field("AXTextArea", "shell"), replies: [.Yes], answers: [using([text.clone()]), says("Ok.")] })
+    assert yes.deeds() == "insert rm -r old, press 36"
+    assert yes.questions().len() == 1
+    assert yes.questions()[0].contains("rm -r old")
+}
+
+test "several lines in a terminal are asked about before the first is typed" {
+    let text: (str, str) = ("type", r#"{"text":"cd old\nrm a\n"}"#)
+    let no = go(Mac { front: terminal(), fields: field("AXTextArea", "shell"), replies: [.No], answers: [using([text.clone()]), says("Ok.")] })
+    assert no.deeds() == ""
+    // And once for all of them.
+    let yes = go(Mac { front: terminal(), fields: field("AXTextArea", "shell"), replies: [.Yes], answers: [using([text.clone()]), says("Ok.")] })
+    assert yes.deeds() == "insert cd old|rm a, press 36"
+    assert yes.questions().len() == 1
+}
+
+test "a card number waits for the yes, also with the switch off" {
+    let text: (str, str) = ("type", r#"{"text":"4242 4242 4242 4242"}"#)
+    for asks in [true, false] {
+        let no = go_asking(asks, Mac { front: mail(), replies: [.No], answers: [using([text.clone()]), says("Ok.")] })
+        assert no.deeds() == ""
+        assert no.questions().len() == 1
+    }
+}
+
+test "another app in front after the yes gets nothing" {
+    let text: (str, str) = ("type", r#"{"text":"4242 4242 4242 4242"}"#)
+    let came = go(Mac { front: mail(), front_later: terminal(), replies: [.Yes], answers: [using([text.clone()]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("The user agreed, but another app is in front now.")
+}
+
+test "quitting an app waits for a yes, which holds for the rest" {
+    let quit: (str, str) = ("key", r#"{"text":"cmd+q"}"#)
+    let no = go(Mac { front: mail(), replies: [.No], answers: [using([quit.clone()]), says("Ok.")] })
+    assert no.deeds() == ""
+    let yes = go(Mac { front: mail(), replies: [.Yes], answers: [using([quit.clone()]), using([quit.clone()]), says("Ok.")] })
+    assert yes.questions().len() == 1
+    assert yes.deeds() == "press ⌘12, press ⌘12"
+}
+
+test "a shortcut of Perch is left alone" {
+    let came = go(Mac { front: mail(), owner: .Some("Launcher"), answers: [using([("key", r#"{"text":"cmd+v"}"#)]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("belongs to Perch here (Launcher). Do it another way. Apps open with open_app.")
+}
+
+test "Return and Command are not held" {
+    for keys in ["Return", "cmd+a"] {
+        let came = go(Mac { front: mail(), answers: [using([("hold_key", "{\"text\":\"$keys\",\"duration\":1}")]), says("Ok.")] })
+        assert came.deeds() == ""
+        assert came.told("are pressed with the key action, not held.")
+    }
+    let held = go(Mac { front: mail(), answers: [using([("hold_key", r#"{"text":"a","duration":1}"#)]), says("Ok.")] })
+    assert held.deeds() == "key 0 down, key 0 up"
+}
+
+test "a yes to the question of the model covers the step it is about, once" {
+    let ask: (str, str) = ("ask_user", r#"{"question":"Send the mail to Ann?","kind":"confirm"}"#)
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.Yes], answers: [using([ask.clone()]), using([CLICK]), using([CLICK]), says("Ok.")] })
+    // The first click is covered, the second asks again and gets no yes.
+    assert came.questions().len() == 2
+    assert came.deeds() == "down left 1 10,20, up left 1 10,20"
+}
+
+test "a yes to one thing covers no other" {
+    let ask: (str, str) = ("ask_user", r#"{"question":"Send the mail to Ann?","kind":"confirm"}"#)
+    let came = go(Mac { front: mail(), under: button("Delete"), replies: [.Yes], answers: [using([ask.clone()]), using([CLICK]), says("Ok.")] })
+    assert came.questions().len() == 2
+    assert came.deeds() == ""
+}
+
+test "a yes to the model is gone after some steps" {
+    let ask: (str, str) = ("ask_user", r#"{"question":"Send the mail to Ann?","kind":"confirm"}"#)
+    let move_it: (str, str) = ("mouse_move", r#"{"coordinate":[30,40]}"#)
+    let some: Vec<str> = [using([ask.clone()])]
+    for _ in 0..PASS_STEPS + 1 { some.push(using([move_it.clone()])) }
+    some.push(using([CLICK]))
+    some.push(says("Ok."))
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.Yes], answers: some })
+    assert came.questions().len() == 2
+    assert came.deeds() == ""
+}
+
+test "words said before the yes to the model take it back" {
+    let ask: (str, str) = ("ask_user", r#"{"question":"Send the mail to Ann?","kind":"confirm"}"#)
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.Yes], words_at_question: "Wait, to Bob", answers: [using([ask.clone()]), using([CLICK]), says("Ok.")] })
+    assert came.questions().len() == 2
+    assert came.deeds() == ""
+}
+
+test "what the person says comes before the next step" {
+    let came = go(Mac { front: mail(), under: button("Reply"), words: ["Not that one"], answers: [using([CLICK]), says("Ok."), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("The user said something in the meantime.")
+    assert came.told("Not that one")
+}
+
+test "it waits while the person writes" {
+    let came = go(Mac { front: mail(), under: button("Reply"), waits_until: 104.0, answers: [using([CLICK]), says("Ok.")] })
+    assert came.deeds() == "down left 1 10,20, up left 1 10,20"
+    assert came.mac.now > 104.0
+}
+
+test "it waits, too, when the person began to write while another job had the keys" {
+    let came = go(Mac { front: mail(), under: button("Reply"), writes_at_turn: 4.0, answers: [using([CLICK]), says("Ok.")] })
+    assert came.deeds() == "down left 1 10,20, up left 1 10,20"
+    assert came.mac.now > 104.0
+    // The turn is taken again after a yes.
+    let yes = go(Mac { front: mail(), under: button("Send"), replies: [.Yes], writes_at_turn: 4.0, turns_before: 1, answers: [using([CLICK]), says("Ok.")] })
+    assert yes.deeds() == "down left 1 10,20, up left 1 10,20"
+    assert yes.mac.now > 104.0
+}
+
+test "a question that cannot be shown whole is not asked, and nothing is done" {
+    let long = "echo ${std.text.repeat("abcdefg ", 90)}; rm -r all"
+    let shell = field("AXTextArea", "shell")
+    for text in ["$long\\n", "cd old\\n$long\\n", "${std.text.repeat("ls\\n", 12)}\\nrm -r all\\n"] {
+        let came = go(Mac { front: terminal(), fields: shell.clone(), replies: [.Yes], answers: [using([("type", "{\"text\":\"$text\"}")]), says("Ok.")] })
+        assert !came.deeds().contains("press")
+        assert came.questions().is_empty()
+        assert came.told("too long to be shown whole")
+    }
+    // The question of the model itself, whose yes would cover the step after it.
+    let asked = go(Mac { front: mail(), under: button("Send"), replies: [.Yes], answers: [using([("ask_user", "{\"question\":\"Shall I send it? $long\",\"kind\":\"confirm\"}")]), says("Ok.")] })
+    assert asked.questions().is_empty()
+    assert asked.told("too long to be shown whole")
+    // What fits is shown to the end.
+    let line = "echo ${std.text.repeat("abcdefg ", 40)}; rm -r all"
+    let whole = go(Mac { front: terminal(), fields: shell, replies: [.Yes], answers: [using([("type", "{\"text\":\"$line\\n\"}")]), says("Ok.")] })
+    assert whole.questions()[0].ends_with("; rm -r all")
+}
+
+test "without the permissions, or with the screen locked, nothing happens" {
+    let calls: Vec<str> = [using([CLICK]), says("Ok.")]
+    assert go(Mac { front: mail(), trusted: false, answers: calls.clone() }).end is .Failed { text } && text.starts_with("Perch is not allowed to click and type.")
+    assert go(Mac { front: mail(), sees: false, answers: calls.clone() }).end is .Failed { text } && text.starts_with("Perch is not allowed to see the screen.")
+    let locked = go(Mac { front: mail(), locked: true, answers: calls.clone() })
+    assert locked.end == .Failed { text: "The screen is locked." }
+    assert locked.mac.sent == 0
+}
+
+test "a place outside the picture is no place" {
+    let came = go(Mac { front: mail(), answers: [using([("left_click", r#"{"coordinate":[5000,20]}"#)]), says("Ok.")] })
+    assert came.deeds() == ""
+    assert came.told("That place is outside the picture, which is 1440 by 900.")
+}
+
+test "a folder of the dock and the launcher make room first" {
+    let came = go(Mac { front: mail(), under: button("Reply"), folder: true, answers: [using([CLICK]), says("Ok.")] })
+    assert came.log.contains("close folder")
+    let typed = go(Mac { front: mail(), launcher: true, answers: [using([("type", r#"{"text":"Hi"}"#)]), says("Ok.")] })
+    let (hidden, written) = (place_of(typed.log, "hide launcher"), place_of(typed.log, "insert Hi"))
+    assert hidden < written && written < typed.log.len()
+}
+
+test "opening an app waits for the list of apps" {
+    let empty = Opened { ok: false, text: "The list of apps is still being read." }
+    let came = go(Mac { front: mail(), opens: [empty.clone(), empty.clone(), Opened { ok: true, text: "Opened Notes." }], answers: [using([("open_app", r#"{"name":"Notes"}"#)]), says("Ok.")] })
+    assert came.deeds() == "open Notes, open Notes, open Notes"
+    assert came.told("Opened Notes.")
+    let none = go(Mac { front: mail(), opens: [Opened { ok: false, text: "There is no app named Nots." }], answers: [using([("open_app", r#"{"name":"Nots"}"#)]), says("Ok.")] })
+    assert none.deeds() == "open Nots"
+    assert none.told("There is no app named Nots.")
+}
+
+// Stopping.
+
+test "stopped while the pointer is on its way, nothing is clicked" {
+    let came = go(Mac { front: mail(), under: button("Reply"), stop_on: "ring", answers: [using([CLICK])] })
+    assert came.end == .Stopped
+    assert came.deeds() == ""
+    // The box takes clicks again.
+    assert came.log.contains("back")
+}
+
+test "stopped in the middle of a click, the button comes up again" {
+    let came = go(Mac { front: mail(), under: button("Reply"), stop_on: "down", answers: [using([CLICK])] })
+    assert came.end == .Stopped
+    assert came.deeds() == "down left 1 10,20, up left 1 10,20"
+}
+
+test "stopped in the middle of a drag, it is let go where it is" {
+    let drag: (str, str) = ("left_click_drag", r#"{"start_coordinate":[0,0],"coordinate":[240,0]}"#)
+    let came = go(Mac { front: mail(), under: button("Reply"), stop_on: "drag 50", answers: [using([drag.clone()])] })
+    assert came.end == .Stopped
+    assert came.log.any({ line => line == "up left 1 50,0" })
+    assert !came.log.any({ line => line.contains("240,0") && line.starts_with("up") })
+}
+
+test "stopped while keys are held, they come up again" {
+    let came = go(Mac { front: mail(), stop_on: "key 0 down", answers: [using([("hold_key", r#"{"text":"a","duration":20}"#)])] })
+    assert came.end == .Stopped
+    assert came.deeds() == "key 0 down, key 0 up"
+    assert came.mac.now < 105.0
+}
+
+test "stopped while it waits, it waits no longer" {
+    let came = go(Mac { front: mail(), stop_at: 103.0, answers: [using([("wait", r#"{"duration":60}"#), CLICK])] })
+    assert came.end == .Stopped
+    assert came.mac.now < 104.0
+    assert came.deeds() == ""
+}
+
+test "stopped while a question stands, the yes that comes after it counts for nothing" {
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.Yes], stop_on: "confirm", answers: [using([CLICK])] })
+    assert came.end == .Stopped
+    assert came.deeds() == ""
+}
+
+test "stopped while it types several things, the rest is not typed" {
+    let came = go(Mac { front: mail(), stop_on: "insert one", answers: [using([("type", r#"{"text":"one"}"#), ("type", r#"{"text":"two"}"#)])] })
+    assert came.end == .Stopped
+    assert came.deeds() == "insert one"
+}
+
+test "a key that is pressed many times stops in between" {
+    let came = go(Mac { front: mail(), stop_on: "press", answers: [using([("key", r#"{"text":"Tab","repeat":20}"#)])] })
+    assert came.end == .Stopped
+    assert came.deeds() == "press 48"
+}
+
+test "a button that is still down at the end comes up" {
+    let came = go(Mac { front: mail(), under: button("Reply"), answers: [using([("left_mouse_down", "{}")]), says("Ok.")] })
+    assert came.deeds() == "down left 1 500,400, up left 1 500,400"
+}
+
+test "what Perch types itself waits for a step, not for a question or the next answer" {
+    // `deeds` tells when something was done out of turn, or when a question kept it.
+    let came = go(Mac { front: mail(), under: button("Send"), replies: [.Yes, .No], answers: [using([CLICK, ("type", r#"{"text":"one"}"#), CLICK]), says("Ok.")] })
+    assert came.deeds() == "down left 1 10,20, up left 1 10,20, insert one"
+    assert came.questions().len() == 2
+    // A button that stays down keeps it over the steps between.
+    let drawn = go(Mac { front: mail(), under: button("Reply"), answers: [using([("left_mouse_down", "{}")]), using([("mouse_move", r#"{"coordinate":[40,40]}"#)]), using([("left_mouse_up", "{}")]), says("Ok.")] })
+    assert drawn.deeds().starts_with("down left 1 500,400, drag ") && drawn.deeds().contains(", up left 1 40,40")
+}
+
+test "apps that name their windows only when asked are left as they were" {
+    let came = go(Mac { front: app(80, "com.google.Chrome", "Chrome"), wakes: true, answers: [using([("screenshot", "{}")]), says("Ok.")] })
+    assert came.log.filter({ line => line == "wake 80" }).len() == 1
+    assert came.log.contains("let sleep 1")
+}
+
+test "the key is in no line, no message and no ending" {
+    let came = go(Mac { front: mail(), under: button("Reply"), answers: [using([CLICK])] })
+    assert !came.log.any({ line => line.contains("test-key") })
+    assert !came.told("test-key")
+    assert came.end is .Failed { text } && !text.contains("test-key")
+}

@@ -1,0 +1,153 @@
+/// The colors and materials of a Space, and the ready-made ones.
+namespace layout
+
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase")
+pub struct Look {
+    pub palette: str
+    pub bar_hex: str
+    pub bar_opacity: f64
+    pub blur: bool
+    pub tile_hex: str
+    pub tile_opacity: f64
+    pub accent_hex: str
+    /// True draws every gauge in the accent color; false gives each measurement its own color.
+    pub mono: bool
+    pub radius: f64
+    pub border: f64
+    /// The picture a layout once put in the bar, by file name. Kept so a save drops nothing the user set.
+    @std.Json(omit_empty) pub bar_image: Option<str>
+    /// True for a look that wears its colors. Without it the bar, the tiles and the accent are greys.
+    @std.Json(omit_empty) pub vivid: Option<bool>
+    /// The color at the foot of the bar, when it runs from one color to another.
+    @std.Json(omit_empty) pub bar_hex2: Option<str>
+}
+
+priv fn plain(name: str, bar: str, tile: str, tile_opacity: f64, accent: str) -> Look {
+    Look {
+        palette: name.clone(), bar_hex: bar.clone(), bar_opacity: 1.0, blur: false
+        tile_hex: tile.clone(), tile_opacity, accent_hex: accent.clone(), mono: true, radius: 24.0, border: 0.12
+        bar_image: .None, vivid: .None, bar_hex2: .None
+    }
+}
+
+/// A look in color: the bar from one color to a deeper one, and an accent for every gauge.
+priv fn color(name: str, top: str, foot: str, tile: str, tile_opacity: f64, accent: str, border: f64) -> Look {
+    Look { border, vivid: .Some(true), bar_hex2: .Some(foot.clone()), ..plain(name, top, tile, tile_opacity, accent) }
+}
+
+/// Dark and Light come first and are the defaults: a graphite bar with white ink, and a warm light
+/// one with black ink. After them six bright looks with black ink, then four deep ones with white.
+pub fn palettes() -> Vec<Look> { [
+        plain("Dark", "#1C1C1C", "#FFFFFF", 0.06, "#FFFFFF"),
+        plain("Light", "#F4F3EF", "#000000", 0.05, "#000000"),
+        color("Sky", "#D3E9FC", "#B4D6F7", "#FFFFFF", 0.55, "#0A5CC9", 0.1),
+        color("Blossom", "#FCD9E5", "#F7BDD2", "#FFFFFF", 0.55, "#B5124F", 0.1),
+        color("Mint", "#D3F3E3", "#B0E5CB", "#FFFFFF", 0.55, "#08693F", 0.1),
+        color("Butter", "#FDEFBE", "#F9DF8C", "#FFFFFF", 0.55, "#8A4B00", 0.1),
+        color("Lilac", "#E7DDFC", "#CFBFF6", "#FFFFFF", 0.55, "#5630BD", 0.1),
+        color("Tangerine", "#FFDCC2", "#FFBE92", "#FFFFFF", 0.55, "#A33606", 0.1),
+        color("Plum", "#6B2450", "#4B173A", "#16040F", 0.36, "#FF9BCF", 0.16),
+        color("Ocean", "#15598C", "#0D3E66", "#031626", 0.36, "#7FD6FF", 0.16),
+        color("Forest", "#22664B", "#164733", "#04160E", 0.36, "#93EFB8", 0.16),
+        color("Ember", "#96371F", "#6E2414", "#210803", 0.36, "#FFC683", 0.16),
+] }
+
+/// A palette by name. Names of the palettes of earlier versions find the nearer of Dark and Light.
+pub fn palette(name: str) -> Look {
+    let all = palettes()
+    for p in all { if p.palette == name { return p.clone() } }
+    let light = name == "Ice" || name == "Vellum" || name == "Mint Chrome" || name == "Bubblegum" || name == "Sunset"
+    all[if light { 1 } else { 0 }].clone()
+}
+
+priv fn bar_luminance(look: Look) -> f64 {
+    Rgb.hex(look.bar_hex).luminance() * look.bar_opacity + (if look.blur { 0.18 } else { 0.5 }) * (1.0 - look.bar_opacity)
+}
+
+/// True when the tiles are bright enough to need black ink.
+pub fn Look.is_light(look: Look) -> bool {
+    Rgb.hex(look.tile_hex).luminance() * look.tile_opacity + bar_luminance(look) * (1.0 - look.tile_opacity) > 0.55
+}
+
+pub fn Look.is_vivid(look: Look) -> bool { look.vivid == .Some(true) }
+
+/// A color as this look draws it: as it is, or as the ink in a look of greys.
+pub fn Look.paint(look: Look, c: Rgb) -> Rgb { if look.is_vivid() || c.is_grey() { c } else { look.ink() } }
+
+/// Black or white, whichever reads on the tiles.
+pub fn Look.ink(look: Look) -> Rgb { Rgb.grey(if look.is_light() { 0.0 } else { 1.0 }) }
+
+pub fn Look.accent(look: Look) -> Rgb { look.paint(Rgb.hex(look.accent_hex)) }
+
+/// The pane of a tile over the bar, drawn at `tile_opacity`.
+pub fn Look.fill(look: Look) -> Rgb {
+    let c = Rgb.hex(look.tile_hex)
+    if look.is_vivid() { c } else { c.greyed() }
+}
+
+/// The corner of a tile `h` points tall: the bar's corner less the space between them, never more
+/// than a third of the tile.
+pub fn Look.tile_radius(look: Look, h: f64) -> f64 { (h * 0.3).min((look.radius - 7.0) * h / 56.0).max(4.0) }
+
+/// A look from a picture's pixels, in greys only: a dark bar that follows the picture's brightness,
+/// and a light accent from its most vivid color.
+pub fn Look.matching(pixels: [Rgb]) -> Option<Look> {
+    if pixels.len() == 0 { return .None }
+    let total = 0.0
+    let vivid = Rgb { r: 0.5, g: 0.8, b: 1.0 }
+    let best = -1.0
+    for p in pixels {
+        total += p.luminance()
+        let score = (max3(p) - min3(p)) * (0.4 + max3(p))
+        if score > best { best = score; vivid = p }
+    }
+    let bar = 0.09 + (total / pixels.len().to_f64() * 0.2).min(0.09)
+    let accent = (vivid.luminance() + 0.45).clamp(0.8, 1.0)
+    .Some(plain("Wallpaper", Rgb.grey(bar).to_hex(), "#FFFFFF", 0.06, Rgb.grey(accent).to_hex()))
+}
+
+priv const BINS: u64 = 24
+
+/// A look in the hue most of a picture's color is in: deep with white ink, or bright with black ink.
+/// An average of every hue could be one the picture does not have, such as green for a blue sky
+/// over orange sand, so the strongest three neighboring hues decide.
+pub fn Look.tinted(pixels: [Rgb], bright: bool) -> Option<Look> {
+    if pixels.len() == 0 { return .None }
+    let weights: [f64; 24] = [0.0; 24]
+    let xs: [f64; 24] = [0.0; 24]
+    let ys: [f64; 24] = [0.0; 24]
+    let strength = 0.0
+    for p in pixels {
+        let (hue, saturation, brightness) = p.hsb()
+        let weight = saturation * brightness
+        let angle = hue * 2.0 * std.f64.PI
+        let bin = (hue * BINS.to_f64()).floor().min(BINS.to_f64() - 1.0).to_u64()
+        weights[bin] += weight
+        xs[bin] += angle.cos() * weight
+        ys[bin] += angle.sin() * weight
+        strength += weight
+    }
+    let main: u64 = 0
+    for i in 1..BINS { if around(weights, i) > around(weights, main) { main = i } }
+    let turn = std.f64.atan2(around(ys, main), around(xs, main)) / (2.0 * std.f64.PI)
+    let hue = if turn < 0.0 { turn + 1.0 } else { turn }
+    let share = (strength / pixels.len().to_f64() * 2.2).min(1.0)
+    // Without color to darken it a deep bar would be a middle grey, so it goes darker instead.
+    let pale = 1.0 - share
+    let tint = Tint { hue, share }
+    .Some(if bright {
+        color("Wallpaper Bright", tint.hex(0.18, 0.99), tint.hex(0.3, 0.96), "#FFFFFF", 0.55, tint.hex(0.9, 0.42), 0.1)
+    } else {
+        color("Wallpaper Deep", tint.hex(0.66, 0.36 - 0.1 * pale), tint.hex(0.7, 0.26 - 0.08 * pale), tint.hex(0.8, 0.08), 0.36, tint.hex(0.38, 1.0), 0.16)
+    })
+}
+
+/// A hue, and how much of a picture's color is in it.
+@derive(Copy) priv struct Tint { hue: f64, share: f64 }
+
+priv fn Tint.hex(t: Tint, saturation: f64, brightness: f64) -> str {
+    Rgb.from_hsb(t.hue, saturation * t.share, brightness).to_hex()
+}
+
+/// A hue's own weight and that of the two beside it, around the circle.
+priv fn around(xs: [f64], at: u64) -> f64 { xs[(at + BINS - 1) % BINS] + xs[at] + xs[(at + 1) % BINS] }

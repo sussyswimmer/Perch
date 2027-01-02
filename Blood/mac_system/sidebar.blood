@@ -1,0 +1,32 @@
+/// Finder's sidebar favorites, through an old list that macOS still keeps but no longer declares.
+namespace mac_system
+
+priv const LAUNCH_SERVICES: std.ffi.CStr = c"/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices"
+
+/// Takes every favorite that is a folder, or is inside it, out of Finder's sidebar, and says how
+/// many. Nothing happens on a macOS without the old list. There is no way back, so only for folders
+/// that Perch made itself and is taking away. Belongs on a worker.
+pub fn forget_favorites(folder: str) -> i64 needs { Private, Urls, std.Unsafe } {
+    let create = mac.symbol(LAUNCH_SERVICES, c"LSSharedFileListCreate")
+    let snapshot = mac.symbol(LAUNCH_SERVICES, c"LSSharedFileListCopySnapshot")
+    let resolve = mac.symbol(LAUNCH_SERVICES, c"LSSharedFileListItemCopyResolvedURL")
+    let remove = mac.symbol(LAUNCH_SERVICES, c"LSSharedFileListItemRemove")
+    if create == 0 || snapshot == 0 || resolve == 0 || remove == 0 { return 0 }
+    let wanted = standard_path(folder)
+    mac.pooled({ || {
+        let .Some(kind) = constant(LAUNCH_SERVICES, c"kLSSharedFileListFavoriteItems") else { return 0 }
+        let .Some(list) = Found.new_list(create, 0, kind, 0) else { return 0 }
+        defer mac.Value.release(list)
+        let .Some(items) = Found.list_items(snapshot, list, 0) else { return 0 }
+        defer mac.Value.release(items)
+        let removed: i64 = 0
+        for item in mac.items_of(.Some(items)) {
+            // 3: ask the person nothing, and mount no disk, for a favorite that is elsewhere.
+            let .Some(url) = Found.item_place(resolve, item, 3, 0) else { continue }
+            let path = mac.str_of(mac.Value.path_of(Urls.standard(url) ?? url))
+            mac.Value.release(url)
+            if is_inside(path, wanted) && Found.remove_item(remove, list, item) == 0 { removed = removed + 1 }
+        }
+        removed
+    } })
+}

@@ -1,0 +1,78 @@
+/// What the views work out by themselves.
+namespace hover
+
+priv fn cuts_of(text: str) -> Vec<u64> {
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    cuts
+}
+
+test "a long title loses its middle, and no letter is cut in two" {
+    let text = "Übergröße.txt"
+    let cuts = cuts_of(text)
+    assert without_middle(text, cuts, 0) == "\u{2026}"
+    assert without_middle(text, cuts, 1) == "Ü\u{2026}"
+    assert without_middle(text, cuts, 6) == "Übe\u{2026}txt"
+    assert without_middle("one two", cuts_of("one two"), 6) == "one\u{2026}two"
+}
+
+priv fn preview_of(s: State, mut v: ui.View<Msg>) { s.draw_preview(film.Pictures {}, mut v, { move m => m }) }
+
+/// Where the parts of the preview with this tool tip are.
+priv fn tip_places(s: State, text: str) -> Vec<ui.Rect> {
+    let Option.Some(one) = s.preview else { return [] }
+    let size = one.inside().size()
+    let w = ui.Scene.open<Msg>(4096, size.0.to_f32(), size.1.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, preview_of)
+    let out: Vec<ui.Rect> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL || mark.value_len == 0 { continue }
+        let from = mark.value_at.to_u64()
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[from..from + mark.value_len.to_u64()])
+        if (std.text.from_utf8(letters) ?? "") == text { out.push(ui.engine.a11y_node_rect(w.slab.v.decl, w.slab.shown, mark.node.to_u64())) }
+    }
+    out
+}
+
+test "every picture that can be closed has its tip on the button" {
+    let one = Preview { id: "a", icon: place.Rect {}, app: world.App { pid: 7, name: "A" }, loading: false, thumbs: [Thumb { id: 4 }, Thumb { id: 5 }, Thumb { id: 6 }] }
+    let all = tip_places(State { trusted: true, preview: .Some(one.clone()) }, "Close Window")
+    assert all.len() == 3
+    assert all[0] == ui.Rect { x: 18.0, y: 46.0, w: 20.0, h: 20.0 } && all[2].x == all[0].x + 420.0
+    assert tip_places(State { preview: .Some(one.clone()) }, "Close Window").is_empty()
+}
+
+priv fn on(hex: str) -> film.Tile {
+    let w = world.World.new(0.0)
+    w.bar.look = .Some(layout.Look { bar_hex: hex.clone(), vivid: .Some(true), ..layout.palette("Dark") })
+    card_tile(w)
+}
+
+test "the second ink of a card is stronger on a bar of middle brightness" {
+    assert on("#1C1C1C").dimness == on("#000000").dimness
+    assert on("#3A4A6B").dimness == 0.76
+    assert on("#F4F3EF").is_light()
+    assert on("#F4F3EF").dimness < 0.76
+}
+
+test "pictures are asked for only for the windows that have one" {
+    let s = State { preview: .Some(Preview {
+        id: "a", icon: place.Rect {}, app: world.App { pid: 7, name: "A" }, thumbs: [Thumb { id: 4, picture: .Some(world.Held { number: 9, serial: 2 }) }, Thumb { id: 5 }, Thumb { id: 6, failed: true }]
+    }) }
+    let wants = pictures(.Preview, s)
+    assert wants.len() == 1
+    assert wants[0].name == "window 4"
+    assert wants[0].source == film.Source.Held { number: 9, serial: 2 }
+    assert wants[0].w == 190.0
+    assert pictures(.Card, s).is_empty()
+}
+
+test "without a card and a preview there is no window to place" {
+    let w = world.World.new(0.0)
+    assert State {}.stand(w) is .None
+    assert State {}.preview_rect(prefs.Table.new(), w) is .None
+    assert !State {}.needs_pointer(w)
+    assert !State {}.holds(prefs.Table.new(), w)
+}

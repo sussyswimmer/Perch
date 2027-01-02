@@ -1,0 +1,257 @@
+/// A key with its modifiers: how it is saved, what it is called and which keys may become a hot key.
+namespace launcher
+
+// The modifier bits of the system's hot key service, as they are saved.
+pub const COMMAND: u32 = 256
+pub const SHIFT: u32 = 512
+pub const OPTION: u32 = 2048
+pub const CONTROL: u32 = 4096
+pub const MODIFIERS: u32 = 6912
+
+pub const RETURN: u32 = 36
+pub const TAB: u32 = 48
+pub const SPACE: u32 = 49
+pub const DELETE: u32 = 51
+pub const ESCAPE: u32 = 53
+pub const KEYPAD_ENTER: u32 = 76
+pub const FORWARD_DELETE: u32 = 117
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct Combo {
+    pub code: u32
+    pub mods: u32
+}
+
+/// Bits that are not modifiers are dropped.
+pub fn Combo.new(code: u32, mods: u32) -> Combo { Combo { code, mods: mods & MODIFIERS } }
+
+/// From a saved file. Nothing when it holds no combination.
+pub fn Combo.read(file: [u8]) -> Option<Combo> {
+    Combo.of_saved(read_saved(file)?)
+}
+
+priv fn Combo.of_saved(saved: Saved) -> Option<Combo> {
+    let fields = saved.fields()?
+    .Some(Combo.new(fields.get("code")?.number()?, fields.get("mods")?.number()?))
+}
+
+/// The combinations saved by the ids of their rows. One that cannot be read costs all of them, as in
+/// the Swift app.
+pub fn read_combos(file: [u8]) -> std.BTreeMap<str, Combo> {
+    read_all_combos(file) ?? std.BTreeMap.new()
+}
+
+priv fn read_all_combos(file: [u8]) -> Option<std.BTreeMap<str, Combo>> {
+    let out: std.BTreeMap<str, Combo> = std.BTreeMap.new()
+    for (id, saved) in read_saved(file)?.fields()?.all {
+        let c = Combo.of_saved(saved)?
+        if !out.contains(id) { out.insert(id.clone(), c) }
+    }
+    .Some(out)
+}
+
+/// The combination saved for a feature, or its usual one. None when its key was switched off.
+pub fn Combo.saved(file: Option<Vec<u8>>, off: bool, usual: Combo) -> Option<Combo> {
+    if off { return .None }
+    if file is .Some(f) && Combo.read(f) is .Some(c) { return .Some(c) }
+    .Some(usual)
+}
+
+priv const FUNCTION_KEYS: [u32; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+
+priv fn is_function_key(code: u32) -> bool { FUNCTION_KEYS.any({ k => k == code }) }
+
+/// Shift alone types a capital, so it makes no shortcut.
+priv fn has_command(mods: u32) -> bool { mods & (COMMAND | OPTION | CONTROL) != 0 }
+
+/// True for a combination a hot key may take: a key with ⌘, ⌥ or ⌃, or a function key. A file can
+/// hold anything, so this is asked before a key is registered.
+pub fn Combo.usable(c: Combo) -> bool { c.code < 0x80 && (has_command(c.mods) || is_function_key(c.code)) }
+
+/// The combination of a key press, or nothing for one no hot key can be made of.
+pub fn Combo.pressed(code: u32, mods: u32) -> Option<Combo> {
+    if has_command(mods) || is_function_key(code) { .Some(Combo.new(code, mods)) } else { .None }
+}
+
+/// True when a key press is this one. Enter on the keypad counts as Return.
+pub fn Combo.matches(c: Combo, code: u32, mods: u32) -> bool {
+    (code == c.code || (c.code == RETURN && code == KEYPAD_ENTER)) && mods & MODIFIERS == c.mods
+}
+
+/// What each key types by itself in the keyboard layout in use, by its code. A key that types
+/// nothing is empty.
+@derive(Eq, Show)
+pub struct Keyboard { pub typed: Vec<str> }
+
+priv const LAST_LETTER_KEY: u64 = 51
+
+priv fn is_control(c: std.text.Char) -> bool {
+    c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0xAD || (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF
+}
+
+/// What a key types, or nothing for a key such as Home.
+pub fn Keyboard.character(k: Keyboard, code: u32) -> Option<str> {
+    if code.to_u64() >= k.typed.len() { return .None }
+    let text = k.typed[code.to_u64()].clone()
+    for c in text.chars() { if !is_control(c) { return .Some(text) } }
+    .None
+}
+
+/// The key that types this character.
+pub fn Keyboard.code(k: Keyboard, wanted: str) -> Option<u32> {
+    let small = lower(wanted)
+    for code in 0..LAST_LETTER_KEY {
+        if k.character(code.to_u32()) is .Some(c) && same(lower(c), small) { return .Some(code.to_u32()) }
+    }
+    .None
+}
+
+/// The keyboard of the United States, for when the system names no layout.
+pub fn Keyboard.us() -> Keyboard {
+    let typed: Vec<str> = []
+    for c in "asdfhgzxcv§bqweryt123465=97-80]ou[ip".chars() { typed.push(std.text.from_scalar(c)) }
+    typed.push("\r")
+    for c in "lj'k;\\,/nm.".chars() { typed.push(std.text.from_scalar(c)) }
+    for c in ["\t", " ", "`"] { typed.push(c.clone()) }
+    Keyboard { typed }
+}
+
+priv const NAMES: [(u32, str); 27] = [
+    (36, "↩"), (76, "⌅"), (48, "⇥"), (49, "Space"), (51, "⌫"), (117, "⌦"), (53, "⎋"),
+    (123, "←"), (124, "→"), (125, "↓"), (126, "↑"), (115, "↖"), (119, "↘"), (116, "⇞"), (121, "⇟"),
+    (122, "F1"), (120, "F2"), (99, "F3"), (118, "F4"), (96, "F5"), (97, "F6"), (98, "F7"), (100, "F8"),
+    (101, "F9"), (109, "F10"), (103, "F11"), (111, "F12"),
+]
+
+pub fn Keyboard.name(k: Keyboard, code: u32) -> str {
+    if listed(code, NAMES) is .Some(name) { return name }
+    if k.character(code) is .Some(c) { upper(c) } else { "Key ${code}" }
+}
+
+priv fn marks(mods: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for (bit, mark) in [(CONTROL, "⌃"), (OPTION, "⌥"), (SHIFT, "⇧"), (COMMAND, "⌘")] { if mods & bit != 0 { out.push(mark.clone()) } }
+    out
+}
+
+/// The combination in one word, such as ⌥⌘K.
+pub fn Combo.display(c: Combo, k: Keyboard) -> str { "${std.text.join(marks(c.mods), "")}${k.name(c.code)}" }
+
+/// The keys one by one, for drawing each in a cap of its own.
+pub fn Combo.caps(c: Combo, k: Keyboard) -> Vec<str> {
+    let out = marks(c.mods)
+    out.push(match c.code {
+        RETURN => "↩"
+        DELETE => "⌫"
+        TAB => "⇥"
+        ESCAPE => "esc"
+        SPACE => "space"
+        _ => upper(k.name(c.code))
+    })
+    out
+}
+
+/// A shortcut of macOS itself, as the system lists it.
+@derive(Copy, Eq, Show)
+pub struct SystemKey { pub on: bool, pub code: i64, pub mods: i64 }
+
+priv const GLOBE: i64 = 0x20000
+
+/// Every combination a shortcut of macOS holds now. On a letter, digit or mark the Globe bit is the
+/// Globe key, and no hot key can have it, so such a shortcut is no rival of one. Arrows and function
+/// keys always carry the bit, and there it says nothing.
+pub fn held_by_system(list: [SystemKey]) -> Vec<Combo> {
+    let out: Vec<Combo> = []
+    for s in list {
+        if !s.on || s.code < 0 || s.code >= 0xFFFF || (s.mods & GLOBE != 0 && s.code <= 50) { continue }
+        let c = Combo.new(s.code.to_u32(), (s.mods & MODIFIERS.to_i64()).to_u32())
+        if !out.contains(c) { out.push(c) }
+    }
+    out
+}
+
+/// The keys Spotlight has on a new Mac.
+pub const SPOTLIGHT: Combo = Combo { code: SPACE, mods: COMMAND }
+
+/// The address of the Keyboard pane of System Settings, and of the same pane on other systems.
+pub const KEYBOARD_SETTINGS: [str; 2] = [
+    "x-apple.systempreferences:com.apple.preference.keyboard?Shortcuts"
+    "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+]
+
+priv const PLAIN: [(str, str); 18] = [
+    ("c", "Copy"), ("v", "Paste"), ("x", "Cut"), ("z", "Undo"), ("a", "Select All"), ("s", "Save"), ("q", "Quit"),
+    ("w", "Close Window"), ("n", "New"), ("o", "Open"), ("p", "Print"), ("f", "Find"), ("t", "New Tab"),
+    ("h", "Hide"), ("m", "Minimize"), (",", "Settings"), ("r", "Reload"), ("l", "the address field in browsers"),
+]
+
+priv const SHIFTED: [(str, str); 8] = [
+    ("z", "Redo"), ("v", "Paste and Match Style"), ("p", "the command palette or Page Setup"), ("f", "Find in Files or full screen"),
+    ("n", "New Folder or a private window"), ("t", "Reopen Closed Tab"), ("s", "Save As"), ("a", "the Applications folder in Finder"),
+]
+
+/// What a combination already means in most apps. A hot key on it takes it away from them.
+pub fn Combo.common_meaning(c: Combo, k: Keyboard) -> Option<str> {
+    let .Some(typed) = k.character(c.code) else { return .None }
+    let key = lower(typed)
+    let row = if c.mods == COMMAND { PLAIN.to_vec() } else if c.mods == (COMMAND | SHIFT) { SHIFTED.to_vec() } else { return .None }
+    for (name, meaning) in row { if name == key { return .Some(meaning.clone()) } }
+    .None
+}
+
+/// The keys of a menu item, as the Accessibility service tells them: the character it shows, or the
+/// code of a key that types none, and modifier bits of its own.
+@derive(Eq, Show)
+pub struct MenuKeys {
+    pub char: Option<str>
+    pub code: Option<u32>
+    pub mods: Option<i64>
+}
+
+/// True when a menu item is on the same keys. `character` is what the key of the combination types.
+pub fn MenuKeys.are(m: MenuKeys, combo: Combo, character: Option<str>) -> bool {
+    let .Some(bits) = m.mods else { return false }
+    let mods: u32 = 0
+    if bits & 1 != 0 { mods |= SHIFT }
+    if bits & 2 != 0 { mods |= OPTION }
+    if bits & 4 != 0 { mods |= CONTROL }
+    // This bit says the item has no ⌘.
+    if bits & 8 == 0 { mods |= COMMAND }
+    if mods != combo.mods { return false }
+    match (m.char, character) {
+        (.Some(a), .Some(b)) => same(lower(a), lower(b))
+        (.Some(_), .None) => false
+        (.None, _) => m.code == Option.Some(combo.code)
+    }
+}
+
+/// How an app that uses the keys is named in Settings.
+pub fn menu_user(app: Option<str>, item: Option<str>) -> str { "${app ?? "An app"}: ${item ?? "a menu item"}" }
+
+/// What a key press does while a shortcut is being recorded.
+@derive(Copy, Eq, Show)
+pub enum Recorded { Cancelled, Removed, Made(Combo), Refused }
+
+pub fn recorded(code: u32, mods: u32) -> Recorded {
+    let bare = mods & MODIFIERS == 0
+    if code == ESCAPE && bare { return .Cancelled }
+    if (code == DELETE || code == FORWARD_DELETE) && bare { return .Removed }
+    if Combo.pressed(code, mods) is .Some(c) { .Made(c) } else { .Refused }
+}
+
+/// What the recorder button says.
+pub fn recorder_title(combo: Option<Combo>, recording: bool, k: Keyboard) -> str {
+    if recording { return "Type the keys" }
+    if combo is .Some(c) { c.display(k) } else { "Record" }
+}
+
+pub fn recorder_label(combo: Option<Combo>, k: Keyboard) -> str {
+    if combo is .Some(c) { "Shortcut ${c.display(k)}" } else { "No shortcut" }
+}
+
+pub fn recorder_help(recording: bool) -> str {
+    if recording { "Esc cancels. Delete removes the shortcut." } else { "Click, then type the new keys" }
+}
+
+pub const RECORDER_HINT: str = "Press to record new keys"
+pub const RECORDER_REMOVE: str = "Remove the shortcut"

@@ -1,0 +1,148 @@
+/// The numeral clock's face as geometry: four large numerals that run off the edges, broad hands over
+/// them, and the date in a small tag under the hub. Everything is listed in the order it is drawn.
+namespace globe
+
+/// The colors of a face: black and white, and one grey between them. `Ink` and `Face` trade places
+/// on a light face.
+@derive(Copy, Eq, Show)
+pub enum Tone { Ink, Face, Hand }
+
+/// How white the grey of the hands is, on a light face and on a dark one.
+pub const HAND_ON_LIGHT: f64 = 0.45
+pub const HAND_ON_DARK: f64 = 0.6
+
+/// A line with round ends.
+@derive(Copy, Eq, Show)
+pub struct Stroke {
+    pub from: Xy
+    pub to: Xy
+    pub width: f64
+    pub tone: Tone
+    pub opacity: f64
+}
+
+/// A filled circle.
+@derive(Copy, Eq, Show)
+pub struct Disc {
+    pub middle: Xy
+    pub width: f64
+    pub tone: Tone
+}
+
+/// A numeral by its middle, drawn in the ink.
+@derive(Copy, Eq, Show)
+pub struct Numeral {
+    pub hour: u64
+    pub middle: Xy
+}
+
+pub struct NumeralFace {
+    /// Drawn first.
+    pub numerals: [Numeral; 4]
+    pub font_size: f64
+    /// The point size of the date, or `None` on a face too small for one. Drawn after the numerals:
+    /// measure the text and ask `date_tag` where it goes.
+    pub date_size: Option<f64>
+    /// The hour hand, the minute hand, then the second hand.
+    pub hands: Vec<Stroke>
+    /// The hub and the pin in it. Drawn last.
+    pub hub: [Disc; 2]
+}
+
+/// How strong the numerals are, and the date, and the two layers of the plate under it: the face,
+/// then the ink.
+pub const NUMERAL_INK: f64 = 0.94
+pub const DATE_INK: f64 = 0.85
+pub const TAG_FACE: f64 = 0.72
+pub const TAG_INK: f64 = 0.12
+
+/// The parts of a date the tag shows, for the system to put in the order of the user's language.
+pub const DATE_TEMPLATE: str = "EEE MMM d"
+
+/// The time a face shows.
+@derive(Copy, Eq, Show)
+pub struct Clock {
+    pub hour: u64
+    pub minute: u64
+    pub second: u64
+}
+
+/// The face in a view of some size. A round face loses its corners, so its numerals sit a little
+/// further in. `seconds` adds the second hand.
+pub fn numeral_face(width: f64, height: f64, clock: Clock, seconds: bool, round: bool) -> NumeralFace {
+    let s = width.min(height)
+    let middle = Xy { x: width / 2.0, y: height / 2.0 }
+    // Large enough that each numeral is cut by the edge it stands at.
+    let reach = s * (if round { 0.33 } else { 0.37 })
+    let second = clock.second.to_f64()
+    let minutes = clock.minute.to_f64() + second / 60.0
+    let hours = (clock.hour % 12).to_f64() + minutes / 60.0
+    let hands: Vec<Stroke> = []
+    push_broad(mut hands, middle, s, hours / 12.0, s * 0.26, s * 0.085, .Hand)
+    push_broad(mut hands, middle, s, minutes / 60.0, s * 0.4, s * 0.07, .Face)
+    if seconds {
+        let from = on_dial(middle, second / 60.0, -s * 0.07)
+        let to = on_dial(middle, second / 60.0, s * 0.45)
+        let thin = (s * 0.012).max(1.0)
+        hands.push(Stroke { from, to, width: thin + s * 0.016, tone: .Face, opacity: 0.6 })
+        hands.push(Stroke { from, to, width: thin, tone: .Hand, opacity: 1.0 })
+    }
+    NumeralFace {
+        numerals: [
+            Numeral { hour: 12, middle: Xy { x: middle.x, y: middle.y - reach } },
+            Numeral { hour: 3, middle: Xy { x: middle.x + reach, y: middle.y } },
+            Numeral { hour: 6, middle: Xy { x: middle.x, y: middle.y + reach } },
+            Numeral { hour: 9, middle: Xy { x: middle.x - reach, y: middle.y } },
+        ]
+        font_size: s * (if round { 0.36 } else { 0.41 })
+        date_size: if s >= 84.0 { Option.Some((s * 0.062).max(8.0)) } else { Option.None }
+        hands
+        hub: [Disc { middle, width: s * 0.05, tone: .Ink }, Disc { middle, width: s * 0.022, tone: .Hand }]
+    }
+}
+
+/// A point of the dial: `turn` is the part of the way around from twelve, `length` the way out.
+priv fn on_dial(middle: Xy, turn: f64, length: f64) -> Xy {
+    let angle = turn * 2.0 * std.f64.PI - std.f64.PI / 2.0
+    Xy { x: middle.x + std.f64.cos(angle) * length, y: middle.y + std.f64.sin(angle) * length }
+}
+
+/// A broad hand with a slot down the middle. A rim in the face's color lifts it off the numerals.
+priv fn push_broad(mut out: Vec<Stroke>, middle: Xy, s: f64, turn: f64, length: f64, width: f64, slot: Tone) {
+    let from = on_dial(middle, turn, 0.0)
+    let to = on_dial(middle, turn, length)
+    out.push(Stroke { from, to, width: width + s * 0.03, tone: .Face, opacity: 1.0 })
+    out.push(Stroke { from, to, width, tone: .Ink, opacity: 1.0 })
+    out.push(Stroke { from: on_dial(middle, turn, length * 0.34), to: on_dial(middle, turn, length * 0.9), width: width * 0.36, tone: slot, opacity: 1.0 })
+}
+
+/// A rectangle, by the corner with the smallest x and y.
+@derive(Copy, Eq, Show)
+pub struct Box {
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+}
+
+pub fn Box.middle(b: Box) -> Xy { Xy { x: b.x + b.width / 2.0, y: b.y + b.height / 2.0 } }
+
+/// The plate under the date, whose text stands in its middle. `text_width` and `text_height` are the
+/// size of the text.
+pub fn date_tag(width: f64, height: f64, text_width: f64, text_height: f64) -> Box {
+    let s = width.min(height)
+    Box { x: width / 2.0 - text_width / 2.0 - s * 0.03, y: height / 2.0 + s * 0.1, width: text_width + s * 0.06, height: text_height + s * 0.022 }
+}
+
+/// The corner radius of that plate: the design's smallest radius (`smallest`), or round ends.
+pub fn Box.tag_corner(b: Box, smallest: f64) -> f64 { smallest.min(b.height / 2.0) }
+
+/// A tile saved with this label is round. Any other label is the square face.
+pub const ROUND_LABEL: str = "round"
+
+/// Words of the clock's tile and its menu. The first two name the face the menu changes to.
+pub const TO_SQUARE: str = "Square Face"
+pub const TO_ROUND: str = "Round Face"
+pub const SECOND_HAND: str = "Second Hand"
+pub const CLOCK_LABEL: str = "Clock"
+pub const CLOCK_HELP: str = "Open Calendar"

@@ -1,0 +1,182 @@
+/// The battery, the charger, and keeping the Mac awake.
+namespace mac_system
+
+pub shareable extern service Batteries {
+    fn sources() -> Option<mac.Obj> = "IOPSCopyPowerSourcesInfo"
+    fn list(blob: mac.Obj) -> Option<mac.Obj> = "IOPSCopyPowerSourcesList"
+    fn about(blob: mac.Obj, source: mac.Obj) -> Option<mac.Obj> = "IOPSGetPowerSourceDescription"
+    fn changes(body: std.ffi.CFn<fn(u64) -> ()>, context: u64) -> Option<mac.Obj> = "IOPSNotificationCreateRunLoopSource"
+    fn main_loop() -> mac.Obj = "CFRunLoopGetMain"
+    fn add(run_loop: mac.Obj, source: mac.Obj, mode: mac.Obj) = "CFRunLoopAddSource"
+    fn remove(run_loop: mac.Obj, source: mac.Obj, mode: mac.Obj) = "CFRunLoopRemoveSource"
+    @c_symbol("perch_power_changed") fn changed() -> std.ffi.CFn<fn(u64) -> ()>
+    fn keep(kind: mac.Obj, level: u32, why: mac.Obj, mut id: u32) -> i32 = "IOPMAssertionCreateWithName"
+    fn let_go(id: u32) -> i32 = "IOPMAssertionRelease"
+    @objc_class("NSProcessInfo") fn info_cls() -> objc.ObjcClass
+    @objc("processInfo") fn info(c: objc.ObjcClass) -> mac.Obj
+    @objc("thermalState") fn thermal(i: mac.Obj) -> i64
+    @objc("isLowPowerModeEnabled") fn low_power(i: mac.Obj) -> bool
+}
+
+/// The battery in this Mac, as the menu bar knows it.
+@derive(Copy, Eq, Show)
+pub struct Power {
+    /// From 0 to 1.
+    pub level: f64
+    pub charging: bool = false
+    /// On the charger, also when it is full.
+    pub plugged: bool = false
+}
+
+/// What one source says of itself, when it is the battery inside.
+@derive(Eq, Show)
+priv struct PowerFacts { kind: str, current: Option<i64>, most: Option<i64>, charging: bool, from: str }
+
+priv fn power_of(f: PowerFacts) -> Option<Power> {
+    if f.kind != "InternalBattery" { return .None }
+    let .Some(current) = f.current else { return .None }
+    let .Some(most) = f.most else { return .None }
+    if most <= 0 { return .None }
+    .Some(Power { level: current.to_f64() / most.to_f64(), charging: f.charging, plugged: f.from == "AC Power" })
+}
+
+/// The battery now. None on a Mac without one.
+pub fn read_power() -> Option<Power> needs { Batteries, Basic } {
+    mac.pooled({ || power_now() })
+}
+
+priv fn power_now() -> Option<Power> needs { Batteries, Basic } {
+    let .Some(blob) = Batteries.sources() else { return .None }
+    let list = Batteries.list(blob)
+    let found: Option<Power> = .None
+    for source in mac.items_of(list) {
+        let about = Batteries.about(blob, source)
+        let facts = PowerFacts {
+            kind: mac.entry_text(about, "Type")
+            current: mac.entry_int(about, "Current Capacity")
+            most: mac.entry_int(about, "Max Capacity")
+            charging: mac.entry_bool(about, "Is Charging")
+            from: mac.entry_text(about, "Power Source State")
+        }
+        if power_of(facts) is .Some(power) { found = .Some(power) }
+    }
+    if list is .Some(o) { mac.Value.release(o) }
+    mac.Value.release(blob)
+    found
+}
+
+/// The level as the menu bar writes it, from 0 to 100.
+pub fn Power.percent(p: Power) -> i64 { (p.level * 100.0).round().to_i64() }
+
+/// What the battery itself tells: its age, its heat and what flows.
+@derive(Copy, Eq, Show)
+pub struct BatteryHealth {
+    pub cycles: Option<i64> = .None
+    /// What it still holds of what it held when new, from 0 to 1.
+    pub health: Option<f64> = .None
+    /// Degrees Celsius.
+    pub temperature: Option<f64> = .None
+    /// Minutes until it is empty or full.
+    pub minutes_left: Option<i64> = .None
+    /// Watts, below zero while it gives.
+    pub watts: Option<f64> = .None
+}
+
+@derive(Copy, Eq, Show)
+priv struct Cells {
+    cycles: Option<f64> = .None, raw_most: Option<f64> = .None, most: Option<f64> = .None, design: Option<f64> = .None
+    heat: Option<f64> = .None, left: Option<f64> = .None, volts: Option<f64> = .None, amps: Option<i64> = .None
+}
+
+priv fn health_of(c: Cells) -> BatteryHealth {
+    let out = BatteryHealth {}
+    if c.cycles is .Some(n) { out.cycles = .Some(whole(n)) }
+    let now = match c.raw_most { .Some(n) => n, .None => c.most ?? 0.0 }
+    let design = c.design ?? 0.0
+    // Some Macs give a percentage under this name; 100 and below is not a capacity.
+    if design > 0.0 && now > 100.0 { out.health = .Some(std.num.min(1.0, now / design)) }
+    let heat = c.heat ?? 0.0
+    if heat > 0.0 { out.temperature = .Some(heat / 100.0) }
+    let left = c.left ?? 0.0
+    if left > 0.0 && left < 6000.0 { out.minutes_left = .Some(whole(left)) }
+    if c.volts is .Some(volts) && c.amps is .Some(amps) { out.watts = .Some(volts * amps.to_f64() / 1_000_000.0) }
+    out
+}
+
+/// A number from macOS as a whole one. What is no sensible number becomes 0.
+priv fn whole(x: f64) -> i64 { if x > -9e18 && x < 9e18 { x.to_i64() } else { 0 } }
+
+pub fn read_battery_health() -> BatteryHealth needs { Registry, Basic } {
+    mac.pooled({ || health_of(cells_now()) })
+}
+
+priv fn cells_now() -> Cells needs { Registry, Basic } {
+    let service = first_service(c"AppleSmartBattery")
+    if service == 0 { return Cells {} }
+    let table: Option<mac.Obj> = .None
+    let said = Registry.properties(service, mut table, .None, 0)
+    let _ = Registry.release(service)
+    let .Some(facts) = table else { return Cells {} }
+    let out = if said != 0 { Cells {} } else { cells_in(table) }
+    mac.Value.release(facts)
+    out
+}
+
+priv fn cells_in(table: Option<mac.Obj>) -> Cells needs { Basic } {
+    Cells {
+        cycles: entry_real(table, "CycleCount")
+        raw_most: entry_real(table, "AppleRawMaxCapacity")
+        most: entry_real(table, "MaxCapacity")
+        design: entry_real(table, "DesignCapacity")
+        heat: entry_real(table, "Temperature")
+        left: entry_real(table, "TimeRemaining")
+        volts: entry_real(table, "Voltage")
+        amps: match mac.entry(table, "Amperage") { .Some(n) => .Some(mac.Value.i64_of(n)), .None => .None }
+    }
+}
+
+/// How hot the Mac runs: 0 nominal, 1 fair, 2 serious, 3 critical.
+pub fn thermal_state() -> i64 needs { Batteries } { Batteries.thermal(Batteries.info(Batteries.info_cls())) }
+
+pub fn low_power_mode() -> bool needs { Batteries } { Batteries.low_power(Batteries.info(Batteries.info_cls())) }
+
+/// The watch over the charger and the level. End it with `end_power_watch`.
+@derive(Copy, Eq)
+pub struct PowerWatch { priv source: mac.Obj }
+
+/// Writes a `Job` note with `tag` whenever the charger is plugged or the level changes; read the
+/// battery then. For the loop only.
+pub fn watch_power(box: mac.Inbox, tag: u32) -> Option<PowerWatch> needs { Batteries, mac.Loader, Memory } {
+    let .Some(modes) = common_modes() else { return .None }
+    let .Some(source) = Batteries.changes(Batteries.changed(), Reply.to(box, tag).packed) else { return .None }
+    Batteries.add(Batteries.main_loop(), source, modes)
+    .Some(PowerWatch { source })
+}
+
+pub fn end_power_watch(w: PowerWatch) needs { Batteries, mac.Value, mac.Loader, Memory } {
+    if common_modes() is .Some(modes) { Batteries.remove(Batteries.main_loop(), w.source, modes) }
+    mac.Value.release(w.source)
+}
+
+@c_fn("perch_power_changed")
+pub fn power_changed(context: u64) { provide { mac.Pipe } { let _ = Reply { packed: context }.say(0, 0) } }
+
+priv const CORE_FOUNDATION: std.ffi.CStr = c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+
+priv fn common_modes() -> Option<mac.Obj> needs { mac.Loader, Memory } { constant(CORE_FOUNDATION, c"kCFRunLoopCommonModes") }
+
+/// What keeps the Mac from sleeping by itself.
+@derive(Copy, Eq, Show)
+pub enum Awake { Display, System }
+
+/// Keeps the Mac awake until `sleep_again`, or the display too. None when macOS refuses.
+pub fn keep_awake(what: Awake) -> Option<u32> needs { Batteries, Basic } {
+    mac.pooled({ || {
+        let .Some(kind) = mac.ns(if what == .Display { "PreventUserIdleDisplaySleep" } else { "PreventUserIdleSystemSleep" }) else { return .None }
+        let .Some(why) = mac.ns("Perch keeps the Mac awake") else { return .None }
+        let id = 0u32
+        if Batteries.keep(kind, 255, why, mut id) == 0 { .Some(id) } else { .None }
+    } })
+}
+
+pub fn sleep_again(id: u32) needs { Batteries } { let _ = Batteries.let_go(id) }

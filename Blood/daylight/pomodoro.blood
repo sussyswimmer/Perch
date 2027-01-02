@@ -1,0 +1,234 @@
+/// The Pomodoro timer: focus, a break, focus again, and a long break after a few rounds. It holds no
+/// timer and plays no sound itself. Every change adds what it wants done to a list of asks.
+namespace daylight
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Phase { Focus, ShortBreak, LongBreak }
+
+pub fn Phase.title(phase: Phase) -> str {
+    match phase { .Focus => "Focus", .ShortBreak => "Break", .LongBreak => "Long break" }
+}
+
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase")
+pub struct PomodoroSettings {
+    /// Minutes of each phase.
+    pub focus: i64 = 25
+    pub short_break: i64 = 5
+    pub long_break: i64 = 15
+    /// Focus sessions before a long break.
+    pub cycle: i64 = 4
+    pub auto_break: bool = true
+    pub auto_focus: bool = false
+    /// The name of one of `sounds()`.
+    pub sound: str = "Chime"
+    pub volume: f64 = 0.7
+}
+
+/// The least and the most each number can be set to.
+pub const FOCUS_LIMITS: (i64, i64) = (1, 120)
+pub const SHORT_BREAK_LIMITS: (i64, i64) = (1, 60)
+pub const LONG_BREAK_LIMITS: (i64, i64) = (1, 90)
+pub const CYCLE_LIMITS: (i64, i64) = (1, 8)
+
+pub fn PomodoroSettings.minutes(s: PomodoroSettings, phase: Phase) -> i64 {
+    match phase { .Focus => s.focus, .ShortBreak => s.short_break, .LongBreak => s.long_break }
+}
+
+pub fn PomodoroSettings.focus_line(s: PomodoroSettings) -> str { "Focus: ${s.focus} min" }
+pub fn PomodoroSettings.short_break_line(s: PomodoroSettings) -> str { "Short break: ${s.short_break} min" }
+pub fn PomodoroSettings.long_break_line(s: PomodoroSettings) -> str { "Long break: ${s.long_break} min" }
+pub fn PomodoroSettings.cycle_line(s: PomodoroSettings) -> str { "Sessions before a long break: ${s.cycle}" }
+
+/// The saved settings, or the defaults when any part of them is missing or not readable.
+pub fn read_pomodoro_settings(text: str) -> PomodoroSettings {
+    let .Some(c) = object(document(text)) else { return PomodoroSettings {} }
+    saved_pomodoro(c) ?? PomodoroSettings {}
+}
+
+priv fn saved_pomodoro(c: std.json.Cursor) -> Option<PomodoroSettings> {
+    let .Some(focus) = number(c, "focus") else { return .None }
+    let .Some(short_break) = number(c, "shortBreak") else { return .None }
+    let .Some(long_break) = number(c, "longBreak") else { return .None }
+    let .Some(cycle) = number(c, "cycle") else { return .None }
+    let .Some(auto_break) = truth(c, "autoBreak") else { return .None }
+    let .Some(auto_focus) = truth(c, "autoFocus") else { return .None }
+    let .Some(sound) = word(c, "sound") else { return .None }
+    let .Some(volume) = decimal(c, "volume") else { return .None }
+    .Some(PomodoroSettings { focus, short_break, long_break, cycle, auto_break, auto_focus, sound, volume })
+}
+
+/// What was done on one day.
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase")
+pub struct PomodoroDay {
+    /// The date as "2026-06-01", its year counted as `day_key_like` says.
+    pub day: str = ""
+    pub sessions: i64 = 0
+    pub focus_seconds: f64 = 0.0
+}
+
+/// The saved count of the day, or an empty one when any part of it is missing or not readable.
+pub fn read_pomodoro_day(text: str) -> PomodoroDay {
+    let .Some(c) = object(document(text)) else { return PomodoroDay {} }
+    let .Some(day) = word(c, "day") else { return PomodoroDay {} }
+    let .Some(sessions) = number(c, "sessions") else { return PomodoroDay {} }
+    let .Some(focus_seconds) = decimal(c, "focusSeconds") else { return PomodoroDay {} }
+    PomodoroDay { day, sessions, focus_seconds }
+}
+
+/// "1:05": hours and minutes of focus.
+pub fn PomodoroDay.focus_time(d: PomodoroDay) -> str {
+    let minutes = d.focus_minutes()
+    "${minutes / 60}:${two_digits(minutes % 60)}"
+}
+
+pub fn PomodoroDay.focus_minutes(d: PomodoroDay) -> i64 { (d.focus_seconds / 60.0).to_i64() }
+
+/// The line under Today in the settings.
+pub fn PomodoroDay.line(d: PomodoroDay) -> str { "Sessions: ${d.sessions}   Focus: ${d.focus_minutes()} min" }
+
+/// What the timer wants done.
+@derive(Eq, Show)
+pub enum PomodoroAsk {
+    /// Save under `POMODORO_SETTINGS_KEY`.
+    SaveSettings { json: str }
+    /// Save under `POMODORO_DAY_KEY`.
+    SaveDay { json: str }
+    /// Play the sound that ends a phase.
+    Play { sound: str, volume: f64 }
+}
+
+pub const POMODORO_SETTINGS_KEY: str = "pomodoro.settings"
+pub const POMODORO_DAY_KEY: str = "pomodoro.today"
+
+/// A gap between two ticks longer than this is the Mac asleep, not focus time.
+const LONGEST_TICK: f64 = 5.0
+
+@derive(Eq, Show)
+pub struct Pomodoro {
+    pub settings: PomodoroSettings
+    pub phase: Phase = .Focus
+    /// While this is true the caller calls `tick` once a second.
+    pub running: bool = false
+    /// Seconds left of the phase.
+    pub remaining: f64
+    /// Seconds the phase in progress lasts. Fixed when the phase starts.
+    pub length: f64
+    /// Focus sessions finished since the last long break.
+    pub done: i64 = 0
+    pub today: PomodoroDay
+    started: bool = false
+    ends_at: Option<std.time.Timestamp> = .None
+    last_tick: std.time.Timestamp
+}
+
+/// The timer at launch, from what was saved.
+pub fn Pomodoro.open(settings: PomodoroSettings, today: PomodoroDay, zone: time.TimeZone, t: std.time.Timestamp) -> Pomodoro {
+    let length = settings.focus.to_f64() * 60.0
+    let p = Pomodoro { settings: settings.clone(), remaining: length, length, today: today.clone(), last_tick: t }
+    p.roll_day(zone, t)
+    p
+}
+
+/// Share of the phase that has passed, 0 to 1.
+pub fn Pomodoro.progress(p: Pomodoro) -> f64 { if p.length > 0.0 { 1.0 - p.remaining / p.length } else { 0.0 } }
+
+/// True until the phase is started.
+pub fn Pomodoro.is_idle(p: Pomodoro) -> bool { !p.started }
+
+/// The word over the time.
+pub fn Pomodoro.title(p: Pomodoro) -> str { if p.is_idle() && p.phase == .Focus { "Ready" } else { p.phase.title() } }
+
+/// "24:59": the time left, rounded up to the second.
+pub fn Pomodoro.clock(p: Pomodoro) -> str { length_text(p.remaining.ceil()) }
+
+/// How many dots stand for the sessions of a cycle, and how many of them are lit.
+pub fn Pomodoro.dots(p: Pomodoro) -> (i64, i64) {
+    let cycle = std.num.max(p.settings.cycle, 1)
+    (cycle, p.done % cycle)
+}
+
+/// The name of the button that starts and stops the timer.
+pub fn Pomodoro.button(p: Pomodoro) -> str { if p.running { "Pause the timer" } else { "Start the timer" } }
+
+/// The same button in the menu of the tile.
+pub fn Pomodoro.menu_button(p: Pomodoro) -> str { if p.running { "Pause" } else { "Start" } }
+
+pub fn Pomodoro.skip_button(p: Pomodoro) -> str { if p.phase == .Focus { "Skip to Break" } else { "Skip to Focus" } }
+
+/// Takes new settings. A timer that has not started yet takes the new length, a started one keeps its own.
+pub fn Pomodoro.change(mut p: Pomodoro, settings: PomodoroSettings, mut out: Vec<PomodoroAsk>) {
+    if settings == p.settings { return }
+    p.settings = settings.clone()
+    out.push(.SaveSettings { json: std.json.encode(settings) })
+    if !p.started {
+        p.length = settings.minutes(p.phase).to_f64() * 60.0
+        p.remaining = p.length
+    }
+}
+
+/// Starts or pauses. `focus_session` is true while a focus session runs: that holds the one timer, so
+/// the Pomodoro does not start.
+pub fn Pomodoro.toggle(mut p: Pomodoro, focus_session: bool, t: std.time.Timestamp, mut out: Vec<PomodoroAsk>) {
+    if p.running { p.pause(t, mut out) } else if !focus_session { p.resume(t) }
+}
+
+priv fn Pomodoro.resume(mut p: Pomodoro, t: std.time.Timestamp) {
+    p.started = true
+    p.running = true
+    p.ends_at = .Some(std.time.Timestamp { ns: t.ns + (p.remaining * 1_000_000_000.0).round().to_i64() })
+    p.last_tick = t
+}
+
+priv fn Pomodoro.pause(mut p: Pomodoro, t: std.time.Timestamp, mut out: Vec<PomodoroAsk>) {
+    p.running = false
+    if p.ends_at is .Some(end) { p.remaining = seconds_between(t, end).max(0.0) }
+    p.ends_at = .None
+    out.push(.SaveDay { json: std.json.encode(p.today) })
+}
+
+/// Counts on to `t`, once a second while the timer runs.
+pub fn Pomodoro.tick(mut p: Pomodoro, zone: time.TimeZone, t: std.time.Timestamp, mut out: Vec<PomodoroAsk>) {
+    let .Some(end) = p.ends_at else { return }
+    if !p.running { return }
+    p.roll_day(zone, t)
+    if p.phase == .Focus { p.today.focus_seconds += seconds_between(p.last_tick, t).min(LONGEST_TICK) }
+    p.last_tick = t
+    p.remaining = seconds_between(t, end).max(0.0)
+    if p.remaining <= 0.0 { p.finish(t, mut out) }
+}
+
+priv fn Pomodoro.finish(mut p: Pomodoro, t: std.time.Timestamp, mut out: Vec<PomodoroAsk>) {
+    out.push(.Play { sound: p.settings.sound.clone(), volume: p.settings.volume })
+    let next: Phase = .Focus
+    if p.phase == .Focus {
+        p.today.sessions += 1
+        p.done += 1
+        next = if p.done % std.num.max(p.settings.cycle, 1) == 0 { .LongBreak } else { .ShortBreak }
+    }
+    out.push(.SaveDay { json: std.json.encode(p.today) })
+    p.begin(next)
+    if if next == .Focus { p.settings.auto_focus } else { p.settings.auto_break } { p.resume(t) }
+}
+
+priv fn Pomodoro.begin(mut p: Pomodoro, next: Phase) {
+    p.running = false
+    p.ends_at = .None
+    p.phase = next
+    p.length = p.settings.minutes(next).to_f64() * 60.0
+    p.remaining = p.length
+    p.started = false
+}
+
+/// Ends the phase in progress now and moves to the next one, without counting it.
+pub fn Pomodoro.skip(mut p: Pomodoro) { p.begin(if p.phase == .Focus { .ShortBreak } else { .Focus }) }
+
+pub fn Pomodoro.reset(mut p: Pomodoro) {
+    p.done = 0
+    p.begin(.Focus)
+}
+
+/// Starts today's count from zero after midnight.
+priv fn Pomodoro.roll_day(mut p: Pomodoro, zone: time.TimeZone, t: std.time.Timestamp) {
+    let key = day_key_like(p.today.day, zone, t)
+    if p.today.day != key { p.today = PomodoroDay { day: key } }
+}

@@ -1,0 +1,150 @@
+/// Pictures and outlines drawn with Core Graphics while Perch runs: the soft light and the grain the
+/// clay needs, the picture in its white edge, and Perch's bird.
+namespace mac_views
+
+pub extern service Drawing {
+    fn canvas_picture(canvas: mac.Obj) -> Option<mac.Obj> = "CGBitmapContextCreateImage"
+    fn set_ink(canvas: mac.Obj, color: mac.Obj) = "CGContextSetFillColorWithColor"
+    fn fill(canvas: mac.Obj, move r: objc.CgRect) = "CGContextFillRect"
+    fn keep(canvas: mac.Obj) = "CGContextSaveGState"
+    fn restore(canvas: mac.Obj) = "CGContextRestoreGState"
+    fn add_path(canvas: mac.Obj, path: mac.Obj) = "CGContextAddPath"
+    fn clip(canvas: mac.Obj) = "CGContextClip"
+    fn fade(space: u64, colors: mac.Obj, @ptr places: [f64]) -> Option<mac.Obj> = "CGGradientCreateWithColors"
+    fn draw_fade(canvas: mac.Obj, fade: mac.Obj, move from: objc.CgPoint, move to: objc.CgPoint, options: u32) = "CGContextDrawLinearGradient"
+    fn draw_glow(canvas: mac.Obj, fade: mac.Obj, move from: objc.CgPoint, r0: f64, move to: objc.CgPoint, r1: f64, options: u32) = "CGContextDrawRadialGradient"
+    fn round_path(move r: objc.CgRect, across: f64, down: f64, @ptr turn: [f64]) -> mac.Obj = "CGPathCreateWithRoundedRect"
+    fn oval(move r: objc.CgRect, @ptr turn: [f64]) -> mac.Obj = "CGPathCreateWithEllipseInRect"
+    fn blank() -> mac.Obj = "CGPathCreateMutable"
+    fn go(path: mac.Obj, @ptr turn: [f64], x: f64, y: f64) = "CGPathMoveToPoint"
+    fn line(path: mac.Obj, @ptr turn: [f64], x: f64, y: f64) = "CGPathAddLineToPoint"
+    fn close(path: mac.Obj) = "CGPathCloseSubpath"
+    fn joined(a: mac.Obj, b: mac.Obj, even_odd: bool) -> Option<mac.Obj> = "CGPathCreateCopyByUnioningPath"
+    fn without(a: mac.Obj, b: mac.Obj, even_odd: bool) -> Option<mac.Obj> = "CGPathCreateCopyBySubtractingPath"
+    fn moved(path: mac.Obj, @ptr turn: [f64]) -> Option<mac.Obj> = "CGPathCreateCopyByTransformingPath"
+    fn box(path: mac.Obj) -> objc.CgRect = "CGPathGetPathBoundingBox"
+}
+
+/// A shift, size and turn in two dimensions, as Core Graphics stores it.
+fn in_place() -> Vec<f64> { [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] }
+
+/// A canvas of four bytes a pixel with its colors multiplied by alpha, owned by the caller.
+fn new_canvas(width: u64, height: u64) -> Option<mac.Obj> needs { Metals, Pixels, mac.Text, mac.Value } {
+    let .Some(space) = srgb() else { return .None }
+    let c = Pixels.canvas(0, width, height, 8, 0, space, 1)
+    Pixels.let_go(space)
+    c
+}
+
+/// What was drawn, as a picture owned by the caller. The canvas is gone afterwards.
+fn finished(canvas: mac.Obj) -> Option<mac.Obj> needs { Drawing, Pixels } {
+    let out = Drawing.canvas_picture(canvas)
+    Pixels.let_go(canvas)
+    out
+}
+
+/// The grain as a picture, owned by the caller. Its numbers are directions, not colors, so they are
+/// stored as they are.
+fn grain_picture() -> Option<mac.Obj> needs { Drawing, Metals, Pixels, Memory } {
+    let .Some(space) = Metals.plain_space() else { return .None }
+    // Red, green, blue and a fourth byte that means nothing.
+    let c = Pixels.canvas(0, GRAIN, GRAIN, 8, GRAIN * 4, space, 5)
+    Pixels.let_go(space)
+    let .Some(canvas) = c else { return .None }
+    let bytes = clay_grain()
+    if Pixels.data(canvas) != 0 { let _ = Memory.write(Pixels.data(canvas), bytes, bytes.len()) }
+    finished(canvas)
+}
+
+/// A soft studio: bright above, a large light up and to the left, dim below.
+fn studio_picture() -> Option<mac.Obj> needs { Drawing, Metals, Pixels, Layers, mac.Text, mac.Value } {
+    let (width, height) = (512.0f64, 256.0f64)
+    let .Some(c) = new_canvas(512, 256) else { return .None }
+    let inks = [flat(Ink { rgb: v }) for v in [0x3A3632u32, 0x8F8A84, 0xD9D6D2, 0xF4F2EF]]
+    if Drawing.fade(0, mac.array_of(inks), [0.0, 0.42, 0.62, 1.0]) is .Some(sky) {
+        Drawing.draw_fade(c, sky, objc.CgPoint.new(0.0, 0.0), objc.CgPoint.new(0.0, height), 0)
+        Pixels.let_go(sky)
+    }
+    let lights: Vec<(f64, f64, f64)> = [(0.38, 0.72, 0.16), (0.62, 0.7, 0.1), (0.88, 0.6, 0.12)]
+    for l in lights {
+        let .Some(glow) = Drawing.fade(0, mac.array_of([flat(Ink {}), flat(Ink { alpha: 0.0 })]), [0.0, 1.0]) else { continue }
+        Drawing.draw_glow(c, glow, objc.CgPoint.new(width * l.0, height * l.1), 0.0, objc.CgPoint.new(width * l.0, height * l.1), height * l.2 * 2.0, 0)
+        Pixels.let_go(glow)
+    }
+    finished(c)
+}
+
+/// Where a picture of `aspect` goes so it fills the frame: as large as needed, in the middle, and
+/// cut off at two sides.
+fn filling(at: Spot, aspect: f64) -> Spot {
+    if aspect > at.width / at.height {
+        let wide = at.height * aspect
+        Spot { x: at.x + at.width / 2.0 - wide / 2.0, width: wide, ..at }
+    } else {
+        let tall = at.width / aspect
+        Spot { y: at.y + at.height / 2.0 - tall / 2.0, height: tall, ..at }
+    }
+}
+
+/// The picture on the face of the clay tile, in its white edge. Owned by the caller.
+fn framed_picture(picture: mac.Obj, width: f64, height: f64, edge: f64) -> Option<mac.Obj> needs { Drawing, Metals, Pixels, Layers, mac.Text, mac.Value } {
+    let scale = 1000.0 / width.max(height)
+    let (w, h) = (std.num.max((width * scale).to_u64(), 1), std.num.max((height * scale).to_u64(), 1))
+    let .Some(c) = new_canvas(w, h) else { return .None }
+    let whole = Spot { width: w.to_f64(), height: h.to_f64() }
+    Drawing.set_ink(c, flat(Ink { rgb: 0xFBF6EE }))
+    Drawing.fill(c, whole.rect())
+    let inner = whole.inset(edge * scale)
+    let (pw, ph) = (Pixels.width(picture), Pixels.height(picture))
+    if pw == 0 || ph == 0 || inner.width <= 0.0 || inner.height <= 0.0 { return finished(c) }
+    // A corner may be at most half as large as its side.
+    let round = (edge * scale * 0.6).max(0.0).min(inner.width.min(inner.height) / 2.0)
+    Drawing.keep(c)
+    let path = Drawing.round_path(inner.rect(), round, round, in_place())
+    Drawing.add_path(c, path)
+    Pixels.let_go(path)
+    Drawing.clip(c)
+    Pixels.set_care(c, 3)
+    Pixels.draw(c, filling(inner, pw.to_f64() / ph.to_f64()).rect(), picture)
+    Drawing.restore(c)
+    finished(c)
+}
+
+/// Perch's bird with its eye, its middle at the origin and its longer side `size` long. Owned by
+/// the caller.
+fn bird_path(size: f64) -> Option<mac.Obj> needs { Drawing, Pixels } {
+    let still = in_place()
+    // The body is one ellipse, tipped up toward the head.
+    let body = Drawing.oval(objc.CgRect.new(-12.6, -7.4, 25.2, 14.8), [(0.34f64).cos(), (0.34f64).sin(), -(0.34f64).sin(), (0.34f64).cos(), 0.0, 7.4])
+    let head = Drawing.oval(objc.CgRect.new(9.4 - 5.9, 16.4 - 5.9, 11.8, 11.8), still)
+    let beak = corners_path([(13.6, 18.9), (20.2, 16.6), (14.0, 14.2)])
+    let tail = corners_path([(-7.0, 9.4), (-22.0, 13.6), (-19.6, 9.2), (-9.6, 2.0)])
+    let bird = body
+    for part in [head, beak, tail] { bird = merged(bird, part, true) }
+    bird = merged(bird, Drawing.oval(objc.CgRect.new(10.9 - 1.4, 17.6 - 1.4, 2.8, 2.8), still), false)
+    let box = Drawing.box(bird)
+    let fit = size / box.size.width.max(box.size.height).max(0.001)
+    let (mx, my) = (box.origin.x + box.size.width / 2.0, box.origin.y + box.size.height / 2.0)
+    let out = Drawing.moved(bird, [fit, 0.0, 0.0, fit, -mx * fit, -my * fit])
+    Pixels.let_go(bird)
+    out
+}
+
+fn corners_path(points: [(f64, f64)]) -> mac.Obj needs { Drawing } {
+    let path = Drawing.blank()
+    for i in 0..points.len() {
+        let p = points[i]
+        if i == 0 { Drawing.go(path, in_place(), p.0, p.1) } else { Drawing.line(path, in_place(), p.0, p.1) }
+    }
+    Drawing.close(path)
+    path
+}
+
+/// Two outlines as one, or the first with the second cut out. Both are given away to this.
+fn merged(a: mac.Obj, b: mac.Obj, together: bool) -> mac.Obj needs { Drawing, Pixels } {
+    let made = if together { Drawing.joined(a, b, false) } else { Drawing.without(a, b, false) }
+    Pixels.let_go(b)
+    let .Some(out) = made else { return a }
+    Pixels.let_go(a)
+    out
+}

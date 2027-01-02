@@ -1,0 +1,38 @@
+/// The keys that buttons of the mouse press. They are saved by the number of the button.
+namespace tweaks
+
+pub const BUTTON_KEYS: str = "mouse.buttonMap"
+
+/// The buttons with a row in the settings. The wheel counts as two when it is pushed to the sides.
+pub const BUTTONS: [(i64, str); 7] = [
+    (2, "Middle button"), (3, "Button 4 (back)"), (4, "Button 5 (forward)"), (5, "Button 6"), (6, "Button 7")
+    (100, "Wheel pushed left"), (101, "Wheel pushed right")
+]
+
+/// The head of the ids under which these keys are recorded.
+pub const BUTTON: str = "tweaks.button."
+
+priv fn saved_buttons(p: prefs.Table) -> std.BTreeMap<str, launcher.Combo> {
+    std.json.decode<std.BTreeMap<str, launcher.Combo>>(p.json(BUTTON_KEYS) ?? "{}") catch { _ => std.BTreeMap.new() }
+}
+
+/// What the button with this number presses.
+pub fn button_combo(p: prefs.Table, slot: i64) -> Option<launcher.Combo> { saved_buttons(p).get_cloned("$slot") }
+
+pub fn has_buttons(p: prefs.Table) -> bool { !saved_buttons(p).is_empty() }
+
+/// The list with other keys for this button, or with none.
+pub fn button_change(p: prefs.Table, slot: i64, combo: Option<launcher.Combo>) -> prefs.Change {
+    let all = saved_buttons(p)
+    let _ = all.remove("$slot")
+    if combo is .Some(c) { all.insert("$slot", c) }
+    prefs.json(BUTTON_KEYS, std.json.encode(all))
+}
+
+/// Keys that were recorded under one of the ids, or taken away. None for an id of somebody else.
+pub fn recorded(p: prefs.Table, id: str, combo: Option<launcher.Combo>) -> Option<prefs.Change> {
+    if !id.starts_with(BUTTON) { return .None }
+    let slot = id[BUTTON.len()..].parse_i64() catch { _ => return .None }
+    for (known, _) in BUTTONS { if known == slot { return .Some(button_change(p, slot, combo)) } }
+    .None
+}

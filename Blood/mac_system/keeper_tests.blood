@@ -1,0 +1,109 @@
+namespace mac_system
+
+priv fn held_sample() -> Vec<Held> {
+    [
+        Held { id: "a", domain: "com.apple.dock", key: "it's", this_mac: false, original: .Some(.Flag { on: true }), value: .Flag { on: false }, restart: .Some("Dock") }
+        Held { id: "b", domain: EVERYWHERE, key: "Delay", this_mac: true, original: .None, value: .Whole { value: -1 }, restart: .Some("Dock") }
+        Held { id: "c", domain: "d", key: "k", this_mac: false, original: .Some(.Words { texts: ["x y", "z"] }), value: .Number { value: 1.5 }, restart: .None }
+    ]
+}
+
+test "held settings are read back from their text" {
+    assert held_in(held_text(held_sample())) == held_sample()
+    assert held_in("[]").is_empty() && held_in("").is_empty() && held_in("[{\"id\":\"a\"}]").is_empty()
+}
+
+test "the list of the Swift Perch is understood" {
+    let text = "[{\"id\":\"tweak.textClippings\",\"domain\":\"NSGlobalDomain\",\"key\":\"NSDragAndDropTextDelay\",\"currentHost\":false,\"value\":{\"int\":{\"_0\":-1}}}]"
+    assert held_in(text) == [Held { id: "tweak.textClippings", domain: EVERYWHERE, key: "NSDragAndDropTextDelay", this_mac: false, original: .None, value: .Whole { value: -1 }, restart: .None }]
+}
+
+test "the script puts everything back" {
+    assert undo_script(held_sample(), ["zz", "aa"]) == "defaults write 'com.apple.dock' 'it'\\''s' '-bool' 'true'\ndefaults -currentHost delete 'NSGlobalDomain' 'Delay' 2>/dev/null\ndefaults write 'd' 'k' '-array' 'x y' 'z'\naa\nzz\nkillall 'Dock' 2>/dev/null\n"
+}
+
+test "a held setting is written once, and again when the helper put it back" {
+    let k = Keeper { folder: "/nowhere", held: [], undo: [], guarded: false }
+    let wish = Held { id: "a", domain: "d", key: "k", this_mac: false, original: .None, value: .Flag { on: true }, restart: .None }
+    assert k.is_empty() && note_held(mut k, wish) && k.holds("a") && !k.is_empty()
+    assert note_held(mut k, wish)
+    assert !note_held(mut k, Held { original: .Some(.Flag { on: true }), ..wish.clone() })
+    assert note_held(mut k, Held { original: .Some(.Flag { on: true }), value: .Flag { on: false }, ..wish.clone() })
+    // What it was at first is what counts.
+    assert k.held[0].original is .None && k.held[0].value == .Flag { on: false }
+    assert still_ours(k.held[0], .Nothing) && still_ours(k.held[0], .Known { value: .Flag { on: false } }) && !still_ours(k.held[0], .Known { value: .Flag { on: true } })
+    assert take_held(mut k, "x") is .None && take_held(mut k, "a") is .Some(_) && k.is_empty()
+}
+
+test "what the person set by hand after a crash is what comes back" {
+    let was: Setting = .Whole { value: 10 }
+    let ours: Setting = .Whole { value: -1 }
+    let wish = Held { id: "a", domain: "d", key: "k", this_mac: false, original: .None, value: ours.clone(), restart: .None }
+    let k = Keeper { folder: "/nowhere", held: [Held { original: .Some(was.clone()), ..wish.clone() }], undo: [], guarded: false }
+    // Still Perch's value, or the old one that the helper put back: the old one comes back.
+    assert !take_wish(mut k, wish, .Known { value: ours.clone() }) && k.held[0].original == .Some(was.clone())
+    assert take_wish(mut k, wish, .Known { value: was.clone() }) && k.held[0].original == .Some(was.clone())
+    assert take_wish(mut k, wish, .Known { value: .Number { value: -1.0 } }) && k.held[0].original == .Some(was.clone())
+    assert take_wish(mut k, wish, .Nothing) && k.held[0].original == .Some(was.clone())
+    assert take_wish(mut k, wish, .Known { value: .Whole { value: 30 } })
+    assert k.held.len() == 1 && k.held[0].original == .Some(.Whole { value: 30 }) && k.held[0].value == ours
+}
+
+test "a value Perch could not put back stays, and is not held" {
+    let wish = Held { id: "a", domain: "d", key: "k", this_mac: false, original: .None, value: .Flag { on: true }, restart: .None }
+    let k = Keeper { folder: "/nowhere", held: [], undo: [], guarded: false }
+    assert !take_wish(mut k, wish, .Other) && !k.holds("a")
+    // Also when one from before a crash is still in the list: the script would write over it.
+    assert take_wish(mut k, wish, .Nothing) && k.holds("a") && !still_ours(k.held[0], .Other)
+    assert !take_wish(mut k, wish, .Other) && k.is_empty()
+}
+
+@target(os: "linux")
+test "the helper's script runs the lines once Perch is gone" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let folder = "/tmp/perch-keeper-test"
+        std.sys.Fs.make_dir_all(folder)?
+        let script = "$folder/$SCRIPT"
+        std.sys.Fs.write(script, std.bytes.of_str(script_of(4194999, "echo done > '$folder/out'\n")))?
+        // No process has this number, so the wait is over at once.
+        let _ = run("/bin/sh", ["-c", TWEAKS_GUARD, "watch", "4194999", script.clone()])
+        assert std.sys.Fs.read_text("$folder/out")? == "done\n" && !std.sys.Fs.exists(script)?
+        // Perch was opened again at once after a crash: the lines of the new run are not the old helper's.
+        std.sys.Fs.write(script, std.bytes.of_str(script_of(41949, "echo new > '$folder/out'\n")))?
+        let _ = run("/bin/sh", ["-c", TWEAKS_GUARD, "watch", "4194999", script.clone()])
+        assert std.sys.Fs.read_text("$folder/out")? == "done\n" && std.sys.Fs.exists(script)?
+        // And those it writes while the old ones run stay for its own helper.
+        std.sys.Fs.write(script, std.bytes.of_str(script_of(4194999, "echo later > '$script'\n")))?
+        let _ = run("/bin/sh", ["-c", TWEAKS_GUARD, "watch", "4194999", script.clone()])
+        assert std.sys.Fs.read_text(script)? == "later\n"
+        std.sys.Fs.remove_tree(folder)?
+    }
+}
+
+@target(os: "macos")
+test "a setting is held, kept on disk and put back" {
+    provide { Keeping, Urls } {
+        let domain = "dev.perch.test.keeper"
+        let folder = "${temporary_folder()}/perch-keeper-${own_pid()}"
+        let _ = write_setting(domain, "n", .Some(.Number { value: 2.5 }))
+        assert read_setting(domain, "n") == .Some(.Number { value: 2.5 })
+        let k = Keeper.load(folder, [])
+        k.guarded = true
+        k.hold("t", domain, "n", .Whole { value: 7 })
+        k.hold("u", domain, "w", .Words { texts: ["a", "b c"] })
+        assert read_setting(domain, "n") == .Some(.Whole { value: 7 })
+        assert read_setting(domain, "w") == .Some(.Words { texts: ["a", "b c"] })
+        let again = Keeper.load(folder, [])
+        assert again.holds("t") && again.holds("u")
+        k.release_all()
+        assert read_setting(domain, "n") == .Some(.Number { value: 2.5 }) && read_setting(domain, "w") is .None
+        assert !std.sys.Fs.exists("$folder/$SCRIPT")? && !std.sys.Fs.exists("$folder/$LIST")?
+        // A dictionary is more than Perch can write again, so nothing touches it.
+        let _ = run("/usr/bin/defaults", ["write", domain.clone(), "d", "-dict", "a", "1"])
+        assert stored_setting(domain, "d") == .Other && read_setting(domain, "d") is .None && stored_setting(domain, "none") == .Nothing
+        k.hold("v", domain, "d", .Flag { on: true })
+        assert !k.holds("v") && stored_setting(domain, "d") == .Other
+        let _ = run("/usr/bin/defaults", ["delete", domain])
+        std.sys.Fs.remove_tree(folder)?
+    }
+}

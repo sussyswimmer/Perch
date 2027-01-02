@@ -1,0 +1,81 @@
+/// The strip above the bar: the numbered Spaces, and the buttons of edit mode.
+namespace dock
+
+const STRIP: f32 = 22.0
+const STRIP_GAP: f32 = 6.0
+/// Side of a numbered key, and the gaps between the keys and between the parts of the strip.
+priv const KEY: f32 = 21.0
+priv const KEY_GAP: f32 = 4.0
+priv const PART_GAP: f32 = 6.0
+/// The room at the ends of the strip.
+priv const ENDS: f32 = 8.0
+/// Add Widgets and Done side by side, and the least room between them and the numbered keys.
+priv const BUTTONS: f32 = 194.0
+priv const APART: f32 = 12.0
+
+/// How wide the strip is: as the bar, or wider where the bar is too short for it. Over a bar with one
+/// tile the buttons would lie on the keys.
+fn State.strip_width(s: State, p: prefs.Table, bar: f32) -> f32 {
+    bar.max(2.0 * ENDS + s.keys_width(p) + if s.editing { APART + 2.0 * PART_GAP + BUTTONS } else { 0.0 })
+}
+
+priv fn State.keys_width(s: State, p: prefs.Table) -> f32 {
+    if p.flag(prefs.SHOW_SPACES) { (s.layout.spaces.len() + 1).to_f32() * (KEY + KEY_GAP) - KEY_GAP } else { 0.0 }
+}
+
+/// Where the numbered keys come up in the window, for whoever wants to open something over the bar.
+pub fn State.keys_place(s: State, p: prefs.Table) -> ui.Rect {
+    let h = s.icon_size(p)
+    let f = s.frame(p, s.places(p, h), h)
+    ui.Rect { x: f.strip_left() + ENDS, y: f.top - STRIP_GAP - STRIP, w: s.keys_width(p), h: KEY }
+}
+
+/// Shows the strip while the pointer is in the window or the dock is edited. A card, a preview or a
+/// popover may grow over the keys, and those would stick out from under it.
+fn State.strip<M: std.Storable>(s: State, p: prefs.Table, f: Frame, inside: bool, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let spaces = p.flag(prefs.SHOW_SPACES) && !(s.drag is .Some(_))
+    let wanted = s.editing || inside && spaces && !s.covered
+    let seen = v.spring("strip", if wanted { 1.0 } else { 0.0 }, motion.LEAD)
+    if seen < 0.01 { return }
+    v.col("strip", at(f.strip_left(), f.top - STRIP_GAP - STRIP)) { mut v =>
+        // It reaches down to the bar, so that the pointer is never outside on its way up.
+        let look = v.style(ui.Style { opacity: seen })
+        v.row("line", ui.Box { w: .Fixed { pt: f.strip }, h: .Fixed { pt: STRIP + STRIP_GAP }, gap: PART_GAP, pad: ui.Insets { left: ENDS, right: ENDS }, style: look }) { mut v =>
+            v.on_right_click(wrap(.Menu { id: "" }))
+            if spaces { s.keys(mut v, wrap) }
+            v.spacer("between", .Fill, .Fixed { pt: KEY })
+            if s.editing {
+                let small = film.ButtonSpec { kind: .Secondary, height: KEY, small: true, symbol: "plus" }
+                film.button(mut v, "add", "Add Widgets", film.GROUND, small, wrap(.Library { presets: false }))
+                film.button(mut v, "done", "Done", film.GROUND, film.ButtonSpec { kind: .Primary, symbol: "checkmark", ..small }, wrap(.Edit(false)))
+            }
+        }
+    }
+}
+
+priv fn State.keys<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    v.row("spaces", ui.Box { w: .Hug, h: .Hug, gap: KEY_GAP }) { mut v =>
+        for i in 0..s.layout.spaces.len() {
+            let on = i == s.layout.current
+            key(mut v, s.layout.spaces[i].id, on, { mut v, move ink => v.text("number", "${i + 1}", v.style(ui.Style { color: .Some(ink), font: ui.Font { tabular_digits: true, ..film.type_centered(11.0, .Semibold) } })) })
+            v.on_click(wrap(.Select(i)))
+            v.on_right_click(wrap(.SpaceMenu(i)))
+            v.describe_label("Space ${i + 1}")
+            if on { v.describe(ui.SELECTED, "") }
+        }
+        key(mut v, "plus", false, { mut v, move ink => v.icon_styled("symbol", "plus", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 3u8, pt_size: 9.0 }, v.style(ui.Style { color: .Some(ink) })) })
+        v.on_click(wrap(.SpacesMenu))
+        v.describe_label("Add a Space")
+    }
+}
+
+/// A small rounded key that reads over any wallpaper.
+priv fn key<M>(mut v: ui.View<M>, name: str, on: bool, face: |mut ui.View<M>, move ui.Color| -> ()) {
+    let ground = film.GROUND
+    let look = ui.Style {
+        bg: .Some(if on { ground.white(film.SELECTED) } else { ground.fill() }), radius: film.RADIUS_S, squircle: true
+        border_w: 1.0, border: .Some(ground.white(if on { film.STRONG } else { film.HAIRLINE })), pressed_opacity: .Some(0.7)
+    }
+    let ink = if on { film.paint(film.INK) } else { ground.white(film.SECONDARY) }
+    v.row(name, ui.Box { w: .Fixed { pt: KEY }, h: .Fixed { pt: KEY }, align: .Center, justify: .Center, style: v.style(look) }) { mut v => face(mut v, ink.clone()) }
+}

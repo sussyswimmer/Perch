@@ -1,0 +1,85 @@
+/// What can be done with a row, and the keys for it.
+namespace launcher
+
+priv fn actions_of(target: Target, id: str, scene: Scene, memory: Memory) -> Vec<Action> {
+    actions_now(.Some(Row { id: id.clone(), section: "", title: "Title", icon: .Symbol(""), target: target.clone() }), scene, full_pool(memory), memory)
+}
+
+priv fn titles(list: [Action]) -> Vec<str> { [a.title.clone() for a in list] }
+
+priv fn press(list: [Action], code: u32, mods: u32) -> str { if pressed_action(list, code, mods) is .Some(a) { a.title.clone() } else { "nothing" } }
+
+test "a file is not an app" {
+    let m = Memory.new()
+    assert titles(actions_of(.Open("/a/b.txt"), "file.x", Scene {}, m)) == ["Open", "Show in Finder", "Quick Look", "Copy Path", "Copy Name", "Move to Trash", "Launcher Settings"]
+    let app = actions_of(.Open("/Applications/Safari.app"), "app./Applications/Safari.app", Scene {}, m)
+    assert titles(app) == ["Open Application", "Show in Finder", "Copy Path", "Copy Name", "Quit Application", "Add to Favorites", "Add Alias…", "Record Hot Key…", "Launcher Settings"]
+    assert press(app, RETURN, COMMAND) == "Show in Finder"
+    assert press(app, 8, COMMAND | SHIFT) == "Copy Path"
+    assert press(app, 8, COMMAND) == "nothing"
+}
+
+test "what destroys something is never on Return" {
+    let m = Memory.new()
+    let scene = Scene { page: .Some(.Clipboard), history: true }
+    for target in [Target.Open("/a/b.txt"), .Quicklink(Shortcut { id: "1", keyword: "", name: "", url: "https://a.com" }, .None), .Note("1"), .Clip(Clip { id: "1", kind: .Text, text: .Some("a"), date: 0.0 })] {
+        let list = actions_of(target, "x", scene, m)
+        assert list.any({ a => a.destructive })
+        for a in list { if a.destructive { assert a.key != .Some(ENTER) } }
+        let .Some(first_one) = return_action(list) else { assert false; return }
+        assert first_one.deed == .Perform
+    }
+}
+
+test "the off switch is for commands, not for apps or Settings" {
+    let m = Memory.new()
+    assert titles(actions_of(.Command("sleep"), "cmd.sleep", Scene {}, m)).contains("Disable Command")
+    assert !titles(actions_of(.Action("settings"), "act.settings", Scene {}, m)).contains("Disable Command")
+    m.toggle_favorite("cmd.sleep")
+    m.set_alias("zz", "cmd.sleep")
+    m.set_hotkey(.Some(Combo.new(0, COMMAND)), "cmd.sleep")
+    let list = titles(actions_of(.Command("sleep"), "cmd.sleep", Scene {}, m))
+    for t in ["Remove from Favorites", "Change Alias…", "Change Hot Key…", "Remove Hot Key"] { assert list.contains(t) }
+}
+
+test "a saved link opens in the browser only as a web address" {
+    let m = Memory.new()
+    for (text, opens) in [("https://a.com", true), ("http://a.com", true), ("javascript:alert(1)", false), ("file:///etc/passwd", false), ("HTTPS://a.com", false)] {
+        let clip = Clip { id: "1", kind: .Link, text: .Some(text.clone()), date: 0.0 }
+        assert titles(actions_of(.Clip(clip), "clip.1", Scene {}, m)).contains("Open in Browser") == opens
+    }
+}
+
+test "a call about to start is joined with Return" {
+    let m = Memory.new()
+    let s = Schedule.new()
+    s.show_demo(sample_here())
+    let .Some(a) = return_action(actions_of(.Event(s.events[0].clone()), "next.demo1", Scene {}, m)) else { assert false; return }
+    assert a.title == "Join Call"
+    let .Some(a) = return_action(actions_of(.Event(s.events[0].clone()), "event.demo1", Scene { page: .Some(.Schedule) }, m)) else { assert false; return }
+    assert a.title == "Open in Calendar"
+}
+
+test "an empty page says what it needs, and Return does it" {
+    for (scene, title, action) in [
+        (Scene { page: .Some(.Clipboard), empty: true }, "The clipboard history is off", "Turn On Clipboard History")
+        (Scene { page: .Some(.Schedule), empty: true }, "Perch has not asked for your calendars yet", "Allow Calendar Access")
+        (Scene { page: .Some(.Schedule), empty: true, calendars: .Denied }, "Perch may not read your calendars", "Open Privacy Settings")
+        (Scene { page: .Some(.Menu), empty: true }, "Menus need the Accessibility permission", "Allow Accessibility")
+    ] {
+        assert empty_note(scene).title == title
+        let .Some(a) = return_action(actions_now(.None, scene, Pool {}, Memory.new())) else { assert false; return }
+        assert a.title == action
+    }
+    assert empty_note(Scene {}).title == "No Results"
+    assert empty_note(Scene { page: .Some(.Notes), no_notes: true }).detail == "Press ⌘N to start one."
+    assert empty_note(Scene { loading: true }).title == "Reading…"
+}
+
+test "the list of actions is filtered by what is typed" {
+    let list = actions_of(.Open("/a/b.txt"), "file.x", Scene {}, Memory.new())
+    assert titles(matching_actions(list, "COPY")) == ["Copy Path", "Copy Name"]
+    assert matching_actions(list, "").len() == list.len()
+    for typed in ["a", "é", "日本", " "] { assert is_filter_text(typed) }
+    for typed in ["", "\n", "\u{7F}", "\u{F700}", "a\u{1B}"] { assert !is_filter_text(typed) }
+}

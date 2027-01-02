@@ -1,0 +1,41 @@
+/// Pictures from a phone, their arrival on the screen, and the wheel, on a Mac.
+Package {
+    name: "carrier_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "carrier", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_views", allow_ffi: true }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "perch_carrier_aside",
+            "setAnchorPoint:", "setSublayerTransform:", "setContentsRect:", "CAShapeLayer", "setPath:", "setFillColor:", "setStrokeColor:",
+            "setLineWidth:", "setLineCap:", "setLineDashPattern:", "setStrokeEnd:", "CAGradientLayer", "setType:", "setColors:", "setLocations:",
+            "setStartPoint:", "setEndPoint:", "CAReplicatorLayer", "setInstanceCount:", "setInstanceDelay:", "setInstanceTransform:",
+            "CAEmitterLayer", "setEmitterPosition:", "setEmitterSize:", "setEmitterShape:", "setEmitterCells:", "setSeed:", "setRenderMode:",
+            "setBirthRate:", "CAEmitterCell", "emitterCell", "setColor:", "setLifetime:", "setLifetimeRange:", "setVelocity:", "setVelocityRange:",
+            "setEmissionLongitude:", "setEmissionRange:", "setScale:", "setScaleRange:", "setScaleSpeed:", "setAlphaSpeed:", "setYAcceleration:",
+            "setSpin:", "setSpinRange:", "CATextLayer", "setString:", "setAlignmentMode:", "NSAttributedString", "initWithString:attributes:",
+            "NSFont", "monospacedSystemFontOfSize:weight:", "setFillMode:", "setRemovedOnCompletion:", "setAdditive:", "NSValue", "valueWithPoint:",
+            "UTType", "typeWithIdentifier:", "conformsToType:", "preferredFilenameExtension", "bundlePath",
+            "write", "close",
+            "setLevel:", "setCollectionBehavior:", "setFrame:display:", "snapshot", "TIFFRepresentation",
+            "MTLCreateSystemDefaultDevice",
+            "blood_mac_nswindow",
+            "send", "recv",
+        ]
+        macos: Link { frameworks: ["AppKit", "Metal", "QuartzCore", "UniformTypeIdentifiers"] }
+    }
+}

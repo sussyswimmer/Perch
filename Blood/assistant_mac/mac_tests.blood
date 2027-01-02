@@ -1,0 +1,54 @@
+/// The port and the files, tried on a real Mac. Nothing here touches the Keychain or asks a server.
+namespace assistant_mac
+
+@target(os: "macos")
+test "a knock goes through the port, waits, and comes back with its reply" {
+    provide { std.Unsafe, Ports, Wire, Calls, std.sys.Clock.Live, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess, layout.Ids = Fixed } {
+        let box = mac.Inbox.open() catch { _ => return }
+        // A Perch that runs on this Mac has the name, and then there is nothing to try.
+        let .Some(port) = open_port(box, 7) else { box.close(); return }
+        let asked = std.bytes.of_str("{\"do\":\"apps\"}")
+        assert knock_once(asked) == .Said(THINKING.clone())
+        let .Some(note) = box.take() else { assert false; return }
+        assert note.tag == 7 && port.asked(note.a) == .Some("{\"do\":\"apps\"}")
+        // The same knock again is not a second one.
+        assert knock_once(asked) == .Said(THINKING.clone()) && box.take() is .None
+        port.settle("{\"do\":\"apps\"}", "{\"dock\":[]}")
+        assert knock_once(asked) == .Said("{\"dock\":[]}")
+        port.close()
+        assert knock_once(asked) == .Closed
+        box.close()
+    }
+}
+
+/// Names for a test, so that it needs no chance.
+layer Fixed: layout.Ids { fn next() -> str { "T" } }
+
+@target(os: "macos")
+test "the program an assistant starts is a full path" {
+    provide { Program, mac.Apps, mac.Text, mac.Pool } {
+        let path = mac.pooled({ => mac.str_of(Program.program(mac.Apps.main_bundle(mac.Apps.bundle_cls()))) })
+        assert path.starts_with("/")
+    }
+}
+
+@target(os: "macos")
+test "a folder is read as the model is told of it" {
+    provide { std.Unsafe, Calls, std.sys.Clock.Live, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        // A home that is not there has no such folder, and no folder outside the three is looked into.
+        assert list_files(assistant.Place { root: "desktop" }, "/nowhere").failed
+        assert list_files(assistant.Place { root: "library" }, "/nowhere").failed
+    }
+}
+
+@target(os: "macos")
+test "a script says what it returned, and why it failed" {
+    provide { std.Unsafe, Calls, std.sys.Clock.Live, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        let (ok, said) = told_by(mac_system.run_within(SCRIPTS, ["-e", "return 6 * 7"], SCRIPT_TIME))
+        assert ok && said.trim() == "42"
+        let (bad, why) = told_by(mac_system.run_within(SCRIPTS, ["-e", "error \"no\""], SCRIPT_TIME))
+        assert !bad && why.contains("no")
+        let (gone, words) = told_by(mac_system.run_within("/nowhere/at/all", [], 1.0))
+        assert !gone && words != ""
+    }
+}

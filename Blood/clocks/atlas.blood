@@ -1,0 +1,69 @@
+/// The world behind the time converter and the globe: its land and cities, and the rules of every
+/// time zone in it. It is read once, away from the windows, when the first of them is looked at.
+namespace clocks
+
+pub struct Atlas {
+    pub world: globe.World
+    zones: std.Map<str, time.TimeZone>
+}
+
+/// Two atlases are the same world. There is one, and it never changes.
+impl std.Eq for Atlas { fn eq(_a: Self, _b: Self) -> bool { true } }
+impl std.Show for Atlas { fn show(_a: Self, mut s: str) { s.push("Atlas") } }
+
+/// Reads the zones of this Mac. Takes a moment, so it is no work for the thread of the windows.
+pub fn load_atlas() -> Atlas needs { std.sys.Fs } {
+    let zones: std.Map<str, time.TimeZone> = std.Map.new()
+    let world = globe.World.open({ name, at =>
+        if !zones.contains(name) {
+            let z = time.load_system(name) catch { _ => return globe.fixed_offset(name) }
+            zones.insert(name.clone(), z)
+        }
+        offset_in(zones, name, at)
+    })
+    Atlas { world, zones }
+}
+
+/// A world with the few zones given, and no others.
+pub fn small_atlas(few: [(str, time.TimeZone)]) -> Atlas {
+    let zones: std.Map<str, time.TimeZone> = std.Map.new()
+    for (name, zone) in few { zones.insert(name.clone(), zone.clone()) }
+    Atlas { world: globe.World.open({ name, at => offset_in(zones, name, at) }), zones }
+}
+
+priv fn offset_in(zones: std.Map<str, time.TimeZone>, name: str, at: i64) -> Option<i64> {
+    let zone = zones.get(name) catch { _ => return globe.fixed_offset(name) }
+    .Some(almanac.offset(zone, at))
+}
+
+/// The rules of a zone. Out at sea a zone is a plain number of hours, which its name says.
+pub fn Atlas.zone(a: Atlas, name: str) -> Option<time.TimeZone> {
+    if a.zones.get_cloned(name) is .Some(z) { return .Some(z) }
+    let .Some(seconds) = globe.fixed_offset(name) else { return .None }
+    .Some(time.TimeZone.fixed(seconds.to_i32(), name))
+}
+
+pub fn Atlas.offset(a: Atlas, name: str, at: i64) -> Option<i64> { offset_in(a.zones, name, at) }
+
+/// The city that stands for a zone.
+pub fn Atlas.city(a: Atlas, zone: str, w: world.World) -> globe.WorldPlace {
+    let now = w.now().to_i64()
+    a.world.city_in_zone(zone, now, almanac.offset(w.here.zone, now), { name, at => a.offset(name, at) })
+}
+
+/// The places of a label, without the entries that are none.
+pub fn Atlas.places(a: Atlas, label: str, w: world.World) -> Vec<globe.WorldPlace> {
+    if label == "" { return [] }
+    let now = w.now().to_i64()
+    a.world.read_label(label, now, almanac.offset(w.here.zone, now), { name, at => a.offset(name, at) })
+}
+
+/// At least three cities: the saved ones, then well known ones that are not in the zone of this Mac.
+pub fn Atlas.cities(a: Atlas, label: str, w: world.World) -> Vec<globe.WorldPlace> {
+    let list = a.places(label, w)
+    for zone in daylight.zones_to_add([p.zone.clone() for p in list], w.here.zone_name) { list.push(a.city(zone, w)) }
+    list
+}
+
+/// The place of this Mac.
+pub fn Atlas.home(a: Atlas, w: world.World) -> globe.WorldPlace { a.city(w.here.zone_name, w) }

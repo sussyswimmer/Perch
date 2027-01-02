@@ -1,0 +1,14 @@
+/// What the hands decide without asking macOS.
+namespace notes_mac
+
+test "Cmd-N is the key with the n, wherever the layout has it" {
+    // On Dvorak the n lies where a US keyboard has the l.
+    let n = mac_input.Watch { kind: mac.KEY_DOWN, code: 37, held: mac_input.COMMAND, window: 12 }
+    assert adds_note(n, 37, .Some(12))
+    assert !adds_note(mac_input.Watch { code: mac_input.KEY_N, ..n }, 37, .Some(12))
+    assert adds_note(mac_input.Watch { code: mac_input.KEY_N, ..n }, Hands {}.add_key, .Some(12))
+    // Held down, with another modifier or in another window it is something else.
+    assert !adds_note(mac_input.Watch { again: true, ..n }, 37, .Some(12))
+    assert !adds_note(mac_input.Watch { held: mac_input.COMMAND | mac_input.SHIFT, ..n }, 37, .Some(12))
+    assert !adds_note(n, 37, .Some(13)) && !adds_note(n, 37, .None)
+}

@@ -1,0 +1,249 @@
+/// The door for assistants, on the side of the Perch that runs the dock: what an assistant asks for and
+/// what it is told.
+///
+/// The assistant starts its own `Perch --mcp`, which draws nothing and only answers. That one turns the
+/// assistant's file into an icon by itself, so a broken file can never take the dock down, and then knocks
+/// here. The door is a message port on this Mac: nothing another Mac or another person's account can
+/// reach. It is there only while "Let assistants change icons" is on, and that is off until it is
+/// switched on.
+namespace assistant
+
+pub const ASSISTANTS: prefs.Flag = prefs.Flag { key: "icons.assistants", fallback: false }
+
+/// What the port is called. The Swift app and this one open the same.
+pub const PORT: str = "dev.perch.Perch.assistant"
+
+/// Whether the door is open.
+pub fn lets_in(p: prefs.Table) -> bool { p.flag(ASSISTANTS) && p.flag(prefs.ICONS_ENABLED) }
+
+/// What the door has to know of the dock. The core gathers it when someone knocks.
+@derive(Eq, Show)
+pub struct Around {
+    /// The apps and folders with a picture in a dock on any display, in its order.
+    pub dock: Vec<Named> = []
+    /// Those that show only as a small picture on a tile of several. Icons rest there.
+    pub grouped: Vec<str> = []
+    /// The installed apps.
+    pub apps: Vec<Named> = []
+    /// The apps are being read: an old list lacks the newest.
+    pub loading: bool = false
+}
+
+/// Gathers it from the tiles that show now.
+/// - open: the apps that are open and have no tile.
+/// - row: the apps of the one row that layouts before Perch 0.6 had.
+/// - running: open apps without a tile have a place in the dock too.
+pub fn Around.of(tiles: [layout.Tile], row: [str], open: [str], running: bool, home: str, name: |str| -> str) -> Around {
+    let gathers = tiles.any({ t => t.kind == .ActiveApps })
+    let has_row = tiles.any({ t => t.kind == .Apps })
+    let all: Vec<str> = []
+    let single: Vec<str> = []
+    let inside: Vec<str> = []
+    for t in tiles {
+        match t.kind {
+            .App => if t.path is .Some(path) { all.push(path.clone()); single.push(path.clone()) }
+            .Folder => if t.path is .Some(path) { all.push(path.clone()) }
+            .AppGroup => for path in t.paths ?? [] { all.push(path.clone()); inside.push(path.clone()) }
+            .Apps => for path in row { if path.ends_with(".app") { all.push(path.clone()) } }
+            .Downloads => all.push("${home}/Downloads")
+            _ => {}
+        }
+    }
+    if running || gathers { for path in open { all.push(path.clone()) } }
+    if gathers { for path in open { inside.push(path.clone()) } }
+    let around = Around {}
+    for path in all { if !around.dock.any({ d => d.path == path }) { around.dock.push(Named { name: name(path), path: path.clone() }) } }
+    for path in inside {
+        let shows = single.contains(path) || has_row && (row.any({ r => r == path }) || open.any({ r => r == path }))
+        if !shows && !around.grouped.contains(path) { around.grouped.push(path.clone()) }
+    }
+    around
+}
+
+/// What is saved about own icons, and how the dock shows them.
+@derive(Eq, Show)
+pub struct Icons {
+    pub home: str
+    /// Where the pictures lie.
+    pub folder: str
+    /// The path of each app or folder with an icon of its own, and the name of the picture.
+    pub own: Vec<(str, str)> = []
+    /// The paths where an earlier Perch changed the icon in the Finder.
+    pub finder: Vec<str> = []
+    /// Moving icons play under the pointer.
+    pub plays: bool = true
+    pub still: bool = false
+}
+
+pub fn Icons.of(p: prefs.Table, w: world.World) -> Icons {
+    Icons {
+        home: w.home.clone(), folder: "${w.dir}/Icons", own: p.pairs(prefs.CUSTOM_ICONS), finder: p.words(prefs.ICONS_IN_FINDER)
+        plays: p.flag(prefs.ICONS_MOTION), still: w.still
+    }
+}
+
+/// What comes of a knock. The replies are in JSON.
+@derive(Eq, Show)
+pub enum Deal {
+    Say(str)
+    /// The picture of the icon still has to be put in, as `png`. `own` is the file of an icon that was
+    /// changed; without one it is the icon macOS has for `path`.
+    Picture { path: str, name: str, own: Option<str>, reply: str }
+    /// The dock takes the icon that was made, and then says so.
+    Adopt { path: str, file: str, moves: bool, trimmed: bool, reply: str }
+    /// The app gets its own icon back. `keys` are the names the saved one goes by.
+    Reset { path: str, keys: Vec<str>, reply: str }
+}
+
+/// The place a path leads to, past any link.
+fn real(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) catch { _ => path.clone() } }
+
+/// The paths an icon is saved under for this one. The same app may be known by two.
+priv fn Icons.keys(i: Icons, path: str) -> Vec<str> needs { std.sys.Fs } {
+    let home = real(path)
+    let keys: Vec<str> = []
+    for (key, _) in i.own { if key == path || path.ends_with(".app") && key.ends_with(".app") && real(key) == home { keys.push(key.clone()) } }
+    keys
+}
+
+priv fn Icons.is_own(i: Icons, path: str) -> bool needs { std.sys.Fs } { !i.keys(path).is_empty() || i.finder.contains(path) }
+
+/// The frames of a moving icon lie beside its picture.
+fn film_of(file: str) -> str { "${(file.strip_suffix(".png") ?? file)}.film.png" }
+
+/// The name of the saved picture for this path.
+priv fn Icons.file(i: Icons, path: str) -> Option<str> needs { std.sys.Fs } {
+    let keys = i.keys(path)
+    if keys.is_empty() { return .None }
+    let key = if keys.contains(path) { path.clone() } else { keys[0].clone() }
+    let file: Option<str> = .None
+    for (k, v) in i.own { if k == key { file = .Some(v.clone()) } }
+    file
+}
+
+priv fn Icons.film(i: Icons, path: str) -> Option<str> needs { std.sys.Fs } {
+    let film = "${i.folder}/${film_of(i.file(path)?)}"
+    if there(film) { .Some(film) } else { .None }
+}
+
+priv fn Icons.state(i: Icons, path: str) -> str needs { std.sys.Fs } {
+    if !i.is_own(path) { return "its own" }
+    if i.film(path) is .Some(_) { "new, animated" } else { "new, still" }
+}
+
+priv fn refuse(why: str) -> Deal { .Say(table([("error", text(why))]).encode()) }
+
+/// Answers a knock. `reads` says whether a file is a picture.
+pub fn hear_knock(asked: str, a: Around, i: Icons, reads: |str| -> bool) -> Deal needs { std.sys.Fs } {
+    let what = read(asked) ?? .Null
+    // Reading the apps takes a moment. The other side knocks again.
+    if a.apps.is_empty() || a.loading { return .Say(table([("wait", yes(true))]).encode()) }
+    let act = text_in(what, "do") ?? ""
+    if act == "apps" { return .Say(list_apps(a, i)) }
+
+    let name = text_in(what, "app") ?? ""
+    let path = match a.meant(name, i.home) { .Ok(path) => path, .Err(why) => return refuse(why) }
+    let called = a.name_of(path)
+    let reply = [("name", text(called)), ("path", text(path)), ("icon", text(i.state(path)))]
+    match act {
+        "find" => .Say(table(reply).encode())
+        "icon" => match i.film(path) {
+            .Some(film) => .Say(table([reply[0].clone(), reply[1].clone(), reply[2].clone(), ("film", text(film))]).encode())
+            .None => {
+                let own: Option<str> = match i.file(path) { .Some(file) => .Some("${i.folder}/${file}"), .None => .None }
+                .Picture { path, name: called, own, reply: table(reply).encode() }
+            }
+        }
+        "set" => take_icon(what, path, table(reply), a, i, reads)
+        "reset" => .Reset { path, keys: i.keys(path), reply: joined(table(reply), [("changed", yes(i.is_own(path)))]).encode() }
+        _ => refuse("Perch does not know how to do that.")
+    }
+}
+
+/// What the answer says when the icon cannot be drawn.
+pub fn no_picture(name: str) -> str { table([("error", text("The icon of ${name} cannot be read."))]).encode() }
+
+pub fn with_picture(reply: str, png: [u8]) -> str { with_field(read(reply) ?? .Null, "png", text(std.enc.base64_str(png, .Standard))).encode() }
+
+/// Only an icon Perch's own server has just written, and that no app has yet.
+priv fn take_icon(what: std.json.Value, path: str, reply: std.json.Value, a: Around, i: Icons, reads: |str| -> bool) -> Deal needs { std.sys.Fs } {
+    let file = text_in(what, "made") ?? ""
+    if !is_made_name(file) || i.own.any({ one => one.1 == file }) || !reads("${i.folder}/${file}") { return refuse("Perch cannot find the icon that was made.") }
+    let fields = [("inDock", yes(a.dock.any({ d => d.path == path }))), ("inGroup", yes(a.grouped.contains(path)))]
+    let more: Vec<(str, std.json.Value)> = [one.clone() for one in fields]
+    if !i.plays {
+        more.push(("still", text("\"Play animated icons under the pointer\" is off in Perch, Settings, Icons")))
+    } else if i.still {
+        more.push(("still", text("Reduce Motion is on in System Settings, Accessibility")))
+    }
+    .Adopt {
+        path: path.clone(), file, moves: there("${i.folder}/${film_of(file)}"), trimmed: is_true(what, "trimmed")
+        reply: joined(reply, more).encode()
+    }
+}
+
+/// A UUID and ".png": the names Perch gives to icons, and never a way to another folder.
+fn is_made_name(file: str) -> bool {
+    if file.len() != 40 || !file.ends_with(".png") { return false }
+    let at: u64 = 0
+    for c in file[0..36].chars() {
+        let dash = at == 8 || at == 13 || at == 18 || at == 23
+        let hex = c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102
+        if dash && c != 45 || !dash && !hex { return false }
+        at += 1
+    }
+    at == 36
+}
+
+priv fn list_apps(a: Around, i: Icons) -> str needs { std.sys.Fs } {
+    let known = [real(d.path) for d in a.dock]
+    let others = [one.clone() for one in a.apps if !known.contains(real(one.path))]
+    let listed = [one.clone() for one in known]
+    for one in others { listed.push(real(one.path)) }
+    let names: Vec<str> = []
+    for one in others { names.push(if i.is_own(one.path) { "${one.name} (icon: ${i.state(one.path)})" } else { one.name.clone() }) }
+    // Changed icons that are not in sight count too: "put them all back" means these as well.
+    let rest = [key.clone() for (key, _) in i.own if !listed.contains(real(key)) && reaches(key)]
+    rest.sort_by({ x, y => x.cmp(y) })
+    for path in rest { names.push("${path} (icon: ${i.state(path)})") }
+    let dock = [table([("name", text(d.name)), ("path", text(d.path)), ("icon", text(i.state(d.path)))]) for d in a.dock]
+    table([("dock", list(dock)), ("others", texts(names))]).encode()
+}
+
+priv fn Around.name_of(a: Around, path: str) -> str {
+    for one in a.dock { if one.path == path { return one.name.clone() } }
+    for one in a.apps { if one.path == path { return one.name.clone() } }
+    let last = std.path.file_name(path) ?? path
+    (last.strip_suffix(".app") ?? last).clone()
+}
+
+/// The path of the app or folder that is meant, or why none is.
+priv fn Around.meant(a: Around, name: str, home: str) -> std.Result<str, str> needs { std.sys.Fs } {
+    let all = [one.clone() for one in a.dock]
+    for one in a.apps { all.push(one.clone()) }
+    for one in ["Desktop", "Documents", "Downloads"] { all.push(Named { name: one.clone(), path: "${home}/${one}" }) }
+    match find(name, all, home) {
+        .Found(app) => {
+            // An app can be in the dock under another path than in Applications, Safari for one.
+            if a.dock.any({ d => d.path == app.path }) { return .Ok(app.path) }
+            let home_of = real(app.path)
+            for d in a.dock { if real(d.path) == home_of { return .Ok(d.path.clone()) } }
+            .Ok(app.path)
+        }
+        .Unclear(close) => {
+            // An app that is somewhere else, or a folder, by its full path.
+            if name.starts_with("/") || name.starts_with("~/") {
+                let path = std.path.normalize(if name.starts_with("~") { "${home}${name[1..]}" } else { name })
+                if is_folder(path) { return .Ok(path) }
+            }
+            let hint = if close.is_empty() { "list_apps has the names." } else { "Close to it: ${std.text.join([c.name.clone() for c in close], ", ")}. Nothing was changed." }
+            .Err("Perch found no app called \"${name}\". ${hint}")
+        }
+    }
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let way = std.sys.Fs.resolve(path) catch { _ => return false }
+    let it = std.sys.Fs.stat(way) catch { _ => return false }
+    it.kind == .Dir
+}

@@ -1,0 +1,139 @@
+/// What the loop's half keeps in mind. The tests for macOS itself run only there.
+namespace clips_mac
+
+priv fn hands() -> Hands { Hands.new(mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 3 }) }
+
+priv fn none_out() -> mac.Out<clips.Msg, Job> { mac.Out.new<clips.Msg, Job>() }
+
+priv fn here() -> almanac.Here { world.World.new(1767961800.5).here }
+
+priv fn placing(text: str) -> Placing { Placing { text: text.clone(), here: here(), key: 9, goal: 0, from: .Asked { snippet: true } } }
+
+priv fn next_text(line: u64) -> str needs { mac_input.Threads } { if next_in_line(line) is .Some(one) { one.text.clone() } else { "" } }
+
+test "one text at a time goes into the app in front, in the order they were asked for" {
+    provide { mac_input.Threads } {
+        let h = hands()
+        assert h.line != 0 && stand_in_line(h.line, placing("one"))
+        // The worker that was sent for the first takes these as well. No word has to come back for it.
+        assert !stand_in_line(h.line, placing("two")) && !stand_in_line(h.line, placing("three"))
+        assert next_text(h.line) == "one" && next_text(h.line) == "two"
+        assert !stand_in_line(h.line, placing("four"))
+        assert next_text(h.line) == "three" && next_text(h.line) == "four" && next_text(h.line) == ""
+        // It went, so the next one needs another.
+        assert stand_in_line(h.line, placing("five")) && next_text(h.line) == "five"
+    }
+}
+
+test "once Perch ends nothing more goes in, and nobody is sent" {
+    provide { mac_input.Threads } {
+        let line = new_line()
+        assert stand_in_line(line, placing("one")) && !stand_in_line(line, placing("two"))
+        assert next_text(line) == "one"
+        close_line(line)
+        // The worker is about to touch the clipboard, and is told not to.
+        assert !set_out(line) && next_text(line) == "" && !stand_in_line(line, placing("three"))
+    }
+}
+
+test "the end waits until the clipboard is the person's again" {
+    provide { mac_input.Threads, std.tasks.PoolTasks } {
+        let line = new_line()
+        assert set_out(line)
+        scope {
+            let worker = fork { let _ = mac_input.Threads.rest(200_000); arrive(line) }
+            close_line(line)
+            assert with_line(line, { mut l => l.under_way }) == .Some(false)
+            std.tasks.Task.join_ok(move worker)
+        }
+    }
+}
+
+test "several lines are never typed: without room for the clipboard they are left out" {
+    let lines = "one\ntwo"
+    assert way_for(lines, { || .None }) is .Leave
+    assert way_for(lines, { || .Some([]) }) is .Paste { .. }
+    // A short line leaves the clipboard alone, however much is on it.
+    assert way_for("one", { || .None }) is .Type && way_for("", { || .None }) is .Nothing
+}
+
+test "what is copied while the clipboard is read is what comes back" {
+    let (looks, reads) = (0i64, 0i64)
+    // The second copy comes in the middle of the first look.
+    let held = steady({ || { looks += 1; if looks == 1 { 7 } else { 8 } } }, { || { reads += 1; let read: Vec<i64> = [reads]; .Some(move read) } })
+    assert held == .Some([2])
+}
+
+test "what can wait on a question of macOS does not hold up a copy or the saving" {
+    let out = none_out()
+    for job in [Job.WatchShots { number: 1 }, .Scan { folder: "/a", since: 0.0, now: 1.0, again: true }, .KeyShots(["/a/b.png"]), .CopyShot("/a/b.png")] { send(job.clone(), mut out) }
+    assert out.long.len() == 4 && out.jobs.is_empty()
+    for job in [Job.Save { dir: "/p", json: "[]" }, .CopyText { text: "a", own: true }, .PutShot([1])] { send(job.clone(), mut out) }
+    assert out.long.len() == 4 && out.jobs.len() == 3
+}
+
+test "a trigger that was typed before the list changed puts nothing in" {
+    let h = hands()
+    h.watched = [launcher.Snippet { id: "a", trigger: ";one", text: "first" }, launcher.Snippet { id: "b", trigger: ";two", text: "second" }]
+    h.edition = 4
+    assert h.hit(1, 4) is .Some(n) && n.text == "second"
+    assert h.hit(1, 3) is .None
+    assert h.hit(2, 4) is .None && h.hit(-1, 4) is .None
+}
+
+fn lies_there(box: u64) -> bool { std.hot.try_with_box<mac_screen.Picture, bool>(box, { _p => true }) ?? false }
+
+test "the picture of a file is kept until the clips give it back, and one nobody waits for is thrown away" {
+    let h = hands()
+    h.asked = [Asked { number: 7, path: "/a/one.png" }]
+    let out = none_out()
+    let box = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    let late = std.hot.try_box_new_shared<mac_screen.Picture>(mac_screen.Picture {}) catch { _ => 0u64 }
+    assert box != 0 && late != 0
+    h.hold(7, box, mut out)
+    assert out.heard == [clips.Msg.Glanced { path: "/a/one.png", held: world.Held { number: box, serial: 7 } }]
+    h.hold(7, late, mut out)
+    assert out.heard.len() == 1 && !lies_there(late) && lies_there(box)
+    // Only a box that is ours is given back, and only once.
+    h.let_go(box + 1)
+    assert lies_there(box)
+    h.let_go(box)
+    h.let_go(box)
+    assert !lies_there(box) && h.pictures.is_empty()
+}
+
+test "a cancelled panel does nothing, and a closed one does what it was opened for" {
+    let h = hands()
+    let out = none_out()
+    h.choosing = .Some(.Export { json: "[]", count: 2 })
+    h.chose([], mut out)
+    assert out.jobs.is_empty() && h.choosing is .None
+    h.chose(["/a/b.json"], mut out)
+    assert out.jobs.is_empty()
+    h.choosing = .Some(.Export { json: "[]", count: 2 })
+    h.chose(["/a/b.json"], mut out)
+    assert out.jobs.len() == 1 && out.jobs[0] is .WriteExport { path, json, count } && path == "/a/b.json" && json == "[]" && count == 2
+    h.choosing = .Some(.Import)
+    h.chose(["/a/c.json"], mut out)
+    assert out.jobs.len() == 2 && out.jobs[1] is .ReadImport(path) && path == "/a/c.json"
+    h.choosing = .Some(.Apps)
+    h.chose(["/Applications/Notes.app"], mut out)
+    assert out.jobs.len() == 3 && out.jobs[2] is .AddApp(path) && path == "/Applications/Notes.app"
+}
+
+test "numbers stay within their marks" {
+    let h = hands()
+    h.last = ROUND - 1
+    assert PICTURES + h.number() < LISTS && h.number() == 1
+    assert LISTS + ROUND < SHOTS && SHOTS + ROUND <= 0xFF_FFFF
+}
+
+test "a box is pictured at the pixels of its display" {
+    let one = Wanted { number: 1, display: 5, area: place.Rect { x: 10.0, y: 20.0, w: 300.0, h: 41.5 }, scale: 2.0, tag: "", codes: false }
+    assert one.size() == mac_screen.Size { width: 600, height: 83 }
+    let h = hands()
+    let out = none_out()
+    h.wanted = [one]
+    h.missed(1, true, mut out)
+    assert h.wanted.is_empty() && out.heard == [clips.Msg.NoPicture { screen: true }]
+}

@@ -1,0 +1,101 @@
+/// Lists, tables, numbers and data, the shapes macOS answers in. Core Foundation values that have
+/// an Objective-C twin (strings, numbers, arrays, dictionaries, data, URLs) use the same calls.
+namespace mac
+
+pub shareable extern service Value {
+    @objc("retain") fn retain(o: Obj) -> Obj
+    @objc("release") fn release(o: Obj)
+    @objc("isKindOfClass:") fn is_kind(o: Obj, c: objc.ObjcClass) -> bool
+    @objc("description") fn describe(o: Obj) -> Option<Obj>
+    @objc("isEqual:") fn same(a: Obj, b: Option<Obj>) -> bool
+
+    @objc_class("NSMutableArray") fn array_cls() -> objc.ObjcClass
+    @objc("array") fn new_array(c: objc.ObjcClass) -> Obj
+    @objc("addObject:") fn push(a: Obj, o: Obj)
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn at(list: Obj, ix: u64) -> Obj
+
+    @objc_class("NSMutableDictionary") fn dict_cls() -> objc.ObjcClass
+    @objc("dictionary") fn new_dict(c: objc.ObjcClass) -> Obj
+    @objc("setObject:forKey:") fn put(d: Obj, o: Obj, key: Obj)
+    @objc("objectForKey:") fn get(d: Obj, key: Obj) -> Option<Obj>
+    @objc("allKeys") fn keys(d: Obj) -> Obj
+
+    @objc_class("NSNumber") fn number_cls() -> objc.ObjcClass
+    @objc("numberWithLongLong:") fn of_i64(c: objc.ObjcClass, v: i64) -> Obj
+    @objc("numberWithDouble:") fn of_f64(c: objc.ObjcClass, v: f64) -> Obj
+    @objc("numberWithBool:") fn of_bool(c: objc.ObjcClass, v: bool) -> Obj
+    @objc("longLongValue") fn i64_of(o: Obj) -> i64
+    @objc("doubleValue") fn f64_of(o: Obj) -> f64
+    @objc("boolValue") fn bool_of(o: Obj) -> bool
+
+    @objc_class("NSData") fn data_cls() -> objc.ObjcClass
+    @objc("dataWithBytes:length:") fn of_bytes(c: objc.ObjcClass, bytes: [u8]) -> Obj
+    @objc("length") fn byte_count(o: Obj) -> u64
+    @objc("getBytes:length:") fn copy_bytes(o: Obj, mut out: [u8])
+
+    @objc_class("NSURL") fn url_cls() -> objc.ObjcClass
+    @objc("fileURLWithPath:") fn file_url(c: objc.ObjcClass, path: Obj) -> Obj
+    @objc("URLWithString:") fn web_url(c: objc.ObjcClass, text: Obj) -> Option<Obj>
+    @objc("path") fn path_of(url: Obj) -> Option<Obj>
+    @objc("absoluteString") fn url_text(url: Obj) -> Option<Obj>
+
+    @objc_class("NSString") fn string_cls() -> objc.ObjcClass
+    @objc_class("NSArray") fn list_cls() -> objc.ObjcClass
+    @objc_class("NSDictionary") fn table_cls() -> objc.ObjcClass
+}
+
+pub fn array_of(items: [Obj]) -> Obj needs { Value } {
+    let a = Value.new_array(Value.array_cls())
+    for o in items { Value.push(a, o) }
+    a
+}
+
+pub fn items_of(list: Option<Obj>) -> Vec<Obj> needs { Value } {
+    let .Some(a) = list else { return [] }
+    [Value.at(a, i) for i in 0..Value.count(a)]
+}
+
+pub fn texts_of(list: Option<Obj>) -> Vec<str> needs { Value, Text } {
+    [str_of(.Some(o)) for o in items_of(list)]
+}
+
+pub fn int(v: i64) -> Obj needs { Value } { Value.of_i64(Value.number_cls(), v) }
+pub fn real(v: f64) -> Obj needs { Value } { Value.of_f64(Value.number_cls(), v) }
+pub fn yes_no(v: bool) -> Obj needs { Value } { Value.of_bool(Value.number_cls(), v) }
+
+pub fn file_url(path: str) -> Option<Obj> needs { Value, Text } {
+    let .Some(p) = ns(path) else { return .None }
+    .Some(Value.file_url(Value.url_cls(), p))
+}
+
+/// What a dictionary holds under `key`.
+pub fn entry(table: Option<Obj>, key: str) -> Option<Obj> needs { Value, Text } {
+    let .Some(d) = table else { return .None }
+    let .Some(k) = ns(key) else { return .None }
+    Value.get(d, k)
+}
+
+pub fn entry_text(table: Option<Obj>, key: str) -> str needs { Value, Text } {
+    let got = entry(table, key)
+    let .Some(o) = got else { return "" }
+    if Value.is_kind(o, Value.string_cls()) { str_of(got) } else { "" }
+}
+
+pub fn entry_int(table: Option<Obj>, key: str) -> Option<i64> needs { Value, Text } {
+    let .Some(o) = entry(table, key) else { return .None }
+    if Value.is_kind(o, Value.number_cls()) { .Some(Value.i64_of(o)) } else { .None }
+}
+
+pub fn entry_bool(table: Option<Obj>, key: str) -> bool needs { Value, Text } {
+    (entry_int(table, key) ?? 0) != 0
+}
+
+pub fn data_of(bytes: [u8]) -> Obj needs { Value } { Value.of_bytes(Value.data_cls(), bytes) }
+
+pub fn bytes_of(data: Option<Obj>) -> Vec<u8> needs { Value } {
+    let .Some(d) = data else { return [] }
+    let out: Vec<u8> = [0u8 for _ in 0..Value.byte_count(d)]
+    if out.len() > 0 { Value.copy_bytes(d, mut out) }
+    out
+}

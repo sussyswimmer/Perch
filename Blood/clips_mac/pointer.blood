@@ -1,0 +1,27 @@
+/// The pointer: where it is, and the cross for drawing a box. And where Perch is.
+namespace clips_mac
+
+/// Belongs to the main thread, as AppKit wants it.
+pub extern service Pointer {
+    @objc_class("NSCursor") fn cls() -> objc.ObjcClass
+    @objc("crosshairCursor") fn cross(c: objc.ObjcClass) -> mac.Obj
+    @objc("push") fn push(cursor: mac.Obj)
+    @objc("pop") fn pop(c: objc.ObjcClass)
+    @objc_class("NSEvent") fn event_cls() -> objc.ObjcClass
+    @objc("mouseLocation") fn at(c: objc.ObjcClass) -> objc.CgPoint
+    @objc("bundlePath") fn path(bundle: mac.Obj) -> mac.Obj
+}
+
+/// In AppKit's system, from the lower left corner of the first display.
+fn pointer_now() -> place.Point needs { Pointer } {
+    let at = Pointer.at(Pointer.event_cls())
+    place.Point { x: at.x, y: at.y }
+}
+
+/// Every cross is taken back once with `plain_pointer`.
+fn cross_pointer() needs { Pointer } { Pointer.push(Pointer.cross(Pointer.cls())) }
+
+fn plain_pointer() needs { Pointer } { Pointer.pop(Pointer.cls()) }
+
+/// Perch's own place on the disk: an icon for what it copied itself.
+fn own_path() -> str needs { Pointer, mac.Apps, mac.Text, mac.Pool } { mac.pooled() { mac.str_of(.Some(Pointer.path(mac.Apps.main_bundle(mac.Apps.bundle_cls())))) } }

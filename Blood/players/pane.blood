@@ -1,0 +1,71 @@
+/// The pane "sound" of the settings, and the part about the lock screen in the pane of the music.
+namespace players
+
+/// The pane. `turn` turns a switch of the settings by its name, with the question it may need first.
+/// `keys` draws the row where a key is recorded: its name and its title. `after` is what follows.
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M, keys: |str, str, mut ui.View<M>| -> (), after: |mut ui.View<M>| -> ()) {
+    if id != "sound" { return }
+    film.form(mut v, "sound") { mut v =>
+        film.card(mut v, "apps", "Volume for Each App") { mut v => flag(mut v, "tool.mixer", "Volume for each app", p.flag(prefs.SOUND_MIXER), turn) }
+        film.card(mut v, "output", "Output") { mut v =>
+            flag(mut v, "tool.outputKey", "Key for the next output", p.flag(prefs.SOUND_OUTPUT_KEY), turn)
+            if p.flag(prefs.SOUND_OUTPUT_KEY) { keys("output", "Key for the next output", mut v) }
+            flag(mut v, "tool.devicePriority", "Preferred devices first", p.flag(prefs.SOUND_PRIORITY), turn)
+            if p.flag(prefs.SOUND_PRIORITY) {
+                s.order_rows(p, mut v, wrap)
+                if !s.missing(p).is_empty() { add_row(mut v, wrap(.AddMenu)) }
+            }
+        }
+        film.card(mut v, "microphone", "Microphone") { mut v =>
+            flag(mut v, "tool.micKey", "Key that mutes the microphone", p.flag(prefs.SOUND_MIC_KEY), turn)
+            if p.flag(prefs.SOUND_MIC_KEY) { keys("mic", "Key that mutes the microphone", mut v) }
+        }
+        film.card(mut v, "music", "Music App") { mut v => flag(mut v, "tool.musicBlock", "Keep Music closed", p.flag(prefs.SOUND_MUSIC_BLOCK), turn) }
+        after(mut v)
+    }
+}
+
+priv fn flag<M: std.Storable>(mut v: ui.View<M>, id: str, title: str, is_on: bool, turn: |str, bool| -> M) { film.toggle_row(mut v, id, title, "", is_on, turn(id, !is_on)) }
+
+/// The preferred outputs in their order.
+priv fn State.order_rows<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let order = prefs.split_lines(p.word(OUTPUT_ORDER))
+    for i in 0..order.len() {
+        let uid = order[i]
+        let name = match s.mix.sound.outputs.find({ d => d.uid == uid }) { .Some(d) => d.name.clone(), .None => "A device that is not connected" }
+        film.row(mut v, "device ${uid}", "${i + 1}.  ${name}", "") { mut v =>
+            row_button(mut v, "up", "chevron.up", "Higher", i > 0, wrap(.Sort { uid: uid.clone(), by: -1 }))
+            row_button(mut v, "down", "chevron.down", "Lower", i + 1 < order.len(), wrap(.Sort { uid: uid.clone(), by: 1 }))
+            row_button(mut v, "drop", "minus", "Take off the list", true, wrap(.Unlist { uid: uid.clone() }))
+        }
+    }
+}
+
+/// The row that adds one of the outputs which are not in the list.
+priv fn add_row<M: std.Storable>(mut v: ui.View<M>, move msg: M) {
+    let row = film.open_row(mut v, "add")
+    film.row_label(mut v, "label", "Add a device")
+    film.menu_box(mut v, "menu", "Add a device", "Add", film.RAISED, move msg)
+    v.end(move row)
+}
+
+/// A button of a row that is a symbol.
+priv fn row_button<M>(mut v: ui.View<M>, key: str, symbol: str, name: str, enabled: bool, move msg: M) {
+    let look = ui.Style { pad: ui.Insets.xy(14.0, 0.0), ..film.ButtonSpec { enabled }.style(film.RAISED) }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v => film.symbol(mut v, "symbol", symbol, 13.0, film.RAISED, 1.0, 1u8) }
+    film.pressable(mut v, move msg, enabled)
+    v.describe_label(name)
+}
+
+/// The part "Lock screen" of the pane of the music.
+pub fn lock_part<M: std.Storable>(s: State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    let is_on = p.flag(prefs.LOCK_SCREEN_MUSIC)
+    film.card(mut v, "lock", "Lock screen") { mut v =>
+        flag(mut v, "music.lockScreen", "Music on the lock screen", is_on, turn)
+        if !is_on { return }
+        for (list, title) in [(List.LockStyle, "Style"), (List.LockShape, "Shape"), (List.LockPlace, "Place")] {
+            film.choice_row(mut v, title, title, "", list.title(p), wrap(.Choices(list)))
+        }
+        film.action_row(mut v, "preview", "Preview", "", "Show for 5 Seconds", wrap(.Preview))
+    }
+}

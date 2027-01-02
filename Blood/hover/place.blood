@@ -1,0 +1,145 @@
+/// Where the card and the preview stand, and how large they are. Rectangles are in AppKit's system,
+/// with y going up; `Fit.x` alone counts from the left edge of the screen.
+namespace hover
+
+/// What a card can hold.
+@derive(Copy, Eq, Show)
+pub enum Topic { Clock, Calendar, Weather, Music, System }
+
+/// The card of a tile. Most tiles have none.
+pub fn Topic.of(kind: layout.Kind) -> Option<Topic> {
+    match kind {
+        .DotClock | .DigitalClock | .NumeralClock | .TimeConverter => .Some(.Clock)
+        .Date | .MonthGrid | .Events => .Some(.Calendar)
+        .Weather => .Some(.Weather)
+        .Music => .Some(.Music)
+        .Monitor | .Cpu | .Ram | .Network | .Disk | .Battery | .TopMemory | .TopCpu => .Some(.System)
+        _ => .None
+    }
+}
+
+/// The name `World.card` has for it.
+pub fn Topic.name(t: Topic) -> str {
+    match t { .Clock => "clock", .Calendar => "calendar", .Weather => "weather", .Music => "music", .System => "system" }
+}
+
+/// The size of the card.
+pub fn Topic.size(t: Topic) -> (f64, f64) {
+    match t {
+        .Clock => (604.0, 292.0)
+        .Calendar => (404.0, 214.0)
+        .Weather => (328.0, 280.0)
+        .Music => (288.0, 284.0)
+        .System => (428.0, 318.0)
+    }
+}
+
+/// The hollow corners at the foot of a card, and its round ones at the top.
+pub const SHOULDER: f64 = 20.0
+pub const CORNER: f64 = 22.0
+/// How far a card stands over a bar that is too short to carry it.
+pub const LIFT: f64 = 8.0
+/// The room over the bar that the card's window takes.
+pub const HEADROOM: f64 = 340.0
+/// The least space between a card or a preview and the side of the screen.
+const EDGE: f64 = 8.0
+
+/// How a card stands on the bar.
+@derive(Copy, Eq, Show)
+pub struct Fit {
+    /// Its left side, from the left edge of the screen.
+    pub x: f64 = 0.0
+    /// This side of the card runs straight into the side of the bar.
+    pub flush_left: bool = false
+    pub flush_right: bool = false
+    /// The bar is too short to grow a card, so the card floats over it.
+    pub floating: bool = false
+}
+
+/// What a card is placed by: the bar, the round of its corners, the tile and the screen.
+@derive(Copy, Eq, Show)
+pub struct Stand {
+    pub bar: place.Rect = place.Rect {}
+    pub radius: f64 = 24.0
+    pub tile: place.Rect = place.Rect {}
+    pub screen: place.Rect = place.Rect {}
+}
+
+pub fn Stand.fit(g: Stand, wide: f64) -> Fit {
+    // A shoulder needs a flat stretch of the bar's top edge to land on.
+    let need = SHOULDER + g.radius
+    let left = g.bar.x - g.screen.x
+    let right = left + g.bar.w
+    let centered = g.tile.x - g.screen.x + g.tile.w / 2.0 - wide / 2.0
+    if g.bar.w < wide + need { return Fit { x: centered.max(EDGE).min((g.screen.w - wide - EDGE).max(EDGE)), floating: true } }
+    if centered < left + need { return Fit { x: left, flush_left: true } }
+    if centered + wide > right - need { return Fit { x: right - wide, flush_right: true } }
+    Fit { x: centered }
+}
+
+/// The window the card is drawn in: as wide as the screen, from the middle of the bar upwards.
+pub fn Stand.window(g: Stand) -> place.Rect {
+    let drop = g.drop()
+    place.Rect { x: g.screen.x, y: g.bar.far() - drop, w: g.screen.w, h: HEADROOM + drop }
+}
+
+/// How much of the bar the card's window covers.
+pub fn Stand.drop(g: Stand) -> f64 { (g.bar.h / 2.0).round() }
+
+/// Where the pointer counts as on the card. The strip between the card and its tile belongs to it, so
+/// that the pointer can cross over.
+pub fn Stand.reach(g: Stand, t: Topic) -> place.Rect {
+    let (w, h) = t.size()
+    let fit = g.fit(w)
+    place.Rect { x: g.screen.x + fit.x, y: g.bar.far() - LIFT, w, h: h + (if fit.floating { 2.0 * LIFT } else { LIFT }) }
+}
+
+/// The part of the card's window that takes clicks: the card and that strip.
+pub fn Stand.solid(g: Stand, t: Topic) -> ui.Rect {
+    let r = g.reach(t)
+    let top = g.window().far()
+    ui.Rect { x: (r.x - g.screen.x).to_f32(), y: (top - r.far()).to_f32(), w: r.w.to_f32(), h: r.h.to_f32() }
+}
+
+/// The card with what is close to it.
+fn Stand.around(g: Stand, t: Topic) -> place.Rect {
+    let (w, h) = t.size()
+    place.Rect { x: g.screen.x + g.fit(w).x, y: g.bar.far(), w, h }.grown(14.0)
+}
+
+/// The sizes inside the preview.
+const PAD: f64 = 12.0
+const GAP: f64 = 10.0
+const HEADER: f64 = 18.0
+const THUMB: (f64, f64) = (200.0, 125.0)
+const TITLE: f64 = 14.0
+const UNDER: f64 = 6.0
+const LINE: f64 = 15.0
+const BUTTON: f64 = 24.0
+const ASKING: f64 = 230.0
+/// The round button on a picture: its size, and how far in it is.
+const CLOSE: f64 = 20.0
+const CLOSE_IN: f64 = 6.0
+const WAITING: (f64, f64) = (200.0, 40.0)
+
+/// What the preview shows below the name of the app.
+@derive(Copy, Eq, Show)
+pub enum Inside { Barred, Waiting, Empty, Windows(u64) }
+
+/// The size of the preview.
+pub fn Inside.size(i: Inside) -> (f64, f64) {
+    let (w, h) = match i {
+        // Both sentences take two lines.
+        .Barred => (ASKING, 2.0 * LINE + UNDER + BUTTON)
+        .Waiting => WAITING
+        .Empty => (WAITING.0, LINE)
+        .Windows(n) => (n.to_f64() * (THUMB.0 + GAP) - GAP, THUMB.1 + UNDER + TITLE)
+    }
+    (w + 2.0 * PAD, HEADER + GAP + h + 2.0 * PAD)
+}
+
+/// Where the preview stands: in the middle over the icon, as the pointer has made it grow by `lift`.
+pub fn preview_place(size: (f64, f64), icon: place.Rect, lift: f64, screen: place.Rect) -> place.Rect {
+    let x = (icon.x + icon.w / 2.0 - size.0 / 2.0).min(screen.right() - size.0 - EDGE).max(screen.x + EDGE)
+    place.Rect { x, y: icon.far() + lift + 10.0, w: size.0, h: size.1 }
+}

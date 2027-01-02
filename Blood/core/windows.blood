@@ -1,0 +1,354 @@
+namespace core
+
+/// So many windows a program of Blood can have open at a time.
+pub const MOST_WINDOWS: u64 = 16
+
+/// When more windows are wanted than there can be, these give way: what is looked at only for a moment, and
+/// what lies under the screenshot tool while a part of the screen is chosen. The higher number goes first,
+/// 0 never goes. A window that gave way is there again as soon as there is room, as its feature never closed it.
+priv fn State.gives_way(s: State, win: Win) -> u64 {
+    match win {
+        // It waits unseen for its key, and the one of the preview for a place to show.
+        .Windowing(.Ring) => if s.windowing.ring.shown { 1 } else { 14 }
+        .Windowing(.Preview) => if s.windowing.preview.shown { 2 } else { 13 }
+        .Hover(.Preview) => 12
+        .Hover(.Card) => 11
+        .Popover => 10
+        // Only the mark where Swoop clicked. Its box never goes: the button that stops it is there.
+        .Hand(.Ring) => 10
+        .Folders(.Sheet) => 9
+        // After the keys are let go it is only kept warm for the next time.
+        .Switcher(.Panel) => if s.switcher.is_open() { 8 } else { 13 }
+        .Library(.Panel) => 7
+        .Players(.Lock) => 6
+        .Launcher(.Launcher) => 5
+        .Shots(.Hud) => 4
+        .Notch(.Panel(id)) => if id == s.world.first_display().id { 0 } else { 3 }
+        .Notch(.Loose) => 2
+        .Shots(.Editor { .. }) => 2
+        // The sign for a held key says how much longer, and lasts for a second.
+        .Tweaks(.Sign) => 9
+        .Tweaks(.Inspector) => 2
+        // Its list, its question and a scan under way stay as they are until it is there again.
+        .Sweeper(.Cleaner) => 2
+        // A download goes on without its window, and the pages are there to be opened again.
+        .Welcome(.Update) | .Welcome(.News) => 3
+        .Welcome(.FirstRun) => 2
+        // Each display takes a dock and a cover. With four of them even these go while a part of the screen
+        // is chosen: they lie under the covers then.
+        .Library(_) | .Settings(_) | .Notes(_) | .Players(.Float) | .Paper(_) => 1
+        _ => 0
+    }
+}
+
+/// Takes windows back until there are no more than `most`.
+fn State.make_room(s: State, mut sh: runner.Shell<Win, Msg>, most: u64) {
+    while sh.items.len() > most {
+        let (at, first): (u64, u64) = (0, 0)
+        for i in 0..sh.items.len() {
+            let way = s.gives_way(sh.items[i].id)
+            if way > first { at = i; first = way }
+        }
+        // With eight displays and more the covers alone fill up what there is. The docks lie under them.
+        if first == 0 {
+            let .Some(i) = sh.items.find_index({ one => one.id is .Berth(_) }) else { return }
+            at = i
+        }
+        sh.items = [sh.items[i] for i in 0..sh.items.len() if i != at]
+    }
+}
+
+/// The windows that are open now, where they are, and what wakes the app.
+pub fn shell(s: State, mut sh: runner.Shell<Win, Msg>) {
+    let size = s.dock.window_size(s.prefs)
+    let x = (s.dock.screen.w - size.w) / 2.0
+    sh.window_with(.Dock, "Perch", runner.WindowSpec { kind: .OverlayHud { size, origin: .Some(runner.Point.new(x, 0.0)) } })
+    berth.windows(s.berth, s.dock, s.prefs, mut sh, { w => .Berth(w) })
+    sh.every("apps", std.time.seconds(3), .LookAtApps)
+    if s.dock.needs_seconds() { sh.every("second", std.time.seconds(1), .Second) }
+    if s.world.popover is .Some(p) {
+        // Its arrow comes out of it, downwards unless it hangs under its button.
+        let arrow = s.world.popover_arrow(p, film.ARROW_CLEAR.to_f64())
+        let more: f32 = if arrow is .Some(_) { film.ARROW } else { 0.0 }
+        let down: f32 = if arrow is .Some(a) && !a.1 { more } else { 0.0 }
+        let at = runner.Point.new(p.rect.x.to_f32(), p.rect.y.to_f32() - down)
+        sh.window_with(.Popover, "Perch", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: p.rect.w.to_f32(), h: p.rect.h.to_f32() + more }, origin: .Some(at) } })
+    }
+    notes.windows(s.notes, s.world, mut sh, { w => .Notes(w) }, { move m => .Notes(move m) })
+    folders.windows(s.folders, s.world, mut sh, { w => .Folders(w) }, { move m => .Folders(move m) })
+    hover.windows(s.hover, s.prefs, s.world, mut sh, { w => .Hover(w) }, { move m => .Hover(move m) })
+    library.windows(s.library, s.prefs, s.world, mut sh, { w => .Library(w) }, { move m => .Library(move m) }, { name => s.tab_height(name) })
+    settings.windows(s.settings, s.world, mut sh, { w => .Settings(w) }, { move m => .Settings(move m) })
+    gauges.timers(s.gauges, mut sh, { move m => .Gauges(move m) })
+    clocks.windows(s.clocks, s.prefs, s.world, mut sh, { move m => .Clocks(move m) })
+    outside.windows(s.outside, s.world, mut sh, { move m => .Outside(move m) })
+    music.windows(s.music, s.prefs, s.world, mut sh, { move m => .Music(move m) })
+    notch.windows(s.notch, s.prefs, s.world, mut sh, { w => .Notch(w) }, { move m => .Notch(move m) })
+    trays.windows(s.trays, s.prefs, s.world, mut sh, { move m => .Trays(move m) })
+    clips.windows(s.clips, s.world, mut sh, { w => .Clips(w) }, { move m => .Clips(move m) })
+    players.windows(s.players, s.prefs, s.world, mut sh, { w => .Players(w) }, { move m => .Players(move m) })
+    assistant.timers(s.assistant, mut sh, { move m => .Assistant(move m) })
+    palette.windows(s.palette, s.world, mut sh, { w => .Launcher(w) }, { move m => .Palette(move m) })
+    switcher.windows(s.switcher, s.world, mut sh, { w => .Switcher(w) }, { move m => .Switcher(move m) })
+    switcher.pane_timer(s.switcher, s.prefs, s.world, mut sh, { move m => .Switcher(move m) })
+    carrier.windows(s.carrier, s.world, mut sh, { move m => .Carrier(move m) })
+    shots.windows(s.shots, s.world, mut sh, { w => .Shots(w) }, { move m => .Shots(move m) })
+    paper.windows(s.paper, s.prefs, s.world, mut sh, { w => .Paper(w) }, { move m => .Paper(move m) })
+    windowing.windows(s.windowing, s.world, mut sh, { w => .Windowing(w) }, { move m => .Windowing(move m) })
+    windowing.pane_timer(s.windowing, s.world, mut sh, { move m => .Windowing(move m) })
+    hand.windows(s.hand, s.prefs, s.world, mut sh, { w => .Hand(w) }, { move m => .Hand(move m) })
+    tweaks.windows(s.tweaks, s.prefs, s.world, mut sh, { w => .Tweaks(w) }, { move m => .Tweaks(move m) })
+    sweeper.windows(s.sweeper, s.world, mut sh, { w => .Sweeper(w) }, { move m => .Sweeper(move m) })
+    welcome.windows(s.welcome, s.world, mut sh, { w => .Welcome(w) }, { move m => .Welcome(move m) })
+    // Who speaks sees it on one display at least.
+    s.make_room(mut sh, MOST_WINDOWS - if s.dictate.pill.up { 1 } else { 0 })
+    // Stays last: the pills of the dictation take what the windows before them left.
+    dictate.windows(s.dictate, s.prefs, s.world, MOST_WINDOWS.saturating_sub(sh.items.len()), mut sh, { w => .Dictate(w) }, { move m => .Dictate(move m) })
+}
+
+pub fn draw(win: Win, s: State, mut v: ui.View<Msg>) {
+    let pics = s.pictures_of(win)
+    match win {
+        .Dock => dock.view_with(
+            s.dock, s.prefs, mut v, { move m => .Dock(move m) }, { move one, move t, mut v => live_tile(s, one, t, pics, mut v) }
+            { id, path, side, style, mut v => s.library.draw_icon(id, path, side, s.world, pics, mut v, style) }
+            { one, t, mut v => s.library.draw_link(one.id, one.path ?? "", film.link_name(one), t, pics, mut v) }
+        )
+        .Berth(w) => berth.draw(
+            w, s.berth, s.dock, s.prefs, mut v, { move m => .Berth(move m) }, { move one, move t, mut v => live_tile(s, one, t, pics, mut v) }
+            { id, path, side, style, mut v => s.library.draw_icon(id, path, side, s.world, pics, mut v, style) }
+            { one, t, mut v => s.library.draw_link(one.id, one.path ?? "", film.link_name(one), t, pics, mut v) }
+        )
+        .Popover => popover(s, pics, mut v)
+        .Notes(w) => notes.draw(w, s.notes, s.world, mut v, { move m => .Notes(move m) })
+        .Folders(w) => folders.draw(
+            w, s.folders, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) }
+            { name, path, side, style, mut v => s.library.draw_icon(name, path, side, s.world, pics, mut v, style) }
+        )
+        .Hover(w) => {
+            let seen = s.beside_card()
+            hover.draw(w, s.hover, seen, pics, mut v, { move m => .Hover(move m) }, { name, mut v => card(s, name, seen, pics, mut v) })
+        }
+        .Library(w) => library.draw(
+            w, s.library, s.dock.layout, s.prefs, s.world, pics, mut v, { move m => .Library(move m) }
+            { move one, move t, mut v => shown_tile(s, one, t, pics, mut v) }, { name, mut v => tab(s, name, pics, mut v) }
+        )
+        .Settings(w) => settings.draw(
+            w, s.settings, s.prefs, s.world, pics, mut v, { move m => .Settings(move m) }, { id, mut v => pane(s, id, pics, mut v) }
+            { one, move t, mut v => s.library.draw_piece(one.id, one.clone(), t.clone(), s.world, pics, mut v, { move one, move t, mut v => shown_tile(s, one, t, pics, mut v) }) }
+        )
+        .Notch(w) => notch.draw(
+            w, s.notch, s.prefs, s.world, pics, mut v, { move m => .Notch(move m) }
+            { one, t, mut v => panel_tile(s, one, t, pics, mut v) }, { name, mut v => notch_tab(s, w, name, pics, mut v) }, { source, left, mut v => notch_side(s, w, source, left, pics, mut v) }
+        )
+        .Clips(w) => clips.draw(w, s.clips, s.prefs, s.world, pics, mut v, { move m => .Clips(move m) })
+        .Players(w) => {
+            let who = players.who(w)
+            let play = players.Playing { now: s.music.now(s.world), lyrics: s.music.lyrics_in(who), held: s.music.held_in(who) }
+            players.draw(
+                w, s.players, s.prefs, s.world, play, pics, mut v, { move m => .Players(move m) }
+                { mut v, room => music.queue_list(s.music, mut v, room, { move m => .Music(move m) }) }
+                { last, mut v, room => music.week_panel(s.music, last, mut v, room, { last => .Players(.LastWeek(last)) }) }
+            )
+        }
+        .Launcher(_) => palette.draw(
+            s.palette, s.beside(), s.world, pics, mut v, { move m => .Palette(move m) }
+            { mut v, wide, _high, room => assistant.draw_chat(s.assistant, wide, room, pics, mut v, { move m => .Assistant(move m) }) }
+            { id, mut v, wide, high => clips.clip_detail(s.clips, id, s.world, wide, high, pics, mut v) }
+            { mut v, wide, high, on => library.mark(mut v, "mark", library.SMALL, wide, high, on) }
+        )
+        .Switcher(w) => switcher.draw(w, s.switcher, s.world, pics, mut v, { move m => .Switcher(move m) })
+        .Dictate(w) => dictate.draw(w, s.dictate, s.world, mut v)
+        // At the root of its window: it finds the keys and the field for the words by their names there.
+        .Shots(w) => shots.draw(w, s.shots, s.prefs, s.world, pics, mut v, { move m => .Shots(move m) })
+        .Paper(w) => paper.draw(w, s.paper, s.prefs, s.world, mut v, { move m => .Paper(move m) })
+        .Windowing(w) => windowing.draw(w, s.windowing, s.prefs, s.world, mut v)
+        .Hand(w) => hand.draw(w, s.hand, s.world, mut v, { move m => .Hand(move m) }, { mut v, key, level, writing =>
+            dictate.lines(mut v, key, dictate.Voice { level, writing, at: s.world.now() })
+        })
+        .Tweaks(w) => tweaks.draw(w, s.tweaks, s.world, s.settings.keys.keyboard(), mut v)
+        .Sweeper(w) => sweeper.draw(w, s.sweeper, s.prefs, s.world, pics, mut v, { move m => .Sweeper(move m) })
+        .Welcome(w) => welcome.draw(
+            w, s.welcome, s.dock.layout, s.prefs, s.world, pics, if notch.saved_key(s.prefs) is .Some(key) { key.display(s.settings.keys.keyboard()) } else { "" }
+            mut v, { move m => .Welcome(move m) }
+            { one, move t, mut v => s.library.draw_piece(one.id, one.clone(), t.clone(), s.world, pics, mut v, { move one, move t, mut v => shown_tile(s, one, t, pics, mut v) }) }
+        )
+    }
+}
+
+/// The pictures the open windows would like to show.
+pub fn wanted(s: State) -> Vec<(Win, Vec<film.Want>)> {
+    let all: Vec<(Win, Vec<film.Want>)> = []
+    // Nobody sees a dock that is switched off, so its pictures take no memory.
+    if s.prefs.flag(prefs.DOCK_ENABLED) {
+        let t = film.Tile.new(s.dock.look(), s.dock.icon_size(s.prefs))
+        let bar: Vec<film.Want> = []
+        for one in s.dock.layout.tiles() { s.want_tile(one, t, mut bar) }
+        if s.prefs.flag(prefs.SHOW_RUNNING) {
+            for path in s.dock.unplaced() { for want in s.library.icon_wants(path, path, t.h, s.prefs, s.world) { bar.push(want.clone()) } }
+        }
+        all.push((.Dock, move bar))
+    }
+    for b in s.berth.docks {
+        let wants: Vec<film.Want> = []
+        // The first dock makes its icons smaller to fit its display, and these do not.
+        if b.measured(s.dock, s.prefs) is .Some(m) {
+            let its = film.Tile.new(m.face.look(), m.face.icon_size(m.prefs))
+            for one in berth.tiles(.Dock(b.display), s.berth, s.dock) { s.want_tile(one, its, mut wants) }
+        }
+        all.push((.Berth(.Dock(b.display)), move wants))
+    }
+    for win in [welcome.Win.FirstRun, .Update, .News] {
+        if !s.welcome.is_open(win) { continue }
+        let wants = welcome.pictures(win, s.welcome)
+        if win == .FirstRun { for (tiles, how) in s.welcome.staged(s.dock.layout) { for one in tiles { s.want_tile(one, how, mut wants) } } }
+        all.push((.Welcome(win), move wants))
+    }
+    if s.folders.sheet is .Some(_) {
+        let wants = folders.pictures(.Sheet, s.folders, s.world)
+        s.want_icons(folders.sheet_icons(s.folders), mut wants)
+        all.push((.Folders(.Sheet), move wants))
+    }
+    if s.hover.card is .Some(one) { all.push((.Hover(.Card), music.card_pictures(one.topic.name(), s.music))) }
+    if s.hover.preview is .Some(one) {
+        let wants = hover.pictures(.Preview, s.hover)
+        for want in s.library.icon_wants("preview icon", one.path, hover.ICON, s.prefs, s.world) { wants.push(want.clone()) }
+        all.push((.Hover(.Preview), move wants))
+    }
+    for win in [library.Win.Library, .Icon, .Panel] {
+        let wants = library.pictures(win, s.library, s.dock.layout, s.prefs, s.world)
+        if win == .Panel && s.library.panel_shows(s.prefs) is .Some(name) { for want in players.tab_pictures(name, s.players, s.prefs, s.world) { wants.push(want.clone()) } }
+        if !wants.is_empty() { all.push((.Library(win), move wants)) }
+    }
+    if s.settings.open {
+        let wants = settings.pictures(.Window, s.settings, s.world)
+        if s.settings.staged(s.prefs, s.world) is .Some(stage) { for one in stage.0 { s.want_tile(one, stage.1, mut wants) } }
+        for want in carrier.wants(s.settings.router.pane, s.carrier, s.prefs) { wants.push(want.clone()) }
+        for want in windowing.pictures(s.windowing) { wants.push(want.clone()) }
+        for want in tweaks.pane_pictures(s.tweaks) { wants.push(want.clone()) }
+        for want in sweeper.pane_pictures(s.settings.router.pane, s.sweeper) { wants.push(want.clone()) }
+        all.push((.Settings(.Window), move wants))
+    }
+    for d in notch.panels(s.prefs, s.world) { all.push((.Notch(.Panel(d.id)), s.notch_wants(.Panel(d.id)))) }
+    if s.notch.detached { all.push((.Notch(.Loose), s.notch_wants(.Loose))) }
+    for win in [players.Win.Player, .Float, .Lock] {
+        if s.shows_player(win) { all.push((.Players(win), players.pictures(win, s.players, s.prefs, s.world, s.world.media))) }
+    }
+    if s.palette.shown { all.push((.Launcher(.Launcher), s.launcher_wants())) }
+    if s.shots.choice is .Some(_) { for d in s.world.displays { all.push((.Shots(.Cover { id: d.id }), shots.pictures(.Cover { id: d.id }, s.shots, s.world))) } }
+    if s.shots.hud is .Some(_) { all.push((.Shots(.Hud), shots.pictures(.Hud, s.shots, s.world))) }
+    for e in s.shots.editors { all.push((.Shots(.Editor { id: e.id }), shots.pictures(.Editor { id: e.id }, s.shots, s.world))) }
+    if s.sweeper.open { all.push((.Sweeper(.Cleaner), sweeper.pictures(.Cleaner, s.sweeper, s.world))) }
+    if s.switcher.is_warm() { all.push((.Switcher(.Panel), switcher.pictures(.Panel, s.switcher))) }
+    all
+}
+
+/// The pictures of the launcher: its own, and those of the conversation or the clip it shows.
+priv fn State.launcher_wants(s: State) -> Vec<film.Want> {
+    let b = s.beside()
+    let wants = palette.pictures(s.palette, b, s.world)
+    if s.palette.chatting { for want in assistant.chat_pictures(s.assistant, palette.WIDE.to_f64()) { wants.push(want.clone()) } }
+    if s.palette.clip_shown(b, s.world) is .Some(id) {
+        for want in clips.clip_detail_pictures(s.clips, id, s.world, palette.DETAIL_WIDE, palette.DETAIL_HIGH) { wants.push(want.clone()) }
+    }
+    wants
+}
+
+priv fn State.shows_player(s: State, win: players.Win) -> bool {
+    match win { .Player => s.players.big is .Some(_), .Float => s.players.floats(), .Lock => s.players.shows_lock(s.prefs, s.world) }
+}
+
+/// The pictures of a tile, by names that start with its id.
+fn State.want_tile(s: State, one: layout.Tile, t: film.Tile, mut out: Vec<film.Want>) {
+    for want in s.library.piece_wants(one.id, one, t.h, s.prefs, s.world) { out.push(want.clone()) }
+    for want in folders.tile_pictures(s.folders, one, t) { out.push(want.clone()) }
+    s.want_icons(folders.tile_icons(s.folders, one, t, s.world), mut out)
+    for want in music.tile_pictures(s.music, one, t, s.prefs, s.world) { out.push(want.clone()) }
+}
+
+priv fn State.want_icons(s: State, icons: [folders.Icon], mut out: Vec<film.Want>) {
+    for one in icons { for want in s.library.icon_wants(one.name, one.path, one.side, s.prefs, s.world) { out.push(want.clone()) } }
+}
+
+/// A tile on the bar. Each kind is drawn by the package it belongs to.
+priv fn tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
+    if gauges.TILES.any({ k => k == one.kind }) { gauges.tile(s.gauges, one, t, mut v) }
+    else if clocks.KINDS.any({ k => k == one.kind }) { clocks.tile(s.clocks, one, t, s.prefs, s.world, mut v, { move m => .Clocks(move m) }) }
+    else {
+        match one.kind {
+            .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => folders.tile(
+                s.folders, one, t, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) }
+                { name, path, side, style, mut v => s.library.draw_icon(name, path, side, s.world, pics, mut v, style) }
+            )
+            .Events | .Weather | .Toggles | .ScreenTime | .Focus => outside.tile(s.outside, one, t, s.prefs, s.world, mut v, { move m => .Outside(move m) })
+            .Music | .Listening | .Sounds => music.tile(s.music, one, t, s.prefs, s.world, pics, mut v, { move m => .Music(move m) })
+            .Tally => paper.tile(s.paper, one, t, s.prefs, s.world, mut v, { move m => .Paper(move m) })
+            _ => t.shell(mut v, "tile", 1.0, { mut v => t.label(mut v, "name", one.kind.info().title) })
+        }
+    }
+}
+
+/// A tile on the bar itself, which says more while the pointer rests on it.
+fn live_tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
+    tile(s, one, t, pics, mut v)
+    film.tip(mut v, s.tip(one))
+}
+
+/// What a tile says while the pointer rests on it, or nothing.
+pub fn State.tip(s: State, one: layout.Tile) -> str {
+    if gauges.TILES.any({ k => k == one.kind }) { return gauges.tip(s.gauges, one.kind) }
+    if clocks.KINDS.any({ k => k == one.kind }) { return clocks.tip(s.clocks, one, s.prefs, s.world) }
+    match one.kind {
+        .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => s.folders.tip(one, s.world)
+        .Events | .Weather | .Toggles | .ScreenTime | .Focus => outside.tip(s.outside, one, s.prefs)
+        .Music | .Listening | .Sounds => music.tip(s.music, one)
+        .Tally => s.paper.tile_words(s.prefs)
+        _ => ""
+    }
+}
+
+/// A tile in a picture of a bar. What is around it takes the clicks, so it has none.
+priv fn shown_tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let from = v.decl.len()
+    tile(s, one, t, pics, mut v)
+    for i in from..v.decl.len() { v.decl.msg[i] = .None }
+    for i in 0..v.decl.marks.len() {
+        if v.decl.marks[i].node.to_u64() >= from { v.decl.marks[i].draggable = false; v.decl.marks[i].input_mask = 0 }
+    }
+}
+
+/// What the open popover shows. Its name says whose it is.
+priv fn popover(s: State, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let Option.Some(open) = s.world.popover else { return }
+    if s.world.popover_arrow(open, film.ARROW_CLEAR.to_f64()) is .Some(arrow) {
+        film.hung(mut v, "hung", open.rect.h.to_f32(), arrow.0.to_f32(), arrow.1, { mut v => s.inside_popover(open.name, pics, mut v) })
+    } else { s.inside_popover(open.name, pics, mut v) }
+}
+
+priv fn State.inside_popover(s: State, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    if name == folders.SHELF_POPOVER { folders.popover(name, s.folders, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) }); return }
+    film.sheet(mut v, "popover", { mut v =>
+        if name == clocks.POMODORO_PANEL { clocks.popover(name, s.clocks, mut v, { move m => .Clocks(move m) }) }
+        else { music.popover(name, s.music, s.prefs, s.world, mut v, { move m => .Music(move m) }) }
+    })
+}
+
+/// The world as the card sees it. It has the colors of the dock it hangs on, which can be that of another
+/// display with a Space of its own.
+fn State.beside_card(s: State) -> world.World {
+    if s.hover.card is .Some(c) && !s.world.bars.is_empty() { s.world.seen_from(c.id) } else { s.world.clone() }
+}
+
+/// The inside of the card that opens over a tile.
+priv fn card(s: State, name: str, seen: world.World, pics: film.Pictures, mut v: ui.View<Msg>) {
+    match name {
+        "clock" => if s.card_of() is .Some(one) { clocks.card(name, one, s.clocks, s.prefs, seen, mut v, { move m => .Clocks(move m) }) }
+        "calendar" | "weather" => outside.card(name, s.outside, s.prefs, seen, mut v, { move m => .Outside(move m) })
+        "music" => music.card(name, s.music, hover.card_tile(seen), seen, pics, mut v, { move m => .Music(move m) })
+        "system" => gauges.card(s.gauges, seen, mut v, { move m => .Gauges(move m) })
+        _ => {}
+    }
+}
+
+/// The tile the card belongs to.
+priv fn State.card_of(s: State) -> Option<layout.Tile> { s.dock.layout.tile(s.hover.card?.id) }

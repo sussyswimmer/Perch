@@ -1,0 +1,158 @@
+/// The kinds of tile, and the sizes they come in.
+namespace layout
+
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Size { Compact, Medium, Wide }
+
+pub fn Size.title(s: Size) -> str { match s { .Compact => "Compact", .Medium => "Medium", .Wide => "Wide" } }
+
+pub fn Size.short(s: Size) -> str { match s { .Compact => "S", .Medium => "M", .Wide => "L" } }
+
+/// Width in tile heights. Every tile is one height tall; only the width changes.
+pub fn Size.units(s: Size) -> f64 { match s { .Compact => 1.0, .Medium => 2.3, .Wide => 4.2 } }
+
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Category { Clock, Calendar, System, Music, Focus, Weather, Apps }
+
+pub fn Category.title(c: Category) -> str {
+    match c {
+        .Clock => "Clock"
+        .Calendar => "Calendar"
+        .System => "System"
+        .Music => "Music"
+        .Focus => "Focus"
+        .Weather => "Weather"
+        .Apps => "Apps & Folders"
+    }
+}
+
+/// The name of the category's system symbol.
+pub fn Category.symbol(c: Category) -> str {
+    match c {
+        .Clock => "clock"
+        .Calendar => "calendar"
+        .System => "cpu"
+        .Music => "music.note"
+        .Focus => "moon"
+        .Weather => "cloud.sun"
+        .Apps => "square.grid.2x2"
+    }
+}
+
+/// `name()` is the name a tile is saved under. A kind leaves this list only once `legacy` says what
+/// a saved tile of it becomes.
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Kind {
+    @std.Name(text: "dotClock") DotClock
+    @std.Name(text: "digitalClock") DigitalClock
+    @std.Name(text: "numeralClock") NumeralClock
+    @std.Name(text: "timeConverter") TimeConverter
+    Date
+    @std.Name(text: "monthGrid") MonthGrid
+    @std.Name(text: "daysLeft") DaysLeft
+    Daylight
+    Events
+    Monitor
+    Cpu
+    Ram
+    Network
+    Disk
+    Battery
+    @std.Name(text: "topMemory") TopMemory
+    @std.Name(text: "topCPU") TopCpu
+    Music
+    Pomodoro
+    Sounds
+    Weather
+    Toggles
+    @std.Name(text: "screenTime") ScreenTime
+    Listening
+    Focus
+    Tally
+    Apps
+    App
+    Link
+    Spacer
+    @std.Name(text: "activeApps") ActiveApps
+    @std.Name(text: "appGroup") AppGroup
+    Folder
+    Downloads
+    Shelf
+    Shortcuts
+    Trash
+}
+
+pub struct KindInfo {
+    pub title: str
+    pub blurb: str
+    pub category: Category
+    /// Smallest first, never empty.
+    pub sizes: Vec<Size>
+}
+
+priv fn row(title: str, blurb: str, category: Category, sizes: [Size]) -> KindInfo {
+    KindInfo { title: title.clone(), blurb: blurb.clone(), category, sizes: sizes.to_vec() }
+}
+
+pub fn Kind.info(k: Kind) -> KindInfo {
+    match k {
+        .DotClock => row("Dot Clock", "The time on an LED dot matrix.", .Clock, [.Medium, .Wide])
+        .DigitalClock => row("Digital Clock", "Plain numerals, 12 or 24 hour.", .Clock, [.Compact, .Medium])
+        .NumeralClock => row("Numerals", "Four big numerals and broad hands, round or square.", .Clock, [.Compact])
+        .TimeConverter => row("Time Converter", "Your time in other cities, picked on a globe. Drag across it to try another time.", .Clock, [.Medium, .Wide])
+        .Date => row("Date", "Weekday and day number.", .Calendar, [.Compact, .Medium])
+        .MonthGrid => row("Month", "This month as a grid, today lit.", .Calendar, [.Compact, .Medium])
+        .DaysLeft => row("Days Left", "One dot per day of the month or year.", .Calendar, [.Compact, .Medium, .Wide])
+        .Daylight => row("Daylight", "How much of your day or workday is done or left.", .Calendar, [.Compact, .Medium, .Wide])
+        .Events => row("Next Events", "The next events from Calendar.", .Calendar, [.Medium, .Wide])
+        .Monitor => row("System Monitor", "CPU, GPU, memory, temperature and fan on one panel.", .System, [.Wide])
+        .Cpu => row("CPU", "Processor load with a live graph.", .System, [.Compact, .Medium, .Wide])
+        .Ram => row("Memory", "Memory in use.", .System, [.Compact, .Medium])
+        .Network => row("Network", "Download and upload speed.", .System, [.Compact, .Medium])
+        .Disk => row("Disk", "Free space on the startup disk.", .System, [.Compact, .Medium])
+        .Battery => row("Battery", "Charge level and charging state.", .System, [.Compact, .Medium])
+        .TopMemory => row("Memory by App", "The three apps using the most memory.", .System, [.Medium])
+        .TopCpu => row("CPU by App", "The three apps using the most processor time.", .System, [.Medium])
+        .Music => row("Now Playing", "Spotify and Music: artwork, progress and controls.", .Music, [.Compact, .Medium, .Wide])
+        .Pomodoro => row("Pomodoro", "Focus and break timer with a daily count.", .Focus, [.Medium, .Wide])
+        .Sounds => row("Background Sound", "Rain, waves, fire or wind, made as it plays.", .Focus, [.Medium])
+        .Weather => row("Weather", "Conditions now and for the next hours.", .Weather, [.Compact, .Medium, .Wide])
+        .Toggles => row("Quick Toggles", "Round switches: Focus, dark mode, keep awake, desktop icons, microphone, brightness, volume, lock screen, Wi-Fi.", .System, [.Medium, .Wide])
+        .ScreenTime => row("Screen Time", "The apps you had in front today, as bars.", .System, [.Medium, .Wide])
+        .Listening => row("Listening", "This week's top artists and tracks, and the time you listened.", .Music, [.Medium, .Wide])
+        .Focus => row("Focus", "One switch locks in for a set time and keeps chosen apps and sites away.", .Focus, [.Medium, .Wide])
+        .Tally => row("Calculator", "The total of a sheet, or its last lines with their answers.", .System, [.Compact, .Medium, .Wide])
+        .Apps => row("App Row", "The row of apps of layouts saved before Perch 0.6.", .Apps, [.Compact])
+        .App => row("App", "One app, placed anywhere in the bar.", .Apps, [.Compact])
+        .Link => row("Link", "A web address that opens with one click.", .Apps, [.Compact])
+        .Spacer => row("Spacer", "A gap between tiles, in three widths, with or without a line.", .Apps, [.Compact, .Medium, .Wide])
+        .ActiveApps => row("Active Apps", "Open apps that are not in the dock, in one tile.", .Apps, [.Compact])
+        .AppGroup => row("App Group", "Up to nine apps behind one tile.", .Apps, [.Compact])
+        .Folder => row("Folder", "A Finder folder with thumbnails.", .Apps, [.Compact])
+        .Downloads => row("Downloads", "The Downloads folder, newest first.", .Apps, [.Compact])
+        .Shelf => row("File Shelf", "Park files here and drag them out later.", .Apps, [.Compact])
+        .Shortcuts => row("Shortcuts", "A menu of your chosen shortcuts.", .Apps, [.Compact])
+        .Trash => row("Trash", "Drop files to trash them. Click to open.", .Apps, [.Compact])
+    }
+}
+
+pub fn Kind.default_size(k: Kind) -> Size {
+    let sizes = k.info().sizes
+    if sizes.contains(Size.Medium) { .Medium } else { sizes[0] }
+}
+
+/// Keeps the system sampler running while it is in the dock.
+pub fn Kind.is_stat(k: Kind) -> bool {
+    k is .Monitor | .Cpu | .Ram | .Network | .Disk | .Battery | .TopMemory | .TopCpu
+}
+
+/// May appear once in a Space.
+pub fn Kind.is_single(k: Kind) -> bool {
+    k is .Apps | .ActiveApps | .Downloads | .Shelf | .Shortcuts | .Trash
+}
+
+/// Added and arranged in Settings, Apps, and so not in the widget library.
+pub fn Kind.is_app_or_gap(k: Kind) -> bool { k is .App | .Spacer }
+
+/// The kinds the widget library offers. The old row of pinned apps is only read from saved files.
+pub fn library() -> Vec<Kind> { [k for k in Kind.values() if !k.is_app_or_gap() && k != Kind.Apps] }

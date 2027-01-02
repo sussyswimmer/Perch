@@ -1,0 +1,131 @@
+/// The numbers here came out of the Swift arrivals, run with the same screen and the same times.
+namespace mac_views
+
+/// The numbers from the Swift were printed with six digits, so a little is forgiven.
+fn near(a: f64, b: f64) -> bool { (a - b).abs() <= 0.00002 * b.abs().max(1.0) }
+
+priv fn screen() -> Stage {
+    Stage { width: 1512.0, height: 982.0, u: 1.1, notch_x: 756.0, notch_y: 966.0, rest_x: 700.0, rest_y: 520.0, card_width: 344.0, card_height: 258.0, edge: 7.0, leave: 3.2 }
+}
+
+/// A moment of the glass: the pane, how clear the picture is, how much of it is left, and a sum
+/// over every piece and over every number the shader takes.
+priv struct GlassAt { t: f64, pieces: u64, pane: Blob, develop: f64, shown: f64, sum: f64, shader: f64, area: Scissor }
+
+priv fn glass_from_swift() -> Vec<GlassAt> {
+    [
+        GlassAt { t: 0.2, pieces: 2, pane: Blob { x: 756.0, y: 932.4, w: 18.822222, h: 18.822222, corner: 9.411111 }, develop: 0.0, shown: 1.0, sum: 6091.058290, shader: 31167.472616, area: Scissor { x: 1208, y: 0, width: 608, height: 295 } }
+        GlassAt { t: 0.9, pieces: 2, pane: Blob { x: 756.0, y: 768.25, w: 54.943680, h: 120.8064, corner: 27.471840 }, develop: 0.0, shown: 1.0, sum: 6647.525295, shader: 31059.713563, area: Scissor { x: 1178, y: 0, width: 668, height: 725 } }
+        GlassAt { t: 1.2, pieces: 7, pane: Blob { x: 700.0, y: 520.0, w: 176.587484, h: 104.214388, corner: 44.288606 }, develop: 0.171308, shown: 1.0, sum: 14978.081088, shader: 30132.644245, area: Scissor { x: 978, y: 602, width: 844, height: 603 } }
+        GlassAt { t: 2.6, pieces: 1, pane: Blob { x: 700.0, y: 520.0, w: 345.846009, h: 256.553087, corner: 24.216808 }, develop: 1.0, shown: 1.0, sum: 4229.821118, shader: 31042.882288, area: Scissor { x: 878, y: 491, width: 1044, height: 866 } }
+        GlassAt { t: 3.4, pieces: 2, pane: Blob { x: 700.126984, y: 520.960091, w: 141.554933, h: 133.691792, corner: 35.607407 }, develop: 1.0, shown: 0.801749, sum: 5855.402115, shader: 29956.835196, area: Scissor { x: 1082, y: 0, width: 636, height: 1232 } }
+        GlassAt { t: 3.7, pieces: 2, pane: Blob { x: 732.507937, y: 765.78322, w: 65.73258, h: 100.747872, corner: 32.86629 }, develop: 1.0, shown: 0.0, sum: 6725.575507, shader: 30927.498187, area: Scissor { x: 1149, y: 0, width: 726, height: 710 } }
+    ]
+}
+
+priv fn same_piece(a: Blob, b: Blob) -> bool {
+    near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h) && near(a.corner, b.corner)
+}
+
+test "the glass is where it was in the Swift version at every moment" {
+    for g in glass_from_swift() {
+        let m = glass_moment(screen(), g.t)
+        assert m.blobs.len() == g.pieces
+        assert same_piece(m.pane, g.pane)
+        assert near(m.develop, g.develop) && near(m.shown, g.shown)
+        let sum: f64 = 0.0
+        for b in m.blobs { sum += b.x + 2.0 * b.y + 3.0 * b.w + 5.0 * b.h + 7.0 * b.corner }
+        assert near(sum, g.sum)
+    }
+}
+
+test "the glass shader is given the same numbers" {
+    for g in glass_from_swift() {
+        let m = glass_moment(screen(), g.t)
+        let rows = m.params(screen(), 2.0, 1600.0 / 900.0)
+        assert rows.len() == 20
+        let sum: f64 = 0.0
+        for i in 0..rows.len() { sum += rows[i].to_f64() * (i + 1).to_f64() }
+        assert near(sum, g.shader)
+        assert m.packed().len() == m.blobs.len() * 8
+    }
+}
+
+test "only the part of the screen the glass can reach is drawn" {
+    for g in glass_from_swift() {
+        assert glass_moment(screen(), g.t).area(screen(), 2.0, 3024, 1964) == .Some(g.area)
+    }
+    // Glass wholly off a small target, and no glass at all: nothing to draw.
+    assert glass_moment(screen(), 2.6).area(screen(), 2.0, 100, 100) == .None
+    assert Moment { blobs: [], pane: Blob {}, develop: 0.0, shown: 1.0 }.area(screen(), 2.0, 100, 100) == .None
+}
+
+/// A moment of the clay: where the envelope and the card are, and the rest summed up.
+priv struct ClayAt { t: f64, envelope: Pose, card: Pose, squash: Three, seal: f64, flap: f64, shade: f64, blur: f64, crumbs: f64 }
+
+priv fn three(x: f64, y: f64, z: f64) -> Three { Three { x, y, z } }
+
+priv fn clay_from_swift() -> Vec<ClayAt> {
+    let inside = Pose { at: three(700.0, 478.2, 34.1), size: same(0.733333), hidden: true }
+    let (still, gone) = (three(0.0, 0.0, 0.0), Pose { at: three(744.0, -308.0, 0.0), turn: three(0.0, 0.0, 0.35), hidden: true })
+    [
+        ClayAt { t: 0.03, envelope: Pose { at: three(756.0, 933.0, 0.0), turn: three(-1.9, 0.5, 0.9), size: same(0.18), hidden: true }, card: inside, squash: same(1.0), seal: 1.0, flap: 0.0, shade: 0.48, blur: 22.0, crumbs: 0.0 }
+        ClayAt { t: 0.3, envelope: Pose { at: three(809.529596, 690.780165, 307.461699), turn: three(-0.713736, 0.306452, 0.338085), size: same(0.997495) }, card: inside, squash: same(1.0), seal: 1.0, flap: 0.0, shade: 0.249981, blur: 62.079013, crumbs: 0.0 }
+        ClayAt { t: 0.7, envelope: Pose { at: three(700.0, 487.0, 0.0) }, card: inside, squash: three(1.043388, 1.030372, 0.817769), seal: 1.0, flap: 0.0, shade: 0.48, blur: 22.0, crumbs: 24826.653069 }
+        ClayAt { t: 0.9, envelope: Pose { at: three(700.0, 487.0, 28.472889) }, card: inside, squash: three(0.976752, 0.983727, 1.097640), seal: 1.0, flap: 0.0, shade: 0.458645, blur: 25.720889, crumbs: 124350.898348 }
+        ClayAt { t: 1.1, envelope: Pose { at: three(700.0, 487.0, 0.0) }, card: inside, squash: three(1.006067, 1.004247, 0.974518), seal: 1.163392, flap: 0.0, shade: 0.48, blur: 22.0, crumbs: 116965.082152 }
+        ClayAt { t: 1.5, envelope: Pose { at: three(700.0, 487.0, 0.0) }, card: Pose { at: three(700.0, 526.2128, 34.1), size: same(0.733333) }, squash: three(1.000146, 1.000102, 0.999389), seal: 0.0, flap: 3.269234, shade: 0.48, blur: 22.0, crumbs: 103707.353396 }
+        ClayAt { t: 2.0, envelope: Pose { at: three(708.033058, 460.501361, 0.0), turn: three(0.0, 0.0, 0.063899) }, card: Pose { at: three(700.0, 534.351170, 221.524261), turn: three(-0.348083, 0.024949, -0.079562), size: same(0.959546) }, squash: three(1.0, 1.0, 0.999998), seal: 0.0, flap: 3.053418, shade: 0.346857, blur: 45.199193, crumbs: 0.0 }
+        ClayAt { t: 2.6, envelope: gone, card: Pose { at: three(700.0, 520.0, 66.080175), turn: three(0.016634, 0.034995, 0.0), size: same(0.993811) }, squash: same(1.0), seal: 0.0, flap: 3.047435, shade: 0.463440, blur: 24.885477, crumbs: 0.0 }
+        ClayAt { t: 3.4, envelope: gone, card: Pose { at: three(701.555556, 513.138889, 156.595412), turn: three(-0.005703, -0.004412, 0.0), size: three(0.917891, 1.095267, 0.973570) }, squash: same(1.0), seal: 0.0, flap: 3.047345, shade: 0.395553, blur: 36.714173, crumbs: 0.0 }
+        ClayAt { t: 3.7, envelope: gone, card: Pose { at: three(735.097222, 792.133681, 127.524754), turn: three(-0.324161, -0.024021, still.z), size: three(0.376935, 0.466179, 0.404602) }, squash: same(1.0), seal: 0.0, flap: 3.047345, shade: 0.417356, blur: 32.915167, crumbs: 0.0 }
+    ]
+}
+
+priv fn alike(a: Three, b: Three) -> bool { near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z) }
+
+priv fn same_pose(a: Pose, b: Pose) -> bool { a.hidden == b.hidden && alike(a.at, b.at) && alike(a.turn, b.turn) && alike(a.size, b.size) }
+
+test "the clay envelope and the card are where they were in the Swift version" {
+    for c in clay_from_swift() {
+        let p = clay_pose(screen(), c.t)
+        assert same_pose(p.envelope, c.envelope)
+        assert same_pose(p.card, c.card)
+        assert alike(p.squash, c.squash)
+        assert near(p.seal.size.x, c.seal) && p.seal.hidden == (c.t >= 1.22)
+        assert near(p.flap, c.flap) && near(p.shade, c.shade) && near(p.blur, c.blur)
+    }
+}
+
+test "the crumbs fly as they did" {
+    for c in clay_from_swift() {
+        let crumbs = clay_pose(screen(), c.t).crumbs
+        assert crumbs.len() == 11
+        let sum: f64 = 0.0
+        for i in 0..crumbs.len() {
+            let b = crumbs[i]
+            if !b.hidden { sum += (i + 1).to_f64() * (b.at.x + 2.0 * b.at.y + 3.0 * b.at.z + 5.0 * b.size.x) }
+        }
+        assert near(sum, c.crumbs)
+    }
+}
+
+test "the grain of the clay is the same picture to the last byte" {
+    let grain = clay_grain()
+    assert grain.len() == 262_144
+    assert std.hash.fnv1a_from(0xCBF2_9CE4_8422_2325, grain) == 5967578774335701331
+}
+
+test "an arrival is not built on a screen with no size" {
+    assert screen().sound()
+    assert !Stage { height: 0.0, ..screen() }.sound()
+    assert !Stage { card_width: -1.0, ..screen() }.sound()
+    assert !Stage { leave: std.f64.INFINITY, ..screen() }.sound()
+}
+
+test "the picture fills its frame and is cut at two sides" {
+    let frame = Spot { x: 10.0, y: 20.0, width: 100.0, height: 50.0 }
+    assert filling(frame, 4.0) == Spot { x: -40.0, y: 20.0, width: 200.0, height: 50.0 }
+    assert filling(frame, 1.0) == Spot { x: 10.0, y: -5.0, width: 100.0, height: 100.0 }
+    assert filling(frame, 2.0) == frame
+}

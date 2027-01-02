@@ -1,0 +1,64 @@
+/// The names a word can be finished as while it is typed.
+namespace paper
+
+/// The name a line gives: what stands before its "=".
+fn name_in(line: str) -> Option<str> {
+    let parts = line.split("=")
+    if parts.len() < 2 { return .None }
+    let name = tidy(parts[0])
+    if name == "" { .None } else { .Some(name) }
+}
+
+/// The tags in the lines, each once, as they were first written: "#" and a word that starts with a letter.
+fn tags_in(lines: [str]) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for line in lines {
+        if !line.contains("#") { continue }
+        let all = [c for c in std.text.chars(line)]
+        let i: u64 = 0
+        while i < all.len() {
+            let opens = all[i] == '#' && i + 1 < all.len() && std.text.is_alphabetic(all[i + 1])
+                && (i == 0 || !std.text.is_alphanumeric(all[i - 1]) && all[i - 1] != '#')
+            if !opens { i += 1; continue }
+            let tag = "#"
+            i += 1
+            while i < all.len() && (std.text.is_alphanumeric(all[i]) || all[i] == '_' || std.text.combining_class(all[i]) != 0) { tag.push_char(all[i]); i += 1 }
+            if seen.insert(tag.lower()) { out.push(tag) }
+        }
+    }
+    out
+}
+
+/// The names a sheet gives, as they are written there: of the lines that give an amount a name.
+fn given_names(texts: [str], results: [tally.LineResult]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..texts.len() {
+        if i < results.len() && results[i].kind == tally.LineKind.Assignment && name_in(texts[i]) is .Some(name) { out.push(name) }
+    }
+    out
+}
+
+/// The same in the order of the alphabet, each once and as it was first written.
+fn in_order(names: [str]) -> Vec<str> {
+    let all: std.BTreeMap<str, str> = std.BTreeMap.new()
+    for name in names { if !all.contains(folded(name)) { all.insert(folded(name), name.clone()) } }
+    [name.clone() for (_, name) in all.entries_cloned()]
+}
+
+/// Everything a word can be finished as: the names of this sheet, the ones of the definition sheet, its
+/// units, and the tags of this sheet. Each once, whatever its case.
+fn names_for(texts: [str], results: [tally.LineResult], defined: [str], units: [str]) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for name in given_names(texts, results) { add(mut out, mut seen, name) }
+    for name in defined { add(mut out, mut seen, name) }
+    for name in units { add(mut out, mut seen, name) }
+    for tag in tags_in(texts) { add(mut out, mut seen, tag) }
+    out
+}
+
+priv fn add(mut out: Vec<str>, mut seen: Set<str>, name: str) { if name != "" && seen.insert(name.lower()) { out.push(name.clone()) } }
+
+/// In small letters, with one space between the words, as the calculator keeps a name.
+priv fn folded(name: str) -> str { std.text.join([one.clone() for one in name.lower().replace("\t", " ").split(" ") if one != ""], " ") }

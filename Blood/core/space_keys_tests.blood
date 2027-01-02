@@ -1,0 +1,42 @@
+namespace core
+
+/// The keys for the Spaces that were asked for last: their names and what is held with the arrows.
+priv fn State.space_keys_asked(s: State) -> Vec<(str, u32, u32)> {
+    let last: Vec<(str, u32, u32)> = [("nothing was asked", 0, 0)]
+    for a in s.asks { if a is .Settings(.Keys { head, keys }) && head == SPACE { last = [(k.id.clone(), k.combo.code, k.combo.mods) for k in keys] } }
+    last
+}
+
+test "Control, Command and an arrow go through the Spaces, as soon as there are two" {
+    provide { Counting } {
+        let s = with_tiles([piece("day", .Date)])
+        s.say(.Dock(.Over { id: "" }))
+        assert s.space_keys_asked()[0].0 == "nothing was asked"
+        s.say(.Dock(.AddSpace { copy: false }))
+        let held = launcher.CONTROL | launcher.COMMAND
+        assert s.space_keys_asked() == [("space.back", 123, held), ("space.on", 124, held)]
+        assert s.dock.layout.current == 1
+        s.run("space.on")
+        assert s.dock.layout.current == 0
+        s.run("space.back")
+        assert s.dock.layout.current == 1
+        s.run("space.back")
+        assert s.dock.layout.current == 0
+        // With one Space left the keys belong to the other apps again.
+        s.say(.Dock(.Delete { space: s.dock.layout.spaces[1].id.clone() }))
+        assert s.space_keys_asked().is_empty()
+    }
+}
+
+test "the keys for the Spaces are the ones in the settings, or none" {
+    provide { Counting } {
+        let s = with_tiles([piece("day", .Date)])
+        s.say(.Dock(.AddSpace { copy: true }))
+        s.prefs.apply(prefs.word(prefs.SPACE_KEYS, "optionCommand"))
+        s.say(.Dock(.Over { id: "" }))
+        assert s.space_keys_asked()[1] == ("space.on", 124, launcher.OPTION | launcher.COMMAND)
+        s.prefs.apply(prefs.word(prefs.SPACE_KEYS, "off"))
+        s.say(.Dock(.Over { id: "" }))
+        assert s.space_keys_asked().is_empty()
+    }
+}

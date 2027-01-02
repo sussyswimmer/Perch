@@ -1,0 +1,174 @@
+/// The window of the first run: where to start, whether the dock hides, and where things are.
+namespace welcome
+
+pub const FIRST_SIZE: ui.Size = ui.Size { w: 620.0, h: 540.0 }
+
+const FIRST_BAND: f32 = 112.0
+const FIRST_SIDE: f32 = 32.0
+/// The width of one of two cards beside each other, and the height of its picture.
+const CARD: f32 = 271.0
+const CARD_H: f32 = 96.0
+/// The height of the tiles in a card, and what is free left and right of the bar.
+const CARD_TILE: f64 = 40.0
+const CARD_FREE: f64 = 20.0
+
+/// The sets of tiles that are offered beside the dock as it is.
+priv const PRESETS: [str; 3] = ["Deep Work", "Daybreak", "Listening Room"]
+
+/// A starting point: its bar in small, and its name.
+struct Starting { id: str, name: str, tiles: Vec<layout.Tile>, look: layout.Look }
+
+/// What a preset would put into the dock, in place of `tiles`, for looking at.
+priv fn preset_tiles(one: layout.Preset, tiles: [layout.Tile]) -> Vec<layout.Tile> {
+    let out: Vec<layout.Tile> = []
+    for pick in one.picks {
+        if pick.kind == layout.Kind.ActiveApps {
+            for t in tiles { if t.kind is .Folder | .AppGroup | .App | .Link | .Spacer { out.push(t.clone()) } }
+        }
+        let label: Option<str> = if pick.kind == layout.Kind.NumeralClock { .Some("round") } else { .None }
+        out.push(layout.Tile { id: "preset ${out.len()}", kind: pick.kind, size: pick.size, label })
+    }
+    out
+}
+
+fn starts(l: layout.Layout) -> Vec<Starting> {
+    let now = l.space()
+    let out: Vec<Starting> = [Starting { id: AS_IT_IS, name: "As it is", tiles: now.tiles.clone(), look: now.look.clone() }]
+    for name in PRESETS {
+        if layout.presets().find({ one => one.name == name }) is .Some(one) {
+            out.push(Starting { id: name.clone(), name: name.clone(), tiles: preset_tiles(one, now.tiles), look: layout.palette(one.palette) })
+        }
+    }
+    out
+}
+
+/// The tiles in the pictures of the first run, and how they are drawn there: for the pictures the
+/// tiles want themselves. None while the window is not at that step.
+pub fn State.staged(s: State, l: layout.Layout) -> Vec<(Vec<layout.Tile>, film.Tile)> {
+    if !s.first || s.step != 0 { return [] }
+    [(one.tiles.clone(), film.Tile.new(one.look, CARD_TILE, true)) for one in starts(l)]
+}
+
+priv fn start_card<M: std.Storable>(one: Starting, chosen: bool, pics: film.Pictures, mut v: ui.View<M>, move msg: M, tile: |layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let g = v.open_col("start ${one.id}", ui.Box { w: .Fixed { pt: CARD }, h: .Hug, gap: 7.0, style: v.style(ui.Style { pressed_opacity: .Some(0.7), transition: film.ease() }) })
+    v.stack("picture", ui.Box { w: .Fill, h: .Fixed { pt: CARD_H } }) { mut v =>
+        let edge = if chosen { film.paint(film.INK) } else { film.GROUND.white(film.HAIRLINE) }
+        film.cut(mut v, film.Cut { radius: film.RADIUS_L, edge, wide: if chosen { 2.0 } else { 1.0 }, fill: .Some(film.paint(layout.Rgb.grey(0.32))) }, { mut v =>
+            if film.picture(mut v, "wall", pics, "wall") { v.decorative() }
+            v.row("on", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                settings.bar(mut v, "bar", one.tiles, one.look, CARD_TILE, CARD.to_f64() - CARD_FREE, { t, move how, mut v => tile(t, move how, mut v) })
+            }
+        })
+    }
+    v.decorative()
+    film.words(mut v, "name", one.name, 13.0, film.GROUND, if chosen { 1.0 } else { film.SECONDARY }, if chosen { .Semibold } else { .Regular })
+    v.decorative()
+    v.end(move g)
+    v.on_click(move msg)
+    v.describe_radio(chosen)
+    v.describe_label(one.name)
+}
+
+/// A choice in a pane: a ring, filled while it is the chosen one, and its text.
+priv fn option_row(mut v: ui.View<Msg>, key: str, title: str, chosen: bool, move msg: Msg) {
+    let on = film.RAISED
+    let clear = ui.Color.clear()
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 46.0 } }) { mut v =>
+        v.row("light", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(4.0) }) { mut v =>
+            let look = ui.Style {
+                radius: film.RADIUS_L - 4.0, squircle: true, bg: .Some(if chosen { on.white(film.SELECTED) } else { clear })
+                hover_bg: .Some(on.white(if chosen { film.SELECTED } else { film.HOVER })), inherit_hover: true, transition: film.ease()
+            }
+            v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: v.style(look) })
+        }
+        v.decorative()
+        v.row("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            let ring = ui.Style { corners: .Circle, border_w: 1.0, border: .Some(if chosen { film.paint(film.INK) } else { on.white(film.STRONG) }) }
+            v.row("ring", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, align: .Center, justify: .Center, style: v.style(ring) }) { mut v =>
+                if chosen { v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { corners: .Circle, bg: .Some(film.paint(film.INK)) }) }) }
+            }
+            film.words(mut v, "title", title, 13.5, on, if chosen { 1.0 } else { film.SECONDARY })
+        }
+        v.decorative()
+    }
+    v.on_click(move msg)
+    v.describe_radio(chosen)
+    v.describe_label(title)
+}
+
+priv fn fact(mut v: ui.View<Msg>, key: str, symbol: str, title: str, detail: str) {
+    let on = film.RAISED
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        v.row("place", ui.Box { w: .Fixed { pt: 22.0 }, h: .Hug, justify: .Center }) { mut v => film.symbol(mut v, "symbol", symbol, 14.0, on, film.SECONDARY) }
+        film.words(mut v, "title", title, 13.5, on, 1.0, .Medium)
+        let free = FIRST_SIZE.w - 2.0 * FIRST_SIDE - 28.0 - 22.0 - 36.0 - v.measure_text(title, film.type_of(13.5, .Medium))
+        v.spacer("space", .Fill, .Hug)
+        film.words(mut v, "detail", film.fitted(mut v, detail, 13.0, .Regular, free), 13.0, on, film.SECONDARY)
+    }
+}
+
+priv fn pane_rule(mut v: ui.View<Msg>, key: str) { film.rule(mut v, key, film.RAISED) }
+
+priv fn hide_step(hides: bool, mut v: ui.View<Msg>) {
+    v.col("pane", ui.Box { w: .Fill, h: .Hug, style: v.style(film.pane_style(film.RAISED)) }) { mut v =>
+        option_row(mut v, "shows", "Always show the dock", !hides, .Hides { on: false })
+        pane_rule(mut v, "rule")
+        option_row(mut v, "hides", "Hide it until the pointer reaches the bottom edge", hides, .Hides { on: true })
+    }
+}
+
+/// `notch_key` is the key that opens the notch panel, as it is written, or empty.
+priv fn done_step(notch_key: str, mut v: ui.View<Msg>) {
+    v.col("pane", ui.Box { w: .Fill, h: .Hug, style: v.style(film.pane_style(film.RAISED)) }) { mut v =>
+        fact(mut v, "dock", "dock.rectangle", "The dock", "At the bottom of the screen")
+        pane_rule(mut v, "rule 1")
+        let notch = if notch_key.is_empty() { "Point at the top of the screen" } else { "Point at the top of the screen, or press ${notch_key}" }
+        fact(mut v, "notch", "rectangle.topthird.inset.filled", "The notch panel", notch)
+        pane_rule(mut v, "rule 2")
+        fact(mut v, "settings", "gearshape", "Settings", "In the menu bar icon")
+    }
+}
+
+const STEP_HEADINGS: [str; 3] = ["Choose a starting point", "Should the dock hide?", "Perch is ready"]
+
+fn State.draw_first<M: std.Storable>(s: State, l: layout.Layout, p: prefs.Table, pics: film.Pictures, notch_key: str, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let step = std.num.clamp(s.step, 0, 2)
+    v.key(.Enter, ui.Mods {}, wrap(.Next))
+    v.col("first", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+        v.scope("top", { move m => wrap(move m) }, { mut v => band(mut v, pics, FIRST_BAND, .FirstRun) })
+        v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: FIRST_SIDE, top: 8.0, right: FIRST_SIDE, bottom: 24.0 } }) { mut v =>
+            v.row("step", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { bottom: 10.0 } }) { mut v => film.label(mut v, "text", "Step ${step + 1} of 3", film.GROUND) }
+            v.col("body ${step}", ui.Box { w: .Fill, h: .Fill, gap: 18.0 }) { mut v =>
+                film.heading(mut v, "heading", STEP_HEADINGS[step.to_u64()], 22.0)
+                match step {
+                    0 => {
+                        let all = starts(l)
+                        v.col("cards", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                            let row: u64 = 0
+                            while row * 2 < all.len() {
+                                v.row_at("row", row, ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                                    for i in row * 2..std.num.min(row * 2 + 2, all.len()) {
+                                        start_card(all[i], s.choice == all[i].id, pics, mut v, wrap(.Choose { id: all[i].id.clone() }), { t, move how, mut v => tile(t, move how, mut v) })
+                                    }
+                                }
+                                row += 1
+                            }
+                        }
+                    }
+                    1 => v.scope("hide", { move m => wrap(move m) }, { mut v => hide_step(p.flag(prefs.AUTOHIDE), mut v) })
+                    _ => v.scope("done", { move m => wrap(move m) }, { mut v => done_step(notch_key, mut v) })
+                }
+            }
+            v.scope("foot", { move m => wrap(move m) }, { mut v =>
+                // A row of its own for each step: a button whose title changes in place keeps its old place.
+                v.row("buttons ${step}", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    let plain = film.ButtonSpec { height: 32.0 }
+                    if step > 0 { film.button(mut v, "back", "Back", film.GROUND, plain, .Back) }
+                    v.spacer("space", .Fill, .Hug)
+                    if step == 2 { film.button(mut v, "settings", "Open Settings", film.GROUND, plain, .OpenSettings) }
+                    film.button(mut v, "next", if step == 2 { "Done" } else { "Continue" }, film.GROUND, film.ButtonSpec { kind: .Primary, height: 32.0 }, .Next)
+                }
+            })
+        }
+    }
+}

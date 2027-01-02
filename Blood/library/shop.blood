@@ -1,0 +1,240 @@
+/// The Widget Library: every tile the dock can hold, and sets of tiles with colors.
+namespace library
+
+pub const SHOP_SIZE: ui.Size = ui.Size { w: 880.0, h: 580.0 }
+
+const SIDE: f32 = 196.0
+const HEADER: f32 = 118.0
+/// The width of the cards, and of one of two beside each other.
+const CARDS: f32 = 635.0
+const CARD: f32 = 311.5
+const DETAIL: f32 = 683.0
+
+/// The tile each widget is shown with: a wide one where the widget has more to say then.
+fn sample(kind: layout.Kind) -> layout.Tile { layout.Tile { id: "sample ${kind}", kind, size: sample_size(kind) } }
+
+/// What a preset would put into the dock, in place of `tiles`: as `layout.Preset.tiles`, for looking at.
+fn preset_tiles(one: layout.Preset, tiles: [layout.Tile]) -> Vec<layout.Tile> {
+    let out: Vec<layout.Tile> = []
+    for pick in one.picks {
+        if pick.kind == layout.Kind.ActiveApps {
+            for t in tiles { if t.kind is .Folder | .AppGroup | .App | .Link | .Spacer { out.push(t.clone()) } }
+        }
+        let label: Option<str> = if pick.kind == layout.Kind.NumeralClock { .Some("round") } else { .None }
+        out.push(layout.Tile { id: "preset ${out.len()}", kind: pick.kind, size: pick.size, label })
+    }
+    out
+}
+
+fn preset_sample(one: layout.Preset, l: layout.Layout) -> Sample {
+    Sample { tiles: preset_tiles(one, l.space().tiles), look: layout.palette(one.palette), h: 42.0, room: (CARDS - 28.0).to_f64() }
+}
+
+fn holds(text: str, query: str) -> bool { text.lower().contains(query.lower()) }
+
+/// The widgets on the page that is open.
+pub fn Shop.kinds(s: Shop) -> Vec<layout.Kind> {
+    let all = layout.library()
+    if !s.query.is_empty() {
+        return [k for k in all if holds(k.info().title, s.query) || holds(k.info().blurb, s.query) || holds(k.info().category.title(), s.query)]
+    }
+    match s.section {
+        .Presets => []
+        .All => all
+        .Of(c) => [k for k in all if k.info().category == c]
+    }
+}
+
+/// The presets on the page that is open.
+pub fn Shop.presets(s: Shop) -> Vec<layout.Preset> {
+    let all = layout.presets()
+    if !s.query.is_empty() { return [one.clone() for one in all if holds(one.name, s.query) || holds(one.summary(), s.query)] }
+    match s.section {
+        .Presets => all
+        .All => []
+        .Of(c) => [one.clone() for one in all if one.categories.contains(c)]
+    }
+}
+
+pub fn Shop.heading(s: Shop) -> str {
+    if !s.query.is_empty() { return "Results" }
+    match s.section { .Presets => "Presets", .All => "All Widgets", .Of(c) => c.title() }
+}
+
+fn State.draw_shop<M: std.Storable>(s: State, l: layout.Layout, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    v.key(.Char { ch: 119u32 }, ui.Mods { cmd: true }, wrap(.CloseLibrary))
+    v.row("shop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.fill()) }) }) { mut v =>
+        v.scope("side", { move m => wrap(move m) }, { mut v => s.shop_side(mut v) })
+        v.rect("rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.HAIRLINE)) }) })
+        v.decorative()
+        v.col("detail", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.scope("head", { move m => wrap(move m) }, { mut v => shop_head(s.shop.heading(), pics, mut v) })
+            // A page of its own name for each row, so that each opens at its top.
+            let page = if s.shop.query.is_empty() { "page-${s.shop.heading()}" } else { "results" }
+            v.scroll(page, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 24.0, top: 8.0, right: 24.0, bottom: 28.0 } }) { mut v =>
+                s.shop_page(l, w, pics, mut v, { move m => wrap(move m) }, { move one, move t, mut v => tile(move one, move t, mut v) })
+            }
+        }
+    }
+}
+
+/// A part of the window to carry it by.
+fn carried(mut v: ui.View<Msg>, win: Win) {
+    v.rect("ground", ui.Box { w: .Fill, h: .Fill })
+    v.on_drag({ ev => if ev.kind == .Start { .Some(.Carry(win)) } else { .None } })
+    v.decorative()
+}
+
+priv fn State.shop_side(s: State, mut v: ui.View<Msg>) {
+    let on = film.GROUND
+    v.col("column", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill }) { mut v =>
+        v.stack("top", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 } }) { mut v => carried(mut v, .Library) }
+        v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets { left: 12.0, right: 12.0, bottom: 16.0 } }) { mut v =>
+            let look = ui.Style { border_w: 1.0, border: .Some(film.WELL.white(film.HAIRLINE)), hover_border: .Some(film.WELL.white(film.STRONG)), bg: .Some(film.WELL.fill()), radius: film.RADIUS_M, squircle: true, transition: film.ease() }
+            v.row("search", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(look) }) { mut v =>
+                film.symbol(mut v, "glass", "magnifyingglass", 12.0, film.WELL, film.SECONDARY)
+                film.field(mut v, "text", "Search", "Search", s.shop.query, film.FieldSpec { height: 26.0, size: 13.0, bare: true }, { move text => .Search(move text) })
+            }
+            v.spacer("below", .Fill, .Fixed { pt: 10.0 })
+            s.shop_row(.Presets, "Presets", "square.stack.3d.up", mut v)
+            s.shop_row(.All, "All Widgets", "square.grid.2x2", mut v)
+            for c in layout.Category.values() { s.shop_row(.Of(c), c.title(), c.symbol(), mut v) }
+            v.spacer("between", .Fixed { pt: 1.0 }, .Fill)
+            v.row("edit", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                film.button(mut v, "button", if s.around.editing { "Done Editing" } else { "Edit Dock" }, on, film.ButtonSpec { height: 24.0 }, .EditDock)
+            }
+        }
+    }
+}
+
+priv fn State.shop_row(s: State, section: Section, title: str, symbol: str, mut v: ui.View<Msg>) {
+    let on = film.GROUND
+    let chosen = s.shop.section == section && s.shop.query.is_empty()
+    let look = ui.Style {
+        radius: film.RADIUS_M, squircle: true, transition: film.ease(), pressed_opacity: .Some(0.7)
+        bg: .Some(if chosen { on.white(film.SELECTED) } else { ui.Color.clear() })
+    }
+    let strength = if chosen { 1.0 } else { film.SECONDARY }
+    v.row("row-${title}", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(look) }) { mut v =>
+        v.row("symbol", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v => film.symbol(mut v, "symbol", symbol, 13.0, on, strength) }
+        film.words(mut v, "title", title, 13.0, on, strength, if chosen { .Semibold } else { .Regular })
+    }
+    v.on_click(.Choose(section))
+    v.describe_radio(chosen)
+    v.describe_label(title)
+}
+
+const HEAD_LINES: film.Lines = film.Lines { shape: .Rise, size: 0.62, x: 0.72, y: 0.34, lines: 6, light: .Pointer, rest: 0.13, mirror: true }
+
+/// The title over the film's lines, as in Settings.
+priv fn shop_head(title: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER } }) { mut v =>
+        if film.picture(mut v, "lines", pics, "shop lines") { v.decorative() }
+        carried(mut v, .Library)
+        v.row("title", ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { left: 24.0, right: 24.0, bottom: 16.0 } }) { mut v =>
+            film.heading(mut v, "name", title, 28.0)
+            v.describe_heading()
+        }
+    }
+}
+
+priv fn State.shop_page<M: std.Storable>(s: State, l: layout.Layout, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let on = film.GROUND
+    let kinds = s.shop.kinds()
+    let presets = s.shop.presets()
+    if kinds.is_empty() && presets.is_empty() { film.words(mut v, "none", "No results", 13.0, on, film.SECONDARY) }
+    if !kinds.is_empty() {
+        v.col("widgets", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets { bottom: 24.0 } }) { mut v =>
+            for row in 0..(kinds.len() + 1) / 2 {
+                v.row_at("pair", row, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                    for i in row * 2..row * 2 + 2 {
+                        if i < kinds.len() { s.widget_card(kinds[i], l, mut v, { move m => wrap(move m) }, { move one, move t, mut v => tile(move one, move t, mut v) }) }
+                    }
+                }
+            }
+        }
+    }
+    if presets.is_empty() { return }
+    if !kinds.is_empty() { v.col("label", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { bottom: 10.0 } }) { mut v => film.label(mut v, "text", "Presets with these", on) } }
+    v.col("presets", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        for one in presets { s.preset_card(one, l, w, pics, mut v, { move m => wrap(move m) }, { move one, move t, mut v => tile(move one, move t, mut v) }) }
+    }
+}
+
+priv fn State.widget_card<M: std.Storable>(s: State, kind: layout.Kind, l: layout.Layout, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let info = kind.info()
+    let on = film.RAISED
+    let look = l.space().look
+    v.col("widget-${kind}", ui.Box { w: .Fixed { pt: CARD }, h: .Hug, gap: 10.0, pad: ui.Insets.all(12.0), style: v.style(film.pane_style(on)) }) { mut v =>
+        // The bar in this Space's own look, with its own corners.
+        let bar = v.style(ui.Style { clip_children: true, ..bar_style(look, look.radius * 50.0 / 56.0) })
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 74.0 }, align: .Center, justify: .Center, style: bar }) { mut v =>
+            tile(sample(kind), film.Tile.new(look, 50.0, true), mut v)
+        }
+        v.decorative()
+        film.words(mut v, "title", info.title, 13.0, on, 1.0, .Semibold)
+        v.scope("add", { move m => wrap(move m) }, { mut v => add_row(kind, kind.is_single() && l.has(kind), mut v) })
+    }
+}
+
+priv fn add_row(kind: layout.Kind, taken: bool, mut v: ui.View<Msg>) {
+    let info = kind.info()
+    let on = film.RAISED
+    v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center }) { mut v =>
+        if taken { in_the_dock(mut v, on) }
+        else if info.sizes.len() == 1 {
+            film.button(mut v, "button", "Add to Dock", on, film.ButtonSpec { height: 22.0 }, .Add { kind, size: info.sizes[0] })
+            v.describe_label("Add ${info.title} to the dock")
+        } else {
+            film.words(mut v, "words", "Add", 11.0, on, film.SECONDARY)
+            for size in info.sizes {
+                film.button(mut v, "button-${size.title()}", size.title(), on, film.ButtonSpec { height: 22.0 }, .Add { kind, size })
+                v.describe_label("Add ${info.title}, ${size.title().lower()}")
+            }
+        }
+    }
+}
+
+priv fn in_the_dock(mut v: ui.View<Msg>, on: film.Ground) {
+    v.row("there", ui.Box { h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        film.symbol(mut v, "mark", "checkmark", 11.0, on, film.SECONDARY)
+        film.words(mut v, "words", "In the dock", 11.0, on, film.SECONDARY, .Medium)
+    }
+}
+
+priv fn State.preset_card<M: std.Storable>(s: State, one: layout.Preset, l: layout.Layout, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    let on = film.RAISED
+    v.col("preset-${one.name}", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets.all(14.0), style: v.style(film.pane_style(on)) }) { mut v =>
+        let applied = s.shop.applied == one.name && l.before_preset is .Some(_)
+        v.scope("top", { move m => wrap(move m) }, { mut v => preset_top(one, applied, mut v) })
+        s.draw_sample("preset ${one.name}", preset_sample(one, l), w, pics, mut v, { move one, move t, mut v => tile(move one, move t, mut v) })
+        let line = film.fitted(mut v, one.summary(), 11.0, .Regular, CARDS - 28.0)
+        film.words(mut v, "summary", line, 11.0, on, film.SECONDARY)
+    }
+}
+
+priv fn preset_top(one: layout.Preset, applied: bool, mut v: ui.View<Msg>) {
+    let on = film.RAISED
+    v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, gap: 8.0, align: .Center }) { mut v =>
+        film.words(mut v, "name", one.name, 14.0, on, 1.0, .Semibold)
+        film.words(mut v, "palette", one.palette, 11.0, on, film.SECONDARY)
+        v.spacer("between", .Fill, .Fixed { pt: 1.0 })
+        if applied {
+            film.button(mut v, "undo", "Undo", on, film.ButtonSpec { height: 24.0 }, .UndoUse)
+            v.describe_label("Undo ${one.name}")
+            in_the_dock(mut v, on)
+        } else {
+            film.button(mut v, "use", "Use Preset", on, film.ButtonSpec { height: 24.0 }, .Use(one.name.clone()))
+            v.describe_label("Use the preset ${one.name}")
+        }
+    }
+}
+
+/// The pictures of the Widget Library.
+fn State.shop_wants(s: State, l: layout.Layout, p: prefs.Table, w: world.World) -> Vec<film.Want> {
+    let all = [film.lines_wanted("shop lines", HEAD_LINES, DETAIL.to_f64(), HEADER.to_f64())]
+    for one in s.shop.presets() {
+        for want in move s.sample_wants("preset ${one.name}", preset_sample(one, l), p, w) { all.push(move want) }
+    }
+    all
+}

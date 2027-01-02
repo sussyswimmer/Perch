@@ -1,0 +1,168 @@
+/// Where this Mac is, to about a kilometer, and what the place is called.
+namespace mac_system
+
+pub shareable extern service Places {
+    @objc_class("NSObject") fn root() -> objc.ObjcClass
+    @objc_class("CLLocationManager") fn cls() -> objc.ObjcClass
+    @objc("setDelegate:") fn set_listener(m: mac.Obj, d: Option<mac.Obj>)
+    @objc("setDesiredAccuracy:") fn set_accuracy(m: mac.Obj, meters: f64)
+    @objc("authorizationStatus") fn allowed(m: mac.Obj) -> i32
+    @objc("requestWhenInUseAuthorization") fn ask(m: mac.Obj)
+    @objc("requestLocation") fn find(m: mac.Obj)
+    @objc("stopUpdatingLocation") fn stop(m: mac.Obj)
+    @objc("lastObject") fn last(list: mac.Obj) -> Option<mac.Obj>
+    @objc("coordinate") fn spot(location: mac.Obj) -> Spot
+    fn add_told(c: objc.ObjcClass, s: objc.ObjcSel, body: std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("perch_system_place_allowed") fn on_allowed() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_system_place_found") fn on_found() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+    @c_symbol("perch_system_place_lost") fn on_lost() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, Option<mac.Obj>) -> ()>
+}
+
+/// `CLLocationCoordinate2D`.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Spot { pub latitude: f64, pub longitude: f64 }
+
+/// Finding the Mac. End it with `Finder.end`.
+@derive(Copy, Eq)
+pub struct Finder { priv manager: mac.Obj, priv listener: mac.Obj }
+
+/// What a note of the finder says.
+@derive(Copy, Eq, Show)
+pub enum PlaceNews {
+    /// The person answered, or changed the answer in System Settings: see `Finder.access`.
+    AccessChanged
+    Found { spot: Spot }
+    Lost
+}
+
+/// To about a kilometer: enough for the weather, and all that leaves this Mac.
+pub fn Spot.rounded(s: Spot) -> Spot { Spot { latitude: hundredths(s.latitude).to_f64() / 100.0, longitude: hundredths(s.longitude).to_f64() / 100.0 } }
+
+priv fn hundredths(degrees: f64) -> i64 { if degrees.is_finite() { (std.num.clamp(degrees, -360.0, 360.0) * 100.0).round().to_i64() } else { 0 } }
+
+/// A place in one number beside the note's kind: 1 is access, 2 is a place, 3 is a failure.
+pub fn place_news(note: mac.Note) -> PlaceNews {
+    match note.a {
+        1 => .AccessChanged
+        2 => .Found { spot: Spot { latitude: (note.b / 100_000 - 36_000).to_f64() / 100.0, longitude: (note.b % 100_000 - 36_000).to_f64() / 100.0 } }
+        _ => .Lost
+    }
+}
+
+priv fn packed_spot(s: Spot) -> i64 { (hundredths(s.latitude) + 36_000) * 100_000 + hundredths(s.longitude) + 36_000 }
+
+@c_fn("perch_system_place_allowed")
+pub fn place_allowed(me: mac.Obj, _cmd: objc.ObjcSel, _manager: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, Optional, Ears, mac.Pipe } { let _ = reply_of(me).say(1, 0) }
+}
+
+@c_fn("perch_system_place_found")
+pub fn place_found(me: mac.Obj, _cmd: objc.ObjcSel, _manager: Option<mac.Obj>, places: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, Optional, Ears, Places, mac.Pipe } {
+        let .Some(list) = places else { return }
+        let .Some(one) = Places.last(list) else { return }
+        let _ = reply_of(me).say(2, packed_spot(Places.spot(one)))
+    }
+}
+
+@c_fn("perch_system_place_lost")
+pub fn place_lost(me: mac.Obj, _cmd: objc.ObjcSel, _manager: Option<mac.Obj>, _error: Option<mac.Obj>) {
+    provide { mac.Class, mac.Value, Optional, Ears, mac.Pipe } { let _ = reply_of(me).say(3, 0) }
+}
+
+priv fn place_class() -> Option<objc.ObjcClass> needs { Hearing, Places } {
+    if Optional.class_named(c"PerchPlaceListener") is .Some(c) { return .Some(c) }
+    let made = mac.Class.pair(Places.root(), c"PerchPlaceListener", 0)?
+    let _ = mac.Class.add_act(made, Optional.selector(c"locationManagerDidChangeAuthorization:"), Places.on_allowed(), c"v@:@")
+    let _ = Places.add_told(made, Optional.selector(c"locationManager:didUpdateLocations:"), Places.on_found(), c"v@:@@")
+    let _ = Places.add_told(made, Optional.selector(c"locationManager:didFailWithError:"), Places.on_lost(), c"v@:@@")
+    mac.Class.register(made)
+    .Some(made)
+}
+
+/// Sets up finding the Mac, without asking anything yet. Everything it hears comes as a `Job` note
+/// with `tag`; read it with `place_news`. macOS tells the access once by itself. For the loop only.
+pub fn open_finder(box: mac.Inbox, tag: u32) -> Option<Finder> needs { Hearing, Places } {
+    let listener = mac.Class.fresh(place_class()?)
+    hang_reply(listener, Reply.to(box, tag))
+    let .Some(manager) = Optional.fresh(Places.cls()) else {
+        mac.Value.release(listener)
+        return .None
+    }
+    Places.set_listener(manager, .Some(listener))
+    Places.set_accuracy(manager, 1000.0)
+    .Some(Finder { manager, listener })
+}
+
+pub fn Finder.access(f: Finder) -> Access needs { Places } { place_access(Places.allowed(f.manager)) }
+
+/// 1 is that the person may not decide it, 2 is a no.
+priv fn place_access(status: i32) -> Access { match status { 0 => .NotAsked, 1 => .Denied, 2 => .Denied, _ => .Granted } }
+
+/// Asks the person when that was not done yet, and for the place when it is allowed. Says what the
+/// access was; with `Denied` nothing comes. The caller waits a minute between two of these.
+pub fn Finder.look(f: Finder) -> Access needs { Places } {
+    let now = f.access()
+    match now {
+        .NotAsked => Places.ask(f.manager)
+        .Granted => Places.find(f.manager)
+        .Denied => ()
+    }
+    now
+}
+
+/// Ends it. Do not use the finder afterwards.
+pub fn Finder.end(f: Finder) needs { Places, mac.Value } {
+    Places.stop(f.manager)
+    Places.set_listener(f.manager, .None)
+    mac.Value.release(f.manager)
+    mac.Value.release(f.listener)
+}
+
+// --- What a place is called ---
+
+pub extern service PlaceNames {
+    @objc_class("CLGeocoder") fn cls() -> objc.ObjcClass
+    @objc_class("CLLocation") fn location_cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithLatitude:longitude:") fn location(o: mac.Obj, latitude: f64, longitude: f64) -> mac.Obj
+    @objc("reverseGeocodeLocation:completionHandler:") fn name(g: mac.Obj, location: mac.Obj, then: objc.ObjcBlock<fn(Option<mac.Obj>, Option<mac.Obj>) -> ()>)
+    @objc("cancelGeocode") fn cancel(g: mac.Obj)
+    @objc_block("repeatable") fn on_name(f: (Option<mac.Obj>, Option<mac.Obj>) -> ()) -> objc.ObjcBlock<fn(Option<mac.Obj>, Option<mac.Obj>) -> ()>
+    @objc("locality") fn town(mark: mac.Obj) -> Option<mac.Obj>
+    @objc("name") fn spot_name(mark: mac.Obj) -> Option<mac.Obj>
+}
+
+/// A question for the name of a place. Take the answer with `PlaceQuestion.end`.
+@derive(Copy, Eq)
+pub struct PlaceQuestion { priv geocoder: mac.Obj, priv names: mac.Obj }
+
+/// Asks Apple's maps for the name of a place. A `Job` note with `tag` comes when the answer is
+/// there, also when there is none. Apple allows about one a minute. For the loop only.
+pub fn name_place(spot: Spot, box: mac.Inbox, tag: u32) -> Option<PlaceQuestion> needs { PlaceNames, Optional, mac.Value, mac.Pipe, objc.BlockSys, objc.BlockRuntime } {
+    let geocoder = Optional.fresh(PlaceNames.cls())?
+    let names = mac.Value.retain(mac.array_of([]))
+    let location = PlaceNames.location(PlaceNames.alloc(PlaceNames.location_cls()), spot.latitude, spot.longitude)
+    let told = PlaceNames.on_name({ marks, _error =>
+        let list = mac.items_of(marks)
+        if !list.is_empty() {
+            let town = PlaceNames.town(list[0])
+            if (if town is .None { PlaceNames.spot_name(list[0]) } else { town }) is .Some(name) { mac.Value.push(names, name) }
+        }
+        let _ = box.put(mac.Note { kind: .Job, tag })
+    })
+    PlaceNames.name(geocoder, location, told)
+    objc.block_release(move told)
+    mac.Value.release(location)
+    .Some(PlaceQuestion { geocoder, names })
+}
+
+/// The name that came, or "Here"; also ends the question, answered or not.
+pub fn PlaceQuestion.end(q: PlaceQuestion) -> str needs { PlaceNames, mac.Value, mac.Text } {
+    PlaceNames.cancel(q.geocoder)
+    let names = mac.texts_of(.Some(q.names))
+    mac.Value.release(q.geocoder)
+    // The list stays with an answer that is still under way, which holds it too.
+    mac.Value.release(q.names)
+    if names.is_empty() { "Here" } else { names[0].clone() }
+}

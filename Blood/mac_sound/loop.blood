@@ -1,0 +1,72 @@
+/// A background sound that goes on until it is stopped, such as rain.
+///
+/// The samples are made elsewhere and repeated by macOS, which also moves the level: starting and
+/// turning the volume glide and never click.
+namespace mac_sound
+
+pub extern service Looper {
+    @objc_class("AVAudioPlayer") fn cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithData:error:") fn of_data(fresh: mac.Obj, wav: mac.Obj, mut failed: Option<mac.Obj>) -> Option<mac.Obj>
+    @objc("setNumberOfLoops:") fn set_loops(p: mac.Obj, n: i64)
+    @objc("setVolume:") fn set_level(p: mac.Obj, level: f32)
+    @objc("setVolume:fadeDuration:") fn glide(p: mac.Obj, level: f32, seconds: f64)
+    @objc("play") fn play(p: mac.Obj) -> bool
+    @objc("stop") fn stop(p: mac.Obj)
+    @objc("isPlaying") fn is_playing(p: mac.Obj) -> bool
+}
+
+/// A sound that repeats. `end_loop` stops it and lets it go.
+@derive(Copy, Eq, Show)
+pub struct Loop { priv handle: i64 = 0 }
+
+/// Before the first one.
+pub fn Loop.none() -> Loop { Loop {} }
+
+pub const NO_OUTPUT: str = "No audio output"
+pub const NO_START: str = "Sound could not start"
+
+/// How long a change of the volume takes, in seconds.
+priv const GLIDE: f64 = 0.2
+priv const FOR_EVER: i64 = -1
+
+/// Repeats the bytes of a sound file without a gap, at a volume from 0 to 1, after ending what was
+/// in `now`. Gives what to tell the person when it cannot. For the loop only.
+pub fn start_loop(mut now: Loop, wav: [u8], volume: f64) -> Option<str> needs { Hal, Looper, mac.Value } {
+    end_loop(mut now)
+    if default_output() == 0 { return .Some(NO_OUTPUT) }
+    let failed: Option<mac.Obj> = .None
+    let .Some(p) = Looper.of_data(Looper.alloc(Looper.cls()), mac.data_of(wav), mut failed) else { return .Some(NO_START) }
+    now = Loop { handle: p.number() }
+    Looper.set_loops(p, FOR_EVER)
+    Looper.set_level(p, 0.0)
+    if !Looper.play(p) {
+        end_loop(mut now)
+        return .Some(NO_START)
+    }
+    Looper.glide(p, within_one(volume).to_f32(), GLIDE)
+    .None
+}
+
+/// Lets the volume glide to another level in `seconds`. For the loop only.
+pub fn fade_loop(now: Loop, volume: f64, seconds: f64) needs { Looper } {
+    let .Some(p) = mac.Obj.of(now.handle) else { return }
+    Looper.glide(p, within_one(volume).to_f32(), if seconds > 0.0 { std.num.min(seconds, 60.0) } else { 0.0 })
+}
+
+/// Sets the volume the way a slider does, in a fifth of a second. For the loop only.
+pub fn set_loop_volume(now: Loop, volume: f64) needs { Looper } { fade_loop(now, volume, GLIDE) }
+
+/// Whether it plays. Worth asking when the default output changed. For the loop only.
+pub fn is_looping(now: Loop) -> bool needs { Looper } {
+    let .Some(p) = mac.Obj.of(now.handle) else { return false }
+    Looper.is_playing(p)
+}
+
+/// Stops the sound at once and frees it. A second call does nothing. For the loop only.
+pub fn end_loop(mut now: Loop) needs { Looper, mac.Value } {
+    let .Some(p) = mac.Obj.of(now.handle) else { return }
+    now = Loop {}
+    Looper.stop(p)
+    mac.Value.release(p)
+}

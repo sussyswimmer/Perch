@@ -1,0 +1,140 @@
+/// The globe of the world clock as it stands in a square: turning it, coming nearer, the place under
+/// the pointer, and every dot and pin to draw. All sizes are in points, x to the right and y down.
+namespace globe
+
+/// The globe with a place in the middle. A little above it, so the globe does not stand flat on the
+/// equator.
+pub fn Camera.on(p: WorldPlace) -> Camera { Camera { latitude: (p.latitude * 0.7 + 8.0).clamp(-60.0, 60.0), longitude: p.longitude } }
+
+/// The pointer has to move this far before a click becomes a drag.
+pub const DRAG_STARTS: f64 = 3.0
+
+/// True once a press that moved so far is a drag and no longer a click.
+pub fn is_drag(across: f64, down: f64) -> bool { std.f64.hypot(across, down) >= DRAG_STARTS }
+
+/// The globe after a drag that began with `start`: the land stays under the pointer at the middle.
+/// `side` is the width of the globe's square.
+pub fn Camera.dragged(start: Camera, across: f64, down: f64, side: f64, zoom: f64) -> Camera {
+    let turn = 180.0 / (std.f64.PI * side / 2.0 * zoom)
+    Camera {
+        latitude: (start.latitude + down * turn).clamp(-85.0, 85.0)
+        longitude: start.longitude - across * turn / std.f64.cos(radians(start.latitude)).max(0.35)
+    }
+}
+
+/// The globe turned to a place, the short way around.
+pub fn Camera.turned(c: Camera, to: WorldPlace) -> Camera {
+    Camera { longitude: c.longitude + wrap(to.longitude - c.longitude), ..Camera.on(to) }
+}
+
+/// How the globe turns to a place: the two control points of the curve, and seconds. With reduced
+/// motion it is there at once.
+pub const TURN_CURVE: [f64; 4] = [0.3, 0.0, 0.1, 1.0]
+pub const TURN_SECONDS: f64 = 0.7
+
+/// How near the globe is after so many steps of the wheel. It starts at 1, the whole globe.
+pub fn zoomed(zoom: f64, steps: f64) -> f64 { (zoom * std.f64.pow(1.09, steps)).clamp(1.0, 6.0) }
+
+/// The place under the pointer, from the top left corner of the globe's square. `None` beside the
+/// globe.
+pub fn World.pick(w: World, at: Xy, side: f64, zoom: f64, camera: Camera) -> Option<WorldPlace> {
+    let radius = side / 2.0 - 1.0
+    let x = at.x - side / 2.0
+    let y = side / 2.0 - at.y
+    if !(x * x + y * y <= radius * radius) { return .None }
+    let .Some(spot) = camera.place(x / radius / zoom, y / radius / zoom) else { return .None }
+    .Some(w.place(spot.latitude, spot.longitude, 5.0 / zoom + 0.4))
+}
+
+/// The globe's disk in a view of some size.
+@derive(Copy, Eq, Show)
+pub struct Disk {
+    pub middle: Xy
+    pub radius: f64
+    pub zoom: f64
+}
+
+pub fn Disk.fit(width: f64, height: f64, zoom: f64) -> Disk {
+    Disk { middle: Xy { x: width / 2.0, y: height / 2.0 }, radius: width.min(height) / 2.0 - 1.0, zoom }
+}
+
+/// Where a point of the globe is drawn. `None` on the far side and too near the rim.
+pub fn Disk.spot(d: Disk, p: Point, camera: Camera) -> Option<Xy> {
+    let .Some(seen) = camera.project(p) else { return .None }
+    let reach = d.radius * d.zoom
+    let x = seen.x * reach
+    let y = seen.y * reach
+    if !(x * x + y * y < (d.radius - 1.5) * (d.radius - 1.5)) { return .None }
+    .Some(Xy { x: d.middle.x + x, y: d.middle.y - y })
+}
+
+/// How strong each part is drawn, in the text color: the disk, the land by night and by day, and the
+/// line around the disk.
+pub const DISK_INK: f64 = 0.06
+pub const NIGHT_INK: f64 = 0.26
+pub const DAY_INK: f64 = 0.78
+pub const RIM_INK: f64 = 0.16
+pub const RIM_LINE: f64 = 1.0
+
+/// The land as round dots of one size, by their middles.
+pub struct Land {
+    pub dot: f64
+    pub day: Vec<Xy>
+    pub night: Vec<Xy>
+}
+
+/// The land to draw at a moment, in seconds since 1970.
+pub fn World.picture(w: World, disk: Disk, camera: Camera, now: i64) -> Land {
+    let overhead = sun(now)
+    let near = disk.zoom > 1.5
+    let day: Vec<Xy> = []
+    let night: Vec<Xy> = []
+    for p in if near { w.fine } else { w.coarse } {
+        let .Some(at) = disk.spot(p, camera) else { continue }
+        if overhead.dot(p) > 0.0 { day.push(at) } else { night.push(at) }
+    }
+    // Nearer, the dots stand farther apart, so they grow with the globe.
+    Land { dot: if near { (disk.radius * disk.zoom * 0.0086).min(4.5) } else { 1.9 }, day, night }
+}
+
+/// What a pin stands for, which gives it its color: other cities and the chosen one in the card's
+/// yellow, this Mac's own in its red, the place under the pointer in the text color.
+@derive(Copy, Eq, Show)
+pub enum Pin { Other, Home, Chosen, Pointed }
+
+/// A pin to draw: a dot, with a ring around it when `ring` is given, each by its width.
+@derive(Copy, Eq, Show)
+pub struct PinMark {
+    pub pin: Pin
+    pub at: Xy
+    pub width: f64
+    /// The gap in the bar's color that keeps the pin apart from the dots around it.
+    pub gap: f64
+    pub ring: Option<f64>
+}
+
+/// How thick the ring of a pin is.
+pub const RING_LINE: f64 = 1.2
+
+/// The pins to draw, in order. Those on the far side are left out.
+pub fn pins(disk: Disk, camera: Camera, home: WorldPlace, places: [WorldPlace], chosen: Option<WorldPlace>, pointed: Option<WorldPlace>) -> Vec<PinMark> {
+    let out: Vec<PinMark> = []
+    for p in places {
+        let is_chosen = if chosen is .Some(c) { c == p } else { false }
+        if !is_chosen { push_pin(mut out, disk, camera, p, .Other, 6.0, .None) }
+    }
+    push_pin(mut out, disk, camera, home, .Home, 6.0, .None)
+    if chosen is .Some(p) { push_pin(mut out, disk, camera, p, .Chosen, 7.0, .Some(7.0)) }
+    if pointed is .Some(p) { push_pin(mut out, disk, camera, p, .Pointed, 5.0, .Some(6.0)) }
+    out
+}
+
+/// `ring` is how much wider than the pin its ring is.
+priv fn push_pin(mut out: Vec<PinMark>, disk: Disk, camera: Camera, p: WorldPlace, pin: Pin, width: f64, ring: Option<f64>) {
+    let .Some(at) = disk.spot(Point.at(p.latitude, p.longitude), camera) else { return }
+    out.push(PinMark { pin, at, width, gap: width + 3.0, ring: ring.map({ move more => width + more }) })
+}
+
+/// What VoiceOver says of the globe.
+pub const GLOBE_LABEL: str = "Globe"
+pub const GLOBE_HINT: str = "Click a place to see its time. The search field below finds a city by name."

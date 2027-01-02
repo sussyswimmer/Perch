@@ -1,0 +1,347 @@
+/// The cover, the running title, the bar with the times, the record and the bars that move with the
+/// music.
+namespace tracks
+
+/// What a player stands on and what it is written with.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    pub on: film.Ground = film.GROUND
+    pub ink: layout.Rgb = film.WHITE
+}
+
+pub fn Look.color(l: Look, strength: f64) -> ui.Color { if strength >= 1.0 { film.paint(l.ink) } else { l.on.ink(l.ink, strength) } }
+
+/// The corner of a cover: an app icon's while it is small, and never more than the largest of the
+/// scale, so that a big cover stays a cover.
+pub fn cover_corner(side: f32) -> f32 { film.corner(side).min(film.RADIUS_XL) }
+
+/// Asks for the cover at a size. Nothing while the track has none.
+pub fn want_cover(mut out: Vec<film.Want>, name: str, media: world.Media, w: f64, h: f64) {
+    if media.cover is .Some(c) { out.push(film.Want { name: name.clone(), source: .Held { number: c.number, serial: c.serial }, w, h }) }
+}
+
+/// The same for the blurred one.
+pub fn want_glow(mut out: Vec<film.Want>, name: str, now: Now, w: f64, h: f64) {
+    if now.glow is .Some(c) { out.push(film.Want { name: name.clone(), source: .Held { number: c.number, serial: c.serial }, w, h }) }
+}
+
+/// A picture with round corners, `turn` degrees round. False, and nothing drawn, while it is not there.
+pub fn framed<M>(mut v: ui.View<M>, key: str, pics: film.Pictures, name: str, radius: f32, turn: Option<f64> = Option.None) -> bool {
+    let Option.Some(one) = pics.find(name) else { return false }
+    // A picture does not round its own corners, and what cuts it cuts along a circle.
+    v.row(key, ui.Box { w: .Fixed { pt: one.w.to_f32() }, h: .Fixed { pt: one.h.to_f32() }, style: v.style(ui.Style { radius, clip_children: true }) }) { mut v =>
+        let look = if turn is .Some(angle) { ui.Style { rotation: angle.to_f32(), animate: true, transition: .Curve(motion.Spring { duration: 2.0, bounce: 0.0 }) } } else { ui.Style {} }
+        let _ = film.picture(mut v, "picture", pics, name, look)
+        v.decorative()
+    }
+    v.decorative()
+    true
+}
+
+/// The cover the window asked for under `name`, or a pane with a note while there is none.
+pub fn cover<M>(mut v: ui.View<M>, key: str, pics: film.Pictures, name: str, side: f32, radius: f32) {
+    if framed(mut v, key, pics, name, radius) { return }
+    let size = (side * 0.34).max(6.0)
+    v.row(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(film.pane_style(film.RAISED, radius)) }) { mut v =>
+        film.symbol(mut v, "note", "music.note", size, film.RAISED, film.SECONDARY)
+    }
+    v.decorative()
+}
+
+/// How a title that is too long runs: points between its two copies, points a second, and the rest
+/// before it starts.
+priv const GAP: f64 = 40.0
+priv const PACE: f64 = 32.0
+priv const REST: f64 = 0.9
+
+/// The round a running title of this width is in after so many seconds, and how far it has come.
+pub fn run_at(seconds: f64, width: f64) -> (i64, f64) {
+    let round = REST + (width + GAP) / PACE
+    let t = seconds.max(0.0)
+    let n = (t / round).floor()
+    (n.to_i64(), ((t - n * round - REST) * PACE).clamp(0.0, width + GAP))
+}
+
+/// One line of text, and how it is written.
+pub struct Title {
+    pub text: str
+    pub size: f32 = 12.0
+    pub weight: film.Weight = .Semibold
+    pub color: ui.Color
+    /// The seconds it has been running, or None for a line that stands still and is cut.
+    pub run: Option<f64> = Option.None
+}
+
+/// A line that runs to the left and starts over when it does not fit and is asked to. It moves on with
+/// each message, so somebody has to send one a few times a second meanwhile.
+pub fn title<M>(mut v: ui.View<M>, key: str, t: Title, room: f32) {
+    let font = film.type_of(t.size, t.weight)
+    let look = v.style(ui.Style { color: .Some(t.color), font })
+    let w = v.measure_text(t.text, font)
+    let Option.Some(seconds) = t.run else {
+        v.text(key, film.fitted(mut v, t.text, t.size, t.weight, room), look)
+        v.describe_label(t.text)
+        return
+    }
+    if w <= room + 1.0 { v.text(key, t.text, look); return }
+    let (round, far) = run_at(seconds, w.to_f64())
+    let high = (t.size * 1.25).ceil()
+    // The line hangs on the right edge of a box that grows, which moves it to the left. Each round is a
+    // line of its own, so it starts at the left edge again instead of running back.
+    v.row(key, ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: high }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.stack("band", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: high } }) { mut v =>
+            v.row_ix(round.to_u64(), ui.Box { w: .Fixed { pt: room }, h: .Fill, justify: .End }) { mut v =>
+                let line = v.style(ui.Style { animate: true, transition: .Curve(motion.Spring { duration: 0.9, bounce: 0.0 }) })
+                v.row("line", ui.Box { w: .Fixed { pt: room + far.to_f32() }, h: .Fill, gap: GAP.to_f32(), style: line }) { mut v =>
+                    v.text("one", t.text, look)
+                    v.text("two", t.text, look)
+                }
+            }
+        }
+    }
+    v.describe_label(t.text)
+}
+
+/// The bar with the seconds gone and the seconds left.
+pub struct Bar {
+    pub look: Look = Look {}
+    pub size: f32 = 10.0
+    /// The times under the bar instead of beside it.
+    pub stacked: bool = true
+    /// How high the bar is, and the band that takes the pointer.
+    pub thick: f32 = 2.0
+    pub band: f32 = 12.0
+    /// The second the playhead is held at.
+    pub held: Option<f64> = Option.None
+    /// The strength of the times.
+    pub strength: f64 = 0.8
+    /// The second figure counts down. Else it is the length of the track.
+    pub left: bool = true
+    /// The times stand over the bar instead of under it.
+    pub above: bool = false
+    /// The left and right arrows move the playhead once the bar was clicked. Not in a window where they
+    /// go to another track.
+    pub arrows: bool = true
+}
+
+/// The space between the times and the bar beside them.
+priv const BESIDE: f32 = 7.0
+
+/// `at` is the time of the clock, `w` the width of it all.
+pub fn progress<M: std.Storable>(mut v: ui.View<M>, key: str, m: world.Media, at: f64, l: Bar, w: f32, wrap: |move Act| -> M) {
+    let position = l.held ?? m.now_at(at)
+    let gone = clock(position)
+    let rest = if m.length <= 0.0 { "--:--" } else if l.left { "-${clock((m.length - position).max(0.0))}" } else { clock(m.length) }
+    let font = ui.Font { tabular_digits: true, ..film.type_of(l.size, .Semibold) }
+    let ink = v.style(ui.Style { color: .Some(l.look.color(l.strength)), font })
+    let part = if m.length > 0.0 { (position / m.length).clamp(0.0, 1.0).to_f32() } else { 0.0 }
+    if l.stacked {
+        v.col(key, ui.Box { w: .Fixed { pt: w }, gap: 3.0 }) { mut v =>
+            if !l.above { bar(mut v, m, part, l, w, { move a => wrap(move a) }) }
+            v.row("times", ui.Box { w: .Fill, justify: .SpaceBetween }) { mut v =>
+                v.text("gone", gone, ink)
+                v.decorative()
+                v.text("left", rest, ink)
+                v.decorative()
+            }
+            if l.above { bar(mut v, m, part, l, w, { move a => wrap(move a) }) }
+        }
+    } else {
+        let room = w - v.measure_text(gone, font) - v.measure_text(rest, font) - BESIDE * 2.0
+        v.row(key, ui.Box { w: .Fixed { pt: w }, gap: BESIDE, align: .Center }) { mut v =>
+            v.text("gone", gone, ink)
+            v.decorative()
+            bar(mut v, m, part, l, room.max(1.0), { move a => wrap(move a) })
+            v.text("left", rest, ink)
+            v.decorative()
+        }
+    }
+}
+
+/// How many seconds an arrow key moves the playhead.
+priv const STEP: f64 = 5.0
+
+/// A quiet track with a solid part. It can be dragged, and the track goes on from where it is let go.
+priv fn bar<M: std.Storable>(mut v: ui.View<M>, m: world.Media, part: f32, l: Bar, w: f32, wrap: |move Act| -> M) {
+    let length = m.length
+    let here = part.to_f64() * length
+    v.stack("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: l.band } }) { mut v =>
+        v.row("track", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.rect("all", ui.Box { w: .Fill, h: .Fixed { pt: l.thick }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(l.look.color(0.22)) }) })
+        }
+        v.row("done", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.rect("part", ui.Box { w: .Fixed { pt: (w * part).max(l.thick) }, h: .Fixed { pt: l.thick }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(l.look.color(1.0)) }) })
+        }
+        v.button_box("hold", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), wrap(.Player(.Seek((here + STEP).min(length)))))
+        v.describe_label("Position in the track")
+        v.describe_range(here.to_f32(), 0.0, length.to_f32(), true, true)
+        v.on_drag({ ev: ui.DragEvent =>
+            let to = ev.ratio_x().to_f64() * length
+            .Some(wrap(match ev.kind {
+                .Cancel => .Scrub(.None)
+                .End => .Player(.Seek(to))
+                _ => .Scrub(.Some(to))
+            }))
+        })
+        if l.arrows {
+            v.on_key(.Left, ui.Mods {}, wrap(.Player(.Seek((here - STEP).max(0.0)))))
+            v.on_key(.Right, ui.Mods {}, wrap(.Player(.Seek((here + STEP).min(length)))))
+        }
+    }
+}
+
+/// The degrees a record turns in a second: a slow turn of six seconds.
+priv const TURN: f64 = 60.0
+
+/// A record with the cover as its label, which turns while the music plays. Flat black with hairline
+/// grooves, without a shine and without a colour of the song. `name` is a round cover of 0.4 sides.
+/// It turns on with each message, so there has to be one every second while it plays.
+pub fn record<M>(mut v: ui.View<M>, key: str, pics: film.Pictures, name: str, m: world.Media, at: f64, still: bool, side: f32) {
+    let on = film.Ground { color: film.BLACK }
+    let groove = ui.canvas.StrokeStyle { width: 0.6, ink: on.white(0.08) }
+    let edge = ui.canvas.StrokeStyle { width: 1.0, ink: on.white(film.HAIRLINE) }
+    let label = side * 0.4
+    let angle = if still { 0.0 } else { m.now_at(at) * TURN }
+    v.stack(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(on.fill()), corners: .Circle }) }) { mut v =>
+        v.canvas_static("grooves", ui.Size { w: side, h: side }) { mut c =>
+            let middle = ui.canvas.Pt.new(side * 0.5, side * 0.5)
+            for ring in 1..7 { c.arc(middle, side * (0.5 - 0.04 - 0.042 * ring.to_f32()) - 0.3, 0.0, 6.2831855, groove) }
+            c.arc(middle, side * 0.5 - 0.5, 0.0, 6.2831855, edge)
+        }
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if !framed(mut v, "label", pics, name, label * 0.5, .Some(angle)) {
+                v.rect("label", ui.Box { w: .Fixed { pt: label }, h: .Fixed { pt: label }, style: v.style(ui.Style { corners: .Circle, bg: .Some(on.white(0.16)) }) })
+            }
+        }
+        let hub = side * 0.045
+        v.col("hole", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.rect("hub", ui.Box { w: .Fixed { pt: hub }, h: .Fixed { pt: hub }, style: v.style(ui.Style { corners: .Circle, bg: .Some(on.fill()) }) })
+        }
+    }
+    v.decorative()
+}
+
+priv const WAVES: [[f64; 5]; 3] = [[0.3, 1.0, 0.5, 0.8, 0.3], [0.7, 0.35, 1.0, 0.45, 0.7], [0.45, 0.9, 0.3, 1.0, 0.45]]
+
+/// How high the bar `i` stands at a time, from 0 to 1. Each has its own pattern and pace, so together
+/// they never look like a loop, and a round takes about two seconds, so they breathe and do not flicker.
+pub fn wave_at(i: u64, at: f64) -> f64 {
+    let round = 1.9 + 0.35 * (i % 4).to_f64()
+    let turns = (at + i.to_f64() * 0.5) / round
+    let t = (turns - turns.floor()) * 4.0
+    let k = std.num.min(t.floor().to_u64(), 3)
+    let x = t - k.to_f64()
+    let p = WAVES[i % 3]
+    let (a, b) = (p[k], p[k + 1])
+    // The curve goes through its points without a corner; the pattern ends where it starts.
+    let before = if k == 0 { p[3] } else { p[k - 1] }
+    let after = if k == 3 { p[1] } else { p[k + 2] }
+    let (into, out) = ((b - before) / 2.0, (after - a) / 2.0)
+    let (x2, x3) = (x * x, x * x * x)
+    ((2.0 * x3 - 3.0 * x2 + 1.0) * a + (x3 - 2.0 * x2 + x) * into + (3.0 * x2 - 2.0 * x3) * b + (x3 - x2) * out).clamp(0.0, 1.0)
+}
+
+/// Round bars that move slowly while music plays, in place of the sound: Perch does not listen to it.
+/// They take the next step with each message, two or three a second are enough.
+pub fn wave_bars<M>(mut v: ui.View<M>, key: str, size: ui.Size, moving: bool, at: f64, color: ui.Color, bars: u64 = 5) {
+    let gap: f32 = 2.0
+    let w = ((size.w - gap * (bars - 1).to_f32()) / bars.to_f32()).max(1.0)
+    v.row(key, ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, gap, align: .Center }) { mut v =>
+        for i in 0..bars {
+            let level = if moving { wave_at(i, at).to_f32() } else { 0.28 }
+            let look = v.style(ui.Style { corners: .Capsule, bg: .Some(color), animate: true, transition: .Curve(motion.Spring { duration: 0.5, bounce: 0.0 }) })
+            v.row_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: (size.h * level).max(w) }, style: look }) { mut _v => () }
+        }
+    }
+    v.decorative()
+}
+
+/// The lyrics in a player.
+pub struct Words {
+    pub look: Look = Look {}
+    pub size: f32 = 13.0
+    /// Lines before and after the one that is sung.
+    pub around: u64 = 1
+    pub centered: bool = false
+}
+
+/// A few lines around the one that is sung: that one bright, its neighbours dim. Lyrics without times
+/// can be scrolled. They move on with each message, three a second are enough.
+pub fn words<M>(mut v: ui.View<M>, key: str, now: Now, at: f64, l: Words, w: f32, h: f32) {
+    let align = if l.centered { ui.Align.Center } else { ui.Align.Start }
+    let side = if l.centered { ui.TextAlign.Center } else { ui.TextAlign.Left }
+    // The lines move together where they would not fit otherwise.
+    let gap = ((h - l.size * (2.4 * l.around.to_f32() + 1.35)) / (2.0 * l.around.to_f32()).max(1.0)).clamp(0.0, l.size * 0.3)
+    let whole = ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align, justify: .Center, gap, style: v.style(ui.Style { clip_children: true }) }
+    let quiet = v.style(ui.Style { color: .Some(l.look.color(0.55)), font: film.type_of(l.size, .Semibold) })
+    match now.lyrics.finding {
+        .Idle | .Loading => v.col(key, whole) { mut v => v.text("note", "Finding lyrics…", quiet) }
+        .Nothing => v.col(key, whole) { mut v => v.text("note", "No lyrics", quiet) }
+        .Plain => v.scroll(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+            v.col("rows", ui.Box { w: .Fill, align, gap: l.size * 0.35 }) { mut v =>
+                let look = v.style(ui.Style { color: .Some(l.look.color(0.85)), font: ui.Font { align: side, ..film.type_of(l.size, .Semibold) } })
+                for i in 0..now.lyrics.lines.len() { v.row_ix(i, ui.Box { w: .Fill, justify: if l.centered { .Center } else { .Start } }) { mut v => v.text("row", now.lyrics.lines[i].text, look) } }
+            }
+        }
+        .Synced => {
+            let sung = if now.lyrics.index_at(now.media.now_at(at)) is .Some(i) { i.to_i64() } else { -1 }
+            v.col(key, whole) { mut v =>
+                for step in 0..l.around * 2 + 1 {
+                    let i = sung - l.around.to_i64() + step.to_i64()
+                    let there = i >= 0 && i < now.lyrics.lines.len().to_i64()
+                    let size = if i == sung { l.size * 1.12 } else { l.size }
+                    let (text, fits) = if there { two_rows(mut v, now.lyrics.lines[i.to_u64()].text, size, w) } else { (" ", size) }
+                    let font = ui.Font { align: side, ..film.type_of(fits, .Semibold) }
+                    // A line keeps its place in the song as its name, so it moves up as the song goes on.
+                    let look = v.style(ui.Style { animate: true, transition: film.ease() })
+                    v.row_ix((i + 1000).to_u64(), ui.Box { w: .Fill, justify: if l.centered { .Center } else { .Start }, style: look }) { mut v =>
+                        v.text("line", text, v.style(ui.Style { color: .Some(l.look.color(if i == sung { 1.0 } else { 0.42 })), font }))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The text in at most two rows of this width, and the size it has then. It gets smaller, down to seven
+/// tenths, before it is cut with an ellipsis.
+fn two_rows<M>(mut v: ui.View<M>, text: str, size: f32, w: f32) -> (str, f32) {
+    let now = size
+    loop {
+        let font = film.type_of(now, .Semibold)
+        if v.measure_text(text, font) <= w { return (text.clone(), now) }
+        let end = row_end(mut v, text, font, w)
+        let first = text[0..end].trim_end()
+        let rest = text[end..text.len()].trim_start()
+        if v.measure_text(rest, font) <= w { return ("${first}\n${rest}", now) }
+        if now <= size * 0.7 { return ("${first}\n${film.fitted(mut v, rest, now, .Semibold, w)}", now) }
+        now = (now - size * 0.05).max(size * 0.7)
+    }
+}
+
+/// Where the first row of this width ends: after a word, or after any letter where the text has no spaces.
+priv fn row_end<M>(mut v: ui.View<M>, text: str, font: ui.Font, w: f32) -> u64 {
+    let cuts: Vec<u64> = [0]
+    while cuts[cuts.len() - 1] < text.len() && cuts.len() < 400 { cuts.push(std.text.next_grapheme(text, cuts[cuts.len() - 1])) }
+    // The last cut that fits lies from `low` on and before `high`. One letter is always taken.
+    let low: u64 = 1
+    let high = cuts.len()
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if v.measure_text(text[0..cuts[middle]].trim_end(), font) <= w { low = middle } else { high = middle }
+    }
+    let at = low
+    while at > 0 && at + 1 < cuts.len() {
+        let before = text[cuts[at - 1]..cuts[at]]
+        let after = text[cuts[at]..cuts[at + 1]]
+        if before == " " || after == " " || (is_wide(before) || is_wide(after)) && !CLOSING.contains(after) { return cuts[at] }
+        at -= 1
+    }
+    cuts[low]
+}
+
+/// Chinese and Japanese marks that never begin a row.
+priv const CLOSING: str = "、。，．！？：；）」』】〉》ー々"
+
+/// A letter of a script that is written without spaces. Korean has them.
+priv fn is_wide(letter: str) -> bool { letter >= "\u{2E80}" && !(letter >= "\u{AC00}" && letter < "\u{D7B0}") }

@@ -1,0 +1,48 @@
+namespace mac_input
+
+priv fn same_back(s: Said) -> bool { heard(s.note()) == .Some(s) }
+
+test "what the stages say comes back from the note unchanged" {
+    let all: Vec<Said> = [
+        .HoldBegan { code: KEY_Q, serial: 12 }, .HoldEnded, .WantsShift { code: KEY_W }, .WantsSecond { code: KEY_Q }, .RingPressed { hold: 7 },
+        .RingKey { code: KEY_LEFT, shift: true }, .RingKeyUp { code: KEY_LEFT }, .RingClick { backwards: true }, .RingReleased { commit: true }, .RingCancelled,
+        .Talk { who: .Dictation, what: .Enter }, .Talk { who: .Swoop, what: .Cancel }, .HandSeen { escape: true }, .SwitchBegan { session: 3, backwards: true },
+        .SwitchStep { by: -1 }, .SwitchRow { by: -1 }, .SwitchCommitted, .SwitchCancelled, .SwitchCloseWindow, .SwitchQuitApp, .SwitchErase,
+        .SwitchTyped { typed: Typed.of("é") }, .SnippetHit { index: 2, erase: 5, edition: 9, hit: 7 }, .Media { key: 16 }, .MediaSeen { key: 19 }, .KeyTyped, .FingersTapped, .Missed,
+        .HotKey { number: 117 },
+    ]
+    for s in all { assert same_back(s) }
+}
+
+test "a letter of two halves comes back whole" {
+    let t = Typed.of("𝛼")
+    assert t.count == 2
+    assert same_back(.SwitchTyped { typed: t })
+    assert t.text() == "𝛼"
+}
+
+test "what a monitor saw comes back from the note" {
+    let key = Watch { kind: mac.KEY_DOWN, code: 65535, held: HELD, again: true }
+    let special = Watch { kind: mac.SYSTEM_KEY, code: 20, down: true }
+    let wheel = Watch { kind: mac.SCROLL, precise: true, natural: true, x: -2.5, y: 1024.25, held: SHIFT }
+    for w in [key, special, wheel, Watch { kind: mac.MOVED, x: -1440.5, y: 900.0 }] {
+        assert same_back(.Watched { mark: 200, what: w })
+        assert same_back(.Watched { mark: 1, what: w })
+    }
+}
+
+test "a note of someone else is not ours" {
+    assert heard(mac.Note { kind: .Job, tag: 5 }) is .None
+    assert heard(mac.Note { kind: .Picked, tag: FIRST_TAG + 1 }) is .None
+    assert heard(mac.Note { kind: .Job, tag: FIRST_TAG }) is .None
+    assert heard(mac.Note { kind: .Job, tag: LAST_TAG }) is .None
+}
+
+test "modifiers of a shortcut and of an event" {
+    assert flags_of(6912) == HELD
+    assert mods_of(HELD | CAPS_LOCK | 0x10) == 6912
+    assert mods_of(COMMAND) == COMBO_COMMAND
+    let c = Combo { code: 9, mods: COMBO_COMMAND }
+    assert c.is(9, COMMAND | CAPS_LOCK) && !c.is(9, COMMAND | SHIFT) && !c.is(8, COMMAND)
+    assert Combo { code: 70000, mods: 0 }.press() is .None
+}

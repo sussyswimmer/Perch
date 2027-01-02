@@ -1,0 +1,343 @@
+/// What the tweaks show in the settings: the pages "Finder", "Mouse and Keyboard" and "Apps and System",
+/// and their parts of the pages for sound, files and tools.
+///
+/// `turn` is what a changed switch sends, by the name it has in the settings. `key` draws the row that
+/// records the hot key of a tool, and `record` the field for the keys of a mouse button.
+namespace tweaks
+
+priv const RAISED: film.Ground = film.RAISED
+
+/// The pages by their names: "finder", "input" and "appsSystem".
+pub fn pane<M: std.Storable>(
+    id: str, s: State, p: prefs.Table, w: world.World, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M
+    turn: |str, bool| -> M, key: |str, str, mut ui.View<M>| -> (), record: |str, Option<launcher.Combo>, mut ui.View<M>| -> ()
+) {
+    match id {
+        "finder" => film.form(mut v, "finder") { mut v => s.finder_page(p, w, mut v, wrap, turn, key) }
+        "input" => film.form(mut v, "input") { mut v => s.input_page(p, w, mut v, wrap, turn, key, record) }
+        "appsSystem" => film.form(mut v, "appsSystem") { mut v => s.apps_page(p, pics, mut v, wrap, turn) }
+        _ => {}
+    }
+}
+
+/// A switch of the group "tool".
+priv fn tool<M: std.Storable>(mut v: ui.View<M>, id: str, title: str, flag: prefs.Flag, p: prefs.Table, turn: |str, bool| -> M) {
+    let on = p.flag(flag)
+    film.toggle_row(mut v, id, title, "", on, turn("tool.$id", !on))
+}
+
+priv fn switch_row<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, flag: prefs.Flag, p: prefs.Table, wrap: |move Msg| -> M) {
+    let on = p.flag(flag)
+    film.toggle_row(mut v, key, title, "", on, wrap(.Set(prefs.turn(flag, !on))))
+}
+
+priv fn slide<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, text: str, min: f64, max: f64, number: prefs.Number, p: prefs.Table, wrap: |move Msg| -> M) {
+    film.slider_row(mut v, key, title, "", p.number(number), text, film.Scale { min, max }, { x => wrap(.Set(prefs.number(number, x))) })
+}
+
+/// A number without what comes after the point, as the settings write most of them.
+priv fn rounded_down(p: prefs.Table, number: prefs.Number, unit: str) -> str { "${p.number(number).to_i64()}$unit" }
+
+/// A number of seconds with this many places.
+fn seconds_text(x: f64, places: u64) -> str {
+    let scale: i64 = if places == 2 { 100 } else { 10 }
+    let n = (x * scale.to_f64()).round().to_i64()
+    let rest = "${n % scale}"
+    while rest.len() < places { rest = "0$rest" }
+    "${n / scale}.$rest s"
+}
+
+/// A line that warns.
+priv fn warning<M: std.Storable>(mut v: ui.View<M>, key: str, text: str) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+        film.symbol(mut v, "symbol", WARNING, 10.5, RAISED)
+        film.words(mut v, "text", text, 11.5, RAISED, film.SECONDARY)
+    }
+}
+
+/// A warning with the button that puts it right.
+priv fn note_row<M: std.Storable>(mut v: ui.View<M>, key: str, text: str, title: str, move msg: M) {
+    let g = film.open_row(mut v, key)
+    warning(mut v, "note", text)
+    film.button(mut v, "do", title, RAISED, film.ButtonSpec {}, move msg)
+    v.end(move g)
+}
+
+// The page "Finder".
+
+priv fn State.finder_page<M: std.Storable>(s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M, key: |str, str, mut ui.View<M>| -> ()) {
+    film.card(mut v, "cut and paste", "Cut and Paste") { mut v =>
+        let on = p.flag(prefs.FINDER_CUT)
+        film.toggle_row(mut v, "cut", "⌘X cuts files, ⌘V moves them", "", on, turn("finder.cut", !on))
+        if on && !s.may && !w.demo {
+            note_row(mut v, "access", "Cut and paste cannot work without the Accessibility permission. Until then ⌘X and ⌘V are Finder's own.", "Allow Accessibility\u{2026}", wrap(.AllowControl))
+        }
+    }
+    film.card(mut v, "new file", "New File") { mut v =>
+        let on = p.flag(prefs.FINDER_NEW_FILE)
+        film.toggle_row(mut v, "new", "Add New File to Finder's menu", "", on, wrap(.TurnNewFile(!on)))
+        if on {
+            match s.extension {
+                .On => film.plain_row(mut v, "extension") { mut v =>
+                    v.row("note", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        film.symbol(mut v, "symbol", "info.circle", 10.5, RAISED, film.SECONDARY)
+                        film.words(mut v, "text", "Extension on", 11.5, RAISED, film.SECONDARY)
+                    }
+                }
+                .Off => note_row(mut v, "extension", "Extension off in System Settings", "Open Extensions\u{2026}", wrap(.OpenExtensions))
+                .Missing => note_row(mut v, "extension", "Extension not loaded. Run Perch from Applications.", "Try Again", wrap(.TurnNewFile(true)))
+                .Unknown => {}
+            }
+        }
+    }
+    film.card(mut v, "keys", "Keys in Finder") { mut v =>
+        tool(mut v, "returnOpens", "Return opens, ⇧Return renames", prefs.FINDER_RETURN_OPENS, p, turn)
+        tool(mut v, "renameKey", "F2 renames in Finder", prefs.FILES_RENAME_KEY, p, turn)
+        if p.flag(prefs.FILES_RENAME_KEY) { key("rename", "Key that renames", mut v) }
+        tool(mut v, "deleteTrash", "Delete moves to the Trash", prefs.FINDER_DELETE_TRASH, p, turn)
+        tool(mut v, "deleteBack", "Delete goes back a folder", prefs.FINDER_DELETE_BACK, p, turn)
+        tool(mut v, "escUp", "Esc goes up a folder", prefs.FINDER_ESC_UP, p, turn)
+        tool(mut v, "pasteAsFile", "⌘V with a picture or text makes a file", prefs.FINDER_PASTE_AS_FILE, p, turn)
+        tool(mut v, "reopenTab", "⇧⌘T reopens a closed window", prefs.FINDER_REOPEN_TAB, p, turn)
+        tool(mut v, "quitCloses", "⌘Q closes Finder's windows", prefs.FINDER_QUIT_CLOSES, p, turn)
+        tool(mut v, "middleClick", "Middle click on a sidebar item opens a tab", prefs.FINDER_MIDDLE_CLICK, p, turn)
+    }
+    film.card(mut v, "windows", "Finder Windows") { mut v =>
+        tool(mut v, "finderNewWindow", "Finder opens a window when it comes forward with none", prefs.FINDER_NEW_WINDOW, p, turn)
+        tool(mut v, "fitColumns", "Fit column widths to names (Experimental)", prefs.FINDER_FIT_COLUMNS, p, turn)
+        if p.flag(prefs.FINDER_FIT_COLUMNS) {
+            switch_row(mut v, "fit auto", "Fit them whenever a folder opens", prefs.FINDER_FIT_AUTO, p, wrap)
+            key("fitColumns", "Key that fits the columns", mut v)
+        }
+    }
+    film.card(mut v, "on a key", "Finder on a Key") { mut v =>
+        tool(mut v, "finderVisor", "Key that shows and hides Finder", prefs.FINDER_VISOR, p, turn)
+        if p.flag(prefs.FINDER_VISOR) { key("finderVisor", "Key for Finder", mut v) }
+        tool(mut v, "terminalVisor", "Key that shows and hides the terminal", prefs.FINDER_TERMINAL_VISOR, p, turn)
+        if p.flag(prefs.FINDER_TERMINAL_VISOR) {
+            film.choice_row(mut v, "terminal", "Terminal", "", s.name_of(p.word(prefs.FINDER_TERMINAL_APP)), wrap(.Choices(.Terminal)))
+            key("terminalVisor", "Key for the terminal", mut v)
+        }
+        tool(mut v, "invert", "Key that inverts the selection", prefs.FINDER_INVERT, p, turn)
+        if p.flag(prefs.FINDER_INVERT) { key("invert", "Key that inverts the selection", mut v) }
+        tool(mut v, "moveCopy", "Keys that move or copy the selection to a folder", prefs.FINDER_MOVE_COPY, p, turn)
+        if p.flag(prefs.FINDER_MOVE_COPY) {
+            key("moveTo", "Key that moves to a folder", mut v)
+            key("copyTo", "Key that copies to a folder", mut v)
+        }
+    }
+}
+
+// The page for the mouse and the keyboard.
+
+priv fn State.input_page<M: std.Storable>(
+    s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M
+    turn: |str, bool| -> M, key: |str, str, mut ui.View<M>| -> (), record: |str, Option<launcher.Combo>, mut ui.View<M>| -> ()
+) {
+    if s.waits_for_permission(p, w) {
+        film.card(mut v, "waits", "") { mut v => film.plain_row(mut v, "access") { mut v => film.status_line(mut v, "line", "hand.raised.fill", "Needs Accessibility") } }
+    }
+    film.card(mut v, "wheel", "Mouse Wheel") { mut v =>
+        tool(mut v, "scrollInvert", "Reverse the mouse wheel", prefs.MOUSE_INVERT, p, turn)
+        tool(mut v, "scrollSmooth", "Smooth wheel scrolling", prefs.MOUSE_SMOOTH, p, turn)
+        tool(mut v, "scrollLinear", "Same distance for every notch", prefs.MOUSE_LINEAR, p, turn)
+        if p.flag(prefs.MOUSE_LINEAR) { slide(mut v, "lines", "Lines for each notch", "${p.number(prefs.MOUSE_LINES).round().to_i64()}", 1.0, 10.0, prefs.MOUSE_LINES, p, wrap) }
+        tool(mut v, "scrollSideways", "Scroll sideways while holding a key", prefs.MOUSE_SIDEWAYS, p, turn)
+        if p.flag(prefs.MOUSE_SIDEWAYS) { film.choice_row(mut v, "sideways key", "Key to hold", "", title_in(SIDEWAYS, p.word(prefs.MOUSE_SIDEWAYS_KEY)), wrap(.Choices(.Sideways))) }
+    }
+    film.card(mut v, "buttons", "Mouse Buttons") { mut v =>
+        tool(mut v, "sideButtons", "Side buttons go back and forward", prefs.MOUSE_SIDE_BUTTONS, p, turn)
+        tool(mut v, "buttonKeys", "Keys on the extra mouse buttons", prefs.MOUSE_BUTTON_KEYS, p, turn)
+        if p.flag(prefs.MOUSE_BUTTON_KEYS) {
+            for (slot, title) in BUTTONS { button_row(slot, title, p, mut v, record) }
+        }
+        tool(mut v, "clickFilter", "Ignore double clicks from a worn button", prefs.MOUSE_CLICK_FILTER, p, turn)
+        if p.flag(prefs.MOUSE_CLICK_FILTER) { slide(mut v, "click gap", "Drop a second click within", rounded_down(p, prefs.MOUSE_CLICK_GAP, " ms"), 10.0, 120.0, prefs.MOUSE_CLICK_GAP, p, wrap) }
+    }
+    film.card(mut v, "keyboard", "Keyboard") { mut v =>
+        tool(mut v, "keyDebounce", "Ignore a key that repeats by itself", prefs.KEYS_DEBOUNCE, p, turn)
+        if p.flag(prefs.KEYS_DEBOUNCE) { slide(mut v, "key gap", "Drop a repeat within", rounded_down(p, prefs.KEYS_DEBOUNCE_GAP, " ms"), 10.0, 100.0, prefs.KEYS_DEBOUNCE_GAP, p, wrap) }
+        tool(mut v, "superKey", "One key for ⌃⌥⇧⌘", prefs.KEYS_SUPER, p, turn)
+        if p.flag(prefs.KEYS_SUPER) {
+            film.choice_row(mut v, "super key", "The key", "", title_in(SUPER_KEYS, p.word(prefs.KEYS_SUPER_KEY)), wrap(.Choices(.Super)))
+            if s.caps.problem is .Some(text) { film.plain_row(mut v, "problem") { mut v => film.status_line(mut v, "line", WARNING, text) } }
+        }
+    }
+    film.card(mut v, "quit and close", "Quit and Close") { mut v =>
+        tool(mut v, "quitHold", "Hold ⌘Q to quit", prefs.KEYS_QUIT_HOLD, p, turn)
+        tool(mut v, "closeHold", "Hold ⌘W to close", prefs.KEYS_CLOSE_HOLD, p, turn)
+        tool(mut v, "quitDoubleTap", "Press ⌘Q or ⌘W twice instead of holding", prefs.KEYS_DOUBLE_TAP, p, turn)
+        tool(mut v, "quitShift", "⇧⌘Q quits and ⇧⌘W closes instead", prefs.KEYS_SHIFT_GUARD, p, turn)
+        if p.flag(prefs.KEYS_QUIT_HOLD) || p.flag(prefs.KEYS_CLOSE_HOLD) {
+            slide(mut v, "hold", "Hold for", seconds_text(p.number(prefs.KEYS_HOLD_TIME), 1), 0.3, 2.0, prefs.KEYS_HOLD_TIME, p, wrap)
+        }
+    }
+    film.card(mut v, "more keyboard", "More for the Keyboard") { mut v =>
+        tool(mut v, "capsNoDelay", "Caps Lock reacts at once", prefs.KEYS_CAPS_NO_DELAY, p, turn)
+        if s.caps.needs_restart && !p.flag(prefs.KEYS_CAPS_NO_DELAY) {
+            film.plain_row(mut v, "restart") { mut v => film.status_line(mut v, "line", "arrow.clockwise", "Caps Lock waits again after a restart") }
+        }
+        tool(mut v, "keyboardLightKeys", "Keys for the keyboard light (Experimental)", prefs.KEYS_KEYBOARD_LIGHT, p, turn)
+        if p.flag(prefs.KEYS_KEYBOARD_LIGHT) {
+            key("lightUp", "Key for a brighter light", mut v)
+            key("lightDown", "Key for a dimmer light", mut v)
+        }
+    }
+    film.card(mut v, "pointer", "Pointer") { mut v =>
+        tool(mut v, "centerOnWake", "Pointer to the middle of the screen after waking", prefs.MOUSE_CENTER_ON_WAKE, p, turn)
+        tool(mut v, "autoHidePointer", "Hide the pointer while it rests (Experimental)", prefs.MOUSE_AUTO_HIDE, p, turn)
+        if p.flag(prefs.MOUSE_AUTO_HIDE) {
+            slide(mut v, "hide after", "Hide after", rounded_down(p, prefs.MOUSE_AUTO_HIDE_AFTER, " s"), 1.0, 10.0, prefs.MOUSE_AUTO_HIDE_AFTER, p, wrap)
+            key("hidePointer", "Key that hides it now", mut v)
+        }
+    }
+    film.card(mut v, "trackpad", "Trackpad") { mut v =>
+        tool(mut v, "trackpadMiddle", "A tap with three or more fingers is a middle click (Experimental)", prefs.MOUSE_TRACKPAD_MIDDLE, p, turn)
+        if p.flag(prefs.MOUSE_TRACKPAD_MIDDLE) { film.choice_row(mut v, "fingers", "Fingers", "", rounded_down(p, prefs.MOUSE_MIDDLE_FINGERS, ""), wrap(.Choices(.Fingers))) }
+    }
+}
+
+/// The keys one button of the mouse presses.
+priv fn button_row<M: std.Storable>(slot: i64, title: str, p: prefs.Table, mut v: ui.View<M>, record: |str, Option<launcher.Combo>, mut ui.View<M>| -> ()) {
+    film.row(mut v, "button $slot", title, "") { mut v => record("$BUTTON$slot", button_combo(p, slot), mut v) }
+}
+
+// The page for apps and the system.
+
+priv fn icon_name(path: str) -> str { "tweaks app $path" }
+
+/// The icon and the name of an app.
+priv fn State.app_head<M: std.Storable>(s: State, id: str, name: str, pics: film.Pictures, mut v: ui.View<M>) {
+    if s.apps.find({ a => a.id == id }) is .Some(a) && film.picture(mut v, "icon", pics, icon_name(a.path)) { v.decorative() }
+    film.words(mut v, "name", name, 13.5, RAISED)
+    v.spacer("between", .Fill, .Fixed { pt: 1.0 })
+}
+
+/// The button that takes an app off its list.
+priv fn minus<M: std.Storable>(mut v: ui.View<M>, name: str, move msg: M) {
+    let look = ui.Style { radius: film.RADIUS_XS, hover_bg: .Some(RAISED.white(film.HOVER)), transition: film.ease() }
+    v.row("remove", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        film.symbol(mut v, "symbol", "minus", 12.0, RAISED, film.SECONDARY, 2u8)
+    }
+    v.on_click(move msg)
+    v.describe_label("Remove $name")
+}
+
+/// An app that quits or hides when nobody uses it.
+priv fn State.rule_row<M: std.Storable>(s: State, r: QuitRule, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.plain_row(mut v, "rule ${r.id}") { mut v =>
+        v.row("app", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            s.app_head(r.bundle, r.name, pics, mut v)
+            film.menu_box(mut v, "what", "What happens to ${r.name}", if r.hide { "Hide" } else { "Quit" }, RAISED, wrap(.Choices(.Leaving { id: r.id.clone() })), film.Fit { height: 24.0 })
+            film.stepper(mut v, "minutes", "Minutes for ${r.name}", "${r.minutes.to_i64()} min", r.minutes, RAISED, film.Scale { min: 5.0, max: 480.0, step: 5.0 }, { x => wrap(.RuleMinutes { id: r.id.clone(), minutes: x }) })
+            minus(mut v, r.name, wrap(.RemoveRule { id: r.id.clone() }))
+        }
+    }
+}
+
+/// An app that stays when all others quit.
+priv fn State.stay_row<M: std.Storable>(s: State, id: str, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    film.plain_row(mut v, "stays $id") { mut v =>
+        v.row("app", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let name = s.name_of(id)
+            s.app_head(id, name, pics, mut v)
+            minus(mut v, name, wrap(.RemoveStay { id: id.clone() }))
+        }
+    }
+}
+
+priv fn State.apps_page<M: std.Storable>(s: State, p: prefs.Table, pics: film.Pictures, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    film.card(mut v, "unused", "Apps Left Unused") { mut v =>
+        tool(mut v, "autoQuit", "Quit or hide apps left unused", prefs.APPS_AUTO_QUIT, p, turn)
+        if p.flag(prefs.APPS_AUTO_QUIT) {
+            for r in quit_rules(p) { s.rule_row(r, pics, mut v, wrap) }
+            film.action_row(mut v, "add", "Add an app", "", "Add App\u{2026}", wrap(.AddRule))
+        }
+    }
+    film.card(mut v, "quit all", "Quit All Apps") { mut v =>
+        for id in app_list(p.word(prefs.APPS_QUIT_EXCLUDE)) { s.stay_row(id, pics, mut v, wrap) }
+        film.action_row(mut v, "add", "Apps that stay open", "", "Add App\u{2026}", wrap(.AddStay))
+    }
+    film.card(mut v, "disk images", "Disk Images") { mut v => tool(mut v, "dmgLicense", "Agree to disk image licenses (Experimental)", prefs.APPS_DMG_LICENSE, p, turn) }
+    film.card(mut v, "notifications", "Notifications") { mut v =>
+        tool(mut v, "hideShortcutsBanners", "Close the banners of running shortcuts", prefs.NOTIFY_HIDE_SHORTCUTS_BANNERS, p, turn)
+    }
+    film.card(mut v, "system", "System") { mut v => tool(mut v, "noTextClippings", "Dragged text never makes a clipping file", prefs.SYSTEM_NO_TEXT_CLIPPINGS, p, turn) }
+    film.card(mut v, "apple", "Apple Apps") { mut v =>
+        tool(mut v, "safariDeleteNav", "Delete goes back in Safari", prefs.APPS_SAFARI_DELETE_NAV, p, turn)
+        tool(mut v, "textEditBlank", "TextEdit opens a blank document", prefs.APPS_TEXT_EDIT_BLANK, p, turn)
+    }
+}
+
+/// The icons of the apps on the page "Apps and System".
+pub fn pane_pictures(s: State) -> Vec<film.Want> {
+    if s.page != "appsSystem" { return [] }
+    [film.Want { name: icon_name(a.path), source: .Icon { path: a.path.clone() }, w: 18.0, h: 18.0 } for a in s.apps if a.path != ""]
+}
+
+// Parts of pages that belong to others.
+
+/// The last two cards of the page "Sound".
+pub fn sound_part<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M, key: |str, str, mut ui.View<M>| -> ()) {
+    film.card(mut v, "media keys", "Media Keys") { mut v =>
+        tool(mut v, "mediaKeysTarget", "Media keys go to a chosen player", prefs.SOUND_MEDIA_TARGET, p, turn)
+        if p.flag(prefs.SOUND_MEDIA_TARGET) { film.choice_row(mut v, "player", "Player", "", title_in(PLAYERS, p.word(prefs.SOUND_MEDIA_APP)), wrap(.Choices(.Player))) }
+    }
+    film.card(mut v, "more sound", "More for Sound") { mut v =>
+        tool(mut v, "inputKey", "Key for the next input", prefs.SOUND_INPUT_KEY, p, turn)
+        if p.flag(prefs.SOUND_INPUT_KEY) { key("input", "Key for the next input", mut v) }
+        tool(mut v, "muteWhileTyping", "Mute the microphone while typing", prefs.SOUND_MUTE_TYPING, p, turn)
+        if p.flag(prefs.SOUND_MUTE_TYPING) { slide(mut v, "back on", "Back on after", seconds_text(p.number(prefs.SOUND_MUTE_TYPING_DELAY), 1), 0.3, 3.0, prefs.SOUND_MUTE_TYPING_DELAY, p, wrap) }
+        tool(mut v, "volumeCapOnWake", "Lower a loud volume after waking", prefs.SOUND_VOLUME_CAP, p, turn)
+        if p.flag(prefs.SOUND_VOLUME_CAP) { slide(mut v, "highest", "Highest volume", rounded_down(p, prefs.SOUND_VOLUME_CAP_LEVEL, "%"), 5.0, 100.0, prefs.SOUND_VOLUME_CAP_LEVEL, p, wrap) }
+    }
+}
+
+/// The cards "AirDrop" and "Downloads" of the page "Tools".
+pub fn files_part<M: std.Storable>(p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    film.card(mut v, "airdrop", "AirDrop") { mut v =>
+        tool(mut v, "airdropMove", "Move AirDrop arrivals out of Downloads", prefs.FILES_AIRDROP_MOVE, p, turn)
+        if p.flag(prefs.FILES_AIRDROP_MOVE) {
+            let folder = p.word(prefs.FILES_AIRDROP_FOLDER)
+            film.action_row(mut v, "folder", "Move to", if folder == "" { "None chosen" } else { without_home(folder, w.home) }, "Choose\u{2026}", wrap(.ChooseFolder))
+        }
+        tool(mut v, "airdropNoFinder", "Finder stays back when AirDrop delivers", prefs.FILES_AIRDROP_NO_FINDER, p, turn)
+        tool(mut v, "airdropTarget", "Choose an AirDrop device by itself (Experimental)", prefs.FILES_AIRDROP_TARGET, p, turn)
+        if p.flag(prefs.FILES_AIRDROP_TARGET) {
+            film.row(mut v, "device", "Device name", "") { mut v =>
+                film.field(mut v, "name", "AirDrop device name", " ", p.word(prefs.FILES_AIRDROP_DEVICE), film.FieldSpec { w: .Fixed { pt: 180.0 } }, { move text => wrap(.Set(prefs.word(prefs.FILES_AIRDROP_DEVICE, text))) })
+            }
+        }
+    }
+    film.card(mut v, "downloads", "Downloads") { mut v =>
+        tool(mut v, "downloadsArchive", "Move old downloads into a folder", prefs.FILES_DOWNLOADS_ARCHIVE, p, turn)
+        if p.flag(prefs.FILES_DOWNLOADS_ARCHIVE) { slide(mut v, "older", "Older than", rounded_down(p, prefs.FILES_DOWNLOADS_DAYS, " days"), 1.0, 120.0, prefs.FILES_DOWNLOADS_DAYS, p, wrap) }
+        tool(mut v, "icsAutoOpen", "Add downloaded invites to Calendar, then trash them", prefs.FILES_ICS_OPEN, p, turn)
+        if p.flag(prefs.FILES_ICS_OPEN) { switch_row(mut v, "alarms", "Without their alarms", prefs.FILES_ICS_STRIP_ALARMS, p, wrap) }
+    }
+}
+
+/// A path with "~" for the home folder.
+fn without_home(path: str, home: str) -> str { if home != "" && (path == home || path.starts_with("$home/")) { "~${path[home.len()..]}" } else { path.clone() } }
+
+/// The last rows of the card "Windows" on the page "Tools".
+pub fn focus_rows<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M) {
+    tool(mut v, "focusFollows", "Window under the pointer comes forward", prefs.WINDOWS_FOCUS_FOLLOWS, p, turn)
+    if p.flag(prefs.WINDOWS_FOCUS_FOLLOWS) { slide(mut v, "rests", "After the pointer rests for", seconds_text(p.number(prefs.WINDOWS_FOCUS_DELAY), 2), 0.05, 1.0, prefs.WINDOWS_FOCUS_DELAY, p, wrap) }
+}
+
+/// A row of the card for the clipboard, under the time after which that is emptied. Only while it is emptied at all.
+pub fn lock_row<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, turn: |str, bool| -> M) {
+    if p.flag(prefs.FILES_CLEAR_CLIPBOARD) { tool(mut v, "clearOnLock", "Also empty it when the Mac sleeps or locks", prefs.FILES_CLEAR_ON_LOCK, p, turn) }
+}
+
+/// The row after that.
+pub fn devices_row<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, turn: |str, bool| -> M) {
+    tool(mut v, "noUniversalClipboard", "Keep the clipboard off other devices", prefs.FILES_NO_UNIVERSAL_CLIPBOARD, p, turn)
+}
+
+/// The rows of the card "Tools on a Key" for what reads the screen.
+pub fn screen_rows<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, turn: |str, bool| -> M, key: |str, str, mut ui.View<M>| -> ()) {
+    tool(mut v, "qrKey", "Key for scanning a QR code", prefs.SCREEN_QR_KEY, p, turn)
+    if p.flag(prefs.SCREEN_QR_KEY) { key("qr", "Key for scanning a code", mut v) }
+}

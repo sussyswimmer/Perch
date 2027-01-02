@@ -1,0 +1,70 @@
+/// Finishing a name as it is typed, when Escape is pressed. macOS asks for this in the middle of a
+/// key press, so it cannot wait for the app's loop: the loop gives the names ahead of time.
+namespace mac_views
+
+/// A letter of a text and where it stands, in bytes and in UTF-16 units.
+@derive(Copy)
+priv struct Letter { at: u64, unit: u64, part: bool, hash: bool }
+
+priv fn letters(text: str) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    let (at, unit): (u64, u64) = (0, 0)
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        let wide = c.len == 4
+        // What needs two units is a picture, never part of a name.
+        let part = !wide && (c.c == '_' || std.text.is_alphanumeric(c.c) || std.text.combining_class(c.c) != 0)
+        out.push(Letter { at, unit, part, hash: c.c == '#' })
+        at += std.num.max(c.len, 1)
+        unit += if wide { 2 } else { 1 }
+    }
+    out
+}
+
+/// True where a word or a tag starts. The word of a tag is part of the tag, not a start of its own.
+priv fn starts(all: [Letter], i: u64) -> bool {
+    if !all[i].part && !all[i].hash { return false }
+    i == 0 || !all[i - 1].part && !all[i - 1].hash
+}
+
+/// The names that go on from some text, the shortest first. Case does not matter.
+priv fn going_on(typed: str, names: [str]) -> Vec<str> {
+    let low = typed.lower()
+    let least = std.text.grapheme_count(low)
+    let out: Vec<str> = []
+    for n in names { if n.lower().starts_with(low) && std.text.grapheme_count(n) > least { out.push(n.clone()) } }
+    out.sort_by({ a, b =>
+        let (x, y) = (std.text.grapheme_count(a), std.text.grapheme_count(b))
+        if x != y { x.cmp(y) } else { a.lower().cmp(b.lower()) }
+    })
+    out
+}
+
+/// Where the stretch to finish starts in what stands before the caret on its line: the earliest
+/// start of a word from which the text goes on to be the beginning of a name, so "monthly re"
+/// finishes as "monthly rent". Nothing when no name begins so.
+pub fn finish_start(before: str, names: [str]) -> Option<u64> {
+    if before.is_empty() || names.is_empty() { return .None }
+    let all = letters(before)
+    for i in 0..all.len() {
+        if starts(all, i) && !going_on(before[all[i].at..before.len()], names).is_empty() { return .Some(all[i].unit) }
+    }
+    .None
+}
+
+/// What the typed stretch can be finished as. The names that go on from all of it come first. Then
+/// the names that go on from a later word of it, each with the words before it kept, so "total re"
+/// offers "total rent" and also "rent" after a name "total".
+pub fn finishes(typed: str, names: [str]) -> Vec<str> {
+    let all = letters(typed)
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..all.len() {
+        if !starts(all, i) { continue }
+        for name in going_on(typed[all[i].at..typed.len()], names) {
+            let whole = "${typed[0..all[i].at]}$name"
+            if seen.insert(whole.lower()) { out.push(whole) }
+        }
+    }
+    out
+}

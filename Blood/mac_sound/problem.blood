@@ -1,0 +1,14 @@
+/// What macOS calls an error, in the person's language.
+namespace mac_sound
+
+pub shareable extern service Problem {
+    @objc_class("NSError") fn cls() -> objc.ObjcClass
+    @objc("errorWithDomain:code:userInfo:") fn make(c: objc.ObjcClass, domain: mac.Obj, code: i64, more: Option<mac.Obj>) -> mac.Obj
+    @objc("localizedDescription") fn why(error: mac.Obj) -> Option<mac.Obj>
+}
+
+/// The words for an error number of the sound calls. Any thread.
+pub fn why_status(status: i32) -> str needs { Problem, mac.Text } {
+    let .Some(domain) = mac.ns("NSOSStatusErrorDomain") else { return "$status" }
+    mac.str_of(Problem.why(Problem.make(Problem.cls(), domain, status.to_i64(), .None)))
+}

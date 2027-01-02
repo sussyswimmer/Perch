@@ -1,0 +1,381 @@
+/// The pieces of a line as tokens, words read in groups for names of more than one word.
+namespace tally
+
+fn Reader.tokens(mut r: Reader, e: Engine, names: Names) -> Vec<Token> {
+    let out: Vec<Token> = []
+    // The operators with something on both sides: "+ $$50", and not the sign of "-3".
+    let between: Vec<u64> = []
+    let p: u64 = 0
+    while p < r.raws.len() {
+        let (from, to) = (r.raws[p].from, r.raws[p].to)
+        match r.raws[p].piece {
+            .Number(value, .Plain) => out.push(Token { kind: .Number(value) })
+            .Number(value, .Percent) => out.push(Token { kind: .Percent(value) })
+            .Number(value, .Multiplier) => {
+                // "10x zoom lens $$300" is one lens.
+                if r.is_strong(p + 1) && r.price_ahead(to, false) {
+                    r.remarks.push(out.len())
+                    r.colour(from, to, .Word)
+                } else {
+                    out.push(Token { kind: .Times(value) })
+                }
+            }
+            .Sign(code) => {
+                let unit = Unit.money(code)
+                let lead = !r.is_behind(p)
+                out.push(Token { kind: .Unit(unit), lead, sign: lead })
+                r.colour(from, to, .Unit)
+            }
+            .Op(op) => {
+                if op == Op.Minus && r.is_spaced(from, to) && r.is_dash(names, p, out.is_empty()) {
+                    // "T-shirt - $$20", "5-star hotel - $$200": the dash only stands between the thing and its price.
+                    out = []
+                    r.remarks = []
+                    r.keywords = []
+                    between = []
+                    if r.raws[0..p].any({ raw => is_deduction(raw.low) }) {
+                        out.push(Token { kind: .Op(op), text: r.slice(from, to) })
+                        r.colour(from, to, .Op)
+                    }
+                } else if op == Op.Divide && out.is_empty() && p > 0 && to < r.end && r.is_letter(to) && r.is_digit(from - 1) {
+                    // "W32/L34 jeans $$50"
+                } else {
+                    if op != Op.Open && op != Op.Close && (op != Op.Minus || to < r.end && r.is_space(to)) { between.push(out.len()) }
+                    let x = op == Op.Times && to == from + 1 && (r.code(from) == 'x' || r.code(from) == 'X')
+                    out.push(Token { kind: .Op(op), x, text: r.slice(from, to) })
+                    r.colour(from, to, .Op)
+                }
+            }
+            .PercentSign => {
+                if p > 0 && r.raws[p - 1].piece is .Number(_, _) && last_number(out.view_of()) is .Some(value) {
+                    out.truncate(out.len() - 1)
+                    out.push(Token { kind: .Percent(value / 100.0) })
+                } else {
+                    out.push(Token { kind: .PercentSign })
+                }
+                r.colour(from, to, .Op)
+            }
+            .Other => out.push(Token { kind: .Other })
+            .Reference(amount) | .Moment(amount) => out.push(Token { kind: .Value(amount.clone()) })
+            .Word => {
+                let first = out.len()
+                p += r.words(names, p, mut out)
+                if out.len() > first && out[out.len() - 1].kind is .Op(_) { between.push(first) }
+                continue
+            }
+        }
+        p += 1
+    }
+    r.without_places(out, between.view_of())
+}
+
+/// The plain number a run of tokens ends with.
+priv fn last_number(out: [Token]) -> Option<f64> {
+    if out.is_empty() { return .None }
+    if out[out.len() - 1].kind is .Number(value) { .Some(value) } else { .None }
+}
+
+/// A number and the word after it as one number.
+priv fn replace_last(mut out: Vec<Token>, move kind: Kind) {
+    out.truncate(out.len() - 1)
+    out.push(Token { kind })
+}
+
+/// Words that say how strong a thing is: "zoom", "optical zoom", "digital zoom".
+fn Reader.is_strong(r: Reader, p: u64) -> bool {
+    if p >= r.raws.len() { return false }
+    let low = r.raws[p].low
+    is_strength(low) || (low == "optical" || low == "digital") && p + 1 < r.raws.len() && r.raws[p + 1].low == "zoom"
+}
+
+/// Whether a word stands right before it: the X of "iPhone X - $$50", not that of "2 X - 1".
+fn Reader.is_named(r: Reader, p: u64) -> bool { p > 0 && r.raws[p - 1].piece is .Word }
+
+/// Money written as a sign, a word or a code.
+fn Reader.is_money(r: Reader, p: u64) -> bool {
+    if p >= r.raws.len() { return false }
+    match r.raws[p].piece {
+        .Sign(_) => true
+        .Word => code_of_word(r.raws[p].low) is .Some(_) || is_iso_code(r.raws[p].text) || is_everyday_code(r.raws[p].text)
+        _ => false
+    }
+}
+
+/// Whether a minus comes after nothing but words, one of them with a hyphen in it, and before a
+/// price. After other words it takes away: "Refund - $$20".
+fn Reader.is_dash(r: Reader, names: Names, p: u64, alone: bool) -> bool {
+    // "8-hour day - 30 min" takes away: after a number it takes a price to make it a dash.
+    if !alone && !r.is_money(p + 1) && !r.is_money(p + 2) { return false }
+    for k in 0..p {
+        match r.raws[k].piece {
+            .Number(_, _) => if r.raws[k].to >= r.end || r.code(r.raws[k].to) != '-' { return false }
+            .Word => {
+                let low = r.raws[k].low
+                if op_word(low) is .Some(_) || names.starts(low) || names.ends(low) { return false }
+            }
+            _ => return false
+        }
+    }
+    let first = std.num.max(r.body, 1)
+    for k in first..r.raws[p].from - 1 { if r.code(k) == '-' && !r.is_space(k - 1) && !r.is_space(k + 1) { return true } }
+    false
+}
+
+/// Whether the sign at p is that of the number before it, with no number right after it:
+/// "120 €/night for 3 nights".
+fn Reader.is_behind(r: Reader, p: u64) -> bool {
+    if p == 0 || !(r.raws[p - 1].piece is .Number(_, _)) || r.after_spaces(r.raws[p - 1].to) != r.raws[p].from { return false }
+    if p + 1 >= r.raws.len() || !(r.raws[p + 1].piece is .Number(_, _)) { return true }
+    r.after_spaces(r.raws[p].to) != r.raws[p + 1].from
+}
+
+fn Reader.is_spaced(r: Reader, from: u64, to: u64) -> bool { from > 0 && to < r.end && r.is_space(from - 1) && r.is_space(to) }
+
+/// "4 nights at Hilton x $$180": what follows "at" is a comment, so "at" is one too, and the sum goes
+/// on across it. The words before an operator are looked at from right to left. In "$$50 at Nike -
+/// shoes" no amount follows, so nothing goes on.
+fn Reader.without_places(mut r: Reader, move tokens: Vec<Token>, between: [u64]) -> Vec<Token> {
+    if r.remarks.is_empty() || between.is_empty() { return tokens }
+    let dropped: Vec<u64> = []
+    for index in between {
+        if !r.remarks.contains(index) || !amount_follows(tokens.view_of(), index) { continue }
+        let k = index
+        while k > 1 {
+            k -= 1
+            let .Word(word) = tokens[k].kind else { break }
+            if !word.is_place() || !r.remarks.contains(k + 1) { break }
+            // "5 in pipe / 2" is in inches, "$$45 in SF" is not, and "10% off lunch" waits for a price.
+            if word == Keyword.In && tokens[k - 1].kind is .Number(_) && (k < 2 || !tokens[k - 2].lead) { break }
+            if tokens[k - 1].kind is .Percent(_) { break }
+            dropped.push(k)
+            if r.keywords.find_index({ place => place.token == k }) is .Some(at) { r.colour(r.keywords[at].from, r.keywords[at].to, .Word) }
+        }
+    }
+    if dropped.is_empty() { return tokens }
+    let kept: Vec<Token> = []
+    let i: u64 = 0
+    for token in move tokens {
+        if !dropped.contains(i) { kept.push(token) }
+        i += 1
+    }
+    kept
+}
+
+priv fn amount_follows(tokens: [Token], index: u64) -> bool {
+    if index + 1 >= tokens.len() { return false }
+    let .Op(op) = tokens[index].kind else { return false }
+    match tokens[index + 1].kind {
+        .Number(_) | .Percent(_) | .Times(_) | .Value(_) | .Op(.Open) | .Op(.Minus) => true
+        .Unit(_) => tokens[index + 1].lead || op == Op.Divide
+        _ => false
+    }
+}
+
+/// Whether the word after a "/" stands before what it is divided by: "$$600 / the guests" with that
+/// name, "$$100 / people (4)". In "$$120/night for 3 nights" it does not.
+fn Reader.divides_later(r: Reader, names: Names, p: u64) -> bool {
+    let low = r.raws[p].low
+    // "Apt 4/B", "Zimmer 3/A" are numbers of a flat.
+    let from = r.raws[p].from
+    if r.raws[p].to == from + 1 && from > 1 && r.code(from - 1) == '/' && r.is_digit(from - 2) { return false }
+    // "$$600 / the class (30)": the word before this one has said so.
+    if p > 0 && r.raws[p - 1].piece is .Word && is_lead_in(r.raws[p - 1].low) { return true }
+    let apart = from > 0 && r.is_space(from - 1)
+    for k in p + 1..r.raws.len() {
+        match r.raws[k].piece {
+            // "$$25/person (4)" is for each of four. "$$100 / guests (4)" and "1.200 € / Personen (2)" are shared.
+            .Op(op) => {
+                let shared = low == "people" || low.ends_with("s") && !low.ends_with("ss")
+                return op == Op.Open && (shared || apart && !is_single(low))
+            }
+            // "10/pack 2,50 €" is a price.
+            .Number(_, _) => return !(k + 1 < r.raws.len() && r.raws[k + 1].piece is .Sign(_))
+            .Reference(_) => return true
+            .Word => {
+                let next = r.raws[k].low
+                if op_word(next) is .Some(_) { return false }
+                if names.starts(next) { return true }
+                // "$$240 / party size 8", "1200 / class size 30": all of the words say what the 8 are.
+                if !is_lead_in(low) {
+                    if !apart || next == "for" || is_known(r.raws[k].text) { return false }
+                    if is_single(low) && next != "size" && next != "count" { return false }
+                }
+            }
+            _ => return is_lead_in(low)
+        }
+    }
+    false
+}
+
+/// Whether the "/" at the end comes after "from the smaller to the larger": "$$200-300/night" and
+/// "2-3 slices per person" are no sums.
+priv fn is_range(out: [Token]) -> bool {
+    let places: Vec<u64> = []
+    let k = out.len() - 1
+    while k > 0 && places.len() < 3 {
+        k -= 1
+        if !out[k].is_price() { places.push(k) }
+    }
+    if places.len() < 3 { return false }
+    let .Number(high) = out[places[0]].kind else { return false }
+    let .Number(low) = out[places[2]].kind else { return false }
+    out[places[1]].kind is .Op(.Minus) && low < high
+}
+
+/// The first piece after p that is no word.
+fn Reader.after_words(r: Reader, p: u64) -> Option<u64> {
+    for k in p + 1..r.raws.len() { if !(r.raws[k].piece is .Word) { return .Some(k) } }
+    .None
+}
+
+/// Some words in a row as one text, a space between them.
+fn Reader.joined(r: Reader, p: u64, count: u64) -> str {
+    let out = r.raws[p].text.clone()
+    for k in p + 1..p + count { out.push(" "); out.push(r.raws[k].text) }
+    out
+}
+
+/// Whether the words at p start with a phrase of the parser.
+fn Reader.says(r: Reader, p: u64, count: u64, phrase: str) -> bool {
+    let k: u64 = 0
+    for word in std.text.split(phrase, " ") {
+        if k == count || r.raws[p + k].low != word { return false }
+        k += 1
+    }
+    true
+}
+
+/// Reads the word at p, and the words after it when they form one name. Gives how many it used.
+fn Reader.words(mut r: Reader, names: Names, p: u64, mut out: Vec<Token>) -> u64 {
+    let count: u64 = 1
+    while count < 6 && p + count < r.raws.len() && r.raws[p + count].piece is .Word { count += 1 }
+    let low = r.raws[p].low.clone()
+    let text = r.raws[p].text.clone()
+    let (from, to) = (r.raws[p].from, r.raws[p].to)
+    let after_number = p > 0 && r.raws[p - 1].piece is .Number(_, _)
+
+    // A name the sheet gave an amount, longest first: "monthly rent". Not straight after a number,
+    // where a word is the number's unit: "5 hours".
+    if !after_number && names.starts(low) {
+        let words = [r.raws[k].low.clone() for k in p..p + count]
+        if names.longest(words.view_of()) is .Some(found) {
+            let used = found.words.len()
+            let stop = r.raws[p + used - 1].to
+            r.colour(from, stop, .Variable)
+            let at = r.glyphs[from].unit.to_u64()
+            r.named.push(NamedSpan { at, len: r.glyphs[stop].unit.to_u64() - at, amount: found.amount.clone() })
+            if found.line is .Some(line) { r.uses.push(line) }
+            out.push(Token { kind: .Value(found.amount.clone()) })
+            return used
+        }
+    }
+    if in_op_phrase(low) {
+        for (phrase, op) in OP_PHRASES {
+            if !r.says(p, count, phrase) { continue }
+            let used = std.text.split(phrase, " ").len()
+            out.push(Token { kind: .Op(op), text: r.joined(p, used) })
+            r.colour(from, r.raws[p + used - 1].to, .Op)
+            return used
+        }
+    }
+    // A unit the definition sheet made: "3 sprints".
+    if names.unit(low) is .Some(unit) {
+        if !unit.dims.is_none() {
+            out.push(Token { kind: .Unit(unit) })
+            r.colour(from, to, .Unit)
+            return 1
+        }
+        // "1 dozen = 12" is a number of its own: "2 dozen" is 24.
+        if after_number && last_number(out.view_of()) is .Some(value) {
+            replace_last(mut out, .Number(value * unit.scale))
+        } else {
+            out.push(Token { kind: .Number(unit.scale) })
+        }
+        r.colour(from, to, .Number)
+        return 1
+    }
+    // Units and currency names, longest first: "degrees celsius", "pounds sterling", "sq ft".
+    let n = std.num.min(LONGEST_NAME, count)
+    while n > 0 {
+        let name = if n == 1 { text.clone() } else { lowered(r.joined(p, n)) }
+        let unit = if code_of_word(if n == 1 { low } else { name }) is .Some(code) { Unit.money(code) }
+            else if Unit.find(name) is .Some(found) { found }
+            else { n -= 1; continue }
+        out.push(Token { kind: .Unit(unit) })
+        r.colour(from, r.raws[p + n - 1].to, .Unit)
+        return n
+    }
+    // ISO codes: "USD", and the everyday ones in lower case: "usd".
+    if text.len() == 3 && (is_iso_code(text) || is_everyday_code(text)) {
+        out.push(Token { kind: .Unit(Unit.money(text.upper())), lead: !r.is_behind(p) })
+        r.colour(from, to, .Unit)
+        return 1
+    }
+    // "1.2 million", "5 M", "2 bn"
+    let value = r.plain_number_before(p, out.view_of())
+    if value is .Some(number) {
+        let scale = scale_word(low) ?? (if text == "M" { 1e6 } else if text == "B" { 1e9 } else { 0.0 })
+        if scale != 0.0 {
+            replace_last(mut out, .Number(number * scale))
+            r.colour(from, to, .Number)
+            return 1
+        }
+    }
+    if is_percent_word(low) {
+        if value is .Some(number) { replace_last(mut out, .Percent(number / 100.0)) } else { out.push(Token { kind: .PercentSign }) }
+        r.colour(from, to, .Op)
+        return 1
+    }
+    if r.is_name_x(p, text, out.view_of()) {
+        r.remarks.push(out.len())
+        r.colour(from, to, .Word)
+        return 1
+    }
+    if op_word(low) is .Some(op) {
+        out.push(Token { kind: .Op(op), x: low == "x", text })
+        r.colour(from, to, .Op)
+        return 1
+    }
+    if KEYWORDS.lookup(low) is .Some(word) {
+        r.keywords.push(KeywordSpan { token: out.len(), from, to })
+        out.push(Token { kind: .Word(word) })
+        r.colour(from, to, .Op)
+        return 1
+    }
+    // A word before "/" and a unit is a unit of its own: "3 operations/second".
+    if p + 2 < r.raws.len() && r.raws[p + 1].piece is .Op(.Divide) && r.raws[p + 2].piece is .Word && Unit.is_named(r.raws[p + 2].text) {
+        out.push(Token { kind: .Custom(r.typed(from, to)) })
+        r.colour(from, to, .Unit)
+        return 1
+    }
+    // "$$180/night": a word that is no unit only says what the price is for.
+    let size = out.len()
+    if size > 1 && out[size - 1].kind is .Op(.Divide) && (out[size - 2].is_number() || out[size - 2].is_price())
+        && !is_range(out.view_of()) && !r.divides_later(names, p) { out.truncate(size - 1) }
+    // Any other word is a comment.
+    r.remarks.push(out.len())
+    r.colour(from, to, .Word)
+    1
+}
+
+/// The plain number right before the word at p, when it is still the last token.
+fn Reader.plain_number_before(r: Reader, p: u64, out: [Token]) -> Option<f64> {
+    if p == 0 { return .None }
+    let .Number(value, .Plain) = r.raws[p - 1].piece else { return .None }
+    let last = last_number(out)?
+    if last == value { .Some(value) } else { .None }
+}
+
+/// An X that is a name and no times.
+fn Reader.is_name_x(r: Reader, p: u64, text: str, out: [Token]) -> bool {
+    if text != "X" && text != "x" { return false }
+    let .Some(after) = r.after_words(p) else { return false }
+    match r.raws[after].piece {
+        // The X of "iPhone X + $$50": nothing comes after it to multiply by.
+        .Op(op) => text == "X" && (op == Op.Plus || op == Op.Times || op == Op.Divide
+            || op == Op.Minus && r.is_spaced(r.raws[after].from, r.raws[after].to) && r.is_named(p) && out.any({ token => token.is_number() }))
+        // Nor does anything come before it to multiply: "iPhone X $$999", "tickets x $$45".
+        .Sign(_) => p > 0 && out.is_empty()
+        _ => false
+    }
+}

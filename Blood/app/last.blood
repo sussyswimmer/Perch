@@ -1,0 +1,53 @@
+/// The end of Perch: what is not saved yet still is, and nobody can hold it up.
+namespace perch
+
+/// How often the workers are looked at before Perch ends without them, 20 ms apart. Those with the files get
+/// five seconds: one of them can wait minutes for an app that does not answer, or for a question of macOS.
+const FILE_LOOKS: u64 = 250
+/// The jobs that take long get half a second: a shortcut or a script of the person's own goes on by itself.
+const LAST_LOOKS: u64 = 25
+
+/// How often Perch still looks whether the others are done.
+struct Patience { looks: u64 }
+
+/// Waits a moment for the next look. False when there was the last one.
+fn Patience.holds(mut p: Patience) -> bool needs { std.tasks.Tasks } {
+    if p.looks == 0 { return false }
+    p.looks -= 1
+    std.tasks.sleep(std.time.millis(20)) catch { _ => {} }
+    true
+}
+
+/// Whether a job writes down what the person made or wants gone. Everything else has no use once Perch ends.
+/// The layout is not among them: its keeper knows by itself what is not on the disk yet.
+fn saves(job: Job) -> bool {
+    match job {
+        .Notes(.Save { .. }) | .Settings(.SaveOwn { .. }) | .Settings(.Export { .. }) | .Clocks(.WriteFile { .. }) => true
+        .Outside(.WriteUsage { .. }) | .Music(.Write { .. }) | .Notch(.Save { .. }) => true
+        .Shots(.Save { .. }) | .Shots(.Keep { .. }) | .Paper(.Save { .. }) | .Paper(.SaveBeside { .. }) | .Paper(.Write { .. }) => true
+        .Clips(.Save { .. }) | .Clips(.SaveSnippets { .. }) | .Clips(.KeepPicture { .. }) | .Clips(.Remove { .. }) | .Clips(.WriteExport { .. }) => true
+        // What the person said, and the key they took back.
+        .Hand(.RemoveFile { .. }) | .Hand(.DropKey { .. }) => true
+        // What Perch changes of macOS, with the record of how it was.
+        .Tweaks(.Hold { .. }) => true
+        // The day of the last look at the updates. What the cleaner moves is not among them: what has not begun when
+        // Perch ends stays where it is.
+        .Sweeper(.Errand { order, .. }) => order.errand is .KeepWeekly
+        // The copy an update replaced, in a folder of macOS. It is asked for once.
+        .Welcome(.RemoveOld { .. }) => true
+        // Files of the person's own on their way.
+        .Tweaks(.Do(what)) => what is .Export { .. } | .Import { .. } | .Move { .. } | .PasteFile { .. }
+        .Tweaks(.DoIn { what, .. }) => what is .MakeFile(_) | .MoveIn { .. } | .Invite { .. } | .PutAway { .. }
+        _ => false
+    }
+}
+
+/// What stands behind a job that does not end is taken from its worker, and what saves something is done
+/// here, in its order.
+fn write_rest(jobs: std.sync.Channel<Job>, write: |Job|) {
+    let rest: Vec<Job> = []
+    let _ = std.sync.Channel.drain(jobs, mut rest)
+    for job in rest { if saves(job) { write(job) } }
+}
+
+fn save_rest(jobs: std.sync.Channel<Job>, box: mac.Inbox) needs { Worker, std.Unsafe } { write_rest(jobs, { job => perform(job, box, { move _m => }) }) }

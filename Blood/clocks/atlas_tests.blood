@@ -1,0 +1,7 @@
+namespace clocks
+
+test "loads_the_zones_of_this_machine" {
+    let a = provide { std.sys.SystemFs } { load_atlas() }
+    assert a.zones.len() > 300
+    assert a.offset("Asia/Tokyo", 1_794_561_600) == .Some(32_400)
+}

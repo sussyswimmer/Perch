@@ -1,0 +1,52 @@
+/// Numbers, the order of names, and JSON laid out. The expected texts are those of the Swift app.
+namespace launcher
+
+priv fn shown(value: f64) -> str { almanac.show_number(value, almanac.NumberStyle {}) }
+
+priv const SHOWN: [(f64, str); 12] = [
+    (1234567.891, "1,234,567.89"), (100.135, "100.14"), (100.0, "100"), (12.0, "12"), (0.1, "0.1"), (0.1234567, "0.123457"), (-1234.5, "-1,234.5"), (999.995, "1,000")
+    (99.9999999, "100"), (1e15, "1,000,000,000,000,000"), (1e21, "1,000,000,000,000,000,000,000"), (1000.0, "1,000")
+]
+
+test "a number has two decimals from a hundred up, and six below" {
+    for (value, text) in SHOWN { assert shown(value) == text }
+}
+
+test "halves go to the even digit" {
+    assert shown(100.125) == "100.12"
+    assert shown(0.0000005) == "0"
+    assert shown(0.0000015) == "0.000002"
+}
+
+test "numbers that are none" {
+    assert shown(0.0) == "0"
+    assert shown(-0.0) == "-0"
+    assert shown(-0.0000001) == "-0"
+    assert shown(f64.INFINITY) == "+∞"
+    assert shown(-f64.INFINITY) == "-∞"
+    assert shown(f64.NAN) == "NaN"
+}
+
+test "a number is written as the place writes it" {
+    assert almanac.show_number(-1234567.5, almanac.NumberStyle { decimal: ",", grouping: ".", minus: "−" }) == "−1.234.567,5"
+}
+
+test "names are sorted by the numbers in them" {
+    for (a, b) in [("a2", "a10"), ("a2", "a02"), ("a", "A"), ("é", "f"), ("file 9.txt", "file 10.txt"), ("", "a"), ("a", "a "), ("_a", "a"), ("ä", "Z")] {
+        assert natural_order(a, b) == Ordering.Less
+        assert natural_order(b, a) == Ordering.Greater
+        assert natural_order(a, a) == Ordering.Equal
+    }
+}
+
+priv fn tidy(text: str) -> str { tidy_json(text, { a, b => natural_order(a, b) }) ?? "none" }
+
+test "JSON is laid out with its names in order" {
+    for (text, out) in [
+        ("[]", "[\n\n]"), ("{}", "{\n\n}"), ("1", "1"), ("\"x\"", "\"x\""), ("[1,2.50,1e3,-0]", "[\n  1,\n  2.5,\n  1000,\n  0\n]"), ("[12345678901234567890]", "[\n  12345678901234567890\n]")
+        (r#"{"a":1,"a":2}"#, "{\n  \"a\" : 2\n}"), (r#"{"10":null,"9":true}"#, "{\n  \"9\" : true,\n  \"10\" : null\n}"), ("[1,]", "[\n  1\n]"), ("\u{FEFF}[1]", "[\n  1\n]")
+        (r#"{"a":"\u0041\n\"/"}"#, "{\n  \"a\" : \"A\\n\\\"/\"\n}"), (r#"{"k":{"z":1,"y":[]}}"#, "{\n  \"k\" : {\n    \"y\" : [\n\n    ],\n    \"z\" : 1\n  }\n}")
+    ] { assert tidy(text) == out }
+    for text in ["", "{a:1}", "[1] x", "[1", "{\"a\"}", "nul", "[01]", "\"\n\""] { assert tidy(text) == "none" }
+    assert tidy("[".repeat(100000)) == "none"
+}

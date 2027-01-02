@@ -1,0 +1,63 @@
+/// The seat of this Mac: what is sent, what comes back, and the file. A throwaway key pair signs the
+/// receipts here, and the key in the texts is made up.
+namespace welcome_mac
+
+const MADE_UP: str = "PERCH-TEST1"
+priv const MAC: str = "0123456789abcdef0123456789abcdef"
+priv const NOW: f64 = 1_800_000_000.0
+
+priv fn signer() -> str needs { crypto.Crypto } {
+    let public = crypto.Crypto.ed25519_public_key([7u8; 32]) catch { _ => return "" }
+    std.enc.base64_str(public[0..32], .Standard)
+}
+
+priv fn base64url(data: [u8]) -> str {
+    std.text.replace(std.text.replace(std.text.replace(std.enc.base64_str(data, .Standard), "+", "-"), "/", "_"), "=", "")
+}
+
+/// A receipt for this Mac that lasts 30 days.
+priv fn receipt() -> str needs { crypto.Crypto } {
+    let payload = std.bytes.of_str("{\"v\":1,\"lic\":\"TEST\",\"name\":\"Zoë\",\"dev\":\"$MAC\",\"iat\":1800000000,\"until\":1802592000,\"exp\":null}")
+    let signature = crypto.Crypto.ed25519_sign([7u8; 32], payload.view_of()) catch { _ => return "" }
+    "${base64url(payload.view_of())}.${base64url(signature[0..64])}"
+}
+
+priv fn seat(root: str) -> Seat { Seat { device: MAC, model: "Mac15,12", file: "$root/license.json" } }
+
+test "the server hears the key, the stand-in for this Mac and its kind, and nothing else" {
+    let sent = seat("/tmp").request(.Activate, MADE_UP)
+    assert sent.method == "POST" && sent.url == license.ADDRESS && sent.private
+    let body = std.text.from_utf8(sent.body) ?? ""
+    assert body == license.request_body(.Activate, MADE_UP, MAC, "Mac15,12") && body.contains(MAC)
+    assert !sent.url.contains(MADE_UP) && !sent.headers.any({ h => h.1.contains(MADE_UP) })
+}
+
+test "an answer that did not come in full is none" {
+    let text = std.bytes.of_str("{\"error\":\"devices\"}")
+    assert what_came(mac_system.Fetched {}) is .Unreachable
+    assert what_came(mac_system.Fetched { status: 200, body: text.clone(), trouble: .Some(mac_system.Trouble { code: mac_system.TIMED_OUT, text: "" }) }) is .Unreachable
+    assert what_came(mac_system.Fetched { status: 403, body: text.clone() }) == (license.Answer.Refused { error: "devices" })
+}
+
+test "the receipt is read from the file, a lock in the settings is believed, and a damaged file locks" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live } {
+        let root = "/tmp/perch-seat-${std.sys.Clock.now()}"
+        std.sys.Fs.make_dir_all(root) catch { _ => {} }
+        let (at, sign) = (seat(root), provide { crypto.Unaudited } { signer() })
+        let p = prefs.Table.new()
+        assert !at.read_as(p, sign, NOW).unlocked()
+        let text = "{\"key\":\"$MADE_UP\",\"receipt\":\"${provide { crypto.Unaudited } { receipt() }}\",\"checkedAt\":1800000000}"
+        std.sys.Fs.write(at.file, std.bytes.of_str(text)) catch { _ => {} }
+        assert at.read_as(p, sign, NOW).unlocked() && !at.read_as(p, license.SIGNER, NOW).unlocked()
+        let other = Seat { device: "ffffffffffffffffffffffffffffffff", ..at.clone() }
+        assert !other.read_as(p, sign, NOW).unlocked() && !at.read_as(p, sign, NOW + 40.0 * 86400.0).unlocked()
+        p.set_word(prefs.Word { key: license.LOCK_MARK, fallback: "" }, "Turned off.")
+        let locked = at.read_as(p, sign, NOW)
+        assert !locked.unlocked() && locked.notice == .Some("Turned off.")
+        std.sys.Fs.write(at.file, std.bytes.of_str("{\"key\":")) catch { _ => {} }
+        assert !at.read_as(prefs.Table.new(), sign, NOW).unlocked()
+        at.remove()
+        assert !(std.sys.Fs.exists(at.file) catch { _ => true })
+        std.sys.Fs.remove_tree(root) catch { _ => {} }
+    }
+}

@@ -1,0 +1,42 @@
+/// The field for an API key: a small window of macOS, because only macOS has a field that hides what
+/// is typed and keeps other programs from reading along. The key goes from there into the Keychain,
+/// and no message, job or setting ever holds it.
+namespace assistant_mac
+
+pub extern service Secrets { @objc_class("NSSecureTextField") fn cls() -> objc.ObjcClass }
+
+priv const FIELD_W: f64 = 300.0
+priv const FIELD_H: f64 = 24.0
+priv const FIRST_BUTTON: i64 = 1000
+
+/// Whether the key was saved. Nothing when the person cancelled or typed nothing.
+fn take_key(provider: assistant.Provider) -> Option<bool> needs { Loop } {
+    mac.pooled() {
+        let words = "${provider.title()} API key"
+        let alert = mac.Class.fresh(mac_menus.Asking.cls())
+        defer mac.Value.release(alert)
+        // The calm look: nothing is about to be lost.
+        mac_menus.Asking.set_style(alert, 1)
+        if mac.ns(words) is .Some(t) { mac_menus.Asking.set_title(alert, t) }
+        if mac.ns("It is kept in the Keychain on this Mac.") is .Some(t) { mac_menus.Asking.set_detail(alert, t) }
+        for title in ["Save", "Cancel"] { if mac.ns(title) is .Some(t) { let _ = mac_menus.Asking.add_button(alert, t) } }
+
+        let field = mac_menus.Asking.view(mac_menus.Basic.alloc(Secrets.cls()), objc.CgRect.new(0.0, 0.0, FIELD_W, FIELD_H))
+        if mac.ns(words) is .Some(t) { mac_menus.Asking.set_hint(field, t) }
+        mac_menus.Asking.set_extra(alert, field)
+        mac_menus.Asking.layout(alert)
+        mac_menus.Asking.set_first(mac_menus.Asking.window(alert), field)
+        mac.Value.release(field)
+
+        mac_menus.activate_perch()
+        let yes = mac_menus.Asking.run(alert) == FIRST_BUTTON
+        let typed = mac.str_of(mac_menus.Asking.text(field)).trim().clone()
+        if mac.ns("") is .Some(none) { mac_menus.Asking.set_text(field, none) }
+        if !yes || typed == "" { return .None }
+
+        let saved = mac_system.save_secret(assistant.KEYS, provider.account(), typed, provider.key_label())
+        // A key that was pasted in does not stay on the clipboard.
+        if saved && (mac_screen.board_text(.Clipboard) ?? "").trim() == typed { let _ = mac_screen.clear_board(.Clipboard) }
+        .Some(saved)
+    }
+}

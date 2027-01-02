@@ -1,0 +1,404 @@
+/// The rules of dictation.
+namespace dictate
+
+/// A key that was down for less is a tap, and the take goes on without it.
+pub const TAP: f64 = 0.3
+/// The pill waits this long, so that a shortcut with the key shows nothing.
+pub const SHOW_AFTER: f64 = 0.25
+/// Less than this holds no words: a third of a second at 16 kHz.
+pub const FEWEST_SAMPLES: u64 = 4_800
+/// The longest take.
+pub const LONGEST: f64 = 600.0
+/// "Done" stays this long.
+priv const DONE_STAYS: f64 = 0.8
+/// The pill has sunk after this.
+priv const SINKS: f64 = 0.4
+/// From the windows to the pill in them: one picture.
+priv const RISES: f64 = 0.016
+
+pub const MICROPHONE_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Key { key, microphone } => {
+            s.stand.microphone = microphone
+            match key {
+                .Pressed => s.press(p, w, mut out)
+                .Released => s.release(p, w, mut out)
+                // A hands-free take goes on through keys and clicks.
+                .Interrupted => { s.pressed_at = 0.0; if !s.hands_free { s.cancel(w, mut out) } }
+                .Enter => s.finish(w, mut out)
+                .Cancel => s.cancel(w, mut out)
+            }
+        }
+        .Stand(stand) => s.look_at(stand, w, mut out)
+        .SwitchedOn(stand) => {
+            s.look_at(stand, w, mut out)
+            if stand.trusted { s.go_on(false, mut out) } else {
+                out.push(.Question(film.Question {
+                    title: "Perch needs Accessibility for this"
+                    detail: "Dictation listens for its key while you work in other apps and types what you said into them, and macOS allows that only with Accessibility."
+                    answers: [
+                        film.Answer { title: "Continue", msg: .Some(.Onward { trust: true }) }
+                        film.Answer { title: "Not Now", msg: .Some(.Onward { trust: false }) }
+                    ]
+                }))
+            }
+        }
+        .Onward { trust } => s.go_on(trust, mut out)
+        // A key that is let go now is never seen.
+        .Away => if s.phase == .Listening { out.push(.ResetKey); s.cancel(w, mut out) }
+        .LeftOnClipboard { count } => {
+            out.push(.Shared(.Publish(.OwnCopy(count))))
+            out.push(.Shared(world.left_on_clipboard("dictation")))
+        }
+        .NotStarted { take, why } => if take == s.take && s.phase == .Listening {
+            s.quiet()
+            s.phase = .Idle
+            s.hide(0.0, w)
+            out.push(notice("mic.slash", "Dictation", why, 4.0))
+        }
+        .Loud(loudness) => if s.phase == .Listening { s.level = s.level * 0.6 + std.num.min(1.0, loudness.max(0.0).sqrt() * 2.2) * 0.4 }
+        // The rest of the take would be silence.
+        .MicrophoneChanged { take } => if take == s.take && s.phase == .Listening {
+            s.cancel(w, mut out)
+            out.push(notice("mic.slash", "Dictation", "The microphone changed. Hold the key again", 3.0))
+        }
+        .Recorded { take, samples, file, trouble } => s.recorded(take, samples, file, trouble, p, w, mut out)
+        .HelperBroken { child, why } => {
+            if why == HELPER_MISSING { s.stand.helper = false }
+            let steps: Vec<Step> = []
+            s.listener.broken(child, why, mut steps)
+            s.follow(move steps, p, w, mut out)
+        }
+        .HelperSaid { child, bytes, trusted } => {
+            s.stand.trusted = trusted
+            let steps: Vec<Step> = []
+            s.listener.heard(child, bytes, w.now(), mut steps)
+            s.follow(move steps, p, w, mut out)
+        }
+        .HelperGone { child } => {
+            let steps: Vec<Step> = []
+            s.listener.gone(child, mut steps)
+            s.follow(move steps, p, w, mut out)
+        }
+        .HelperWasGone { child } => {
+            let steps: Vec<Step> = []
+            s.listener.was_gone(child, w.now(), mut steps)
+            s.follow(move steps, p, w, mut out)
+        }
+        .Tick => s.tick(p, w, mut out)
+        .Beat => if s.phase == .Listening {
+            // Also when the key was let go unseen: the microphone goes off and the words are written.
+            if w.now() - s.started_at > LONGEST { out.push(.ResetKey); s.finish(w, mut out) } else { out.push(.Listen) }
+        }
+        .Dressed => s.dressed = s.pill.up
+        .Sight(there) => { s.sight = there; if there { out.push(.Look) } }
+        .Look => out.push(.Look)
+
+        .Fetch => if !s.model.is_busy() { out.push(.Room) }
+        .Room { free } => if !s.model.is_busy() {
+            s.run += 1
+            if no_room(free, w) is .Some(why) { s.model = .Failed(why) } else {
+                s.model = .Downloading(0.0)
+                out.push(.Download { run: s.run })
+            }
+        }
+        .Progress { run, share } => if run == s.run && s.model is .Downloading(_) { s.model = .Downloading(std.num.min(share, 1.0)) }
+        .Checking { run } => if run == s.run && s.model is .Downloading(_) { s.model = .Checking }
+        .InPlace { run } => if run == s.run && s.model.is_busy() {
+            s.model = .Preparing
+            s.ask_helper(.Fetched { run }, "", p, w, mut out)
+        }
+        .NotFetched { run, why } => if run == s.run && s.model.is_busy() { s.model = .Failed(why) }
+        .FetchCancelled { run } => if run == s.run && s.model.is_busy() { s.model = .Missing }
+        .CancelFetch => if s.model is .Downloading(_) { out.push(.StopDownload { run: s.run }) }
+        .Remove => if !s.model.is_busy() {
+            s.stop_helper(p, w, mut out)
+            out.push(.RemoveModel)
+            s.model = .Missing
+            s.stand.installed = false
+        }
+
+        .Turn(on) => out.push(.Shared(.Set(prefs.turn(prefs.DICTATION_ENABLED, on))))
+        .KeyMenu => out.push(.Menu([film.checked(title, name == key_of(p), .SetKey(name.clone())) for (name, title) in KEYS]))
+        .SetKey(name) => out.push(.Shared(.Set(prefs.word(prefs.DICTATION_KEY, name))))
+        .AskMicrophone => out.push(.AskMicrophone)
+        .OpenMicrophone => out.push(.Shared(.OpenAddress(MICROPHONE_SETTINGS)))
+        .AskTrust => out.push(.AskTrust)
+        .OpenAddress(address) => out.push(.Shared(.OpenAddress(address)))
+        .OpenLicense => out.push(.OpenLicense)
+
+        .WarmUp => if s.model == .Ready { s.ask_helper(.Nobody, "", p, w, mut out) }
+        .Hear { name, file } => s.ask_helper(.Other { name }, file, p, w, mut out)
+    }
+    // With dictation off and Swoop not listening nothing needs the helper, except the first try of a new model.
+    if s.listener.runs() && !is_on(p) && !swoop_hears(p) && s.model != .Preparing { s.stop_helper(p, w, mut out) }
+}
+
+priv fn notice(symbol: str, title: str, detail: str, seconds: f64) -> Ask {
+    .Shared(.Tell { source: "dictation", symbol: symbol.clone(), title: title.clone(), detail: detail.clone(), seconds })
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started => { s.was_on = is_on(p); out.push(.Look) }
+        .Settings => {
+            let on = is_on(p)
+            if on && !s.was_on { s.free_the_key(p, mut out); out.push(.LookSwitchedOn) }
+            if !on { s.cancel(w, mut out) }
+            s.was_on = on
+        }
+        // The words go to the app that comes to the front, and the pill says so.
+        .Front => if s.phase != .Idle && w.front_app() is .Some(_) { s.target = front(w) }
+        // Without a password to unlock it, a Mac that wakes up would go on recording with nobody there.
+        .Locked | .Sleep => if s.phase == .Listening { out.push(.ResetKey); s.cancel(w, mut out) }
+        .Displays => s.dressed = false
+        _ => {}
+    }
+}
+
+/// The key of the window ring would open the ring too: dictation takes one that is free.
+priv fn State.free_the_key(s: State, p: prefs.Table, mut out: Vec<Ask>) {
+    let ring = p.word(prefs.RING_TRIGGER)
+    if !p.flag(prefs.RING_ENABLED) || ring != p.word(prefs.DICTATION_KEY) { return }
+    for name in ["rightCommand", "rightOption", "rightControl", "function"] {
+        if name != ring { out.push(.Shared(.Set(prefs.word(prefs.DICTATION_KEY, name)))); return }
+    }
+}
+
+/// The rest of what the switch asks for, after the question.
+priv fn State.go_on(s: State, trust: bool, mut out: Vec<Ask>) {
+    if trust { out.push(.AskTrust) }
+    if s.stand.microphone == .NotAsked { out.push(.AskMicrophone) }
+    if s.model == .Missing { out.push(.Shared(.Settings { pane: "dictation" })) }
+}
+
+priv fn State.look_at(mut s: State, stand: Stand, w: world.World, mut out: Vec<Ask>) {
+    s.stand = stand.clone()
+    if !s.known {
+        s.known = true
+        if !s.model.is_busy() { s.model = if stand.installed { .Ready } else { .Missing } }
+    }
+    // Without Accessibility the key is not seen any more, and the take would never end.
+    if !stand.trusted { s.cancel(w, mut out) }
+}
+
+priv fn front(w: world.World) -> Option<Target> {
+    let .Some(app) = w.front_app() else { return .None }
+    .Some(Target { pid: app.pid, name: if app.name == "" { "This app" } else { app.name.clone() }, path: app.path.clone() })
+}
+
+// The take.
+
+priv fn State.press(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !is_on(p) { return }
+    // Hands-free: a clean press of the key, let go again, ends the take as Return does.
+    if s.phase == .Listening && s.hands_free { s.pressed_at = w.now(); return }
+    if s.phase != .Idle { return }
+    s.pressed_at = w.now()
+    s.take += 1
+    if s.model != .Ready || s.stand.microphone != .Allowed { return }
+    s.hands_free = false
+    s.written = false
+    s.target = front(w)
+    s.started_at = w.now()
+    s.level = 0.0
+    s.phase = .Listening
+    s.show_at = w.now() + SHOW_AFTER
+    out.push(.Record { take: s.take })
+    // The model is loaded while the person speaks.
+    s.ask_helper(.Nobody, "", p, w, mut out)
+}
+
+priv fn State.release(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.pressed_at == 0.0 { return }
+    let held = w.now() - s.pressed_at
+    s.pressed_at = 0.0
+    if s.phase != .Listening {
+        // Nothing was recorded. A tap passes, a hold says why.
+        if held >= TAP && is_on(p) && s.phase == .Idle { s.explain(mut out) }
+        return
+    }
+    if !s.hands_free && held < TAP {
+        s.hands_free = true
+        s.show(w)
+        return
+    }
+    s.finish(w, mut out)
+}
+
+/// The take ends, and what was said is going to be written.
+priv fn State.finish(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if s.phase != .Listening { return }
+    s.pressed_at = 0.0
+    s.phase = .Stopping
+    s.show_at = 0.0
+    s.started_at = 0.0
+    out.push(.Finish { take: s.take })
+}
+
+/// The take is thrown away.
+priv fn State.cancel(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.pressed_at = 0.0
+    if s.phase != .Listening { return }
+    out.push(.Drop)
+    s.quiet()
+    s.phase = .Idle
+    s.hide(0.0, w)
+}
+
+priv fn State.quiet(mut s: State) {
+    s.hands_free = false
+    s.level = 0.0
+    s.started_at = 0.0
+    s.show_at = 0.0
+}
+
+priv fn State.recorded(mut s: State, take: u64, samples: u64, file: str, trouble: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if take != s.take || s.phase != .Stopping {
+        if file != "" { out.push(.RemoveFile { file: file.clone() }) }
+        return
+    }
+    s.level = 0.0
+    if samples < FEWEST_SAMPLES {
+        if file != "" { out.push(.RemoveFile { file: file.clone() }) }
+        s.quiet()
+        s.phase = .Idle
+        s.hide(0.0, w)
+        return
+    }
+    s.phase = .Writing
+    if trouble != "" { s.wrote(Answer.failure(trouble), p, w, mut out); return }
+    s.file = file.clone()
+    s.ask_helper(.Take { take }, file, p, w, mut out)
+}
+
+/// The helper has read the take, or not.
+priv fn State.wrote(mut s: State, answer: Answer, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.file != "" { out.push(.RemoveFile { file: std.mem.replace(mut s.file, "") }) }
+    s.hands_free = false
+    s.phase = .Idle
+    // Switched off, or Accessibility taken away, while the words were written: nothing is typed.
+    if !is_on(p) || !s.stand.trusted { s.hide(0.0, w); return }
+    if !answer.ok {
+        s.hide(0.0, w)
+        out.push(notice("exclamationmark.triangle", "Dictation", answer.error.clone() ?? "The words could not be written.", 4.0))
+        return
+    }
+    let words = answer.text.clone() ?? ""
+    if words == "" {
+        s.hide(0.0, w)
+        out.push(notice("waveform", "Dictation", "No words were heard", 2.5))
+        return
+    }
+    out.push(.Put { text: words })
+    s.written = true
+    s.hide(DONE_STAYS, w)
+}
+
+/// A hold that recorded nothing, and why.
+priv fn State.explain(s: State, mut out: Vec<Ask>) {
+    match s.model {
+        .Ready => {}
+        .Downloading(_) | .Checking | .Preparing => {
+            out.push(notice("arrow.down.circle", "Dictation", "The speech model is still on its way", 3.0))
+            return
+        }
+        .Missing | .Failed(_) => {
+            out.push(notice("arrow.down.circle", "Dictation needs its speech model", "Download it in Settings, Dictation", 4.0))
+            out.push(.Shared(.Settings { pane: "dictation" }))
+            return
+        }
+    }
+    match s.stand.microphone {
+        .NotAsked => out.push(.AskMicrophone)
+        .Allowed => {}
+        .Refused => {
+            out.push(notice("mic.slash", "Perch may not use the microphone", "Allow it in System Settings, Privacy & Security, Microphone", 5.0))
+            out.push(.Shared(.OpenAddress(MICROPHONE_SETTINGS)))
+        }
+    }
+}
+
+// The pill.
+
+priv fn State.show(mut s: State, w: world.World) {
+    s.show_at = 0.0
+    s.pill.up = true
+    s.pill.hide_at = 0.0
+    s.pill.gone_at = 0.0
+    if !s.pill.seen { s.pill.rise_at = w.now() + RISES }
+}
+
+priv fn State.hide(mut s: State, after: f64, w: world.World) {
+    s.show_at = 0.0
+    s.pill.rise_at = 0.0
+    s.pill.gone_at = 0.0
+    if after > 0.0 { s.pill.hide_at = w.now() + after } else { s.sink(w) }
+}
+
+priv fn State.sink(mut s: State, w: world.World) {
+    s.pill.hide_at = 0.0
+    s.pill.seen = false
+    s.pill.gone_at = if s.pill.up { w.now() + SINKS } else { 0.0 }
+}
+
+priv fn is_due(at: f64, w: world.World) -> bool { at != 0.0 && w.now() >= at }
+
+priv fn State.tick(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if is_due(s.show_at, w) { if s.phase == .Listening { s.show(w) } else { s.show_at = 0.0 } }
+    else if is_due(s.pill.rise_at, w) { s.pill.rise_at = 0.0; s.pill.seen = true }
+    else if is_due(s.pill.hide_at, w) { s.sink(w) }
+    else if is_due(s.pill.gone_at, w) {
+        s.pill.gone_at = 0.0
+        s.pill.up = false
+        s.dressed = false
+    }
+    let steps: Vec<Step> = []
+    s.listener.look(w.now(), mut steps)
+    s.follow(move steps, p, w, mut out)
+}
+
+/// When the next thing is due, or 0.
+fn State.due(s: State) -> f64 {
+    let first: f64 = 0.0
+    for at in [s.show_at, s.pill.rise_at, s.pill.hide_at, s.pill.gone_at, s.listener.due()] { if at != 0.0 && (first == 0.0 || at < first) { first = at } }
+    first
+}
+
+// The helper.
+
+/// Asks for the model, and for the words of the recording `file` when there is one.
+priv fn State.ask_helper(mut s: State, asker: Asker, file: str, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let steps: Vec<Step> = []
+    let models = model_folder(w.dir)
+    if file == "" { s.listener.load(asker, models, w.now(), mut steps) } else { s.listener.read(asker, models, file, w.now(), mut steps) }
+    s.follow(move steps, p, w, mut out)
+}
+
+priv fn State.stop_helper(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let steps: Vec<Step> = []
+    s.listener.stop(mut steps)
+    s.follow(move steps, p, w, mut out)
+}
+
+priv fn State.follow(mut s: State, move steps: Vec<Step>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    for step in steps {
+        match step {
+            .Start { child } => out.push(.StartHelper { child })
+            .Send { child, line } => out.push(.SendHelper { child, line: line.clone() })
+            .Stop { child } => out.push(.StopHelper { child })
+            .Answered { asker, answer } => match asker {
+                .Nobody => {}
+                .Fetched { run } => if run == s.run && s.model == .Preparing {
+                    // Without the helper the model is still there, and the settings say what is missing.
+                    s.model = if answer.ok || !s.stand.helper { .Ready } else { .Failed("The model is on this Mac but did not load. ${answer.error.clone() ?? ""}") }
+                }
+                .Take { take } => if take == s.take && s.phase == .Writing { s.wrote(answer, p, w, mut out) }
+                .Other { name } => out.push(.Heard { name: name.clone(), ok: answer.ok, text: answer.text.clone() ?? "", error: answer.error.clone() ?? "" })
+            }
+        }
+    }
+}

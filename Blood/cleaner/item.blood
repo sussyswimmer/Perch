@@ -1,0 +1,66 @@
+/// One row of a scan: a file or a folder that can go to the Trash, or a button.
+namespace cleaner
+
+pub const NEEDS_FULL_DISK_ACCESS: str = "Needs Full Disk Access"
+pub const NEEDS_ADMINISTRATOR: str = "Needs an administrator"
+
+/// `path` and `members` are in the form `standard` gives, so paths compare and print the same
+/// whichever way they were found.
+@derive(Eq, Show)
+pub struct Item {
+    pub path: str
+    pub title: str
+    pub detail: str
+    pub bytes: i64
+    pub chosen: bool
+    pub confidence: Confidence
+    pub category: Category
+    /// Why a row starts unticked. One short line.
+    pub reason: Option<str> = Option.None
+    /// The name of the app the row belongs to, when it is known.
+    pub owner_app: Option<str> = Option.None
+    /// That app's bundle identifier, so the row is skipped if the app opens before the move.
+    pub owner_id: Option<str> = Option.None
+    /// The folder stays and what is in it goes: apps expect their cache folder to be there.
+    pub empties: bool = false
+    /// The files that go when only some of what is in the folder goes, such as old crash reports.
+    pub members: Vec<str> = []
+    /// Set while the row can't be ticked: in use, needs an administrator, needs Full Disk Access.
+    pub locked: Option<str> = Option.None
+    /// Where the app is that the row belongs to, for its icon.
+    pub owner_path: Option<str> = Option.None
+    /// Set for a row that is a button rather than a box.
+    pub action: Option<Action> = Option.None
+    /// When it last changed, for the rows where that matters.
+    pub date: Option<std.time.Timestamp> = Option.None
+}
+
+pub fn Item.id(item: Item) -> str { "${item.category.name()}:${item.path}" }
+
+/// True when the row is a box that can be ticked.
+pub fn Item.selectable(item: Item) -> bool { item.locked.is_none() && item.action.is_none() }
+
+/// What the rows take together.
+pub fn total(rows: [Item]) -> i64 {
+    let sum: i64 = 0
+    for row in rows { sum += row.bytes }
+    sum
+}
+
+/// The rows that are ticked and may go.
+pub fn picked(rows: [Item]) -> Vec<Item> { [r.clone() for r in rows if r.chosen && r.selectable()] }
+
+/// The groups there are rows of, in the order of the rows.
+pub fn groups(rows: [Item]) -> Vec<Category> {
+    let out: Vec<Category> = []
+    for row in rows { if !out.any({ c => c == row.category }) { out.push(row.category) } }
+    out
+}
+
+/// Ticks or unticks the rows with these ids, as the box beside a group does.
+pub fn tick(mut rows: Vec<Item>, ids: [str], chosen: bool) {
+    for i in 0..rows.len() {
+        let id = rows[i].id()
+        if rows[i].selectable() && ids.any({ x => same(x, id) }) { rows[i].chosen = chosen }
+    }
+}

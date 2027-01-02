@@ -1,0 +1,73 @@
+/// What macOS itself does with windows, and who the apps on the lists of the settings are.
+namespace windowing_mac
+
+/// macOS 15 tiles a window that is dragged to an edge. The person can let Perch do that instead, and how
+/// both switches stood is saved first, under the name the Swift app used.
+priv const EDGE_DOMAIN: str = "com.apple.WindowManager"
+const EDGE_KEYS: [str; 2] = ["EnableTilingByEdgeDrag", "EnableTopTilingByEdgeDrag"]
+priv const EDGE_BEFORE: str = "tiling.systemBefore"
+
+/// What these calls need, on any thread.
+pub layer SystemWork = { mac_windows.ForWorkers, mac_system.Facts }
+
+fn has_edge_tiling() -> bool needs { mac_system.Facts } { mac_system.mac_version().reaches(15) }
+
+/// A switch of macOS that nobody touched is on.
+fn edge_switches() -> Vec<bool> needs { SystemWork } { [mac_windows.flag_of(EDGE_DOMAIN, key) ?? true for key in EDGE_KEYS] }
+
+fn look_at_edge() -> windowing.Edge needs { SystemWork } {
+    if !has_edge_tiling() { return windowing.Edge {} }
+    windowing.Edge { exists: true, on: edge_switches().any({ on => on }) }
+}
+
+/// Everything the settings and the tap have to know about macOS.
+fn look() -> windowing.May needs { SystemWork, std.Unsafe } {
+    mac.pooled() {
+        let globe: i64 = match mac_windows.if_kind(mac_windows.setting_of("com.apple.HIToolbox", "AppleFnUsageType"), mac.Value.number_cls()) {
+            .Some(n) => mac.Value.i64_of(n)
+            // Out of the box the key does something.
+            .None => 1
+        }
+        windowing.May { trusted: mac_windows.is_trusted(), edge: look_at_edge(), globe, mine: mac_windows.Shared.me() }
+    }
+}
+
+/// What is saved before the switches go off: nothing when both are off already, so that what was saved
+/// earlier stays.
+fn to_save(now: [bool]) -> bool { now.any({ on => on }) }
+
+/// Switches the tiling of macOS off, or puts both switches back as they were.
+fn set_edge(on: bool) needs { SystemWork } {
+    if !has_edge_tiling() { return }
+    mac.pooled() {
+        let own = mac.defaults()
+        if on {
+            let before = mac_windows.if_kind(mac.saved(own, EDGE_BEFORE), mac.Value.table_cls())
+            for key in EDGE_KEYS {
+                let was = if mac.entry(before, key) is .Some(_) { mac.entry_bool(before, key) } else { true }
+                let _ = mac_windows.set_flag_of(EDGE_DOMAIN, key, .Some(was))
+            }
+            mac.save(own, EDGE_BEFORE, .None)
+            return
+        }
+        let now = edge_switches()
+        if to_save(now) {
+            let before = mac.Value.new_dict(mac.Value.dict_cls())
+            for i in 0..now.len() { if mac.ns(EDGE_KEYS[i]) is .Some(key) { mac.Value.put(before, mac.yes_no(now[i]), key) } }
+            mac.save(own, EDGE_BEFORE, .Some(before))
+        }
+        for key in EDGE_KEYS { let _ = mac_windows.set_flag_of(EDGE_DOMAIN, key, .Some(false)) }
+    }
+}
+
+/// The apps with these ids that are on this Mac.
+fn names_of(ids: [str]) -> Vec<windowing.Named> needs { mac_windows.ForWorkers } {
+    mac.pooled() {
+        let out: Vec<windowing.Named> = []
+        for id in ids {
+            let path = mac_windows.path_of_app(id)
+            if path != "" { out.push(windowing.Named { id: id.clone(), name: mac.shown_name(path), path }) }
+        }
+        out
+    }
+}

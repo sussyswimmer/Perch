@@ -1,0 +1,86 @@
+/// The app, the link and the gap as tiles of the panel. The dock draws its own ones, which can be dragged
+/// out of the bar and grow under the pointer. In the panel they only open what they stand for.
+namespace core
+
+/// A tile in the panel. Every other kind is the same as on the bar.
+fn panel_tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures, mut v: ui.View<Msg>) {
+    let (name, press): (str, Option<Msg>) = match one.kind {
+        .App => if one.path is .Some(path) { (s.dock.name(path), .Some(.Dock(.Open { path: path.clone() }))) } else { ("Choose app", .Some(.Dock(.ChooseApp { id: one.id.clone() }))) }
+        .Link => ("Link: ${film.link_name(one)}", .Some(.Dock(.Follow { id: one.id.clone() })))
+        .Spacer => ("Spacer", .None)
+        _ => return live_tile(s, one, t, pics, mut v)
+    }
+    // An app rests dimmed until it is up.
+    let waits = one.kind == .App && s.dock.is_launching(one.path ?? "")
+    let look = ui.Style { opacity: if waits { 0.45 } else { 1.0 }, pressed_opacity: if press is .Some(_) { .Some(0.6) } else { .None } }
+    let size = ui.Box { w: .Fixed { pt: one.width(t.h).to_f32() }, h: .Fixed { pt: t.h.to_f32() }, style: v.style(look) }
+    v.stack("own", size) { mut v =>
+        // A gap cannot be seen, so it gets an outline while the panel is arranged.
+        let on = film.Tile { preview: t.preview || one.kind == .Spacer && s.notch.editing, ..t.clone() }
+        s.library.draw_piece(one.id, one.clone(), move on, s.world, pics, mut v, { move one, move t, mut v => live_tile(s, one, t, pics, mut v) })
+    }
+    if press is .Some(m) { v.on_click(m.clone()) }
+    v.describe_label(name)
+    if one.kind == .Link { film.tip(mut v, film.address(one.path ?? "") ?? "Click to set the address") }
+}
+
+/// What the menu of such a tile starts with.
+fn State.panel_entries(s: State, one: layout.Tile) -> Vec<film.Entry<dock.Msg>> {
+    let out: Vec<film.Entry<dock.Msg>> = []
+    let id = one.id
+    match one.kind {
+        .App => if one.path is .Some(path) {
+            let runs = s.dock.app(path) is .Some(_)
+            out.push(film.item(if runs { "Show" } else { "Open" }, .Open { path: path.clone() }))
+            if runs {
+                out.push(film.item("Hide", .Hide { path: path.clone() }))
+                out.push(film.item("Quit", .Quit { path: path.clone() }))
+            }
+            out.push(.Line)
+            if s.prefs.flag(prefs.ICONS_ENABLED) {
+                out.push(film.item("Customize Icon…", .CustomizeIcon { path: path.clone() }))
+                if s.dock.own_icons.contains(path) { out.push(film.item("Reset Icon", .ResetIcon { path: path.clone() })) }
+            }
+            out.push(film.item("Show in Finder", .Reveal { path: path.clone() }))
+        }
+        .Link => {
+            let to = film.address(one.path ?? "")
+            out.push(.Item(film.Item { title: "Open", msg: .Follow { id: id.clone() }, enabled: to is .Some(_) }))
+            out.push(film.item("Edit Link…", .AskLink { id: id.clone() }))
+            if to is .Some(text) { out.push(film.item("Copy Address", .Copy { text: text.clone() })) }
+        }
+        .Spacer => {
+            let line = one.gap_style() is .Line
+            out.push(film.item(if line { "Without a Line" } else { "With a Line" }, .SetLine { id: id.clone(), on: !line }))
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The dock asks for apps and addresses with the id of a tile. Gives true when that tile is in the panel:
+/// the dock does not know it, and would put a new one on the bar.
+fn State.panel_takes(mut s: State, m: dock.Msg) -> bool needs { layout.Ids } {
+    let id = match m { .Chosen { id, .. } | .Link { id, .. } | .AskLink { id } | .Follow { id } | .SetLine { id, .. } => id.clone(), _ => return false }
+    let .Some(one) = s.notch.tile(id) else { return false }
+    match m {
+        // With several chosen at once the first stays.
+        .Chosen { path, .. } => if one.path is .None { s.put_in_panel(layout.Tile { path: .Some(path.clone()), ..one }) }
+        .SetLine { on, .. } => s.put_in_panel(layout.Tile { label: if on { Option.Some("line") } else { Option.None }, ..one })
+        .Link { address, name, .. } => {
+            let (to, called) = (address.trim(), name.trim())
+            if !to.is_empty() { s.put_in_panel(layout.Tile { path: .Some(to), label: if called.is_empty() { Option.None } else { Option.Some(called) }, ..one }) }
+        }
+        // The site comes up, or the question for its address, where the panel is.
+        _ => {
+            s.to_notch(.Close)
+            if m is .Follow { .. } && film.address(one.path ?? "") is .Some(to) { s.wish(.OpenAddress(move to)) }
+            else { s.asks.push(.Dock(.AskLink { id, address: one.path ?? "", name: one.label ?? "" })) }
+        }
+    }
+    true
+}
+
+priv fn State.put_in_panel(mut s: State, move new: layout.Tile) needs { layout.Ids } {
+    s.to_notch(.Tiles([if one.id == new.id { new.clone() } else { one.clone() } for one in s.notch.tiles]))
+}

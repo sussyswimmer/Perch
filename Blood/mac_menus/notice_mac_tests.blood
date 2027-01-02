@@ -1,0 +1,104 @@
+/// Notices, messages and links, sent and heard on a real Mac.
+namespace mac_menus
+
+extern service Sender {
+    @objc("postNotificationName:object:") fn post(center: mac.Obj, name: mac.Obj, about: Option<mac.Obj>)
+    @objc_class("NSAppleEventDescriptor") fn part_cls() -> objc.ObjcClass
+    @objc("descriptorWithString:") fn words(c: objc.ObjcClass, t: mac.Obj) -> mac.Obj
+    @objc("currentProcessDescriptor") fn here(c: objc.ObjcClass) -> mac.Obj
+    @objc("appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:") fn event(c: objc.ObjcClass, class_code: u32, id: u32, to: mac.Obj, answer: i16, deal: i32) -> mac.Obj
+    @objc("setParamDescriptor:forKeyword:") fn set_part(event: mac.Obj, part: mac.Obj, keyword: u32)
+    @objc("sendEventWithOptions:timeout:error:") fn send(event: mac.Obj, how: u64, seconds: f64, error: Option<mac.Obj>) -> Option<mac.Obj>
+}
+
+/// Sends a notice inside this process, as macOS would.
+fn post(voice: Voice, name: str) needs { Sender, Notices, mac.Workspace, mac.Text } {
+    if mac.ns(name) is .Some(n) { Sender.post(center_of(voice), n, .None) }
+}
+
+/// The next note, after at most four seconds.
+fn wait_for(box: mac.Inbox) -> Option<mac.Note> needs { mac.Pipe, mac.Queue, std.Unsafe } {
+    let got = box.take()
+    for _ in 0..200 { if got is .None { mac.let_run(0.02); got = box.take() } }
+    got
+}
+
+@target(os: "macos")
+test "a watched notice is told with its event until the watch stops" {
+    provide { Sender, All } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let watch = watch_mac([.ClockChanged, .DidWake, .WindowClosing], 5, box)
+        post(.Here, "NSSystemClockDidChangeNotification")
+        assert box.take() is .Some(n) && n.tag == 5 && event_of(n) == .Some(.ClockChanged)
+        post(.Workspace, "NSWorkspaceDidWakeNotification")
+        assert box.take() is .Some(n) && event_of(n) == .Some(.DidWake)
+        post(.Here, "NSWindowWillCloseNotification")
+        assert box.take() is .Some(n) && event_of(n) == .Some(.WindowClosing) && window_of(n) is .None
+        // Nobody asked for this one.
+        post(.Here, "NSCalendarDayChangedNotification")
+        assert box.take() is .None
+        watch.stop()
+        post(.Here, "NSSystemClockDidChangeNotification")
+        assert box.take() is .None
+    }
+}
+
+@target(os: "macos")
+test "a message to every app comes back with its text" {
+    provide { Sender, All, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let watch = listen("perch.test.words", 6, box)
+        tell_everyone("perch.test.words", "42", [("key", "value")])
+        let .Some(note) = wait_for(box) else { assert false; return }
+        assert note.tag == 6 && heard(note) == "42"
+        tell_everyone("perch.test.words", "", [])
+        let .Some(bare) = wait_for(box) else { assert false; return }
+        assert heard(bare) == ""
+        watch.stop()
+    }
+}
+
+@target(os: "macos")
+test "a table of texts has each pair, and an empty one is none" {
+    provide { All } {
+        assert text_table([]) is .None
+        let table = text_table([("a", "1"), ("b", "2")])
+        assert mac.entry_text(table, "a") == "1" && mac.entry_text(table, "b") == "2"
+    }
+}
+
+@target(os: "macos")
+test "a link that macOS hands to Perch reaches the loop" {
+    provide { Sender, All, std.Unsafe } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let .Some(door) = take_links(8, box) else { assert false; return }
+        let cls = Sender.part_cls()
+        // -1: macOS numbers the event itself. 0: it is part of no longer exchange.
+        let event = Sender.event(cls, GET_LINK, GET_LINK, Sender.here(cls), -1, 0)
+        let .Some(words) = mac.ns("perch://settings?pane=dock") else { assert false; return }
+        Sender.set_part(event, Sender.words(cls, words), DIRECT)
+        // 1: no answer is wanted.
+        let _ = Sender.send(event, 1, 2.0, .None)
+        let .Some(note) = wait_for(box) else { assert false; return }
+        assert note.tag == 8 && link_of(note) == "perch://settings?pane=dock"
+        door.close()
+        assert !login_mark()
+    }
+}
+
+@target(os: "macos")
+test "a start by hand is told as one" {
+    provide { Sender, All } {
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let watch = watch_start(9, box)
+        post(.Here, "NSApplicationDidFinishLaunchingNotification")
+        assert box.take() == .Some(mac.Note { kind: .Job, tag: 9 })
+        watch.stop()
+        post(.Here, "NSApplicationDidFinishLaunchingNotification")
+        assert box.take() is .None
+    }
+}

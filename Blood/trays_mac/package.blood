@@ -1,0 +1,23 @@
+/// The trays on a Mac: Claude Code's sessions, the camera and the microphone, recordings of the screen,
+/// the shelf's actions, smaller pictures and films, and files pulled out of the shelf and dropped on it.
+Package {
+    name: "trays_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "trays", caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["NSEvent", "doubleClickInterval"]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}

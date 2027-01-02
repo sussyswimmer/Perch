@@ -1,0 +1,169 @@
+/// Where Perch stands with its own updates, and what each event does to that.
+namespace updates
+
+/// Seconds after the start before the first look: Perch has enough to do then, and the network may
+/// not be up yet.
+pub const FIRST_LOOK: f64 = 30.0
+/// Seconds between two looks at whether a check is due.
+pub const LOOK_EVERY: f64 = 3600.0
+
+@derive(Eq, Show)
+pub enum Phase {
+    Idle
+    Checking
+    UpToDate
+    Available { release: Release }
+    Downloading { release: Release, received: i64, total: i64 }
+    Installing { release: Release }
+    Failed { text: str, release: Option<Release> }
+}
+
+pub struct Updater {
+    /// The version of this copy.
+    pub current: str
+    pub phase: Phase = .Idle
+    /// The switch of the daily check, kept as "updates.automatic".
+    pub automatic: bool = true
+    /// When GitHub last answered, in seconds since 1970, or 0. Kept as "updates.checkedAt".
+    pub checked_at: f64 = 0.0
+    /// The version the user does not want. Kept as "updates.skipped".
+    pub skipped: str = ""
+}
+
+/// How the update window shows after a check.
+@derive(Copy, Eq, Show)
+pub enum Showing {
+    /// It stays as it is.
+    Not
+    /// In front, without taking the keyboard from the app in front, so a Return typed there cannot start
+    /// the install.
+    Quietly
+    InFront
+}
+
+/// What a click on Install starts.
+@derive(Eq, Show)
+pub enum Start {
+    Nothing
+    OpenPage { url: str }
+    /// This copy cannot replace itself. The phase says why.
+    Refused
+    Download { release: Release, link: str }
+}
+
+/// A line of Settings, with the name of its symbol.
+@derive(Eq, Show)
+pub struct Status { pub text: str, pub symbol: str }
+
+pub fn Updater.last_checked(u: Updater) -> Option<f64> { if u.checked_at > 0.0 { .Some(u.checked_at) } else { .None } }
+
+pub fn Updater.busy(u: Updater) -> bool { u.phase is .Checking | .Downloading { .. } | .Installing { .. } }
+
+/// The release on offer, also after an install of it failed.
+pub fn Updater.offered(u: Updater) -> Option<Release> {
+    match u.phase {
+        .Available { release } => .Some(release.clone())
+        .Failed { release, .. } => release.clone()
+        _ => .None
+    }
+}
+
+/// True when the daily check should run. Asked at every look and when the switch goes on.
+pub fn Updater.is_due(u: Updater, now: f64) -> bool { u.automatic && now - u.checked_at >= CHECK_EVERY }
+
+/// Starts a check, or says false when one or an install is under way.
+pub fn Updater.begin_check(mut u: Updater) -> bool {
+    if u.busy() { return false }
+    u.phase = .Checking
+    true
+}
+
+/// Takes GitHub's answer. `asked`: a person asked, so a skipped version is offered too.
+pub fn Updater.finish_check(mut u: Updater, answer: Answer, asked: bool, now: f64) -> Showing {
+    if answer is .Failed { text } {
+        u.phase = .Failed { text: text.clone(), release: .None }
+        return .Not
+    }
+    // Only an answer counts: after a failure the hourly look tries again.
+    u.checked_at = now
+    if answer is .Newest { release } && is_newer(release.version, u.current) {
+        u.phase = .Available { release: release.clone() }
+        return if asked { .InFront } else if same_text(release.version, u.skipped) { .Not } else { .Quietly }
+    }
+    u.phase = .UpToDate
+    .Not
+}
+
+pub fn Updater.skip(mut u: Updater, release: Release) { u.skipped = release.version.clone() }
+
+/// A click on Install. `refusal` is why this copy cannot replace itself (`cannot_install_here`).
+pub fn Updater.begin_install(mut u: Updater, refusal: Option<str>) -> Start {
+    if u.busy() { return .Nothing }
+    let .Some(release) = u.offered() else { return .Nothing }
+    let .Some(link) = release.download.clone() else { return .OpenPage { url: release.page } }
+    if refusal is .Some(text) {
+        u.phase = .Failed { text: text.clone(), release: .Some(release) }
+        return .Refused
+    }
+    // Busy from this moment, so a second click starts nothing.
+    u.phase = .Downloading { release: release.clone(), received: 0, total: release.size }
+    .Download { release, link }
+}
+
+/// News of a download. What belongs to another release, or comes after the end, changes nothing.
+pub fn Updater.progress(mut u: Updater, release: Release, received: i64, total: i64) {
+    if u.phase is .Downloading { release: shown, .. } && shown == release {
+        u.phase = .Downloading { release: release.clone(), received, total: if total > 0 { total } else { release.size } }
+    }
+}
+
+/// Takes the end of a download. True when the file is there and the install can go on; a download the
+/// user stopped leaves the release on offer.
+pub fn Updater.downloaded(mut u: Updater, release: Release, end: Fetched) -> bool {
+    u.phase = match end {
+        .Saved => .Installing { release: release.clone() }
+        .Cancelled => .Available { release: release.clone() }
+        .Failed { text } => .Failed { text: text.clone(), release: .Some(release.clone()) }
+    }
+    end is .Saved
+}
+
+/// Takes what stopped an install.
+pub fn Updater.failed(mut u: Updater, release: Release, text: str) { u.phase = .Failed { text: text.clone(), release: .Some(release.clone()) } }
+
+/// The new copy is in place, but macOS would not open it: `waiting` once Perch has asked to quit, and
+/// something holds that back.
+pub fn Updater.not_reopened(mut u: Updater, version: str, waiting: bool) {
+    let text = if waiting {
+        "Perch ${version} is installed and opens when Perch quits."
+    } else {
+        "Perch ${version} is installed. Quit Perch and open it again to use it."
+    }
+    u.phase = .Failed { text, release: .None }
+}
+
+/// The entry of the menu. With a release on offer it opens the window, otherwise it checks.
+pub fn Updater.menu_title(u: Updater) -> str {
+    if u.offered() is .Some(release) && release.download.is_some() { return "Install Perch ${release.version}…" }
+    "Check for Updates…"
+}
+
+/// The button of Settings that opens the window, when there is something to install.
+pub fn Updater.install_title(u: Updater) -> Option<str> {
+    if u.offered() is .Some(release) && release.download.is_some() { return .Some("Install ${release.version}…") }
+    .None
+}
+
+/// The line of Settings. `ago` is the time of the last check in the words of the user's language
+/// ("2 hours ago").
+pub fn Updater.status(u: Updater, ago: str) -> Status {
+    match u.phase {
+        .Idle => Status { text: if u.last_checked().is_some() { "Last checked ${ago}" } else { "Not checked yet" }, symbol: "clock" }
+        .Checking => Status { text: "Checking…", symbol: "arrow.triangle.2.circlepath" }
+        .UpToDate => Status { text: "Perch is up to date", symbol: "checkmark.circle" }
+        .Available { release } => Status { text: "Perch ${release.version} is available", symbol: "arrow.down.circle" }
+        .Downloading { release, .. } => Status { text: "Downloading Perch ${release.version}…", symbol: "arrow.down.circle" }
+        .Installing { release } => Status { text: "Installing Perch ${release.version}…", symbol: "arrow.down.circle" }
+        .Failed { text, .. } => Status { text: text.clone(), symbol: "exclamationmark.triangle" }
+    }
+}

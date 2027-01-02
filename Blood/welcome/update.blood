@@ -1,0 +1,262 @@
+/// What happens at the start, in the license and with Perch's own updates.
+namespace welcome
+
+priv fn share(mut out: Vec<Ask>, move change: prefs.Change) { out.push(.Shared(.Set(move change))) }
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.updater.checked_at = p.number(prefs.UPDATES_CHECKED_AT)
+    s.updater.skipped = p.word(prefs.UPDATES_SKIPPED)
+    let was = s.updater.automatic
+    s.updater.automatic = p.flag(prefs.UPDATES_AUTOMATIC)
+    // Switched on, it does not wait for the next hour.
+    if s.begun && !was && s.updater.automatic { s.look_for_update(w, mut out) }
+    match move msg {
+        .News(news) => match news {
+            .Started => if !w.demo { out.push(.Look) }
+            _ => {}
+        }
+        .Ready(start) => if !s.begun { s.begin(move start, p, w, mut out) }
+        .FilmEnded => {
+            s.playing = false
+            if s.waiting is .Some((first, updated)) { s.waiting = .None; s.greet(first, updated, p, mut out) }
+        }
+        .PlayFilm => s.play(mut out)
+
+        .Dressed(win) => if s.is_open(win) && !s.is_dressed(win) { s.dressed.push(win) }
+        .Closed(win) => s.close(win, mut out)
+        .Carry(win) => out.push(.Carry(win))
+
+        .Choose { id } => s.choice = move id
+        .Hides { on } => share(mut out, prefs.turn(prefs.AUTOHIDE, on))
+        .Automatic { on } => share(mut out, prefs.turn(prefs.UPDATES_AUTOMATIC, on))
+        .Next => match s.step {
+            0 => {
+                if s.choice != AS_IT_IS { out.push(.UsePreset { name: s.choice.clone() }) }
+                s.step = 1
+            }
+            1 => s.step = 2
+            _ => s.close(.FirstRun, mut out)
+        }
+        .Back => if s.step > 0 { s.step -= 1 }
+        .OpenSettings => { s.close(.FirstRun, mut out); out.push(.Shared(.Settings { pane: "" })) }
+
+        .ShowNews => s.show_page("", mut out)
+        .ShowPage { version } => s.show_page(version, mut out)
+        .OpenPage { url } => out.push(.Shared(.OpenAddress(move url)))
+        .OpenRelease { url } => { out.push(.Shared(.OpenAddress(move url))); s.close(.Update, mut out) }
+
+        other => if !s.change_license(other, w, mut out) { s.change_update(other, w, mut out) }
+    }
+}
+
+// The start
+
+priv fn State.begin(mut s: State, move start: Start, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.begun = true
+    s.start = move start
+    updates.sort_articles(mut s.start.pages)
+    // A license that ran out ends this start: the next one begins at the license window.
+    if s.look_at_license(w, mut out) { return }
+    let arrival = updates.arrival(saved(p, INSTALLED), saved(p, LEFTOVER), s.updater.current)
+    if p.has(INSTALLED.key) { share(mut out, prefs.forget(INSTALLED.key)) }
+    if p.has(LEFTOVER.key) { share(mut out, prefs.forget(LEFTOVER.key)) }
+    if arrival.notice is .Some(n) {
+        out.push(.Shared(.Tell { source: "updates", symbol: n.symbol.clone(), title: n.title.clone(), detail: n.detail.clone(), seconds: n.hold }))
+    }
+    if arrival.remove is .Some(path) { out.push(.RemoveOld { path: path.clone() }) }
+    let first = !p.flag(FIRST_RUN_DONE)
+    if first { share(mut out, prefs.turn(FIRST_RUN_DONE, true)) }
+    let updated = arrival.updated || s.start.handed_over
+    if (first || updated) && p.flag(prefs.WHATS_NEW_FILM) && s.start.film && !s.playing {
+        s.waiting = .Some((first, updated))
+        s.play(mut out)
+    } else {
+        s.greet(first, updated, p, mut out)
+    }
+}
+
+priv fn saved(p: prefs.Table, key: prefs.Word) -> Option<str> { if p.has(key.key) { .Some(p.word(key)) } else { .None } }
+
+priv fn State.play(mut s: State, mut out: Vec<Ask>) {
+    if s.playing || !s.start.film { return }
+    s.playing = true
+    out.push(.PlayFilm)
+}
+
+/// The one window a start opens: the page about the update, the first run, or the settings. A login opens
+/// none, and neither does an update without a page.
+priv fn State.greet(mut s: State, first: bool, updated: bool, p: prefs.Table, mut out: Vec<Ask>) {
+    let current = s.updater.current.clone()
+    let page = updates.page_to_open(s.start.pages, current, p.word(PAGE_SEEN), updated && !first, p.flag(prefs.WHATS_NEW_AUTOMATIC))
+    share(mut out, prefs.word(PAGE_SEEN, current))
+    if page is .Some(one) { s.show_page(one.version, mut out); return }
+    if updated && !first { return }
+    if first {
+        s.first = true
+        s.step = 0
+        s.choice = AS_IT_IS
+        out.push(.Front { win: .FirstRun, keys: true })
+    } else if !s.start.at_login {
+        out.push(.Shared(.Settings { pane: "" }))
+    }
+}
+
+// The windows
+
+/// Opens a page, or the newest one for "".
+priv fn State.show_page(mut s: State, version: str, mut out: Vec<Ask>) {
+    let found = s.start.pages.find({ a => version == "" || a.version == version })
+    let .Some(one) = found else { return }
+    s.page = .Some(one.version.clone())
+    out.push(.Front { win: .News, keys: true })
+}
+
+priv fn State.close(mut s: State, win: Win, mut out: Vec<Ask>) {
+    if !s.is_open(win) { return }
+    s.dressed.retain({ d => d != win })
+    match win {
+        .FirstRun => s.first = false
+        .News => s.page = .None
+        .Update => {
+            s.updating = false
+            // An install that is checking or moving goes on.
+            if s.updater.phase is .Downloading { .. } { out.push(.StopDownload) }
+        }
+    }
+}
+
+priv fn State.show_update(mut s: State, keys: bool, mut out: Vec<Ask>) {
+    s.updating = true
+    out.push(.Front { win: .Update, keys })
+}
+
+// The license
+
+/// Once at the start, and every hour. True when Perch locks.
+priv fn State.look_at_license(mut s: State, w: world.World, mut out: Vec<Ask>) -> bool {
+    match s.license.look(w.now()) {
+        .Fine => {}
+        .Check => if s.license.begin_check() is .Ok(key) { out.push(.AskServer { question: .Check, key: key.clone() }) }
+        .Locked { acts } => { act(move acts, mut out); return true }
+    }
+    false
+}
+
+/// What the license wants done, in its order.
+priv fn act(move acts: Vec<license.Act>, mut out: Vec<Ask>) {
+    for one in move acts {
+        match move one {
+            .Unmark => share(mut out, prefs.forget(license.LOCK_MARK))
+            .Mark { why } => share(mut out, prefs.word(LOCKED, why))
+            .Save { text } => out.push(.SaveLicense { text: move text })
+            .Remove => out.push(.RemoveLicense)
+            // The look only comes while a receipt is there.
+            .StopLooks => {}
+            .Restart => { out.push(.OpenLocked); out.push(.Leave { keeps_dock: false }) }
+        }
+    }
+}
+
+priv fn State.change_license(mut s: State, msg: Msg, w: world.World, mut out: Vec<Ask>) -> bool {
+    match msg {
+        .Deactivate => if s.license.can_deactivate(w.demo, s.busy) {
+            out.push(.Question(film.Question {
+                title: license.CONFIRM_TITLE
+                detail: license.CONFIRM_TEXT
+                answers: [film.Answer { title: license.CONFIRM_BUTTONS[0].clone(), msg: .Some(.DeactivateNow) }, film.Answer { title: license.CONFIRM_BUTTONS[1].clone() }]
+            }))
+        }
+        .DeactivateNow => if s.license.can_deactivate(w.demo, s.busy) {
+            s.busy = true
+            s.problem = ""
+            out.push(.AskServer { question: .Deactivate, key: s.license.key.clone() })
+        }
+        .Told { question, key, answer } => match question {
+            .Check => {
+                let (_, acts) = provide { crypto.Unaudited } { s.license.finish_check(key, answer, w.now()) }
+                act(move acts, mut out)
+            }
+            .Deactivate => if s.busy {
+                s.busy = false
+                let (problem, acts) = s.license.finish_deactivation(answer)
+                s.problem = problem ?? ""
+                act(move acts, mut out)
+            }
+            // Only the license window asks that, and it takes the answer itself.
+            .Activate => {}
+        }
+        _ => return false
+    }
+    true
+}
+
+// Updates
+
+/// The daily check nobody asked for.
+priv fn State.look_for_update(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if s.updater.is_due(w.now()) { s.check(false, mut out) }
+}
+
+priv fn State.check(mut s: State, asked: bool, mut out: Vec<Ask>) {
+    if s.updater.begin_check() { out.push(.LookForUpdate { asked }) }
+}
+
+priv fn State.change_update(mut s: State, msg: Msg, w: world.World, mut out: Vec<Ask>) {
+    match msg {
+        .FirstLook => if s.begun && !s.looked { s.looked = true; s.look_for_update(w, mut out) }
+        .Hour => {
+            if s.look_at_license(w, mut out) { return }
+            if s.looked { s.look_for_update(w, mut out) }
+        }
+        .Menu => {
+            let asks = s.updater.offered().is_none()
+            s.show_update(true, mut out)
+            if asks { s.check(true, mut out) }
+        }
+        .CheckNow => s.check(true, mut out)
+        .ShowUpdate => s.show_update(true, mut out)
+        .Latest { answer, asked } => {
+            let showing = s.updater.finish_check(answer, asked, w.now())
+            if answer is .Nothing | .Newest { .. } { share(mut out, prefs.number(prefs.UPDATES_CHECKED_AT, w.now())) }
+            match showing {
+                .Not => {}
+                .Quietly => s.show_update(false, mut out)
+                .InFront => s.show_update(true, mut out)
+            }
+        }
+        .Skip => if s.updater.offered() is .Some(release) {
+            s.updater.skip(release)
+            share(mut out, prefs.word(prefs.UPDATES_SKIPPED, release.version))
+            s.close(.Update, mut out)
+        }
+        .Install => match s.updater.begin_install(s.start.refusal) {
+            .Nothing | .Refused => {}
+            .OpenPage { url } => out.push(.Shared(.OpenAddress(url.clone())))
+            .Download { release, link } => out.push(.Install { release: release.clone(), link: link.clone() })
+        }
+        .Cancel => if s.updater.phase is .Downloading { .. } { out.push(.StopDownload) }
+        .Progress { release, received, total } => s.updater.progress(release, received, total)
+        .Downloaded { release, end } => {
+            let _ = s.updater.downloaded(release, end)
+        }
+        .Installed { release, problem, work } => {
+            if problem is .Some(text) { s.updater.failed(release, text); return }
+            // The previous copy stays until the new one has opened: that one removes it.
+            share(mut out, prefs.word(INSTALLED, release.version))
+            share(mut out, prefs.word(LEFTOVER, work))
+            s.opening = .Some(release.version.clone())
+            out.push(.OpenNew)
+        }
+        .StillOpening => if s.opening.is_some() { out.push(.LookForNew) }
+        .Opened { well } => if s.opening.clone() is .Some(version) {
+            s.opening = .None
+            out.push(if well { .Leave { keeps_dock: true } } else { .OpenAfterQuit { version } })
+        }
+        .Reopening { version, well } => {
+            s.updater.not_reopened(version, well)
+            if well { out.push(.Leave { keeps_dock: false }) }
+        }
+        .Ago { text } => s.ago = text.clone()
+        _ => {}
+    }
+}

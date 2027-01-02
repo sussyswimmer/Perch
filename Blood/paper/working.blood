@@ -1,0 +1,118 @@
+/// Works the sheets out: the calculator with what it needs from this Mac and from the definition sheet.
+namespace paper
+
+/// How numbers, dates and times read here.
+pub fn locale_of(here: almanac.Here, digits: str) -> tally.Locale {
+    tally.Locale {
+        decimal: here.numbers.decimal.clone(), grouping: here.numbers.grouping.clone(), months: here.dates.months.clone()
+        time: here.dates.time.clone(), am: here.dates.am.clone(), pm: here.dates.pm.clone(), digits: digits.clone()
+    }
+}
+
+/// The calculator without the names of the definition sheet.
+fn State.calculator(s: State, w: world.World) -> tally.Engine {
+    tally.Engine {
+        rates: s.rates.values.clone(), format: tally.Format { locale: locale_of(w.here, s.digits) }, definitions: tally.Definitions.none()
+        now: w.now(), zone: w.here.zone.clone(), seed: s.seed
+    }
+}
+
+/// The calculator for a sheet.
+fn State.calculator_for(s: State, sheet: Sheet, p: prefs.Table, w: world.World) -> tally.Engine {
+    let e = s.calculator(w)
+    tally.Engine { format: tally.Format { notation: sheet.notation, ..e.format.clone() }, dividers_end_variables: p.flag(prefs.TALLY_DIVIDERS), ..e }
+}
+
+/// The calculator with the names of the definition sheet, for a line typed elsewhere.
+pub fn State.engine(s: State, w: world.World) -> tally.Engine {
+    let all = match s.meanings { .Some(m) => m.all.clone(), .None => tally.Definitions.none() }
+    tally.Engine { definitions: all, ..s.calculator(w) }
+}
+
+/// The clock of another place, when a line asks for one. A place whose clock was not opened yet is
+/// noted in `closed`, and the line is asked again once it is.
+priv fn State.place_time(s: State, question: str, here: almanac.Here, mut closed: Vec<str>) -> Option<tally.PlaceTime> {
+    let found = launcher.time_answer(question, here, s.places, { id => s.open_clock(id, mut closed) })?
+    .Some(tally.PlaceTime { text: found.text, copy: found.copy })
+}
+
+priv fn State.open_clock(s: State, id: str, mut closed: Vec<str>) -> Option<time.TimeZone> {
+    if s.clocks.get_cloned(id) is .Some(known) { return known }
+    if !closed.contains(id) { closed.push(id.clone()) }
+    .None
+}
+
+fn State.evaluate(s: State, e: tally.Engine, sheet: Sheet, given: tally.Definitions, w: world.World, mut closed: Vec<str>) -> Vec<tally.LineResult> {
+    e.evaluate(sheet.inputs(), given, { question => s.place_time(question, w.here, mut closed) })
+}
+
+/// Reads the definition sheet again when it, the rates or the clocks are others than before.
+fn State.read_meanings(mut s: State, w: world.World, mut closed: Vec<str>) {
+    let now = (s.changes, s.rates.fetched, s.clocks.len())
+    if s.meant == .Some(now) { return }
+    s.meant = .Some(now)
+    let .Some(sheet) = s.defining() else { s.meanings = .None; return }
+    let text = sheet.text()
+    if s.meanings is .Some(m) && m.sheet == sheet.id && m.text == text && m.rates == s.rates.fetched && m.clocks == s.clocks.len() { return }
+    let e = s.calculator(w)
+    // The places after the point that were chosen for one line of it are for its own answers.
+    let inputs = [tally.LineInput { decimals: .None, ..one.clone() } for one in sheet.inputs()]
+    let units = e.unit_definitions(inputs)
+    let all = e.definitions_from(inputs, { question => s.place_time(question, w.here, mut closed) })
+    let results = e.evaluate(inputs, units, { question => s.place_time(question, w.here, mut closed) })
+    let names = in_order(given_names([one.text.clone() for one in inputs], results))
+    s.meanings = .Some(Meanings { sheet: sheet.id.clone(), text, rates: s.rates.fetched, clocks: s.clocks.len(), all, units, names })
+}
+
+/// What the definition sheet gives to this one. The definition sheet itself gets only its units: its
+/// names are its own lines.
+priv fn State.given_to(s: State, sheet: Sheet) -> (tally.Definitions, Vec<str>) {
+    let .Some(m) = s.meanings else { return (tally.Definitions.none(), []) }
+    if m.sheet == sheet.id { (m.units.clone(), []) } else { (m.all.clone(), m.names.clone()) }
+}
+
+/// Whether the answers of a sheet rest on rates: of a line that converts, or of two currencies that
+/// meet in a subtotal or at the foot.
+fn needs_rates(results: [tally.LineResult]) -> bool {
+    if results.any({ r => r.uses_rates || r.waits_for_rates }) { return true }
+    let parts: Vec<tally.Amount> = []
+    for r in results { if r.counts is .Some(amount) { parts.push(amount.clone()) } }
+    tally.money_codes(parts).len() > 1
+}
+
+/// What the answers of a sheet rest on besides the time of day.
+fn State.basis(s: State, sheet: str, p: prefs.Table, w: world.World) -> Basis {
+    Basis {
+        sheet: sheet.clone(), changes: s.changes, rates: s.rates.fetched, dividers: p.flag(prefs.TALLY_DIVIDERS), clocks: s.clocks.len()
+        zone: w.here.zone_name.clone(), clock: w.here.dates.time.clone(), decimal: w.here.numbers.decimal.clone(), digits: s.digits.clone()
+    }
+}
+
+/// Works out the sheet in the window. Gives whether rates are needed.
+fn State.work(mut s: State, sheet: Sheet, p: prefs.Table, w: world.World, mut closed: Vec<str>) -> bool {
+    s.seed += 1
+    s.read_meanings(w, mut closed)
+    let e = s.calculator_for(sheet, p, w)
+    let (given, defined) = s.given_to(sheet)
+    let results = s.evaluate(e, sheet, given, w, mut closed)
+    let total = e.summary(results, sheet.total)
+    let texts: Vec<str> = [tally.split_references(l.text).text.clone() for l in sheet.lines]
+    let names = names_for(texts, results, defined, given.names.unit_names())
+    let wants = needs_rates(results)
+    let lines: Vec<Worked> = []
+    for r in results {
+        let plain: Option<str> = match r.amount { .Some(amount) => e.literal(amount), .None => .None }
+        lines.push(Worked { plain: plain ?? r.answer.clone() ?? "", result: r.clone() })
+    }
+    let stamp = match s.page { .Some(old) => old.stamp + 1, .None => s.seed }
+    s.page = .Some(Page { sheet: sheet.id.clone(), stamp, lines, total, names, basis: s.basis(sheet.id, p, w) })
+    wants
+}
+
+/// A sheet with its answers, for copying, saving and the tile.
+fn State.read_sheet(mut s: State, sheet: Sheet, p: prefs.Table, w: world.World, mut closed: Vec<str>) -> Reading {
+    s.read_meanings(w, mut closed)
+    let e = s.calculator_for(sheet, p, w)
+    let (given, _) = s.given_to(sheet)
+    sheet.reading(e, s.evaluate(e, sheet, given, w, mut closed))
+}

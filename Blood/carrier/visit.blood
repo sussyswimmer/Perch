@@ -1,0 +1,111 @@
+/// One device at the door, from its first byte to the last of the answer: what is still to come, and
+/// until when it may take.
+namespace carrier
+
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    /// The request line and the headers are coming.
+    Head
+    /// The picture is coming.
+    Body
+    /// The answer is going out.
+    Answer
+    /// All is said. What the device still sends is read and thrown away for a moment, as hanging up on
+    /// it would take the answer away again.
+    Leaving
+}
+
+@derive(Eq, Show)
+pub struct Visit {
+    /// Where it calls from.
+    pub host: str
+    pub stage: Stage = .Head
+    priv head: Vec<u8> = []
+    /// The request, once its head is there.
+    pub asked: Option<Request> = Option.None
+    /// Bytes of the picture that are still to come.
+    priv left: i64 = 0
+    priv quiet_until: f64
+    /// The end of an upload that takes too long in all, however steadily it drips.
+    priv all_until: Option<f64> = Option.None
+    pub answer: Vec<u8> = []
+    /// How much of the answer is out.
+    pub sent: u64 = 0
+}
+
+pub fn Visit.new(host: str, now: f64) -> Visit { Visit { host: host.clone(), quiet_until: now + HEAD_SECONDS } }
+
+/// Whether there is a place for a device: a few for each, so that one cannot take them all.
+pub fn has_place(hosts: [str], host: str) -> bool {
+    hosts.len() < PLACES && [h.clone() for h in hosts if h == host].len() < PLACES_EACH
+}
+
+/// What came of some bytes.
+@derive(Eq, Show)
+pub enum Heard {
+    /// More has to come.
+    More
+    /// It sends nothing that is a request. Hang up without a word.
+    Nonsense
+    /// The head is there. The rest came with it and belongs to the picture, if one follows.
+    Asked { rest: Vec<u8> }
+}
+
+/// Takes what came while the head is not complete.
+pub fn Visit.hear(mut v: Visit, bytes: [u8], now: f64) -> Heard {
+    let from = if v.head.len() > 3 { v.head.len() - 3 } else { 0 }
+    for b in bytes { v.head.push(b) }
+    let Option.Some((end, next)) = head_end(v.head, from) else {
+        return if v.head.len() > HEAD_BYTES { .Nonsense } else { .More }
+    }
+    let rest = v.head[next..v.head.len()].to_vec()
+    v.asked = read_head(v.head[0..end])
+    v.head = []
+    v.quiet_until = now + QUIET_SECONDS
+    .Asked { rest }
+}
+
+/// A picture of `length` bytes follows. All of it has to come at 50 KB a second or faster, so a slow
+/// sender cannot hold a place.
+pub fn Visit.expect(mut v: Visit, length: i64, now: f64) {
+    v.stage = .Body
+    v.left = length
+    v.all_until = .Some(now + 60.0 + length.to_f64() / 50_000.0)
+}
+
+/// How many of `count` bytes belong to the picture. What a device sends beyond the size it named is
+/// left out.
+pub fn Visit.part(mut v: Visit, count: u64, now: f64) -> u64 {
+    v.quiet_until = now + QUIET_SECONDS
+    let part = if count.to_i64() > v.left { v.left } else { count.to_i64() }
+    v.left -= part
+    part.to_u64()
+}
+
+pub fn Visit.is_whole(v: Visit) -> bool { v.stage == .Body && v.left <= 0 }
+
+pub fn Visit.say(mut v: Visit, reply: Reply) {
+    v.stage = .Answer
+    v.all_until = .None
+    v.answer = reply.bytes()
+    v.sent = 0
+}
+
+/// So much more of the answer is out. True when that was all of it.
+pub fn Visit.went(mut v: Visit, count: u64, now: f64) -> bool {
+    v.sent += count
+    if v.sent < v.answer.len() { return false }
+    v.stage = .Leaving
+    v.answer = []
+    v.quiet_until = now + LEAVING_SECONDS
+    true
+}
+
+priv const LEAVING_SECONDS: f64 = 2.0
+
+/// The time at which it has to be hung up on if nothing happens.
+pub fn Visit.ends(v: Visit) -> f64 {
+    match v.all_until { .Some(t) => std.f64.min(t, v.quiet_until), .None => v.quiet_until }
+}
+
+pub fn Visit.is_late(v: Visit, now: f64) -> bool { now >= v.ends() }

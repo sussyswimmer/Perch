@@ -1,0 +1,80 @@
+/// Who is pictured next: at most a few at a time, in order, and nothing from a list that is over.
+///
+/// ScreenCaptureKit slows the whole Mac down when it is asked for many pictures at once, and it gives
+/// no promise that it answers at all. So the asks wait here, and one that takes too long is given up.
+namespace mac_screen
+
+/// One ask that is under way.
+@derive(Copy, Eq, Show)
+pub struct Turn {
+    /// What is pictured: a window's number, or whatever the caller counts in.
+    pub key: u32
+    /// Goes along with the ask and comes back in its note.
+    pub tag: u32
+    /// When it began, in seconds of the caller's clock.
+    pub since: f64
+}
+
+@derive(Show)
+pub struct Turns {
+    pub waiting: Vec<u32>
+    pub running: Vec<Turn>
+    /// How many may be under way together.
+    pub most: u64 = 4
+    /// Seconds after which an ask is given up.
+    pub limit: f64 = 4.0
+    /// The upper 8 bits of every tag, by which the loop knows whose note it is.
+    pub mark: u32
+    count: u32 = 0
+}
+
+/// An empty list whose tags carry `mark`, from 0 to 255.
+pub fn turns(mark: u32) -> Turns { Turns { waiting: [], running: [], mark: (mark & 0xFF) << 24 } }
+
+/// A new list. What was waiting is dropped, and answers still to come for it are no longer known.
+pub fn Turns.begin(mut t: Turns, keys: [u32]) {
+    t.waiting = [k for k in keys]
+    t.running = []
+}
+
+/// The next ask to make now, or nothing while enough are under way or none is left. Call it until it
+/// gives nothing.
+pub fn Turns.next(mut t: Turns, now: f64) -> Option<Turn> {
+    if t.waiting.is_empty() || t.running.len() >= t.most { return .None }
+    t.count = (t.count + 1) & 0xFFFFFF
+    let key = t.waiting[0]
+    t.waiting = [k for k in t.waiting[1..t.waiting.len()]]
+    let turn = Turn { key, tag: t.mark | t.count, since: now }
+    t.running.push(turn)
+    .Some(turn)
+}
+
+/// Ends the ask with this tag and says what it was for. Nothing for an answer that comes too late,
+/// whose picture is then let go.
+pub fn Turns.done(mut t: Turns, tag: u32) -> Option<u32> {
+    let .Some(found) = t.running.find({ r => r.tag == tag }) else { return .None }
+    let key = found.key
+    t.running = [r for r in t.running if r.tag != tag]
+    .Some(key)
+}
+
+/// Gives up the asks that took too long and says what they were for. Their places are free again.
+pub fn Turns.overdue(mut t: Turns, now: f64) -> Vec<u32> {
+    let limit = t.limit
+    let late: Vec<u32> = [r.key for r in t.running if now - r.since > limit]
+    if !late.is_empty() { t.running = [r for r in t.running if !(now - r.since > limit)] }
+    late
+}
+
+/// True when nothing waits and nothing is under way.
+pub fn Turns.is_idle(t: Turns) -> bool { t.waiting.is_empty() && t.running.is_empty() }
+
+/// The places 0 to `count`, the chosen one first and then its neighbours, the nearer ones earlier.
+pub fn nearest_first(count: u64, chosen: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for away in 0..count + chosen + 1 {
+        if away <= chosen && chosen - away < count { out.push(chosen - away) }
+        if away > 0 && chosen + away < count { out.push(chosen + away) }
+    }
+    out
+}

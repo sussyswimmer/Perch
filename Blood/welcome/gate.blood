@@ -1,0 +1,77 @@
+/// The license window, which comes before everything else of Perch while no license is there. It has a
+/// small loop of its own, so nothing behind it runs yet.
+namespace welcome
+
+pub struct Gate {
+    pub license: license.License
+    pub field: str = ""
+    /// The server is asked.
+    pub busy: bool = false
+    pub message: str = ""
+    pub dressed: bool = false
+    /// Where this copy lies, for its icon.
+    pub app: str = ""
+    /// The window is done with: Perch starts, or ends when it is still locked.
+    pub over: bool = false
+}
+
+pub fn Gate.new(move l: license.License) -> Gate {
+    let (field, message) = (l.key.clone(), l.notice.clone() ?? "")
+    Gate { license: move l, field, message }
+}
+
+@derive(Eq, Show)
+pub enum GateMsg {
+    Type { text: str }
+    Paste
+    /// What the clipboard holds.
+    Pasted { text: str }
+    Activate
+    Told { key: str, answer: license.Answer }
+    /// Quits Perch, as closing the window does.
+    Quit
+    Dressed
+    /// Perch was opened again while the window is open.
+    Again
+    Carry
+    /// Something waits for the loop. It changes nothing by itself.
+    Woken
+}
+
+@derive(Eq, Show)
+pub enum GateAsk {
+    Front
+    /// Puts the keyboard into the field.
+    Focus
+    ReadClipboard
+    AskServer { key: str }
+    Do(license.Act)
+    Carry
+}
+
+pub fn Gate.update(mut g: Gate, move msg: GateMsg, now: f64, mut out: Vec<GateAsk>) {
+    if g.over { return }
+    match move msg {
+        .Type { text } => if !g.busy { g.field = move text }
+        .Paste => if !g.busy { out.push(.ReadClipboard) }
+        .Pasted { text } => if !g.busy { g.field = license.pasted_key(text); g.message = "" }
+        .Activate => if license.can_activate(g.field, g.busy) {
+            match license.begin_activation(g.field) {
+                .Ok(key) => { g.busy = true; g.message = ""; out.push(.AskServer { key: key.clone() }) }
+                .Err(why) => g.message = why.clone()
+            }
+        }
+        .Told { key, answer } => if g.busy {
+            g.busy = false
+            let (problem, acts) = provide { crypto.Unaudited } { g.license.finish_activation(key, answer, now) }
+            for one in move acts { out.push(.Do(move one)) }
+            g.message = problem ?? ""
+            if g.license.unlocked() { g.over = true } else { out.push(.Focus) }
+        }
+        .Quit => g.over = true
+        .Dressed => if !g.dressed { g.dressed = true; out.push(.Focus) }
+        .Again => out.push(.Front)
+        .Carry => out.push(.Carry)
+        .Woken => {}
+    }
+}

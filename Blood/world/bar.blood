@@ -1,0 +1,156 @@
+/// The bar as the other features see it, and the popovers that hang on it. All rectangles are in
+/// AppKit's system.
+namespace world
+
+/// A piece of the bar. An open app without a tile of its own has its path as its id.
+@derive(Eq, Show)
+pub struct Spot {
+    pub id: str = ""
+    pub kind: layout.Kind = .App
+    /// The app, folder or the like it stands for, or empty.
+    pub path: str = ""
+    /// For an app its bundle identifier, as far as it is known, and the name the bar has for it.
+    pub bundle_id: str = ""
+    pub name: str = ""
+    pub rect: place.Rect = place.Rect {}
+}
+
+@derive(Eq, Show)
+pub struct Bar {
+    /// Where the bar stands while it is up, without the gap below it.
+    pub rect: place.Rect = place.Rect {}
+    /// The round of its corners.
+    pub radius: f64 = 0.0
+    /// The side of an icon. Everything in the bar is measured by it.
+    pub side: f64 = 56.0
+    pub look: Option<layout.Look> = Option.None
+    pub spots: Vec<Spot> = []
+    /// The kinds of the tiles the bar leaves out for now: a music tile with nothing to play.
+    pub left_out: Vec<layout.Kind> = []
+    /// The id of the piece under the pointer, or empty.
+    pub over: str = ""
+    /// The id of the tile files are held over, or empty.
+    pub aim: str = ""
+    /// The bar is below the edge of the screen.
+    pub away: bool = false
+    /// The dock is edited, or a piece of it is in the hand: nothing opens over it meanwhile.
+    pub busy: bool = false
+}
+
+pub fn Bar.spot(b: Bar, id: str) -> Option<Spot> { if id == "" { .None } else { b.spots.find({ s => s.id == id }) } }
+
+/// The piece under the pointer.
+pub fn Bar.under(b: Bar) -> Option<Spot> { b.spot(b.over) }
+
+// Each other display can have a dock of its own, see `World.bars`. A tile is on one of them only. An app can
+// be on several, and then the one under the pointer is meant.
+
+/// The bar with this piece.
+pub fn World.bar_with(w: World, id: str) -> Option<Bar> {
+    if w.bars.is_empty() { return if w.bar.spot(id) is .Some(_) { .Some(w.bar.clone()) } else { .None } }
+    for b in w.bars { if id != "" && b.over == id && b.spot(id) is .Some(_) { return .Some(b.clone()) } }
+    if w.bar.spot(id) is .Some(_) { return .Some(w.bar.clone()) }
+    w.bars.find({ b => b.spot(id) is .Some(_) })
+}
+
+/// A piece of any bar.
+pub fn World.spot(w: World, id: str) -> Option<Spot> { if w.bar_with(id) is .Some(b) { b.spot(id) } else { .None } }
+
+/// The pieces of all bars.
+pub fn World.all_spots(w: World) -> Vec<Spot> {
+    let out = w.bar.spots.clone()
+    for b in w.bars { for one in b.spots { out.push(one.clone()) } }
+    out
+}
+
+/// The id of the piece under the pointer, on whichever bar that is, or empty.
+pub fn World.over(w: World) -> str {
+    if w.bar.over != "" { return w.bar.over.clone() }
+    for b in w.bars { if b.over != "" { return b.over.clone() } }
+    ""
+}
+
+/// The piece under the pointer, on whichever bar that is.
+pub fn World.under(w: World) -> Option<Spot> {
+    if w.bar.under() is .Some(s) { return .Some(s) }
+    for b in w.bars { if b.under() is .Some(s) { return .Some(s) } }
+    .None
+}
+
+/// Files are held over this tile.
+pub fn World.aims_at(w: World, id: str) -> bool { id != "" && (w.bar.aim == id || w.bars.any({ b => b.aim == id })) }
+
+/// No bar is up.
+pub fn World.all_away(w: World) -> bool { w.bar.away && w.bars.all({ b => b.away }) }
+
+/// The whole display a bar stands on.
+pub fn World.screen_of(w: World, b: Bar) -> place.Rect {
+    (place.display_at(w.displays, b.rect.x + b.rect.w / 2.0, b.rect.y + b.rect.h / 2.0) ?? w.first_display()).frame
+}
+
+/// The world with the bar that has this piece in the place of the first one: for what opens at a piece and
+/// takes its colors from the bar below it.
+pub fn World.seen_from(w: World, id: str) -> World {
+    let out = w.clone()
+    if w.bar_with(id) is .Some(b) { out.bar = b }
+    out
+}
+
+/// What a popover hangs on: a piece of a bar, or a part of the screen.
+@derive(Eq, Show)
+pub enum Anchor {
+    Spot(str)
+    /// With the popover above it, or below where there is no room above.
+    At(place.Rect)
+    /// The same with the popover below it, as under the notch.
+    Under(place.Rect)
+}
+
+@derive(Eq, Show)
+pub struct Popover {
+    pub name: str
+    pub by: Anchor
+    /// Where it is on the screen.
+    pub rect: place.Rect
+}
+
+/// True while the feature's popover is open.
+pub fn World.shows(w: World, name: str) -> bool { if w.popover is .Some(p) { p.name == name } else { false } }
+
+/// The gap between a popover and what it hangs on, and the least one to the edge of the screen.
+priv const GAP: f64 = 8.0
+priv const EDGE: f64 = 8.0
+
+/// What a popover hangs on. `.None` when its piece of the bar is gone.
+priv fn World.hook_of(w: World, by: Anchor) -> Option<place.Rect> {
+    match by {
+        .Spot(id) => {
+            let b = w.bar_with(id)?
+            .Some(place.Rect { y: b.rect.y, h: b.rect.h, ..b.spot(id)?.rect })
+        }
+        .At(r) | .Under(r) => .Some(r)
+    }
+}
+
+/// Where the arrow of a popover is: how far from the popover's left edge its middle is, and whether it
+/// comes out at the top, as the popover is under what it hangs on. It stays clear of the round corners,
+/// by `clear`. `.None` where the popover lies over what it hangs on, as the screen has no other room.
+pub fn World.popover_arrow(w: World, p: Popover, clear: f64) -> Option<(f64, bool)> {
+    let on = w.hook_of(p.by)?
+    let under = p.rect.y + p.rect.h <= on.y
+    if !under && p.rect.y < on.y + on.h { return .None }
+    .Some(((on.x + on.w / 2.0 - p.rect.x).min(p.rect.w - clear).max(clear), under))
+}
+
+/// Where a popover of this size goes: in the middle over what it hangs on, and wholly on the screen.
+/// `.None` when its piece of the bar is gone.
+pub fn World.popover_place(w: World, by: Anchor, wide: f64, high: f64) -> Option<place.Rect> {
+    let on = w.hook_of(by)?
+    let below = by is .Under(_)
+    let middle = on.x + on.w / 2.0
+    let all = (place.display_at(w.displays, middle, on.y + on.h / 2.0) ?? w.first_display()).frame
+    let full = by is .At(_) && on.y + on.h + GAP + high > all.y + all.h
+    let y = if below || full { on.y - GAP - high } else { on.y + on.h + GAP }
+    let x = (middle - wide / 2.0).min(all.x + all.w - EDGE - wide).max(all.x + EDGE)
+    .Some(place.Rect { x, y: y.min(all.y + all.h - high).max(all.y), w: wide, h: high })
+}

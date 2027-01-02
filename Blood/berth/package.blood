@@ -1,0 +1,15 @@
+/// The docks of the other displays: one for each, with a Space and a hiding of its own.
+Package {
+    name: "berth"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "dock" }
+        Dep { name: "film" }
+        Dep { name: "layout" }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+}

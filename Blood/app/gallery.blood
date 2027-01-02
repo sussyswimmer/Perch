@@ -1,0 +1,164 @@
+/// The pictures in the windows: asks the workers for the ones that are wanted and new, hands them to
+/// the window library, and takes back what nobody wants any more.
+namespace perch
+
+/// Every picture is made for a screen with two pixels to the point, only a field of lines is not.
+priv const SHARP: f64 = 2.0
+
+/// A picture that hangs in a window, or is on its way.
+struct Hung {
+    number: u64
+    win: core.Win
+    /// The window's number. A window that was closed has taken its pictures with it.
+    host: u64
+    want: film.Want
+    /// Pixels to a point.
+    sharp: f64
+    id: Option<ui.ImageId> = Option.None
+    w: f64 = 0.0
+    h: f64 = 0.0
+    done: bool = false
+}
+
+struct Gallery {
+    hung: Vec<Hung> = []
+    last: u64 = 0
+    /// The pictures changed since they were last told to the state.
+    changed: bool = false
+    /// The messages handled and the windows there were at the last look.
+    turns: u64 = 0
+    windows: Vec<(core.Win, u64)> = []
+}
+
+/// Whether there is something to see to since the last look. A window comes a while after the message that
+/// opened it, and a picture after the window, and no message has to follow on either.
+fn Gallery.is_due(mut g: Gallery, turns: u64, windows: [(core.Win, u64)]) -> bool {
+    if !g.changed && turns == g.turns && windows == g.windows { return false }
+    g.turns = turns
+    g.windows = [one.clone() for one in windows]
+    true
+}
+
+/// What a worker draws with, found when it is first needed: it takes a tenth of a second.
+struct Brush { gpu: Option<mac_views.Gpu> = Option.None, looked: bool = false }
+
+/// A copy of a picture that a feature holds. Two places in a window can show the same one, and then two workers
+/// ask for it at the same moment: the second waits for the first. None only when the feature let it go.
+fn held(number: u64) -> Option<mac_screen.Picture> needs { mac_input.Threads } {
+    mac_input.surely<mac_screen.Picture, mac_screen.Picture>(number, { mut p => p.clone() })
+}
+
+/// The pixels of a picture, for a worker.
+fn painted(want: film.Want, sharp: f64, mut brush: Brush) -> Option<mac_screen.Picture> needs { Worker } {
+    let (w, h) = ((want.w * sharp).round().to_u64(), (want.h * sharp).round().to_u64())
+    let fill = want.fit == .Fill
+    match want.source {
+        .File { path } => mac_screen.picture_for(path, w, h, fill)
+        .Icon { path } => mac_screen.file_icon(path, std.num.max(w, h))
+        .Held { number, .. } => {
+            let Option.Some(p) = held(number) else { return .None }
+            mac_screen.placed(p, w, h, fill)
+        }
+        .Lines(lines) => lined(lines, w, h, sharp, mut brush)
+    }
+}
+
+priv fn lined(l: film.Lines, w: u64, h: u64, sharp: f64, mut brush: Brush) -> Option<mac_screen.Picture> needs { Worker } {
+    if !brush.looked { brush.looked = true; brush.gpu = mac_views.gpu() }
+    let Option.Some(g) = brush.gpu else { return .None }
+    let shape: mac_views.LineShape = if l.shape == .Rise { .Rise } else { .Level }
+    let light: mac_views.LineLight = if l.light == .Pointer { .Pointer } else { .Still }
+    let spec = mac_views.LineSpec { shape, size: l.size, x: l.x, y: l.y, lines: l.lines, gap: l.gap, speed: l.speed, rest: l.rest, mirror: l.mirror, inked: l.inked, light }
+    let Option.Some(bytes) = mac_views.lines_picture(spec, g, w, h, sharp) else { return .None }
+    let strong = l.strengths()
+    let ink: u8 = if l.inked { 0 } else { 255 }
+    // The ink is all white or all black, so only its strength is taken over.
+    for i in 0..bytes.len() { bytes[i] = if i % 4 == 3 { strong[bytes[i].to_u64()] } else { ink } }
+    .Some(mac_screen.Picture { width: w, height: h, rgba: move bytes })
+}
+
+/// Brings the gallery in line with what the windows want now.
+fn Gallery.see(mut g: Gallery, mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, lanes: Lanes) needs { Loop } {
+    let all = core.wanted(s)
+    let keep = [handle_of(r, h.win) == h.host && h.sharp == sharpness(h.want, r, h.win) && needed(h, all, g.hung) for h in g.hung]
+    let old = std.mem.replace(mut g.hung, [])
+    let at: u64 = 0
+    for h in move old {
+        at += 1
+        if keep[at - 1] { g.hung.push(move h); continue }
+        if handle_of(r, h.win) != h.host { g.changed = true; continue }
+        if h.id is .Some(id) { r.with_window(h.win) { mut w => w.release_image(id) }; g.changed = true }
+    }
+    for (win, wants) in all {
+        let host = handle_of(r, win)
+        if host == 0 { continue }
+        for want in wants {
+            if g.hung.any({ h => h.win == win && h.want == want }) { continue }
+            g.last += 1
+            let sharp = sharpness(want, r, win)
+            g.hung.push(Hung { number: g.last, win, host, want: want.clone(), sharp })
+            // All fields of lines go to one worker, so only one looks for the graphics processor.
+            // Only the four of the files: a higher number would be that of a feature with a worker of its own.
+            let lane = if want.source is .Lines(_) { 0u32 } else { (g.last % 4).to_u32() }
+            lanes.send(lane, .Paint { number: g.last, want: want.clone(), sharp })
+        }
+    }
+    g.tell(mut s, mut r)
+}
+
+/// The lines are one pixel thin. Made for a sharper screen than the window's they would be made smaller
+/// there, and come out at half their light.
+priv fn sharpness(want: film.Want, r: runner.Runner<core.Win, core.Msg>, win: core.Win) -> f64 needs { Loop } {
+    if want.source is .Lines(_) && r.window(win) is .Some(now) { now.scale.to_f64() } else { SHARP }
+}
+
+/// A picture stays while it is wanted, and while the one that takes its place is not there yet.
+priv fn needed(h: Hung, all: [(core.Win, Vec<film.Want>)], hung: [Hung]) -> bool {
+    for (win, wants) in all {
+        if win != h.win { continue }
+        if wants.any({ w => w == h.want }) { return true }
+        let Option.Some(next) = wants.find({ w => w.name == h.want.name }) else { return false }
+        return h.id is .Some(_) && !hung.any({ o => o.win == win && o.want == next && o.done })
+    }
+    false
+}
+
+/// A worker's answer.
+fn Gallery.take(mut g: Gallery, number: u64, picture: Option<mac_screen.Picture>, mut r: runner.Runner<core.Win, core.Msg>) needs { Loop } {
+    for h in mut g.hung {
+        if h.number != number { continue }
+        h.done = true
+        if picture is .Some(p) && handle_of(r, h.win) == h.host {
+            let id = ui.ImageId.none()
+            r.with_window(h.win) { mut w => id = w.upload_image(p.rgba, p.width, p.height) }
+            if !id.is_none() { h.id = .Some(id) }
+            let (wide, high) = h.want.size_shown(p.width, p.height, h.sharp)
+            h.w = wide
+            h.h = high
+            g.changed = true
+        }
+        return
+    }
+}
+
+/// Lets the windows know which pictures they have.
+priv fn Gallery.tell(mut g: Gallery, mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>) {
+    if !g.changed { return }
+    g.changed = false
+    let all: Vec<(core.Win, film.Pictures)> = []
+    for h in g.hung {
+        let Option.Some(id) = h.id else { continue }
+        let one = film.Shown { name: h.want.name.clone(), id, w: h.w, h: h.h }
+        let found = false
+        for i in 0..all.len() {
+            if all[i].0 != h.win { continue }
+            found = true
+            // The later one of two with the same name is the new one.
+            all[i].1.shown.retain({ o => o.name != one.name })
+            all[i].1.shown.push(one.clone())
+        }
+        if !found { all.push((h.win, film.Pictures { shown: [one] })) }
+    }
+    s.pictures = move all
+    r.invalidate_all()
+}

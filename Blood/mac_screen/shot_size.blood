@@ -1,0 +1,74 @@
+/// How large a picture of a window or a display is asked for, and which windows are worth one.
+namespace mac_screen
+
+/// A window as ScreenCaptureKit lists it. Its place counts in points from the top left corner of the
+/// main display.
+@derive(Eq, Show)
+pub struct ShownWindow {
+    pub id: u32
+    /// The app's process, or 0 when it is not known.
+    pub pid: i32 = 0
+    pub title: str
+    /// 0 for an ordinary window.
+    pub layer: i64 = 0
+    pub on_screen: bool = false
+    pub at: Area
+}
+
+@derive(Copy, Eq, Show)
+pub struct ShownDisplay {
+    pub id: u32
+    /// In points.
+    pub width: u64
+    pub height: u64
+    pub at: Area
+}
+
+/// The pixels of something `width` by `height` points at `scale` pixels to a point.
+pub fn shot_size(width: f64, height: f64, scale: f64) -> Size {
+    Size { width: pixels(std.f64.round(width * scale), 2), height: pixels(std.f64.round(height * scale), 2) }
+}
+
+priv fn scaled(at: Area, scale: f64) -> Size {
+    Size { width: pixels(std.f64.floor(at.width * scale), 16), height: pixels(std.f64.floor(at.height * scale), 16) }
+}
+
+/// The pixels of a window's picture in the previews over the dock.
+pub fn preview_size(at: Area) -> Option<Size> {
+    if !(at.width > 0.0) || !(at.height > 0.0) { return .None }
+    .Some(scaled(at, std.f64.min(std.f64.min(440.0 / at.width, 280.0 / at.height), 1.0)))
+}
+
+/// The pixels of a window's picture on a card `height` pixels high in the switcher. Nothing for a
+/// window without a surface.
+pub fn card_size(at: Area, height: f64) -> Option<Size> {
+    if !(at.width > 1.0) || !(at.height > 1.0) { return .None }
+    .Some(scaled(at, std.f64.min(std.f64.min(height / at.height, height * 1.9 / at.width), 2.0)))
+}
+
+/// The windows of an app that get a preview: ordinary ones of some size, seen or at least named, and
+/// no more than eight.
+pub fn windows_to_preview(all: [ShownWindow], pid: i32) -> Vec<ShownWindow> {
+    let out: Vec<ShownWindow> = []
+    for w in all {
+        if out.len() == 8 { break }
+        let fits = w.pid == pid && w.layer == 0 && w.at.width >= 120.0 && w.at.height >= 80.0
+        if fits && (w.on_screen || !w.title.is_empty()) { out.push(w.clone()) }
+    }
+    out
+}
+
+/// How many pixels of a display's picture make a point, when the display is `wide` points wide.
+pub fn pixels_to_a_point(width: u64, wide: f64) -> f64 { width.to_f64() / std.f64.max(wide, 1.0) }
+
+/// The part of a display's picture under `area`, given in points, when the display is `wide` points
+/// wide: whole pixels, never beyond the picture. Nothing when they do not meet.
+pub fn cut_still(still: Picture, area: Area, wide: f64) -> Option<Picture> {
+    let pixel = pixels_to_a_point(still.width, wide)
+    let left = pixels(std.f64.floor(area.x * pixel), 0)
+    let top = pixels(std.f64.floor(area.y * pixel), 0)
+    let right = std.num.min(pixels(std.f64.ceil((area.x + area.width) * pixel), 0), still.width)
+    let bottom = std.num.min(pixels(std.f64.ceil((area.y + area.height) * pixel), 0), still.height)
+    if right <= left || bottom <= top { return .None }
+    still.cut(left, top, right - left, bottom - top)
+}

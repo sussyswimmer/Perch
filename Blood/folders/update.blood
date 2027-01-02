@@ -1,0 +1,301 @@
+/// What happens when something happens.
+namespace folders
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, w, mut out)
+        .Around { open, tiles } => {
+            s.open_apps = move open
+            s.tiles = move tiles
+            s.ask_names(w, mut out)
+            s.look_around(w, mut out)
+        }
+        .Places(spots) => { s.places = move spots; s.look_around(w, mut out) }
+        .Names(pairs) => for (path, name) in pairs { s.names.insert(path.clone(), name.clone()) }
+        .Over { path } => s.over = move path
+        .Tap { tile, side, radius } => s.tap(tile, side, radius, p, w, mut out)
+        .Toggle { tile, side, radius } => s.toggle(tile, side, radius, w, mut out)
+        .Dressed => s.dressed = s.sheet is .Some(_)
+        .Fly => if s.dressed && s.sheet is .Some(one) && one.gone_at == 0.0 { s.sheet = .Some(Sheet { shown: true, ..one.clone() }) }
+        .Close => s.close(w, mut out)
+        .Step { by } => if s.is_open() && s.sheet is .Some(one) {
+            let at = s.page(one).to_i64() + by
+            s.turn(if at < 0 { 0 } else { at.to_u64() }, mut out)
+        }
+        .Page { to } => if s.is_open() { s.turn(to, mut out) }
+        .Type { text } => if s.sheet is .Some(one) { s.typed = if text == s.title(one.source, w) { .None } else { .Some(move text) } }
+        .Rename => s.rename(w, mut out)
+        .Read { path, files } => s.take_files(path, files, mut out)
+        .Thumb(t) => {
+            s.thumbs.retain({ one => one.path != t.path })
+            s.thumbs.push(move t)
+        }
+        .Changed { id } => s.changed(id, w, mut out)
+        .Tick => s.tick(w, mut out)
+        .Hover { x, y } => s.held = s.group_open() is .Some(_) && s.is_over(x, y, w)
+        .Away => s.held = false
+        .Dropped { x, y, files } => s.dropped(x, y, files, w, mut out)
+        .Given { tile, files } => s.given(tile, files, p, w, mut out)
+        .Press => s.pulled = ""
+        .Pull { path, shelf } => if s.pulled == "" {
+            s.pulled = path.clone()
+            out.push(.Pull { path: move path, shelf })
+        }
+        .LetGo { path, app } => if s.pulled == "" { s.open(path, app, w, mut out) } else { s.pulled = "" }
+        .Open { path, app } => s.open(path, app, w, mut out)
+        .OpenFolder { path } => s.leave_for(.OpenPath(move path), w, mut out)
+        .Reveal { path } => s.leave_for(.Reveal([move path]), w, mut out)
+        .QuickLook { path } => {
+            // The preview opens under Perch's own panels, so they step aside.
+            out.push(.Shared(.ClosePopover { name: "" }))
+            s.close(w, mut out)
+            out.push(.CloseNotch)
+            out.push(.QuickLook { path: move path })
+        }
+        .CopyFile { path } => out.push(.CopyFile { path: move path })
+        .CopyText { text } => out.push(.Shared(.Copy(move text)))
+        .Throw { path } => out.push(.Throw { files: [move path] })
+        .Thrown => {
+            s.read_again(mut out)
+            if w.shows_tile([.Trash]) { out.push(.LookAtTrash) }
+        }
+        .Hide { path } => out.push(.Hide { path: move path })
+        .QuitApp { path } => out.push(.QuitApp { path: move path })
+        .Change(e) => out.push(.Edit(move e))
+        .PickIcon { path } => s.leave_for(.IconPicker { path: move path }, w, mut out)
+        .ResetIcon { path } => out.push(.ResetIcon { path: move path })
+        .CellMenu { path } => if s.is_open() { out.push(.Menu(s.cell_menu(path, p))) }
+        .OpenTrash => out.push(.Shared(.OpenPath("${w.home}/.Trash")))
+        .AskToEmpty => out.push(.Question(empty_question()))
+        .Empty => out.push(.EmptyTrash)
+        .Trash { full } => s.trash_full = full
+        .TrashArt { empty, full } => s.trash_art = Art { empty, full }
+        .RunShortcut { name } => out.push(.RunShortcut { name: move name })
+        .ChooseShortcuts => out.push(.Shared(.Settings { pane: "layout" }))
+        .ListShortcuts => out.push(.ListShortcuts)
+        .Shortcuts(names) => s.shortcuts = .Some(move names)
+        .Shelve { files } => put_shelf(shelved(p, files), p, w, mut out)
+        .Unshelve { path } => put_shelf([one.clone() for one in shelf(p) if one != path], p, w, mut out)
+        .ClearShelf => put_shelf([], p, w, mut out)
+        .ShelfReveal { path } => out.push(.Shared(.Reveal([move path])))
+        .ShelfClick { path } => if s.pulled != "" { s.pulled = "" } else {
+            let twice = s.picked.path == path && w.now() - s.picked.at < s.double
+            s.picked = if twice { Click {} } else { Click { path: path.clone(), at: w.now() } }
+            if twice { out.push(.Shared(.OpenPath(move path))) }
+        }
+        .ShelfOpen { path } => out.push(.Shared(.OpenPath(move path)))
+        .Double { seconds } => s.double = seconds
+        .Stay => {}
+    }
+}
+
+priv fn State.hear(mut s: State, news: world.News, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started | .Bar | .Facts => s.look_around(w, mut out)
+        .Displays => if s.sheet is .Some(one) && !w.displays.any({ d => d.frame == one.display }) { s.forget(mut out) }
+        .Quitting => s.rename(w, mut out)
+        _ => {}
+    }
+}
+
+/// Starts and ends what only a tile that can be seen needs.
+priv fn State.look_around(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let seen = w.shows_tile([.Trash])
+    if seen && !s.trash_seen { out.push(.LookAtTrash) }
+    s.trash_seen = seen
+    let here = [t.id.clone() for t in s.tiles if s.is_seen(t, w)]
+    s.fresh.retain({ f => here.contains(f.id) })
+}
+
+priv fn State.ask_names(s: State, w: world.World, mut out: Vec<Ask>) {
+    let paths = s.open_apps.clone()
+    for t in s.tiles {
+        for one in t.paths ?? Vec.new<str>() { paths.push(one.clone()) }
+        if t.kind == .Folder || t.kind == .Downloads { paths.push(folder_of(t, w)) }
+    }
+    let unknown: Vec<str> = []
+    for one in paths { if !s.names.contains(one) && !unknown.contains(one) { unknown.push(one.clone()) } }
+    if !unknown.is_empty() { out.push(.Name(move unknown)) }
+}
+
+/// Where a tile is on the screen: on its bar, where the notch says, or else around the pointer that has
+/// just clicked it.
+priv fn State.spot(s: State, t: layout.Tile, side: f64, w: world.World) -> place.Rect {
+    if w.spot(t.id) is .Some(one) { return one.rect }
+    if s.places.find({ one => one.id == t.id }) is .Some(one) { return one.rect }
+    place.Rect { x: w.pointer.x - side / 2.0, y: w.pointer.y - side / 2.0, w: side, h: side }
+}
+
+/// A click on a tile.
+priv fn State.tap(mut s: State, t: layout.Tile, side: f64, radius: f64, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match t.kind {
+        .Trash => out.push(.Shared(.OpenPath("${w.home}/.Trash")))
+        .Shortcuts => out.push(.Menu(shortcuts_menu(p)))
+        .Shelf => {
+            let (wide, high) = shelf_size(shelf(p).len())
+            let by: world.Anchor = if w.spot(t.id) is .Some(_) { .Spot(t.id.clone()) } else { .At(s.spot(t, side, w)) }
+            out.push(.Shared(.Popover { name: SHELF_POPOVER, by: move by, w: wide, h: high }))
+        }
+        .Folder | .Downloads => if p.flag(prefs.WINDOWS_DOCK_FOLDER_REVEAL) {
+            out.push(.IfOption { yes: .ShelfReveal { path: folder_of(t, w) }, no: .Toggle { tile: t.clone(), side, radius } })
+        } else { s.toggle(t, side, radius, w, mut out) }
+        _ => s.toggle(t, side, radius, w, mut out)
+    }
+}
+
+priv fn State.toggle(mut s: State, t: layout.Tile, side: f64, radius: f64, w: world.World, mut out: Vec<Ask>) {
+    let .Some(source) = source_of(t, w) else { return }
+    // A double click is one click, and would otherwise open the sheet and close it again.
+    if s.tapped.path == t.id && w.now() - s.tapped.at < s.double { return }
+    let same = s.is_open() && s.sheet is .Some(one) && one.id == t.id
+    if same { s.close(w, mut out) } else {
+        for f in mut s.fresh { if f.id == t.id { f.count = 0 } }
+        s.rename(w, mut out)
+        s.grow(Sheet { id: t.id.clone(), source: move source, display: place.Rect {}, origin: s.spot(t, side, w), above: w.spot(t.id) is .Some(_), radius }, w, mut out)
+    }
+    s.tapped = Click { path: t.id.clone(), at: w.now() }
+}
+
+priv fn State.grow(mut s: State, one: Sheet, w: world.World, mut out: Vec<Ask>) {
+    let over = place.display_of(w.displays, one.origin) ?? w.first_display()
+    s.drop_art(mut out)
+    s.sheet = .Some(Sheet { display: over.frame, ..one.clone() })
+    s.held = false
+    if one.source is .Folder { path, newest_first } { out.push(.Read { path: path.clone(), newest_first }) }
+    out.push(.Front)
+}
+
+/// Lets the sheet fly back into its tile. It is gone a moment later.
+priv fn State.close(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    s.tapped = Click {}
+    let .Some(one) = s.sheet else { return }
+    if one.gone_at != 0.0 { return }
+    s.rename(w, mut out)
+    s.held = false
+    s.sheet = .Some(Sheet { shown: false, gone_at: w.now() + LEAVING, ..one.clone() })
+}
+
+priv fn State.forget(mut s: State, mut out: Vec<Ask>) {
+    s.drop_art(mut out)
+    s.sheet = .None
+    s.dressed = false
+    s.typed = .None
+    s.over = ""
+    s.held = false
+}
+
+priv fn State.drop_art(mut s: State, mut out: Vec<Ask>) {
+    if !s.thumbs.is_empty() || s.files is .Ready(_) { out.push(.Draw { paths: [] }) }
+    s.thumbs = []
+    s.files = .Loading
+}
+
+priv fn State.tick(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    if s.sheet is .Some(one) && one.gone_at != 0.0 && w.now() >= one.gone_at { s.forget(mut out) }
+    if s.dip.at != 0.0 && w.now() >= s.dip.at { s.dip = Click {} }
+}
+
+priv fn State.turn(mut s: State, to: u64, mut out: Vec<Ask>) {
+    let .Some(one) = s.sheet else { return }
+    s.sheet = .Some(Sheet { page: least(to, s.grid(one.source).pages - 1), ..one.clone() })
+    s.draw_page(mut out)
+}
+
+/// Asks for the small pictures the shown page lacks.
+priv fn State.draw_page(s: State, mut out: Vec<Ask>) {
+    let paths = [f.path.clone() for f in s.page_files() if !s.thumbs.any({ t => t.path == f.path })]
+    if !paths.is_empty() { out.push(.Draw { paths: move paths }) }
+}
+
+priv fn State.take_files(mut s: State, path: str, files: Option<Vec<File>>, mut out: Vec<Ask>) {
+    let .Some(one) = s.sheet else { return }
+    if !(one.source is .Folder { path: mine, .. } && mine == path) { return }
+    let .Some(list) = files else { s.files = .Closed; return }
+    s.files = .Ready(list.clone())
+    if !s.fresh.any({ f => f.id == one.id }) { s.fresh.push(Fresh { id: one.id.clone(), path: path.clone() }) }
+    s.draw_page(mut out)
+}
+
+priv fn State.read_again(s: State, mut out: Vec<Ask>) {
+    if s.is_open() && s.sheet is .Some(one) && one.source is .Folder { path, newest_first } { out.push(.Read { path: path.clone(), newest_first }) }
+}
+
+/// Something changed in a watched folder. In the open sheet it is shown at once, and is not news.
+priv fn State.changed(mut s: State, id: str, w: world.World, mut out: Vec<Ask>) {
+    if id == TRASH { if w.shows_tile([.Trash]) { out.push(.LookAtTrash) }; return }
+    if s.is_open() && s.sheet is .Some(one) && one.id == id { s.read_again(mut out); return }
+    for f in mut s.fresh { if f.id == id { f.count += 1 } }
+    if !w.still && s.tile(id) is .Some(t) && t.kind == .Downloads { s.dip = Click { path: id.clone(), at: w.now() + DIP } }
+}
+
+/// The group in the open sheet, by its id.
+pub fn State.group_open(s: State) -> Option<str> {
+    if s.is_open() && s.sheet is .Some(one) && one.source is .Group { id } { .Some(id.clone()) } else { .None }
+}
+
+/// The place of the open sheet in its window.
+pub fn State.target(s: State, one: Sheet) -> place.Rect { target(s.grid(one.source), one.display, local(one.origin, one.display), one.above) }
+
+priv fn State.is_over(s: State, x: f64, y: f64, _w: world.World) -> bool { s.sheet is .Some(one) && s.target(one).holds(x, y) }
+
+/// Files let go over the window: apps on the sheet join the group, and an app that was dragged out of
+/// it and let go beside it leaves.
+priv fn State.dropped(mut s: State, x: f64, y: f64, files: [str], w: world.World, mut out: Vec<Ask>) {
+    s.held = false
+    let .Some(id) = s.group_open() else { return }
+    if s.is_over(x, y, w) { out.push(.Edit(.Fill { id, files: [f.clone() for f in files] })); return }
+    for f in files { out.push(.Edit(.Leave { id: id.clone(), path: f.clone() })) }
+}
+
+/// Files let go over a tile.
+priv fn State.given(mut s: State, t: layout.Tile, files: [str], p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if files.is_empty() { return }
+    match t.kind {
+        .Trash => out.push(.Throw { files: [f.clone() for f in files] })
+        .Shelf => put_shelf(shelved(p, files), p, w, mut out)
+        .AppGroup => out.push(.Edit(.Fill { id: t.id.clone(), files: [f.clone() for f in files] }))
+        _ => {}
+    }
+}
+
+/// Keeps the name that was being typed. Without a name the group is called by its apps again.
+priv fn State.rename(mut s: State, w: world.World, mut out: Vec<Ask>) {
+    let .Some(typed) = s.typed else { return }
+    let text = typed.trim()
+    s.typed = .None
+    let .Some(one) = s.sheet else { return }
+    let .Group { id } = one.source else { return }
+    let .Some(t) = s.tile(id) else { return }
+    if text == s.group_title(t, w) { return }
+    let label: Option<str> = if text == "" { .None } else { .Some(text.clone()) }
+    out.push(.Edit(.Name { id: id.clone(), label }))
+}
+
+priv fn State.open(mut s: State, path: str, app: bool, w: world.World, mut out: Vec<Ask>) {
+    s.leave_for(if app { .OpenApp { path: path.clone(), bundle_id: "" } } else { .OpenPath(path.clone()) }, w, mut out)
+}
+
+/// Closes the sheet for something that comes in its place.
+priv fn State.leave_for(mut s: State, move next: world.Ask, w: world.World, mut out: Vec<Ask>) {
+    s.close(w, mut out)
+    out.push(.Shared(move next))
+}
+
+/// The shelf with these files on top of it. One that is there already keeps its place.
+pub fn shelved(p: prefs.Table, files: [str]) -> Vec<str> {
+    let fresh: Vec<str> = []
+    let old = shelf(p)
+    for f in files { if f != "" && !old.contains(f) && !fresh.contains(f) { fresh.push(f.clone()) } }
+    fresh.reverse()
+    for f in old { fresh.push(f.clone()) }
+    fresh
+}
+
+priv fn put_shelf(all: [str], p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if shelf(p) == all.to_vec() { return }
+    out.push(.Shared(.Set(prefs.words(SHELF, all))))
+    if w.shows(SHELF_POPOVER) {
+        let (wide, high) = shelf_size(all.len())
+        out.push(.Shared(.SizePopover { name: SHELF_POPOVER, w: wide, h: high }))
+    }
+}

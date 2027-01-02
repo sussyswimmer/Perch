@@ -1,0 +1,30 @@
+/// What the user chose for Daylight.
+namespace daylight
+
+/// The drawings the menu bar readout can show.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Style { Pie, Ring, Dots, Bar, @std.Name(text: "thinBar") ThinBar, Hours, Battery }
+
+/// The words beside or inside a drawing.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Words { None, Percent, Time, Minutes }
+
+@derive(Eq, Show)
+pub struct Settings {
+    pub enabled: bool = true
+    pub ranges: Vec<Range> = first_ranges()
+    /// False shows the time that has passed instead of the time left.
+    pub remaining: bool = true
+    /// The extra menu bar item. Off at first, as Perch already has its own icon there.
+    pub menu_bar: bool = false
+    pub menu_style: Style = .Pie
+    pub menu_graphic: bool = true
+    pub menu_text: Words = .Percent
+    pub show_while_idle: bool = true
+    pub notice_at_end: bool = false
+}
+
+/// The one range a new Perch has: 8:00 to 22:00.
+pub fn first_ranges() -> Vec<Range> {
+    [Range { id: "day", name: "Day", every_day: Span { start: ClockTime { hour: 8, minute: 0 }, end: ClockTime { hour: 22, minute: 0 } } }]
+}

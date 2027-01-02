@@ -1,0 +1,114 @@
+/// Disks: how full they are, which are mounted, and taking them out.
+namespace mac_system
+
+/// A volume that Finder shows.
+@derive(Eq, Show)
+pub struct Volume {
+    pub path: str
+    pub name: str
+    pub total: i64
+    /// What is free, counting what macOS would clear away for something important.
+    pub free: i64
+    /// Inside the Mac.
+    pub inside: bool = false
+    pub ejectable: bool = false
+}
+
+priv const ROOM: std.ffi.CStr = c"NSURLVolumeAvailableCapacityForImportantUsageKey"
+priv const PLAIN_ROOM: std.ffi.CStr = c"NSURLVolumeAvailableCapacityKey"
+priv const TOTAL: std.ffi.CStr = c"NSURLVolumeTotalCapacityKey"
+priv const NAME: std.ffi.CStr = c"NSURLVolumeNameKey"
+priv const INTERNAL: std.ffi.CStr = c"NSURLVolumeIsInternalKey"
+priv const EJECTABLE: std.ffi.CStr = c"NSURLVolumeIsEjectableKey"
+priv const ROOT: std.ffi.CStr = c"NSURLVolumeIsRootFileSystemKey"
+priv const LOCAL_NAME: std.ffi.CStr = c"NSURLVolumeLocalizedNameKey"
+priv const REMOVABLE: std.ffi.CStr = c"NSURLVolumeIsRemovableKey"
+
+/// The free room, where some disks give none for important use and only the plain number counts.
+priv fn room(important: i64, plain: i64) -> i64 { if important > 0 { important } else { plain } }
+
+/// The volumes Finder shows, in macOS's order. Waits for slow disks, so it belongs on a worker.
+pub fn volumes() -> Vec<Volume> needs { Urls, Basic } {
+    mac.pooled({ || {
+        let none = mac.array_of([])
+        // 2 leaves out the volumes macOS keeps to itself.
+        let list = Urls.volumes(Urls.files(Urls.files_cls()), none, 2)
+        [v for url in mac.items_of(list) if volume_at(url) is .Some(v)]
+    } })
+}
+
+/// Where disks are mounted: all of them, also those that Finder does not show.
+pub fn disk_places() -> Vec<str> needs { Urls, Basic } {
+    mac.pooled({ || { [mac.str_of(mac.Value.path_of(url)) for url in mac.items_of(Urls.volumes(Urls.files(Urls.files_cls()), mac.array_of([]), 0))] } })
+}
+
+priv fn volume_at(url: mac.Obj) -> Option<Volume> needs { Urls, Basic } {
+    let facts = facts_of(url, [NAME, TOTAL, ROOM, PLAIN_ROOM, INTERNAL, EJECTABLE, REMOVABLE])
+    let total = fact_number(facts, TOTAL) ?? 0
+    if total <= 0 { return .None }
+    let path = mac.str_of(mac.Value.path_of(url))
+    let name = mac.str_of(fact(facts, NAME))
+    .Some(Volume {
+        name: if name == "" { last_part(path) } else { name }
+        path, total
+        free: room(fact_number(facts, ROOM) ?? 0, fact_number(facts, PLAIN_ROOM) ?? 0)
+        inside: fact_yes(facts, INTERNAL) ?? false
+        ejectable: (fact_yes(facts, EJECTABLE) ?? false) || (fact_yes(facts, REMOVABLE) ?? false)
+    })
+}
+
+/// The room on the disk that holds a path, each number only when macOS gives it.
+@derive(Eq, Show)
+pub struct Space {
+    /// The disk's name in the person's language.
+    pub name: str = ""
+    pub total: Option<i64> = .None
+    /// Free for something important: macOS clears away what it can fetch again.
+    pub important: Option<i64> = .None
+    /// Free right now.
+    pub plain: Option<i64> = .None
+}
+
+pub fn space_at(path: str) -> Space needs { Urls, Basic } {
+    mac.pooled({ || {
+        let .Some(url) = mac.file_url(path) else { return Space {} }
+        let facts = facts_of(url, [LOCAL_NAME, TOTAL, ROOM, PLAIN_ROOM])
+        Space {
+            name: mac.str_of(fact(facts, LOCAL_NAME))
+            total: fact_number(facts, TOTAL)
+            important: fact_number(facts, ROOM)
+            plain: fact_number(facts, PLAIN_ROOM)
+        }
+    } })
+}
+
+pub shareable extern service Ejector {
+    @objc_class("NSWorkspace") fn cls() -> objc.ObjcClass
+    @objc("sharedWorkspace") fn shared(c: objc.ObjcClass) -> mac.Obj
+    @objc("unmountAndEjectDeviceAtURL:error:") fn eject(w: mac.Obj, url: mac.Obj, mut error: Option<mac.Obj>) -> bool
+}
+
+/// Takes a volume out. None when it went, else why not. Waits for the disk, so it belongs on a worker.
+pub fn eject(path: str) -> Option<str> needs { Ejector, Urls, Basic } {
+    mac.pooled({ || {
+        let .Some(url) = mac.file_url(path) else { return .Some("") }
+        let error: Option<mac.Obj> = .None
+        if Ejector.eject(Ejector.shared(Ejector.cls()), url, mut error) { return .None }
+        .Some(match error { .Some(e) => mac.str_of(Urls.reason(e)), .None => "" })
+    } })
+}
+
+/// The volumes that "Eject all" takes out: not the one the Mac runs from, and either made to be
+/// taken out or not built in.
+pub fn to_eject() -> Vec<str> needs { Urls, Basic } {
+    mac.pooled({ || {
+        let list = Urls.volumes(Urls.files(Urls.files_cls()), mac.array_of([]), 2)
+        [mac.str_of(mac.Value.path_of(url)) for url in mac.items_of(list) if goes_out(url)]
+    } })
+}
+
+priv fn goes_out(url: mac.Obj) -> bool needs { Urls, Basic } {
+    let facts = facts_of(url, [EJECTABLE, REMOVABLE, INTERNAL, ROOT])
+    if facts is .None || fact_yes(facts, ROOT) == .Some(true) { return false }
+    fact_yes(facts, EJECTABLE) == .Some(true) || fact_yes(facts, REMOVABLE) == .Some(true) || fact_yes(facts, INTERNAL) == .Some(false)
+}

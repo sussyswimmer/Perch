@@ -1,0 +1,30 @@
+/// AI answers and the door for assistants on a Mac: the question to the provider, the keys in the
+/// Keychain, the person's files, and the port between Perch and `Perch --mcp`.
+Package {
+    name: "assistant_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "assistant", caps: [.Fs] }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout", caps: [.Fs] }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "@indirect", "perch_assistant_knock",
+            "CFMessagePortCreateLocal", "CFMessagePortCreateRunLoopSource", "CFMessagePortInvalidate", "CFMessagePortCreateRemote", "CFMessagePortSendRequest"
+            "CFRunLoopGetMain", "CFRunLoopAddSource", "kCFRunLoopCommonModes", "kCFRunLoopDefaultMode"
+            "NSSecureTextField", "NSBundle", "mainBundle", "executablePath", "alloc", "initWithFrame:", "setPlaceholderString:", "stringValue", "setStringValue:"
+            "signal", "dup", "dup2", "read", "write"
+        ]
+        macos: Link { frameworks: ["AppKit", "CoreFoundation", "Foundation"] }
+    }
+}

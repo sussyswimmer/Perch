@@ -1,0 +1,81 @@
+/// Text made plain, to compare names of cities by.
+namespace globe
+
+/// Letters of their own, which taking accents off leaves as they are, and letters that stand for two.
+priv const LETTERS: [(u32, str); 14] = [
+    (0xF8, "o"), (0x142, "l"), (0x111, "d"), (0x131, "i"), (0xE6, "ae"), (0xDF, "ss"), (0x1E9E, "ss"),
+    (0xFB00, "ff"), (0xFB01, "fi"), (0xFB02, "fl"), (0xFB03, "ffi"), (0xFB04, "ffl"), (0xFB05, "st"), (0xFB06, "st"),
+]
+
+/// Vowel signs that take room of their own and still count as part of the letter before them.
+priv const JOINED: [u32; 28] = [
+    0x9BE, 0x9D7, 0xB3E, 0xB57, 0xBBE, 0xBD7, 0xCC2, 0xCD5, 0xCD6, 0xD3E, 0xD57, 0xDCF, 0xDDF, 0x1B35, 0x302E, 0x302F,
+    0x1133E, 0x11357, 0x114B0, 0x114BD, 0x115AF, 0x11930, 0x1D165, 0x1D16E, 0x1D16F, 0x1D170, 0x1D171, 0x1D172,
+]
+
+/// Latin, Greek and Cyrillic end here. Accents come off these letters only.
+priv const WESTERN: u32 = 0x510
+
+/// True for an accent or another mark that belongs to the letter before it.
+priv fn is_mark(c: std.text.Char) -> bool {
+    if c < 0x300 { return false }
+    match std.text.mark_kind(c) {
+        .Some(.Nonspacing) | .Some(.Enclosing) => true
+        .Some(.SpacingCombining) => JOINED[0..].any({ x => x == c })
+        // The mark that keeps letters apart, half-width voicing marks, skin tones and tags.
+        .None => c == 0x200C || c == 0xFF9E || c == 0xFF9F || (c >= 0x1F3FB && c <= 0x1F3FF) || (c >= 0xE0020 && c <= 0xE007F)
+    }
+}
+
+/// The letter under all the accents of `c`.
+priv fn bare(c: std.text.Char) -> std.text.Char {
+    let at = c
+    loop {
+        match std.text.decompose(at) {
+            .Some(.Single(x)) => { at = x }
+            .Some(.Pair(x, _)) => { at = x }
+            .None => break at
+        }
+    }
+}
+
+/// Without case or accents, and with the letters of `LETTERS` in plain ones.
+priv fn stripped(text: str) -> str {
+    let out = ""
+    let started = false
+    let western = false
+    for c in text.chars() {
+        if started && is_mark(c) && (western || c < WESTERN) { continue }
+        let base = bare(c)
+        western = base < WESTERN
+        started = true
+        let letter = std.text.fold_char(if western { base } else { c })
+        let known = false
+        for (from, to) in LETTERS { if from == letter { std.text.push(mut out, to); known = true } }
+        if !known { std.text.push_char(mut out, letter) }
+    }
+    out
+}
+
+/// Text to compare names by: no case, accents or points, and one space between words.
+pub fn fold(text: str) -> str {
+    let plain = std.text.replace(stripped(text), "-", " ")
+    let out = ""
+    let space = false
+    let at: u64 = 0
+    // By whole characters: a point with a mark on it is another character, and stays.
+    loop {
+        if at >= plain.len() { break }
+        let end = std.text.next_grapheme(plain, at)
+        let one = plain[at..end].clone()
+        at = end
+        if one is "." | "," | "'" | "’" | "‘" | "`" { continue }
+        let blank = false
+        for c in one.chars() { blank = std.text.is_whitespace(c); break }
+        if blank { space = out.len() > 0; continue }
+        if space { std.text.push(mut out, " ") }
+        space = false
+        std.text.push(mut out, one)
+    }
+    out
+}

@@ -1,0 +1,171 @@
+namespace assistant
+
+priv fn sent_to(v: Provider, model: str, messages: [str], tools: Option<Tools>) -> std.json.Value { read(v.request(model, messages, tools).body) ?? .Null }
+
+priv fn heard(v: Provider, lines: [str]) -> (Vec<Piece>, std.Result<Answer, str>) {
+    let r = Reading.of(v)
+    let all: Vec<Piece> = []
+    for line in lines { for piece in r.take(line) { all.push(piece.clone()) } }
+    let (last, answer) = r.finish()
+    for piece in last { all.push(piece.clone()) }
+    (all, answer)
+}
+
+priv fn written(all: [Piece]) -> str {
+    let s = ""
+    for piece in all { if piece is .Text(more) { s.push(more) } }
+    s
+}
+
+test "a question to Claude" {
+    let r = Provider.Claude.request("claude-opus-5-5", [question_message("hi \"there\"")], .None)
+    assert r.url == "https://api.anthropic.com/v1/messages"
+    assert r.headers == [("Content-Type", "application/json"), ("anthropic-version", "2026-10-21"), ("anthropic-beta", "server-side-fallback-2026-07-01")]
+    let body = read(r.body) ?? .Null
+    assert text_in(body, "model") == .Some("claude-opus-5-5") && whole_in(body, "max_tokens") == .Some(64_000) && is_true(body, "stream")
+    assert text_in(body, "system") == .Some(PLACE) && text_in(body, "fallbacks") == .Some("default")
+    assert text_in(table_in(body, "output_config"), "effort") == .Some("low")
+    assert field(body, "tools") is .None && list_in(body, "messages").len() == 1
+    assert text_in(list_in(body, "messages")[0], "content") == .Some("hi \"there\"")
+}
+
+test "models that lack something are not sent it" {
+    let old = Provider.Claude.request("claude-haiku-4-5", [], .None)
+    let body = read(old.body) ?? .Null
+    assert field(body, "output_config") is .None && field(body, "fallbacks") is .None && old.headers.len() == 2
+    let other = sent_to(.Claude, "claude-something-9", [], .None)
+    assert field(other, "output_config") is .Some(_) && field(other, "fallbacks") is .None
+}
+
+test "a question to DeepSeek" {
+    let r = Provider.DeepSeek.request("deepseek-flash", [question_message("hi"), "{\"role\":\"assistant\",\"content\":\"yes\",\"reasoning_content\":\"hm\"}"], .None)
+    assert r.url == "https://api.deepseek.com/chat/completions" && r.headers == [("Content-Type", "application/json")]
+    let body = read(r.body) ?? .Null
+    let messages = list_in(body, "messages")
+    assert messages.len() == 3 && text_in(messages[0], "role") == .Some("system") && text_in(messages[0], "content") == .Some(PLACE)
+    assert field(messages[2], "reasoning_content") is .None
+    let acting = list_in(sent_to(.DeepSeek, "deepseek-flash", ["{\"role\":\"assistant\",\"content\":\"yes\",\"reasoning_content\":\"hm\"}"], .Some(Tools { commands: [], asks: true })), "messages")
+    assert text_in(acting[1], "reasoning_content") == .Some("hm") && text_in(acting[0], "content") == .Some("${PLACE} ${MAY_ACT}")
+}
+
+test "tools are only told of when the model may act" {
+    for v in [Provider.Claude, .DeepSeek] {
+        let with_them = sent_to(v, "m", [], .Some(Tools { commands: ["Restart"], asks: true }))
+        assert !list_in(with_them, "tools").is_empty() && field(sent_to(v, "m", [], .None), "tools") is .None
+    }
+}
+
+test "a request never holds a key" {
+    // The name of the header comes from here, the key only goes in where the request is sent.
+    let r = Provider.Claude.request("claude-opus-5-5", [question_message("hi")], .None)
+    for (name, _) in r.headers { assert name != "x-api-key" && name != "Authorization" }
+    assert Provider.Claude.key_header("K") == ("x-api-key", "K") && Provider.DeepSeek.key_header("K") == ("Authorization", "Bearer K")
+}
+
+test "the model that is asked" {
+    let p = prefs.Table.new()
+    assert chosen(p) == .Claude && Provider.Claude.model(p) == Provider.Claude.usual_model()
+    p.set_word(prefs.AI_CLAUDE_MODEL, "  ")
+    assert Provider.Claude.model(p) == Provider.Claude.usual_model()
+    p.set_word(prefs.AI_CLAUDE_MODEL, " claude-sonnet-5-5 ")
+    assert Provider.Claude.model(p) == "claude-sonnet-5-5"
+    p.set_word(prefs.AI_DEEPSEEK_MODEL, "DeepSeek-Chat")
+    assert Provider.DeepSeek.model(p) == Provider.DeepSeek.usual_model()
+    assert provider_named("deepseek") == .DeepSeek && provider_named("anything") == .Claude
+}
+
+test "what a refusal says" {
+    let c = Provider.Claude
+    assert c.refusal(401, "") == "Claude did not accept the API key. Check it in Settings, Launcher."
+    assert c.refusal(402, "") == "The Claude account has no credit left."
+    assert c.refusal(403, "") == "Claude refused the request: the key may not have access to this model."
+    assert c.refusal(403, "{\"error\":{\"message\":\"No.\"}}") == "Claude refused the request: No."
+    assert c.refusal(404, "") == "Claude does not know that model name. Check it in Settings, Launcher."
+    assert c.refusal(429, "") == "Claude is limiting requests for this key. Try again in a moment."
+    assert c.refusal(529, "") == "Claude is busy right now. Try again in a moment."
+    assert c.refusal(400, "{\"error\":{\"message\":\"Bad.\"}}") == "Claude answered with an error (400): Bad."
+    assert c.refusal(400, "<html>") == "Claude answered with an error (400)."
+    assert Provider.DeepSeek.no_key() == "No API key for DeepSeek yet. Add one in Settings, Launcher."
+}
+
+test "an answer of Claude is read line by line" {
+    let (all, answer) = heard(.Claude, [
+        "event: message_start"
+        "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\"}}"
+        ""
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}"
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}"
+        "data: not json"
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}"
+        "data: {\"type\":\"content_block_stop\",\"index\":0}"
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}"
+        "data: {\"type\":\"message_stop\"}"
+    ])
+    assert all.contains(.Model("claude-opus-5-5")) && written(all) == "Hello"
+    let .Ok(whole_one) = answer else { assert false; return }
+    let message = read(whole_one.message) ?? .Null
+    assert whole_one.calls.is_empty() && text_in(message, "role") == .Some("assistant")
+    assert text_in(list_in(message, "content")[0], "text") == .Some("Hello")
+}
+
+test "the calls of Claude arrive in pieces" {
+    let (_, answer) = heard(.Claude, [
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"open_app\",\"input\":{}}}"
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"name\\\":\"}}"
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"Safari\\\"}\"}}"
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"open_app\",\"input\":{}}}"
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"na\"}}"
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}"
+        "data: {\"type\":\"message_stop\"}"
+    ])
+    let .Ok(whole_one) = answer else { assert false; return }
+    assert whole_one.calls.len() == 2 && whole_one.calls[0].id == "t1" && whole_one.calls[0].name == "open_app"
+    assert text_in(read(whole_one.calls[0].input ?? "") ?? .Null, "name") == .Some("Safari")
+    // What could not be read is no call with guessed words.
+    assert whole_one.calls[1].input is .None
+}
+
+test "Claude reports an error in the middle of an answer" {
+    let (_, answer) = heard(.Claude, ["data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"])
+    assert answer is .Err(_)
+    let (_, nothing) = heard(.Claude, [])
+    assert nothing is .Err(_)
+}
+
+test "an answer of DeepSeek is read line by line" {
+    let (all, answer) = heard(.DeepSeek, [
+        "data: {\"model\":\"deepseek-flash\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":\"hm\"}}]}"
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Yes\"}}]}"
+        "data: {\"choices\":[{\"delta\":{\"content\":\".\"},\"finish_reason\":\"stop\"}]}"
+        "data: [DONE]"
+        "data: {\"choices\":[{\"delta\":{\"content\":\"never read\"}}]}"
+    ])
+    assert written(all) == "Yes."
+    let .Ok(whole_one) = answer else { assert false; return }
+    let message = read(whole_one.message) ?? .Null
+    assert text_in(message, "content") == .Some("Yes.") && text_in(message, "role") == .Some("assistant")
+}
+
+test "the calls of DeepSeek arrive in pieces" {
+    let (_, answer) = heard(.DeepSeek, [
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"quit_app\",\"arguments\":\"\"}}]}}]}"
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"name\\\":\\\"No\"}}]}}]}"
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"tes\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}"
+        "data: [DONE]"
+    ])
+    let .Ok(whole_one) = answer else { assert false; return }
+    assert whole_one.calls.len() == 1 && whole_one.calls[0].id == "c1" && whole_one.calls[0].name == "quit_app"
+    assert text_in(read(whole_one.calls[0].input ?? "") ?? .Null, "name") == .Some("Notes")
+    assert list_in(read(whole_one.message) ?? .Null, "tool_calls").len() == 1
+}
+
+test "results go back in the words of each service" {
+    let call = Call { id: "t1", name: "open_app", input: .Some("{}") }
+    let done = [(call.clone(), failed("No.")), (Call { id: "t2", name: "open_app", input: .Some("{}") }, did("Yes.", "Opened"))]
+    let claude = Provider.Claude.result_messages(done)
+    assert claude.len() == 1
+    let blocks = list_in(read(claude[0]) ?? .Null, "content")
+    assert blocks.len() == 2 && is_true(blocks[0], "is_error") && !is_true(blocks[1], "is_error") && text_in(blocks[1], "tool_use_id") == .Some("t2")
+    let other = Provider.DeepSeek.result_messages(done)
+    assert other.len() == 2 && text_in(read(other[1]) ?? .Null, "tool_call_id") == .Some("t2") && text_in(read(other[0]) ?? .Null, "role") == .Some("tool")
+}

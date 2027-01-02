@@ -1,0 +1,30 @@
+/// The two files of the keeper and new files, on a disk in memory.
+namespace tweaks_mac
+
+test "a new file never takes the place of another" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/old", std.bytes.of_str("old"))?
+        assert !write_new("/old", std.bytes.of_str("new")) && std.sys.Fs.read_text("/old")? == "old"
+        assert write_new("/new", std.bytes.of_str("new")) && std.sys.Fs.read_text("/new")? == "new"
+        assert !write_new("/none/new", std.bytes.of_str("new"))
+    }
+}
+
+test "the record is written in one piece, and taken away without a word when it is gone already" {
+    provide { std.sys.MemFs } {
+        assert keep_file("/Perch", LIST, .None)
+        assert keep_file("/Perch", LIST, .Some("[1]")) && keep_file("/Perch", LIST, .Some("[2]"))
+        assert std.sys.Fs.read_text("/Perch/$LIST")? == "[2]"
+        assert keep_file("/Perch", LIST, .None) && keep_file("/Perch", LIST, .None)
+        assert !std.sys.Fs.exists("/Perch/$LIST")?
+    }
+}
+
+test "a name that cannot be looked at counts as taken" {
+    provide { std.sys.MemFs, OnDisk } {
+        std.sys.Fs.write("/a.txt", [])?
+        assert tweaks.Places.exists("/a.txt") && !tweaks.Places.exists("/b.txt")
+        assert tweaks.free_path("/", "b.txt", "7") == "//b.txt" || tweaks.free_path("/", "b.txt", "7") == "/b.txt"
+        assert !tweaks.free_path("/", "a.txt", "7").ends_with("/a.txt")
+    }
+}

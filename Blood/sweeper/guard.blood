@@ -1,0 +1,163 @@
+/// The last gate before the Trash. `cleaner` says what a rule may offer, by the path as it is written.
+/// Here the path is also followed to where it really is, because a link on the way can lead out of the
+/// folder a rule looks in. A row passes when it is listed, and each of its files once more right before
+/// it moves.
+namespace sweeper
+
+/// The folders the rows of a category come from. Nothing outside them moves for that category. Those
+/// without any are only shown, or emptied by a command of macOS or Homebrew.
+pub fn roots(category: cleaner.Category, context: cleaner.Context) -> Vec<str> {
+    match category {
+        .AppCaches => [context.library("Caches")]
+        .AppLogs => [context.library("Logs")]
+        .CrashReports => [context.library("Logs/DiagnosticReports")]
+        .BrokenSettings => [context.library("Preferences")]
+        .BrokenStartup => [context.library("LaunchAgents")]
+        .Leftovers => [context.library(place.0) for place in cleaner.ORPHAN_PLACES]
+        .Xcode => [context.library("Developer/Xcode/DerivedData"), context.library("Developer/CoreSimulator/Caches"), context.library("Developer/Xcode/iOS DeviceSupport"), context.library("Developer/Xcode/Archives")]
+        .Developer => [cleaner.inside(context.home, place) for place in DEVELOPER]
+        .Backups => [context.library("Application Support/MobileSync/Backup")]
+        .IosUpdates => [context.library("iTunes")]
+        .MailDownloads => [context.library("Containers/com.apple.mail/Data/Library/Mail Downloads")]
+        .Installers => [cleaner.inside(context.home, "Downloads")]
+        .Uninstall => [cleaner.inside(context.home, "Library")]
+        .SystemCaches | .SystemLogs | .Homebrew | .Trash | .Purgeable => []
+    }
+}
+
+const DEVELOPER: [str; 8] = [
+    ".npm/_cacache", "Library/Caches/Yarn", "Library/pnpm/store", "Library/Caches/pip", ".cargo/registry/cache", ".gradle/caches",
+    "Library/Caches/CocoaPods", "Library/Caches/go-build",
+]
+
+/// The same home, disk and skip list with every link followed.
+pub fn resolved(context: cleaner.Context) -> cleaner.Context needs { std.sys.Fs } {
+    cleaner.Context {
+        home: cleaner.followed(context.home), root: cleaner.followed(context.root), own_home: cleaner.followed(context.own_home)
+        skipped: cleaner.skipping([cleaner.followed(p) for p in context.skipped])
+        ..context.clone()
+    }
+}
+
+/// Where a file really is. A link that leads nowhere is only a file in its folder, and moving it touches
+/// nothing else.
+fn real_place(path: str) -> str needs { std.sys.Fs } {
+    if cleaner.is_there(path) { return cleaner.followed(path) }
+    cleaner.inside(cleaner.followed(cleaner.parent(path)), cleaner.last_part(path))
+}
+
+/// Whether this row is the app itself, which the person picked and which lies outside the home folder.
+fn is_the_app(row: cleaner.Item) -> bool {
+    row.category == .Uninstall && row.members.is_empty() && cleaner.ending(row.path) == "app" && (if row.owner_path is .Some(app) { cleaner.same(app, row.path) } else { false })
+}
+
+/// What may happen to this file of a row now. `real` is `resolved(context)`.
+pub fn verdict(target: str, row: cleaner.Item, context: cleaner.Context, real: cleaner.Context) -> cleaner.Verdict needs { std.sys.Fs } {
+    if context.keeps(target) { return .Keep }
+    if !cleaner.movable(target, context) { return .Refuse }
+    let place = real_place(target)
+    if real.keeps(place) { return .Keep }
+    if !cleaner.movable(place, real) { return .Refuse }
+    let path = cleaner.standard(target)
+    if is_the_app(row) {
+        let folder = cleaner.followed(cleaner.parent(target))
+        return if cleaner.same(path, cleaner.standard(row.path)) && is_below(place, folder) && cleaner.same(cleaner.last_part(place), cleaner.last_part(path)) { .Move } else { .Refuse }
+    }
+    for root in roots(row.category, context) {
+        if !is_below(path, root) { continue }
+        // The folder of the rule can be a link itself. It may lead elsewhere in the home folder, not out of it.
+        let base = cleaner.followed(root)
+        if is_below(base, real.home) && is_below(place, base) { return .Move }
+    }
+    .Refuse
+}
+
+fn is_below(path: str, folder: str) -> bool { cleaner.is_in(path, folder) && !cleaner.same(path, folder) }
+
+/// Whether a folder that is emptied may be gone through: it is one of the category's, or lies in one.
+fn may_empty(row: cleaner.Item, context: cleaner.Context, real: cleaner.Context) -> bool needs { std.sys.Fs } {
+    if cleaner.is_link(row.path) || cleaner.forbidden(row.path, context) { return false }
+    let place = cleaner.followed(row.path)
+    if cleaner.forbidden(place, real) { return false }
+    for root in roots(row.category, context) {
+        if !cleaner.is_in(cleaner.standard(row.path), root) { continue }
+        let base = cleaner.followed(root)
+        if is_below(base, real.home) && cleaner.is_in(place, base) { return true }
+    }
+    false
+}
+
+/// The rows that are shown. One that could not go is not offered, so what is counted and added up is what
+/// can move. Rows that only tell something, or are buttons, stay. So does the app itself: without its row
+/// the data would go alone.
+pub fn listed(rows: [cleaner.Item], context: cleaner.Context) -> Vec<cleaner.Item> needs { std.sys.Fs, cleaner.Mac } {
+    let real = resolved(context)
+    let out: Vec<cleaner.Item> = []
+    for found in rows {
+        if !found.selectable() || is_the_app(found) {
+            out.push(found.clone())
+            continue
+        }
+        if found.empties {
+                    if may_empty(found, context, real) { out.push(found.clone()) }
+            continue
+        }
+        if found.members.is_empty() {
+            if verdict(found.path, found, context, real) != .Refuse { out.push(found.clone()) }
+            continue
+        }
+        let row = found.clone()
+        row.members = []
+        for member in found.members {
+            if verdict(member, found, context, real) == .Refuse { row.bytes -= cleaner.room_of(member) } else { row.members.push(member.clone()) }
+        }
+        row.bytes = std.num.max(0, row.bytes)
+        if !row.members.is_empty() { out.push(row) }
+    }
+    out
+}
+
+/// The plan for a row the person said yes to, with every file followed to where it is.
+pub fn checked_plan(row: cleaner.Item, context: cleaner.Context, real: cleaner.Context) -> Option<cleaner.Plan> needs { std.sys.Fs } {
+    let plan = cleaner.plan(row, context)?
+    let shut = row.empties && !may_empty(row, context, real)
+    for step in mut plan.steps {
+        if step.verdict == .Move { step.verdict = if shut { .Refuse } else { verdict(step.path, row, context, real) } }
+    }
+    .Some(plan)
+}
+
+/// Whether a disk is mounted at this place or somewhere below it. It would go to the Trash along with the
+/// folder, and emptying the Trash would delete what is on it.
+fn holds_disk(path: str, disks: [str]) -> bool needs { std.sys.Fs } {
+    let forms = [cleaner.lowered(cleaner.standard(path)), cleaner.lowered(real_place(path))]
+    disks.any({ d => forms.any({ f => cleaner.is_in(d, f) }) })
+}
+
+/// Moves the rows to the Trash, one after another. Each file is looked at twice: when its row comes up,
+/// and again right before it goes, so a link that was put there in between finds the door shut. When Perch
+/// ends meanwhile, the file under way is the last: each is either where it was or whole in the Trash.
+pub fn move_rows(rows: [cleaner.Item], context: cleaner.Context) -> cleaner.Moved needs { std.sys.Fs, cleaner.Mac, cleaner.Stop, Tools } {
+    let out = cleaner.Moved {}
+    let real = resolved(context)
+    for row in rows {
+        if cleaner.Stop.asked() { break }
+        let plan = checked_plan(row, context, real) ?? continue
+        let disks = [cleaner.lowered(cleaner.standard(d)) for d in Tools.disks()]
+        let went: Vec<bool> = []
+        for step in plan.steps {
+            if step.verdict != .Move || cleaner.Stop.asked() {
+                went.push(false)
+                continue
+            }
+            if holds_disk(step.path, disks) {
+                went.push(false)
+                continue
+            }
+            if step.before is .Some(c) { let _ = cleaner.Mac.run(c.program, c.args.clone()) }
+            went.push(verdict(step.path, row, context, real) == .Move && Tools.trash(step.path))
+        }
+        out.add(plan.result(went))
+    }
+    out
+}

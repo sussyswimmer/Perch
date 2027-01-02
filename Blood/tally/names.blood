@@ -1,0 +1,81 @@
+/// The names a sheet has given amounts, and the units it has made.
+namespace tally
+
+/// A name as words in lower case, and what it stands for.
+@derive(Eq, Show)
+priv struct Name {
+    words: Vec<str>
+    amount: Amount
+    /// The line that gave it its amount, or none when another sheet did.
+    line: Option<u64>
+}
+
+/// The names a sheet knows. Longer names are tried first, so "monthly rent" wins over "rent".
+pub struct Names {
+    /// By the first word, the longest names first.
+    priv by_first: Map<str, Vec<Name>>
+    /// Units made in the definition sheet, by name in lower case.
+    priv units: Map<str, Unit>
+}
+
+/// Names and units from the definition sheet, for every other sheet and the Launcher: the names it
+/// gives amounts, and the units it makes ("1 sprint = 2 weeks").
+pub struct Definitions { pub names: Names }
+
+pub fn Names.none() -> Names { Names { by_first: Map.new(), units: Map.new() } }
+
+pub fn Definitions.none() -> Definitions { Definitions { names: Names.none() } }
+
+/// The units made in the definition sheet, in the order of the alphabet, for completing a word as
+/// it is typed.
+pub fn Names.unit_names(n: Names) -> Vec<str> {
+    let out = n.units.keys()
+    out.sort()
+    out
+}
+
+fn Names.set_unit(mut n: Names, name: str, move unit: Unit) { n.units.insert(canonical(lowered(name)), unit) }
+
+/// A unit made in the definition sheet, found by its name or its plural in lower case.
+fn Names.unit(n: Names, low: str) -> Option<Unit> {
+    if n.units.is_empty() { return .None }
+    if n.units.get_cloned(low) is .Some(found) { return .Some(found) }
+    if !low.ends_with("s") { return .None }
+    let size = std.text.grapheme_count(low)
+    if size > 2 && n.units.get_cloned(low[0..low.len() - 1].clone()) is .Some(found) { return .Some(found) }
+    if size > 3 && low.ends_with("es") { return n.units.get_cloned(low[0..low.len() - 2].clone()) }
+    .None
+}
+
+fn Names.set(mut n: Names, words: [str], move amount: Amount, line: Option<u64>) {
+    if words.is_empty() { return }
+    let list = n.by_first.take_or(words[0].clone(), [])
+    list.retain({ old => old.words.view_of() != words })
+    // After the other names of as many words.
+    let at = list.find_index({ old => old.words.len() < words.len() }) ?? list.len()
+    let name = Name { words: words.to_vec(), amount, line }
+    if at == list.len() { list.push(name) } else { try { list.insert(at, name)? } catch { std.NotFound { .. } => {} } }
+    n.by_first.insert(words[0].clone(), list)
+}
+
+fn Names.value(n: Names, words: [str]) -> Option<Amount> {
+    let .Some(list) = n.by_first.get_view_str(words[0]) else { return .None }
+    for name in list { if name.words.view_of() == words { return .Some(name.amount.clone()) } }
+    .None
+}
+
+/// Whether a name starts with this word, or ends with it: "monthly rent-tax" takes one from the other.
+fn Names.starts(n: Names, word: str) -> bool { n.by_first.contains(word) }
+
+fn Names.ends(n: Names, word: str) -> bool {
+    n.by_first.values_view().any({ list => list.any({ name => name.words[name.words.len() - 1] == word }) })
+}
+
+/// The longest name at the start of some words.
+fn Names.longest(n: Names, words: [str]) -> Option<Name> {
+    let .Some(list) = n.by_first.get_view_str(words[0]) else { return .None }
+    for name in list {
+        if name.words.len() <= words.len() && words[0..name.words.len()] == name.words.view_of() { return .Some(name.clone()) }
+    }
+    .None
+}

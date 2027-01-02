@@ -1,0 +1,179 @@
+/// The cards of the switcher, and which windows and apps get one.
+namespace switcher
+
+/// A window, or an app without one.
+@derive(Eq, Show)
+pub struct Entry {
+    /// "w" and the number of the window, or "a" and the number of the app.
+    pub id: str
+    pub window: Option<u32> = Option.None
+    pub pid: i32
+    pub app: str
+    /// Where the app is, and its name for the system. Empty for a program outside a bundle.
+    pub path: str = ""
+    pub bundle_id: str = ""
+    pub title: str = ""
+    /// Where the window is, with y going down from the top of the first display.
+    pub frame: place.Rect = place.Rect {}
+    /// Its picture, as pixels held under a number.
+    pub picture: Option<world.Held> = Option.None
+}
+
+pub fn Entry.is_window(e: Entry) -> bool { e.window is .Some(_) }
+
+/// What stands under the picture.
+pub fn Entry.label(e: Entry) -> str { if e.title == "" { e.app.clone() } else { e.title.clone() } }
+
+/// What VoiceOver says.
+pub fn Entry.spoken(e: Entry) -> str { if e.title == "" { e.app.clone() } else { "${e.app}, ${e.title}" } }
+
+/// The Finder is never asked to quit: the desktop is his.
+pub fn Entry.may_quit(e: Entry) -> bool { e.bundle_id != FINDER }
+
+pub const FINDER: str = "com.apple.finder"
+
+/// The same for the launcher, which lists open windows too.
+pub fn Entry.as_row(e: Entry) -> launcher.Window {
+    launcher.Window { id: e.id.clone(), pid: e.pid, app: e.app.clone(), title: e.title.clone(), is_window: e.is_window() }
+}
+
+/// An open app as macOS tells it. Only the ones with a place in the Dock, and never Perch.
+@derive(Eq, Show)
+pub struct App {
+    pub pid: i32
+    pub name: str = ""
+    pub path: str = ""
+    pub bundle_id: str = ""
+}
+
+/// A window as macOS tells it.
+@derive(Eq, Show)
+pub struct Row {
+    pub id: u32
+    pub pid: i32
+    pub frame: place.Rect
+    pub title: str = ""
+    pub layer: i32 = 0
+    pub alpha: f64 = 1.0
+}
+
+/// Everything a list is made from.
+pub struct Look {
+    pub apps: Vec<App>
+    /// The windows on the screen, from front to back.
+    front: Vec<Row>
+    /// All the others that can be real ones.
+    back: Vec<Row>
+    /// How many windows are not on the screen, before any is left out.
+    off_screen: u64
+    /// Titles can be read only with Screen Recording.
+    readable: bool
+}
+
+/// The list, and how it came about.
+pub struct Scan {
+    pub entries: Vec<Entry> = []
+    pub on_screen: u64 = 0
+    pub off_screen: u64 = 0
+    pub kept: u64 = 0
+    pub bare: u64 = 0
+}
+
+priv const MOST_WINDOWS: u64 = 40
+priv const MOST: u64 = 48
+priv const LAST: u64 = 1_000_000
+
+/// `on_screen` are the windows on this Space, `every` all there are, both without the desktop.
+pub fn Look.new(move apps: Vec<App>, on_screen: [Row], every: [Row], readable: bool) -> Look {
+    let front = [r.clone() for r in on_screen if fits(r, apps)]
+    let back: Vec<Row> = []
+    let off_screen: u64 = 0
+    for r in every {
+        if !fits(r, apps) || front.any({ x => x.id == r.id }) { continue }
+        off_screen += 1
+        // With titles, a window that is not on screen and has none is a helper of its app (a menu,
+        // a bubble), not a real window.
+        if readable && r.title == "" { continue }
+        back.push(r.clone())
+    }
+    Look { apps: move apps, front: move front, back: move back, off_screen, readable }
+}
+
+/// The windows of which has to be known on how many Spaces they are, in this order.
+pub fn Look.asked(l: Look) -> Vec<u32> { [r.id for r in l.back] }
+
+priv fn fits(r: Row, apps: [App]) -> bool {
+    r.layer == 0 && r.alpha > 0.01 && r.frame.w >= 120.0 && r.frame.h >= 80.0 && apps.any({ a => a.pid == r.pid })
+}
+
+/// Windows of one app in the same place have the same key.
+priv fn Row.key(r: Row) -> str { "${r.pid}:${r.frame.x.to_i64()}:${r.frame.y.to_i64()}:${r.frame.w.to_i64()}:${r.frame.h.to_i64()}" }
+
+priv fn rank(pid: i32, recent: [i32]) -> u64 { recent.find_index({ x => x == pid }) ?? LAST }
+
+/// The windows on this Space from front to back, then the ones that are minimized, hidden or on another
+/// Space, then the open apps that have no window. `spaces` are the answers for `asked`, in its order, and
+/// nothing where macOS does not say. `recent` are the apps in the order they were last in front.
+pub fn Look.list(l: Look, spaces: [Option<u64>], recent: [i32]) -> Scan {
+    // The tabs of a window are windows of their own with the same frame. One card is enough. The tabs not
+    // in view are on no Space, which is how they are left out. Two real windows can fill the same frame
+    // too, such as two profiles of a browser, so the frame decides only when macOS does not say which
+    // Spaces a window is on.
+    let seen = [r.key() for r in l.front]
+    let back: Vec<Row> = []
+    for i in 0..l.back.len() {
+        let r = l.back[i].clone()
+        let on: Option<u64> = if i < spaces.len() { spaces[i].clone() } else { .None }
+        let key = r.key()
+        // Without titles the helpers of an app cannot be told from its windows, so there the frame
+        // still decides.
+        if (on is .None || !l.readable) && seen.contains(key) { continue }
+        // A window an app closed but kept in memory is on no Space. Without an answer, a title is the
+        // best sign that a window is a real one.
+        let real = match on { .Some(n) => n > 0, .None => r.title != "" }
+        if !real { continue }
+        seen.push(key)
+        back.push(r)
+    }
+    let out = Scan { on_screen: l.front.len(), off_screen: l.off_screen, kept: back.len() }
+    let rows = l.front.clone()
+    for r in by_rank(back, { r => rank(r.pid, recent) }) { rows.push(r.clone()) }
+    for r in rows {
+        if out.entries.len() == MOST_WINDOWS { break }
+        if l.apps.find({ a => a.pid == r.pid }) is .Some(a) { out.entries.push(a.entry(.Some(r.clone()))) }
+    }
+    let bare = [a.clone() for a in l.apps if !out.entries.any({ e => e.pid == a.pid })]
+    bare.sort_by({ a, b => if a.name < b.name { .Less } else if b.name < a.name { .Greater } else { .Equal } })
+    out.bare = bare.len()
+    for a in by_rank(bare, { a => rank(a.pid, recent) }) {
+        if out.entries.len() >= MOST { break }
+        out.entries.push(a.entry(.None))
+    }
+    out
+}
+
+/// The same things by their rank, and in their old order where that is the same.
+priv fn by_rank<T: std.Clone>(xs: [T], of: |T| -> u64) -> Vec<T> {
+    let out: Vec<T> = []
+    let ranks: Vec<u64> = []
+    for x in xs {
+        let r = of(x)
+        let at = ranks.len()
+        while at > 0 && ranks[at - 1] > r { at -= 1 }
+        ranks.insert(at, r) catch { _ => {} }
+        out.insert(at, x.clone()) catch { _ => {} }
+    }
+    out
+}
+
+fn App.entry(a: App, row: Option<Row>) -> Entry {
+    let app = if a.name == "" { "App" } else { a.name.clone() }
+    let e = Entry { id: "a${a.pid}", pid: a.pid, app, path: a.path.clone(), bundle_id: a.bundle_id.clone() }
+    if row is .Some(r) {
+        e.id = "w${r.id}"
+        e.window = .Some(r.id)
+        e.title = r.title.clone()
+        e.frame = r.frame
+    }
+    e
+}

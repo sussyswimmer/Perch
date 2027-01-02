@@ -1,0 +1,56 @@
+namespace runner
+
+@derive(Copy, Eq)
+priv enum Seen { Only, Other }
+
+priv fn rows(mut r: runner.Runner<Seen, u8>, count: i64) needs { ui.WindowHost } {
+    let state: i32 = 0
+    for _ in 0..3 {
+        let _ = r.next(mut state, |_, mut shell| shell.window_with(.Only, "Rows", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: 200.0, h: 100.0 }, origin: .Some(runner.Point.new(0.0, 0.0)) } }), |_, _, mut v| {
+            v.col("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    for i in 0..count { v.spacer("row ${i}", .Fixed { pt: 100.0 }, .Fixed { pt: 40.0 }); v.describe_click_label("Row ${i}") }
+                }
+            }
+        }, |mut _, move _, mut _| {})
+    }
+}
+priv fn seen(r: runner.Runner<Seen, u8>) -> Vec<str> { [t.text.clone() for t in r.tips(.Only) if t.place.h == 40.0] }
+
+test "a row out of sight is brought into it, and no farther" {
+    provide { ui.WindowHost } {
+        let r = runner.Runner.open_headless<Seen, u8>()
+        defer r.close()
+        let list = ui.key("all").child("list")
+        assert !r.scroll_to(.Only, list, 0.0, 40.0)
+        rows(mut r, 20)
+        assert seen(r) == ["Row 0", "Row 1"]
+        assert r.scroll_to(.Only, list, 200.0, 240.0)
+        rows(mut r, 20)
+        assert seen(r) == ["Row 4", "Row 5"]
+        // What can be seen stays where it is.
+        assert r.scroll_to(.Only, list, 160.0, 200.0)
+        rows(mut r, 20)
+        assert seen(r) == ["Row 4", "Row 5"]
+        assert r.scroll_to(.Only, list, 40.0, 80.0)
+        rows(mut r, 20)
+        assert seen(r) == ["Row 1", "Row 2"]
+        assert !r.scroll_to(.Other, list, 0.0, 40.0) && !r.scroll_to(.Only, ui.key("other"), 0.0, 40.0)
+    }
+}
+
+test "the end is the end of what is drawn next" {
+    provide { ui.WindowHost } {
+        let r = runner.Runner.open_headless<Seen, u8>()
+        defer r.close()
+        let list = ui.key("all").child("list")
+        rows(mut r, 5)
+        assert r.scroll_to(.Only, list, runner.END, runner.END)
+        rows(mut r, 10)
+        assert seen(r) == ["Row 8", "Row 9"]
+        // The list does not keep a place it does not have.
+        assert r.scroll_to(.Only, list, 280.0, 300.0)
+        rows(mut r, 10)
+        assert seen(r) == ["Row 7", "Row 8"]
+    }
+}

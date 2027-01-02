@@ -1,0 +1,43 @@
+/// The focus session: a time in which the apps and sites of a list stay away. Nothing here ends one
+/// before its time is up, and that is on purpose.
+namespace outside
+
+pub const MINUTES: prefs.Whole = prefs.Whole { key: "focus.minutes", fallback: 25 }
+pub const APPS_KEY: str = "focus.apps"
+pub const SITES_KEY: str = "focus.sites"
+pub const SITES: [str; 5] = ["youtube.com", "x.com", "instagram.com", "tiktok.com", "reddit.com"]
+
+/// The lengths of a session in the menu of the tile, in the menu of the card, and those one click away.
+pub const LENGTHS: [i64; 11] = [10, 15, 20, 25, 30, 40, 50, 60, 75, 90, 120]
+pub const MORE_LENGTHS: [i64; 8] = [10, 15, 20, 30, 40, 60, 75, 120]
+pub const QUICK_LENGTHS: [i64; 3] = [25, 50, 90]
+
+pub const TIMER_RUNS: str = "Stop the other timer first."
+
+/// A session under way.
+@derive(Copy, Eq, Show)
+pub struct Session { pub ends: f64, pub length: f64, pub ticks: u64 = 0 }
+
+pub fn minutes(p: prefs.Table) -> i64 { let saved = p.whole(MINUTES); if saved > 0 { saved } else { 25 } }
+
+pub fn kept_apps(p: prefs.Table) -> Vec<str> { p.words(APPS_KEY) }
+
+/// An empty list that was saved stays empty. The five sites stand only until someone changes them.
+pub fn kept_sites(p: prefs.Table) -> Vec<str> { if p.has(SITES_KEY) { p.words(SITES_KEY) } else { [s.clone() for s in SITES] } }
+
+/// What one click on the time makes of it: 25, 50, 90 and again from the start.
+pub fn next_length(now: i64) -> i64 {
+    if QUICK_LENGTHS.find_index({ n => n == now }) is .Some(i) { QUICK_LENGTHS[(i + 1) % 3] } else { 25 }
+}
+
+pub fn Session.left(s: Session, now: f64) -> f64 { (s.ends - now).max(0.0) }
+
+/// How much of it is over, 0 to 1.
+pub fn Session.part(s: Session, now: f64) -> f64 { if s.length > 0.0 { 1.0 - s.left(now) / s.length } else { 0.0 } }
+
+/// The time on the tile. It shows the second that goes on, so it is rounded up.
+pub fn State.focus_clock(s: State, p: prefs.Table, now: f64) -> str {
+    match s.session { .Some(one) => countdown(one.left(now).ceil()), .None => countdown((minutes(p) * 60).to_f64()) }
+}
+
+pub fn count_of(n: u64, one: str) -> str { if n == 1 { "1 ${one}" } else { "${n} ${one}s" } }

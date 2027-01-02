@@ -1,0 +1,287 @@
+/// What apps leave behind. For one app: everything in the Library that carries its identifier, for the
+/// uninstaller. For the whole Mac: data whose app is gone. Matching is by the whole bundle identifier
+/// wherever it can be; a row matched any other way starts unticked.
+namespace cleaner
+
+/// Data of apps that are no longer installed.
+pub fn orphans(context: Context, apps: AppIndex) -> Vec<Item> needs { std.sys.Fs, Mac, Stop } {
+    let out: Vec<Item> = []
+    for (folder, _) in ORPHAN_PLACES {
+        for path in children(context.library(folder)) {
+            if Stop.asked() { return out }
+            let id = orphan_id(last_part(path), folder, apps) ?? continue
+            if forbidden(path, context) || context.skips(path) || is_link(path) { continue }
+            // Other apps' containers are guarded by macOS: without Full Disk Access, looking in would ask.
+            let shut = (folder == "Containers" || folder == "Group Containers") && !context.full_disk_access
+            let changed = last_change(path, !shut)
+            if !is_settled(changed, context.now) { continue }
+            let name = guess_name(id)
+            let sibling = apps.makers.contains(same_form(maker_of(id)))
+            out.push(Item {
+                path: standard(path)
+                title: name.clone()
+                detail: context.shows(path)
+                bytes: if shut { 0 } else { room_until(path) }
+                chosen: false
+                confidence: if sibling { .Unsure } else { .Likely }
+                category: .Leftovers
+                reason: .Some(if sibling { "Another app by the same maker is installed" } else { "No installed app uses this" })
+                owner_app: .Some(name)
+                owner_id: .Some(id)
+                locked: if shut { .Some(NEEDS_FULL_DISK_ACCESS) } else { .None }
+                date: changed
+            })
+        }
+    }
+    out
+}
+
+/// The app that has this bundle identifier, from the app folders, or on the real Mac wherever it is.
+pub fn find_app(id: str, context: Context, apps: AppIndex) -> Option<AppRecord> needs { std.sys.Fs, Mac } {
+    if apps.app(id) is .Some(app) { return .Some(app) }
+    if !context.real() { return .None }
+    app_record(Mac.app_for(id) ?? return .None)
+}
+
+/// Other copies of the app on this Mac. They have the same identifier, so they use the same data: an
+/// old version in Downloads, or a second one in the Applications folder of the user.
+pub fn copies_of(app: AppRecord, context: Context, apps: AppIndex) -> Vec<str> needs { std.sys.Fs, Mac } {
+    let low = key(app.bundle_id)
+    let found = [a.path.clone() for a in apps.apps if key(a.bundle_id) == low]
+    // The Mac knows those outside the app folders too. It also remembers some that are gone.
+    if context.real() { for path in Mac.apps_for(app.bundle_id) { found.push(path.clone()) } }
+    let seen: Vec<str> = [followed(app.path)]
+    let out: Vec<str> = []
+    for path in found {
+        let real = followed(path)
+        if real.contains("/.Trash") || !is_there(path) || seen.any({ s => same(s, real) }) { continue }
+        seen.push(real)
+        out.push(path.clone())
+    }
+    out
+}
+
+/// The rows of one app while they are collected.
+priv struct Finding { app: AppRecord, other: Option<str>, rows: Vec<Item> = [] }
+
+priv struct More {
+    reason: Option<str> = Option.None
+    locked: Option<str> = Option.None
+    members: Vec<str> = []
+    /// No other copy of the app can need it.
+    own: bool = false
+}
+
+priv fn add(mut f: Finding, context: Context, path: str, what: str, sure: Confidence, more: More) needs { std.sys.Fs, Mac } {
+    if f.rows.any({ row => same(row.path, path) }) || forbidden(path, context) || context.skips(path) { return }
+    let confidence = sure
+    let reason = more.reason.clone()
+    if !more.own && sure == .Certain {
+        if f.other is .Some(other) {
+            confidence = .Unsure
+            reason = .Some("Used by the other copy too: ${context.shows(other)}")
+        }
+    }
+    let bytes = if more.members.is_empty() { room_of(path) } else { rooms_of(more.members) }
+    f.rows.push(Item {
+        path: standard(path)
+        title: what.clone()
+        detail: context.shows(path)
+        bytes: bytes
+        chosen: confidence == .Certain && more.locked.is_none()
+        confidence: confidence
+        category: .Uninstall
+        reason: reason
+        owner_app: .Some(f.app.name.clone())
+        owner_id: .Some(f.app.bundle_id.clone())
+        owner_path: .Some(f.app.path.clone())
+        locked: more.locked.clone()
+        members: standards(more.members)
+    })
+}
+
+/// The room of each of these added up.
+fn rooms_of(paths: [str]) -> i64 needs { std.sys.Fs, Mac } {
+    let sum: i64 = 0
+    for path in paths { sum += room_of(path) }
+    sum
+}
+
+fn standards(paths: [str]) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for path in paths { out.push(standard(path)) }
+    out
+}
+
+/// The app, then everything it left: certain rows ticked, the rest unticked with the reason, and the
+/// parts only an administrator can move listed and locked. With another copy of the app on the Mac
+/// nothing but the app itself is certain, because that copy uses the rest.
+pub fn leftovers_of(app: AppRecord, context: Context, apps: AppIndex) -> Vec<Item> needs { std.sys.Fs, Mac } {
+    let id = app.bundle_id.clone()
+    let low = lowered(id)
+    let copies = copies_of(app, context, apps)
+    let f = Finding { app: app.clone(), other: if copies.is_empty() { .None } else { .Some(copies[0].clone()) } }
+
+    // The app itself is ticked though it is outside the home folder: it is what the user picked.
+    add(mut f, context, app.path, "${app.name}.app", .Certain, More { own: true })
+
+    for (place, what) in [
+        ("Application Support/$id", "Its data"), ("Caches/$id", "Cache"), ("Containers/$id", "Sandbox container"),
+        ("HTTPStorages/$id", "Web storage"), ("HTTPStorages/$id.binarycookies", "Cookies"), ("WebKit/$id", "Web data"),
+        ("Logs/$id", "Logs"), ("Application Scripts/$id", "Scripts"),
+        ("Saved Application State/$id.savedState", "Window positions"),
+        ("Preferences/$id.plist", "Settings"), ("Cookies/$id.binarycookies", "Cookies"),
+    ] {
+        // An app can call itself ../../Documents. That is no name of a folder, and nothing of it is its own.
+        if id.contains("/") { break }
+        let path = context.library(place)
+        if is_there(path) { add(mut f, context, path, what, .Certain, More {}) }
+    }
+    for path in children(context.library("Preferences/ByHost")) {
+        if ending(path) == "plist" && begins(last_part(path), "$id.") && !is_anothers(lowered(stem(path)), low, context, apps) { add(mut f, context, path, "Settings for this Mac", .Certain, More {}) }
+    }
+    add_shared(mut f, context, apps, low)
+    add_agents(mut f, context, apps, low)
+    if app.executable is .Some(program) {
+        let folder = context.library("Logs/DiagnosticReports")
+        let reports = [p.clone() for p in children(folder) if is_crash_report(p, program)]
+        if !reports.is_empty() { add(mut f, context, folder, "Crash reports", .Certain, More { members: reports }) }
+    }
+
+    // Folders named only after the app may belong to something else.
+    if !same(lowered(app.name), low) {
+        for (folder, what) in [("Application Support", "Its data"), ("Caches", "Cache"), ("Logs", "Logs")] {
+            let path = context.library("$folder/${app.name}")
+            if is_there(path) { add(mut f, context, path, what, .Unsure, More { reason: .Some("Matched by name only") }) }
+        }
+    }
+    add_makers(mut f, context, apps, low)
+    if context.real() { add_extensions(mut f) }
+
+    // The app stays first. The rest goes from certain to what needs an administrator.
+    let out: Vec<Item> = []
+    for i in 0..f.rows.len() { if i == 0 { out.push(f.rows[i].clone()) } }
+    for rank in [Confidence.Certain, .Likely, .Unsure, .Admin] {
+        for i in 1..f.rows.len() { if f.rows[i].confidence == rank { out.push(f.rows[i].clone()) } }
+    }
+    out
+}
+
+/// True when an identifier is a name, or stands at its beginning or its end.
+priv fn carries(name: str, id: str) -> bool { same(name, id) || begins(name, "$id.") || ends(name, ".$id") || begins(name, "group.$id.") }
+
+/// True when a name that carries this app's identifier carries a longer one of another app: what
+/// com.google.Chrome.canary keeps is not Chrome's. Both are in small letters.
+priv fn is_anothers(name: str, low: str, context: Context, apps: AppIndex) -> bool needs { std.sys.Fs, Mac } {
+    for app in apps.apps {
+        let id = lowered(app.bundle_id)
+        if letter_count(id) > letter_count(low) && carries(name, id) { return true }
+    }
+    if !context.real() { return false }
+    // The Mac also knows apps outside the app folders. A helper inside an app is no app of its own.
+    for id in longer_ids(name, low) {
+        let path = Mac.app_for(id) ?? continue
+        if !path.contains(".app/") && !path.contains("/.Trash") && is_there(path) { return true }
+    }
+    false
+}
+
+/// What a name gives for identifiers that are longer than this one: a part less from its end each
+/// time when it begins with it, and from its beginning when it ends with it.
+priv fn longer_ids(name: str, low: str) -> Vec<str> {
+    let parts = pieces(if begins(name, "group.") { without_first(name, 6) } else { name.clone() }, ".")
+    let at_start = begins(std.text.join(parts, "."), "$low.")
+    let out: Vec<str> = []
+    while parts.len() > pieces(low, ".").len() {
+        out.push(std.text.join(parts, "."))
+        let _ = parts.remove(if at_start { parts.len() - 1 } else { 0 }) catch { _ => break }
+    }
+    out
+}
+
+/// Shared data. A container named after the app is certain. One named after its team is certain only
+/// when no other installed app comes from that team.
+priv fn add_shared(mut f: Finding, context: Context, apps: AppIndex, low: str) needs { std.sys.Fs, Mac } {
+    for path in children(context.library("Group Containers")) {
+        let name = last_part(path)
+        let lower = lowered(name)
+        if carries(lower, low) {
+            if !is_anothers(lower, low, context, apps) { add(mut f, context, path, "Shared data", .Certain, More {}) }
+            continue
+        }
+        let team = f.app.team.clone() ?? continue
+        if !begins(name, "$team.") { continue }
+        let others = [a.name.clone() for a in apps.apps if same(a.team.clone() ?? "", team) && !same(a.bundle_id, f.app.bundle_id)]
+        if others.is_empty() {
+            add(mut f, context, path, "Shared data", .Certain, More {})
+        } else {
+            add(mut f, context, path, "Shared data", .Unsure, More { reason: .Some("Shared with ${std.text.join(others, ", ")}") })
+        }
+    }
+}
+
+/// Launch agents named after the app, or that start a program inside it.
+priv fn add_agents(mut f: Finding, context: Context, apps: AppIndex, low: str) needs { std.sys.Fs, Mac } {
+    for path in children(context.library("LaunchAgents")) {
+        if ending(path) != "plist" { continue }
+        let agent = settings(path) ?? .Other
+        let named = false
+        let anothers = false
+        for name in [lowered(stem(path)), lowered(agent.text("Label") ?? "")] {
+            if !(same(name, low) || begins(name, "$low.") || ends(name, ".$low")) { continue }
+            named = true
+            if is_anothers(name, low, context, apps) { anothers = true }
+        }
+        // One of the two can say /var and the other /private/var, or go through a link.
+        let within = if program_of(agent) is .Some(program) { is_in(followed(rooted(program)), followed(f.app.path)) } else { false }
+        if named && !anothers || within { add(mut f, context, path, "Starts at login", .Certain, More { own: within }) }
+    }
+}
+
+/// What lies outside the home folder, and plug-ins. The maker's part of the identifier counts only when
+/// no other installed app has the same maker.
+priv fn add_makers(mut f: Finding, context: Context, apps: AppIndex, low: str) needs { std.sys.Fs, Mac } {
+    let maker = maker_of(f.app.bundle_id)
+    let alone = (apps.makers.get_cloned(same_form(maker)) ?? 0) <= 1
+    for (folder, what) in [
+        ("LaunchAgents", "Starts at login"), ("LaunchDaemons", "Runs in the background")
+        ("PrivilegedHelperTools", "Helper"), ("Application Support", "Its data")
+    ] {
+        for path in children(context.system("Library/$folder")) {
+            let name = lowered(last_part(path))
+            if (same(name, low) || begins(name, "$low.") || alone && begins(name, "$maker.")) && !is_anothers(name, low, context, apps) {
+                add(mut f, context, path, what, .Admin, More { locked: .Some(NEEDS_ADMINISTRATOR) })
+            }
+        }
+    }
+    for folder in ["Internet Plug-Ins", "QuickLook", "Spotlight", "PreferencePanes"] {
+        for path in children(context.library(folder)) {
+            let id = lowered(bundle_id_of(path) ?? continue)
+            if (begins(id, "$low.") || alone && begins(id, "$maker.")) && !is_anothers(id, low, context, apps) {
+                add(mut f, context, path, "Plug-in", .Likely, More { reason: .Some("Its identifier starts like the app's") })
+            }
+        }
+    }
+}
+
+/// System extensions can only be removed in System Settings; they are listed so none is missed.
+priv fn add_extensions(mut f: Finding) needs { std.sys.Fs, Mac } {
+    let team = f.app.team.clone() ?? return
+    for line in pieces(Mac.run("/usr/bin/systemextensionsctl", ["list"]).output, "\n") {
+        let fields = [trimmed(field) for field in pieces(line, "\t")]
+        if fields.len() <= 4 || !same(fields[2], team) { continue }
+        let words = pieces(fields[3], " ")
+        let id = if words.is_empty() { "" } else { words[0].clone() }
+        f.rows.push(Item {
+            path: standard(inside("/Library/SystemExtensions", id))
+            title: fields[4].clone()
+            detail: id
+            bytes: 0
+            chosen: false
+            confidence: .Admin
+            category: .Uninstall
+            owner_app: .Some(f.app.name.clone())
+            locked: .Some("Remove it in System Settings > General > Login Items & Extensions")
+        })
+    }
+}

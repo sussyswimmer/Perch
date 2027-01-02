@@ -1,0 +1,104 @@
+/// A sheet drawn with the fonts of macOS: on pages and as a picture.
+namespace paper_mac
+
+/// Points between the lines of a text that breaks.
+priv const LEADING: f64 = 2.0
+/// Small capitals stand a little apart.
+priv const CAPTION_SIZE: f64 = 11.0
+priv const CAPTION_SPACING: f64 = 0.88
+/// The numbers of the pages.
+priv const NUMBER_SIZE: f64 = 8.0
+/// Pixels to a point, so that a picture is as sharp as the window on a Mac's own display.
+const SHARP: f64 = 2.0
+
+/// One size of text, on a page or in the looks of the window.
+@derive(Copy)
+struct Look { size: f64, window: bool }
+
+/// Large words of the window stand closer together.
+fn tracking(size: f64) -> f64 { if size >= 18.0 { -0.035 * size } else { 0.0 } }
+
+priv fn grey(white: f64, a: f64 = 1.0) -> mac_screen.Ink { mac_screen.Ink { r: white, g: white, b: white, a } }
+priv fn ink(c: layout.Rgb) -> mac_screen.Ink { mac_screen.Ink { r: c.r, g: c.g, b: c.b } }
+
+/// A page is black on white, a picture has the colours of the window.
+fn Look.ink(l: Look, tone: paper.Tone) -> mac_screen.Ink {
+    if l.window {
+        return match tone {
+            .Ink => ink(film.INK)
+            .Soft => grey(1.0, film.SECONDARY)
+            .Dim | .Small => grey(1.0, film.LABEL)
+            .Rule | .Foot => grey(1.0, film.STRONG)
+        }
+    }
+    match tone {
+        .Ink => grey(0.0)
+        .Soft | .Dim => grey(0.38)
+        .Rule => grey(0.72)
+        .Foot => grey(0.0, 0.5)
+        .Small => grey(0.45)
+    }
+}
+
+fn Look.lettering(l: Look, face: paper.Face, tone: paper.Tone = .Ink) -> mac_screen.Lettering {
+    let digits = mac_screen.Lettering { size: l.size, cut: .Digits, ink: l.ink(tone) }
+    match face {
+        .Body => digits
+        .Heading => {
+            let size = paper.heading_size(l.size)
+            mac_screen.Lettering { size, weight: .Semibold, cut: .Plain, spacing: if l.window { tracking(size) } else { 0.0 }, ..digits }
+        }
+        .Answer => mac_screen.Lettering { weight: .Medium, ..digits }
+        .Strong => mac_screen.Lettering { weight: .Semibold, ..digits }
+        .Caption => mac_screen.Lettering { size: CAPTION_SIZE, weight: .Medium, cut: .Mono, spacing: CAPTION_SPACING, ..digits }
+        .Small => mac_screen.Lettering { size: NUMBER_SIZE, ..digits }
+    }
+}
+
+fn Look.writ(l: Look, words: paper.Words) -> mac_screen.Writ {
+    mac_screen.Writ {
+        runs: [mac_screen.Run { text: p.text.clone(), look: l.lettering(p.face, p.tone) } for p in words.pieces]
+        side: if words.right { .Right } else { .Left }, gap: if words.wraps { LEADING } else { 0.0 }, one_line: words.right
+    }
+}
+
+fn Look.mark(l: Look, mark: paper.Mark) -> mac_screen.Mark {
+    match mark {
+        .Words { words, x, y, width, height } => .Words(l.writ(words), mac_screen.Area { x, y, width, height })
+        .Rule { x, y, width, height, tone } => .Block(mac_screen.Area { x, y, width, height }, l.ink(tone), 0.0)
+    }
+}
+
+priv fn Look.fonts(l: Look) -> paper.Fonts needs { mac_screen.Work } {
+    let body = mac_screen.font_facts(l.lettering(.Body))
+    paper.Fonts {
+        line: (body.above + body.below + body.gap).ceil()
+        strong_above: mac_screen.font_facts(l.lettering(.Strong)).above
+        caption_above: mac_screen.font_facts(l.lettering(.Caption)).above
+    }
+}
+
+/// How large a text is: on its own, or broken into a width.
+priv fn Look.measured(l: Look, words: paper.Words, width: f64) -> (f64, f64) needs { mac_screen.Work } {
+    let all = l.writ(words)
+    if width > 0.0 { (width, mac_screen.words_height(all, width)) } else { mac_screen.words_size(all) }
+}
+
+/// The sheet on pages of this size. Empty when it makes none.
+fn pdf(reading: paper.Reading, total: bool, page: (f64, f64)) -> Vec<u8> needs { mac_screen.Work } {
+    let look = Look { size: paper.PAPER_SIZE, window: false }
+    let pages = reading.pages(total, page.0, page.1, look.fonts(), { words, width => look.measured(words, width) })
+    mac_screen.pdf_of([[look.mark(m) for m in one] for one in pages], page.0, page.1, reading.title, "Perch")
+}
+
+/// A picture of some lines, or of all of them.
+struct Drawn { picture: mac_screen.Picture, rows: u64, asked: u64 }
+
+fn draw(reading: paper.Reading, lines: Option<paper.Lines>, total: bool) -> Option<Drawn> needs { mac_screen.Work } {
+    let look = Look { size: paper.PICTURE_SIZE, window: true }
+    let .Some(shot) = reading.shot(lines, total, look.fonts(), { words, width => look.measured(words, width) }) else { return .None }
+    let marks: Vec<mac_screen.Mark> = [.Block(mac_screen.Area { width: shot.width, height: shot.height }, ink(film.GROUND.color), 0.0)]
+    for m in shot.marks { marks.push(look.mark(m)) }
+    let .Some(picture) = mac_screen.sheet_picture(marks, shot.width, shot.height, SHARP) else { return .None }
+    .Some(Drawn { picture: move picture, rows: shot.rows, asked: shot.asked })
+}

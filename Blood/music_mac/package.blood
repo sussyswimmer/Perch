@@ -1,0 +1,27 @@
+/// What the music needs of a Mac: the players, the covers, the lyrics, Spotify's account, the listening
+/// log and the background sounds.
+Package {
+    name: "music_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "music", caps: [.Fs] }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "prefs" }
+        Dep { name: "tracks", caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "sqlite3_open_v2", "sqlite3_close", "sqlite3_busy_timeout", "sqlite3_prepare_v2", "sqlite3_bind_text", "sqlite3_bind_double"
+            "sqlite3_step", "sqlite3_column_text", "sqlite3_column_double", "sqlite3_finalize"
+        ]
+        macos: Link { libs: ["sqlite3"] }
+        linux: Link { libs: ["sqlite3"] }
+    }
+}

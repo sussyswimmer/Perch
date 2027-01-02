@@ -1,0 +1,38 @@
+namespace mac_system
+
+test "text inside a script cannot end its own quotes" {
+    assert script_quoted("a \"b\" \\ c") == "\"a \\\"b\\\" \\\\ c\""
+    assert script_quoted("") == "\"\""
+}
+
+test "macOS's answers about permission" {
+    assert may_send_of(0) == .Allowed && may_send_of(-1743) == .Denied
+    assert may_send_of(-1744) == .NotAsked && may_send_of(-600) == .NotRunning
+}
+
+@target(os: "macos")
+test "scripts answer, fail with a reason and run again" {
+    provide { Scripts, Basic } {
+        assert run_script("return \"a\" & (2 + 3)") == Answer { ok: true, text: "a5" }
+        let bad = run_script("error \"no such thing\" number 77")
+        assert !bad.ok && bad.code == 77 && bad.why.contains("no such thing")
+        assert !run_script("this is ((").ok
+        let .Some(twice) = Script.of("return \"again\"") else { assert false
+            return }
+        assert twice.run().text == "again" && twice.run().text == "again"
+        twice.end()
+        assert run_script_data("return \"abc\"") is .Some(_)
+    }
+}
+
+@target(os: "macos")
+test "two workers can run scripts at once" {
+    provide { Scripts, Basic, std.tasks.PoolTasks } {
+        scope {
+            let one = fork { run_script("return \"one\"") }
+            let two = fork { run_script("return \"two\"") }
+            assert std.tasks.Task.join_ok(move one).text == "one"
+            assert std.tasks.Task.join_ok(move two).text == "two"
+        }
+    }
+}

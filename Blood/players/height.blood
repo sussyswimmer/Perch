@@ -1,0 +1,29 @@
+/// How tall the tab is. The panel's window gets its size before anything in it is laid out, so the parts
+/// are added up here; a test holds the sum against the drawn tab.
+namespace players
+
+/// A line of the system font, for each point of its size.
+const OF_LINE: f32 = 1.194
+
+/// What the tab wants to be tall, in whole points. 0 for a name that is not its own.
+pub fn tab_height(name: str, s: State, p: prefs.Table, w: world.World) -> f64 { if name == TAB { s.tall(p, w, OF_LINE).ceil().to_f64() } else { 0.0 } }
+
+/// For a font whose lines are `line` times its size.
+fn State.tall(s: State, p: prefs.Table, w: world.World, line: f32) -> f32 {
+    let (title, note, toggle) = (line * 11.0, (line * 11.0).max(14.0), 48.0f32)
+    let sound = s.mix.sound
+    let apps = s.listed().len()
+    let mixer: f32 = if !(p.flag(prefs.SOUND_MIXER) || w.demo) { toggle } else if apps == 0 { 20.0 + note } else {
+        // An app is a card with its name over its slider.
+        stacked(apps, 73.0, 8.0) + if s.mix.note != "" { note + 8.0 } else { 0.0 }
+    }
+    let all = title.max(18.0) + 8.0 + mixer
+    if !sound.outputs.is_empty() { all += 12.0 + title + 8.0 + devices_tall(sound.outputs.len()) }
+    all += 12.0 + title + 8.0 + toggle
+    if sound.inputs.len() > 1 { all += 8.0 + devices_tall(sound.inputs.len()) }
+    all
+}
+
+priv fn stacked(count: u64, high: f32, gap: f32) -> f32 { count.to_f32() * (high + gap) - gap }
+
+priv fn devices_tall(count: u64) -> f32 { 8.0 + stacked(count, 30.0, 2.0) }

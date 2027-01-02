@@ -1,0 +1,262 @@
+/// What a model asks to have done, read from its calls.
+namespace swoop
+
+/// One call of a tool.
+@derive(Eq)
+pub struct Call {
+    pub id: str
+    pub name: str
+    /// The name of the set the tool belongs to. Its results carry it too.
+    pub toolset: Option<str> = .None
+    pub input: std.json.Value = .Null
+    /// The tool one service has for a screen: several actions in one call, and a picture for an answer.
+    pub batch: Option<Vec<std.json.Value>> = .None
+    /// What that service wants a person to look at before the call is done.
+    pub checks: Vec<std.json.Value> = []
+}
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Button { Left, Right, Middle }
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Way { Up, Down, Left, Right }
+
+/// A yes or no, or an answer in words.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Kind { Confirm, Answer }
+
+/// One thing to do. Places are in the pixels of the picture.
+@derive(Eq)
+pub enum Act {
+    Look
+    /// A part of the picture up close, `[x0, y0, x1, y1]`.
+    Zoom { box: Vec<f64> }
+    Click { button: Button, times: i64, at: Option<Spot>, holding: Mods }
+    Drag { from: Spot, to: Spot, through: Vec<Spot>, holding: Mods }
+    Move { to: Spot }
+    /// The left button goes down, or up.
+    Press { down: bool }
+    Pointer
+    Scroll { way: Way, notches: i64, at: Option<Spot>, holding: Mods }
+    Type { text: str }
+    Keys { strokes: Vec<Stroke>, times: i64 }
+    Hold { strokes: Vec<Stroke>, seconds: f64 }
+    Wait { seconds: f64 }
+    OpenApp { name: str }
+    OpenPage { page: Page }
+    Ask { question: str, kind: Kind }
+}
+
+/// The size of a picture whose places come in thousandths.
+@derive(Copy, Eq, Show)
+pub struct Grid { pub width: f64, pub height: f64 }
+
+/// True when the screen may look different after it.
+pub fn Act.changes(a: Act) -> bool { !(a is .Look | .Zoom { box: _ } | .Pointer | .Ask { question: _, kind: _ }) }
+
+priv fn shown(strokes: [Stroke]) -> str { std.text.join([s.display() for s in strokes], " ") }
+
+/// What it is, for the person watching.
+pub fn Act.caption(a: Act) -> str {
+    match a {
+        .Look | .Zoom { box: _ } => "Looking"
+        .Click { button, times: _, at: _, holding: _ } => if button == .Right { "Opening a menu" } else { "Clicking" }
+        .Drag { from: _, to: _, through: _, holding: _ } => "Dragging"
+        .Move { to: _ } | .Pointer | .Press { down: _ } => "Moving the pointer"
+        .Scroll { way: _, notches: _, at: _, holding: _ } => "Scrolling"
+        .Type { text: _ } => "Typing"
+        .Keys { strokes: list, times: _ } => "Pressing ${shown(list)}"
+        .Hold { strokes: list, seconds: _ } => "Holding ${shown(list)}"
+        .Wait { seconds: _ } => "Waiting"
+        .OpenApp { name } => "Opening $name"
+        .OpenPage { page: found } => "Opening ${found.host}"
+        .Ask { question: _, kind: _ } => "Asking"
+    }
+}
+
+priv fn pair_of(value: std.json.Value) -> Option<Spot> {
+    if !value.is_array() || value.len() != 2 { return .None }
+    .Some(Spot { x: number(value.at_view(0)?)?, y: number(value.at_view(1)?)? })
+}
+
+priv fn in_pixels(at: Spot, grid: Option<Grid>) -> Spot fails { No } {
+    let .Some(size) = grid else { return at }
+    if !(at.x >= 0.0 && at.y >= 0.0 && at.x <= 1000.0 && at.y <= 1000.0) {
+        fail No { text: "Places are thousandths of the picture, from 0 to 1000, not pixels." }
+    }
+    Spot { x: at.x / 1000.0 * size.width, y: at.y / 1000.0 * size.height }
+}
+
+priv fn place(input: std.json.Value, key: str, grid: Option<Grid>) -> Option<Spot> fails { No } {
+    let .Some(value) = input.get_view(key) else { return .None }
+    if value is .Null { return .None }
+    let .Some(at) = pair_of(value) else { fail No { text: "“$key” has to be two numbers, [x, y]." } }
+    .Some(in_pixels(at, grid)?)
+}
+
+priv fn needed_place(input: std.json.Value, key: str, grid: Option<Grid>) -> Spot fails { No } {
+    match place(input, key, grid)? { .Some(at) => at, .None => fail No { text: "“$key” is missing." } }
+}
+
+priv fn needed_text(input: std.json.Value, key: str) -> str fails { No } {
+    let text = text_of(input, key)
+    if text.is_empty() { fail No { text: "“$key” is missing." } }
+    text
+}
+
+/// Blanks inside a line.
+priv fn is_gap(c: u32) -> bool { (is_space(c) && !is_line_end(c)) || c == 0x200B }
+
+/// The keys held with the pointer.
+priv fn holding(input: std.json.Value) -> Mods fails { No } {
+    let mods = Mods {}
+    for word in parts(text_of(input, "text"), { c, len => c == '+' && len == 1 }) {
+        if !hold(mut mods, trimmed(word, { c => is_gap(c) })) {
+            fail No { text: "“$word” is not a key to hold with a click. Those are shift, ctrl, alt and super." }
+        }
+    }
+    mods
+}
+
+/// Nobody watches a screen stand still for five minutes.
+priv fn seconds(input: std.json.Value) -> f64 fails { No } {
+    let length = number_at(input, "duration") ?? -1.0
+    if !(length >= 0.0) { fail No { text: "“duration” is missing." } }
+    std.f64.min(length, 30.0)
+}
+
+/// A count between 1 and `most`, `usual` when none was given.
+priv fn count(input: std.json.Value, key: str, usual: i64, most: i64) -> i64 {
+    let .Some(given) = number_at(input, key) else { return usual }
+    if std.f64.is_nan(given) { usual } else { std.num.clamp(given.to_i64(), 1, most) }
+}
+
+priv fn clicked(input: std.json.Value, grid: Option<Grid>, button: Button, times: i64) -> Act fails { No } {
+    .Click { button, times, at: place(input, "coordinate", grid)?, holding: holding(input)? }
+}
+
+/// Reads a call. Places come out in the picture's pixels; `grid` is the picture's size when the model gives
+/// them in thousandths of it.
+pub fn act(call: Call, grid: Option<Grid>) -> Act fails { No } {
+    let input = call.input
+    match call.name {
+        "screenshot" => .Look
+        "zoom" => {
+            let box: Vec<f64> = []
+            if input.get_view("region") is .Some(.List { items }) {
+                for item in items.view_of() { if number(item) is .Some(x) { box.push(x) } }
+            }
+            if box.len() != 4 { fail No { text: "“region” has to be four numbers, [x0, y0, x1, y1]." } }
+            let from = in_pixels(Spot { x: box[0], y: box[1] }, grid)?
+            let to = in_pixels(Spot { x: box[2], y: box[3] }, grid)?
+            .Zoom { box: [from.x, from.y, to.x, to.y] }
+        }
+        "left_click" => clicked(input, grid, .Left, 1)?
+        "double_click" => clicked(input, grid, .Left, 2)?
+        "triple_click" => clicked(input, grid, .Left, 3)?
+        "right_click" => clicked(input, grid, .Right, 1)?
+        "middle_click" => clicked(input, grid, .Middle, 1)?
+        "left_click_drag" => {
+            let from = needed_place(input, "start_coordinate", grid)?
+            let to = needed_place(input, "coordinate", grid)?
+            .Drag { from, to, through: [], holding: holding(input)? }
+        }
+        "mouse_move" => .Move { to: needed_place(input, "coordinate", grid)? }
+        "left_mouse_down" => .Press { down: true }
+        "left_mouse_up" => .Press { down: false }
+        "cursor_position" => .Pointer
+        "scroll" => {
+            let .Some(way) = Way.from_name(needed_text(input, "scroll_direction")?) else {
+                fail No { text: "“scroll_direction” is up, down, left or right." }
+            }
+            let notches = count(input, "scroll_amount", 3, 50)
+            .Scroll { way, notches, at: place(input, "coordinate", grid)?, holding: holding(input)? }
+        }
+        "type" => .Type { text: needed_text(input, "text")? }
+        "key" => .Keys { strokes: strokes(needed_text(input, "text")?)?, times: count(input, "repeat", 1, 100) }
+        "hold_key" => .Hold { strokes: strokes(needed_text(input, "text")?)?, seconds: seconds(input)? }
+        "wait" => .Wait { seconds: seconds(input)? }
+        "open_app" => .OpenApp { name: needed_text(input, "name")? }
+        "open_url" => {
+            let .Some(found) = page(needed_text(input, "url")?) else {
+                fail No { text: "Only web addresses that begin with https:// or http:// can be opened." }
+            }
+            .OpenPage { page: found }
+        }
+        "ask_user" => .Ask { question: needed_text(input, "question")?, kind: if text_of(input, "kind") == "confirm" { .Confirm } else { .Answer } }
+        _ => fail No { text: "There is no tool named “${call.name}”." }
+    }
+}
+
+priv fn spot_of(value: std.json.Value) -> Option<Spot> {
+    if !value.is_object() { return pair_of(value) }
+    .Some(Spot { x: number_at(value, "x")?, y: number_at(value, "y")? })
+}
+
+priv fn needed_spot(of: std.json.Value, kind: str) -> Spot fails { No } {
+    match spot_of(of) { .Some(at) => at, .None => fail No { text: "The place for “$kind” is missing." } }
+}
+
+/// The keys held with the pointer, each by its name.
+priv fn held(names: [str]) -> Mods fails { No } {
+    let mods = Mods {}
+    for name in names { if !hold(mut mods, name) { fail No { text: "“$name” is not a key to hold with the pointer." } } }
+    mods
+}
+
+/// Reads one action of a batch. None when there is nothing to do for it: a picture goes back after
+/// every such call anyway.
+pub fn action(of: std.json.Value) -> Option<Act> fails { No } {
+    let kind = text_of(of, "type")
+    let names: Vec<str> = []
+    if of.get_view("keys") is .Some(.List { items }) {
+        for item in items.view_of() { if item.as_str() is .Some(name) { names.push(name) } }
+    }
+    match kind {
+        "screenshot" => .None
+        "click" => {
+            let name = text_at(of, "button") ?? "left"
+            let button: Button = match name {
+                "left" => .Left
+                "right" => .Right
+                "wheel" | "middle" => .Middle
+                _ => fail No { text: "This mouse has no “$name” button. Use the keys for it, such as CMD and [." }
+            }
+            .Some(.Click { button, times: 1, at: .Some(needed_spot(of, kind)?), holding: held(names)? })
+        }
+        "double_click" => .Some(.Click { button: .Left, times: 2, at: .Some(needed_spot(of, kind)?), holding: held(names)? })
+        "move" => .Some(.Move { to: needed_spot(of, kind)? })
+        "drag" => {
+            let path: Vec<Spot> = []
+            if of.get_view("path") is .Some(.List { items }) {
+                for item in items.view_of() { if spot_of(item) is .Some(spot) { path.push(spot) } }
+            }
+            if path.len() < 2 { fail No { text: "A drag needs a place to begin and a place to end." } }
+            let last = path.len() - 1
+            .Some(.Drag { from: path[0], to: path[last], through: path[1..last].to_vec(), holding: held(names)? })
+        }
+        "scroll" => {
+            let down = number_at(of, "scroll_y") ?? 0.0
+            let across = number_at(of, "scroll_x") ?? 0.0
+            let upright = std.f64.abs(down) >= std.f64.abs(across)
+            let far = if upright { down } else { across }
+            if far == 0.0 || !std.f64.is_finite(far) { return .None }
+            let way: Way = if upright { if down > 0.0 { .Down } else { .Up } } else if across > 0.0 { .Right } else { .Left }
+            // It counts pixels, and a notch of the wheel is a hundred of them.
+            let notches = std.num.clamp(std.f64.round(std.f64.abs(far) / 100.0).to_i64(), 1, 50)
+            .Some(.Scroll { way, notches, at: .Some(needed_spot(of, kind)?), holding: held(names)? })
+        }
+        "type" => {
+            let text = text_of(of, "text")
+            if text.is_empty() { .None } else { .Some(.Type { text }) }
+        }
+        "keypress" => {
+            if names.is_empty() { fail No { text: "No key was named." } }
+            // Letters come as capitals and mean the key, not the capital.
+            let keys = [if name == " " { "space" } else { lower(name) } for name in names]
+            .Some(.Keys { strokes: strokes(std.text.join(keys, "+"))?, times: 1 })
+        }
+        "wait" => .Some(.Wait { seconds: 2.0 })
+        _ => fail No { text: "There is no action named “$kind”." }
+    }
+}

@@ -1,0 +1,26 @@
+/// Made-up content, for pictures of the window.
+namespace sweeper
+
+pub fn demo(w: world.World) -> State {
+    let now = stamp(w.now())
+    let s = State.new()
+    s.open = true
+    s.dressed = true
+    s.cleanup.scan = cleaner.demo_scan(now)
+    s.center = cleaner.demo_center(now)
+    s.updater.updates = updates.demo_updates()
+    s.updater.checked_at = .Some(w.now())
+    s.space = .Some(cleaner.Space { name: "Macintosh HD", total: 994_662_584_320, important: 412_000_000_000, available: 371_000_000_000 })
+    s.brew = .Some("/opt/homebrew/bin/brew")
+    s.access = .Some(true)
+    s
+}
+
+/// What `world.Ask.Cleaner` stands for: "" and "cleanup", "apps", or "updates".
+pub fn page(name: str) -> Msg {
+    match name {
+        "apps" => .ShowApps
+        "updates" => .ShowUpdates
+        _ => .Show(.Some(.Cleanup))
+    }
+}

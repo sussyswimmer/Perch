@@ -1,0 +1,166 @@
+/// Core Animation layers: what moves by itself, drawn by the window server while Perch sleeps.
+namespace mac_views
+
+/// A change of place, size and turn in three dimensions, as Core Animation stores it: four rows of
+/// four, with the shift in the last row.
+@repr(C) @derive(Copy, Eq)
+pub struct Turn { pub m: [f64; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+
+/// Makes things `by` times as large and shifts them by `x` and `y`, which grow with them.
+pub fn grown(by: f64, x: f64, y: f64) -> Turn {
+    Turn { m: [by, 0.0, 0.0, 0.0, 0.0, by, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x * by, y * by, 0.0, 1.0] }
+}
+
+/// Stretches upright only, about the middle.
+pub fn squeezed(tall: f64) -> Turn {
+    Turn { m: [1.0, 0.0, 0.0, 0.0, 0.0, tall, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+pub extern service Layers {
+    @objc_class("CALayer") fn cls() -> objc.ObjcClass
+    @objc("layer") fn make(c: objc.ObjcClass) -> mac.Obj
+    @objc("setBounds:") fn set_bounds(l: mac.Obj, move r: objc.CgRect)
+    @objc("bounds") fn bounds(l: mac.Obj) -> objc.CgRect
+    @objc("setPosition:") fn set_middle(l: mac.Obj, move p: objc.CgPoint)
+    @objc("setFrame:") fn set_frame(l: mac.Obj, move r: objc.CgRect)
+    @objc("setCornerRadius:") fn set_corner(l: mac.Obj, r: f64)
+    @objc("setCornerCurve:") fn set_curve(l: mac.Obj, name: mac.Obj)
+    @objc("setMaskedCorners:") fn set_corners(l: mac.Obj, bits: u64)
+    @objc("setMasksToBounds:") fn set_clips(l: mac.Obj, on: bool)
+    @objc("setBackgroundColor:") fn set_ground(l: mac.Obj, color: Option<mac.Obj>)
+    @objc("setBorderWidth:") fn set_edge(l: mac.Obj, width: f64)
+    @objc("setBorderColor:") fn set_edge_ink(l: mac.Obj, color: Option<mac.Obj>)
+    @objc("setOpacity:") fn set_opacity(l: mac.Obj, share: f32)
+    @objc("setContents:") fn set_picture(l: mac.Obj, picture: Option<mac.Obj>)
+    @objc("setContentsGravity:") fn set_fit(l: mac.Obj, name: mac.Obj)
+    @objc("setContentsScale:") fn set_sharpness(l: mac.Obj, scale: f64)
+    @objc("setTransform:") fn set_turn(l: mac.Obj, move t: Turn)
+    @objc("addSublayer:") fn add(l: mac.Obj, child: mac.Obj)
+    @objc("insertSublayer:atIndex:") fn insert(l: mac.Obj, child: mac.Obj, ix: u32)
+    @objc("removeFromSuperlayer") fn take_out(l: mac.Obj)
+    @objc("speed") fn speed(l: mac.Obj) -> f32
+    @objc("setSpeed:") fn set_speed(l: mac.Obj, v: f32)
+    @objc("timeOffset") fn time_offset(l: mac.Obj) -> f64
+    @objc("setTimeOffset:") fn set_time_offset(l: mac.Obj, v: f64)
+    @objc("setBeginTime:") fn set_begin(l: mac.Obj, v: f64)
+    @objc("convertTime:fromLayer:") fn local_time(l: mac.Obj, t: f64, other: Option<mac.Obj>) -> f64
+    @objc("addAnimation:forKey:") fn animate(l: mac.Obj, a: mac.Obj, key: mac.Obj)
+    @objc("removeAnimationForKey:") fn stop(l: mac.Obj, key: mac.Obj)
+    @objc("animationForKey:") fn animation(l: mac.Obj, key: mac.Obj) -> Option<mac.Obj>
+    fn now() -> f64 = "CACurrentMediaTime"
+
+    @objc_class("CATransaction") fn batch_cls() -> objc.ObjcClass
+    @objc("begin") fn begin(c: objc.ObjcClass)
+    @objc("commit") fn commit(c: objc.ObjcClass)
+    @objc("setDisableActions:") fn set_still(c: objc.ObjcClass, on: bool)
+
+    @objc_class("NSColor") fn color_cls() -> objc.ObjcClass
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn color(c: objc.ObjcClass, r: f64, g: f64, b: f64, a: f64) -> mac.Obj
+    @objc("CGColor") fn flat_color(c: mac.Obj) -> mac.Obj
+
+    @objc_class("NSImage") fn picture_cls() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> mac.Obj
+    @objc("initWithContentsOfFile:") fn picture_at(o: mac.Obj, path: mac.Obj) -> Option<mac.Obj>
+    @objc("initWithData:") fn picture_from(o: mac.Obj, data: mac.Obj) -> Option<mac.Obj>
+}
+
+pub extern service Motions {
+    @objc_class("CAKeyframeAnimation") fn steps_cls() -> objc.ObjcClass
+    @objc_class("CABasicAnimation") fn basic_cls() -> objc.ObjcClass
+    @objc_class("CASpringAnimation") fn spring_cls() -> objc.ObjcClass
+    @objc("animationWithKeyPath:") fn make(c: objc.ObjcClass, path: mac.Obj) -> mac.Obj
+    @objc("setValues:") fn set_values(a: mac.Obj, list: mac.Obj)
+    @objc("setKeyTimes:") fn set_times(a: mac.Obj, list: mac.Obj)
+    @objc("setCalculationMode:") fn set_mode(a: mac.Obj, name: mac.Obj)
+    @objc("setFromValue:") fn set_from(a: mac.Obj, v: mac.Obj)
+    @objc("setToValue:") fn set_to(a: mac.Obj, v: mac.Obj)
+    @objc("setDuration:") fn set_seconds(a: mac.Obj, v: f64)
+    @objc("setRepeatCount:") fn set_times_over(a: mac.Obj, v: f32)
+    @objc("setAutoreverses:") fn set_back_and_forth(a: mac.Obj, on: bool)
+    @objc("setTimeOffset:") fn set_offset(a: mac.Obj, v: f64)
+    @objc("setTimingFunction:") fn set_timing(a: mac.Obj, f: mac.Obj)
+    @objc("setStiffness:") fn set_stiffness(a: mac.Obj, v: f64)
+    @objc("setDamping:") fn set_damping(a: mac.Obj, v: f64)
+    @objc("settlingDuration") fn settles(a: mac.Obj) -> f64
+    @objc_class("CAMediaTimingFunction") fn timing_cls() -> objc.ObjcClass
+    @objc("functionWithName:") fn timing(c: objc.ObjcClass, name: mac.Obj) -> mac.Obj
+    @objc_class("NSValue") fn value_cls() -> objc.ObjcClass
+    @objc("valueWithCATransform3D:") fn turn_value(c: objc.ObjcClass, move t: Turn) -> mac.Obj
+}
+
+/// A picture for a layer: one in a file, one as the bytes of a file (PNG, JPEG, HEIC), or one
+/// another part of Perch already holds (the number of a CGImage or NSImage, kept alive by them).
+pub enum Picture {
+    None
+    File(str)
+    Bytes(Vec<u8>)
+    Held(i64)
+}
+
+/// The picture as macOS holds it, owned once by the caller. Nothing when it cannot be read.
+fn Picture.load(p: Picture) -> Option<mac.Obj> needs { Layers, mac.Value, mac.Text } {
+    match p {
+        .None => .None
+        .File(path) => match mac.ns(path) { .Some(t) => Layers.picture_at(Layers.alloc(Layers.picture_cls()), t), .None => .None }
+        .Bytes(b) => if b.is_empty() { .None } else { Layers.picture_from(Layers.alloc(Layers.picture_cls()), mac.data_of(b)) }
+        .Held(n) => match mac.Obj.of(n) { .Some(o) => .Some(mac.Value.retain(o)), .None => .None }
+    }
+}
+
+/// Shows a picture in a layer, or clears it. The layer keeps the picture itself.
+fn show_picture(l: mac.Obj, p: Picture) needs { Layers, mac.Value, mac.Text } {
+    let made = p.load()
+    Layers.set_picture(l, made)
+    if made is .Some(o) { mac.Value.release(o) }
+}
+
+fn color_of(ink: Ink) -> mac.Obj needs { Layers } {
+    let (r, g, b, a) = ink.parts()
+    Layers.color(Layers.color_cls(), r, g, b, a)
+}
+
+fn flat(ink: Ink) -> mac.Obj needs { Layers } { Layers.flat_color(color_of(ink)) }
+
+/// Starts changes that show at once instead of easing in. End them with `settle`.
+fn hush() needs { Layers } {
+    Layers.begin(Layers.batch_cls())
+    Layers.set_still(Layers.batch_cls(), true)
+}
+
+fn settle() needs { Layers } { Layers.commit(Layers.batch_cls()) }
+
+/// A text for macOS, for names it gives to things and for texts it shows. A NUL would end the text
+/// early, so it is left out.
+fn word(text: str) -> mac.Obj needs { mac.Text, mac.Value } {
+    for t in [text.clone(), text.replace("\0", "")] { if mac.ns(t) is .Some(o) { return o } }
+    mac.int(0)
+}
+
+/// A new layer inside `parent`, with its lower left corner and size from `at`.
+fn new_layer(parent: mac.Obj, at: objc.CgRect) -> mac.Obj needs { Layers } {
+    let l = Layers.make(Layers.cls())
+    Layers.set_frame(l, at)
+    Layers.add(parent, l)
+    l
+}
+
+/// Stops a layer where it is, or lets it go on from there.
+fn set_running(l: mac.Obj, on: bool) needs { Layers } {
+    if on && Layers.speed(l) == 0.0 {
+        let paused = Layers.time_offset(l)
+        Layers.set_speed(l, 1.0)
+        Layers.set_time_offset(l, 0.0)
+        Layers.set_begin(l, 0.0)
+        Layers.set_begin(l, Layers.local_time(l, Layers.now(), .None) - paused)
+    } else if !on && Layers.speed(l) != 0.0 {
+        let now = Layers.local_time(l, Layers.now(), .None)
+        Layers.set_speed(l, 0.0)
+        Layers.set_time_offset(l, now)
+    }
+}
+
+fn reals(list: [f64]) -> mac.Obj needs { mac.Value } {
+    let out = mac.Value.new_array(mac.Value.array_cls())
+    for v in list { mac.Value.push(out, mac.real(v)) }
+    out
+}

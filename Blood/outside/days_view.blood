@@ -1,0 +1,112 @@
+/// The hover card of the calendar: a day's events beside a month.
+namespace outside
+
+pub const DAYS_CARD: ui.Size = ui.Size { w: 404.0, h: 214.0 }
+
+/// The red behind today.
+const TODAY_RED: str = "#E5243F"
+
+fn days_card<M: std.Storable>(s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let t = card_tile(w)
+    let page = s.agenda.card.clone()
+    v.col("calendar", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: pt(16.0), gap: 6.0, align: .Center }) { mut v =>
+            words(mut v, "week", day_text(page.day, "EEE", w.here).upper(), 12.0, card_red(t), .Bold)
+            words(mut v, "day", day_text(page.day, "d", w.here), 12.0, t.fg(), .Bold)
+            words(mut v, "number", "W${s.habits.week_of_year(page.day)}", 12.0, t.dim(), .Bold)
+            v.spacer("space", .Fill, .Hug)
+            arrow(mut v, "chevron.left", "The month before", t.dim(), wrap(.ShowMonth { seat: .Card, by: -1 }))
+            v.row("month", ui.Box { w: .Hug, min_w: 32.0, justify: .Center }) { mut v => words(mut v, "name", day_text(page.month, "MMM", w.here).upper(), 12.0, card_red(t), .Bold) }
+            arrow(mut v, "chevron.right", "The month after", t.dim(), wrap(.ShowMonth { seat: .Card, by: 1 }))
+        }
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 16.0, align: .Start }) { mut v =>
+            v.col("agenda", ui.Box { w: pt(176.0), h: .Fill }) { mut v => agenda(s, t, p, w, mut v, wrap) }
+            v.col("grid", ui.Box { w: .Fill, h: .Fill }) { mut v => grid(s, t, w, mut v, wrap) }
+        }
+    }
+}
+
+priv fn arrow<M: std.Storable>(mut v: ui.View<M>, symbol: str, name: str, ink: ui.Color, move msg: M) {
+    v.row(symbol, ui.Box { w: pt(18.0), h: pt(18.0), align: .Center, justify: .Center, style: v.style(pressable()) }) { mut v => glyph(mut v, "sign", symbol, 9.0, ink, 4u8) }
+    v.on_click(move msg)
+    v.describe_label(name)
+}
+
+priv fn agenda<M: std.Storable>(s: State, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    match s.agenda.access {
+        .NotAsked => offer(t, mut v, "Show the events of your calendars here.", "Show My Calendar", wrap(.OpenCalendar))
+        .Denied => offer(t, mut v, "Perch has no access to your calendars.", "Open Settings", wrap(.OpenCalendar))
+        .Granted => {
+            if s.agenda.card.events.is_empty() {
+                v.row("none", ui.Box { w: .Fill, h: pt(40.0), align: .Center, justify: .Center, style: v.style(pane_of(t)) }) { mut v => words(mut v, "text", "Nothing on this day", 12.0, t.dim()) }
+                return
+            }
+            v.scroll("events", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                for i in 0..s.agenda.card.events.len() { entry(s.agenda.card.events[i], i, t, p, w, mut v) }
+            }
+        }
+    }
+}
+
+/// One event, with its calendar's own color.
+priv fn entry<M: std.Storable>(e: Event, i: u64, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>) {
+    let full = full_clock(p, w.here)
+    let times = if e.all_day { "All day" } else { "${clock(w.here.zone, e.start, full)} to ${clock(w.here.zone, e.end, full)}" }
+    v.row_ix(i, ui.Box { w: .Fill, h: pt(40.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(pane_of(t, 8.0)) }) { mut v =>
+        v.rect("mark", ui.Box { w: pt(3.0), h: pt(26.0), style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.paint(e.color)) }) })
+        v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            plain(mut v, "title", film.fitted(mut v, e.title, 11.5, .Semibold, 151.0), 11.5, t.fg(), .Semibold)
+            words(mut v, "times", times, 10.0, t.dim())
+        }
+    }
+    v.describe_label("${e.title}, ${times}")
+}
+
+priv fn offer<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, text: str, button: str, move msg: M) {
+    v.col("offer", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        lines(mut v, "text", text, film.type_of(12.0), t.dim(), .Fill)
+        let look = ui.Style { pressed_opacity: .Some(0.6), transition: film.ease(), ..pane_of(t, 7.0) }
+        v.row("button", ui.Box { w: .Hug, h: pt(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(look) }) { mut v => words(mut v, "title", button, 11.5, t.fg(), .Semibold) }
+        v.on_click(move msg)
+        v.describe_label(button)
+    }
+}
+
+priv fn grid<M: std.Storable>(s: State, t: film.Tile, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let month = s.agenda.card.month
+    let (lead, count) = (s.habits.lead(month), days_in(month))
+    v.col("month", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+        v.row("letters", ui.Box { w: .Fill, h: pt(14.0), align: .Center }) { mut v =>
+            for day in s.habits.week() {
+                v.row("letter-${day}", ui.Box { w: .Fill, justify: .Center }) { mut v => words(mut v, "text", s.habits.letter(day, true), 9.5, t.dim(), .Semibold) }
+            }
+        }
+        for row in 0..(lead + count + 6) / 7 {
+            v.row("week-${row}", ui.Box { w: .Fill, h: pt(22.0), align: .Center }) { mut v =>
+                for column in 0..7i64 {
+                    let number = row * 7 + column - lead + 1
+                    if number < 1 || number > count { v.spacer("empty-${column}", .Fill, .Hug) } else { day_button(s, t, month + number - 1, number, w, mut v, wrap) }
+                }
+            }
+        }
+    }
+}
+
+priv fn day_button<M: std.Storable>(s: State, t: film.Tile, day: i64, number: i64, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let now = today(w) == day
+    let shown = s.agenda.card.day == day
+    let ink = if now { film.paint(film.WHITE) } else if s.habits.is_weekend(day) { t.dim() } else { t.fg() }
+    v.stack("day-${number}", ui.Box { w: .Fill, h: pt(22.0) }) { mut v =>
+        let fill = if now { film.paint(layout.Rgb.hex(TODAY_RED)) } else if shown { t.shade(0.14) } else { ui.Color.clear() }
+        v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.row("disc", ui.Box { w: pt(20.0), h: pt(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { corners: .Circle, bg: .Some(fill) }) }) { mut v => words(mut v, "text", "${number}", 11.0, ink, .Semibold) }
+        }
+        if !now && s.agenda.card.busy.contains(number) {
+            v.col("busy", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v =>
+                v.rect("dot", ui.Box { w: pt(2.5), h: pt(2.5), style: v.style(ui.Style { corners: .Circle, bg: .Some(t.dim()) }) })
+            }
+        }
+    }
+    v.on_click(wrap(.ShowDay { seat: .Card, day }))
+    v.describe_label(day_text(day, "EEEE, MMMM d", w.here))
+}

@@ -1,0 +1,88 @@
+/// Opening Perch again, at once or after this copy has quit, and opening it at login.
+namespace mac_menus
+
+pub extern service Reopening {
+    @objc("setCreatesNewApplicationInstance:") fn set_new_copy(how: mac.Obj, on: bool)
+    @objc("setAddsToRecentItems:") fn set_recent(how: mac.Obj, on: bool)
+    @objc("setArguments:") fn set_arguments(o: mac.Obj, list: mac.Obj)
+    @objc_class("NSTask") fn task_cls() -> objc.ObjcClass
+    @objc("setExecutableURL:") fn set_program(task: mac.Obj, url: mac.Obj)
+    @objc("launchAndReturnError:") fn run(task: mac.Obj, mut error: Option<mac.Obj>) -> bool
+    @objc("bundlePath") fn path(bundle: mac.Obj) -> Option<mac.Obj>
+    @objc_class("SMAppService") fn login_cls() -> objc.ObjcClass
+    @objc("mainAppService") fn login(c: objc.ObjcClass) -> Option<mac.Obj>
+    @objc("status") fn status(login: mac.Obj) -> i64
+    @objc("registerAndReturnError:") fn add(login: mac.Obj, mut error: Option<mac.Obj>) -> bool
+    @objc("unregisterAndReturnError:") fn remove(login: mac.Obj, mut error: Option<mac.Obj>) -> bool
+}
+
+/// What opening a copy needs of macOS.
+pub layer ReopenWork = {
+    Reopening, mac.Apps, mac.Class, mac.Value, mac.Text, mac.Pipe, objc.BlockSys, objc.DarwinBlockRuntime
+}
+
+/// The path of the app this code runs from.
+pub fn own_path() -> str needs { Reopening, mac.Apps, mac.Text } {
+    mac.str_of(Reopening.path(mac.Apps.main_bundle(mac.Apps.bundle_cls())))
+}
+
+/// Opens the app at `path` as one more copy, with these arguments, and lets it come to the front.
+/// The answer comes as a `.Job` note with `tag`, `a` 1 when macOS has started it and 0 when it has
+/// not. macOS can stay silent: after a while, look with `other_copy`. For the loop only.
+pub fn open_copy(path: str, arguments: [str], tag: u32, box: mac.Inbox) -> bool needs { ReopenWork } {
+    let .Some(at) = mac.file_url(path) else { return false }
+    let how = mac.Apps.how(mac.Apps.how_cls())
+    Reopening.set_new_copy(how, true)
+    mac.Apps.set_activates(how, true)
+    Reopening.set_recent(how, false)
+    Reopening.set_arguments(how, text_list(arguments))
+    let done = mac.Apps.on_open() { app, failed =>
+        let opened = app is .Some(_) && failed is .None
+        let _ = box.put(mac.Note { kind: .Job, tag, a: if opened { 1 } else { 0 } })
+    }
+    mac.Apps.open(mac.Apps.workspace(mac.Apps.workspace_cls()), at, how, done)
+    objc.block_release(move done)
+    true
+}
+
+/// Starts a program and does not wait for it. It goes on when Perch quits. False when it did not
+/// start. For the loop only; starting takes a few milliseconds.
+pub fn start_program(program: str, arguments: [str]) -> bool needs { Reopening, mac.Class, mac.Value, mac.Text } {
+    let .Some(url) = mac.file_url(program) else { return false }
+    let task = mac.Class.fresh(Reopening.task_cls())
+    Reopening.set_program(task, url)
+    Reopening.set_arguments(task, text_list(arguments))
+    let error: Option<mac.Obj> = .None
+    let started = Reopening.run(task, mut error)
+    mac.Value.release(task)
+    started
+}
+
+/// Has Perch open again a moment after it quits. When this says true, keep the system Dock hidden
+/// and call `quit_perch`; when it says false, stay. macOS shows a new permission only to a fresh
+/// process. For the loop only.
+pub fn reopen_soon() -> bool needs { Reopening, mac.Apps, mac.Class, mac.Value, mac.Text } {
+    start_program("/bin/sh", ["-c", "sleep 0.6; /usr/bin/open \"$0\"", own_path()])
+}
+
+priv fn login_service() -> Option<mac.Obj> needs { Reopening } { Reopening.login(Reopening.login_cls()) }
+
+/// Whether Perch opens at login.
+pub fn opens_at_login() -> bool needs { Reopening } {
+    let .Some(s) = login_service() else { return false }
+    Reopening.status(s) == 1
+}
+
+/// Has Perch open at login, or no longer. Answers what to show when macOS refuses, and `None` when
+/// it worked. Read `opens_at_login` afterwards: the user may still have to agree in System
+/// Settings. For the loop only.
+pub fn set_opens_at_login(on: bool) -> Option<str> needs { Reopening, Basic, mac.Text } {
+    let error: Option<mac.Obj> = .None
+    let .Some(s) = login_service() else { return .Some(LOGIN_REFUSED.clone()) }
+    let done = if on { Reopening.add(s, mut error) } else { Reopening.remove(s, mut error) }
+    if done { return .None }
+    let why = match error { .Some(e) => mac.str_of(Basic.why(e)), .None => "" }
+    .Some("${LOGIN_REFUSED}${why}")
+}
+
+priv const LOGIN_REFUSED: str = "Perch could not change the login item: "

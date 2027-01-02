@@ -1,0 +1,106 @@
+/// The groups the rows of the Cleaner come in, how sure Perch is of a row, and the rows that are a
+/// button instead of a box.
+namespace cleaner
+
+/// How sure Perch is that a row can go. Only a certain row is ticked before the user ticks it.
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Confidence {
+    /// An exact match on the bundle identifier, or a cache the app makes again by itself.
+    Certain
+    /// Very probably the app's, matched another way.
+    Likely
+    /// Matched by name or by a guess, or it holds the user's own things.
+    Unsure
+    /// Outside the home folder and owned by the system or another user.
+    Admin
+}
+
+/// One group for each rule of the cleanup, and one for the uninstaller.
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Category {
+    @std.Name(text: "appCaches") AppCaches
+    @std.Name(text: "systemCaches") SystemCaches
+    @std.Name(text: "appLogs") AppLogs
+    @std.Name(text: "crashReports") CrashReports
+    @std.Name(text: "systemLogs") SystemLogs
+    @std.Name(text: "brokenSettings") BrokenSettings
+    @std.Name(text: "brokenStartup") BrokenStartup
+    Leftovers
+    Xcode
+    Developer
+    Homebrew
+    Backups
+    @std.Name(text: "iosUpdates") IosUpdates
+    @std.Name(text: "mailDownloads") MailDownloads
+    Installers
+    Trash
+    Purgeable
+    Uninstall
+}
+
+pub fn Category.title(c: Category) -> str {
+    match c {
+        .AppCaches => "App caches"
+        .SystemCaches => "System caches"
+        .AppLogs => "App logs"
+        .CrashReports => "Crash reports"
+        .SystemLogs => "System logs"
+        .BrokenSettings => "Broken settings files"
+        .BrokenStartup => "Broken startup items"
+        .Leftovers => "Leftovers of deleted apps"
+        .Xcode => "Xcode"
+        .Developer => "Developer caches"
+        .Homebrew => "Homebrew"
+        .Backups => "iPhone and iPad backups"
+        .IosUpdates => "Old iOS updates"
+        .MailDownloads => "Mail downloads"
+        .Installers => "Old installers"
+        .Trash => "Trash"
+        .Purgeable => "Purgeable space"
+        .Uninstall => "Uninstall"
+    }
+}
+
+/// The system symbol beside a row that has no app icon of its own.
+pub fn Category.symbol(c: Category) -> str {
+    match c {
+        .AppCaches => "shippingbox"
+        .SystemCaches => "internaldrive"
+        .AppLogs => "doc.text"
+        .CrashReports => "exclamationmark.triangle"
+        .SystemLogs => "doc.text.magnifyingglass"
+        .BrokenSettings => "gearshape"
+        .BrokenStartup => "power"
+        .Leftovers => "folder"
+        .Xcode => "hammer"
+        .Developer => "chevron.left.forwardslash.chevron.right"
+        .Homebrew => "mug"
+        .Backups => "iphone"
+        .IosUpdates => "arrow.down.circle"
+        .MailDownloads => "envelope"
+        .Installers => "arrow.down.doc"
+        .Trash => "trash"
+        .Purgeable => "externaldrive"
+        .Uninstall => "xmark.app"
+    }
+}
+
+/// A row that is a button naming a command, not a box to tick. These remove things in a way of their
+/// own, so they run only when the user presses the button that names them.
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Action {
+    @std.Name(text: "emptyTrash") EmptyTrash
+    @std.Name(text: "freePurgeable") FreePurgeable
+    @std.Name(text: "brewCleanup") BrewCleanup
+    @std.Name(text: "deleteSimulators") DeleteSimulators
+}
+
+/// The command, as the button names it.
+pub fn Action.command(a: Action) -> str {
+    match a {
+        .EmptyTrash => "Empty Trash"
+        .FreePurgeable => "tmutil thinlocalsnapshots / 999999999999 4"
+        .BrewCleanup => "brew cleanup"
+        .DeleteSimulators => "xcrun simctl delete unavailable"
+    }
+}

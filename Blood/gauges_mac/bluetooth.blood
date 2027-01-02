@@ -1,0 +1,20 @@
+/// Bluetooth goes off for the sleep of the Mac and comes back when it wakes.
+namespace gauges_mac
+
+fn is_cut(dir: str) -> bool needs { std.sys.Fs } { dir != "" && (std.sys.Fs.exists("${dir}/${CUT}") catch { _ => false }) }
+
+/// Switches Bluetooth off when it is on, and says whether it did. The mark is written first: without
+/// it nothing is switched.
+fn cut_bluetooth(dir: str) -> bool needs { Loop, std.Unsafe } {
+    if mac_system.bluetooth() != .Some(true) { return false }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    std.sys.Fs.write_atomic("${dir}/${CUT}", "") catch { _ => return false }
+    mac_system.set_bluetooth(false)
+}
+
+/// Switches it on again, and says whether it did. The mark goes last.
+fn bluetooth_back(dir: str) -> bool needs { Loop, std.Unsafe } {
+    let back = mac_system.set_bluetooth(true)
+    if back { std.sys.Fs.remove("${dir}/${CUT}") catch { _ => {} } }
+    back
+}

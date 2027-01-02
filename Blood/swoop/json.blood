@@ -1,0 +1,347 @@
+/// JSON as Foundation reads and writes it, so what goes to a service and what is taken from its answer
+/// are the same to the last byte.
+namespace swoop
+
+/// How deep lists and objects may sit inside each other.
+const DEEPEST: u64 = 512
+
+/// The code of the \uXXXX escape at `at`, or 0.
+priv fn escaped(text: [u8], at: u64) -> u64 {
+    if at + 6 > text.len() || text[at] != '\\' || text[at + 1] != 'u' { return 0 }
+    let code: u64 = 0
+    for i in 2..6 { code = code * 16 + (std.enc.hex_nibble(text[at + i]) ?? 0).to_u64() }
+    code
+}
+
+/// True when every \u escape that is half a character has its other half behind it.
+priv fn halves_match(text: [u8]) -> bool {
+    loop (at: u64 = 0) {
+        if at >= text.len() { break true }
+        if text[at] != '\\' { continue(at + 1) }
+        let unit = escaped(text, at)
+        if unit >= 0xDC00 && unit <= 0xDFFF { break false }
+        if unit < 0xD800 || unit > 0xDBFF { continue(at + 2) }
+        let other = escaped(text, at + 6)
+        if other < 0xDC00 || other > 0xDFFF { break false }
+        continue(at + 12)
+    }
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+
+/// The text without the one comma that may stand before the end of a list or an object.
+priv fn without_last_commas(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let comma: Option<u64> = .None
+    let before: u8 = 0
+    let quoted = false
+    loop (at: u64 = 0) {
+        if at >= text.len() { break }
+        let b = text[at]
+        out.push(b)
+        if quoted {
+            if b == '\\' && at + 1 < text.len() { out.push(text[at + 1]); continue(at + 2) }
+            if b == '"' { quoted = false }
+            continue(at + 1)
+        }
+        if is_blank(b) { continue(at + 1) }
+        if (b == ']' || b == '}') && comma is .Some(place) { out[place] = ' ' }
+        comma = if b == ',' && !(before == ',' || before == '[' || before == '{' || before == ':') { .Some(out.len() - 1) } else { .None }
+        quoted = b == '"'
+        before = b
+        continue(at + 1)
+    }
+    out
+}
+
+/// The same value with each key once: spelled as it first was, and with what came last. An "é" of one
+/// sign and one of two are the same.
+priv fn once_each(value: std.json.Value) -> std.json.Value {
+    match value {
+        .List { items } => {
+            let out = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { out.push(once_each(items.get(i))) }
+            .List { items: out }
+        }
+        .Object { keys, values } => {
+            let places: std.Map<str, u64> = std.Map.new()
+            let named: Vec<u64> = []
+            let held: Vec<u64> = []
+            for i in 0..keys.len() {
+                let name = composed(keys.get(i))
+                if places.get_cloned(name) is .Some(place) { held[place] = i } else { places.insert(name, held.len()); named.push(i); held.push(i) }
+            }
+            let out = std.json.object()
+            for i in 0..named.len() { out.push(keys.get(named[i]), once_each(values.get(held[i]))) }
+            out.finish()
+        }
+        _ => value.clone()
+    }
+}
+
+/// True when every number in `value` has a size a Double can hold.
+priv fn numbers_fit(value: std.json.Value) -> bool {
+    match value {
+        .Number { value: number } => amount(number.text).is_finite()
+        .List { items } => items.view_of().all({ x => numbers_fit(x) })
+        .Object { values, .. } => values.view_of().all({ x => numbers_fit(x) })
+        _ => true
+    }
+}
+
+/// The JSON in `data`, or none when any of it is malformed. Where a key stands twice the last one counts.
+pub fn read_json(data: [u8]) -> Option<std.json.Value> {
+    let marked = data.len() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF
+    let text = without_last_commas(data[if marked { 3 } else { 0 }..data.len()])
+    let value = std.json.decode_value_bytes(text, DEEPEST) catch { std.json.Bad { .. } => return .None }
+    if !halves_match(text) { return .None }
+    let clean = once_each(value)
+    if numbers_fit(clean) { .Some(clean) } else { .None }
+}
+
+/// The same, when it is an object.
+pub fn read_object(data: [u8]) -> Option<std.json.Value> {
+    let value = read_json(data)?
+    if value.is_object() { .Some(value) } else { .None }
+}
+
+/// The object under `key`.
+fn object_at(of: std.json.Value, key: str) -> Option<view std.json.Value> {
+    let found = of.get_view(key)?
+    if found.is_object() { .Some(found) } else { .None }
+}
+
+/// The text under `key`.
+fn text_at(of: std.json.Value, key: str) -> Option<str> { of.get_view(key)?.as_str() }
+
+/// The text under `key`, or nothing at all.
+fn text_of(of: std.json.Value, key: str) -> str { text_at(of, key) ?? "" }
+
+/// The number under `key`.
+fn number_at(of: std.json.Value, key: str) -> Option<f64> { number(of.get_view(key)?) }
+
+/// The objects in the list under `key`. None when it is no list, or not one of objects alone.
+fn objects_at(of: std.json.Value, key: str) -> Option<Vec<std.json.Value>> {
+    let found = of.get_view(key)?
+    if !found.is_array() { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..found.len() {
+        let item = found.at_view(i)?
+        if !item.is_object() { return .None }
+        out.push(item.to_owned())
+    }
+    .Some(out)
+}
+
+/// An object with these fields.
+fn record(fields: [(str, std.json.Value)]) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in fields { out.push(key, value) }
+    out.finish()
+}
+
+fn list(items: [std.json.Value]) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for item in items { out.push(item.clone()) }
+    .List { items: out }
+}
+
+/// A text as a value.
+fn words_as(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+/// A JSON value as a number: a number, a yes or no, or a text that is a number and nothing else.
+pub fn number(value: std.json.Value) -> Option<f64> {
+    match value {
+        .Number { value: written } => .Some(amount(written.text))
+        .Bool { value: yes } => .Some(if yes { 1.0 } else { 0.0 })
+        .Str { value: text } => double(text)
+        _ => .None
+    }
+}
+
+// Keys
+
+/// The order of signs in a sorted key. Letters come after them, capitals and small ones together.
+priv const ORDER: str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$$0123456789"
+
+priv fn rank(c: u32) -> u64 {
+    if c >= 0x80 { return c.to_u64() + 1000 }
+    let b: u8 = if c >= 0x41 && c <= 0x5A { c.to_u8() + 32 } else { c.to_u8() }
+    if b >= 'a' && b <= 'z' { return b.to_u64() + 100 }
+    loop (i: u64 = 0) {
+        if i >= ORDER.len() { break b.to_u64() }
+        if ORDER.byte(i) == b { break i }
+        continue(i + 1)
+    }
+}
+
+/// The run of digits from `at`: where its first digit that is not a zero stands, and where it ends.
+priv fn run_of(s: str, at: u64) -> (u64, u64) {
+    let end = s.skip_bytes(at, { b => b >= '0' && b <= '9' })
+    let from = s.skip_bytes(at, { b => b == '0' })
+    (if from > end { end } else { from }, end)
+}
+
+/// Whether the key `a` is written before the key `b`: figures count as numbers, capitals do not count,
+/// and among those that are then alike small letters and fewer zeros come first.
+priv fn compare_keys(a: str, b: str) -> std.Ordering {
+    let letters = std.Ordering.Equal
+    let zeros = std.Ordering.Equal
+    loop (i: u64 = 0, j: u64 = 0) {
+        if i >= a.len() && j >= b.len() { break if letters != .Equal { letters } else { zeros } }
+        if i >= a.len() { break .Less }
+        if j >= b.len() { break .Greater }
+        let x = a.decode_char(i)
+        let y = b.decode_char(j)
+        let p: u32 = x.c
+        let q: u32 = y.c
+        if is_digit(p) && is_digit(q) {
+            let (from, end) = run_of(a, i)
+            let (other, stop) = run_of(b, j)
+            if end - from != stop - other { break (end - from).cmp(stop - other) }
+            let order = a[from..end].cmp(b[other..stop])
+            if order != .Equal { break order }
+            if zeros == .Equal { zeros = (end - i).cmp(stop - j) }
+            continue(end, stop)
+        }
+        if rank(p) != rank(q) { break rank(p).cmp(rank(q)) }
+        if letters == .Equal && p != q { letters = if p > q { .Less } else { .Greater } }
+        continue(i + x.len, j + y.len)
+    }
+}
+
+// Writing
+
+priv fn push_text(mut out: str, text: str) {
+    out.push_byte('"')
+    loop (at: u64 = 0) {
+        let end = text.find_byte_from(at, { b => b < 0x20 || b == '"' || b == '\\' }) ?? text.len()
+        out.push(text[at..end])
+        if end >= text.len() { break }
+        match text.byte(end) {
+            '"' => out.push("\\\"")
+            '\\' => out.push("\\\\")
+            8 => out.push("\\b")
+            9 => out.push("\\t")
+            10 => out.push("\\n")
+            12 => out.push("\\f")
+            13 => out.push("\\r")
+            b => { out.push("\\u00"); out.push_hex_u64(b.to_u64(), 2) }
+        }
+        continue(end + 1)
+    }
+    out.push_byte('"')
+}
+
+priv fn push_json(mut out: str, value: std.json.Value) {
+    match value {
+        .Null => out.push("null")
+        .Bool { value: yes } => out.push(if yes { "true" } else { "false" })
+        .Number { value: written } => out.push(rewritten(written.text))
+        .Str { value: text } => push_text(mut out, text)
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                push_json(mut out, items.get(i))
+            }
+            out.push_byte(']')
+        }
+        .Object { keys, values } => {
+            let order: Vec<u64> = [i for i in 0..keys.len()]
+            // The last of those with one name stands first, and the others are passed over.
+            order.sort_by({ a, b =>
+                let way = compare_keys(keys.get(a), keys.get(b))
+                if way == .Equal { b.cmp(a) } else { way }
+            })
+            out.push_byte('{')
+            loop (i: u64 = 0) {
+                if i >= order.len() { break }
+                let key = keys.get(order[i])
+                if i > 0 && keys.get(order[i - 1]) == key { continue(i + 1) }
+                if i > 0 { out.push_byte(',') }
+                push_text(mut out, key)
+                out.push_byte(':')
+                push_json(mut out, values.get(order[i]))
+                continue(i + 1)
+            }
+            out.push_byte('}')
+        }
+    }
+}
+
+/// A value as JSON text, its keys always in the same order.
+pub fn write_json(value: std.json.Value) -> str {
+    let out = ""
+    push_json(mut out, value)
+    out
+}
+
+/// A text as JSON.
+fn quoted(text: str) -> str {
+    let out = ""
+    push_text(mut out, text)
+    out
+}
+
+// One field as it stands
+
+priv fn past_blanks(data: [u8], from: u64) -> u64 {
+    loop (at: u64 = from) { if at < data.len() && is_blank(data[at]) { continue(at + 1) } else { break at } }
+}
+
+/// Where the text that begins at `from` ends, its closing quote included.
+priv fn past_text(data: [u8], from: u64) -> Option<u64> {
+    if from >= data.len() || data[from] != '"' { return .None }
+    loop (at: u64 = from + 1) {
+        if at >= data.len() { break .None }
+        if data[at] == '\\' { continue(at + 2) }
+        if data[at] == '"' { break .Some(at + 1) }
+        continue(at + 1)
+    }
+}
+
+/// Where the value that begins at `from` ends.
+priv fn past_value(data: [u8], from: u64) -> Option<u64> {
+    if from >= data.len() { return .None }
+    if data[from] == '"' { return past_text(data, from) }
+    if data[from] != '{' && data[from] != '[' {
+        return loop (at: u64 = from) {
+            if at >= data.len() || data[at] == ',' || data[at] == '}' || data[at] == ']' { break .Some(at) }
+            continue(at + 1)
+        }
+    }
+    let depth: i64 = 0
+    loop (at: u64 = from) {
+        if at >= data.len() { break .None }
+        let b = data[at]
+        if b == '"' {
+            let .Some(end) = past_text(data, at) else { break .None }
+            continue(end)
+        }
+        if b == '{' || b == '[' { depth += 1 }
+        if b == '}' || b == ']' { depth -= 1 }
+        if depth == 0 { break .Some(at + 1) }
+        continue(at + 1)
+    }
+}
+
+/// One field of a JSON object, exactly as it stands in it. What the model wrote goes back to it
+/// unchanged to the last byte: reading it and writing it again could move a key or a digit.
+pub fn field(name: str, data: [u8]) -> Option<str> {
+    let wanted = std.bytes.of_str(name)
+    let start = past_blanks(data, 0)
+    if start >= data.len() || data[start] != '{' { return .None }
+    loop (at: u64 = start + 1) {
+        let key = past_blanks(data, at)
+        let .Some(end) = past_text(data, key) else { break .None }
+        let colon = past_blanks(data, end)
+        if colon >= data.len() || data[colon] != ':' { break .None }
+        let from = past_blanks(data, colon + 1)
+        let .Some(to) = past_value(data, from) else { break .None }
+        if data[key + 1..end - 1] == wanted.view_of() { break .Some(std.text.from_utf8_lossy(data[from..to])) }
+        let comma = past_blanks(data, to)
+        if comma >= data.len() || data[comma] != ',' { break .None }
+        continue(comma + 1)
+    }
+}

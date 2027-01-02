@@ -1,0 +1,112 @@
+/// Hot keys and the system's own shortcuts.
+namespace launcher
+
+/// A system that holds ⌘Space, or nothing, and refuses ⌘K.
+layer Keys.Probe: Keys {
+    let spotlight: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
+    let taken: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn held() -> Vec<Combo> {
+        // Each look at the system's shortcuts after the third finds Spotlight's key let go.
+        let n = spotlight.fetch_add(1, .Relaxed)
+        if n <= 3 { [SPOTLIGHT] } else { [] }
+    }
+    fn take(combo: Combo, number: u32) -> bool {
+        let _ = taken.fetch_add(1, .Relaxed)
+        combo != Combo.new(40, COMMAND) && number > 100
+    }
+    fn let_go(number: u32) { }
+}
+
+/// The key with this id, or one that matches nothing a test asks for.
+priv fn key_of(h: Hotkeys, id: str) -> Hotkey {
+    h.get(id) ?? Hotkey { id: "none", combo: Combo.new(0, 0), title: "none", number: 0, taken: false, blocked: false, refused: false }
+}
+
+test "a key is taken and named when another action asks for it" {
+    provide { Keys.Probe } {
+        let h = Hotkeys.new()
+        h.enabled = true
+        let combo = Combo.new(38, COMMAND | OPTION)
+        assert h.set("launcher", .Some(combo), "Launcher")
+        let k = key_of(h, "launcher")
+        assert k.taken && !k.blocked && !k.refused
+        assert h.owner(combo, .None) == .Some("Launcher")
+        assert h.owner(combo, .Some("launcher")) == .None
+        assert h.owner(Combo.new(38, COMMAND), .None) == .None
+        assert h.fired(k.number) == .Some("launcher")
+        assert h.fired(k.number + 1) == .None
+    }
+}
+
+test "a key that no hot key may have is refused and not kept" {
+    provide { Keys.Probe } {
+        let h = Hotkeys.new()
+        h.enabled = true
+        assert !h.set("x", .Some(Combo.new(38, SHIFT)), "X")
+        assert h.get("x") == .None
+        assert h.set("x", .None, "X")
+    }
+}
+
+test "a refused key stays in the list and says so" {
+    provide { Keys.Probe } {
+        let h = Hotkeys.new()
+        h.enabled = true
+        assert !h.set("x", .Some(Combo.new(40, COMMAND)), "X")
+        let k = key_of(h, "x")
+        assert k.refused && !k.taken && !k.blocked
+    }
+}
+
+test "the system's shortcut keeps its key until it is switched off" {
+    provide { Keys.Probe } {
+        let h = Hotkeys.new()
+        h.enabled = true
+        assert !h.set("launcher", .Some(SPOTLIGHT), "Launcher")
+        assert key_of(h, "launcher").blocked
+        h.refresh()
+        assert key_of(h, "launcher").blocked
+        h.refresh()
+        h.refresh()
+        let k = key_of(h, "launcher")
+        assert k.taken && !k.blocked
+    }
+}
+
+test "while a shortcut is recorded no key fires, and all come back after" {
+    provide { Keys.Probe } {
+        let h = Hotkeys.new()
+        h.enabled = true
+        let _ = h.set("a", .Some(Combo.new(0, COMMAND)), "A")
+        let number = key_of(h, "a").number
+        h.pause(true)
+        assert !key_of(h, "a").taken
+        assert h.fired(number) == .None
+        h.pause(false)
+        assert key_of(h, "a").taken
+        assert h.fired(number) == .Some("a")
+    }
+}
+
+test "in the development modes no key is taken from the system" {
+    provide { Keys.Probe } {
+        let h = Hotkeys.new()
+        assert h.set("a", .Some(SPOTLIGHT), "A")
+        let k = key_of(h, "a")
+        assert !k.taken && !k.blocked
+    }
+}
+
+test "keys are cleared by the start of their ids, and a number is not used twice" {
+    provide { Keys.Probe } {
+        let h = Hotkeys.new()
+        h.enabled = true
+        for id in ["row.a", "row.b", "tile.a"] { let _ = h.set(id, .Some(Combo.new(0, COMMAND)), id) }
+        h.clear_all("row.")
+        assert [k.id.clone() for k in h.list] == ["tile.a"]
+        let before = h.list[0].number
+        let _ = h.set("tile.a", .Some(Combo.new(0, COMMAND)), "again")
+        assert h.list.len() == 1
+        assert h.list[0].number == before + 1
+    }
+}

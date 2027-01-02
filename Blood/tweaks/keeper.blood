@@ -1,0 +1,326 @@
+/// Settings of macOS and other apps that a tweak holds while it is on. What they were is on the disk
+/// before anything changes, together with a script that puts all of it back. A small helper runs that
+/// script when Perch ends without doing it itself. Here are the rules; the Mac half has the hands.
+namespace tweaks
+
+/// A setting's value, in the shapes that `defaults` writes.
+@derive(Eq, Show)
+pub enum Value {
+    Flag { on: bool }
+    Whole { value: i64 }
+    Number { value: f64 }
+    Word { text: str }
+    Words { texts: Vec<str> }
+}
+
+/// What is saved under a name now.
+@derive(Eq, Show)
+pub enum Now {
+    Nothing
+    Known { value: Value }
+    /// Something Perch cannot write again, such as a dictionary.
+    Other
+}
+
+/// A setting a tweak wants held while it is on.
+@derive(Eq, Show)
+pub struct Wish {
+    pub id: str
+    pub domain: str
+    pub key: str
+    /// Kept apart from the settings that travel to the person's other Macs.
+    pub this_mac: bool = false
+    pub value: Value
+    /// A program to start again after the change, such as "Dock".
+    pub restart: Option<str> = Option.None
+}
+
+/// A setting that is held.
+@derive(Eq, Show)
+pub struct Held {
+    pub wish: Wish
+    /// None when it was not set before.
+    pub original: Option<Value>
+}
+
+/// All that reaches outside of these rules: the settings, the programs, and Perch's two files.
+pub service Ground {
+    fn now(w: Wish) -> Now
+    /// Writes a value, or takes the setting away with None. False when it failed.
+    fn write(w: Wish, value: Option<Value>) -> bool
+    fn restart(name: str)
+    /// The list of an earlier moment, also of a run that crashed.
+    fn list() -> Option<str>
+    /// Keeps the list in one piece, or removes the file with None. False when the disk did not take it.
+    fn keep_list(text: Option<str>) -> bool
+    fn keep_script(text: Option<str>) -> bool
+    /// Starts the helper that waits for the end of Perch. False when it did not start.
+    fn start_helper() -> bool
+}
+
+/// The setting's place: two tweaks can want the same one.
+priv fn same_place(a: Wish, b: Wish) -> bool { a.domain == b.domain && a.key == b.key && a.this_mac == b.this_mac }
+
+/// True when two values say the same to the program that reads them: some save a switch as 0 or 1.
+priv fn alike(a: Value, b: Value) -> bool {
+    if amount(a) is .Some(x) && amount(b) is .Some(y) { x == y } else { a == b }
+}
+
+priv fn amount(v: Value) -> Option<f64> {
+    match v { .Flag(on) => .Some(if on { 1.0 } else { 0.0 }), .Whole(value) => .Some(value.to_f64()), .Number(value) => .Some(value), _ => .None }
+}
+
+/// All that is held. One worker at a time has it.
+pub struct Keeper {
+    priv held: Vec<Held>
+    /// Shell lines that undo a change that is not a setting, from `tweaks.undo`.
+    priv undo: Vec<str>
+    /// The helper waits on this run already.
+    priv helped: bool
+}
+
+/// Reads what an earlier run still held.
+pub fn Keeper.load(undo: [str]) -> Keeper needs { Ground } {
+    Keeper { held: held_in(Ground.list() ?? ""), undo: undo.to_vec(), helped: false }
+}
+
+pub fn Keeper.holds(k: Keeper, id: str) -> bool { k.held.any({ h => h.wish.id == id }) }
+pub fn Keeper.is_empty(k: Keeper) -> bool { k.held.is_empty() && k.undo.is_empty() }
+/// What is held, for tests and for who wants to show it.
+pub fn Keeper.all(k: Keeper) -> Vec<Held> { k.held.clone() }
+
+/// Holds exactly these: the ones a switch turned off go back first, then the others are set.
+pub fn Keeper.settle(mut k: Keeper, wishes: [Wish]) needs { Ground } {
+    let gone = [h.wish.id.clone() for h in k.held if !wishes.any({ w => w.id == h.wish.id })]
+    for id in gone { k.release(id) }
+    for w in wishes { k.hold(w) }
+}
+
+/// Sets a setting for a tweak and remembers what it was. Calling it again changes nothing.
+/// Nothing changes when Perch could not put the old value back, or could not write it down.
+pub fn Keeper.hold(mut k: Keeper, w: Wish) needs { Ground } {
+    let now = Ground.now(w)
+    if now == .Other && !k.holds(w.id) { return }
+    let before = k.held.clone()
+    if !take(mut k, w, now) { return }
+    if !k.save() {
+        k.held = before.clone()
+        return
+    }
+    let _ = Ground.write(w, .Some(w.value.clone()))
+    if w.restart is .Some(name) { Ground.restart(name) }
+}
+
+/// Takes a wish into the list. Tells whether there is something to write.
+priv fn take(mut k: Keeper, w: Wish, now: Now) -> bool {
+    let .Some(at) = k.held.find_index({ h => h.wish.id == w.id }) else {
+        // When another tweak has this setting already, what is set now is not the person's value.
+        let original: Option<Value> = match k.held.find({ h => same_place(h.wish, w) && is_by_perch(k.held, w, now) }) {
+            .Some(other) => other.original.clone()
+            .None => known(now)
+        }
+        k.held.push(Held { wish: w.clone(), original })
+        return true
+    }
+    // Of two tweaks on one setting the later one counts, or they would write it in turns forever.
+    let later = k.held[at + 1..].any({ h => same_place(h.wish, w) && now is .Known(value) && alike(value, h.wish.value) })
+    // After a crash the helper put the old value back while the entry stayed: it is written again.
+    if k.held[at].wish.value == w.value && (later || now is .Known(value) && alike(value, w.value)) { return false }
+    // Neither Perch's value nor the old one: the person chose it since, so it is what comes back.
+    if now is .Known(value) && !is_by_perch(k.held, w, now) {
+        for h in mut k.held { if same_place(h.wish, w) { h.original = .Some(value.clone()) } }
+    }
+    k.held[at].wish = w.clone()
+    !later
+}
+
+priv fn known(now: Now) -> Option<Value> { match now { .Known(value) => .Some(value.clone()), _ => .None } }
+
+/// Whether the value now is one that a tweak of Perch wrote there, or nothing at all.
+priv fn is_by_perch(held: [Held], w: Wish, now: Now) -> bool {
+    let .Known(value) = now else { return true }
+    held.any({ h => same_place(h.wish, w) && alike(value, h.wish.value) })
+}
+
+/// Puts the setting back as it was, unless it was changed by hand since. The entry stays on the disk
+/// until that is done, so that a crash in between leaves someone who can do it.
+pub fn Keeper.release(mut k: Keeper, id: str) needs { Ground } {
+    let .Some(at) = k.held.find_index({ h => h.wish.id == id }) else { return }
+    let h = k.held[at].clone()
+    let now = Ground.now(h.wish)
+    let others = [o.clone() for o in k.held if o.wish.id != id && same_place(o.wish, h.wish)]
+    // The value of the tweak that stays is there already.
+    let stays = others.any({ o => now is .Known(value) && alike(value, o.wish.value) })
+    let ours = !stays && match now {
+        .Nothing => true
+        .Known(value) => alike(value, h.wish.value)
+        .Other => false
+    }
+    if ours {
+        // The tweak that still holds the same setting gets its own value, not the person's.
+        let back: Option<Value> = if others.is_empty() { h.original.clone() } else { .Some(others[others.len() - 1].wish.value.clone()) }
+        // A setting that is gone already has nothing to take away, but its program still reads anew.
+        if !(now == .Nothing && back is .None) && !Ground.write(h.wish, back) { return }
+        if h.wish.restart is .Some(name) { Ground.restart(name) }
+    }
+    let _ = k.held.remove(at) catch { _ => return }
+    let _ = k.save()
+}
+
+/// Writes down for the helper how a change is undone that is not a setting. Only when this says true may the
+/// change be made: until then nobody could take it back after a crash.
+pub fn Keeper.vow(mut k: Keeper, lines: [str]) -> bool needs { Ground } {
+    let fresh = [line.clone() for line in lines if !k.undo.contains(line)]
+    if fresh.is_empty() { return true }
+    k.undo.append_cloned(fresh)
+    if k.write_script() { return true }
+    k.undo.retain({ line => !fresh.contains(line) })
+    false
+}
+
+/// The change is undone, so its lines go.
+pub fn Keeper.forget(mut k: Keeper, lines: [str]) needs { Ground } {
+    if !k.undo.any({ line => lines.any({ l => l == line }) }) { return }
+    k.undo.retain({ line => !lines.any({ l => l == line }) })
+    let _ = k.write_script()
+}
+
+/// Everything back as it was, for when Perch quits. The app then also forgets its `tweaks.undo`.
+pub fn Keeper.release_all(mut k: Keeper) needs { Ground } {
+    // The last one in goes out first, so that of two on one setting the first one's end counts.
+    let ids = [h.wish.id.clone() for h in k.held]
+    ids.reverse()
+    for id in ids { k.release(id) }
+    k.undo = []
+    // What could not go back keeps its lines: the helper tries once more when Perch is gone.
+    if k.held.is_empty() { let _ = Ground.keep_script(.None) } else { let _ = k.write_script() }
+}
+
+/// Makes sure the helper waits on this run of Perch while anything is held.
+pub fn Keeper.arm(mut k: Keeper) needs { Ground } { if !k.is_empty() { let _ = k.write_script() } }
+
+priv fn Keeper.save(mut k: Keeper) -> bool needs { Ground } {
+    let kept = Ground.keep_list(if k.held.is_empty() { .None } else { .Some(held_text(k.held)) })
+    k.write_script() && kept
+}
+
+/// Writes the lines the helper runs, or removes them when there is nothing to put back.
+priv fn Keeper.write_script(mut k: Keeper) -> bool needs { Ground } {
+    if k.is_empty() { return Ground.keep_script(.None) }
+    let kept = Ground.keep_script(.Some(undo_script(k.held, k.undo)))
+    if !k.helped { k.helped = Ground.start_helper() }
+    kept
+}
+
+/// Text made safe to give to a shell as one word.
+pub fn shell_quoted(text: str) -> str { "'${std.text.replace(text, "'", "'\\''")}'" }
+
+/// The words after `defaults write domain key`.
+pub fn value_words(v: Value) -> Vec<str> {
+    match v {
+        .Flag(on) => ["-bool", if on { "true" } else { "false" }]
+        .Whole(value) => ["-int", "$value"]
+        .Number(value) => ["-float", "$value"]
+        .Word(text) => ["-string", text.clone()]
+        .Words(texts) => {
+            let out = ["-array"]
+            out.append_cloned(texts)
+            out
+        }
+    }
+}
+
+/// The lines that put everything back: the settings, the other changes, then the programs to start again.
+pub fn undo_script(held: [Held], undo: [str]) -> str {
+    let lines: Vec<str> = [undo_line(h) for h in held]
+    let others = undo.to_vec()
+    others.sort()
+    lines.append_cloned(others)
+    let names: Vec<str> = []
+    for h in held { if h.wish.restart is .Some(name) && !names.contains(name) { names.push(name.clone()) } }
+    names.sort()
+    for name in names { lines.push("killall ${shell_quoted(name)} 2>/dev/null") }
+    "${std.text.join(lines, "\n")}\n"
+}
+
+/// The helper comes when Perch is gone, and the person may have set another value since. So it looks first,
+/// as `release` does: only Perch's own value, or nothing at all, gives way to the old one.
+priv fn undo_line(h: Held) -> str {
+    let place = "${shell_quoted(h.wish.domain)} ${shell_quoted(h.wish.key)}"
+    let host = if h.wish.this_mac { "-currentHost " } else { "" }
+    let back = match h.original {
+        .Some(was) => "defaults ${host}write $place ${std.text.join([shell_quoted(w) for w in value_words(was)], " ")}"
+        .None => "defaults ${host}delete $place 2>/dev/null"
+    }
+    let .Some(ours) = said_by_defaults(h.wish.value) else { return back }
+    "case \"$$(defaults ${host}read $place 2>/dev/null)\" in ''|${shell_quoted(ours)}) $back ;; esac"
+}
+
+/// What `defaults read` prints for a value. None for one that it can write in more ways than one.
+priv fn said_by_defaults(v: Value) -> Option<str> {
+    match v { .Flag(on) => .Some(if on { "1" } else { "0" }), .Whole(value) => .Some("$value"), _ => .None }
+}
+
+/// The list as text. The same shape as the Swift Perch wrote, so that an update in the middle of a held
+/// tweak still knows what to put back.
+pub fn held_text(held: [Held]) -> str { "[${std.text.join([entry_text(h) for h in held], ",")}]" }
+
+priv fn quoted_json(text: str) -> str { std.json.encode(text) }
+
+priv fn entry_text(h: Held) -> str {
+    let w = h.wish.clone()
+    let parts: Vec<str> = [
+        "\"id\":${quoted_json(w.id)}", "\"domain\":${quoted_json(w.domain)}", "\"key\":${quoted_json(w.key)}",
+        "\"currentHost\":${w.this_mac}", "\"value\":${value_text(w.value)}",
+    ]
+    if h.original is .Some(was) { parts.push("\"original\":${value_text(was)}") }
+    if w.restart is .Some(name) { parts.push("\"restart\":${quoted_json(name)}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+priv fn value_text(v: Value) -> str {
+    let (name, value) = match v {
+        .Flag(on) => ("bool", "$on")
+        .Whole(value) => ("int", "$value")
+        .Number(value) => ("double", "$value")
+        .Word(text) => ("string", quoted_json(text))
+        .Words(texts) => ("strings", "[${std.text.join([quoted_json(t) for t in texts], ",")}]")
+    }
+    "{\"$name\":{\"_0\":$value}}"
+}
+
+/// The held settings in a saved text. A text that is not whole gives none.
+pub fn held_in(text: str) -> Vec<Held> {
+    let doc = std.json.Doc.parse(text) catch { _ => return [] }
+    let root = doc.root()
+    let out: Vec<Held> = []
+    for i: u64 in 0..root.len() {
+        let .Some(one) = root.at(i) else { return [] }
+        let .Some(h) = held_from(one) else { return [] }
+        out.push(h)
+    }
+    out
+}
+
+priv fn held_from(n: std.json.DocNode) -> Option<Held> {
+    let wish = Wish {
+        id: n.get("id")?.as_str()?
+        domain: n.get("domain")?.as_str()?
+        key: n.get("key")?.as_str()?
+        this_mac: n.get("currentHost")?.as_bool()?
+        value: value_from(n.get("value")?)?
+        restart: match n.get("restart") { .Some(r) => r.as_str(), .None => .None }
+    }
+    .Some(Held { wish, original: match n.get("original") { .Some(o) => value_from(o), .None => .None } })
+}
+
+priv fn value_from(n: std.json.DocNode) -> Option<Value> {
+    if n.get("bool") is .Some(v) { return .Some(.Flag { on: v.get("_0")?.as_bool()? }) }
+    if n.get("int") is .Some(v) { return .Some(.Whole { value: v.get("_0")?.as_i64()? }) }
+    if n.get("double") is .Some(v) { return .Some(.Number { value: v.get("_0")?.as_f64()? }) }
+    if n.get("string") is .Some(v) { return .Some(.Word { text: v.get("_0")?.as_str()? }) }
+    let list = n.get("strings")?.get("_0")?
+    let texts: Vec<str> = []
+    for i: u64 in 0..list.len() { texts.push(list.at(i)?.as_str()?) }
+    .Some(.Words { texts })
+}

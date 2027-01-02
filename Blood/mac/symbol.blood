@@ -1,0 +1,15 @@
+/// Functions found by name while Perch runs, for the parts of macOS that may not be there.
+namespace mac
+
+pub shareable extern service Loader {
+    fn load(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn find(image: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+}
+
+priv const LAZY: i32 = 1
+
+/// The address of `name` in the framework or library at `path`, or 0.
+pub fn symbol(path: std.ffi.CStr, name: std.ffi.CStr) -> u64 needs { Loader } {
+    let image = Loader.load(path, LAZY)
+    if image == 0 { 0 } else { Loader.find(image, name) }
+}

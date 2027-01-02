@@ -1,0 +1,29 @@
+/// Made-up content, so that every pane can be looked at without a Mac.
+namespace settings
+
+priv fn named(name: str, folder: str = "/Applications", bundle_id: str = "") -> Installed { Installed { name: name.clone(), path: "${folder}/${name}.app", bundle_id: bundle_id.clone() } }
+
+pub fn State.demo() -> State needs { layout.Ids } {
+    let tiles: Vec<layout.Tile> = []
+    for k in [layout.Kind.DotClock, .Date, .Monitor] { tiles.push(layout.Tile.new(k)) }
+    for n in ["Safari", "Mail"] { tiles.push(layout.Tile.app("/System/Applications/${n}.app")) }
+    tiles.push(layout.Tile.gap(.Medium))
+    tiles.push(layout.Tile.app("/System/Applications/Notes.app"))
+    tiles.push(layout.Tile.gap(.Line))
+    for k in [layout.Kind.Music, .Weather, .Shortcuts, .Downloads, .Trash] { tiles.push(layout.Tile.new(k)) }
+    let space = layout.Space { id: "one", tiles: move tiles, pinned: [], look: layout.palette("Dark") }
+    let l = layout.Layout { spaces: [space], current: 0, displays: std.BTreeMap.new() }
+    let s = State { open: true, dressed: true, layout: .Some(l.clone()), apps_read: true, names_read: true, own_read: true, city: "Zürich" }
+    for n in ["Calculator", "Calendar", "Mail", "Maps", "Messages", "Music", "Notes", "Photos", "Safari", "Terminal"] { s.apps.push(named(n, "/System/Applications")) }
+    s.names = ["Morning light", "Resize pictures"]
+    s.facts = Facts { access: .Yes, screen: .No, disk: .No, microphone: .NotAsked, calendar: .Yes, spotify: .NotAsked, login: true, dock_hidden: true }
+    s.commands = launcher.quick_commands([])
+    s.own = [
+        Binding { id: "a", kind: .App, value: "/System/Applications/Notes.app", combo: .Some(launcher.Combo { code: 45u32, mods: launcher.COMMAND }) }
+        Binding { id: "b", kind: .Url, value: "https://example.com" }
+        Binding { id: "c", kind: .Script, value: "cd ~/Downloads\nls | wc -l" }
+        Binding { id: "d", kind: .Snippet }
+    ]
+    s.wall_looks = [layout.palette("Graphite"), layout.Look { palette: "", ..layout.palette("Dark") }, layout.Look { palette: "", ..layout.palette("Dark") }]
+    s
+}

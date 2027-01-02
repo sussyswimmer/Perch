@@ -1,0 +1,32 @@
+/// Made-up sheets for pictures. They are never written to the disk.
+namespace paper
+
+priv const TRIP: str = "# Trip to Da Nang\nFlights: $$1,240\nnights = 4\nhotel nights x $$180\nfood $$60 x nights\nsubtotal\n+ 8% tax\n---\ntaxi from the airport €45 in USD\n// the visa is paid at the border\nVisa: $$25\nrental 20% off $$350\nbeach run 5 km in miles\n"
+priv const GROCERIES: str = "# Groceries\neggs 2 x $$3.20\ncoffee 1.5 lb in kg\noat milk 3 x $$2.79"
+
+/// Fixed rates, so that the pictures come out the same on any day.
+priv const DEMO_RATES: [(str, f64); 7] = [("USD", 1.0), ("EUR", 0.92), ("GBP", 0.79), ("JPY", 150.0), ("VND", 25_400.0), ("AUD", 1.52), ("CAD", 1.37)]
+
+priv fn demo_sheet(id: u64, text: str, at: f64) -> Sheet {
+    let head = "00000000-0000-0000-000$id"
+    let parts = text.split("\n")
+    let lines = [Line { id: "$head-${almanac.padded(i.to_i64(), 12)}", text: parts[i].clone() } for i in 0..parts.len()]
+    Sheet { id: "$head-000000009999", lines, created: at - FIRST_DAY, edited: at - FIRST_DAY }
+}
+
+/// The Calculator with the window open on a sheet about a trip.
+pub fn demo(w: world.World, p: prefs.Table) -> State {
+    let now = w.now()
+    let long = "# Long sheet"
+    for i in 1..49 { long = if i % 7 == 0 { "$long\n---" } else { "$long\nrow $i: $i x 12.5" } }
+    let values: Map<str, f64> = Map.new()
+    for (code, rate) in DEMO_RATES { values.insert(code.clone(), rate) }
+    let s = State {
+        sheets: [demo_sheet(1, TRIP, now), demo_sheet(2, GROCERIES, now - 26.0 * 3600.0), demo_sheet(3, long, now - 4.0 * 86_400.0)]
+        open: true, dressed: true, loaded: true, rates: launcher.Rates { values, time: now, fetched: now, ..launcher.Rates.new() }
+    }
+    s.current = s.sheets[0].id.clone()
+    let out: Vec<Ask> = []
+    s.settle(p, w, mut out)
+    s
+}

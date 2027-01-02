@@ -1,0 +1,72 @@
+/// The clipboard, for the tools: what is on it, a link in the place of another, emptying it, and
+/// pasting without the formatting. Nothing of it is logged.
+namespace palette_mac
+
+/// An app needs a moment to see that something was copied, and one to read it before the old content
+/// comes back.
+priv const BEFORE_PASTE: u32 = 60_000
+priv const AFTER_PASTE: u32 = 540_000
+priv const EVERYTHING: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// What the link cleaner may know of the clipboard. Text that a password manager put there is not
+/// read at all.
+fn seen_board(count: i64, types: [str], files: bool, text: || -> Option<str>) -> palette.Board {
+    let secret = mac_screen.carries(types, mac_screen.marks_for_snippets())
+    palette.Board { count, text: if secret || files { .None } else { text() }, files, secret }
+}
+
+/// Reads what is on the board only when it is new, its count is not `last`, and only when `wanted`.
+fn look(board: mac_screen.Board, last: i64, wanted: bool) -> palette.Board needs { mac_screen.Work } {
+    // The count comes first: what is copied while this runs is then news at the next look.
+    let count = mac_screen.board_count(board)
+    if count == last || !wanted { return palette.Board { count, text: .None, files: false, secret: false } }
+    seen_board(count, mac_screen.board_types(board), mac_screen.board_file_count(board) > 0, { || mac_screen.board_text(board) })
+}
+
+/// The copied text. Empty when there is none or a password manager wrote it.
+fn copied(board: mac_screen.Board) -> str needs { mac_screen.Work } {
+    launcher.copied_text(mac_screen.board_types(board), { || mac_screen.board_text(board) })
+}
+
+/// -1 stands for the link that is there, when `link` is still what it looks like without its tracking
+/// parameters. Something copied since the person asked stays.
+fn may_replace(asked: i64, now: i64, link: str, there: || -> Option<str>) -> bool {
+    if asked != -1 { return asked == now }
+    there() is .Some(text) && palette.clean_link(text) == Option.Some(link.clone())
+}
+
+/// The new count, or nothing when something else was copied since.
+fn replace(board: mac_screen.Board, text: str, count: i64) -> Option<i64> needs { mac_screen.Work } {
+    if !may_replace(count, mac_screen.board_count(board), text, { || mac_screen.board_text(board) }) { return .None }
+    mac_screen.put_text(board, text, mac_screen.Putting { marks: [] })
+}
+
+fn clear(board: mac_screen.Board, count: i64) -> Option<i64> needs { mac_screen.Work } {
+    if mac_screen.board_count(board) != count { return .None }
+    .Some(mac_screen.clear_board(board))
+}
+
+/// The marks of a password manager and of passing text stay on the plain text too: until the old content
+/// is back, this is what every history of the clipboard sees.
+fn marks_kept(types: [str]) -> Vec<str> { [m.clone() for m in mac_screen.marks_for_history() if types.any({ t => t == m })] }
+
+/// What came of a paste as plain text: there was no text, it stays on the clipboard for the person to paste, or it
+/// went in.
+@derive(Copy, Eq, Show)
+enum Plain { Nothing, Left, Pasted }
+
+/// Pastes the copied text as plain text and puts back what was copied, unless something else was
+/// copied meanwhile. `key` is the one with the V of Command V. Every change of the clipboard is told,
+/// so that the history does not take it for news. `press` is false when the keys may not go out: the plain
+/// text then stays for the person to paste.
+fn paste_plain(board: mac_screen.Board, press: || -> bool, changed: |i64|) -> Plain needs { mac_screen.Work, mac_input.Threads } {
+    let .Some(text) = mac_screen.board_text(board) else { return .Nothing }
+    let .Some(before) = mac_screen.board_items(board, EVERYTHING) else { return .Nothing }
+    let .Some(ours) = mac_screen.put_text(board, text, mac_screen.Putting { marks: marks_kept(mac_screen.board_types(board)) }) else { return .Nothing }
+    changed(ours)
+    let _ = mac_input.Threads.rest(BEFORE_PASTE)
+    if !press() { return .Left }
+    let _ = mac_input.Threads.rest(AFTER_PASTE)
+    if mac_screen.put_back(board, before, [], ours) is .Some(now) { changed(now) }
+    .Pasted
+}

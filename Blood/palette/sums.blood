@@ -1,0 +1,14 @@
+/// What the calculator makes of a typed line.
+namespace palette
+
+priv fn sum(found: Option<tally.LineResult>) -> Option<launcher.Sum> {
+    let r = found?
+    .Some(launcher.Sum { answer: r.answer.clone(), copy: r.copy.clone(), uses_rates: r.uses_rates, waits_for_rates: r.waits_for_rates })
+}
+
+/// The answers to `Ask.Sum`: the sum itself, and a sum with a date in it. `engine` is the calculator
+/// with the names of its definitions; the rates are the launcher's own.
+pub fn State.sums(s: State, engine: tally.Engine, text: str, w: world.World) -> Msg {
+    let e = tally.Engine { rates: s.rates.values.clone(), format: tally.Format { notation: false, ..engine.format.clone() }, now: w.now(), zone: w.here.zone.clone(), ..engine.clone() }
+    .Sums { text: text.clone(), sum: sum(e.answer(text)), dated: sum(e.date_answer(text)) }
+}

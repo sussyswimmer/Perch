@@ -1,0 +1,17 @@
+namespace tweaks
+
+test "the keys of a button are saved the way the Swift app reads them, and the others stay" {
+    let p = prefs.Table.new()
+    assert !has_buttons(p) && button_combo(p, 3) == .None
+    p.set_json(BUTTON_KEYS, "{\"4\":{\"code\":8,\"mods\":256},\"77\":{\"code\":1,\"mods\":0}}")
+    p.apply(button_change(p, 3, .Some(launcher.Combo { code: 9, mods: 768 })))
+    assert button_combo(p, 3) == .Some(launcher.Combo { code: 9, mods: 768 }) && button_combo(p, 4) == .Some(launcher.Combo { code: 8, mods: 256 }) && button_combo(p, 77) is .Some(_)
+    p.apply(button_change(p, 4, .None))
+    assert button_combo(p, 4) == .None && p.json(BUTTON_KEYS) == .Some("{\"3\":{\"code\":9,\"mods\":768},\"77\":{\"code\":1,\"mods\":0}}")
+}
+
+test "only the ids of known buttons are taken" {
+    let p = prefs.Table.new()
+    assert recorded(p, "tweaks.button.101", .Some(launcher.Combo { code: 9, mods: 768 })) is .Some(_)
+    assert recorded(p, "tweaks.button.7", .None) == .None && recorded(p, "tweaks.button.x", .None) == .None && recorded(p, "tool.qr", .None) == .None
+}

@@ -1,0 +1,253 @@
+/// The windows of other apps: finding them, reading them, and what can be done to them.
+///
+/// An app lists only its windows on the Space in view. A window elsewhere is in the window list but
+/// not here. Every call waits for the other app and belongs on a worker, inside `mac.pooled()`.
+namespace mac_windows
+
+/// The seconds an app gets to list its windows.
+pub const PATIENCE: f64 = 0.4
+
+/// What an app says about one of its windows.
+@derive(Eq, Show)
+pub struct WindowFacts {
+    /// The window server's number, or 0 when macOS does not say.
+    pub number: u32 = 0
+    pub title: str = ""
+    pub role: str = ""
+    /// "AXStandardWindow" for what people call a window.
+    pub subrole: str = ""
+    /// In the top-left system.
+    pub frame: Option<place.Rect> = Option.None
+    pub minimized: bool = false
+    pub full_screen: bool = false
+    /// The one of the app's windows that its menus work on.
+    pub main: bool = false
+}
+
+/// The windows an app lists, front to back. `limit` is its time to answer, in seconds.
+pub fn windows_of(pid: i32, limit: f64) -> Vec<Element> needs { Reach } {
+    let .Some(app) = app_element(pid, limit) else { return [] }
+    app.all_at("AXWindows")
+}
+
+/// The windows a person thinks of as windows: not sheets, panels of tools or pop-ups.
+pub fn standard_windows(pid: i32, limit: f64) -> Vec<Element> needs { Reach } {
+    let out: Vec<Element> = []
+    for w in windows_of(pid, limit) { if w.is_standard() { out.push(w) } }
+    out
+}
+
+pub fn Element.is_standard(w: Element) -> bool needs { Reach } { (w.text_at("AXSubrole") ?? "") == "AXStandardWindow" }
+
+/// The window server's number for a window, or 0 when macOS does not say.
+pub fn Element.number(w: Element) -> u32 needs { Reach } {
+    let at = anywhere(c"_AXUIElementGetWindow")
+    if at == 0 { return 0 }
+    let id = 0u32
+    if Ax.number(at, w.obj, mut id) == 0 { id } else { 0 }
+}
+
+pub fn Element.facts(w: Element) -> WindowFacts needs { Reach } {
+    WindowFacts {
+        number: w.number()
+        title: w.text_at("AXTitle") ?? ""
+        role: w.text_at("AXRole") ?? ""
+        subrole: w.text_at("AXSubrole") ?? ""
+        frame: w.frame()
+        minimized: w.is_minimized()
+        full_screen: w.is_full_screen()
+        main: w.flag_at("AXMain") ?? false
+    }
+}
+
+pub fn Element.is_minimized(w: Element) -> bool needs { Reach } { w.flag_at("AXMinimized") ?? false }
+pub fn Element.is_full_screen(w: Element) -> bool needs { Reach } { w.flag_at("AXFullScreen") ?? false }
+
+/// What is known of a window that gave no number.
+@derive(Eq, Show)
+pub struct Likeness { pub title: Option<str> = Option.None, pub place: Option<(f64, f64)> = Option.None }
+
+/// Which of these windows is the one with that title at that place: first both, then the place, then
+/// the title. Place and title cannot tell apart two windows that fill the same place, such as two
+/// profiles of a browser: the first one listed wins, and that is the one in front already.
+pub fn pick_window(all: [Likeness], title: str, frame: place.Rect) -> Option<u64> {
+    for i in 0..all.len() { if all[i].has_title(title) && all[i].is_near(frame) { return .Some(i) } }
+    for i in 0..all.len() { if all[i].is_near(frame) { return .Some(i) } }
+    for i in 0..all.len() { if all[i].has_title(title) { return .Some(i) } }
+    .None
+}
+
+priv fn Likeness.has_title(w: Likeness, title: str) -> bool { match w.title { .Some(t) => t == title, .None => false } }
+priv fn Likeness.is_near(w: Likeness, frame: place.Rect) -> bool { match w.place { .Some((x, y)) => (x - frame.x).abs() < 4.0 && (y - frame.y).abs() < 4.0, .None => false } }
+
+/// One window of an app. With the window server's number the answer is exact. Without one (0), and for
+/// windows that gave none, the place and the title decide. When every window gave a number and none is
+/// the one asked for, that window is on another Space, and the answer is `None`: a guess would be
+/// another window.
+pub fn find_window(pid: i32, number: u32, title: str, frame: place.Rect) -> Option<Element> needs { Reach } {
+    let left: Vec<Element> = []
+    for w in windows_of(pid, 0.0) {
+        let its = if number == 0 { 0u32 } else { w.number() }
+        if number != 0 && its == number { return .Some(w) }
+        if its == 0 { left.push(w) }
+    }
+    let i = pick_window([Likeness { title: w.text_at("AXTitle"), place: w.place() } for w in left], title, frame)?
+    .Some(left[i])
+}
+
+/// Brings a window over the app's others, out of the Dock if it was there.
+pub fn Element.raise(w: Element) needs { Reach } {
+    let _ = w.set_flag("AXMinimized", false)
+    let _ = w.act("AXRaise")
+    let _ = w.set_flag("AXMain", true)
+}
+
+/// Makes an app the one in front. It works from an app in the background, unlike asking AppKit.
+pub fn bring_to_front(pid: i32) needs { Reach } {
+    if app_element(pid, 0.0) is .Some(app) { let _ = app.set_flag("AXFrontmost", true) }
+}
+
+/// Presses a part of a window by its name: "AXCloseButton", "AXMinimizeButton", "AXZoomButton",
+/// "AXFullScreenButton", or the "AXDefaultButton" of a question. False when it has none.
+pub fn Element.press_part(w: Element, name: str) -> bool needs { Reach } {
+    let .Some(button) = w.one_at(name) else { return false }
+    button.press() == .Done
+}
+
+/// Closes a window the way its red button does, so unsaved work is still asked about.
+pub fn Element.close(w: Element) -> bool needs { Reach } { w.press_part("AXCloseButton") }
+
+pub fn Element.minimize(w: Element, on: bool) -> bool needs { Reach } { w.set_flag("AXMinimized", on) == .Done }
+pub fn Element.fill_screen(w: Element, on: bool) -> bool needs { Reach } { w.set_flag("AXFullScreen", on) == .Done }
+
+/// The window of an app that the keys go to.
+pub fn focused_window(pid: i32, limit: f64) -> Option<Element> needs { Reach } { app_element(pid, limit)?.one_at("AXFocusedWindow") }
+
+/// The app in front, or 0. Any thread.
+pub fn front_app() -> i32 needs { mac.Workspace, mac.Pool } {
+    mac.pooled() {
+        match mac.Workspace.front(mac.Workspace.shared(mac.Workspace.cls())) { .Some(app) => mac.Workspace.pid(app), .None => 0 }
+    }
+}
+
+/// The app that a text is meant for which is asked for now, or 0 when nobody or Perch itself is in front. Any thread.
+pub fn goal() -> i32 needs { Shared, mac.Workspace, mac.Pool } {
+    let front = front_app()
+    if front == Shared.me() { 0 } else { front }
+}
+
+/// True when the person went on to another app since `goal` was asked for. What was meant for the first one
+/// must not be typed then. Any thread.
+pub fn is_gone_from(goal: i32) -> bool needs { Shared, mac.Workspace, mac.Pool } { went_on(goal, front_app(), Shared.me()) }
+
+/// Perch does not count as another app: a window of its own may still be closing. Nor does nobody, which
+/// macOS says for a moment between two apps.
+pub fn went_on(goal: i32, front: i32, me: i32) -> bool { goal != 0 && front != 0 && front != me && front != goal }
+
+/// How many steps upwards it takes at most from something in a window to the window.
+priv const UP: u32 = 12
+
+/// The window under a point of the top-left system, unless it is one of Perch's own.
+pub fn window_under(x: f64, y: f64) -> Option<Element> needs { Reach } {
+    let e = everything(0.25)?.under(x, y)?
+    if e.pid() == Shared.me() { return .None }
+    for _ in 0..UP {
+        if (e.text_at("AXRole") ?? "") == "AXWindow" { return .Some(e) }
+        if e.one_at("AXWindow") is .Some(w) { return .Some(w) }
+        e = e.one_at("AXParent")?
+    }
+    .None
+}
+
+/// A button in the title bar of a window.
+@derive(Copy, Eq, Show)
+pub enum TitleButton { Close, Minimize, Zoom, FullScreen }
+
+/// What a name of macOS stands for. The green button is `FullScreen` or, with ⌥ held, `Zoom`.
+pub fn title_button(subrole: str) -> Option<TitleButton> {
+    match subrole {
+        "AXCloseButton" => .Some(.Close)
+        "AXMinimizeButton" => .Some(.Minimize)
+        "AXZoomButton" => .Some(.Zoom)
+        "AXFullScreenButton" => .Some(.FullScreen)
+        _ => .None
+    }
+}
+
+/// The title-bar button under a point of the top-left system, with its window, unless it is one of
+/// Perch's own. It answers within an eighth of a second, for a click that is waiting.
+pub fn title_button_under(x: f64, y: f64) -> Option<(TitleButton, Element)> needs { Reach } {
+    let e = everything(0.12)?.under(x, y)?
+    let which = title_button(e.text_at("AXSubrole")?)?
+    if e.pid() == Shared.me() { return .None }
+    .Some((which, e.one_at("AXWindow")?))
+}
+
+/// The element that has the keys, in any app, or `None` when the app in front does not answer.
+pub fn focused_element(limit: f64) -> Option<Element> needs { Reach } { everything(limit)?.one_at("AXFocusedUIElement") }
+
+/// True for the roles of things people type into.
+pub fn is_text_role(role: str, subrole: str) -> bool {
+    role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox" || role == "AXSearchField" || subrole == "AXSearchField"
+}
+
+/// True when keys go into text: a file being renamed, a search field, a field on a web page. When the
+/// app does not answer, the same, so that no shortcut ever eats typing.
+pub fn is_typing() -> bool needs { Reach } {
+    mac.pooled() {
+        let .Some(e) = focused_element(0.15) else { return true }
+        // Text that can be edited has a selection that can be set, whatever its role.
+        is_text_role(e.text_at("AXRole") ?? "", e.text_at("AXSubrole") ?? "") || e.can_set("AXSelectedTextRange")
+    }
+}
+
+/// True when the window in front of an app is not an ordinary one: a Quick Look panel, a sheet, a
+/// dialog. Keys there belong to it.
+pub fn is_panel_in_front(pid: i32) -> bool needs { Reach, Lists } {
+    mac.pooled() {
+        let .Some(w) = focused_window(pid, 0.15) else { return true }
+        if !w.is_standard() { return true }
+        // A sheet hangs on its window as a child.
+        for child in w.all_at("AXChildren") { if (child.text_at("AXRole") ?? "") == "AXSheet" { return true } }
+        is_quick_look_showing()
+    }
+}
+
+/// True while a Quick Look panel is on screen, in any app. Any thread.
+pub fn is_quick_look_showing() -> bool needs { Lists, Shared, mac.Value, mac.Text, mac.Pool } {
+    for w in window_rows(.OnScreenNoDesktop) ?? [] { if w.owner.contains("QuickLook") { return true } }
+    false
+}
+
+/// The text selected in an app, or nothing. Never the text of a password field.
+pub fn selected_text(pid: i32) -> str needs { Reach } {
+    mac.pooled() {
+        let .Some(app) = app_element(pid, PATIENCE) else { return "" }
+        let .Some(e) = app.one_at("AXFocusedUIElement") else { return "" }
+        if (e.text_at("AXSubrole") ?? "") == "AXSecureTextField" { return "" }
+        let text = e.text_at("AXSelectedText") ?? ""
+        if text.trim() == "" { "" } else { text }
+    }
+}
+
+/// True for a row that is a window of ordinary size, of this app.
+pub fn is_window_of(w: WindowRow, pid: i32) -> bool { w.pid == pid && w.layer == 0 && w.frame.w > 120.0 && w.frame.h > 80.0 && w.alpha > 0.0 }
+
+/// True when an app has a window of ordinary size on some Space, this one or another. True as well
+/// when macOS does not say: an app that may have one is not to be quit. Any thread.
+pub fn has_window(pid: i32) -> bool needs { Reach, Lists, Spaces } {
+    let .Some(all) = window_rows(.AllNoDesktop) else { return true }
+    for w in all { if is_window_of(w, pid) && (space_count(w.id) ?? 1) > 0 { return true } }
+    false
+}
+
+/// The window in front of all others, leaving out Perch's own.
+pub fn top_window(rows: [WindowRow], me: i32) -> Option<u32> {
+    for w in rows { if w.layer == 0 && w.pid != me { return .Some(w.id) } }
+    .None
+}
+
+/// True when this window is the one in front and its app has the keys. Any thread.
+pub fn is_in_front(number: u32, pid: i32) -> bool needs { Lists, Shared, mac.Workspace, mac.Value, mac.Text, mac.Pool } {
+    front_app() == pid && top_window(window_rows(.OnScreenNoDesktop) ?? [], Shared.me()) == .Some(number)
+}

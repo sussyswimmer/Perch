@@ -1,0 +1,328 @@
+namespace gauges
+
+const DAY: f64 = 86_400.0
+
+/// A Mac at work, with one tile of each kind given on the bar.
+priv fn seen(kinds: [layout.Kind], now: f64 = 1000.0) -> world.World {
+    let w = world.World.new(now)
+    w.bar.spots = [world.Spot { id: k.info().title.clone(), kind: k } for k in kinds]
+    w.apps = [world.App { pid: 7, name: "Safari", bundle_id: "com.apple.Safari", path: "/Applications/Safari.app" }]
+    w
+}
+
+priv fn told(mut s: State, move msg: Msg, p: prefs.Table, w: world.World) -> Vec<Ask> {
+    let out: Vec<Ask> = []
+    update(mut s, move msg, p, w, mut out)
+    out
+}
+
+priv fn with(key: prefs.Flag) -> prefs.Table {
+    let p = prefs.Table.new()
+    p.set_flag(key, true)
+    p
+}
+
+priv fn busy(cpu: f64) -> Reading { Reading { cpu, top_work: [Load { name: "Blender", path: "/Applications/Blender.app", value: 7.9 }] } }
+
+/// What the person would be told.
+priv fn notices(asks: [Ask]) -> Vec<str> {
+    let list: Vec<str> = []
+    for a in asks { if a is .Shared(.Tell { title, detail, .. }) { list.push("${title} | ${detail}") } }
+    list
+}
+
+test "nothing is read while no reading can be seen" {
+    let s = State {}
+    let p = prefs.Table.new()
+    assert told(mut s, .News(.Started), p, seen([.DotClock])).is_empty()
+    assert !s.running
+    assert told(mut s, .Tick, p, seen([])).is_empty()
+}
+
+test "the first reading comes at once, and the next one only after it was answered" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = seen([.Cpu])
+    assert told(mut s, .News(.Bar), p, w) == [Ask.Read { apps: [] }]
+    assert s.running
+    assert told(mut s, .Tick, p, w).is_empty()
+    assert told(mut s, .Read(busy(0.5)), p, w).is_empty()
+    assert told(mut s, .Tick, p, w) == [Ask.Read { apps: [] }]
+}
+
+test "readings stop with the displays and when the tile goes" {
+    let p = prefs.Table.new()
+    let w = seen([.Cpu])
+    let s = State {}
+    let _ = told(mut s, .News(.Bar), p, w)
+    w.asleep = true
+    let _ = told(mut s, .News(.ScreensOff), p, w)
+    assert !s.running
+    w.asleep = false
+    w.locked = true
+    let _ = told(mut s, .News(.Locked), p, w)
+    assert !s.running
+    w.locked = false
+    let _ = told(mut s, .News(.Unlocked), p, w)
+    assert s.running
+    let _ = told(mut s, .News(.Bar), p, seen([.DotClock]))
+    assert !s.running
+}
+
+test "readings go on while the bar is hidden at the edge" {
+    let p = prefs.Table.new()
+    let w = seen([.TopCpu])
+    let s = State {}
+    let _ = told(mut s, .News(.Bar), p, w)
+    let _ = told(mut s, .Read(busy(0.1)), p, w)
+    w.bar.away = true
+    assert told(mut s, .News(.Bar), p, w).is_empty() && s.running
+    let asked: Vec<u64> = []
+    for _ in 0..3 {
+        for a in told(mut s, .Tick, p, w) { if a is .Read { apps } { asked.push(apps.len()) } }
+        let _ = told(mut s, .Read(busy(0.1)), p, w)
+    }
+    assert asked == [0, 0, 1] && s.past.cpu.len() == 4
+}
+
+test "a program without a bundle is not weighed" {
+    let s = State {}
+    let w = seen([.TopMemory])
+    w.apps.push(world.App { pid: 8, name: "helper", bundle_id: "", path: "" })
+    assert told(mut s, .News(.Bar), prefs.Table.new(), w) == [Ask.Read { apps: [("Safari", "/Applications/Safari.app")] }]
+}
+
+test "apps are weighed every third time, and only for a tile that shows them" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = seen([.TopMemory])
+    let all: Vec<(str, str)> = [("Safari", "/Applications/Safari.app")]
+    let asked: Vec<bool> = []
+    for i in 0..7 {
+        for a in told(mut s, if i == 0 { Msg.News(.Bar) } else { Msg.Tick }, p, w) { if a is .Read { apps } { asked.push(apps == all) } }
+        let _ = told(mut s, .Read(busy(0.1)), p, w)
+    }
+    assert asked == [true, false, false, true, false, false, true]
+}
+
+test "the last minute is thirty readings" {
+    let past = Past {}
+    for i in 0..35 { past.learn(Reading { cpu: i.to_f64() / 100.0, memory_used: 1.0, memory_total: 2.0 }) }
+    assert past.cpu.len() == 30
+    assert past.cpu[0] == 0.05
+    assert past.cpu[29] == 0.34
+    assert past.memory[3] == 0.5
+    assert past.gpu[0] == 0.0
+}
+
+test "the text beside the menu bar icon" {
+    let r = State.demo(0.0).now
+    assert r.menu_text("cpu,memory") == "CPU 27%  MEM 71%"
+    assert r.menu_text("temp,network,battery") == "58°  ↓969K ↑48K  84%"
+    assert r.menu_text("") == "CPU 27%"
+    assert Reading {}.menu_text("temp,battery") == "CPU 0%"
+    let s = State {}
+    let _ = told(mut s, .Read(r), with(prefs.MONITOR_READOUTS), seen([]))
+    assert s.readings == "CPU 27%  MEM 71%"
+    assert s.running
+    let _ = told(mut s, .News(.Settings), prefs.Table.new(), seen([]))
+    assert s.readings == ""
+    assert !s.running
+}
+
+test "a busy processor is news after ten seconds, and then not for ten minutes" {
+    let s = State {}
+    let p = with(prefs.MONITOR_ALERTS)
+    let heard: Vec<str> = []
+    for i in 0..4 { heard.append_move(notices(told(mut s, .Read(busy(0.95)), p, seen([], 1000.0 + i.to_f64() * 2.0)))) }
+    assert heard.is_empty()
+    assert notices(told(mut s, .Read(busy(0.95)), p, seen([], 1008.0))) == ["Processor at 95% | Blender uses the most"]
+    assert notices(told(mut s, .Read(busy(0.95)), p, seen([], 1607.9))).is_empty()
+    assert notices(told(mut s, .Read(busy(0.95)), p, seen([], 1608.0))) == ["Processor at 95% | Blender uses the most"]
+}
+
+test "one quiet reading starts the ten seconds again" {
+    let s = State {}
+    let p = with(prefs.MONITOR_ALERTS)
+    for cpu in [0.95f64, 0.95, 0.95, 0.95, 0.2, 0.95, 0.95, 0.95, 0.95] {
+        assert notices(told(mut s, .Read(busy(cpu)), p, seen([]))).is_empty()
+    }
+    assert notices(told(mut s, .Read(Reading { cpu: 0.9 }), p, seen([]))) == ["Processor at 90% | Open the panel to see what uses it"]
+}
+
+test "heat and a full disk" {
+    let s = State {}
+    let p = with(prefs.MONITOR_ALERTS)
+    let r = Reading { temperature: .Some(97.4), disk_free: 9.5 * GIB, disk_total: 500.0 * GIB }
+    assert notices(told(mut s, .Read(r.clone()), p, seen([]))) == ["Running hot: 97° | The Mac may slow down to cool off", "The disk is nearly full | 9.5 GB left"]
+    let calm = State {}
+    assert notices(told(mut calm, .Read(Reading { temperature: .Some(94.9), disk_free: 10.1 * GIB, disk_total: 500.0 * GIB }), p, seen([]))).is_empty()
+    assert notices(told(mut calm, .Read(Reading {}), p, seen([]))).is_empty()
+    let off = State {}
+    assert notices(told(mut off, .Read(r), prefs.Table.new(), seen([]))).is_empty()
+}
+
+test "the stops of staying awake" {
+    assert [stop_title(one) for one in STOPS] == ["Off", "15 min", "30 min", "1 hour", "2 hours", "3 hours", "5 hours", "8 hours", "Until off"]
+    assert Awake {}.stop() == 0
+    assert Awake { on: true }.stop() == 8
+    assert Awake { on: true, length: .Some(30) }.stop() == 2
+    assert Awake { on: true, length: .Some(45) }.stop() == 3
+    assert Awake { on: true, length: .Some(900) }.stop() == 8
+}
+
+test "staying awake for an hour" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = seen([])
+    assert told(mut s, .KeepAwake { minutes: .Some(60) }, p, w) == [Ask.KeepAwake { display: true }, .Shared(.Publish(.Awake(.Some(4600.0))))]
+    // The slider is where it was, so nothing is asked again.
+    assert told(mut s, .AwakeStop(3.0), p, w).is_empty()
+    assert told(mut s, .AwakeOver, p, seen([], 4600.0)) == [Ask.LetSleep, .Shared(.Publish(.Awake(.None)))]
+    assert told(mut s, .LetSleep, p, w).is_empty()
+}
+
+test "staying awake is turned over, without an end" {
+    let s = State {}
+    let p = prefs.Table.new()
+    assert told(mut s, .ToggleAwake, p, seen([])) == [Ask.KeepAwake { display: true }, .Shared(.Publish(.Awake(.Some(0.0))))]
+    assert told(mut s, .AwakeOver, p, seen([], 9.0 * DAY)).is_empty()
+    assert told(mut s, .News(.Wake), p, seen([], 9.0 * DAY)).is_empty()
+    assert told(mut s, .ToggleAwake, p, seen([])).len() == 2
+    assert !s.awake.on
+}
+
+test "the end is not missed while the lid was closed" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let _ = told(mut s, .AwakeStop(1.0), p, seen([]))
+    assert s.awake.until == 1900.0
+    assert told(mut s, .News(.Wake), p, seen([], 1899.0)).is_empty()
+    assert told(mut s, .News(.Wake), p, seen([], 1900.0)).len() == 2
+}
+
+test "the display setting counts at once, for the time that is left" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let _ = told(mut s, .KeepAwake { minutes: .Some(60) }, p, seen([]))
+    p.set_flag(prefs.AWAKE_DISPLAY, false)
+    let asks = told(mut s, .News(.Settings), p, seen([], 1000.0 + 50.5 * 60.0))
+    assert asks[0] == Ask.KeepAwake { display: false }
+    assert s.awake.length == Option.Some(10)
+    assert told(mut s, .News(.Settings), p, seen([], 1000.0 + 51.0 * 60.0)).is_empty()
+}
+
+test "macOS may refuse" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let _ = told(mut s, .ToggleAwake, p, seen([]))
+    assert told(mut s, .AwakeRefused, p, seen([])) == [Ask.Shared(.Publish(.Awake(.None)))]
+    assert !s.awake.on
+}
+
+test "Bluetooth goes off with the Mac and comes back with it" {
+    let s = State {}
+    let p = with(prefs.ENERGY_BLUETOOTH_SLEEP)
+    let w = seen([])
+    assert told(mut s, .News(.Sleep), p, w) == [Ask.CutBluetooth(true)]
+    assert told(mut s, .BluetoothCut(true), p, w).is_empty()
+    assert told(mut s, .News(.Wake), p, w) == [Ask.CutBluetooth(false)]
+    assert told(mut s, .News(.Wake), p, w).is_empty()
+    // It was off before, or the setting is.
+    let _ = told(mut s, .News(.Sleep), p, w)
+    let _ = told(mut s, .BluetoothCut(false), p, w)
+    assert told(mut s, .News(.Wake), p, w).is_empty()
+    assert told(mut s, .News(.Sleep), prefs.Table.new(), w).is_empty()
+}
+
+test "Bluetooth that went off too late, or for a Perch that ends, comes back too" {
+    let s = State {}
+    let p = with(prefs.ENERGY_BLUETOOTH_SLEEP)
+    let w = seen([])
+    assert told(mut s, .BluetoothCut(true), p, w) == [Ask.CutBluetooth(false)]
+    let _ = told(mut s, .News(.Sleep), p, w)
+    let _ = told(mut s, .BluetoothCut(true), p, w)
+    assert told(mut s, .News(.Quitting), p, w) == [Ask.CutBluetooth(false)]
+}
+
+test "the panel's tabs look up what they show while they are open" {
+    let s = State {}
+    let p = prefs.Table.new()
+    let w = seen([])
+    assert told(mut s, .Tab(.Some("awake")), p, w) == [Ask.LookAtScreens]
+    assert !s.running
+    assert told(mut s, .Tab(.Some("disks")), p, w) == [Ask.Look, .Read { apps: [("Safari", "/Applications/Safari.app")] }]
+    assert told(mut s, .Tick, p, w).is_empty()
+    let _ = told(mut s, .Looked(Facts { pressure: 2 }), p, w)
+    assert told(mut s, .Tick, p, w) == [Ask.Look]
+    assert s.facts.pressure == 2
+    let _ = told(mut s, .Tab(.Some("mixer")), p, w)
+    assert s.tab is .None
+    assert !s.running
+}
+
+test "the card starts with what its tile shows, and keeps to what has a past" {
+    let s = State.demo(0.0)
+    let p = prefs.Table.new()
+    let w = seen([.Ram, .Network])
+    w.bar.over = w.bar.spots[1].id.clone()
+    w.card = .Some("system")
+    let _ = told(mut s, .News(.Facts), p, w)
+    assert s.first == Gauge.Download
+    let _ = told(mut s, .Pick(.Disk), p, w)
+    assert s.picked is .None
+    let _ = told(mut s, .Pick(.Gpu), p, w)
+    assert s.picked == Option.Some(Gauge.Gpu)
+    w.card = .None
+    let _ = told(mut s, .News(.Facts), p, w)
+    w.bar.over = w.bar.spots[0].id.clone()
+    w.card = .Some("system")
+    let _ = told(mut s, .News(.Facts), p, w)
+    assert s.picked is .None
+    assert s.first == Gauge.Memory
+}
+
+test "what the card writes" {
+    let r = State.demo(0.0).now
+    let lines = ["${g.title()} ${r.show(g).0} ${r.show(g).1}" for g in GAUGES]
+    assert lines == ["CPU 27% 8 cores", "GPU 14% ", "Memory 71% 11.4 GB", "Temperature 58° ", "Fan 1840 rpm", "Disk 29.7 GB free", "Download 969 KB/s ", "Upload 48 KB/s ", "Battery 84% charging"]
+    let bare = Reading {}
+    assert bare.show(.Gpu).0 == "–"
+    assert bare.show(.Fan) == ("None", "")
+    assert bare.show(.Battery) == ("None", "")
+}
+
+test "a disk in use, a speed test and Low Power Mode" {
+    let s = State.demo(0.0)
+    let p = prefs.Table.new()
+    let w = seen([])
+    assert told(mut s, .Eject { path: "/Volumes/Archive" }, p, w) == [Ask.Eject { path: "/Volumes/Archive", name: "Archive" }]
+    assert told(mut s, .Eject { path: "/Volumes/Gone" }, p, w).is_empty()
+    assert notices(told(mut s, .InUse { name: "Archive" }, p, w)) == ["Archive is in use | Close what uses it, then eject again"]
+    assert told(mut s, .MeasureSpeed, p, w) == [Ask.MeasureSpeed]
+    assert told(mut s, .MeasureSpeed, p, w).is_empty()
+    let _ = told(mut s, .Measured(.None), p, w)
+    assert s.test_failed && !s.testing && s.speed is .None
+    assert notices(told(mut s, .LowPowerSet(.Already), p, w)) == ["Low Power Mode | Already on"]
+    assert told(mut s, .LowPowerSet(.Refused), p, w) == [Ask.Shared(.OpenAddress("x-apple.systempreferences:com.apple.Battery-Settings.extension"))]
+}
+
+test "a picture of the app reads nothing" {
+    let s = State.demo(0.0)
+    let p = with(prefs.MONITOR_ALERTS)
+    let w = seen([.Cpu])
+    w.demo = true
+    assert told(mut s, .News(.Started), p, w).is_empty()
+    assert told(mut s, .Tab(.Some("power")), p, w).is_empty()
+    assert !s.running
+}
+
+test "the clocks that run" {
+    let s = State {}
+    assert s.clocks().is_empty()
+    s.running = true
+    s.awake = Awake { on: true, length: .Some(30), until: 2800.0 }
+    assert ["${c.name} ${c.every}" for c in s.clocks()] == ["gauges 2000", "gauges awake 2800 1800000"]
+    s.awake = Awake { on: true }
+    assert s.clocks().len() == 1
+}

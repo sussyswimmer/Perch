@@ -1,0 +1,146 @@
+/// The files Perch keeps for the person: how one is read, and how one is written. The layout, the
+/// notes, the shortcuts and the screen time all go through here, so that none of them is lost because
+/// the disk failed once.
+namespace layout
+
+/// What came of reading a file.
+@derive(Eq, Show)
+pub enum OnDisk<T> {
+    /// There is none, or one that says nothing to this version and lies under another name now.
+    New
+    Read(T)
+    /// It is there, and it could neither be read nor be moved aside. Nothing may be written over it.
+    Stuck
+}
+
+/// So often in a row something is tried before it counts as failed.
+const TRIES: i64 = 3
+
+/// How long a chain of links may be.
+const LINKS: i64 = 8
+
+/// Reads the file at `path`, whose name ends in ".json". `read` answers `None` for a text this version
+/// cannot read. Such a file is moved aside, never written over. One that the disk does not give out
+/// right now stays where it is, as it may be a good one.
+pub fn open_file<T>(path: str, now: i64, read: |str| -> Option<T>) -> OnDisk<T> needs { std.sys.Fs } {
+    match text_at(path) {
+        .Missing => return .New
+        .Away => return .Stuck
+        .Text(text) => if read(text) is .Some(found) { return .Read(move found) }
+        .Closed => {}
+    }
+    if put_aside(path, now) { .New } else { .Stuck }
+}
+
+/// Writes a file in one step, so a crash leaves the old one or the new one. Nobody has it with other
+/// rights than `mode` from its first byte on. Where `path` is a link, the file it leads to is written
+/// and the link stays. Answers what went wrong.
+pub fn write_file(path: str, text: str, mode: u32) -> Option<str> needs { std.sys.Fs } {
+    let why = ""
+    for _ in 0..TRIES {
+        if write_once(path, text, mode) is .Some(e) { why = e } else { return .None }
+    }
+    .Some(why)
+}
+
+priv fn write_once(path: str, text: str, mode: u32) -> Option<str> needs { std.sys.Fs } {
+    let .Some(real) = end_of(path) else { return .Some("The folder that ${path} leads to is not there") }
+    std.sys.Fs.make_dir_all(folder_of(real)) catch { e => return .Some("${e}") }
+    let file = std.sys.AtomicFile.create(real, mode) catch { e => return .Some("${e}") }
+    file.write_all(std.bytes.of_str(text)) catch { e => { std.sys.AtomicFile.abort(move file); return .Some("${e}") } }
+    std.sys.AtomicFile.commit(move file) catch { e => return .Some("${e}") }
+    .None
+}
+
+enum Text {
+    Missing
+    Text(str)
+    /// It is no text, or it is not for this person to read.
+    Closed
+    /// The disk does not give it out.
+    Away
+}
+
+priv fn text_at(path: str) -> Text needs { std.sys.Fs } {
+    let closed = false
+    for _ in 0..TRIES {
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { kind, .. } => {
+                // A link can lead to a disk that is not connected.
+                if kind is .NotFound { return if end_of(path) is .None { .Away } else { .Missing } }
+                closed = kind is .Denied
+                continue
+            }
+            std.Malformed { .. } => return .Closed
+        }
+        return .Text(move text)
+    }
+    if closed { .Closed } else { .Away }
+}
+
+/// Gives the file a name of its own beside its old one. False when it still stands there.
+priv fn put_aside(path: str, now: i64) -> bool needs { std.sys.Fs } {
+    for i in 0..TRIES {
+        let .Some(real) = end_of(path) else { continue }
+        let to = "${real.strip_suffix(".json") ?? real}-unreadable-${now + i}.json"
+        if std.sys.Fs.exists(to) catch { _ => true } { continue }
+        std.sys.Fs.rename(real, to) catch { _ => continue }
+        return true
+    }
+    false
+}
+
+/// Where the links at `path` lead, also when there is no file yet. Nothing when that is in a folder
+/// that is not there, as on a disk that is not connected.
+priv fn end_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    let at = path.clone()
+    for _ in 0..LINKS {
+        let to = std.sys.Fs.read_link(at) catch { e => return if e.kind is .NotFound | .Invalid && is_in_reach(folder_of(at)) { .Some(at) } else { .None } }
+        at = if to.starts_with("/") { to } else { "${folder_of(at)}/${to}" }
+        let _ = std.sys.Fs.stat(folder_of(at)) catch { _ => return .None }
+    }
+    .None
+}
+
+/// Whether the folder is there or can be made. It cannot where a folder above it, or it itself, is a link
+/// that leads nowhere.
+priv fn is_in_reach(folder: str) -> bool needs { std.sys.Fs } {
+    let at = folder.clone()
+    while !(std.sys.Fs.exists(at) catch { _ => return false }) { at = folder_of(at) }
+    let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at)) catch { _ => return false }
+    true
+}
+
+/// The folder a path is in.
+priv fn folder_of(path: str) -> str { let at = path.rfind("/") ?? 0; if at == 0 { "/" } else { path[..at].clone() } }
+
+/// After so many seconds a store tries again what failed.
+pub const AGAIN: f64 = 10.0
+
+/// What a store knows about its file on the way to the disk.
+@derive(Copy, Eq, Show)
+pub struct Track {
+    /// When what failed is tried again, or 0.
+    pub again: f64 = 0.0
+    /// So many writes are without an answer.
+    out: i64 = 0
+    told: bool = false
+}
+
+/// A write is on its way, with everything that is new.
+pub fn Track.sent(mut t: Track) { t.again = 0.0; t.out += 1 }
+
+/// Takes in how a read or a write went. True when the person is to hear of it: once, until it goes
+/// well again.
+pub fn Track.heard(mut t: Track, well: bool, now: f64) -> bool {
+    let tell = !well && !t.told
+    t.out = std.num.max(t.out - 1, 0)
+    t.told = !well
+    t.again = if well { 0.0 } else { now + AGAIN }
+    tell
+}
+
+pub fn Track.is_due(t: Track, now: f64) -> bool { t.again != 0.0 && now >= t.again }
+
+/// Whether it is not certain that the disk has everything. Before Perch quits, that is written again.
+pub fn Track.is_open(t: Track) -> bool { t.again != 0.0 || t.out > 0 }

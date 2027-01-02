@@ -1,0 +1,47 @@
+namespace clocks
+
+/// Zones as they are in November 2026.
+fn november() -> Atlas { demo_atlas() }
+
+fn here(zone: str, hours: i32) -> world.World {
+    let w = world.World.new(1_794_561_600.0)
+    w.here.zone = time.TimeZone.fixed(hours * 3600, "X")
+    w.here.zone_name = zone.clone()
+    w
+}
+
+test "a tile without cities gets well known ones, none of them in the zone of this Mac" {
+    let w = here("America/New_York", -5)
+    assert [p.name.clone() for p in november().cities("", w)] == ["London", "Tokyo", "Los Angeles"]
+    assert [p.name.clone() for p in november().cities("Asia/Tokyo", w)] == ["Tokyo", "London", "Los Angeles"]
+}
+
+test "a label from before the globe and one with places are both read" {
+    let w = here("America/New_York", -5)
+    let list = november().places("Asia/Tokyo,Europe/London|Bristol|51.45|-2.58", w)
+    assert [p.name.clone() for p in list] == ["Tokyo", "Bristol"]
+}
+
+test "a chosen place takes the place of the target, or comes first" {
+    let w = here("America/New_York", -5)
+    let list = november().cities("", w)
+    let sydney = november().city("Australia/Sydney", w)
+    assert [p.name.clone() for p in chosen_place(list, .Some(1), sydney)] == ["London", "Sydney", "Los Angeles"]
+    assert [p.name.clone() for p in chosen_place(list, .None, sydney)] == ["Sydney", "London", "Tokyo", "Los Angeles"]
+    assert [p.name.clone() for p in chosen_place(list, .Some(0), list[1])] == ["Tokyo", "Los Angeles"]
+    assert [p.name.clone() for p in chosen_place(list, .Some(9), list[2])] == ["Los Angeles", "London", "Tokyo"]
+    assert chosen_place(chosen_place(list, .None, sydney), .None, november().city("Asia/Kolkata", w)).len() == 4
+}
+
+test "the difference names the weekday only when it is another one" {
+    let w = here("America/New_York", -5)
+    let a = november()
+    let list = a.cities("", w)
+    let at = 1_794_561_600.0
+    assert difference(a, list[0], at, w) == "+5h"
+    assert difference(a, list[1], at, w) == "+14h"
+    assert difference(a, list[1], at + 43_200.0, w) == "+14h · Sat"
+    assert difference(a, list[2], at, w) == "−3h"
+    assert difference(a, a.city("Asia/Kolkata", w), at, w) == "+10:30h"
+    assert difference(a, a.home(w), at, w) == "Same time"
+}

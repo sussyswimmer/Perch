@@ -1,0 +1,46 @@
+/// What the hands make of macOS's answers, and the file for shortcuts.
+namespace clocks_mac
+
+test "the names of the shortcuts come without empty lines" {
+    assert names_in("").is_empty()
+    assert names_in("  Tidy up\nback home\n\nAlarm \n") == ["Tidy up", "back home", "Alarm"]
+}
+
+test "an item without a readout keeps its place and is not seen" {
+    assert !look_of(.None).visible
+    let look = look_of(.Some(clocks.BarItem { picture: [1, 2], width: 40.0, text: "63%", tip: "Daylight: Workday, 3h 9m left (63%)", idle: false }))
+    assert look.visible && look.template && !look.dim && look.title == "63%"
+    assert look.width == 40.0 && look.height == 18.0 && look.picture == [1, 2] && look.label == look.tip
+}
+
+test "the file for shortcuts is written over, and the folder is made for it" {
+    provide { std.sys.SystemFs } {
+        let dir = "/tmp/perch-clocks-test/new"
+        std.sys.Fs.remove_tree("/tmp/perch-clocks-test") catch { _ => () }
+        assert write_file(dir, "{\"active\":false}") && write_file(dir, "{\"active\":true}")
+        assert (std.sys.Fs.read_text("$dir/daylight.json") catch { _ => "" }) == "{\"active\":true}"
+        // No folder can be made where a file stands.
+        assert !write_file("$dir/daylight.json/x", "{}")
+        std.sys.Fs.remove_tree("/tmp/perch-clocks-test") catch { _ => () }
+    }
+}
+
+@target(os: "macos")
+test "macOS puts the names in order and knows the first day of the week" {
+    provide { Work, std.Unsafe } {
+        assert in_order(["Tidy up", "back home", "\u{C4}pfel", "Alarm"]) == ["Alarm", "\u{C4}pfel", "back home", "Tidy up"]
+        let heard: Vec<clocks.Msg> = []
+        work(.LookAround { today: 20_770, days: [1_794_579_600.0 + (i - clocks.NEAR).to_f64() * 86_400.0 for i in 0..2 * clocks.NEAR + 1] }, mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 1 }, { move m => heard.push(move m) })
+        let .Manners { first_day, least_days, page, .. } = heard[0] else { assert false; return }
+        assert first_day >= 1 && first_day <= 7 && least_days >= 1 && least_days <= 7
+        // 13 November 2026 in the calendar of most countries; a Mac set to another one counts otherwise.
+        assert page.today == 20_770 && page.day >= 1 && page.day <= page.month_days && page.month_days >= 28 && page.month_days <= 31
+        assert page.year_day >= page.day && page.year_day <= page.year_days && page.year_days >= 353 && page.year_days <= 385
+        assert page.week >= 1 && page.week <= 55 && page.long.len() == 7 && page.long[2] != page.long[3]
+        assert page.weekday != "" && page.date != "" && page.month != "" && page.month_year != "" && page.brief != "" && page.full != ""
+        if mac_system.habits().id.starts_with("en_US") {
+            assert page.day == 13 && page.month_days == 30 && page.year_day == 317 && page.year_days == 365 && page.year == 2026
+            assert page.month == "Nov" && page.month_year == "Nov 2026" && page.brief == "Fri, Nov 13" && page.long[3] == "November 13, 2026"
+        }
+    }
+}

@@ -1,0 +1,142 @@
+/// The time in several cities at once. Dragging or scrolling on the tile moves the time for all of
+/// them together, and a click goes back to now.
+namespace clocks
+
+/// One city as the tile shows it.
+struct Town { name: str, time: str, half: str, other_day: str, by_day: bool, here: bool }
+
+/// The cities of a tile, this Mac's own first. Empty until the zones of the world are read.
+fn State.towns(s: State, one: layout.Tile, p: prefs.Table, w: world.World) -> Vec<Town> {
+    let .Some(a) = s.atlas else { return [] }
+    let now = instant_of(w.now())
+    let by = s.converter(one.id)
+    let at = by.target(now)
+    let places: Vec<globe.WorldPlace> = [a.home(w)]
+    for place in first_ones(a.cities(one.label ?? "", w), daylight.cities_shown(one.size == .Wide)) { places.push(place.clone()) }
+    let out: Vec<Town> = []
+    for i in 0..places.len() {
+        let here = i == 0
+        let zone = if here { w.here.zone.clone() } else { a.zone(places[i].zone) ?? continue }
+        let parts = daylight.clock_parts(zone, at, counts_to_24(p, w))
+        out.push(Town {
+            name: by.name(places[i].name, here), time: "${parts.hour}:${parts.minute}", half: parts.meridiem.clone()
+            other_day: daylight.other_day(zone, at, w.here.zone, now, w.here.dates.short_days) ?? ""
+            by_day: places[i].is_day(daylight.unix(at)), here
+        })
+    }
+    out
+}
+
+/// "London 9:20 AM -1d", for a screen reader.
+priv fn Town.said(x: Town) -> str {
+    let out = "${x.name} ${x.time}"
+    if x.half != "" { out = "$out ${x.half}" }
+    if x.other_day != "" { out = "$out ${x.other_day}" }
+    out
+}
+
+fn State.time_converter<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let towns = s.towns(one, p, w)
+    let moved = s.converter(one.id).offset != 0
+    let u = t.u()
+    let wide = width_of(one, t)
+    let words = [x.said() for x in towns]
+    t.shell(mut v, "clock", one.size.units()) { mut v =>
+        if one.size == .Wide {
+            v.row("towns", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(3.0 * u, 0.0), align: .Center }) { mut v =>
+                for i in 0..towns.len() {
+                    if i > 0 {
+                        v.rect("rule$i", ui.Box { w: points(1.0), h: points(t.h.to_f32() - 24.0 * u), style: v.style(ui.Style { bg: .Some(t.shade(0.1)) }) })
+                        v.decorative()
+                    }
+                    town_column(t, towns[i], i, moved, (wide - 6.0 * u) / towns.len().to_f32() - 11.0 * u, mut v)
+                }
+            }
+        } else {
+            v.col("towns", ui.Box { w: .Fill, gap: 2.5 * u, pad: ui.Insets.xy(9.0 * u, 0.0) }) { mut v =>
+                for i in 0..towns.len() { town_row(t, towns[i], i, moved, wide - 18.0 * u, mut v) }
+            }
+        }
+    }
+    v.on_click(wrap(.BackToNow { id: one.id.clone() }))
+    hand(mut v, .Tile(one.id.clone()), u.to_f64(), .None, { move m => wrap(move m) })
+    adjust(mut v, .Tile(one.id.clone()), s.converter(one.id).offset, { move m => wrap(move m) })
+    v.describe_label(std.text.join(words, ", "))
+    roll(mut v, one.id, moved, { move m => wrap(move m) })
+}
+
+/// Scrolling moves the converter, and it goes back to now when the pointer leaves.
+priv fn roll<M>(mut v: ui.View<M>, id: str, moved: bool, wrap: |move Msg| -> M) {
+    v.on_input_masked(ui.InputMask.of(.Wheel).with(.Leave), { move ev =>
+        let msg: Option<Msg> = match ev.kind {
+            // `ui` turns the sign of the wheel, and makes forty points of a notch.
+            .Wheel { dx, dy, precise } => {
+                let step: f64 = if precise { -1.0 } else { -1.0 / 40.0 }
+                .Some(.Scroll { id: id.clone(), across: dx.to_f64() * step, down: dy.to_f64() * step, precise })
+            }
+            .Leave => if moved { .Some(.Leave { id: id.clone() }) } else { .None }
+            _ => .None
+        }
+        if msg is .Some(m) { .Send(wrap(m.clone())) } else { .Pass }
+    })
+}
+
+/// A line of the medium tile: the name at the left, the time at the right.
+priv fn town_row<M>(t: film.Tile, x: Town, i: u64, moved: bool, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    let ink = if x.here { t.fg() } else { t.shade(0.88) }
+    v.row_at("town", i, ui.Box { w: .Fill, h: points(13.5 * u), gap: 3.5 * u, align: .Baseline }) { mut v =>
+        glyph_in_line(t, mut v, "sky", sky(x), 6.5, if x.here { t.fg() } else { t.dim() }, 8.0)
+        let side = v.measure_text("${x.other_day}${x.time}${x.half}", mono(t, 11.5, .Bold))
+        figures(t, mut v, "name", x.name, 7.0, name_color(t, x, moved), .Semibold, (room - side - 15.0 * u).max(12.0 * u), 0.6)
+        push_apart(mut v, "space")
+        if x.other_day != "" { figures(t, mut v, "day", x.other_day, 6.5, t.dim(), .Semibold) }
+        clock(t, x, 11.5, ink, 0.0, mut v)
+    }
+}
+
+/// A column of the wide tile.
+priv fn town_column<M>(t: film.Tile, x: Town, i: u64, moved: bool, room: f32, mut v: ui.View<M>) {
+    let u = t.u()
+    let color = name_color(t, x, moved)
+    v.col_at("town", i, ui.Box { w: .Fill, gap: 1.5 * u, pad: ui.Insets.xy(5.0 * u, 0.0), align: .Start }) { mut v =>
+        v.row("name", ui.Box { w: .Fill, h: points(8.0 * u), gap: 3.0 * u, align: .Center }) { mut v =>
+            glyph(t, mut v, "sky", sky(x), 6.0, color)
+            figures(t, mut v, "text", x.name, 6.5, color, .Semibold, room - 11.0 * u, 0.6)
+        }
+        clock(t, x, 15.0, if x.here { t.fg() } else { t.shade(0.88) }, room, mut v)
+        v.row("day", ui.Box { w: .Fill, h: points(7.5 * u), align: .Center }) { mut v => figures(t, mut v, "text", if x.other_day == "" { " " } else { x.other_day }, 6.0, t.dim(), .Semibold) }
+    }
+}
+
+priv fn clock<M>(t: film.Tile, x: Town, size: f32, ink: ui.Color, room: f32, mut v: ui.View<M>) {
+    v.row("clock", ui.Box { w: .Hug, gap: 1.5 * t.u(), align: .Baseline }) { mut v =>
+        let side = if x.half == "" { 0.0 } else { v.measure_text(x.half, mono(t, 6.0, .Semibold)) + 1.5 * t.u() }
+        figures(t, mut v, "time", x.time, size, ink, .Bold, if room > 0.0 { room - side } else { 0.0 })
+        if x.half != "" { figures(t, mut v, "half", x.half, 6.0, t.dim(), .Semibold) }
+    }
+}
+
+fn sky(x: Town) -> str { if x.by_day { "sun.max.fill" } else { "moon.fill" } }
+
+priv fn name_color(t: film.Tile, x: Town, moved: bool) -> ui.Color { if !x.here { t.dim() } else if moved { film.paint(t.accent()) } else { t.fg() } }
+
+/// What can be dragged answers a press: a click when it went nowhere. `unit` is the scale of a tile,
+/// or the side of the globe.
+fn hand<M: std.Storable>(mut v: ui.View<M>, held: Held, unit: f64, tile: Option<layout.Tile>, wrap: |move Msg| -> M) {
+    v.on_drag({ ev =>
+        .Some(wrap(match ev.kind {
+            .Start => .Drag { held: held.clone(), across: 0.0, down: 0.0, unit }
+            .Move => .Drag { held: held.clone(), across: ev.dx.to_f64(), down: ev.dy.to_f64(), unit }
+            .End => .Drop { held: held.clone(), at: globe.Xy { x: (ev.x - ev.rect.x).to_f64(), y: (ev.y - ev.rect.y).to_f64() }, side: unit, tile: tile.clone() }
+            .Cancel => .LetGo
+        }))
+    })
+}
+
+/// Quarter hours by the arrow keys and by a screen reader.
+fn adjust<M: std.Storable>(mut v: ui.View<M>, held: Held, offset: i64, wrap: |move Msg| -> M) {
+    v.describe_range(offset.to_f32(), 0.0 - daylight.CONVERTER_REACH.to_f32(), daylight.CONVERTER_REACH.to_f32(), true)
+    let keys: [(ui.KeyIn, i64); 4] = [(ui.KeyIn.Left, -1), (.Down, -1), (.Right, 1), (.Up, 1)]
+    for (key, steps) in keys { v.on_key(key, ui.Mods {}, wrap(.Step { held: held.clone(), steps })) }
+}

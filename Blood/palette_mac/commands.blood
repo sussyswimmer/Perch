@@ -1,0 +1,153 @@
+/// The quick commands and the processes. Whatever ends a program looks once more at whom it would hit.
+namespace palette_mac
+
+priv const FINDER: str = "com.apple.finder"
+/// How long an app may take to quit before it is opened again.
+priv const QUIT_TIME: f64 = 8.0
+
+/// Stops programs. A test takes the place of the Mac.
+pub shareable service Stopper {
+    /// Ends at once when `force`, else asks the program to end.
+    fn stop(pid: i32, force: bool) -> bool
+}
+
+pub layer OnSystem: Stopper needs { Reach } {
+    fn stop(pid: i32, force: bool) -> bool { mac_system.stop_process(pid, force) }
+}
+
+/// Never the first process of the Mac, whole groups of them, or Perch itself.
+fn may_stop(pid: i32, me: i32) -> bool { pid > 1 && pid != me }
+
+fn signal(pid: i32, me: i32, force: bool) -> bool needs { Stopper } { may_stop(pid, me) && Stopper.stop(pid, force) }
+
+/// Ends each at once, in this order. Gives how many that were.
+fn stop_all(pids: [i32], me: i32) -> i64 needs { Stopper } {
+    let out: i64 = 0
+    for pid in pids { if signal(pid, me, true) { out += 1 } }
+    out
+}
+
+/// True for an app that has a Quit of its own, so that it can ask about unsaved work. A helper that an
+/// app starts for itself has none and would not answer. macOS does not open the Finder again after a
+/// Quit, and the desktop would stay empty.
+fn can_be_asked(app: mac_windows.OpenApp, parent: i32) -> bool {
+    app.bundle_id != FINDER && (app.kind == .Regular || (app.kind == .Accessory && parent == 1 && has_ending(app.path, ".app")))
+}
+
+fn ask_to_quit(pid: i32, parent: i32) -> palette.Reply needs { Work } {
+    let .Some(app) = mac_windows.app_with(pid) else { return .NoApp }
+    if !may_stop(pid, mac_system.own_pid()) || !can_be_asked(app, parent) { return .NoApp }
+    if mac_windows.quit_app(pid) { .Asked } else { .Refused }
+}
+
+/// Return renames in the Finder, and sends or confirms in other apps. A text on its way into another app
+/// comes first, and the person may be elsewhere by then.
+fn renames(front: Option<mac_windows.OpenApp>) -> bool { front is .Some(app) && app.bundle_id == FINDER }
+
+/// Quits an app and opens it again once it is gone, or after eight seconds.
+fn reopen(pid: i32, tell: |move palette.Msg|) needs { Work } {
+    let path = if may_stop(pid, mac_system.own_pid()) && mac_windows.app_with(pid) is .Some(app) { app.path.clone() } else { "" }
+    tell(.Task(.Reopening { pid, found: path != "" }))
+    if path == "" { return }
+    let _ = mac_windows.quit_app(pid)
+    let _ = mac_system.wait_gone(pid, QUIT_TIME)
+    let _ = mac_windows.open_path(path)
+}
+
+/// Every running app at this path is asked to quit.
+fn quit_app_at(path: str) needs { Work } {
+    for app in mac_windows.all_apps() { if app.path == path { let _ = mac_windows.quit_app(app.pid) } }
+}
+
+/// The call behind Lock Screen in the Apple menu, or else its shortcut, which needs Accessibility.
+fn lock() -> bool needs { Work } {
+    if mac_system.lock_screen() { return true }
+    if !mac_windows.is_trusted() { return false }
+    mac_input.press(mac_input.KEY_Q, mac_input.COMMAND | mac_input.CONTROL)
+    true
+}
+
+/// Turns something over. Gives how it is afterwards, or nothing when the Mac does not have it.
+fn turned(was: Option<bool>, set: |bool| -> bool) -> Option<bool> {
+    let .Some(on) = was else { return .None }
+    .Some(if set(!on) { !on } else { on })
+}
+
+/// Ejects every disk that can be. Gives how many there were and the names of those still in use.
+fn eject_all(disks: [str], eject: |str| -> bool) -> palette.Msg {
+    .Ejected { count: disks.len(), failed: [mac_system.last_part(d) for d in disks if !eject(d)] }
+}
+
+fn run_tool(id: str, new_id: str) -> launcher.Done needs { Work } {
+    launcher.run_tool(id, { || copied(.Clipboard) }, { || own_address() }, { || new_id.clone() }, { most => below(most) }, { a, b => mac_system.finder_order(a, b) })
+}
+
+priv fn own_address() -> Option<str> needs { Work } {
+    launcher.local_address([launcher.NetAddress { port: i.name.clone(), address: i.address.clone(), up: i.up, loopback: i.own } for i in mac_system.interfaces() if i.address != ""])
+}
+
+/// The random numbers of macOS, good enough for passwords.
+pub shareable extern service Dice { fn below(most: u32) -> u32 = "arc4random_uniform" }
+
+priv fn below(most: u64) -> u64 needs { Dice } { if most < 2 { 0 } else { Dice.below(most.to_u32()).to_u64() } }
+
+/// The answer to what was typed, without a plain sum, which the launcher worked out itself.
+fn answer_of(typed: str, dated: Option<launcher.Sum>, here: almanac.Here) -> Option<launcher.Answer> needs { Work } {
+    let rates = launcher.Rates.new()
+    launcher.answer_for(
+        typed, here, launcher.Places.new(mac_system.zone_names()), mut rates, { _ => .None }, { _ => dated.clone() }
+        { name => zone(name) }, { text => found_date(text) }, { word => mac_system.meaning_of(word) }
+    )
+}
+
+priv fn zone(name: str) -> Option<time.TimeZone> needs { std.sys.Fs } {
+    let found = time.load_system(name) catch { _ => return .None }
+    .Some(found)
+}
+
+/// macOS gives a date only for a text that is nothing else, so it has the length of the text.
+priv fn found_date(text: str) -> Option<launcher.FoundDate> needs { Work } {
+    let .Some(at) = mac_system.date_in(text) else { return .None }
+    .Some(launcher.FoundDate { at, length: std.text.utf16_count(text) })
+}
+
+/// The flags have the names of the countries in the language of the Mac.
+fn read_emoji() -> Vec<launcher.Emoji> needs { Work } {
+    let places: std.BTreeMap<str, str> = std.BTreeMap.new()
+    for (code, name) in mac_system.countries() { places.insert(code.clone(), name.clone()) }
+    launcher.all_emoji(places)
+}
+
+/// The rates of the day come from this one address, and nothing goes there but the request.
+fn rates_ask() -> mac_system.Ask {
+    let wait = launcher.RATES_WAIT.to_f64()
+    mac_system.Ask { url: launcher.RATES_ADDRESS, patience: wait, whole_time: wait }
+}
+
+fn fetch_rates() -> Option<str> needs { Work } {
+    let got = mac_system.fetch(rates_ask(), { || false })
+    let text = std.text.from_utf8(got.body) catch { _ => return .None }
+    if text == "" { .None } else { .Some(text) }
+}
+
+fn of_calendar(e: mac_system.Event) -> launcher.CalendarEvent {
+    launcher.CalendarEvent {
+        id: if e.id == "" { .None } else { .Some(e.id.clone()) }, title: if e.title == "" { .None } else { .Some(e.title.clone()) }
+        start: e.start, end: e.end, all_day: e.all_day, calendar: e.calendar.clone(), color: color_text(e.color)
+        place: e.place.clone(), notes: e.notes.clone(), url: e.link.clone()
+    }
+}
+
+/// Such as "#3E63DD", and nothing for an event without a color.
+fn color_text(c: Option<(f64, f64, f64)>) -> str {
+    let .Some((r, g, b)) = c else { return "" }
+    "#${two_digits(r)}${two_digits(g)}${two_digits(b)}"
+}
+
+priv fn two_digits(part: f64) -> str {
+    let n = (std.num.clamp(part, 0.0, 1.0) * 255.0).round().to_u64()
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for d in [n / 16, n % 16] { out.push_char(std.text.Char(digits.byte(d).to_u32())) }
+    out
+}

@@ -1,0 +1,149 @@
+/// Apps that quit or hide when nobody uses them, and what the commands about one app ask and say.
+namespace tweaks
+
+pub const WARNING: str = "exclamationmark.triangle.fill"
+
+/// One app of the list, as it is saved.
+@derive(Eq, Show, std.Json)
+pub struct QuitRule {
+    pub id: str
+    pub bundle: str
+    pub name: str
+    pub minutes: f64
+    /// Hide instead of quit.
+    pub hide: bool
+}
+
+/// The list from the settings. A list that cannot be read whole counts as none: a rule that was guessed
+/// could quit an app.
+pub fn quit_rules(p: prefs.Table) -> Vec<QuitRule> {
+    let none: Vec<QuitRule> = []
+    let text = p.word(prefs.APPS_AUTO_QUIT_RULES)
+    if text == "" { return none }
+    std.json.decode<Vec<QuitRule>>(text) catch { _ => none }
+}
+
+pub fn rules_change(rules: [QuitRule]) -> prefs.Change { prefs.word(prefs.APPS_AUTO_QUIT_RULES, "[${std.text.join([std.json.encode(r) for r in rules], ",")}]") }
+
+/// When an app was in front last.
+@derive(Eq, Show)
+struct Last { bundle: str, at: f64 }
+
+/// An app that is asked to go out of the way.
+@derive(Copy, Eq, Show)
+pub struct Leave { pub pid: i32, pub hide: bool }
+
+@derive(Eq, Show)
+pub struct Unused { last: Vec<Last> = [] }
+
+priv fn Unused.at(u: Unused, bundle: str) -> Option<f64> { if u.last.find({ l => l.bundle == bundle }) is .Some(l) { .Some(l.at) } else { .None } }
+
+/// The app was in front at this moment.
+pub fn Unused.saw(mut u: Unused, bundle: str, now: f64) {
+    if bundle == "" { return }
+    u.last.retain({ l => l.bundle != bundle })
+    u.last.push(Last { bundle: bundle.clone(), at: now })
+}
+
+priv fn Unused.forget(mut u: Unused, bundle: str) { u.last.retain({ l => l.bundle != bundle }) }
+
+/// The apps whose time is over. `listening` are the programs that take sound from a microphone: an app in a
+/// call is in use, wherever its window is. While a camera is on, nothing goes at all.
+pub fn Unused.sweep(mut u: Unused, rules: [QuitRule], w: world.World, camera: bool, listening: [i32]) -> Vec<Leave> {
+    let out: Vec<Leave> = []
+    if camera { return out }
+    let now = w.now()
+    let front = if w.front_app() is .Some(a) { a.bundle_id.clone() } else { "" }
+    for rule in rules {
+        if rule.bundle == front || rule.bundle == "" { continue }
+        let .Some(app) = w.apps.find({ a => a.bundle_id == rule.bundle }) else { u.forget(rule.bundle); continue }
+        // An app nobody saw in front yet counts from the moment it was noticed.
+        let .Some(seen) = u.at(rule.bundle) else { u.saw(rule.bundle, now); continue }
+        if now - seen <= rule.minutes.max(1.0) * 60.0 || has_pid(listening, app.pid) { continue }
+        if rule.hide {
+            if !app.hidden { out.push(Leave { pid: app.pid, hide: true }) }
+            u.saw(rule.bundle, now)
+        } else {
+            out.push(Leave { pid: app.pid, hide: false })
+            u.forget(rule.bundle)
+        }
+    }
+    out
+}
+
+priv fn has_pid(all: [i32], pid: i32) -> bool { for one in all { if one == pid { return true } }; false }
+
+/// The apps of a list in the settings, one on a line. Older lists have commas.
+pub fn app_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") { for id in prefs.split_list(line) { out.push(id.clone()) } }
+    out
+}
+
+/// Who is asked to quit by "Quit All Except Front". `front` are the apps that were in front before the
+/// question, which brings Perch there. Without one, nobody is.
+pub fn others(front: [i32], p: prefs.Table, w: world.World, me: i32) -> Option<Vec<i32>> {
+    let stays: Vec<i32> = [pid for pid in front if pid != me && pid != 0]
+    if stays.is_empty() { return .None }
+    let keep = app_list(p.word(prefs.APPS_QUIT_EXCLUDE))
+    .Some([a.pid for a in w.apps if a.pid != me && !has_pid(stays, a.pid) && launcher.can_quit(if a.bundle_id == "" { .None } else { .Some(a.bundle_id.clone()) }, keep)])
+}
+
+/// An app that was chosen or is on a list.
+@derive(Eq, Show)
+pub struct Named { pub id: str, pub name: str, pub path: str }
+
+/// What an app or a file is chosen for.
+@derive(Eq, Show)
+pub enum Choosing {
+    /// For the list of apps that quit when left alone, and for those that stay when all quit.
+    Rule, Stays
+    Export, Reset
+    /// Where the settings of this app are saved.
+    SaveAs { app: Named }
+    /// The file with settings, then the app that gets them.
+    File
+    Into { file: str }
+    /// A folder for what arrives by AirDrop.
+    AirDropFolder
+    /// A folder for what is selected in Finder.
+    MoveTo { copy: bool, paths: Vec<str> }
+}
+
+/// The word on the button of the panel.
+pub fn Choosing.prompt(c: Choosing) -> str {
+    match c {
+        .Export => "Export"
+        .Into { .. } => "Import Into"
+        .MoveTo { copy, .. } => if copy { "Copy Here" } else { "Move Here" }
+        _ => "Choose"
+    }
+}
+
+pub fn settings_file(app: str) -> str { "$app Settings.plist" }
+
+/// Asked before the settings of an app are replaced and before its permissions are taken.
+pub fn import_question(app: str, file: str) -> (str, str) { ("Replace the settings of $app?", "Its settings now are replaced by the ones in ${name_of(file)}.") }
+pub fn reset_question(app: str) -> (str, str) {
+    ("Reset the permissions of $app?", "macOS forgets every privacy permission it gave or refused this app, and asks again the next time the app needs one.")
+}
+
+/// What was done to the settings of an app.
+@derive(Eq, Show)
+pub enum Change { Exported { app: str, file: str, own_files: bool }, Imported { app: str }, Reset { app: str } }
+
+/// The notice after it.
+pub fn change_notice(c: Change, done: bool) -> launcher.Notice {
+    let (symbol, good, detail, bad) = match c {
+        .Exported { app, file, own_files } => ("square.and.arrow.up.fill", "Exported the settings of $app", if own_files { "This app keeps more settings in its own files" } else { name_of(file) }, "Could not export the settings of $app")
+        .Imported { app } => ("square.and.arrow.down.fill", "Imported the settings of $app", "", "Could not import the settings")
+        .Reset { app } => ("hand.raised.slash.fill", "Permissions of $app reset", "", "Could not reset the permissions")
+    }
+    if done { launcher.Notice { symbol, title: good, detail } } else { launcher.Notice { symbol: WARNING, title: bad } }
+}
+
+/// The agent of macOS that shows the license of a disk image.
+pub fn shows_licenses(bundle: str, name: str) -> bool { bundle.contains("DiskImages") || name.contains("DiskImages") }
+
+/// A license has two answers. Anything else the agent shows is left alone.
+pub fn is_license(buttons: u64, has_default: bool) -> bool { buttons >= 2 && has_default }

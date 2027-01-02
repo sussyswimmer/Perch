@@ -1,0 +1,111 @@
+namespace trays
+
+test "what the hook writes" {
+    let text = "{\"state\":\"working\",\"cwd\":\"/Users/ada/Code/perch\",\"time\":1767961800,\"terminal\":\"iTerm.app\"}"
+    assert session_of("abc", text) == .Some(Session { id: "abc", doing: .Working, place: "/Users/ada/Code/perch", terminal: "iTerm.app", at: T0 })
+    assert session_of("a", "{\"state\":\"done\"}") == .Some(Session { id: "a", doing: .Done })
+    assert session_of("a", "{\"state\":\"permission\",\"time\":\"x\",\"cwd\":4}") == .Some(Session { id: "a", doing: .Permission })
+    for bad in ["", "x", "[]", "{}", "{\"state\":\"asleep\"}", "{\"state\":1}", "{\"state\":\"done\""] { assert session_of("a", bad) is .None }
+    assert session_of("a", "{\"state\":\"done\",\"cwd\":\"${std.text.repeat("x", 20_000)}\"}") is .None
+}
+
+fn named(place: str) -> str { (Session { id: "", doing: .Done, place: place.clone() }).title() }
+
+test "a session is known by its folder" {
+    assert named("/Users/ada/Code/perch") == "perch" && named("/Users/ada/Code/perch/") == "perch" && named("") == "Claude Code" && named("/") == "/"
+}
+
+fn put_session(path: str, state: str, at: f64) needs { std.sys.Fs } { let _ = write_file(path, "{\"state\":\"$state\",\"time\":${at.to_i64()}}", 0o644) }
+
+test "the files of the sessions" {
+    provide { std.sys.Fs = std.sys.SystemFs } {
+        let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
+        defer { std.test.TempDir.close_quiet(move place) }
+        let dir = place.path().clone()
+        assert read_sessions(dir, T0).is_empty()
+        let folder = sessions_folder(dir)
+        put_session("$folder/old.json", "done", T0 - 700.0)
+        put_session("$folder/new.json", "working", T0 - 5.0)
+        put_session("$folder/half.json", "permission", T0 - 43_200.0)
+        put_session("$folder/over.json", "working", T0 - 43_201.0)
+        put_session("$folder/note.txt", "working", T0 - 99_999.0)
+        put_session("$folder/odd.json", "elsewhere", T0 - 99_999.0)
+        let _ = write_file("$folder/broken.json", "{", 0o644)
+        assert [one.id.clone() for one in read_sessions(dir, T0)] == ["new", "old", "half"]
+        // Only a session that is over is deleted, never what the hook did not write.
+        for name in ["old.json", "new.json", "half.json", "note.txt", "odd.json", "broken.json"] { assert there("$folder/$name") }
+        assert !there("$folder/over.json")
+    }
+}
+
+test "what is shown of the sessions, and when that changes" {
+    let d = desk()
+    let done = Session { id: "a", doing: .Done, at: T0 - 590.0 }
+    let _ = d.hear(.Sessions([done.clone()]))
+    assert d.w.live == [world.Live { source: "claude", left: 24.0 }] && d.s.next_look(d.p, d.w) == .Some(T0 + 10.0)
+    let _ = d.wait(10.0)
+    assert d.w.live.is_empty() && d.s.shown_sessions(d.p, d.w.now()).is_empty()
+    // Half a day later its file goes.
+    assert d.s.next_look(d.p, d.w) == .Some(T0 - 590.0 + 43_201.0)
+    d.w.here.now = T0 + 43_000.0
+    assert d.hear(.Tick) == [.ReadSessions]
+    d.w.here.now = T0
+    let _ = d.hear(.Sessions([Session { id: "b", doing: .Working, at: T0 - 3000.0 }, done]))
+    assert headline(d.s.shown_sessions(d.p, T0)) == .Some(.Working)
+    let _ = d.hear(.Sessions([Session { id: "b", doing: .Working, at: T0 }, Session { id: "c", doing: .Permission, at: T0 - 9.0 }]))
+    assert headline(d.s.shown_sessions(d.p, T0)) == .Some(.Permission)
+    d.p.set_flag(prefs.NOTCH_SHOW_CLAUDE, false)
+    let _ = d.hear(.News(.Settings))
+    assert d.w.live.is_empty() && headline(d.s.shown_sessions(d.p, T0)) is .None
+}
+
+test "the sessions of the demo are its own, and stay" {
+    let d = desk()
+    assert d.hear(.News(.Started)) == [.ReadSessions]
+    d.w.demo = true
+    d.s = State.demo(d.w.now())
+    assert d.hear(.News(.Started)).is_empty() && d.hear(.SetHooks(true)).is_empty()
+    assert d.wait(90000.0).any({ ask => ask == .ReadSessions }) == false && d.s.sessions.len() == 2
+}
+
+test "a session brings its terminal to the front" {
+    let d = desk()
+    let _ = d.hear(.Sessions([Session { id: "a", doing: .Done, terminal: "ghostty", at: T0 }, Session { id: "b", doing: .Done, terminal: "tmux", at: T0 }]))
+    assert d.hear(.Focus { id: "a" }) == [.BringForward(["com.mitchellh.ghostty", "com.apple.Terminal"]), .CloseNotch]
+    assert d.hear(.Focus { id: "b" }) == [.BringForward(["com.apple.Terminal"]), .CloseNotch]
+    assert d.hear(.Focus { id: "gone" }).is_empty()
+}
+
+test "hooks that somebody else put in or took out are seen where Perch speaks of them" {
+    let d = desk()
+    let _ = d.hear(.Hooks(Hooked { on: true, note: .Some("Hooks added. New sessions only.") }))
+    for _ in 0..2 {
+        d.w.tab = .Some("live")
+        assert d.hear(.News(.Facts)).contains(.LookAtHooks)
+        // Once for each time the tab is opened.
+        assert !d.wait(7.0).contains(.LookAtHooks)
+        d.w.tab = .None
+        assert d.hear(.News(.Facts)).is_empty()
+    }
+    assert d.hear(.HooksFound(false)).is_empty()
+    assert d.s.hooks == Hooked { on: false, note: .Some("Hooks added. New sessions only.") }
+    assert d.hear(.HooksShown) == [.LookAtHooks]
+    d.w.demo = true
+    assert d.hear(.HooksShown).is_empty()
+}
+
+test "the camera and the microphone are looked at only while the tab is open" {
+    let d = desk()
+    assert d.hear(.News(.Facts)).is_empty() && d.s.next_look(d.p, d.w) is .None
+    d.w.tab = .Some("live")
+    assert d.hear(.News(.Facts)) == [.LookAtHooks, .LookAtInputs]
+    assert d.hear(.News(.Facts)).is_empty()
+    assert d.wait(7.0) == [.LookAtInputs, .LookAtInputs, .LookAtInputs]
+    let _ = d.hear(.Inputs { camera: true, mic: true, muted: false, listeners: ["Zoom"] })
+    assert d.hear(.Mute(true)) == [.Mute(true), .LookAtInputs] && d.s.sound.muted && d.s.sound.camera
+    d.w.locked = true
+    assert d.hear(.News(.Locked)).is_empty() && d.s.next_look(d.p, d.w) is .None
+    d.w.locked = false
+    d.w.tab = .None
+    assert d.hear(.News(.Facts)).is_empty() && d.s.next_look(d.p, d.w) is .None
+}

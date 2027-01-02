@@ -1,0 +1,131 @@
+/// The hot keys of the whole app in one list: who wants which, which ones macOS keeps for itself and
+/// which ones another app holds. The list only says what to take and what to give back; the half for
+/// macOS does it and says how it went.
+namespace settings
+
+/// The first number is 101. No number is used twice, so a press that is late finds nobody.
+priv const LAST_BEFORE: u32 = 100
+
+@derive(Eq, Show)
+priv struct Entry {
+    want: Wanted
+    number: u32
+    /// macOS gave it to Perch.
+    taken: bool = false
+    /// Another app holds it.
+    refused: bool = false
+}
+
+@derive(Eq, Show)
+pub enum KeyStep {
+    Take { combo: launcher.Combo, number: u32 }
+    Drop { number: u32 }
+}
+
+@derive(Eq, Show)
+pub struct Registry {
+    priv entries: Vec<Entry> = []
+    priv last: u32 = LAST_BEFORE
+    /// Taken under a number whose owner is gone.
+    priv leaving: Vec<u32> = []
+    /// While a shortcut is recorded all keys go to the recorder and none to its action.
+    priv paused: bool = false
+    /// What macOS keeps for its own shortcuts.
+    priv system: Vec<launcher.Combo> = []
+}
+
+/// Nobody wants a key yet.
+pub fn Registry.new() -> Registry { Registry {} }
+
+/// Gives all keys whose ids begin with `head`: those before are given back unless they are still
+/// in the list. A combination that cannot be a hot key is left out.
+pub fn Registry.set(mut r: Registry, head: str, keys: [Wanted]) {
+    let keep: Vec<Entry> = []
+    for e in r.entries {
+        if !e.want.id.starts_with(head) { keep.push(e.clone()); continue }
+        match keys.find({ k => k.id == e.want.id && k.combo == e.want.combo }) {
+            .Some(k) => keep.push(Entry { want: k.to_owned(), number: e.number, taken: e.taken, refused: e.refused })
+            .None => if e.taken { r.leaving.push(e.number) }
+        }
+    }
+    for k in keys {
+        if !k.combo.usable() || !k.id.starts_with(head) || keep.any({ e => e.want.id == k.id }) { continue }
+        r.last += 1
+        keep.push(Entry { want: k.clone(), number: r.last })
+    }
+    r.entries = keep
+}
+
+pub fn Registry.pause(mut r: Registry, on: bool) { r.paused = on }
+
+/// What macOS keeps for itself now. A key it let go is taken, and one it took back is given up.
+pub fn Registry.hear_system(mut r: Registry, held: [launcher.Combo]) { r.system = held.to_vec() }
+
+pub fn Registry.is_empty(r: Registry) -> bool { r.entries.is_empty() && r.leaving.is_empty() }
+
+priv fn Registry.keeps(r: Registry, combo: launcher.Combo) -> bool { r.system.any({ c => c == combo }) }
+
+/// What is to do so that macOS has what the list wants. A key that was refused is tried again each
+/// time, since the other app may have gone.
+pub fn Registry.steps(mut r: Registry) -> Vec<KeyStep> {
+    let out: Vec<KeyStep> = [.Drop { number: n } for n in r.leaving]
+    r.leaving = []
+    for e in r.entries {
+        let wanted = !r.paused && !r.keeps(e.want.combo)
+        if e.taken && !wanted { out.push(.Drop { number: e.number }) }
+        if !e.taken && wanted { out.push(.Take { combo: e.want.combo, number: e.number }) }
+    }
+    for i in 0u64..r.entries.len() {
+        let e = r.entries[i].clone()
+        if e.taken && (r.paused || r.keeps(e.want.combo)) { r.entries[i].taken = false }
+    }
+    out
+}
+
+/// How a `Take` went.
+pub fn Registry.answer(mut r: Registry, number: u32, ok: bool) {
+    for i in 0u64..r.entries.len() {
+        if r.entries[i].number == number { r.entries[i].taken = ok; r.entries[i].refused = !ok }
+    }
+}
+
+/// Whose key was pressed. Nobody's while a shortcut is recorded.
+pub fn Registry.pressed(r: Registry, number: u32) -> Option<str> {
+    if r.paused { return .None }
+    let .Some(e) = r.entries.find({ e => e.number == number }) else { return .None }
+    .Some(e.want.id.clone())
+}
+
+/// True when the key is taken and will come.
+pub fn Registry.holds(r: Registry, id: str) -> bool { r.entries.any({ e => e.want.id == id && e.taken }) }
+
+/// What Settings warns with.
+pub fn Registry.key_use(r: Registry, typed: [str]) -> KeyUse {
+    KeyUse {
+        system: r.system.clone()
+        perch: [e.want.clone() for e in r.entries]
+        refused: [e.want.id.clone() for e in r.entries if e.refused]
+        typed: typed.to_vec()
+    }
+}
+
+/// One of the shortcuts of macOS, as its own list has it.
+@derive(Copy, Eq, Show)
+pub struct SystemKey { pub on: bool, pub code: i64, pub mods: i64 }
+
+priv const SYSTEM_FN: i64 = 0x20000
+/// The last key that types a sign on a keyboard.
+priv const LAST_TYPED: i64 = 50
+
+/// The combinations macOS keeps for itself. On a letter, a digit or a mark the fn bit is the Globe
+/// key, which a hot key cannot have, so such a shortcut is no rival of one. Arrows and function keys
+/// always carry the bit, and there it says nothing.
+pub fn held_by_system(all: [SystemKey]) -> Vec<launcher.Combo> {
+    let out: Vec<launcher.Combo> = []
+    for k in all {
+        if !k.on || k.code < 0 || k.code >= 0xFFFF { continue }
+        if k.mods & SYSTEM_FN != 0 && k.code <= LAST_TYPED { continue }
+        out.push(launcher.Combo.new(k.code.to_u32(), (k.mods & 0xFFFF).to_u32()))
+    }
+    out
+}

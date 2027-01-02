@@ -1,0 +1,64 @@
+/// Reading what a C function left in memory of its own. Everything is copied out before use, so no
+/// other file of this package holds a raw address longer than one call.
+namespace mac_system
+
+pub shareable extern service Memory {
+    fn copy(@ptr mut into: [u8], from: u64, count: std.ffi.CSize) -> u64 = "memcpy"
+}
+
+/// A copy of `count` bytes at `address`; nothing for a null address.
+priv fn bytes_at(address: u64, count: u64) -> Vec<u8> needs { Memory } {
+    if address == 0 || count == 0 { return [] }
+    let out: Vec<u8> = [0u8 for _ in 0..count]
+    let _ = Memory.copy(mut out, address, std.ffi.CSize.from_u64(count))
+    out
+}
+
+/// The little-endian number of `width` bytes at `at`, or 0 past the end.
+priv fn whole_at(bytes: [u8], at: u64, width: u64) -> u64 {
+    if at + width > bytes.len() { return 0 }
+    let out: u64 = 0
+    for i in 0..width { out = out | bytes[at + i].to_u64() << (8 * i) }
+    out
+}
+
+priv fn u32_at(bytes: [u8], at: u64) -> u32 { whole_at(bytes, at, 4).to_u32() }
+
+/// The text up to the first NUL of a fixed-size C field.
+priv fn field_text(bytes: [u8], at: u64, most: u64) -> str {
+    let out: Vec<u8> = []
+    let end = std.num.min(at + most, bytes.len())
+    for i in at..end {
+        if bytes[i] == 0 { break }
+        out.push(bytes[i])
+    }
+    std.text.from_utf8(out) catch { _ => "" }
+}
+
+/// The NUL-ended text at `address`, at most `most` bytes of it.
+priv fn text_at(address: u64, most: u64 = 256) -> str needs { Memory } {
+    let out: Vec<u8> = []
+    // One byte at a time: the text may end just before memory that cannot be read.
+    for i in 0..most {
+        let one = bytes_at(address + i, 1)
+        if one.is_empty() || one[0] == 0 { break }
+        out.push(one[0])
+    }
+    std.text.from_utf8(out) catch { _ => "" }
+}
+
+/// Text as a C function wants it: its bytes and a zero. Text with a zero inside becomes no text at
+/// all: what comes before the zero could name something else.
+priv fn c_text(text: str) -> Vec<u8> {
+    let out = std.bytes.of_str(text)
+    if out.contains(0) { out = [] }
+    out.push(0)
+    out
+}
+
+/// A named constant of a framework, such as a dictionary key. Nothing when this macOS lacks it.
+priv fn constant(framework: std.ffi.CStr, name: std.ffi.CStr) -> Option<mac.Obj> needs { mac.Loader, Memory } {
+    let at = mac.symbol(framework, name)
+    if at == 0 { return .None }
+    mac.Obj.of(whole_at(bytes_at(at, 8), 0, 8).to_i64())
+}

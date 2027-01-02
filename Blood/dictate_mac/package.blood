@@ -1,0 +1,25 @@
+/// Dictation on a Mac: the microphone, the helper that writes the words down, the key that is held, and
+/// the words that go into the app in front.
+Package {
+    name: "dictate_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "dictate", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["bundlePath"]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}

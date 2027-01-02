@@ -1,0 +1,50 @@
+/// The commands of the Launcher that have a list of their own.
+namespace launcher
+
+/// `name()` is the name a page is saved under, after `page.`.
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Page { Clipboard, Emoji, Files, Schedule, Menu, Windows, Notes, Quicklinks, Sheets }
+
+pub struct PageInfo {
+    pub title: str
+    /// The name of a system symbol.
+    pub symbol: str
+    pub tint: str
+    /// What the empty search field says.
+    pub placeholder: str
+    pub keywords: Vec<str>
+    /// True for the pages that show the chosen row in full beside the list.
+    pub split: bool
+}
+
+priv fn page(title: str, symbol: str, tint: str, placeholder: str, keywords: [str], split: bool) -> PageInfo {
+    PageInfo { title: title.clone(), symbol: symbol.clone(), tint: tint.clone(), placeholder: placeholder.clone(), keywords: keywords.to_vec(), split }
+}
+
+pub fn Page.info(p: Page) -> PageInfo {
+    match p {
+        .Clipboard => page("Clipboard History", "doc.on.clipboard.fill", RED, "Type to filter what you copied", ["clipboard", "paste", "history", "copied"], true)
+        .Emoji => page("Search Emoji & Symbols", "face.smiling.inverse", AMBER, "Search emoji and symbols", ["emoji", "symbols", "smiley", "emoticon"], false)
+        .Files => page("Search Files", "doc.text.magnifyingglass", INDIGO, "Search files by name", ["files", "find", "documents", "folders"], true)
+        .Schedule => page("My Schedule", "calendar", RED, "Filter events by title", ["schedule", "calendar", "events", "meetings", "agenda"], true)
+        .Menu => page("Search Menu Items", "filemenu.and.selection", PURPLE, "Search the menus of the app in front", ["menu", "menus", "items", "bar"], false)
+        .Windows => page("Switch Windows", "macwindow.on.rectangle", GREEN, "Search open windows", ["windows", "switch", "open"], false)
+        .Notes => page("Search Notes", "note.text", AMBER, "Search notes", ["notes", "floating"], true)
+        .Quicklinks => page("Search Quicklinks", "link", BLUE, "Search quicklinks", ["quicklinks", "links", "bookmarks", "web"], false)
+        .Sheets => page("Search Sheets", "plus.forwardslash.minus", TEAL, "Search sheets", ["tally", "sheets", "calculator", "sums"], false)
+    }
+}
+
+/// The id of the page's row, under which it is switched off, counted and given a hot key.
+pub fn Page.id(p: Page) -> str { "page.${p.name()}" }
+
+// The colors of the tiles.
+pub const RED: str = "#E5484D"
+pub const AMBER: str = "#F5A524"
+pub const INDIGO: str = "#3E63DD"
+pub const PURPLE: str = "#8E4EC6"
+pub const GREEN: str = "#30A46C"
+pub const BLUE: str = "#0090FF"
+pub const TEAL: str = "#12A594"
+pub const ORANGE: str = "#F76B15"
+pub const QUIET: str = "#6E6E78"

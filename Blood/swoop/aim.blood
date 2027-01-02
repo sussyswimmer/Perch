@@ -1,0 +1,26 @@
+/// How a model names a place in a picture. Two services count its pixels. The guide of the third does not
+/// say what it does: it may count pixels, or give thousandths of the width and height. A guess would click
+/// in the wrong place, so before its first request it is shown a square and asked to click it. Where it says
+/// the square is tells which of the two it is.
+namespace swoop
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Aim { Pixels, Thousandths }
+
+/// The size of the picture with the square, where the two readings lie far apart.
+pub const TARGET_WIDTH: i64 = 1456
+pub const TARGET_HEIGHT: i64 = 910
+
+/// The red square in it.
+pub const SQUARE: Area = Area { x: 1150.0, y: 660.0, width: 60.0, height: 60.0 }
+
+priv fn is_near(place: Spot, x: f64, y: f64) -> bool { std.f64.abs(place.x - x) <= 40.0 && std.f64.abs(place.y - y) <= 40.0 }
+
+/// How the place was meant. None when it is not on the square either way.
+pub fn aim(place: Spot) -> Option<Aim> {
+    let x = SQUARE.x + SQUARE.width / 2.0
+    let y = SQUARE.y + SQUARE.height / 2.0
+    if is_near(place, x, y) { return .Some(.Pixels) }
+    if is_near(place, x / TARGET_WIDTH.to_f64() * 1000.0, y / TARGET_HEIGHT.to_f64() * 1000.0) { return .Some(.Thousandths) }
+    .None
+}

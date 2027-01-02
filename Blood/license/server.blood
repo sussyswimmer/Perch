@@ -1,0 +1,77 @@
+/// The license server: what Perch asks and what the answers mean.
+///
+/// What leaves the Mac: the key, the model of the Mac ("Mac15,7"), and an ID made by hashing the hardware
+/// UUID, which cannot be turned back into it. Nothing else.
+namespace license
+
+pub const ADDRESS: str = "https://www.maxwellolander.site/api/license"
+/// The public half of the Ed25519 key that signs receipts, 32 bytes.
+pub const SIGNER: str = "d4maInhriMBQTjZ3KbK2NraVA31pdOkvbblpsMZFxNg="
+/// Seconds between two checks with the server.
+pub const CHECK_EVERY: f64 = 72000.0
+/// Seconds without an answer before the app gives up.
+pub const ANSWER_TIME: f64 = 15.0
+
+@derive(Copy, Eq, Show)
+pub enum Question {
+    /// Takes a seat for this Mac on the key.
+    Activate
+    /// Asks for a new receipt.
+    Check
+    /// Gives the seat back.
+    Deactivate
+}
+
+/// What the app posts to `ADDRESS`, as application/json.
+pub fn request_body(question: Question, key: str, device: str, model: str) -> str {
+    let o = std.json.object()
+    o.push("action", .Str { value: match question { .Activate => "activate", .Check => "check", .Deactivate => "deactivate" } })
+    o.push("key", .Str { value: key.clone() })
+    o.push("device", .Str { value: device.clone() })
+    o.push("model", .Str { value: model.clone() })
+    o.finish().encode()
+}
+
+/// The stand-in for this Mac: the hardware UUID, hashed, so the UUID itself never leaves.
+pub fn device_id(uuid: str) -> str {
+    let hash = std.crypto.sha256(std.bytes.of_str("perch-device:${uuid}").view_of())
+    std.enc.hex_str(hash[0..16])
+}
+
+/// What stands for the UUID on a Mac that does not tell it.
+pub fn stand_in(user: str, host: Option<str>) -> str { "${user}@${host ?? "mac"}" }
+
+@derive(Eq, Show)
+pub enum Answer {
+    Receipt { text: str }
+    Done
+    /// The server said no: unknown, revoked, expired, devices, device, invalid.
+    Refused { error: str }
+    /// No answer came.
+    Unreachable
+    Failed
+}
+
+/// Reads the bytes of an answer, whatever its status was.
+pub fn read_answer(data: [u8]) -> Answer {
+    let .Some(reply) = read_object(data) else { return .Failed }
+    let ok = last(reply, "ok")
+    // Foundation takes the number 1 for true.
+    if ok.as_bool() == Option.Some(true) || number(ok) == Option.Some(1.0) {
+        if last(reply, "receipt").as_str() is .Some(text) { return .Receipt { text: text.clone() } }
+        return .Done
+    }
+    let error = last(reply, "error").as_str() ?? "server"
+    if error == "server" { .Failed } else { .Refused { error } }
+}
+
+/// Why the server said no.
+pub fn message(error: str) -> str {
+    match error {
+        "revoked" => "This key has been turned off."
+        "expired" => "This key has ended."
+        "devices" => "This key is in use on as many Macs as it covers. Deactivate Perch on one of them, in Settings > General, then try again."
+        "device" => "This Mac was taken off the key. Activate again to put it back."
+        _ => "That key is not valid. Check it and try again."
+    }
+}

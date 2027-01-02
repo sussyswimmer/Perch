@@ -1,0 +1,93 @@
+/// Who can be asked, and the models that can work a screen.
+namespace swoop
+
+/// The services, each with the user's own key.
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Service { Claude, Openai, Deepseek }
+
+pub fn Service.title(s: Service) -> str {
+    match s { .Claude => "Claude", .Openai => "ChatGPT", .Deepseek => "DeepSeek" }
+}
+
+pub fn Service.company(s: Service) -> str {
+    match s { .Claude => "Anthropic", .Openai => "OpenAI", .Deepseek => "DeepSeek" }
+}
+
+/// Where a person gets a key.
+pub fn Service.key_page(s: Service) -> str {
+    match s {
+        .Claude => "https://platform.claude.com/settings/keys"
+        .Openai => "https://platform.openai.com/api-keys"
+        .Deepseek => "https://platform.deepseek.com/api_keys"
+    }
+}
+
+/// How large a picture may be. Two of them see it best when nothing has to be made smaller on
+/// their side: 1600 wide for the one, about 1300 by 1300 in all for the other.
+pub fn Service.sight(s: Service) -> Sight {
+    match s {
+        .Claude => Sight {}
+        .Openai => Sight { longest: 1600.0 }
+        .Deepseek => Sight { longest: 1600.0, tiles: 2050 }
+    }
+}
+
+/// The models of one service. The first is the one it begins with.
+pub fn Service.models(s: Service) -> Vec<Model> { [m for m in Model.values() if m.service() == s] }
+
+@derive(Copy, Eq, Hash, Show, std.Enum)
+pub enum Model { Opus, Sonnet, Haiku, Sol, Astra, Terra, Luna, Flash }
+
+/// What the service calls it. Settings keep this too.
+pub fn Model.id(m: Model) -> str {
+    match m {
+        .Opus => "claude-opus-5-6"
+        .Sonnet => "claude-sonnet-5-6"
+        .Haiku => "claude-haiku-5-5"
+        .Sol => "gpt-6.2-sol"
+        .Astra => "gpt-6.3-astra"
+        .Terra => "gpt-6.1-terra"
+        .Luna => "gpt-6-luna"
+        .Flash => "deepseek-flash"
+    }
+}
+
+/// The model with this id.
+pub fn Model.of(id: str) -> Option<Model> {
+    for m in Model.values() { if m.id() == id { return .Some(m) } }
+    .None
+}
+
+pub fn Model.service(m: Model) -> Service {
+    match m { .Opus | .Sonnet | .Haiku => .Claude, .Sol | .Astra | .Terra | .Luna => .Openai, .Flash => .Deepseek }
+}
+
+pub fn Model.title(m: Model) -> str {
+    match m {
+        .Opus => "Claude Opus 5.6, the most able"
+        .Sonnet => "Claude Sonnet 5.6, half the price"
+        .Haiku => "Claude Haiku 5.5, the cheapest"
+        .Sol => "GPT-6.2 Sol, for everyday work"
+        .Astra => "GPT-6.3 Astra, four times the price"
+        .Terra => "GPT-6.1 Terra, half the price"
+        .Luna => "GPT-6 Luna, the cheapest"
+        .Flash => "DeepSeek Flash"
+    }
+}
+
+/// Tells in a few words what it is at.
+fn Model.talks_while_working(m: Model) -> bool { m is .Opus | .Sonnet }
+
+/// Hands a declined request to another model.
+fn Model.has_fallback(m: Model) -> bool { m is .Opus | .Sonnet }
+
+/// How long it thinks before a step. One service knows low, high and max only.
+fn Model.effort(m: Model) -> str { match m { .Astra => "low", .Flash => "high", _ => "medium" } }
+
+/// What the service is asked to switch on for it.
+fn Model.betas(m: Model) -> str {
+    let names = ["message-threads-2026-08-12"].to_vec()
+    if m.talks_while_working() { names.push("thinking-display-updates-2026-08-18") }
+    if m.has_fallback() { names.push("server-side-fallback-2026-07-01") }
+    std.text.join(names, ",")
+}

@@ -1,0 +1,119 @@
+/// The facts the features share. The app keeps them; a feature only reads them.
+namespace world
+
+/// An open app.
+@derive(Eq, Show)
+pub struct App {
+    pub pid: i32 = 0
+    pub name: str = ""
+    /// Empty for a program outside a bundle.
+    pub bundle_id: str = ""
+    pub path: str = ""
+    pub hidden: bool = false
+}
+
+pub struct World {
+    /// The time, the zone and how the place writes dates and numbers. `here.now` is set before every
+    /// message.
+    pub here: almanac.Here
+    /// The screens as macOS lists them: the first one has the menu bar.
+    pub displays: Vec<place.Display> = []
+    /// The number of the display with the window that has the keys, or 0.
+    pub keys_on: u32 = 0
+    /// Where the pointer was last seen, in AppKit's system, whether a button of the mouse is down, and how
+    /// often one went down since the Mac started. Only kept up while someone asks for it.
+    pub pointer: place.Point = place.Point {}
+    pub pressed: bool = false
+    pub clicks: u64 = 0
+    /// The dock of the first display, and those of the others, each with a Space of its own.
+    pub bar: Bar = Bar {}
+    pub bars: Vec<Bar> = []
+    /// The one open popover.
+    pub popover: Option<Popover> = Option.None
+    /// What the features told about themselves, see `Fact`.
+    pub media: Media = Media {}
+    pub live: Vec<Live> = []
+    pub card: Option<str> = Option.None
+    pub tab: Option<str> = Option.None
+    /// The tab or the page of the panel in the menu bar, while it is open.
+    pub panel: Option<str> = Option.None
+    pub notch_tiles: Vec<layout.Kind> = []
+    pub awake: Option<f64> = Option.None
+    /// The count of the clipboard after Perch itself put something there last, see `Fact.OwnCopy`.
+    pub own_copy: i64 = 0
+    pub apps: Vec<App> = []
+    /// The process number of the app in front, or 0.
+    pub front: i32 = 0
+    /// The person wants less motion.
+    pub still: bool = false
+    pub dark: bool = true
+    pub locked: bool = false
+    /// The displays sleep, so nothing needs to be drawn or looked up.
+    pub asleep: bool = false
+    /// The person's folder, and Perch's own in it.
+    pub home: str = ""
+    pub dir: str = ""
+    /// Perch's version, such as "2.4.1".
+    pub version: str = ""
+    /// The first number of the version of macOS.
+    pub system: i64 = 15
+    /// Who the license is made out to, once there is one.
+    pub owner: Option<str> = Option.None
+    /// Made-up content for pictures: nothing is written and nobody is asked.
+    pub demo: bool = false
+}
+
+/// A world with the clock at `now`, in which nothing is known yet.
+pub fn World.new(now: f64) -> World {
+    World { here: almanac.Here { now, zone: time.TimeZone.utc(), zone_name: "UTC", dates: almanac.DateStyle.en_us(), numbers: almanac.NumberStyle {} } }
+}
+
+/// Seconds since 1970.
+pub fn World.now(w: World) -> f64 { w.here.now }
+
+pub fn World.app(w: World, pid: i32) -> Option<App> { w.apps.find({ a => a.pid == pid }) }
+
+pub fn World.front_app(w: World) -> Option<App> { w.app(w.front) }
+
+/// True while an app with this bundle id is open.
+pub fn World.runs(w: World, bundle_id: str) -> bool { bundle_id != "" && w.apps.any({ a => a.bundle_id == bundle_id }) }
+
+/// The screen with the menu bar, or one of the usual size while none is known.
+pub fn World.first_display(w: World) -> place.Display {
+    if !w.displays.is_empty() { return w.displays[0].clone() }
+    let all = place.Rect { w: 1440.0, h: 900.0 }
+    place.Display { frame: all, visible: place.Rect { h: 875.0, ..all } }
+}
+
+/// The screen with the window that has the keys, which AppKit calls the main one, else the first.
+pub fn World.key_display(w: World) -> place.Display { w.displays.find({ d => d.id == w.keys_on }) ?? w.first_display() }
+
+/// The screen under the pointer, else the first.
+pub fn World.display_at_pointer(w: World) -> place.Display { place.display_at(w.displays, w.pointer.x, w.pointer.y) ?? w.first_display() }
+
+/// A change every feature is told of. What is new is in the `World` by then.
+@derive(Copy, Eq, Show)
+pub enum News {
+    /// Once, when everything is there.
+    Started
+    Apps, Front, Displays, Space
+    /// The Mac goes to sleep or comes back; the displays go dark or come back.
+    Sleep, Wake, ScreensOff, ScreensOn
+    Locked, Unlocked
+    /// The day, the clock, the zone or the way dates are written.
+    Day
+    Dark, Still
+    /// The pointer came to another piece of the bar, or left it, or the bar itself changed.
+    Hover, Bar
+    /// A look at the pointer, several times a second while a feature needs it. Nothing is drawn again
+    /// after this one unless a feature asks for `.Redraw`.
+    Pointer
+    /// A popover was opened, moved or closed.
+    Popover
+    /// A feature told something new about itself: see `Fact`.
+    Facts
+    /// A setting was changed, whoever did it.
+    Settings
+    /// The last message there is: what is not saved yet has to be asked for now.
+    Quitting
+}

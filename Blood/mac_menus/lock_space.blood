@@ -1,0 +1,97 @@
+/// Windows above the lock screen.
+///
+/// macOS draws the lock screen over every window of every app, whatever the window's level. A
+/// window shows there only from a space of the window server that sits above the lock screen: the
+/// level macOS gives notification banners on a locked screen. The calls for that are private and
+/// looked up by name, so on a macOS without them everything here answers false and does nothing.
+namespace mac_menus
+
+priv const SKYLIGHT: std.ffi.CStr = c"/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight"
+
+/// The level of notification banners on a locked screen. The lock screen itself is 300.
+priv const BANNER_LEVEL: i32 = 400
+/// Every kind of space, for the calls that take a choice of them.
+priv const ANY_SPACE: i32 = 7
+
+pub shareable extern service SkyLight {
+    @indirect fn connection(at: u64) -> i32
+    @indirect fn create(at: u64, connection: i32, options: i32, more: Option<mac.Obj>) -> u64
+    @indirect fn set_level(at: u64, connection: i32, space: u64, level: i32) -> i32
+    @indirect fn show(at: u64, connection: i32, spaces: mac.Obj)
+    @indirect fn move_in(at: u64, connection: i32, space: u64, windows: mac.Obj, kinds: i32)
+    @indirect fn spaces_of(at: u64, connection: i32, kinds: i32, windows: mac.Obj) -> Option<mac.Obj>
+    @indirect fn destroy(at: u64, connection: i32, space: u64)
+}
+
+/// What this file needs of macOS. `std.Unsafe` is for the calls by address; only `main` and tests
+/// can give it, and the package of `main` needs an `ffi` entry for that.
+pub layer LockWork = { SkyLight, Own, mac.Windows, mac.Value, mac.Loader, std.Unsafe }
+
+/// The space above the lock screen. Made once and kept: an empty space draws nothing and takes no
+/// clicks.
+@derive(Copy, Eq, Show)
+pub struct LockSpace { priv connection: i32, priv id: u64 }
+
+struct Calls { main: u64, create: u64, level: u64, show: u64, move_in: u64 }
+
+/// The calls it takes, or `None` when one is missing.
+priv fn calls() -> Option<Calls> needs { mac.Loader } {
+    let found = Calls {
+        main: mac.symbol(SKYLIGHT, c"SLSMainConnectionID")
+        create: mac.symbol(SKYLIGHT, c"SLSSpaceCreate")
+        level: mac.symbol(SKYLIGHT, c"SLSSpaceSetAbsoluteLevel")
+        show: mac.symbol(SKYLIGHT, c"SLSShowSpaces")
+        move_in: mac.symbol(SKYLIGHT, c"SLSSpaceAddWindowsAndRemoveFromSpaces")
+    }
+    let all = found.main != 0 && found.create != 0 && found.level != 0 && found.show != 0 && found.move_in != 0
+    if all { .Some(found) } else { .None }
+}
+
+/// Whether this macOS can put a window above the lock screen.
+pub fn has_lock_space() -> bool needs { mac.Loader } { calls() is .Some(_) }
+
+priv fn listed(v: i64) -> mac.Obj needs { mac.Value } { mac.array_of([mac.int(v)]) }
+
+/// Makes the space. Call it the first time a window needs it, and keep the answer.
+pub fn make_lock_space() -> Option<LockSpace> needs { LockWork } {
+    let .Some(c) = calls() else { return .None }
+    let connection = SkyLight.connection(c.main)
+    let id = SkyLight.create(c.create, connection, 1, .None)
+    if id == 0 { return .None }
+    let _ = SkyLight.set_level(c.level, connection, id, BANNER_LEVEL)
+    SkyLight.show(c.show, connection, listed(id.to_i64()))
+    .Some(LockSpace { connection, id })
+}
+
+/// Moves a window out of its Spaces into this one. It stays there until it is closed. False when
+/// the window is not there or has no number yet: show it first. For the loop only.
+pub fn LockSpace.adopt(me: LockSpace, host: u64) -> bool needs { LockWork } {
+    let .Some(number) = window_number(host) else { return false }
+    let .Some(c) = calls() else { return false }
+    SkyLight.move_in(c.move_in, me.connection, me.id, listed(number), ANY_SPACE)
+    true
+}
+
+/// The numbers of the spaces a window is in, for a check by hand. `None` when macOS does not say.
+pub fn spaces_of(host: u64) -> Option<Vec<i64>> needs { LockWork } {
+    let .Some(number) = window_number(host) else { return .None }
+    let .Some(c) = calls() else { return .None }
+    let at = mac.symbol(SKYLIGHT, c"SLSCopySpacesForWindows")
+    if at == 0 { return .None }
+    let .Some(list) = SkyLight.spaces_of(at, SkyLight.connection(c.main), ANY_SPACE, listed(number)) else { return .None }
+    let out: Vec<i64> = [mac.Value.i64_of(o) for o in mac.items_of(.Some(list))]
+    mac.Value.release(list)
+    .Some(out)
+}
+
+/// Whether `spaces_of` a window names this space.
+pub fn LockSpace.among(me: LockSpace, spaces: [i64]) -> bool {
+    for s in spaces { if s == me.id.to_i64() { return true } }
+    false
+}
+
+/// Takes the space away again. Close its windows first. macOS does the same when Perch quits.
+pub fn LockSpace.remove(me: LockSpace) needs { SkyLight, mac.Loader, std.Unsafe } {
+    let at = mac.symbol(SKYLIGHT, c"SLSSpaceDestroy")
+    if at != 0 { SkyLight.destroy(at, me.connection, me.id) }
+}

@@ -1,0 +1,62 @@
+namespace mac_views
+
+test "the line between text and answers keeps room on both sides" {
+    let c = Columns {}
+    assert c.divider(600.0) == 420.0
+    assert c.text_width(600.0) == 380.0
+    // The answers give way first, then the text, and the answers are never cut off.
+    assert c.divider(340.0) == 182.0
+    assert c.divider(200.0) == 104.0
+    assert c.text_width(100.0) == 60.0
+}
+
+test "the line can be pulled until one side is as narrow as it gets" {
+    let c = Columns {}
+    assert c.pulled(600.0, 300.0) == 300.0
+    assert c.pulled(600.0, 590.0) == LEAST_ANSWERS
+    assert c.pulled(600.0, 10.0) == 418.0
+    assert c.pulled(150.0, 10.0) == LEAST_ANSWERS
+}
+
+test "columns that are not numbers fall back to the usual ones" {
+    let c = Columns { answers: std.f64.NAN, usual: -3.0, least_text: std.f64.INFINITY }.sound()
+    assert c == Columns {}
+    let narrow = Columns { answers: 120.0, usual: 120.0, least_text: 120.0 }
+    assert narrow.sound() == narrow
+}
+
+test "each answer stands beside its row, a subtotal under a rule, a divider as a rule" {
+    let text = "a\nb\n---\ntotal\nc"
+    let lines: Vec<SheetLine> = [
+        SheetLine { answer: .Some("1") }
+        SheetLine {}
+        SheetLine { kind: .Divider, answer: .Some("not shown") }
+        SheetLine { kind: .Subtotal, answer: .Some("3") }
+    ]
+    let starts = line_starts(text)
+    let rows = [Laid { at: starts[i], top: i.to_f64() * 28.0, height: 20.0, base: 15.0 } for i in 0..starts.len()]
+    let (answers, rules) = beside(rows, starts, lines, 400.0, 3.6)
+    assert answers == [
+        Beside { line: 0, text: "1", strong: false, top: 0.0, height: 20.0, base: 15.0 }
+        Beside { line: 3, text: "3", strong: true, top: 84.0, height: 20.0, base: 15.0 }
+    ]
+    assert rules == [(22.0, 67.0), (411.0, 80.0)]
+}
+
+test "a tip stands above its name, under it at the top, and never over the answers" {
+    let name = Spot { x: 50.0, y: 100.0, width: 30.0, height: 18.0 }
+    assert tip_place(name, 80.0, 24.0, 400.0, 0.0) == Spot { x: 50.0, y: 73.0, width: 80.0, height: 24.0 }
+    assert tip_place(name, 80.0, 24.0, 400.0, 90.0) == Spot { x: 50.0, y: 121.0, width: 80.0, height: 24.0 }
+    assert tip_place(Spot { x: 350.0, ..name }, 80.0, 24.0, 400.0, 0.0).x == 302.0
+    // Wider than the text: from the left edge of the text.
+    assert tip_place(name, 900.0, 24.0, 400.0, 0.0).x == SHEET_LEFT
+}
+
+test "a stretch of a line that no longer fits the text is left out" {
+    assert stretch_in(10, 2, 3, 20) == .Some(Range { start: 12, count: 3 })
+    assert stretch_in(10, 7, 3, 20) == .Some(Range { start: 17, count: 3 })
+    assert stretch_in(10, 8, 3, 20) == .None
+    assert stretch_in(30, 0, 1, 20) == .None
+    assert stretch_in(10, 2, 0, 20) == .None
+    assert stretch_in(10, 18_446_744_073_709_551_615, 3, 20) == .None
+}

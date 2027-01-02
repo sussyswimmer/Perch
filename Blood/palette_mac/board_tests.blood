@@ -1,0 +1,106 @@
+/// The guards of the clipboard. The tests against macOS use boards of their own, never the one the
+/// person copies to.
+namespace palette_mac
+
+test "text with a mark of a password manager is not read, nor the text beside files" {
+    let reads: i64 = 0
+    for mark in mac_screen.marks_for_snippets() {
+        let seen = seen_board(4, ["public.utf8-plain-text", mark.clone()], false, { =>
+            reads += 1
+            .Some("read")
+        })
+        assert seen == palette.Board { count: 4, text: .None, files: false, secret: true }
+    }
+    let files = seen_board(5, ["public.file-url"], true, { =>
+        reads += 1
+        .Some("read")
+    })
+    assert files.text is .None && files.files && !files.secret && reads == 0
+    assert seen_board(6, ["public.utf8-plain-text"], false, { || .Some("plain") }) == palette.Board { count: 6, text: .Some("plain"), files: false, secret: false }
+}
+
+/// `there` is the text that is copied now.
+priv fn may(asked: i64, now: i64, there: Option<str>) -> bool { may_replace(asked, now, "https://a.example/x", { || there.clone() }) }
+
+test "a link is put only in the place of what was looked at, or of the same link when that was asked for" {
+    let same = Option.Some("https://a.example/x?utm_source=b")
+    assert may(7, 7, same) && !may(7, 8, same) && !may(8, 7, same)
+    assert may(-1, 7, same) && !may(0, 7, same)
+    // What was copied since the person asked stays.
+    assert !may(-1, 7, .Some("something new")) && !may(-1, 7, .Some("https://b.example/y?utm_source=b")) && !may(-1, 7, .None)
+}
+
+test "a secret that is pasted as plain text keeps its marks" {
+    assert marks_kept(["public.utf8-plain-text", "public.rtf"]).is_empty()
+    for mark in mac_screen.marks_for_history() { assert marks_kept(["public.utf8-plain-text", mark.clone()]) == [mark.clone()] }
+}
+
+priv const OURS: str = "dev.perch.test.palette"
+
+priv fn put(text: str, marks: Vec<str>) -> i64 needs { mac_screen.Work } { mac_screen.put_text(.Named(OURS), text, mac_screen.Putting { marks: marks.clone() }) ?? -1 }
+
+@target(os: "macos")
+test "the board changes only while its count is the one that was asked about" {
+    provide { mac_screen.Work } {
+        let count = put("first", [])
+        assert replace(.Named(OURS), "second", count - 1) is .None && mac_screen.board_text(.Named(OURS)) == .Some("first")
+        assert replace(.Named(OURS), "second", count) is .Some(now) && now > count && mac_screen.board_text(.Named(OURS)) == .Some("second")
+        assert clear(.Named(OURS), count) is .None && mac_screen.board_text(.Named(OURS)) == .Some("second")
+        assert clear(.Named(OURS), mac_screen.board_count(.Named(OURS))) is .Some(_) && mac_screen.board_text(.Named(OURS)) is .None
+        mac_screen.end_board(.Named(OURS))
+    }
+}
+
+@target(os: "macos")
+test "a secret is neither shown nor handed on" {
+    provide { mac_screen.Work } {
+        let _ = put("hidden words", [launcher.CONCEALED])
+        assert copied(.Named(OURS)) == "" && look(.Named(OURS), -1, true).secret && look(.Named(OURS), -1, true).text is .None
+        let count = put("plain words", [])
+        assert copied(.Named(OURS)) == "plain words" && look(.Named(OURS), count - 1, true).text == .Some("plain words")
+        // What was looked at before is not read again, and nothing is read for the clock alone.
+        for seen in [look(.Named(OURS), count, true), look(.Named(OURS), -1, false)] { assert seen.text is .None && seen.count == count && !seen.secret }
+        mac_screen.end_board(.Named(OURS))
+    }
+}
+
+/// The keys go out, and the other app sees what is on the clipboard then.
+priv fn looked(mut during: Vec<str>) -> bool needs { mac_screen.Work } {
+    during = mac_screen.board_types(.Named(OURS))
+    true
+}
+
+priv fn counted(mut n: i64) -> bool {
+    n += 1
+    true
+}
+
+@target(os: "macos")
+test "what was copied comes back after pasting as plain text, unless something new was copied" {
+    provide { mac_screen.Work, mac_input.Threads } {
+        let rich = mac_screen.Form { kind: "dev.perch.test.form", bytes: [1, 2, 3] }
+        let words = mac_screen.Form { kind: "public.utf8-plain-text", bytes: std.bytes.of_str("words") }
+        let _ = mac_screen.put_forms(.Named(OURS), [rich, words], mac_screen.Putting { marks: [] })
+        let during: Vec<str> = []
+        let told: i64 = 0
+        assert paste_plain(.Named(OURS), { || looked(mut during) }, { _ => told += 1 }) == .Pasted
+        assert told == 2 && !during.any({ t => t == "dev.perch.test.form" })
+        assert mac_screen.board_types(.Named(OURS)).any({ t => t == "dev.perch.test.form" }) && mac_screen.board_text(.Named(OURS)) == .Some("words")
+        told = 0
+        assert paste_plain(.Named(OURS), { || put("news", []) >= 0 }, { _ => told += 1 }) == .Pasted
+        assert told == 1 && mac_screen.board_text(.Named(OURS)) == .Some("news")
+        let _ = mac_screen.clear_board(.Named(OURS))
+        let _ = put("hidden words", [launcher.CONCEALED])
+        assert paste_plain(.Named(OURS), { || looked(mut during) }, { _ => {} }) == .Pasted
+        assert during.contains(launcher.CONCEALED) && mac_screen.board_types(.Named(OURS)).contains(launcher.CONCEALED)
+        // Another app is in front: the plain text stays, and a secret stays one.
+        told = 0
+        assert paste_plain(.Named(OURS), { || false }, { _ => told += 1 }) == .Left && told == 1
+        assert mac_screen.board_text(.Named(OURS)) == .Some("hidden words") && mac_screen.board_types(.Named(OURS)).contains(launcher.CONCEALED)
+        let _ = mac_screen.clear_board(.Named(OURS))
+        let pressed: i64 = 0
+        told = 0
+        assert paste_plain(.Named(OURS), { || counted(mut pressed) }, { _ => told += 1 }) == .Nothing && told == 0 && pressed == 0
+        mac_screen.end_board(.Named(OURS))
+    }
+}

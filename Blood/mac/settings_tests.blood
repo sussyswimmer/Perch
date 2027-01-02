@@ -1,0 +1,57 @@
+/// Settings and apps, asked of a real Mac.
+namespace mac
+
+@target(os: "macos")
+test "every kind of setting is saved and read again" {
+    provide { Defaults, Kinds, Value, Text } {
+        let domain = "dev.perch.blood-settings-test"
+        let into = defaults(domain)
+        let t = prefs.Table.new()
+        t.set_flag(prefs.MAGNIFY, false)
+        t.set_number(prefs.MAGNIFY_SCALE, 2.0)
+        t.put("count", .Whole { value: 7 })
+        t.put("name", .Word { text: "Cá" })
+        t.put("list", .Words { texts: ["a", "b"] })
+        t.put("pairs", .Pairs { pairs: [("k", "v")] })
+        t.put("data", .Bytes { bytes: [1u8, 0u8] })
+        t.put("counts", .Counts { counts: [("k", 3)] })
+        // A number that happens to be whole stays what it was written as.
+        t.put("amounts", .Amounts { amounts: [("k", 3.0)] })
+        save_settings(into, mut t)
+        let back = load_settings(domain)
+        for key in ["count", "name", "list", "pairs", "data", "counts", "amounts"] { assert back.saved(key) == t.saved(key) }
+        assert !back.flag(prefs.MAGNIFY)
+        assert back.number(prefs.MAGNIFY_SCALE) == 2.0
+        back.forget("count")
+        save_settings(into, mut back)
+        assert !load_settings(domain).has("count")
+        if ns(domain) is .Some(name) { Defaults.drop_all(Defaults.standard(Defaults.cls()), name) }
+    }
+}
+
+@target(os: "macos")
+test "an app on disk gives its name and identifier" {
+    provide { Apps, Text } {
+        assert shown_name("/System/Applications/TextEdit.app") == "TextEdit"
+        assert bundle_id_of("/System/Applications/TextEdit.app") == "com.apple.TextEdit"
+        assert bundle_id_of("/etc") == ""
+    }
+}
+
+@target(os: "macos")
+test "an app that is gone says so, and one that is there opens" {
+    provide { Apps, Value, Text, Pipe, Workspace, std.sys.Clock = std.sys.Clock.Live, objc.BlockSys, objc.BlockRuntime = objc.DarwinBlockRuntime } {
+        let box = Inbox.open()?
+        assert open_app("/Applications/No Such App.app", "", 1, box) == .Some("It was moved or deleted")
+        assert open_app("/Applications/Moved.app", "com.apple.TextEdit", 2, box) is .None
+        let note = Note {}
+        for _ in 0..600 {
+            if box.take() is .Some(n) { note = n; break }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+        assert note.kind == .Opened && note.tag == 2
+        assert why_not(note) is .None
+        assert running_apps().any({ app => app.bundle_id == "com.apple.TextEdit" })
+        box.close()
+    }
+}

@@ -1,0 +1,33 @@
+/// A few fields to fill in, in place of the list.
+namespace palette
+
+fn State.form_page(s: State, form: launcher.Form, b: Beside, w: world.World, mut v: ui.View<Msg>) {
+    // For when the cursor is in none of the fields.
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Enter, ui.Mods { cmd: true }, .Submit)
+    // The id of the form is in no key: the field has to be found when it should take the keys.
+    v.scroll("form", ui.Box { w: pt(WIDE), h: .Fill, pad: ui.Insets { left: (WIDE - 536.0) / 2.0, top: BAR + RULE + 26.0, right: 0.0, bottom: FOOT + 26.0 } }) { mut v =>
+        v.col("rows", ui.Box { w: .Hug, h: .Hug, gap: 16.0 }) { mut v =>
+            for f in form.fields {
+                let id = f.id.clone()
+                v.row("row $id", ui.Box { w: .Hug, h: .Hug, gap: 16.0 }) { mut v =>
+                    v.row("name", ui.Box { w: pt(120.0), h: pt(35.0), align: .Center, justify: .End }) { mut v => film.words(mut v, "text", f.label, 13.5, film.GROUND, film.SECONDARY); v.decorative() }
+                    let well = film.WELL
+                    let look = ui.Style {
+                        bg: .Some(well.fill()), radius: film.RADIUS_M, squircle: true, border_w: 1.0, border: .Some(well.white(film.HAIRLINE)), pressed_border: .Some(well.ink(film.INK, 0.6))
+                        pad: ui.Insets.xy(12.0, 0.0), font: film.type_of(14.0), caret_ink: .Some(film.paint(film.INK)), color: .Some(if f.value == "" { well.white(film.LABEL) } else { film.paint(film.INK) })
+                    }
+                    v.field("field", if f.placeholder == "" { f.label.clone() } else { f.placeholder.clone() }, f.value, ui.FieldSpec { w: pt(400.0), h: pt(35.0), style: v.style(look) }, { move text => .FieldTyped { id: id.clone(), text: move text } })
+                    s.hear_keys(b, w, mut v)
+                    v.describe_label(f.label)
+                }
+            }
+            if form.error is .Some(error) {
+                v.row("error", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 136.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    film.symbol(mut v, "symbol", "exclamationmark.triangle.fill", 12.5, film.GROUND)
+                    film.words(mut v, "text", error, 12.5, film.GROUND)
+                }
+            }
+        }
+    }
+}

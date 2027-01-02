@@ -1,0 +1,87 @@
+/// What opens over the tiles and the card: how loud the player is, what comes next, and the background
+/// sounds.
+namespace music
+
+/// The list is 280 wide, and the space around it comes to that.
+pub const QUEUE_W: f64 = 304.0
+pub const SOUNDS_W: f64 = 280.0
+pub const SOUNDS_H: f64 = 106.0
+
+/// The height of a line of the queue with the space that follows, and of the label above them.
+const QUEUE_ROW: f64 = 34.0
+const QUEUE_HEAD: f64 = 18.0
+
+fn State.queue_height(s: State) -> f64 { 24.0 + QUEUE_HEAD + (if s.spotify.tracks.is_empty() { 16.0 } else { s.spotify.tracks.len().to_f64() * QUEUE_ROW - 4.0 }) }
+
+/// The size of the popover with the queue, which grows with it.
+pub fn State.queue_size(s: State) -> (f64, f64) { (QUEUE_W, s.queue_height()) }
+
+/// The inside of a popover of this feature.
+pub fn popover<M: std.Storable>(name: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    if name == VOLUME || name == CARD_VOLUME { tracks.volume(mut v, s.now(w), film.GROUND, { move a => wrap(.Act { at: CARD, act: move a }) }) }
+    if name == QUEUE { v.col("queue", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0) }) { mut v => queue_list(s, mut v, 280.0, { move m => wrap(move m) }) } }
+    if name == SOUNDS_PANEL { sounds_panel(p, mut v, { move m => wrap(move m) }) }
+}
+
+/// What Spotify plays next. A click on a track skips to it. It also stands at the side of the full-screen
+/// player.
+pub fn queue_list<M: std.Storable>(s: State, mut v: ui.View<M>, room: f32, wrap: |move Msg| -> M) {
+    v.col("list", ui.Box { w: .Fixed { pt: room }, gap: 4.0 }) { mut v =>
+        film.label(mut v, "head", "Up next", film.GROUND)
+        if s.spotify.tracks.is_empty() { film.words(mut v, "nothing", "Nothing queued", 12.0, film.GROUND, film.SECONDARY) }
+        for i in 0u64..s.spotify.tracks.len() {
+            let track = s.spotify.tracks[i].clone()
+            let (name, artist) = (film.fitted(mut v, track.name, 12.5, .Semibold, room), film.fitted(mut v, track.artist, 11.0, .Regular, room))
+            let g = v.open_col_ix(i, ui.Box { w: .Fixed { pt: room }, h: .Hug })
+            film.words(mut v, "name", name, 12.5, film.GROUND, 1.0, .Semibold)
+            film.words(mut v, "artist", artist, 11.0, film.GROUND, film.SECONDARY)
+            v.end(move g)
+            v.on_click(wrap(.Skip { id: track.id.clone() }))
+            v.describe_label("${track.name}, ${track.artist}")
+            film.tip(mut v, "Skip to this track")
+        }
+    }
+}
+
+/// The choice of a background sound, and how loud it is.
+priv fn sounds_panel<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    let chosen = Sound.of(p.word(prefs.AMBIENCE_KIND))
+    let names: Vec<str> = [one.title() for one in SOUNDS]
+    v.col("sounds", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        film.label(mut v, "head", "Background Sound", film.GROUND)
+        film.segments(mut v, "kind", "Sound", names, SOUNDS.find_index({ one => one == chosen }) ?? 0, film.GROUND, { i => wrap(.Choose(SOUNDS[i])) }, film.Fit { height: 24.0 })
+        v.row("level", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            film.symbol(mut v, "less", "speaker.fill", 13.0, film.GROUND, film.SECONDARY)
+            film.slider(mut v, "volume", "Volume", p.number(prefs.AMBIENCE_VOLUME), film.GROUND, film.Scale { w: 202.0 }, { x => wrap(.Set(prefs.number(prefs.AMBIENCE_VOLUME, x))) })
+            film.symbol(mut v, "more", "speaker.wave.3.fill", 13.0, film.GROUND, film.SECONDARY)
+        }
+    }
+}
+
+/// What was heard in a week, for the side of the full-screen player. It stands on a pane of the caller's.
+pub fn week_panel<M: std.Storable>(s: State, last: bool, mut v: ui.View<M>, room: f32, pick: |bool| -> M) {
+    let week = if last { s.last_week.clone() } else { s.this_week.clone() }
+    let names: [str; 2] = ["This week", "Last week"]
+    v.col("week", ui.Box { w: .Fixed { pt: room }, gap: 6.0 }) { mut v =>
+        film.segments(mut v, "which", "Week", names, if last { 1 } else { 0 }, film.GROUND, { i => pick(i == 1) })
+        film.heading(mut v, "total", "${span(week.total)} listened", 22.0)
+        ranking(mut v, "artists", "Top artists", week.artists, room)
+        ranking(mut v, "tracks", "Top tracks", week.tracks, room)
+    }
+}
+
+priv fn ranking<M: std.Storable>(mut v: ui.View<M>, key: str, title: str, rows: Vec<Heard>, room: f32) {
+    v.col(key, ui.Box { w: .Fixed { pt: room }, gap: 2.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+        film.label(mut v, "head", title, film.GROUND)
+        if rows.is_empty() { film.words(mut v, "nothing", "Nothing yet", 12.0, film.GROUND, film.SECONDARY) }
+        for i in 0u64..rows.len() {
+            let time = span(rows[i].seconds)
+            let left = room - v.measure_text(time, film.type_of(11.0, .Regular)) - 10.0
+            let name = film.fitted(mut v, "${i + 1}  ${rows[i].name}", 12.5, .Medium, left)
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                film.words(mut v, "name", name, 12.5, film.GROUND, 1.0, .Medium)
+                film.number(mut v, "time", time, 11.0, film.GROUND, film.SECONDARY)
+            }
+        }
+    }
+}

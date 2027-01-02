@@ -1,0 +1,19 @@
+/// Bringing a part of a scrolling box into sight. `ui` lets a host move such a box; the window runner
+/// has no call for it, so this is ours.
+namespace runner
+
+/// A place below the end of every box: `scroll_to` with it goes to the end.
+pub const END: f64 = 1000000.0
+
+/// Moves the scrolling box `box` of a window no farther than it takes to show its content from `top` to
+/// `bottom`. False while the window or the box is not there.
+pub fn Runner.scroll_to<WinId: std.Eq, Msg>(mut r: runner.Runner<WinId, Msg>, id: WinId, box: ui.Id, top: f64, bottom: f64) -> bool {
+    let .Some(at) = find_live(r, id) else { return false }
+    let .Some(place) = r.live[at].session.scene.rect_of(box) else { return false }
+    let (from, high) = (r.live[at].session.scene.scroll_of(box).to_f64(), place.h.to_f64())
+    let to = if top < from { std.f64.max(top, 0.0) } else if bottom > from + high { std.f64.max(bottom - high, 0.0) } else { return true }
+    // What was written since the last frame counts for where the box ends.
+    r.live[at].session.invalidate()
+    let now = runner.Runner.now_ns(r)
+    r.live[at].session.scene.set_host_scroll(box, to.to_f32(), .Settled, now)
+}

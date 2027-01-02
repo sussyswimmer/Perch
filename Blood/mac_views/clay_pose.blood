@@ -1,0 +1,191 @@
+/// The clay arrival, worked out from the time alone: where every piece is at a moment.
+/// `clay.blood` builds the pieces and moves them there.
+///
+/// A puffy clay envelope is tossed out of the notch onto the screen, as if the screen were a table
+/// seen from above. It lands with a squash, its seal pops, the flap swings open and the picture, a
+/// thick clay tile, comes up out of it and is held up while the envelope slides away.
+namespace mac_views
+
+/// How long the clay arrival lasts, in seconds.
+pub const CLAY_LENGTH: f64 = 4.2
+/// When the tile is up and held, and the words can show under it.
+pub const CLAY_HELD: f64 = 2.32
+
+/// The envelope, in units.
+const CLAY_WIDE: f64 = 300.0
+const CLAY_TALL: f64 = 200.0
+const CLAY_LAND: f64 = 0.68
+const CRUMBS: u64 = 11
+
+/// A point, a size or three angles, the way SceneKit takes them.
+@repr(C) @derive(Copy, Eq, Show)
+struct Three { x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0 }
+
+fn same(v: f64) -> Three { Three { x: v, y: v, z: v } }
+
+/// Where a piece is, how it is turned, how large it is, and whether it is there at all.
+@derive(Copy, Eq, Show)
+struct Pose { at: Three = Three {}, turn: Three = Three {}, size: Three = Three { x: 1.0, y: 1.0, z: 1.0 }, hidden: bool = false }
+
+struct ClayPose {
+    envelope: Pose
+    squash: Three
+    seal: Pose
+    /// How far the flap is open, as an angle.
+    flap: f64
+    card: Pose
+    crumbs: Vec<Pose>
+    /// How dark and how soft the shadow on the table is.
+    shade: f64
+    blur: f64
+}
+
+/// A crumb of clay: its size and where it is thrown, in units.
+@derive(Copy)
+struct Crumb { size: f64, x: f64, y: f64, z: f64 }
+
+fn crumb(i: u64) -> Crumb {
+    let angle = i.to_f64() / 11.0 * 2.0 * std.f64.PI + ((i * 13) % 5).to_f64() * 0.12
+    let reach = 50.0 + ((i * 29) % 7).to_f64() * 14.0
+    Crumb {
+        size: 7.0 + ((i * 7) % 5).to_f64() * 2.2
+        x: angle.cos() * reach
+        y: angle.sin() * reach * 0.8
+        z: 70.0 + ((i * 31) % 5).to_f64() * 18.0
+    }
+}
+
+/// Everything at `t` seconds from the start.
+fn clay_pose(s: Stage, t: f64) -> ClayPose {
+    let (envelope, squash) = tossed(s, t)
+    let card = card_pose(s, t)
+    // The seal pops off, then the flap swings open over the top.
+    let pop = clamp01((t - 1.0) / 0.22)
+    let swell = if pop < 0.35 { 1.0 + 0.25 * smooth(pop / 0.35) } else { 1.25 * (1.0 - smooth((pop - 0.35) / 0.65)) }
+    // The higher a thing is over the table, the fainter and softer its shadow.
+    let high = (if envelope.hidden { 0.0 } else { envelope.at.z * envelope.size.x }).max(if card.hidden { 0.0 } else { card.at.z - 40.0 * s.u })
+    let up = clamp01(high / (320.0 * s.u))
+    ClayPose {
+        envelope, squash, card
+        seal: Pose { size: same(swell), hidden: pop >= 1.0 }
+        flap: sprung(t - 1.12, 0.55, 13.0) * std.f64.PI * 0.97
+        crumbs: [crumb_pose(s, i, t) for i in 0..CRUMBS]
+        shade: 0.48 * (1.0 - 0.55 * up)
+        blur: 22.0 + 46.0 * up
+    }
+}
+
+/// Where the envelope lies: a little below where the picture will be held.
+fn ground(s: Stage) -> (f64, f64) { (s.rest_x, s.rest_y - 30.0 * s.u) }
+
+/// Thrown out of the notch, up toward the eye and down onto the table, turning as it goes; then it
+/// hops once, settles, and slides away when it is empty. Also how it is pressed.
+fn tossed(s: Stage, t: f64) -> (Pose, Three) {
+    let (gx, gy) = ground(s)
+    let p = clamp01((t - 0.06) / (CLAY_LAND - 0.06))
+    let (sx, sy) = (s.notch_x, s.notch_y - 30.0 * s.u)
+    let x = sx + (gx - sx) * smooth(p) + (p * std.f64.PI).sin() * 70.0 * s.u
+    let y = sy + (gy - sy) * (1.0 - (1.0 - p).pow(1.6))
+    let z = (p * std.f64.PI).sin() * 330.0 * s.u * (1.0 - p * 0.25)
+    let left = 1.0 - p
+    let turn = Three { x: left * left * -1.9, y: left * 0.5, z: left * left * 0.9 }
+    let squash = same(1.0)
+    if t > CLAY_LAND {
+        let after = t - CLAY_LAND
+        let thud = pressed(after)
+        z += hop(after, 26.0 * s.u, 0.3)
+        squash = Three { x: 1.0 + 0.1 * thud, y: 1.0 + 0.07 * thud, z: 1.0 - 0.42 * thud }
+        turn = Three {}
+    }
+    let away = smooth(clamp01((t - 1.85) / 0.55))
+    if away > 0.0 {
+        y -= away * away * (gy + CLAY_TALL * s.u * 1.4)
+        x += away * 40.0 * s.u
+        turn = Three { z: turn.z + away * 0.35, ..turn }
+    }
+    let grow = 0.18 + 0.82 * smooth(clamp01(p / 0.4))
+    (Pose { at: Three { x, y, z }, turn, size: same(grow), hidden: t < 0.06 || away >= 1.0 }, squash)
+}
+
+/// How flat it is pressed after it lands: at once, then it springs back past round and settles.
+fn pressed(t: f64) -> f64 {
+    let first = if t < 0.07 { (t / 0.07 * std.f64.PI / 2.0).sin() } else { (-(t - 0.07) * 9.0).exp() * ((t - 0.07) * 24.0).cos() }
+    let second = if t > 0.3 { 0.35 * (-(t - 0.3) * 12.0).exp() * (((t - 0.3) / 0.06).min(1.0) * std.f64.PI / 2.0).sin() } else { 0.0 }
+    first + second
+}
+
+/// One small hop after the landing.
+fn hop(t: f64, height: f64, lasting: f64) -> f64 {
+    let start = 0.06
+    if t <= start || t >= start + lasting { return 0.0 }
+    let q = (t - start) / lasting
+    height * 4.0 * q * (1.0 - q)
+}
+
+/// Thrown up from the edges as the envelope lands, the crumbs fall back and are gone.
+fn crumb_pose(s: Stage, i: u64, t: f64) -> Pose {
+    let c = crumb(i)
+    let after = t - (CLAY_LAND + (i % 4).to_f64() * 0.02)
+    if after < 0.0 { return Pose { hidden: true } }
+    let q = (after / 0.5).min(1.0)
+    let spread = 1.0 - (1.0 - q) * (1.0 - q)
+    // Out from under the edge of the envelope, the side it is thrown toward.
+    let rim_x = c.x / c.x.abs().max(c.y.abs() * 1.5) * CLAY_WIDE * 0.5
+    let rim_y = c.y / (c.x.abs() / 1.5).max(c.y.abs()) * CLAY_TALL * 0.5
+    let (gx, gy) = ground(s)
+    let fade = if after < 0.62 { 1.0 } else { (1.0 - (after - 0.62) / 0.3).max(0.0) }
+    Pose {
+        at: Three {
+            x: gx + (rim_x + c.x * spread) * s.u
+            y: gy + (rim_y + c.y * spread) * s.u
+            z: (c.z * 4.0 * q * (1.0 - q) * s.u).max(c.size * s.u)
+        }
+        size: same(fade)
+        hidden: after > 0.95
+    }
+}
+
+/// The card: inside until the flap is open, then up out of the pocket, then up to the eye and down
+/// to where it is held; at the end up toward the eye and into the notch.
+fn card_pose(s: Stage, t: f64) -> Pose {
+    let u = s.u
+    let (w, h) = (CLAY_WIDE * u, CLAY_TALL * u)
+    let (gx, gy) = ground(s)
+    let inside = (w * 0.84 / s.card_width).min(h * 0.86 / s.card_height)
+    let lift = clamp01((t - 1.72) / 0.6)
+    let eased = 1.0 - (1.0 - lift) * (1.0 - lift) * (1.0 - lift)
+    let py = gy - h * 0.04 + smooth(clamp01((t - 1.3) / 0.5)) * h * 0.62
+    let at = Three {
+        x: gx + (s.rest_x - gx) * eased
+        y: py + (s.rest_y - py) * eased
+        z: 31.0 * u + 25.0 * u * eased + (lift * std.f64.PI).sin() * 150.0 * u
+    }
+    let size = inside + (1.0 - inside) * eased
+    let arc = (lift * std.f64.PI).sin()
+    let turn = Three { x: -0.35 * arc, y: 0.12 * (lift * std.f64.PI * 2.0).sin(), z: -0.08 * arc }
+    // Held: it breathes.
+    if t > CLAY_HELD {
+        let held = t - CLAY_HELD
+        at = Three { z: at.z + (held * 3.4).sin() * 5.0 * u, ..at }
+        turn = Three { x: (held * 2.6).sin() * 0.025, y: (held * 2.1 + 1.0).sin() * 0.035 }
+        size *= 1.0 + 0.04 * (1.0 - sprung(held, 0.4, 16.0))
+    }
+    let gone = clamp01((t - s.leave) / 0.6)
+    let leaving = Pose { at, turn, size: same(size), hidden: t < 1.2 || gone >= 1.0 }
+    if gone > 0.0 { card_away(s, leaving, gone) } else { leaving }
+}
+
+fn card_away(s: Stage, p: Pose, gone: f64) -> Pose {
+    let back = smooth(clamp01(gone / 0.3))
+    let shoot = clamp01((gone - 0.2) / 0.8)
+    let e = shoot * shoot
+    let y = p.at.y - back * 18.0 * s.u
+    let size = p.size.x * (1.0 - 0.95 * e)
+    let stretch = if gone > 0.2 { 1.0 + 0.25 * (shoot * std.f64.PI).sin() } else { 1.0 }
+    Pose {
+        at: Three { x: p.at.x + (s.notch_x - p.at.x) * e, y: y + (s.notch_y - y) * e, z: p.at.z + back * 90.0 * s.u - e * 40.0 * s.u }
+        turn: Three { x: p.turn.x - 0.5 * e, ..p.turn }
+        size: Three { x: size / stretch.sqrt(), y: size * stretch, z: size }
+        hidden: p.hidden
+    }
+}

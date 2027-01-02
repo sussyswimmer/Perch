@@ -1,0 +1,38 @@
+/// The two keys that go from one Space to the next, in every app.
+namespace core
+
+const SPACE: str = "space."
+priv const LEFT: u32 = 123
+priv const RIGHT: u32 = 124
+
+/// What is held with the arrows, or nothing for no keys. With a single Space they would do nothing and
+/// still be taken away from every other app.
+fn space_mods(p: prefs.Table, spaces: u64) -> Option<u32> {
+    if spaces < 2 { return .None }
+    match p.word(prefs.SPACE_KEYS) {
+        "off" => .None
+        "controlOption" => .Some(launcher.CONTROL | launcher.OPTION)
+        "optionCommand" => .Some(launcher.OPTION | launcher.COMMAND)
+        "command" => .Some(launcher.COMMAND)
+        _ => .Some(launcher.CONTROL | launcher.COMMAND)
+    }
+}
+
+/// Gives the keys when there are others than before.
+fn State.tell_space_keys(mut s: State) {
+    let now = space_mods(s.prefs, s.dock.layout.spaces.len())
+    if now == s.told.space_keys { return }
+    s.told.space_keys = now
+    let none: Vec<settings.Wanted> = []
+    s.give_keys(SPACE, if now is .Some(mods) { [
+        settings.Wanted { id: "space.back", combo: launcher.Combo { code: LEFT, mods }, title: "Previous Space" }
+        settings.Wanted { id: "space.on", combo: launcher.Combo { code: RIGHT, mods }, title: "Next Space" }
+    ] } else { none })
+}
+
+/// Shows the Space so many further on. After the last one comes the first.
+fn State.turn_space(mut s: State, by: i64) needs { layout.Ids } {
+    let next = s.dock.layout.clone()
+    next.cycle(by)
+    s.to_dock(.Select(next.current))
+}

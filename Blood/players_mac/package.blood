@@ -1,0 +1,21 @@
+/// What the players and the sound of each app need of a Mac: the three windows, the desktop picture,
+/// the devices, and the taps on the apps' sound.
+Package {
+    name: "players_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "players", caps: [.Fs] }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    // The window library's own function has a stand-in in the tests.
+    ffi: Ffi { symbols: ["perch_players_key", "blood_mac_nswindow"] }
+}

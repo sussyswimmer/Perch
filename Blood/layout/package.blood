@@ -1,0 +1,3 @@
+/// What is in the dock: tiles in order, grouped into Spaces, each Space with its own look. Reads and
+/// writes the same `layout.json` as the Swift app. Nothing here touches the disk or the screen.
+Package { name: "layout", version: "0.1.0" }

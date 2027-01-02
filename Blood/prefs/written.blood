@@ -1,0 +1,37 @@
+/// Settings the dock writes itself, without a switch in Settings.
+namespace prefs
+
+pub const DID_FIRST_RUN: Flag = Flag { key: "didFirstRun", fallback: false }
+pub const FILM_MOVED: Flag = Flag { key: "film.lookMigrated", fallback: false }
+pub const SOFT_MOVED: Flag = Flag { key: "soft.lookMigrated", fallback: false }
+/// From before Spaces: read once, for the first layout.
+pub const SHOW_SHORTCUTS: Flag = Flag { key: "showShortcuts", fallback: false }
+pub const SHOW_SHELF: Flag = Flag { key: "showShelf", fallback: false }
+pub const SHOW_TRASH: Flag = Flag { key: "showTrash", fallback: true }
+pub const ICONS_ENABLED: Flag = Flag { key: "icons.enabled", fallback: true }
+pub const ICONS_MOTION: Flag = Flag { key: "icons.motion", fallback: true }
+pub const AMBIENCE_KIND: Word = Word { key: "ambience.kind", fallback: "rain" }
+pub const AMBIENCE_VOLUME: Number = Number { key: "ambience.volume", fallback: 0.5 }
+/// What the switch for Space keys turns back on.
+pub const SPACE_KEYS_LAST: Word = Word { key: "spaceKeys.last", fallback: "" }
+pub const SONG_THEME: Flag = Flag { key: "music.songTheme", fallback: false }
+/// True while the system Dock holds Perch's values.
+pub const DOCK_SAVED: Flag = Flag { key: "nativeDock.saved", fallback: false }
+/// Another tool had hidden the system Dock before Perch did.
+pub const DOCK_FOREIGN: Flag = Flag { key: "nativeDock.foreign", fallback: false }
+/// The user's own values. Empty for a value that was not set.
+pub const DOCK_AUTOHIDE: Word = Word { key: "nativeDock.autohide", fallback: "" }
+pub const DOCK_DELAY: Word = Word { key: "nativeDock.delay", fallback: "" }
+pub const DOCK_ORIENTATION: Word = Word { key: "nativeDock.orientation", fallback: "" }
+
+/// Read and written with `words` and `pairs`.
+pub const PINNED: str = "pinned"
+pub const SHORTCUT_NAMES: str = "shortcutNames"
+pub const CUSTOM_ICONS: str = "customIcons"
+pub const ICON_SOURCES: str = "icons.sources"
+pub const ICONS_IN_FINDER: str = "icons.inFinder"
+/// Read and written with `counts`.
+pub const LAUNCHER_USES: str = "launcher.uses"
+/// Read and written with `amounts`.
+pub const LAUNCHER_LAST: str = "launcher.last"
+pub const RATES_VALUES: str = "rates.values"

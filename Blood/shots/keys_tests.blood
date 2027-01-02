@@ -1,0 +1,55 @@
+namespace shots
+
+test "keys out of the box are those of macOS" {
+    let p = prefs.Table.new()
+    for (k, code) in [(Key.Full, 20u32), (Key.Area, 21u32), (Key.Picker, 23u32)] {
+        assert combo(p, k) == .Some(launcher.Combo.new(code, 768))
+        assert Key.of(k.name()) == .Some(k)
+    }
+    assert key_title(.Picker) == "Screenshot: Choose a mode"
+}
+
+test "keys are saved the way they always were" {
+    let p = prefs.Table.new()
+    // As the app before wrote them.
+    p.apply(prefs.json(SHOT_KEYS, "{\"combos\":{\"area\":{\"code\":0,\"mods\":2304}},\"cleared\":[\"full\"]}"))
+    assert combo(p, .Area) == .Some(launcher.Combo.new(0, 2304))
+    assert combo(p, .Full) is .None && combo(p, .Picker) == .Some(Key.Picker.usual())
+    p.apply(with_combo(p, .Full, .Some(launcher.Combo.new(1, 256))))
+    assert p.json(SHOT_KEYS) == .Some("{\"combos\":{\"area\":{\"code\":0,\"mods\":2304},\"full\":{\"code\":1,\"mods\":256}},\"cleared\":[]}")
+    p.apply(with_combo(p, .Area, .None))
+    assert combo(p, .Area) is .None && combo(p, .Full) == .Some(launcher.Combo.new(1, 256))
+}
+
+test "without the switch no key is taken" {
+    let p = prefs.Table.new()
+    assert hot_keys(p).all({ h => h.combo is .None })
+    p.set_flag(prefs.SHOTS_ENABLED, true)
+    assert [h.id.clone() for h in hot_keys(p) if h.combo is .Some(_)] == ["shot.full", "shot.area", "shot.picker"]
+}
+
+test "modes by name" {
+    assert [m.title() for m in MODES] == ["Area", "Window", "Full Screen", "Scrolling"]
+    assert Mode.of("scrolling") == .Some(.Scrolling) && Mode.of("text") is .None
+}
+
+test "a color in each form" {
+    let want = [
+        (ColorForm.Hex, "#3366CC"), (.Rgb, "rgb(51, 102, 204)"), (.Hsl, "hsl(220, 60%, 50%)"), (.Oklch, "oklch(53.2% 0.168 262.3)")
+        (.SwiftUI, "Color(red: 0.200, green: 0.400, blue: 0.800)"), (.AppKit, "NSColor(srgbRed: 0.200, green: 0.400, blue: 0.800, alpha: 1)")
+    ]
+    for (form, text) in want { assert color_text("#3366CC", form) == text }
+    assert color_text("#FFFFFF", .Oklch) == "oklch(100.0% 0.000 0.0)" && color_text("#808080", .Hsl) == "hsl(0, 0%, 50%)"
+    assert color_text("#FF0000", .Oklch) == "oklch(62.8% 0.258 29.2)" && color_text("#FF0080", .Hsl) == "hsl(330, 100%, 50%)"
+}
+
+test "the last colors: the newest first, each once, twelve at most" {
+    let p = prefs.Table.new()
+    for n in 10..24 { p.apply(with_color(p, "#0000${n}")) }
+    assert recent_colors(p).len() == 12 && recent_colors(p)[0] == "#000023"
+    p.apply(with_color(p, "#000015"))
+    assert recent_colors(p).len() == 12 && recent_colors(p)[0] == "#000015" && recent_colors(p)[11] == "#000012"
+    assert color_form(p) is .Hex
+    p.apply(with_form(.SwiftUI))
+    assert color_form(p) is .SwiftUI
+}

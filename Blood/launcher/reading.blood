@@ -1,0 +1,34 @@
+/// Text read out of pictures and off the screen: what is asked of the system and what Perch says.
+namespace launcher
+
+priv const WANTED: [str; 4] = ["en-US", "vi-VT", "zh-Hans", "zh-Hant"]
+
+/// The languages to read, of those this macOS reads. None when it did not say.
+pub fn reading_languages(known: Option<Vec<str>>) -> Vec<str> {
+    let list = known.clone() ?? ["en-US"]
+    let out = [w.clone() for w in WANTED if list.contains(w)]
+    if out.len() == 0 { ["en-US"] } else { out }
+}
+
+pub const GRAB_HINT: str = "Drag over text · Esc to cancel"
+/// The keys that start the box on the screen: ⌃⌥⌘ T.
+pub const GRAB_KEY: Combo = Combo { code: 17, mods: CONTROL | OPTION | COMMAND }
+pub const SCREEN_PRIVACY: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+
+/// A box smaller than this on either side is a click, and nothing is read.
+pub fn is_box(width: f64, height: f64) -> bool { width > 6.0 && height > 6.0 }
+
+/// The text to copy and what to say about it. Nothing is copied when no text was found.
+pub fn read_lines(lines: [str]) -> (Option<str>, Notice) {
+    if lines.len() == 0 { return (.None, notice("text.viewfinder", "No text found", "Nothing was copied")) }
+    (.Some(std.text.join(lines.to_vec(), "\n")), notice("text.viewfinder", "Copied ${lines.len()}${if lines.len() == 1 { " line" } else { " lines" }}", lines[0]))
+}
+
+/// Stays 7 seconds.
+pub fn needs_recording() -> Notice { notice("text.viewfinder", "Screen Recording needed", "Allow Perch in the window that opened, then quit and reopen Perch") }
+
+/// The screen could not be listed. Stays 6 seconds.
+pub fn no_screen() -> Notice { notice("text.viewfinder", "Could not read the screen", "Check Screen Recording for Perch, then reopen Perch") }
+
+/// No picture of the screen came back.
+pub fn no_picture() -> Notice { notice("text.viewfinder", "Could not read the screen", "Nothing was copied") }

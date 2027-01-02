@@ -1,0 +1,154 @@
+/// What the notes do through macOS. `Hands` is kept by the loop; `work` runs on a worker.
+///
+/// Every feature with services has a package like this one. The app calls `start` once, `keep` after
+/// every turn of the windows, `take` for each wish of the feature, `note` for each note with the
+/// feature's number on it, and `end` before Perch quits.
+namespace notes_mac
+
+pub layer Work = { std.sys.Fs }
+pub layer Loop = { mac_menus.All, mac_views.All, mac_input.All, std.sys.Fs, std.Unsafe }
+
+/// The name the window's place is kept under, as in the Swift app.
+const FRAME: str = "PerchNotes"
+/// The mark of the text view's notes.
+const PAPER: u32 = 1
+/// The mark of a change of the keyboard layout, and the name macOS tells it under.
+const LAYOUT: u32 = 2
+const LAYOUT_CHANGED: str = "com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"
+
+pub struct Hands {
+    /// The file was asked for.
+    read: bool = false
+    /// The open window, or 0. A window that was closed and opened again is another one.
+    host: u64 = 0
+    /// The window wants the front and the keys as soon as it shows.
+    wants_keys: bool = false
+    paper: Option<mac_views.Native> = Option.None
+    /// The text as the view has it.
+    text: str = ""
+    /// Hears Cmd-N while the text has the keys: then they do not come through the window library.
+    keys: Option<mac_input.Monitor> = Option.None
+    /// The key with the n while Cmd is down. Every layout has it where it likes.
+    add_key: u16 = mac_input.KEY_N
+    /// Hears when the person takes another layout.
+    layouts: Option<mac_menus.Watch> = Option.None
+}
+
+pub enum Job { Save { dir: str, json: str } }
+
+pub fn start(_p: prefs.Table, _w: world.World, _door: mac.Door, mut _out: mac.Out<notes.Msg, Job>) -> Hands { Hands {} }
+
+/// Brings what macOS shows in line with what the notes say. It does nothing when nothing changed.
+pub fn keep(mut h: Hands, s: notes.State, p: prefs.Table, w: world.World, door: mac.Door, host: |notes.Win| -> u64, mut out: mac.Out<notes.Msg, Job>) needs { Loop } {
+    if !s.loaded && !h.read && notes.is_on(p) {
+        h.read = true
+        out.heard.push(notes.load(w.dir, w.now().to_i64()))
+    }
+    let now = if s.open { host(.Pad) } else { 0 }
+    if now != h.host {
+        h.strip()
+        h.host = now
+        if now != 0 { h.dress(s.text(), w, door); out.heard.push(.Dressed) }
+    }
+    if h.host == 0 { out.again = s.open; return }
+    if h.paper is .Some(v) && s.text() != h.text {
+        h.text = s.text()
+        mac_views.set_paper(v, h.text)
+    }
+    if !h.wants_keys {
+        // `ui` takes the keys with every press on what it draws. Nothing there is typed into, so the text gets
+        // them back at once. Its find bar is a part of it and keeps them.
+        if h.paper is .Some(v) && !mac_views.focused(v) { let _ = mac_views.focus_paper(v) }
+        return
+    }
+    if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
+    h.wants_keys = false
+    let _ = mac_menus.front_with_keys(h.host)
+    if h.paper is .Some(v) { let _ = mac_views.focus_paper(v) }
+}
+
+pub fn take(mut h: Hands, ask: notes.Ask, _s: notes.State, _p: prefs.Table, w: world.World, _door: mac.Door, _host: |notes.Win| -> u64, mut out: mac.Out<notes.Msg, Job>) needs { Loop } {
+    match ask {
+        .Read => { h.read = false; out.again = true }
+        .Save { json } => out.jobs.push(.Save { dir: w.dir.clone(), json: json.clone() })
+        .Front => h.wants_keys = true
+        .Carry => { let _ = mac_menus.carry_window(h.host) }
+        // The app shows every menu and every notice.
+        .Menu(_) | .Shared(_) => {}
+    }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: notes.State, _w: world.World, door: mac.Door, mut out: mac.Out<notes.Msg, Job>) needs { Loop } {
+    if mac_input.heard(n) is .Some(.Watched { what, .. }) {
+        if adds_note(what, h.add_key, mac_menus.window_number(h.host)) { out.heard.push(.Add { text: "" }) }
+        return
+    }
+    if n.kind == .Job && n.tag == door.tag(LAYOUT) {
+        // Only that it came counts, but its text has to be let go.
+        let _ = mac_menus.heard(n)
+        h.hear_add(door)
+        return
+    }
+    if mac_views.heard(n) is .Some(one) && one.mark == door.tag(PAPER) && one.said == .Changed && h.paper is .Some(v) {
+        let text = mac_views.paper_text(v)
+        if text == h.text { return }
+        h.text = text.clone()
+        out.heard.push(.Type { text: move text })
+    }
+}
+
+/// Puts everything back. What is left to save was asked for before.
+pub fn end(mut h: Hands, _s: notes.State) needs { Loop } { h.strip(); h.host = 0 }
+
+pub fn work(job: Job, _door: mac.Door, tell: |move notes.Msg|) needs { Work } {
+    match job { .Save { dir, json } => tell(notes.save(dir, json)) }
+}
+
+/// Gives the new window its look, its place and its text.
+priv fn Hands.dress(mut h: Hands, text: str, w: world.World, door: mac.Door) needs { Loop } {
+    let _ = mac_menus.give_close_button(h.host)
+    let _ = mac_menus.set_spaces(h.host, mac_menus.ON_ALL_SPACES | mac_menus.WITH_FULL_SCREEN)
+    if !mac_menus.recall_frame(h.host, FRAME) {
+        let _ = mac_menus.set_frame(h.host, first_place(w))
+    }
+    let _ = mac_menus.remember_frame(h.host, FRAME)
+    h.text = text.clone()
+    h.paper = mac_views.paper(mac_views.PaperSpec { text: text.clone(), label: "Note" }, door.box, door.tag(PAPER))
+    if h.paper is .Some(v) {
+        let g = notes.Gaps {}
+        let _ = mac_views.put_between(h.host, v, mac_views.Gaps { left: g.left, top: g.top, right: g.right, bottom: g.bottom }, .Over)
+    }
+    h.hear_add(door)
+    h.layouts = .Some(mac_menus.listen(LAYOUT_CHANGED, door.tag(LAYOUT), door.box))
+}
+
+/// Listens for Cmd-N on the key that has the n now.
+priv fn Hands.hear_add(mut h: Hands, door: mac.Door) needs { Loop } {
+    if h.keys is .Some(m) { m.stop(); h.keys = .None }
+    let .Some(number) = mac_menus.window_number(h.host) else { return }
+    h.add_key = mac_input.key_for(mac_input.command_keys(), "n") ?? mac_input.KEY_N
+    h.keys = mac_input.watch_own([mac.KEY_DOWN], door.area.to_u8(), door.box, mac_input.Rule { keep: .Chord { code: h.add_key, held: mac_input.COMMAND }, window: number })
+}
+
+/// Whether a key that went down somewhere in Perch is Cmd-N in the window of the notes.
+fn adds_note(what: mac_input.Watch, add_key: u16, window: Option<i64>) -> bool {
+    what.code == add_key && what.held == mac_input.COMMAND && !what.again && window == .Some(what.window)
+}
+
+/// Near the upper right corner of the screen with the keys.
+fn first_place(w: world.World) -> mac_menus.Area {
+    let size = notes.SIZE
+    let room = w.key_display().visible
+    mac_menus.Area { x: room.right() - 390.0, y: room.far() - 460.0, width: size.w.to_f64(), height: size.h.to_f64() }
+}
+
+/// Takes back what `dress` gave.
+priv fn Hands.strip(mut h: Hands) needs { Loop } {
+    if h.keys is .Some(m) { m.stop() }
+    if h.layouts is .Some(l) { l.stop() }
+    if h.paper is .Some(v) { mac_views.remove(v) }
+    h.keys = .None
+    h.layouts = .None
+    h.paper = .None
+    h.text = ""
+}

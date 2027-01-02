@@ -1,0 +1,82 @@
+/// The notch, the players and what else the features put into the frames of Perch.
+namespace pictures
+
+/// A display whose camera housing is 200 wide, as on a MacBook Pro.
+fn housed() -> place.Display {
+    let all = place.Rect { w: 1512.0, h: 982.0 }
+    place.Display {
+        id: 1, name: "Built-in Display", frame: all, visible: place.Rect { h: 950.0, ..all }, safe_top: 32.0
+        left_of_notch: .Some(place.Rect { x: 0.0, y: 950.0, w: 656.0, h: 32.0 }), right_of_notch: .Some(place.Rect { x: 856.0, y: 950.0, w: 656.0, h: 32.0 })
+    }
+}
+
+/// Every feature with made-up content, and the notch open on a display with a camera housing. The
+/// full-screen player is away, as it would hide the notch.
+fn notched() -> core.State needs { layout.Ids } {
+    let s = filled([.DotClock, .Music, .Shelf])
+    s.world.displays = [housed()]
+    s.world.home = "/Users/you"
+    s.notch = notch.State.demo(s.world)
+    s.trays = trays.State.demo(NOW)
+    s.players = players.State { big: .None, ..players.State.demo(s.world) }
+    s.clips = clips.demo(s.world)
+    s.assistant = assistant.State.demo()
+    for flag in [prefs.CLIPS_ENABLED, prefs.SOUND_MIXER, settings.ICONS_ASSISTANTS] { s.prefs.apply(prefs.turn(flag, true)) }
+    tell(mut s, .Woken)
+    s
+}
+
+/// The notch closed, with each kind of notice, and open on each of its tabs.
+fn notches(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    let shut = notched()
+    shut.notch.open = []
+    good = draw(.Notch(.Panel(1)), "${dir}/notch_closed.png", mut shut) && good
+    for (name, said) in [
+        ("info", notch.Said.Info { symbol: "timer", title: "Time is up", detail: "Tea" })
+        ("charging", .Charging { percent: 64 }), ("volume", .Volume { level: 0.6 })
+        ("download", .Download { path: "/Users/you/Downloads/Poster.png", size: "2.4 MB" })
+    ] {
+        shut.notch.notice = .Some(notch.Notice { said: said.clone(), until: NOW + 60.0, number: 7 })
+        good = draw(.Notch(.Panel(1)), "${dir}/notch_${name}.png", mut shut) && good
+    }
+    for tab in [notch.Tab.Home, .Live, .Calendar, .Shelf, .Clips, .Timer] {
+        let s = notched()
+        s.notch.tab = tab
+        good = draw(.Notch(.Panel(1)), "${dir}/notch_${tab.id()}.png", mut s) && good
+    }
+    let s = notched()
+    s.notch.open = []
+    tell(mut s, .Notch(.Float(.Clips)))
+    draw(.Notch(.Loose), "${dir}/notch_loose.png", mut s) && good
+}
+
+/// The full-screen player, the one that floats, the card of the lock screen, the box that reads text, the two pages of the panel, and the panes of these features.
+fn frames(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    let s = notched()
+    s.players = players.State.demo(s.world)
+    for (name, win) in [("full", players.Win.Player), ("float", .Float), ("lock", .Lock)] { good = draw(.Players(win), "${dir}/player_${name}.png", mut s) && good }
+    s.clips.grab = .Some(clips.Grab {
+        hint: "Drag over text · Esc to cancel", display: housed(), start: .Some(place.Point { x: 400.0, y: 300.0 }), from: .Some(place.Point { x: 400.0, y: 300.0 }), to: place.Point { x: 760.0, y: 480.0 }
+    })
+    // The demo never opens this box: it would lie over the whole display.
+    s.world.demo = false
+    good = draw(.Clips(.Grab), "${dir}/clips_grab.png", mut s) && good
+    s.world.demo = true
+    s.clips.grab = .None
+    s.library = library.State.demo()
+    s.prefs.apply(prefs.word(prefs.PANEL_TAB, "tools"))
+    s.library.panel.page = .Some(.Media)
+    good = draw(.Library(.Panel), "${dir}/panel_media.png", mut s) && good
+    s.library.panel.page = .None
+    s.prefs.apply(prefs.word(prefs.PANEL_TAB, "mixer"))
+    good = draw(.Library(.Panel), "${dir}/panel_mixer.png", mut s) && good
+    s.library = library.State {}
+    s.settings = settings.State.demo()
+    for id in ["notch", "notices", "sound", "music", "clipboard", "icons"] {
+        s.settings.router.go(id)
+        good = draw(.Settings(.Window), "${dir}/settings_${id}.png", mut s) && good
+    }
+    good
+}

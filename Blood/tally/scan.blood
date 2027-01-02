@@ -1,0 +1,317 @@
+/// Numbers, words and signs of a line, read from left to right.
+namespace tally
+
+/// Reads what starts at a place and gives where the next thing starts.
+fn Reader.scan(mut r: Reader, e: Engine, names: Names, refs: [Option<Amount>], i: u64) -> u64 {
+    let code = r.code(i)
+    if code == MARK { return r.scan_reference(refs, i) }
+    if r.is_space(i) || code == ',' || code == ';' || code == '!' || code == '?' { return i + 1 }
+    // Quoted text is a comment: Boeing "747".
+    if is_quote(code) {
+        let j = i + 1
+        while j < r.end && !is_quote(r.code(j)) { j += 1 }
+        let stop = std.num.min(j + 1, r.end)
+        r.colour(i, stop, .Note)
+        return stop
+    }
+    if r.is_digit(i) {
+        if r.date_digits(e, i) is .Some(stop) { return stop }
+        return r.number(i)
+    }
+    if code == r.decimal && i + 1 < r.end && r.is_digit(i + 1) { return r.number(i) }
+    if is_money_sign(code) {
+        r.add(.Sign(code_of_sign(r.slice(i, i + 1)) ?? "USD"), i, i + 1)
+        return i + 1
+    }
+    if code == '#' {
+        let j = i + 1
+        while j < r.end && (r.is_letter(j) || r.is_digit(j) || r.code(j) == '_') { j += 1 }
+        if j > i + 1 {
+            r.colour(i, j, .Tag)
+            r.tags.push(r.low_slice(i + 1, j))
+        }
+        return j
+    }
+    if r.is_letter(i) {
+        if r.date_words(e, i) is .Some(stop) { return stop }
+        return r.word(names, i)
+    }
+    let op: Op = match code {
+        '°' | 'º' | 'µ' | '℃' | '℉' => return r.word(names, i)
+        '+' => .Plus
+        '-' | '–' => {
+            if r.hyphen(names, i) is .Some(stop) { return stop }
+            .Minus
+        }
+        '−' => .Minus
+        '*' => {
+            if i + 1 < r.end && r.code(i + 1) == '*' {
+                r.add(.Op(.Power), i, i + 2)
+                return i + 2
+            }
+            .Times
+        }
+        '×' | '·' | '∙' | '⋅' => .Times
+        '/' | '÷' => .Divide
+        '^' => .Power
+        '(' => .Open
+        ')' => .Close
+        '%' => {
+            r.add(.PercentSign, i, i + 1)
+            return i + 1
+        }
+        '=' => {
+            r.add(.Other, i, i + 1)
+            return i + 1
+        }
+        _ => return i + 1
+    }
+    r.add(.Op(op), i, i + 1)
+    i + 1
+}
+
+priv fn is_quote(code: u32) -> bool { code == '"' || code == '“' || code == '”' }
+
+fn Reader.scan_reference(mut r: Reader, refs: [Option<Amount>], i: u64) -> u64 {
+    let order: u64 = 0
+    for k in 0..i { if r.code(k) == MARK { order += 1 } }
+    let found: Option<Amount> = if order < refs.len() { refs[order].clone() } else { .None }
+    match found {
+        .Some(amount) => {
+            r.add(.Reference(amount), i, i + 1)
+            r.consumed.push(order)
+        }
+        .None => {
+            r.broken = true
+            r.add(.Other, i, i + 1)
+        }
+    }
+    r.colour(i, i + 1, .Reference)
+    i + 1
+}
+
+fn Reader.word(mut r: Reader, names: Names, i: u64) -> u64 {
+    let j = i + 1
+    while j < r.end && (r.is_letter(j) || r.is_digit(j) || is_word_sign(r.code(j))) { j += 1 }
+    // "US$$", "HK$$", "CN¥"
+    if j < r.end && (r.code(j) == '$' || r.code(j) == '¥') && code_of_sign(r.slice(i, j + 1)) is .Some(code) {
+        r.add(.Sign(code), i, j + 1)
+        return j + 1
+    }
+    if r.times_before(names, i, j) {
+        r.counted = true
+        r.add(.Op(.Times), i, i + 1)
+        return i + 1
+    }
+    let whole = r.compound(names, i, j)
+    r.add_word(i, whole)
+    whole
+}
+
+priv fn is_word_sign(code: u32) -> bool {
+    match code {
+        '°' | 'º' | '²' | '³' | 'µ' => true
+        _ => is_apostrophe(code)
+    }
+}
+
+/// Past the parts of a word with hyphens in it, from the end of its first part: "T-shirt",
+/// "check-in", "COVID-19", "and/or". The mark stays a minus or a division between two things that
+/// have a value: "rent-tax" with those names, "5km-3km".
+fn Reader.compound(r: Reader, names: Names, start: u64, stop: u64) -> u64 {
+    let from = start
+    let j = stop
+    while j + 1 < r.end && is_joint(r.code(j)) && (r.is_letter(j + 1) || r.is_digit(j + 1)) {
+        let left = r.slice(from, j)
+        let low = lowered(left)
+        let counted = from == start && r.follows_number(start)
+        // What a rate is for has a value too: "$$25/hour-20%", "$$50 per day-10%".
+        let under = from == start && r.follows_division(start)
+        // Only a share is taken from a rate: "$$20 per COVID-19 test" is no $$1.
+        let digits = j + 1
+        while digits < r.end && (r.is_digit(digits) || r.code(digits) == r.decimal) { digits += 1 }
+        let share = digits > j + 1 && digits < r.end && r.code(digits) == '%'
+        let slashed = under && r.code(start - 1) == '/'
+        let valued = names.ends(low)
+            || (counted || under && (slashed || share || r.is_letter(j + 1)))
+                && (is_known(left) || names.unit(low) is .Some(_) || left == "M" || left == "B")
+        if r.code(j) == '/' {
+            if !r.is_letter(j + 1) || valued || counted || measures(names, left) { return j }
+            if measures(names, r.low_slice(j + 1, r.letters_end(j + 1))) || names.starts(r.name_word(j + 1)) { return j }
+        } else if r.is_letter(j + 1) {
+            if valued {
+                let right = r.low_slice(j + 1, r.letters_end(j + 1))
+                if names.starts(r.name_word(j + 1)) || is_date_word(right) || Unit.is_named(right) { return j }
+            }
+        } else {
+            // "4 people-1" takes one away. "F-150" and "COVID-19" are names of things.
+            if valued || under && share || counted && !r.glyphs[from].is_upper() || has_meaning(left, low) { return j }
+        }
+        from = j + 1
+        j += 2
+        while j < r.end && (r.is_letter(j) || r.is_digit(j) || is_apostrophe(r.code(j)) || r.is_inner_mark(j)) { j += 1 }
+    }
+    j
+}
+
+priv fn is_joint(code: u32) -> bool { code == '-' || code == '–' || code == 0x2011 || code == '/' }
+
+/// A decimal or grouping mark between two digits.
+fn Reader.is_inner_mark(r: Reader, j: u64) -> bool {
+    (r.code(j) == r.decimal || r.code(j) == r.group) && r.is_digit(j - 1) && j + 1 < r.end && r.is_digit(j + 1)
+}
+
+/// Whether the last piece is a number and the word at a place comes right after it.
+fn Reader.follows_number(r: Reader, start: u64) -> bool {
+    if r.raws.is_empty() { return false }
+    let last = r.raws[r.raws.len() - 1]
+    last.piece is .Number(_, _) && (last.to == start || r.after_spaces(last.to) == start)
+}
+
+fn Reader.follows_division(r: Reader, start: u64) -> bool {
+    if r.raws.is_empty() { return false }
+    let last = r.raws[r.raws.len() - 1]
+    match last.piece {
+        .Op(.Divide) => last.to == start
+        .Word => op_word(last.low) == Option.Some(Op.Divide) && r.after_spaces(last.to) == start
+        _ => false
+    }
+}
+
+priv fn measures(names: Names, word: str) -> bool {
+    if Unit.is_named(word) { return true }
+    let low = lowered(word)
+    code_of_word(low) is .Some(_) || names.unit(low) is .Some(_)
+}
+
+/// A word of the parser or of money, which no number can be a part of.
+priv fn has_meaning(text: str, low: str) -> bool {
+    KEYWORDS.contains(low) || op_word(low) is .Some(_) || scale_word(low) is .Some(_) || is_percent_word(low)
+        || code_of_word(low) is .Some(_) || is_iso_code(text) || is_everyday_code(text)
+}
+
+/// "x3" after an amount is times three: "$$25 x3", "4 nights x3". Before one, or as part of a name
+/// ("BMW X5", "Windows 11 x64"), it is a word.
+fn Reader.times_before(r: Reader, names: Names, from: u64, to: u64) -> bool {
+    let small = r.code(from) == 'x'
+    if !(small || r.code(from) == 'X') || to - from < 2 || r.raws.is_empty() { return false }
+    for i in from + 1..to { if !r.is_digit(i) { return false } }
+    let low = r.low_slice(from, to)
+    if low == "x64" || low == "x86" { return false }
+    // "2 x4 lumber $$5": the price is still to come, so this is no more than the size of the lumber.
+    if !r.raws.any({ raw => raw.piece is .Sign(_) }) && r.glyphs[0..r.end].any({ glyph => is_money_sign(glyph.code) }) { return false }
+    let last = r.raws[r.raws.len() - 1]
+    if last.piece is .Number(_, _) { return true }
+    // "5 x x2", "10% of x2" with that name on the sheet.
+    if names.starts(low) { return false }
+    // "beer $$6 (x2)": the count is a remark there.
+    if last.piece is .Op(op) { return op == Op.Close }
+    if !small { return false }
+    // "$$45,000 2022 bmw x3": with two numbers it is not clear what there are three of.
+    let numbers: u64 = 0
+    for i in 0..r.raws.len() {
+        if r.raws[i].piece is .Op(_) { numbers = 0 }
+        if r.raws[i].piece is .Number(_, _) { numbers += 1 }
+    }
+    if numbers > 1 { return false }
+    r.raws.any({ raw => match raw.piece {
+        .Number(_, _) | .Reference(_) => true
+        .Word => names.ends(raw.low)
+        _ => false
+    } })
+}
+
+/// Digits as a number, with a dot for the decimal mark and perhaps an exponent.
+priv fn number_value(digits: str) -> Option<f64> {
+    try { .Some(std.num.parse_f64(digits)?) } catch { _ => .None }
+}
+
+fn Reader.number(mut r: Reader, i: u64) -> u64 {
+    let j = i
+    let digits = ""
+    let marked = false
+    while j < r.end {
+        let code = r.code(j)
+        if r.is_digit(j) {
+            digits.push_scalar(code)
+        } else if code == r.group && !marked && !digits.is_empty() && r.starts_group(j + 1) {
+        } else if code == r.decimal && !marked && j + 1 < r.end && r.is_digit(j + 1) {
+            digits.push(".")
+            marked = true
+        } else {
+            break
+        }
+        j += 1
+    }
+    // 1e3, 2.5E-4
+    if j < r.end && (r.code(j) == 'e' || r.code(j) == 'E') {
+        let k = j + 1
+        if k < r.end && (r.code(k) == '-' || r.code(k) == '+') { k += 1 }
+        let stop = r.digits_end(k)
+        if stop > k {
+            digits.push("e")
+            for at in j + 1..stop { digits.push_scalar(r.code(at)) }
+            j = stop
+        }
+    }
+    let .Some(value) = number_value(digits) else {
+        r.add(.Other, i, j)
+        return std.num.max(j, i + 1)
+    }
+    // Digits with a colon that are not a time of day (25:99): a run stops at them.
+    if j + 2 < r.end && r.code(j) == ':' && r.is_digit(j + 1) && r.is_digit(j + 2) {
+        let k = j + 3
+        while k < r.end && (r.is_letter(k) || r.is_digit(k) || r.code(k) == ':') { k += 1 }
+        r.add(.Other, i, k)
+        r.colour(i, k, .Number)
+        return k
+    }
+    // An ordinal (1st, 22nd) is a word.
+    let after_letters = r.letters_end(j)
+    if after_letters == j + 2 && is_ordinal(r.low_slice(j, after_letters)) {
+        r.colour(i, after_letters, .Word)
+        return after_letters
+    }
+    let form: Form = .Plain
+    if after_letters == j + 1 {
+        // Written on the number: 5k, $$386.8M, 2B, 10x. "3x4" is a product.
+        match r.code(j) {
+            'k' | 'K' => { value *= 1e3; j += 1 }
+            'M' => { value *= 1e6; j += 1 }
+            'B' => { value *= 1e9; j += 1 }
+            'x' | 'X' => {
+                if j + 1 < r.end && r.is_digit(j + 1) {
+                    r.add(.Number(value, .Plain), i, j)
+                    r.colour(i, j, .Number)
+                    r.add(.Op(.Times), j, j + 1)
+                    return j + 1
+                }
+                form = .Multiplier
+                j += 1
+            }
+            _ => {}
+        }
+    }
+    // 10% and 10 % are percentages. A % with a space before it and a number after is modulo: 21 % 5.
+    let gap = r.after_spaces(j)
+    if form == Form.Plain && gap < r.end && r.code(gap) == '%' {
+        let after = r.after_spaces(gap + 1)
+        if gap > j && after < r.end && (r.is_digit(after) || r.code(after) == '(') {
+            r.add(.Number(value, .Plain), i, j)
+            r.colour(i, j, .Number)
+            r.add(.Op(.Mod), gap, gap + 1)
+            return gap + 1
+        }
+        form = .Percent
+        value /= 100.0
+        j = gap + 1
+    }
+    r.add(.Number(value, form), i, j)
+    r.colour(i, j, .Number)
+    j
+}
+
+/// Whether exactly three digits stand at a place.
+fn Reader.starts_group(r: Reader, i: u64) -> bool {
+    i + 2 < r.end && r.is_digit(i) && r.is_digit(i + 1) && r.is_digit(i + 2) && !(i + 3 < r.end && r.is_digit(i + 3))
+}

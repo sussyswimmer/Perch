@@ -1,0 +1,181 @@
+/// Word from the stages to the features.
+///
+/// The stages run on the tap's own thread, where nothing of the app may be touched. What they have to
+/// say travels as a `mac.Note` through the inbox, and the loop reads it back with `heard`.
+namespace mac_input
+
+/// The two features that are spoken to while a key is held.
+@derive(Copy, Eq, Show)
+pub enum Talker { Dictation, Swoop }
+
+@derive(Copy, Eq, Show)
+pub enum TalkSaid { Pressed, Interrupted, Released, Enter, Cancel }
+
+@derive(Copy, Eq, Show)
+pub enum Said {
+    // In the next ones `code` is `KEY_Q` or `KEY_W`, wherever the keyboard has that letter.
+    /// ⌘Q (or ⌘W) is held. Show the sign for the time it takes, then ask `Taps.hold_over`.
+    HoldBegan { code: u16, serial: i64 }
+    /// The hold ended early, or one press was enough: hide the sign.
+    HoldEnded
+    /// The press was kept: say that ⇧⌘ is the way.
+    WantsShift { code: u16 }
+    /// The press was kept: say that a second one does it.
+    WantsSecond { code: u16 }
+    /// The trigger of the window ring went down. `hold` counts the holds.
+    RingPressed { hold: i64 }
+    RingKey { code: u16, shift: bool }
+    RingKeyUp { code: u16 }
+    RingClick { backwards: bool }
+    RingReleased { commit: bool }
+    RingCancelled
+    Talk { who: Talker, what: TalkSaid }
+    /// Someone typed or clicked while Swoop was at work. True for Esc.
+    HandSeen { escape: bool }
+    SwitchBegan { session: i64, backwards: bool }
+    /// One window on, or back.
+    SwitchStep { by: i64 }
+    /// One row down, or up.
+    SwitchRow { by: i64 }
+    SwitchCommitted
+    SwitchCancelled
+    SwitchCloseWindow
+    SwitchQuitApp
+    SwitchErase
+    /// A letter that narrows the list.
+    SwitchTyped { typed: Typed }
+    /// A snippet's trigger is complete: erase `erase` characters, then put in the text of the snippet
+    /// at `index` of the list that was given as `edition`. `Hits.take_back` erases, and knows by the number
+    /// `hit` whether it still may and what was typed since.
+    SnippetHit { index: i64, erase: i64, edition: i64, hit: i64 }
+    /// A play key for the chosen player: 16 play or pause, 17 and 19 next, 18 and 20 previous.
+    Media { key: i64 }
+    /// A play key went down, repeated or came up, and went on to the system. For keeping Music shut.
+    MediaSeen { key: i64 }
+    /// A key was pressed without ⌘ or ⌃.
+    KeyTyped
+    /// A tap of several fingers on the trackpad that stands for the middle button.
+    FingersTapped
+    /// macOS switched the tap off, and nothing held is remembered. It is on again, or cannot be: ask
+    /// `Taps.follow` now.
+    Missed
+    /// One of Perch's own hot keys.
+    HotKey { number: u32 }
+    /// A key, click or move a monitor was set for. `mark` is the monitor's own.
+    Watched { mark: u8, what: Watch }
+}
+
+/// The note mark of this package: every `Said` has one between this and `LAST_TAG`.
+pub const FIRST_TAG: u32 = 0x494E0000
+pub const LAST_TAG: u32 = 0x494E00FF
+
+priv fn yes(on: bool) -> i64 { if on { 1 } else { 0 } }
+
+priv fn talk_number(what: TalkSaid) -> i64 {
+    match what { .Pressed => 0, .Interrupted => 1, .Released => 2, .Enter => 3, .Cancel => 4 }
+}
+
+priv fn talk_said(n: i64) -> TalkSaid {
+    match n { 0 => .Pressed, 1 => .Interrupted, 2 => .Released, 3 => .Enter, _ => .Cancel }
+}
+
+/// Four units of text in one number. The switcher takes one letter, and no letter is longer.
+priv fn packed(t: Typed) -> i64 {
+    let out = 0u64
+    for i in 0..std.num.min(t.count, 4) { out |= t.units[i].to_u64() << (16 * i) }
+    out.cast_signed()
+}
+
+priv fn unpacked(n: i64) -> Typed {
+    let t = Typed {}
+    let left = n.cast_unsigned()
+    while left != 0 && t.count < 4 {
+        t.units[t.count] = (left & 0xFFFF).to_u16()
+        t.count += 1
+        left = left >> 16
+    }
+    t
+}
+
+/// What is said as a number and two details.
+priv fn parts(s: Said) -> (u32, i64, i64) {
+    match s {
+        .HoldBegan { code, serial } => (1, code.to_i64(), serial)
+        .HoldEnded => (2, 0, 0)
+        .WantsShift { code } => (3, code.to_i64(), 0)
+        .WantsSecond { code } => (4, code.to_i64(), 0)
+        .RingPressed { hold } => (5, hold, 0)
+        .RingKey { code, shift } => (6, code.to_i64(), yes(shift))
+        .RingKeyUp { code } => (7, code.to_i64(), 0)
+        .RingClick { backwards } => (8, yes(backwards), 0)
+        .RingReleased { commit } => (9, yes(commit), 0)
+        .RingCancelled => (10, 0, 0)
+        .Talk { who, what } => (11, yes(who == .Swoop), talk_number(what))
+        .HandSeen { escape } => (12, yes(escape), 0)
+        .SwitchBegan { session, backwards } => (13, session, yes(backwards))
+        .SwitchStep { by } => (14, by, 0)
+        .SwitchRow { by } => (15, by, 0)
+        .SwitchCommitted => (16, 0, 0)
+        .SwitchCancelled => (17, 0, 0)
+        .SwitchCloseWindow => (18, 0, 0)
+        .SwitchQuitApp => (19, 0, 0)
+        .SwitchErase => (20, 0, 0)
+        .SwitchTyped { typed } => (21, packed(typed), 0)
+        .SnippetHit { index, erase, edition, hit } => (22, hit << 32 | index & 0xFFFFFFFF, erase << 32 | edition & 0xFFFFFFFF)
+        .Media { key } => (23, key, 0)
+        .KeyTyped => (24, 0, 0)
+        .FingersTapped => (25, 0, 0)
+        .Missed => (26, 0, 0)
+        .HotKey { number } => (27, number.to_i64(), 0)
+        .Watched { mark, what } => (28, what.head() | mark.to_i64() << 56, what.tail())
+        .MediaSeen { key } => (29, key, 0)
+    }
+}
+
+/// What is said, as a note for the inbox.
+pub fn Said.note(s: Said) -> mac.Note {
+    let (n, a, b) = parts(s)
+    mac.Note { kind: .Job, tag: FIRST_TAG + n, a, b }
+}
+
+priv fn code_in(n: i64) -> u16 { (n & 0xFFFF).to_u16() }
+
+/// What a note of this package says. Nothing for any other note.
+pub fn heard(note: mac.Note) -> Option<Said> {
+    if note.kind != .Job || note.tag <= FIRST_TAG || note.tag > LAST_TAG { return .None }
+    let a = note.a
+    let b = note.b
+    let said: Said = match note.tag - FIRST_TAG {
+        1 => .HoldBegan { code: code_in(a), serial: b }
+        2 => .HoldEnded
+        3 => .WantsShift { code: code_in(a) }
+        4 => .WantsSecond { code: code_in(a) }
+        5 => .RingPressed { hold: a }
+        6 => .RingKey { code: code_in(a), shift: b != 0 }
+        7 => .RingKeyUp { code: code_in(a) }
+        8 => .RingClick { backwards: a != 0 }
+        9 => .RingReleased { commit: a != 0 }
+        10 => .RingCancelled
+        11 => .Talk { who: if a != 0 { .Swoop } else { .Dictation }, what: talk_said(b) }
+        12 => .HandSeen { escape: a != 0 }
+        13 => .SwitchBegan { session: a, backwards: b != 0 }
+        14 => .SwitchStep { by: a }
+        15 => .SwitchRow { by: a }
+        16 => .SwitchCommitted
+        17 => .SwitchCancelled
+        18 => .SwitchCloseWindow
+        19 => .SwitchQuitApp
+        20 => .SwitchErase
+        21 => .SwitchTyped { typed: unpacked(a) }
+        22 => .SnippetHit { index: a & 0xFFFFFFFF, erase: b >> 32, edition: b & 0xFFFFFFFF, hit: a >> 32 }
+        23 => .Media { key: a }
+        24 => .KeyTyped
+        25 => .FingersTapped
+        26 => .Missed
+        27 => .HotKey { number: (a & 0xFFFFFFFF).to_u32() }
+        28 => .Watched { mark: (a >> 56 & 0xFF).to_u8(), what: Watch.read(a, b) }
+        29 => .MediaSeen { key: a }
+        _ => return .None
+    }
+    .Some(said)
+}
