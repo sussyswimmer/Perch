@@ -17,7 +17,7 @@ Package {
         Dep { name: "windowing", caps: [.Fs] }
         Dep { name: "world", caps: [.Fs] }
     ]
-    // The first is the callback of the tap. The second is for the tests, which stand in for the window
-    // library.
-    ffi: Ffi { symbols: ["perch_windowing_event", "blood_mac_nswindow"] }
+    // The functions of the window server that bring one window forward are found by name. The next is the
+    // callback of the tap. The last is for the tests, which stand in for the window library.
+    ffi: Ffi { symbols: ["@indirect", "perch_windowing_event", "blood_mac_nswindow"] }
 }

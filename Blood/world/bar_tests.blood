@@ -32,6 +32,23 @@ test "a popover goes below a button that has no room above it" {
     assert tall.y + tall.h == 692.0
 }
 
+priv fn aim(by: Anchor, wide: f64, high: f64) -> Option<(f64, bool)> {
+    let w = on_screen()
+    w.popover_arrow(Popover { name: "x", by: by.clone(), rect: w.popover_place(by, wide, high)? }, 24.0)
+}
+
+test "the arrow of a popover points at what it hangs on" {
+    let w = on_screen()
+    assert aim(.Spot("a"), 100.0, 50.0) == .Some((50.0, false))
+    // The screen pushed the popover aside, and the arrow stays over the tile, whose middle is at 438.
+    assert aim(.Spot("a"), 1000.0, 50.0) == .Some((430.0, false))
+    // So near the corner that the arrow would stick out of it.
+    assert aim(.Under(place.Rect { x: 1430.0, y: 870.0, w: 10.0, h: 20.0 }), 200.0, 100.0) == .Some((176.0, true))
+    assert aim(.At(place.Rect { x: 700.0, y: 700.0, w: 18.0, h: 18.0 }), 200.0, 300.0) == .Some((100.0, true))
+    assert aim(.Spot("gone"), 100.0, 50.0) is .None
+    assert w.popover_arrow(Popover { name: "x", by: .Spot("a"), rect: place.Rect { x: 400.0, y: 20.0, w: 100.0, h: 100.0 } }, 24.0) is .None
+}
+
 test "a fact is news once" {
     let w = on_screen()
     let on = Fact.Live { source: "music", live: .Some(Live { source: "music", left: 26.0, right: 24.0 }) }

@@ -55,7 +55,12 @@ pub fn keep(mut h: Hands, s: notes.State, p: prefs.Table, w: world.World, door: 
         h.text = s.text()
         mac_views.set_paper(v, h.text)
     }
-    if !h.wants_keys { return }
+    if !h.wants_keys {
+        // `ui` takes the keys with every press on what it draws. Nothing there is typed into, so the text gets
+        // them back at once. Its find bar is a part of it and keeps them.
+        if h.paper is .Some(v) && !mac_views.focused(v) { let _ = mac_views.focus_paper(v) }
+        return
+    }
     if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
     h.wants_keys = false
     let _ = mac_menus.front_with_keys(h.host)

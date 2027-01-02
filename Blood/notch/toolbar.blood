@@ -44,7 +44,7 @@ priv fn key<M: std.Storable>(mut v: ui.View<M>, id: str, symbol: str, name: str,
     let pad = if named { 9.0 } else { 0.0 }
     let w: ui.Sizing = if named { .Hug } else { .Fixed { pt: least } }
     v.row(id, ui.Box { w, h: .Fixed { pt: side }, gap: 5.0, align: .Center, justify: .Center, pad: ui.Insets { left: pad, right: pad, specified: true }, style: v.style(look) }) { mut v =>
-        v.icon_styled("symbol", symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { weight: 2u8, pt_size: 11.0 }, type)
+        film.glyph(mut v, "symbol", symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { weight: 2u8, pt_size: 11.0 }, type)
         if named { v.text("name", name, type) }
     }
     v.on_click(move msg)

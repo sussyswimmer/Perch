@@ -73,10 +73,24 @@ priv fn State.spot(s: State, one: dock.Piece, rect: place.Rect) -> world.Spot {
     spot
 }
 
-priv fn State.bar(s: State) -> world.Bar {
+/// The upper left corner of the dock's window on the screen.
+priv fn State.corner(s: State) -> place.Point {
     let all = s.world.first_display().frame
     let size = s.dock.window_size(s.prefs)
-    let corner = place.Point { x: all.x + ((all.w.to_f32() - size.w) / 2.0).to_f64(), y: all.y + size.h.to_f64() }
+    place.Point { x: all.x + ((all.w.to_f32() - size.w) / 2.0).to_f64(), y: all.y + size.h.to_f64() }
+}
+
+/// True while something stands over the numbered keys of the Spaces. They make room for every card, and
+/// for a preview or a popover where it would lie on them.
+fn State.covers_keys(s: State) -> bool {
+    if s.hover.is_up() { return true }
+    let keys = on_screen(s.dock.keys_place(s.prefs), s.corner())
+    if s.world.popover is .Some(p) && p.rect.shared(keys) > 0.0 { return true }
+    if s.hover.preview_rect(s.prefs, s.world) is .Some(r) { r.shared(keys) > 0.0 } else { false }
+}
+
+priv fn State.bar(s: State) -> world.Bar {
+    let corner = s.corner()
     let (pieces, bar, radius) = s.dock.pieces(s.prefs)
     // A dock that is switched off has no tiles to see: what feeds them rests, and what hangs on one closes.
     if !s.prefs.flag(prefs.DOCK_ENABLED) {

@@ -64,7 +64,7 @@ priv fn date_card<M: std.Storable>(s: State, w: world.World, corner: f32, mut v:
                 opacity: if now { film.DISABLED } else { 1.0 }, ..pressable()
             }
             v.row("today", ui.Box { w: .Hug, h: pt(22.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(look) }) { mut v => words(mut v, "text", "Today", 11.0, ink, .Semibold) }
-            if now { v.describe(ui.DISABLED, "") } else { v.on_click(wrap(.Today)) }
+            film.pressable(mut v, wrap(.Today), !now)
             v.describe_label("Today")
             step(mut v, "chevron.right", "The day after", 22.0, wrap(.ShowDay { seat: .Tab, day: day + 1 }))
         }

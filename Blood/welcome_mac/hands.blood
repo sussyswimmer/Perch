@@ -111,6 +111,7 @@ priv fn Hands.dress(mut h: Hands, win: welcome.Win, host: u64, s: welcome.State,
             ((wide, welcome.news_height(w.key_display().visible.h)), (wide, welcome.NEWS_LEAST), (wide, welcome.NEWS_MOST))
         }
     }
+    if win != .News { let _ = mac_menus.without_buttons(host, true) }
     let _ = mac_menus.set_size_limits(host, least, most)
     if mac_menus.frame_of(host) is .Some(at) { let _ = mac_menus.set_frame(host, resized(at, size)) }
     let _ = mac_menus.center_window(host)

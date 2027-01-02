@@ -37,9 +37,20 @@ pub fn fitted<Msg>(mut v: ui.View<Msg>, text: str, size: f32, weight: Weight, ro
     "${text[0..cuts[low]].trim_end()}\u{2026}"
 }
 
-/// A rule across a pane, one pixel of a Retina screen.
-pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, on: Ground) {
-    v.rect(key, ui.Box { h: .Fixed { pt: 0.5 }, style: v.style(ui.Style { bg: .Some(on.white(HAIRLINE)) }) })
+/// A rule across a pane, one pixel high.
+pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, on: Ground) { line_across(mut v, key, on.white(HAIRLINE)) }
+
+/// How high the ink of a rule is. A plain rectangle colors the pixels whose middle it holds, its upper edge
+/// included and its lower one not. With a pixel to the point a rule of half a point held none where it began on
+/// a whole point, and was not seen at all. A touch more holds one there and where it begins on half a point. On
+/// a Retina screen it is one pixel from a whole and from half a point on, as before. But under a caption a rule
+/// begins on any part of a point, where no height fits both kinds of screen. So in the app the runner gives all
+/// that is this high the height of one pixel: see `Runner.hairline`.
+pub const RULE_INK: f32 = 0.51
+
+/// A line of one pixel in any color. It takes half a point of room.
+pub fn line_across<Msg>(mut v: ui.View<Msg>, key: str, ink: ui.Color) {
+    v.col(key, ui.Box { h: .Fixed { pt: 0.5 } }) { mut v => v.rect("ink", ui.Box { h: .Fixed { pt: RULE_INK }, style: v.style(ui.Style { bg: .Some(ink) }) }) }
     v.decorative()
 }
 
@@ -96,6 +107,13 @@ pub fn ButtonSpec.style(b: ButtonSpec, on: Ground) -> ui.Style {
     }
 }
 
+/// What was just drawn is pressed like a button. One that is off keeps its message all the same: that is what
+/// makes it a button for a screen reader, and the mark alone keeps every press and the keyboard away from it.
+pub fn pressable<Msg>(mut v: ui.View<Msg>, move msg: Msg, enabled: bool = true) {
+    v.on_click(move msg)
+    if !enabled { v.describe(ui.DISABLED, "") }
+}
+
 pub fn button<Msg>(mut v: ui.View<Msg>, key: str, title: str, on: Ground, spec: ButtonSpec, move msg: Msg) {
     let look = spec.style(on)
     let w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
@@ -104,11 +122,12 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, title: str, on: Ground, spec: 
     v.row(key, b) { mut v =>
         if !spec.symbol.is_empty() {
             let (side, size, weight): (f32, f32, u8) = if spec.small { (11.0, 9.0, 3u8) } else { (15.0, 12.0, 1u8) }
-            v.icon_styled("symbol", spec.symbol, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, ink)
+            let (room, sign) = (ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size })
+            if spec.kind == .Primary { dark_glyph(mut v, "symbol", spec.symbol, room, sign) } else { glyph(mut v, "symbol", spec.symbol, room, sign, ink) }
         }
         if !title.is_empty() { v.text("title", title, ink) }
     }
-    if spec.enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    pressable(mut v, move msg, spec.enabled)
     v.describe_label(title)
 }
 
@@ -118,9 +137,9 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, name: str, o
     let ink = v.style(ui.Style { color: look.color, hover_color: look.hover_color, inherit_hover: true, transition: look.transition })
     let b = ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: v.style(look) }
     v.row(key, b) { mut v =>
-        v.icon_styled("symbol", symbol, ui.Size { w: side * 0.6, h: side * 0.6 }, ui.IconSpec { weight: 1u8, pt_size: side * 0.46 }, ink)
+        glyph(mut v, "symbol", symbol, ui.Size { w: side * 0.6, h: side * 0.6 }, ui.IconSpec { weight: 1u8, pt_size: side * 0.46 }, ink)
     }
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    pressable(mut v, move msg, enabled)
     v.describe_label(name)
 }
 
@@ -139,7 +158,7 @@ pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, name: str, is_on: bool, on: Gr
     v.row(key, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 20.0 }, style: v.style(ui.Style { corners: .Capsule, opacity: if enabled { 1.0 } else { DISABLED } }) }) { mut v =>
         switch_face(mut v, "face", is_on, on)
     }
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    pressable(mut v, move msg, enabled)
     v.describe_switch(is_on)
     v.describe_label(name)
 }
@@ -174,7 +193,7 @@ pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, name: str, options: [str], c
             let font = type_centered(if small { 11.0 } else { 13.0 }, .Medium)
             let text = v.style(ui.Style { color: .Some(ink), hover_color: .Some(if is_on { ink } else { paint(INK) }), font, inherit_hover: true, transition: ease() })
             v.row_at("segment", i, ui.Box { w, h: .Fixed { pt: height - 4.0 }, align: .Center, justify: .Center, style: item }) { mut v => v.text("text", options[i], text) }
-            if enabled { v.on_click(pick(i)) }
+            pressable(mut v, pick(i), enabled)
             v.describe_radio(is_on)
             v.describe_label(options[i])
         }
@@ -191,7 +210,7 @@ pub fn menu_box<Msg>(mut v: ui.View<Msg>, key: str, name: str, text: str, on: Gr
         v.text("text", text, v.style(ui.Style { color: .Some(paint(INK)), font: type_of(13.0, .Regular) }))
         v.icon_styled("arrows", MENU_ARROWS, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { weight: 2u8, pt_size: 9.0 }, v.style(ui.Style { color: .Some(on.white(SECONDARY)) }))
     }
-    if fit.enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    pressable(mut v, move msg, fit.enabled)
     v.describe_label(name)
 }
 
@@ -202,4 +221,36 @@ pub const SHEET_RADIUS: f32 = 12.0
 pub fn sheet<M: std.Storable>(mut v: ui.View<M>, key: str, body: |mut ui.View<M>| -> ()) {
     let look = v.style(ui.Style { bg: .Some(GROUND.fill()), border_w: 1.0, border: .Some(GROUND.white(STRONG)), radius: SHEET_RADIUS, squircle: true, clip_children: true })
     v.col(key, ui.Box { w: .Fill, h: .Fill, style: look }) { mut v => body(mut v) }
+}
+
+/// How far the arrow of a popover comes out of it. Its window is so much higher.
+pub const ARROW: f32 = 13.0
+/// The least way from the edge of a popover to the middle of its arrow: the round of the corner and half the arrow.
+pub const ARROW_CLEAR: f32 = SHEET_RADIUS + ARROW
+
+/// A popover `high` points high, with the arrow to what it hangs on, as macOS gives every popover. The
+/// arrow's middle is `along` from the left. It comes out at the bottom, or with `up` at the top.
+pub fn hung<M: std.Storable>(mut v: ui.View<M>, key: str, high: f32, along: f32, up: bool, pane: |mut ui.View<M>| -> ()) {
+    let edge = if up { ARROW } else { high }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("pane", ui.Box { w: .Fill, h: .Fixed { pt: edge + if up { high } else { 0.0 } }, pad: ui.Insets { top: if up { ARROW } else { 0.0 } } }) { mut v => pane(mut v) }
+        v.col("arrow place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: along - ARROW, top: if up { 0.0 } else { edge - 1.0 } } }) { mut v => arrow(mut v, up) }
+    }
+}
+
+/// It begins one point inside the popover and covers the edge there, so that the two are one shape. Drawn
+/// with strokes, as a style that turns a box turns nothing on a Mac.
+priv fn arrow<M: std.Storable>(mut v: ui.View<M>, up: bool) {
+    let (fill, edge) = (GROUND.fill(), GROUND.white(STRONG))
+    v.canvas_static("arrow", ui.Size { w: ARROW * 2.0, h: ARROW + 1.0 }) { mut c =>
+        let (foot, tip): (f32, f32) = if up { (ARROW + 1.0, 0.0) } else { (0.0, ARROW + 1.0) }
+        // The edge of the popover goes on until the lines of the arrow begin.
+        c.tri_solid(ui.canvas.Pt.new(0.8, foot), ui.canvas.Pt.new(ARROW * 2.0 - 0.8, foot), ui.canvas.Pt.new(ARROW, tip), fill, 0u32)
+        let pen = ui.canvas.StrokeStyle { width: 1.0, ink: edge, caps: ui.CAP_ROUND }
+        // The middle of the line half a point inside, as a border has it. The tip is round.
+        let (from, to): (f32, f32) = if up { (foot - 0.5, tip + 1.2) } else { (foot + 0.5, tip - 1.2) }
+        c.line(ui.canvas.Pt.new(1.0, from), ui.canvas.Pt.new(ARROW, to), pen)
+        c.line(ui.canvas.Pt.new(ARROW * 2.0 - 1.0, from), ui.canvas.Pt.new(ARROW, to), pen)
+    }
+    v.decorative()
 }

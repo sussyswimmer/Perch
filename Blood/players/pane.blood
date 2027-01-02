@@ -53,7 +53,7 @@ priv fn add_row<M: std.Storable>(mut v: ui.View<M>, move msg: M) {
 priv fn row_button<M>(mut v: ui.View<M>, key: str, symbol: str, name: str, enabled: bool, move msg: M) {
     let look = ui.Style { pad: ui.Insets.xy(14.0, 0.0), ..film.ButtonSpec { enabled }.style(film.RAISED) }
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: v.style(look) }) { mut v => film.symbol(mut v, "symbol", symbol, 13.0, film.RAISED, 1.0, 1u8) }
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    film.pressable(mut v, move msg, enabled)
     v.describe_label(name)
 }
 

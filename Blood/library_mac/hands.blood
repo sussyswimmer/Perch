@@ -240,6 +240,7 @@ priv fn Hands.show_menu(h: Hands, s: library.State, p: prefs.Table, mut out: mac
 
 /// The window has one size, and comes back where it was closed.
 priv fn Hands.dress_shop(h: Hands) needs { Loop } {
+    let _ = mac_menus.without_buttons(h.shop, false)
     lock_size(h.shop, library.SHOP_SIZE.w.to_f64(), library.SHOP_SIZE.h.to_f64())
     if h.shop_at is .Some(a) { let _ = mac_menus.set_frame(h.shop, a) } else { let _ = mac_menus.center_window(h.shop) }
 }
@@ -276,6 +277,7 @@ priv fn Hands.hear_link(mut h: Hands, a: mac_menus.Answer, mut out: mac.Out<libr
 priv fn Hands.dress_icon(mut h: Hands, picker: library.Picker, door: mac.Door) needs { Loop } {
     let size = picker.size()
     h.icon_tall = size.h.to_f64()
+    let _ = mac_menus.without_buttons(h.icon, true)
     lock_size(h.icon, size.w.to_f64(), h.icon_tall)
     let _ = mac_menus.center_window(h.icon)
     h.drops = mac_menus.take_drops(h.icon, mac_menus.Takes { files: true }, door.tag(DROP), door.box)

@@ -94,7 +94,7 @@ priv fn inner(t: film.Tile) -> f32 { (t.radius() - 7.0 * t.u()).max(4.0) }
 
 priv fn symbol<M>(mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 1u8) {
     let side = (size * 1.3).ceil()
-    v.icon_styled(key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    film.glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
     v.decorative()
 }
 
@@ -223,15 +223,21 @@ priv fn State.control<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile,
     s.pulls(one, false, .Some(.Act { at: one.id.clone(), act: .Player(act) }), mut v, { move m => wrap(move m) })
 }
 
+/// The players the tile reads, under "Not playing".
+priv const NAMES: str = "Spotify · Music"
+
 priv fn State.idle<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     let u = t.u()
     let small = one.size == .Compact
-    let g = v.open_row("idle", ui.Box { w: .Fill, h: .Fill, gap: 8.0 * u, align: .Center, justify: if small { .Center } else { .Start }, pad: if small { ui.Insets.all(0.0) } else { ui.Insets { left: 8.0 * u, right: 8.0 * u } } })
+    // On the medium tile the names fill the line, and leave less than the usual room at both ends.
+    let words = v.measure_text(NAMES, t.type_of(9.5, .Semibold)).ceil()
+    let ends = if small { 0.0 } else { ((one.width(t.h).to_f32() - 48.0 * u - words) / 2.0).clamp(0.0, 8.0 * u) }
+    let g = v.open_row("idle", ui.Box { w: .Fill, h: .Fill, gap: 8.0 * u, align: .Center, justify: if small { .Center } else { .Start }, pad: ui.Insets.xy(ends, 0.0) })
     if small { symbol(mut v, "note", "music.note", 18.0 * u, t.dim()) } else {
         v.row("note", ui.Box { w: .Fixed { pt: 40.0 * u }, h: .Fixed { pt: 40.0 * u }, align: .Center, justify: .Center, style: v.style(ui.Style { radius: inner(t), squircle: true, border_w: 1.0, border: .Some(t.faint()) }) }) { mut v => symbol(mut v, "symbol", "music.note", 15.0 * u, t.fg()) }
         v.col("words", ui.Box { w: .Hug, gap: 2.0 * u }) { mut v =>
             t.text(mut v, "state", "Not playing", 11.0, t.fg(), .Semibold)
-            t.label(mut v, "players", "Spotify · Music")
+            t.label(mut v, "players", NAMES)
         }
     }
     v.end(move g)

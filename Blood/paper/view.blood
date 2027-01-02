@@ -24,6 +24,9 @@ const INSET: f32 = 8.0
 const LEFT: f32 = 22.0
 const GAP: f32 = 18.0
 const RIGHT: f32 = 18.0
+/// A label of macOS keeps this much free on each side of its words. The answers are such labels, and the
+/// total stands under them.
+const CELL: f32 = 2.0
 
 @derive(Copy, Eq, Show)
 pub enum Win { Desk }
@@ -260,14 +263,14 @@ priv fn State.sheet_row(s: State, one: Sheet, w: world.World, mut v: ui.View<Msg
 priv fn State.foot(s: State, sheet: Sheet, wide: f32, answers: f32, mut v: ui.View<Msg>) {
     let figure = match s.figure() { .Some(shown) => shown.answer.clone(), .None => "" }
     let shown = if s.copied != 0.0 { "Copied" } else { figure.clone() }
-    let text = film.fitted(mut v, shown, 15.0, .Semibold, answers - 11.0 - RIGHT)
+    let text = film.fitted(mut v, shown, 15.0, .Semibold, answers - 11.0 - RIGHT - CELL * 2.0)
     v.stack("foot", ui.Box { w: .Fill, h: pt(FOOT) }) { mut v =>
         line(mut v, "rule")
         v.col("place", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0) }), ..filled() }) { mut v =>
             v.rect("wash", ui.Box { style: v.style(ui.Style { radius: film.RADIUS_M, squircle: true, hover_bg: .Some(ON.white(film.HOVER)), pressed_bg: .Some(ON.white(film.SELECTED)), inherit_hover: true, transition: film.ease() }), ..filled() })
         }
         v.decorative()
-        v.row("total", ui.Box { align: .Center, justify: .SpaceBetween, style: v.style(ui.Style { pad: ui.Insets { left: LEFT, right: RIGHT } }), ..filled() }) { mut v =>
+        v.row("total", ui.Box { align: .Center, justify: .SpaceBetween, style: v.style(ui.Style { pad: ui.Insets { left: LEFT + CELL, right: RIGHT + CELL } }), ..filled() }) { mut v =>
             film.label(mut v, "name", total_name(sheet.total), ON)
             film.words(mut v, "figure", text, 15.0, ON, if s.copied != 0.0 { film.LABEL } else { 1.0 }, .Semibold)
         }

@@ -2,8 +2,8 @@
 /// `std.Unsafe` beside their layer, for asking macOS which Spaces a window is on and what number it has.
 namespace switcher_mac
 
-pub layer Work = { mac_screen.Work, mac_windows.ForWorkers, mac.Pipe }
-pub layer Loop = { mac_menus.All, mac_screen.All, mac_input.All, mac_windows.All }
+pub layer Work = { mac_screen.Work, mac_windows.ForWorkers, windowing_mac.Front, mac.Pipe }
+pub layer Loop = { mac_menus.All, mac_screen.All, mac_input.All, mac_windows.All, windowing_mac.Front }
 
 /// Seconds between two looks at the permission. It can come and go while Perch runs, and a tap that
 /// outlives it can hold up the keyboard.

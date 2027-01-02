@@ -99,6 +99,9 @@ if edit; then
 fi
 no_card; grab "pin last screenshot"; aside; sleep 1; shot capture-pin; full pin; P=$(puppet windows Perch | grep ' "" layer 3 ' | head -1); echo "the pin: ${P:-none}"
 read -r PX PY PW PH <<<"$(box "$P")"; [ "${PW:-}x${PH:-}" = 500x400 ] && pass "the last picture is pinned" || { fail "the last picture is pinned"; puppet windows Perch; }
+# It came from the editor and from no place on the screen, so it stands in the middle of what menu bar and Dock leave free.
+ROOM=$(puppet screens | sed -nE '1s/.*\(.*, ([0-9]+)\.0\) visible \((-?[0-9]+)[0-9.]*, (-?[0-9]+)[0-9.]*, ([0-9]+)[0-9.]*, ([0-9]+)[0-9.]*\).*/\1 \2 \3 \4 \5/p'); read -r SH RX RY RW RH <<<"$ROOM"; echo "the screen is ${SH:-?} high, free of it from below: $ROOM"
+[ -n "${RH:-}" ] && near "${PX:-}" $((RX + RW / 2 - 250)) && near "${PY:-}" $((SH - RY - RH / 2 - 200)) && pass "the pin stands in the middle" || fail "the pin stands in the middle"
 [ -n "$P" ] && pixels arrow bin/pin.png "$K" "$PX" "$PY" && pass "the pin has the arrow that Done kept" || fail "the pin has the arrow that Done kept"
 stop && [ -n "$P" ] && pass "quits with a pin on the screen" || fail "quits with a pin on the screen"; [ -n "$P" ] && [ "$(count_windows)" = 0 ] && pass "nothing of it is left" || fail "nothing of it is left"
 "$APP/Contents/MacOS/Perch" --freeze-check out > out/freeze.txt 2>&1; C=$?; cut -c1-160 out/freeze.txt | head -12
@@ -115,16 +118,28 @@ answer() {
   local got total; got=$(answers); total=$(puppet value Total --exact --role AXButton 2>/dev/null)
   [ "$got" = "$2 $3" ] && [ "$total" = "$3" ] && pass "$1" || { fail "$1: copied \"$got\", total \"$total\", not \"$2\" and $3"; pbpaste | head -8; echo; around; }
 }
-start "opens the Calculator" --run tool.tally; sleep 1; shot calculator; puppet windows Perch | grep '" layer 0 '
+# over: the windows of all apps that lie over the Calculator, among those that do not float. infront: none does, and it is there
+over() { puppet windows | grep '" layer 0 ' | grep -v ' alpha 0 ' | sed '/^Perch .*"Calculator"/,$d'; }
+infront() { listed '"Calculator" layer 0 ' && [ -z "$(over)" ]; }
+# heaping SECONDS: the app in front for macOS and the upper windows from front to back, a line for each change
+heaping() {
+  local now last="" began=$SECONDS
+  while [ $((SECONDS - began)) -lt "$1" ]; do
+    now="$(puppet front): $(puppet windows | grep '" layer 0 ' | grep -v ' alpha 0 ' | head -3 | sed 's/ layer .*//' | tr '\n' ';')"
+    [ "$now" = "$last" ] || echo "after $((SECONDS - began))s in front $now"; last=$now; sleep 0.2
+  done
+}
+heaping 8 > bin/heap.txt & HEAP=$!
+start "opens the Calculator" --run tool.tally; sleep 1; shot calculator; puppet windows Perch | grep '" layer 0 '; wait $HEAP; cat bin/heap.txt
 [ "$(title_of Perch)" = Calculator ] && pass "the sheet has its name" || { fail "the sheet has its name: $(title_of Perch)"; around; }
-case "$(puppet windows | grep '" layer 0 ' | grep -v ' alpha 0 ' | head -1)" in Perch*'"Calculator"'*) pass "the Calculator lies in front of the other windows";; *) fail "the Calculator lies in front of the other windows"; around;; esac
+infront && pass "the Calculator lies in front of the other windows" || { fail "the Calculator lies in front of the other windows"; around; }
 puppet type "price = 40"; puppet key return; puppet type "price x 3"; puppet key return; puppet type "12 + 30"; sleep 1; shot calculator-typed
 answer "the lines have their answers" "40 120 42" 162
 # Where the answers stand, and their grounds: only the answer under the pointer has one.
 read -r TX TY TW TH <<<"$(box "$(puppet find Sheet --exact --role AXTextArea 2>/dev/null | head -1)")"; read -r AX AY AW AH <<<"$(box "$(puppet find "Width of the answers" 2>/dev/null | head -1)")"
 if [ -n "${TH:-}" ] && [ -n "${AH:-}" ]; then
   echo "the sheet is at $TX $TY, ${TW}x$TH, its answers from $AX"; puppet move $((TX + 200)) $((TY + 250)); sleep 1; full sheet
-  ROWS=$(pixels rows bin/sheet.png "$K" $((TX + 4)) $((AX + AW / 2)) $((TX + TW)) "$TY" $((TY + TH))) && pass "the answers stand beside the lines" || fail "the answers stand beside the lines"; echo "$ROWS"
+  ROWS=$(pixels rows bin/sheet.png "$K" $((TX + 4)) $((AX + AW / 2)) $((TX + TW)) "$TY" $((TY + TH))) && pass "the answers stand beside the lines" || fail "the answers stand beside the lines; over the sheet lies: $(over | grep . || echo nothing)"; echo "$ROWS"
   Y=$(sed -n 's/^answers at *//p' <<<"$ROWS"); SECOND=$(awk '{print $2}' <<<"$Y")
   if [ -n "$SECOND" ]; then
     LIT=$(pixels lit bin/sheet.png "$K" $((AX + AW + 9)) $Y); [ "$LIT" = none ] && pass "no answer has a ground while the pointer is in the text" || fail "no answer has a ground while the pointer is in the text: $LIT"
@@ -136,6 +151,13 @@ else fail "the sheet and its column of answers are in the tree"; around; fi
 puppet key return; puppet type "7 x 8"; stop && pass "quits right after a line" || fail "quits right after a line"
 grep -q "7 x 8" "$TALLY/sheets.json" 2>/dev/null && pass "the last line is in the file" || { fail "the last line is in the file"; head -c 400 "$TALLY/sheets.json"; }
 start "opens it again" --run tool.tally; sleep 1; shot calculator-again; answer "the sheet comes back" "40 120 42 56" 218
+# Perch has run for a while now, and a click lays the page over the sheet. The launcher brings the sheet in front again and
+# gives it the keys, as Copy with Answers shows, while TextEdit stays the app in front.
+puppet click 300 400; sleep 1; case "$(over)" in *'"page.txt'*) C=over;; *) C="not over";; esac
+puppet key opt+space; sleep 1.5; puppet type sums; sleep 1.5; shot calculator-ask; puppet key return; sleep 2
+[ $C = over ] && infront && pass "the launcher brings the Calculator in front of the page" || { fail "the launcher brings the Calculator in front of the page, which was $C it"; around; }
+[ "$(puppet front)" = TextEdit ] && pass "TextEdit stays the app in front" || fail "TextEdit stays the app in front: $(puppet front)"
+answer "the Calculator has the keys again" "40 120 42 56" 218; shot calculator-front
 # The small form keeps the title and has another name for VoiceOver. It floats, 340 by 300 points large at first.
 form() { [ "$(puppet find "$1" --exact --role AXWindow 2>/dev/null | grep -c .)" -gt 0 ] && listed "\"Calculator\" layer $2 .* $3\\]"; }
 press "Open as Scratchpad"; sleep 1.5; shot calculator-small; form "Calculator Scratchpad" 3 340x300 && pass "it becomes the Scratchpad" || { fail "it becomes the Scratchpad"; puppet windows Perch; around; }

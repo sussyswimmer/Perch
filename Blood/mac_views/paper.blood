@@ -22,12 +22,35 @@ pub extern service Papers {
     @objc("setString:") fn set_all(t: mac.Obj, text: mac.Obj)
     @objc("documentView") fn page(s: mac.Obj) -> Option<mac.Obj>
     @objc("canUndo") fn can_undo(u: mac.Obj) -> bool
+    @objc("hasVerticalScroller") fn has_bar(s: mac.Obj) -> bool
+    @objc("enclosingScrollView") fn scroll_around(v: mac.Obj) -> Option<mac.Obj>
+    @c_symbol("perch_ear_resized") fn resized() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>) -> ()>
     @c_symbol("perch_ear_command") fn command() -> std.ffi.CFn<fn(mac.Obj, objc.ObjcSel, Option<mac.Obj>, objc.ObjcSel) -> bool>
 }
 
 @c_fn("perch_ear_command")
 pub fn ear_command(me: mac.Obj, _cmd: objc.ObjcSel, _text: Option<mac.Obj>, command: objc.ObjcSel) -> bool {
     provide { Fields, mac.Class, mac.Value, mac.Pipe, objc.Runtime } { take_key(me, command, false) }
+}
+
+/// The text or the part of it in sight has another size.
+@c_fn("perch_ear_resized")
+pub fn ear_resized(_me: mac.Obj, _cmd: objc.ObjcSel, note: Option<mac.Obj>) {
+    provide { Papers, Typing, Views, Later, objc.Runtime } {
+        let .Some(n) = note else { return }
+        let .Some(v) = Later.about(n) else { return }
+        if Papers.scroll_around(v) is .Some(s) { fit_bar(s) }
+    }
+}
+
+/// Gives the text a scroll bar only while it does not fit. macOS leaves the empty track of one beside a
+/// short text when its bars are always to be seen, although the scroll view is told to hide it.
+priv fn fit_bar(s: mac.Obj) needs { Papers, Typing, Views, objc.Runtime } {
+    let .Some(page) = Papers.page(s) else { return }
+    let .Some(clip) = Views.content(s) else { return }
+    // A bar takes room, so a text that needs one without it needs it also beside it, and this comes to rest.
+    let needs_bar = Views.frame(page).size.height > Views.bounds(clip).size.height + 0.5
+    if Papers.has_bar(s) != needs_bar { Typing.flip(s, sel(c"setHasVerticalScroller:"), needs_bar) }
 }
 
 /// A new text, not yet in a window. Its notes (`Changed`, `Entered`, `Left`, `Pressed`) come to
@@ -44,6 +67,12 @@ pub fn paper(spec: PaperSpec, box: mac.Inbox, mark: u32) -> Option<Native> needs
     Fields.set_ear(t, .Some(ear))
     // Undo and Redo change the text without `textDidChange:`.
     for name in UNDONE { listen(ear, c"textDidChange:", name, .None) }
+    Typing.flip(s, sel(c"setHasVerticalScroller:"), false)
+    for part in [Option.Some(t), Views.content(s)] {
+        let .Some(one) = part else { continue }
+        Typing.flip(one, sel(c"setPostsFrameChangedNotifications:"), true)
+        listen(ear, c"perchResized:", "NSViewFrameDidChangeNotification", .Some(one))
+    }
     .Some(v)
 }
 

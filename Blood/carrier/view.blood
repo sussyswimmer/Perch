@@ -8,8 +8,10 @@ const STAND: str = "portal stand"
 fn card_name(style: Style) -> str { "portal ${style.name()}" }
 
 const CODE_SIDE: f64 = 124.0
-/// A third of what the pane leaves beside its margins, without the edge around the picture.
-const CARD_WIDE: f64 = 135.5
+/// The little screens stand three in a row, which fill the width of the card at the width the window of the
+/// settings opens with. This is one of them without the edge that runs four points outside it.
+const CARD_GAP: f64 = 12.0
+pub const CARD_WIDE: f64 = (511.0 - 2.0 * CARD_GAP) / 3.0 - 8.0
 
 /// The clock of what waits for its time. Nothing runs while nothing does.
 pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
@@ -109,10 +111,13 @@ priv fn State.portal_pane<M: std.Storable>(s: State, p: prefs.Table, pics: film.
                     v.describe_label("Play ${style.title()} in the preview")
                     film.words(mut v, "title", style.title(), 13.0, film.RAISED, 1.0, .Semibold)
                 }
-                v.col("grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                v.col("grid", ui.Box { w: .Fill, h: .Hug, gap: CARD_GAP.to_f32() }) { mut v =>
                     for row in 0..(all.len() + 2) / 3 {
-                        v.row("row ${row}", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-                            for i in row * 3..std.num.min(row * 3 + 3, all.len()) { style_card(all[i], all[i] == style && !shuffle, pics, mut v, wrap(.Choose(all[i]))) }
+                        v.row("row ${row}", ui.Box { w: .Fill, h: .Hug, gap: CARD_GAP.to_f32() }) { mut v =>
+                            for i in row * 3..row * 3 + 3 {
+                                // A place without an arrival keeps the columns below one another.
+                                if i < all.len() { style_card(all[i], all[i] == style && !shuffle, pics, mut v, wrap(.Choose(all[i]))) } else { v.spacer("free ${i}", .Fill, .Fixed { pt: 1.0 }) }
+                            }
                         }
                     }
                 }
@@ -130,7 +135,7 @@ priv fn State.portal_pane<M: std.Storable>(s: State, p: prefs.Table, pics: film.
 /// One arrival to choose: a still picture of it with its name under.
 priv fn style_card<M: std.Storable>(style: Style, picked: bool, pics: film.Pictures, mut v: ui.View<M>, move msg: M) {
     let on = film.RAISED
-    v.col("card ${style.name()}", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+    v.col("card ${style.name()}", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
         let edge = ui.Style {
             radius: film.RADIUS_XS + 4.0, squircle: true, border_w: if picked { 2.0 } else { 1.0 }
             border: .Some(if picked { film.paint(film.INK) } else { on.white(film.HAIRLINE) })

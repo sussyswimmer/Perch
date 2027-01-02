@@ -27,7 +27,7 @@ fn figures<M: std.Storable>(t: film.Tile, mut v: ui.View<M>, key: str, text: str
 /// A symbol in points of the screen. `weight` counts as `ui` does: 2 is medium, 3 semibold, 4 bold.
 fn glyph<M: std.Storable>(mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 1u8) {
     let side = (size * 1.35).ceil()
-    v.icon_styled(key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    film.glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
     v.decorative()
 }
 

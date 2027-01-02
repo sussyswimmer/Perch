@@ -64,6 +64,8 @@ fn State.daylight(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, m
         }
         // On the way to "18:00" stands "1", which would end a range at one in the night and run its shortcut.
         .TypeTime { slot, text } => s.pane.draft = .Some(Draft { slot, text })
+        .PickCount => out.push(.Menu([film.checked(count_title(left), old.remaining == left, .Daylight(daylight.Settings { remaining: left, ..old.clone() })) for left in [true, false]]))
+        .PickWords => out.push(.Menu([film.checked(words_title(k), old.menu_text == k, .Daylight(daylight.Settings { menu_text: k, ..old.clone() })) for k in [daylight.Words.None, .Percent, .Time, .Minutes]]))
         .PickShortcut(id) => {
             let .Some(range) = old.ranges.find({ r => r.id == id }) else { return }
             let chosen = range.shortcut_at_end

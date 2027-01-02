@@ -25,6 +25,8 @@ struct Ended {
     window: u32
     pid: i32
     brought: mac_windows.Brought
+    /// Whether the other windows of the app were left where they were.
+    alone: bool = false
     /// The app in front, or 0.
     front: i32 = 0
     /// Its window with the keys, and the window on top of all others.
@@ -37,7 +39,7 @@ struct Ended {
 fn Ended.is_right(e: Ended) -> bool { e.front == e.pid && e.focused == .Some(e.window) && e.top == .Some(e.window) }
 
 fn Ended.lines(e: Ended) -> Vec<str> {
-    let how = match e.brought { .Raised => "raised on this Space", .Fetched => "raised after macOS went to its Space", .App => "the app alone" }
+    let how = match e.brought { .Raised => if e.alone { "raised on this Space, alone" } else { "raised on this Space" }, .Fetched => "raised after macOS went to its Space", .App => "the app alone" }
     let same = match e.same { .Some(yes) => if yes { "yes" } else { "no" }, .None => "not listed" }
     [
         "window ${e.window} of pid ${e.pid}: ${how}"
@@ -67,9 +69,9 @@ pub fn go_check(text: str, back: bool) -> (Vec<str>, u8) needs { Loop, std.Unsaf
     let .Some(row) = found else { return (["no window ${text}"], 2u8) }
     if mac_windows.app_with(row.pid) is .None { return (["no window ${text}"], 2u8) }
     let before = mac_windows.front_app()
-    let brought = mac_windows.bring_window(row.pid, row.id, row.title, row.frame, { || true })
+    let came = windowing_mac.bring_one(row.pid, row.id, row.title, row.frame, { || true })
     std.sys.Clock.sleep(std.time.millis(900))
-    let e = Ended { window: row.id, pid: row.pid, brought, front: mac_windows.front_app() }
+    let e = Ended { window: row.id, pid: row.pid, brought: came.how, alone: came.alone, front: mac_windows.front_app() }
     mac.pooled() {
         if mac_windows.focused_window(row.pid, mac_windows.PATIENCE) is .Some(one) { let n = one.number(); if n != 0 { e.focused = .Some(n) } }
         if mac_windows.find_window(row.pid, row.id, row.title, row.frame) is .Some(one) { e.same = .Some((one.text_at("AXTitle") ?? "") == row.title) }

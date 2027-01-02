@@ -29,9 +29,23 @@ fn tight<M>(t: film.Tile, mut v: ui.View<M>, key: str, text: str, size: f32, col
 
 fn glyph<M>(t: film.Tile, mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 2u8, wide: f32 = 0.0) {
     let side = (if wide > 0.0 { wide } else { size * 1.3 }) * t.u()
-    v.icon_styled(key, name, ui.Size { w: side, h: size * 1.3 * t.u() }, ui.IconSpec { weight, pt_size: size * t.u() }, v.style(ui.Style { color: .Some(color) }))
+    film.glyph(mut v, key, name, ui.Size { w: side, h: size * 1.3 * t.u() }, ui.IconSpec { weight, pt_size: size * t.u() }, v.style(ui.Style { color: .Some(color) }))
     v.decorative()
 }
+
+/// A symbol in a line of text that stands on one baseline. Its middle is at half the height of a capital
+/// letter of its own size, where the symbols of macOS have theirs.
+fn glyph_in_line<M>(t: film.Tile, mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, wide: f32) {
+    let high = size * 1.3
+    v.stack(key, ui.Box { w: points(wide * t.u()), h: points(high * t.u()) }) { mut v =>
+        // The first child says where the baseline of the whole is.
+        v.spacer("line", .Fill, points((high / 2.0 + size * HALF_CAPITAL) * t.u()))
+        glyph(t, mut v, "symbol", name, size, color, 2u8, wide)
+    }
+}
+
+/// Half the height of a capital letter of the type of macOS, for one point of its size.
+const HALF_CAPITAL: f32 = 0.352
 
 /// Round dots in a box: lines of no length with round ends.
 fn dots<M>(mut v: ui.View<M>, key: str, wide: f32, high: f32, field: globe.Dots, lit: ui.Color, unlit: ui.Color, mark: ui.Color) {

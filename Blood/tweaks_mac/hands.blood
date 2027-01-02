@@ -434,6 +434,7 @@ priv fn Hands.dress(mut h: Hands, s: tweaks.State, w: world.World, host: |tweaks
     h.sign = sign
     let inspector = if s.inspector is .Some(_) { host(.Inspector) } else { 0 }
     if inspector != 0 && inspector != h.inspector {
+        let _ = mac_menus.without_buttons(inspector, true)
         mac_windows.come_forward()
         out.heard.push(.Dressed(.Inspector))
     }

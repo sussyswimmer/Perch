@@ -1,0 +1,17 @@
+/// Lines of one pixel. `ui` colors the pixels whose middle a plain rectangle holds. On a screen with one pixel
+/// to the point, a line of half a point holds one only where it begins on the right half of a point, and is not
+/// seen anywhere else. A view does not know the screen its window is on, but the runner does. So a view gives
+/// its lines a height that nothing else has, and here they get the height of one pixel, which always holds the
+/// middle of exactly one.
+namespace runner
+
+/// Makes the lines of a window that was just drawn one pixel high. They are the parts as high as
+/// `Runner.hairline`.
+pub fn Runner.fit_lines<WinId, Msg>(mut r: runner.Runner<WinId, Msg>, slot: u64) needs { ui.WindowHost } {
+    let mark = r.hairline
+    if mark <= 0.0 || slot >= r.live.len() { return }
+    let pixel = 1.0 / slot_window_info(r, slot).scale
+    for i in 0..r.live[slot].session.scene.draft.decl.h.len() {
+        if r.live[slot].session.scene.draft.decl.h[i] is .Fixed { pt } && pt == mark { r.live[slot].session.scene.draft.decl.h[i] = .Fixed { pt: pixel } }
+    }
+}

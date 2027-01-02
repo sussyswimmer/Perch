@@ -9,6 +9,8 @@ priv const ON: film.Ground = film.GROUND
 priv const HALF: f32 = 130.0
 /// How often the settings look at the permission and at the edge tiling of macOS.
 priv const LOOK_MS: i64 = 2000
+/// Between two looks at a drag, for the step after which the pointer rests.
+priv const DRAG_MS: i64 = 50
 /// Between two looks at the permission while something needs it and no settings show.
 priv const WATCH_MS: i64 = 4000
 /// What can be seen through a dimmed pane is unknown. Its edge is mixed as if it were black.
@@ -37,6 +39,8 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner
     // The message does nothing by itself. Every turn of the loop lets the Mac half look at the permission.
     // Nobody presses a key while the screens sleep.
     if s.watchful && !s.in_sight && !w.asleep { sh.every("windowing watch", std.time.millis(WATCH_MS), wrap(.Look)) }
+    // A selection that is drawn with the mouse is a drag as well, and has no need of it.
+    if s.drag.moving && s.follows_drag() { sh.every("windowing drag", std.time.millis(DRAG_MS), wrap(.Look)) }
 }
 
 /// The timer of the pages "windows" and "tools", for the app to call wherever they can be seen.
@@ -121,7 +125,7 @@ fn glyph<M: std.Storable>(mut v: ui.View<M>, a: Action, w: f32, h: f32, on: film
             put(mut v, "part", x, y, (part.w.to_f32() * wide - 1.0).max(2.0), (part.h.to_f32() * high - 1.0).max(2.0), ui.Style { bg: .Some(on.ink(ink, strength)) })
         } else {
             v.row("sign", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                v.icon_styled("symbol", a.symbol(), ui.Size { w: 18.0, h: 18.0 }, ui.IconSpec { weight: 3u8, pt_size: 14.0 }, v.style(ui.Style { color: .Some(on.ink(ink, strength)) }))
+                film.glyph(mut v, "symbol", a.symbol(), ui.Size { w: 18.0, h: 18.0 }, ui.IconSpec { weight: 3u8, pt_size: 14.0 }, v.style(ui.Style { color: .Some(on.ink(ink, strength)) }))
                 v.decorative()
             }
         }

@@ -54,6 +54,8 @@ pub struct State {
     pub song: Option<layout.Look> = Option.None
     /// Something that belongs to the bar is open above it, so it stays.
     pub held: bool = false
+    /// Something stands where the numbered keys of the Spaces are, so they step aside for it.
+    pub covered: bool = false
     /// The id of the piece under the pointer, or empty.
     pub over: str = ""
     /// The id of the tile that files are held over and that would take them, or empty.

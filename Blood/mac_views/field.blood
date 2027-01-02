@@ -116,6 +116,7 @@ fn ear_class() -> Option<objc.ObjcClass> needs { Fields, Papers, Kinds, Later, m
     let _ = Kinds.add_with(made, sel(c"textDidChange:"), Fields.changed(), c"v@:@")
     let _ = Kinds.add_with(made, sel(c"textDidBeginEditing:"), Fields.entered(), c"v@:@")
     let _ = Kinds.add_with(made, sel(c"textDidEndEditing:"), Fields.left(), c"v@:@")
+    let _ = Kinds.add_with(made, sel(c"perchResized:"), Papers.resized(), c"v@:@")
     let _ = Kinds.add_command(made, sel(c"textView:doCommandBySelector:"), Papers.command(), c"B@:@:")
     mac.Class.register(made)
     .Some(made)

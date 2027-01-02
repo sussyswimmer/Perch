@@ -72,7 +72,8 @@ priv fn pill<M: std.Storable>(mut v: ui.View<M>, title: str, symbol: str, on: bo
     let (fill, edge, text) = if on { (ink, ink, film.paint(film.ON_INK)) } else { (ON.white(film.CONTROL), ON.white(film.HAIRLINE), ink) }
     let look = ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(edge), radius: film.RADIUS_M, squircle: true, pressed_opacity: .Some(0.6), transition: film.ease() }
     v.row("pill-$symbol", ui.Box { w: .Hug, h: pt(26.0), gap: 5.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(look) }) { mut v =>
-        v.icon_styled("symbol", symbol, ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { weight: 2u8, pt_size: 11.0 }, v.style(ui.Style { color: .Some(text) }))
+        let (room, spec) = (ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { weight: 2u8, pt_size: 11.0 })
+        if on { film.dark_glyph(mut v, "symbol", symbol, room, spec) } else { film.glyph(mut v, "symbol", symbol, room, spec, v.style(ui.Style { color: .Some(text) })) }
         v.decorative()
         typed(mut v, "title", title, text, film.type_of(11.0, .Semibold))
     }

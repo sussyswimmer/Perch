@@ -77,3 +77,53 @@ test "Return in the search field starts the search and Escape empties it" {
     w.input_with(mut s, .Key { key: .Escape }, page, edit)
     assert s.name == ""
 }
+
+fn rows(_s: Page, mut v: ui.View<Edit>) {
+    v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        card(mut v, "card", "Sound", { mut v =>
+            plain_row(mut v, "near", { mut v => for name in ["Add", "Show"] { button(mut v, name, name, RAISED, ButtonSpec {}, .Keep) } }, 8.0)
+            plain_row(mut v, "far", { mut v => for name in ["Add", "Show"] { button(mut v, name, name, RAISED, ButtonSpec {}, .Keep) } })
+            slider_row(mut v, "off", "Loudness", "", 0.5, "50%", Scale { enabled: false }, { x => .Size { to: x } })
+        }, "A note")
+    }
+}
+
+/// The place of something that was drawn.
+fn place_of(w: ui.Scene<Edit>, id: ui.Id) -> ui.Rect {
+    let r = w.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w > 0.0
+    r
+}
+
+test "the name of a card begins at its edge, and the rows and the note further in" {
+    let w = ui.Scene.open<Edit>(128, 500.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Page {}, mut sh, ui.OutlineText {}, rows)
+    let card_id = ui.key("root").child("card")
+    let edge = place_of(w, card_id.child("rows")).x
+    assert place_of(w, card_id.child("header").child("text")).x == edge
+    assert place_of(w, card_id.child("note").child("text")).x == edge + INSET
+    assert place_of(w, card_id.child("rows").child("near").child("Add")).x == edge + INSET
+}
+
+test "the parts of a row stand as far apart as it was asked for" {
+    let w = ui.Scene.open<Edit>(128, 500.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Page {}, mut sh, ui.OutlineText {}, rows)
+    for (row_key, gap) in [("near", 8.0f32), ("far", INSET)] {
+        let id = ui.key("root").child("card").child("rows").child(row_key)
+        let (first, next) = (place_of(w, id.child("Add")), place_of(w, id.child("Show")))
+        assert (next.x - first.x - first.w - gap).abs() < 0.01
+    }
+}
+
+test "the knob of a slider is as wide as its row is high, and its value ends where the row does" {
+    let w = ui.Scene.open<Edit>(128, 500.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Page {}, mut sh, ui.OutlineText {}, rows)
+    let all = ui.key("root").child("card").child("rows").child("off").child("controls")
+    let (track, knob) = (place_of(w, all.child("slider")), place_of(w, all.child("slider").child("knobs").child("knob")))
+    assert track.w == 180.0 && knob.w == 20.0 && knob.h == 20.0
+    // Half way.
+    assert (knob.x + 10.0 - track.x - 90.0).abs() < 0.01
+}

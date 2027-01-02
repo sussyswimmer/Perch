@@ -443,6 +443,7 @@ fn own_folder() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}
 /// closed at the end, so the workers finish what is waiting and stop.
 fn live(mut s: core.State, mut desk: Desk, move lanes: Lanes, answers: std.sync.Channel<Answer>, keys: mac.Turn, unread: bool) needs { Loop } {
     let r = runner.Runner.open<core.Win, core.Msg>()
+    r.hairline = film.RULE_INK
     let round = Round {}
     let hands = Hands.start(s, desk.box, keys, lanes, mut round)
     round.heard.push(.News(.Started))

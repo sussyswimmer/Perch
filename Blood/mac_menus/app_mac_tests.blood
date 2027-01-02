@@ -7,6 +7,7 @@ extern service Child {
     @objc_class("NSWindow") fn window_cls() -> objc.ObjcClass
     @objc("initWithContentRect:styleMask:backing:defer:") fn window(a: mac.Obj, move at: objc.CgRect, style: u64, backing: u64, later: bool) -> mac.Obj
     @objc("isHidden") fn hidden(v: mac.Obj) -> bool
+    @objc("isEnabled") fn works(v: mac.Obj) -> bool
     @objc("setReleasedWhenClosed:") fn set_ends_closed(w: mac.Obj, on: bool)
 }
 
@@ -67,6 +68,27 @@ test "a panel gets a close button and keeps its frame, and a place is kept under
         assert !Own.recall_frame(w, mac.ns("PerchNeverThere") ?? w) && area(mac.Windows.frame(w)) == was
         mac.Value.release(w)
     }
+}
+
+@target(os: "macos")
+test "a window with one size has a grey green button, and a grey yellow one if it is not to be put away" {
+    provide { Child, All } {
+        let _ = the_app()
+        let w = Child.window(Basic.alloc(Child.window_cls()), objc.CgRect.new(40.0, 50.0, 360.0, 420.0), TITLED | CLOSABLE | SMALL | RESIZABLE | UNDER_BAR, 2, false)
+        Child.set_ends_closed(w, false)
+        let was = area(mac.Windows.frame(w))
+        assert lit(w) == [true, true, true]
+        take_buttons(w, false)
+        assert lit(w) == [true, true, false]
+        take_buttons(w, true)
+        assert lit(w) == [true, false, false] && area(mac.Windows.frame(w)) == was
+        mac.Value.release(w)
+    }
+}
+
+/// Which of the three buttons of a bar can be pressed.
+priv fn lit(w: mac.Obj) -> Vec<bool> needs { Child, Own } {
+    [if Own.bar_button(w, which) is .Some(b) { Child.works(b) } else { false } for which in [0u64, 1, 2]]
 }
 
 @target(os: "macos")

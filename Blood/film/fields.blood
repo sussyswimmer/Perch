@@ -76,7 +76,8 @@ pub fn Scale.ratio(s: Scale, x: f64) -> f64 { if s.max > s.min { ((x - s.min) / 
 /// The value `n` steps on: a twentieth of the way where the scale has no steps.
 pub fn Scale.moved(s: Scale, x: f64, n: f64) -> f64 { s.snap(x + n * (if s.step > 0.0 { s.step } else { (s.max - s.min) / 20.0 })) }
 
-const KNOB: f32 = 16.0
+/// As wide as the knob of a slider of macOS.
+const KNOB: f32 = 20.0
 
 /// A track with a knob to drag. The arrow keys move it by one step while it has the keyboard.
 pub fn slider<Msg>(mut v: ui.View<Msg>, key: str, name: str, value: f64, on: Ground, scale: Scale, send: |f64| -> Msg) {
@@ -92,7 +93,7 @@ pub fn slider<Msg>(mut v: ui.View<Msg>, key: str, name: str, value: f64, on: Gro
         }
         v.row("knobs", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: travel * ratio, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.decorative()
-            v.rect("knob", ui.Box { w: .Fixed { pt: KNOB }, h: .Fixed { pt: KNOB }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink), border_w: 3.0, border: .Some(on.fill()) }) })
+            v.rect("knob", ui.Box { w: .Fixed { pt: KNOB }, h: .Fixed { pt: KNOB }, style: v.style(ui.Style { corners: .Circle, bg: .Some(ink) }) })
         }
         let hold = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
         if !scale.enabled {
@@ -134,11 +135,11 @@ pub fn check<Msg>(mut v: ui.View<Msg>, key: str, text: str, is_on: bool, on: Gro
         let edge = if is_on { paint(INK) } else { on.white(STRONG) }
         let face = v.style(ui.Style { radius: RADIUS_XS, squircle: true, border_w: 1.0, border: .Some(edge), bg: .Some(if is_on { edge } else { ui.Color.clear() }), transition: ease() })
         v.row("box", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center, style: face }) { mut v =>
-            if is_on { v.icon_styled("tick", "checkmark", ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec { weight: 2u8, pt_size: 8.5 }, v.style(ui.Style { color: .Some(paint(ON_INK)) })) }
+            if is_on { dark_glyph(mut v, "tick", "checkmark", ui.Size { w: 10.0, h: 10.0 }, ui.IconSpec { weight: 2u8, pt_size: 8.5 }) }
         }
         if !text.is_empty() { words(mut v, "text", text, size, on) }
     }
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    pressable(mut v, move msg, enabled)
     v.describe_switch(is_on)
     v.describe_label(text)
 }

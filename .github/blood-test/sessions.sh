@@ -50,10 +50,16 @@ result slow-2; [ "$MARK" = 3 ] && pass "the next Tab marks the one after it" || 
 heap; echo "in front for macOS: $(puppet front)"; puppet hold cmd -- tab tab 4.0 & H=$!; (sleep 2.2; look switcher) & A=$!; wait $H $A; sleep 1.2; O=($(order))
 result switcher; [ "$MARK" = 3 ] && pass "two quick Tabs mark the third window" || fail "two quick Tabs mark the third window: $MARK"
 [ "${O[0]:-}" = "${N[2]:-none}" ] && [ "$(puppet front)" = TextEdit ] && pass "two tabs reach the other window of the same app" || fail "two tabs reach the other window of the same app: $(puppet front), $(names)"
+# The app has another window over the one that was chosen: it stays under Finder, and the keys go to the one that came.
+[ "${O[*]:-}" = "${N[2]:-} ${N[0]:-} ${N[1]:-none}" ] && pass "and the app's window above it stays where it was" || fail "and the app's window above it stays where it was: $(names)"
+puppet key cmd+down; puppet type last; sleep 1; in_text onelast && pass "the letters go to that window and not to its neighbour" || fail "the letters go to that window and not to its neighbour"
 [ "${MARK:-none}" != none ] && ! list_up && pass "letting go closes the list" || { fail "letting go closes the list: the marked card was ${MARK:-none}"; puppet windows Perch; }
+# The same from the command line, which says how the window came: "alone", or with the others when macOS has no such call.
+heap; V=$(within 30 "$APP/Contents/MacOS/Perch" --switcher-go "${N[2]:-0}" 2>&1); C=$?; sed 's/^/go: /' <<<"$V" | cut -c1-120 | head -6; O=($(order))
+[ $C = 0 ] && [ "${O[*]:-}" = "${N[2]:-} ${N[0]:-} ${N[1]:-none}" ] && pass "--switcher-go brings the one window" || fail "--switcher-go brings the one window: it ended with $C, $(names)"
 heap; puppet hold cmd -- tab 2.5 esc 2.0 & H=$!; sleep 1.6; list_up && UP=open || UP=closed; sleep 2.2; list_up && UP="$UP, then open" || UP="$UP, then closed"; wait $H; sleep 1.2; O=($(order))
 [ "$UP" = "open, then closed" ] && [ "${O[*]:-}" = "${N[*]:-none}" ] && [ "$(puppet front)" = Finder ] && pass "Escape changes nothing" || fail "Escape changes nothing: the list was $UP, $(puppet front), $(names)"
-open -a TextEdit "$HOME/probe/one.txt"; sleep 1; puppet key cmd+down; puppet type back; sleep 1; in_text oneback && pass "letters are letters again afterwards" || fail "letters are letters again afterwards"
+open -a TextEdit "$HOME/probe/one.txt"; sleep 1; puppet key cmd+down; puppet type back; sleep 1; { in_text onelastback || in_text oneback; } && pass "letters are letters again afterwards" || fail "letters are letters again afterwards"
 puppet hold cmd -- tab 3.0 & H=$!; sleep 1.5; list_up && UP=open || UP=closed; P=$(pid); [ -n "$P" ] && kill -9 "$P"; wait $H; sleep 1; open -a TextEdit "$HOME/probe/one.txt"; sleep 1; puppet key cmd+down; puppet type after; sleep 1
 [ "$UP" = open ] && in_text after && pass "no key is stuck when Perch is killed with the list open" || fail "no key is stuck when Perch is killed with the list open: the list was $UP"
 # Names and pictures of windows need Screen Recording. macOS 26 asks once more at the first picture, so the first look is for its question.
@@ -111,6 +117,16 @@ pane() {
   if [ "$d" = 0 ]; then puppet click "$cx" "$cy"; else fail "the wheel brings the row $1 into sight"; puppet axpress "$1" --exact --role AXGroup; fi
   sleep 1.5; [ "$(puppet find "$1" --exact --role AXGroup | grep -c ' value="1"')" -gt 0 ]
 }
+# drawn CARD: whether something is to be seen on the card of an arrival, above its name. The picture may take a moment
+drawn() {
+  local x y w h i; read -r x y w h <<<"$(box "$(puppet find "$1" --exact | grep -E ' 1[0-9]{2}x1[0-9]{2}\]' | head -1)")"
+  case "${h:-}" in ''|*[!0-9]*) echo "there is no card $1"; return 1;; esac
+  for i in 1 2 3 4 5 6; do
+    screencapture -x -R "$((x+20)),$((y+20)),$((w-40)),60" out/card.png
+    python3 .github/blood-test/pixels.py shades out/card.png >out/card.txt 2>&1 && break; sleep 0.5
+  done
+  echo "the card of $1 at $x $y $w $h: $(cat out/card.txt), after $i looks"; python3 .github/blood-test/pixels.py shades out/card.png >/dev/null 2>&1
+}
 # pane_says: what stands beside the sidebar, as one line
 pane_says() {
   puppet ax $D 24 | perl -ne 'BEGIN { $x = shift } $on = /"Perch Settings"/ if /^\S/; next unless $on && /^ +AX(.*) \[(-?\d+),/ && $2 >= $x + 240; $t = $1; print "$1 | " if $t =~ /^(?:StaticText|Button|CheckBox|PopUpButton|Slider|TextField|Image|Group)\S*(?: (?:desc|value)=| )"([^"]+)"/' "$(settings_box | cut -d' ' -f1)"
@@ -121,6 +137,10 @@ while IFS='|' read -r -u 3 name words; do
   read -r X Y W H <<<"$(settings_box)"; [ -n "${H:-}" ] && puppet move $((X + W - 60)) $((Y + 40)); sleep 0.5; shot "settings-$name"; T=$(pane_says); echo "$name says: $(cut -c1-900 <<<"$T")"
   case "$T" in *"$words"*) [ "$ROW" = chosen ] && { SEEN=$((SEEN + 1)); pass "the settings have $name"; } || fail "the settings have $name: the row is $ROW";; *) fail "the settings have $name: the row is $ROW, and nothing says $words";; esac
   [ "$name" = Dictation ] && case "$T" in *"Perch Listen is missing from this copy of Perch."*) pass "dictation says what it lacks";; *) fail "dictation says what it lacks";; esac
+  # Without its picture a card is one even gray, and says its name all the same.
+  [ "$name" = Portal ] && for card in Courier Signal Comet Clay Glass; do
+    drawn "$card" && pass "the card of $card has its picture" || fail "the card of $card has its picture"
+  done
   # The foot of a long page has never been seen either.
   [ -n "${H:-}" ] && { puppet scroll $((X + 540)) $((Y + H / 2)) -6000; sleep 1; shot "settings-$name-foot"; }
 done 3<<'P'

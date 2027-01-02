@@ -85,7 +85,7 @@ priv fn State.general(s: State, p: prefs.Table, w: world.World, pics: film.Pictu
             film.plain_row(mut v, "problem", { mut v =>
                 film.symbol(mut v, "symbol", "exclamationmark.triangle", 11.0, film.RAISED)
                 film.words(mut v, "text", "Perch could not change the login item: ${s.login_problem}", 11.0, film.RAISED)
-            })
+            }, 6.0)
         }
     })
     film.card(mut v, "bar", "Menu Bar", { mut v => part(mut v, c, "menuBar", p) })

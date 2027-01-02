@@ -54,7 +54,8 @@ priv fn tool_button(mut v: ui.View<Msg>, id: u64, t: Tool, active: bool) {
     let look = if active { ui.Style { bg: .Some(film.paint(film.INK)), ..base } } else { ui.Style { hover_bg: .Some(on.white(film.HOVER)), ..base } }
     let g = v.open_col(t.title(), ui.Box { w: .Hug, h: pt(40.0), min_w: 58.0, gap: 4.0, align: .Center, justify: .Center, style: v.style(look) })
     v.row("symbol", ui.Box { w: .Hug, h: pt(16.0), align: .Center }) { mut v =>
-        v.icon_styled("icon", t.symbol(), ui.Size { w: 17.0, h: 16.0 }, ui.IconSpec { weight: 2u8, pt_size: 14.0 }, v.style(ui.Style { color: .Some(color) }))
+        let (room, spec) = (ui.Size { w: 17.0, h: 16.0 }, ui.IconSpec { weight: 2u8, pt_size: 14.0 })
+        if active { film.dark_glyph(mut v, "icon", t.symbol(), room, spec) } else { film.glyph(mut v, "icon", t.symbol(), room, spec, v.style(ui.Style { color: .Some(color) })) }
     }
     v.text("title", t.title(), v.style(ui.Style { color: .Some(color), font: film.type_of(11.0, .Semibold) }))
     v.end(move g)

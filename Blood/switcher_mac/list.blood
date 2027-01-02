@@ -17,10 +17,10 @@ priv fn rows(which: mac_windows.Which) -> Vec<switcher.Row> needs { mac_windows.
 /// Brings this one window forward, and no other window of its app; of an app without one, the app.
 /// `wanted` is asked while it waits. Nothing when the app has ended. It waits for the other app, so it
 /// belongs on a worker.
-pub fn bring(e: switcher.Entry, wanted: || -> bool) -> Option<mac_windows.Brought> needs { mac_windows.ForWorkers, std.Unsafe, std.sys.Clock } {
+pub fn bring(e: switcher.Entry, wanted: || -> bool) -> Option<mac_windows.Brought> needs { mac_windows.ForWorkers, windowing_mac.Front, std.Unsafe, std.sys.Clock } {
     let .Some(app) = mac_windows.app_with(e.pid) else { return .None }
     if app.hidden { let _ = mac_windows.hide_app(e.pid, false) }
-    if e.window is .Some(number) { return .Some(mac_windows.bring_window(e.pid, number, e.title, e.frame, wanted)) }
+    if e.window is .Some(number) { return .Some(windowing_mac.bring_one(e.pid, number, e.title, e.frame, wanted).how) }
     // macOS opens an app that is open already by bringing it forward, and lets it open a window.
     if app.path != "" {
         let _ = mac_windows.open_path(app.path)

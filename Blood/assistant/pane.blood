@@ -28,7 +28,7 @@ priv fn State.answers_card(s: State, p: prefs.Table, w: world.World, mut v: ui.V
                         if s.key_note != "" { film.words(mut v, "note", s.key_note, 11.5, film.RAISED, film.SECONDARY); v.describe_live_polite() }
                     }
                     film.button(mut v, "remove", "Remove", film.RAISED, film.ButtonSpec {}, .RemoveKey)
-                })
+                }, 8.0)
             } else {
                 film.row(mut v, "key", "${who.title()} API key", s.key_note, { mut v =>
                     film.button(mut v, "get", "Get a key from ${who.company()}…", film.RAISED, film.ButtonSpec { kind: .Quiet, height: 22.0 }, .OpenKeyPage)
@@ -63,7 +63,7 @@ priv fn State.assistants_card(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
         film.toggle_row(mut v, "on", "Let assistants change icons", "", on, .Set(prefs.turn(ASSISTANTS, !on)), can)
         for i in 0..all.len() { s.client_row(all[i], can, mut v) }
         let g = film.open_row(mut v, "other")
-        film.row_label(mut v, "label", "Another assistant", if away { MOVE_FIRST } else { "Anything that can start a local MCP server" }, can)
+        film.row_label(mut v, "label", "Another assistant", if away { MOVE_FIRST } else { "Anything that can start a local MCP server" })
         s.copy_button(start_command(s.links.program), can && !away && s.links.program != "", mut v)
         v.end(move g)
     }, note)
@@ -74,7 +74,7 @@ priv fn State.client_row(s: State, c: Client, can: bool, mut v: ui.View<Msg>) {
     let busy = s.links.busy.contains(c)
     let caption = s.links.note(c) ?? (if on { "Connected" } else { "" })
     let g = film.open_row(mut v, c.title())
-    film.row_label(mut v, "label", c.title(), caption, can)
+    film.row_label(mut v, "label", c.title(), caption)
     v.row("controls", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
         if busy { ui.kit.spinner(mut v, "wait", 14.0, film.RAISED.white(film.SECONDARY)) }
         if !on && s.links.stuck.contains(c) { s.copy_button(c.command(s.links.program), can, mut v) }

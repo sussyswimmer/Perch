@@ -90,6 +90,9 @@ pub fn Drag.subject(d: Drag) -> Option<Window> { d.window }
 /// True when nothing more can come of this drag, so nothing has to be heard of it any more.
 pub fn Drag.is_over(d: Drag) -> bool { !d.down || (d.resolved && (d.window is .None || (d.moving && !d.snaps))) }
 
+/// A window is being dragged, or it is still to be seen whether it is.
+pub fn Drag.goes_on(d: Drag) -> bool { d.resolved && !d.is_over() }
+
 /// What the pointer asks for, when that is something new.
 pub fn Drag.zone_now(mut d: Drag, desk: Desk, x: f64, y: f64) -> Option<Option<Action>> {
     let zone = desk.zone(x, y)

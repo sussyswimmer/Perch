@@ -133,7 +133,7 @@ priv fn mark<M>(t: film.Tile, mut v: ui.View<M>, symbol: str, lit: bool) {
     let h = t.h.to_f32()
     let ground = v.style(ui.Style { bg: .Some(if lit { t.shade(0.2) } else { ui.Color.clear() }) })
     v.col("ground", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: ground }) { mut v =>
-        v.icon_styled("symbol", symbol, ui.Size { w: h * 0.56, h: h * 0.56 }, ui.IconSpec { weight: 2u8, pt_size: h * 0.36 }, v.style(ui.Style { color: .Some(t.fg()) }))
+        film.glyph(mut v, "symbol", symbol, ui.Size { w: h * 0.56, h: h * 0.56 }, ui.IconSpec { weight: 2u8, pt_size: h * 0.36 }, v.style(ui.Style { color: .Some(t.fg()) }))
     }
 }
 
@@ -145,7 +145,8 @@ priv fn badge<M>(t: film.Tile, mut v: ui.View<M>, count: u64) {
     let high = (size * 1.2).ceil() + 2.0
     let text = "${count}"
     let w = v.measure_text(text, font).ceil() + 10.0
-    v.col("badge place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: h + 4.0 - w, top: 0.0 - 4.0 } }) { mut v =>
+    // A box too low for the badge, which stands at its end: that puts its first 4 points over the tile.
+    v.col("badge place", ui.Box { w: .Fill, h: .Fixed { pt: high - 4.0 }, justify: .End, pad: ui.Insets { left: h + 4.0 - w } }) { mut v =>
         let b = ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: high }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.fg()), radius: high / 2.0 }) }
         v.col("badge", b) { mut v => v.text("count", text, v.style(ui.Style { color: .Some(film.paint(if t.is_light() { film.WHITE } else { film.BLACK })), font })) }
         v.decorative()

@@ -45,8 +45,7 @@ pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, 
         })
         film.card(mut v, "preview", "Preview", { mut v => s.preview(one, p, w, mut v, { move m => wrap(move m) }) })
         film.card(mut v, "show", "", { mut v =>
-            let options = ["Remaining", "Elapsed"]
-            film.segment_row(mut v, "which", "Show", "", options, if now.remaining { 0 } else { 1 }, { i => wrap(.Daylight(daylight.Settings { remaining: i == 0, ..now.clone() })) })
+            film.choice_row(mut v, "which", "Show", "", count_title(now.remaining), wrap(.PickCount))
             film.tip(mut v, "Show the time left or the time done")
         })
         film.card(mut v, "ranges", "Ranges", { mut v =>
@@ -69,12 +68,17 @@ pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, 
     }
 }
 
+fn count_title(remaining: bool) -> str { if remaining { "Remaining" } else { "Elapsed" } }
+
+fn words_title(words: daylight.Words) -> str { match words { .None => "None", .Percent => "Percentage", .Time => "Time", .Minutes => "Minutes" } }
+
 /// The tile as the dock has it, and the readout as the menu bar would show it.
 priv fn State.preview<M: std.Storable>(s: State, one: daylight.Watch, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     let t = film.Tile.new(w.bar.look ?? layout.palette("Dark"), 56.0)
     let one_tile = layout.Tile { id: "preview", kind: .Daylight, size: .Medium }
     film.plain_row(mut v, "preview", { mut v =>
-        v.row("tile", ui.Box { w: points(one_tile.width(56.0).to_f32()), h: points(56.0) }) { mut v => tile(s, one_tile, t, p, w, mut v, { move m => wrap(move m) }) }
+        // Four points of air above and below, on top of what a row has.
+        v.row("tile", ui.Box { w: points(one_tile.width(56.0).to_f32()), h: points(64.0), pad: ui.Insets.xy(0.0, 4.0) }) { mut v => tile(s, one_tile, t, p, w, mut v, { move m => wrap(move m) }) }
         v.rect("space", ui.Box { w: .Fill, h: points(1.0) })
         let look = film.pane_style(film.WELL, film.RADIUS_S, ui.Insets.xy(8.0, 0.0))
         v.row("readout", ui.Box { w: .Hug, h: points(24.0), gap: 4.0, align: .Center, style: v.style(look) }) { mut v =>
@@ -88,7 +92,7 @@ priv fn State.preview<M: std.Storable>(s: State, one: daylight.Watch, p: prefs.T
         let said = daylight_summary(one, p, w)
         v.describe_label("Menu bar readout: $said")
         film.tip(mut v, said)
-    })
+    }, 18.0)
 }
 
 priv fn State.range_row<M: std.Storable>(s: State, ranges: [daylight.Range], i: u64, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
@@ -113,7 +117,7 @@ priv fn State.range_row<M: std.Storable>(s: State, ranges: [daylight.Range], i: 
         film.tip(mut v, "Move $name up")
         film.icon_button(mut v, "down", "arrow.down", "Move $name down", film.RAISED, 22.0, wrap(.MoveRange { id: id.clone(), by: 1 }), i + 1 < ranges.len())
         film.tip(mut v, "Move $name down")
-    })
+    }, 10.0)
 }
 
 /// The hours of one range.
@@ -186,9 +190,7 @@ priv fn menu_bar_card<M: std.Storable>(now: daylight.Settings, mut v: ui.View<M>
         })
         film.toggle_row(mut v, "graphic", "Graphic", "", now.menu_graphic, wrap(.Daylight(daylight.Settings { menu_graphic: !now.menu_graphic, ..now.clone() })))
         film.tip(mut v, "Draw the chosen style in the menu bar")
-        let kinds = [daylight.Words.None, .Percent, .Time, .Minutes]
-        let options = ["None", "Percentage", "Time", "Minutes"]
-        film.segment_row(mut v, "text", "Text", "", options, kinds.find_index({ k => k == now.menu_text }) ?? 0, { i => wrap(.Daylight(daylight.Settings { menu_text: kinds[i], ..now.clone() })) })
+        film.choice_row(mut v, "text", "Text", "", words_title(now.menu_text), wrap(.PickWords))
         film.tip(mut v, "The words beside the drawing")
         film.toggle_row(mut v, "idle", "Show while idle", "", now.show_while_idle, wrap(.Daylight(daylight.Settings { show_while_idle: !now.show_while_idle, ..now.clone() })))
         film.tip(mut v, "Keep the item in the menu bar between ranges")

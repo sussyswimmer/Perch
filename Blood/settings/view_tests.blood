@@ -216,3 +216,32 @@ test "two clicks on a row are one double click, two slow ones are not" {
     c = heard(mut t, tap.clone(), move c)
     assert t.s.router.pane == "icons"
 }
+
+test "the edge around the symbol of the open pane stands out from its row" {
+    for chosen in [false, true] {
+        let on = row_ground(chosen)
+        let (fill, edge) = (on.fill(), on.white(film.HAIRLINE))
+        // These are amounts of light. In what a screen shows it is 83 on 60, and 55 on 28 beside the row.
+        assert edge.r > fill.r * 1.7
+    }
+    assert row_ground(true).fill() != row_ground(false).fill()
+}
+
+test "buttons of one row stand eight points apart, and the parts of a widget ten" {
+    let t = open_at("widgets")
+    let w = ui.Scene.open<Msg>(8192, SIZE.w, 1600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(t, mut sh, ui.OutlineText {}, shown)
+    let form = ui.key("all").child("window").child("detail").child("pane-widgets").child("form").child("own")
+    let more = form.child("tiles").child("rows").child("more")
+    let .Some(first) = w.rect_of(more.child("Add Widgets…")) else { assert false; return }
+    let .Some(next) = w.rect_of(more.child("Presets…")) else { assert false; return }
+    assert (next.x - first.x - first.w - 8.0).abs() < 0.01
+    let .Some(l) = t.s.layout else { assert false; return }
+    let of_kind = [x.id.clone() for x in l.tiles() if x.kind == .Weather]
+    assert of_kind.len() == 1
+    let one = of_kind[0].clone()
+    let .Some(symbol) = w.rect_of(form.child("tiles").child("rows").child(one).child("symbol")) else { assert false; return }
+    let .Some(name) = w.rect_of(form.child("tiles").child("rows").child(one).child("name")) else { assert false; return }
+    assert (name.x - symbol.x - symbol.w - 10.0).abs() < 0.01
+}

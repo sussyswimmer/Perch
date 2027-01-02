@@ -110,6 +110,7 @@ test "the walk from the command line says where it ended" {
         "window 5 of pid 50: the app alone", "app in front: another (pid none)", "its window with the keys: another (none)", "window on top: another (7)", "title the same in both lists: not listed"
     ]
     assert Ended { brought: .Raised, front: 61, same: .Some(false), ..good }.lines()[0..2].to_vec() == ["window 5 of pid 50: raised on this Space", "app in front: another (pid 61)"]
+    assert Ended { brought: .Raised, alone: true, ..good }.lines()[0] == "window 5 of pid 50: raised on this Space, alone"
     assert window_number("512") == .Some(512) && window_number("w5") is .None && window_number("") is .None && window_number("-1") is .None && window_number("4294967296") is .None
 }
 

@@ -48,12 +48,17 @@ pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, 
 priv fn credit<M: std.Storable>(title: str, by: str, link: str, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     film.row(mut v, title, title, "", { mut v =>
         quiet(mut v, "by", by)
-        film.icon_button(mut v, "open", "arrow.up.right", "Open ${title}", film.RAISED, 22.0, wrap(.OpenAddress(link.clone())))
+        // A plain link: the bare arrow, which ends where the controls of the other rows end.
+        v.row("open", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, style: v.style(ui.Style { pressed_opacity: .Some(0.7) }) }) { mut v =>
+            v.icon_styled("arrow", "arrow.up.right", ui.Size { w: 14.0, h: 18.0 }, ui.IconSpec { weight: 0u8, pt_size: 13.5 }, v.style(ui.Style { color: .Some(film.paint(film.INK)) }))
+        }
+        v.on_click(wrap(.OpenAddress(link.clone())))
+        v.describe_label("Open ${title}")
         film.tip(mut v, link)
     })
 }
 
-priv fn quiet<M>(mut v: ui.View<M>, key: str, text: str) { film.words(mut v, key, text, 13.0, film.RAISED, film.SECONDARY) }
+priv fn quiet<M>(mut v: ui.View<M>, key: str, text: str) { film.words(mut v, key, text, 13.5, film.RAISED, film.SECONDARY) }
 
 priv fn told<M>(mut v: ui.View<M>, key: str, symbol: str, text: str) {
     let g = film.open_row(mut v, key)
@@ -64,12 +69,12 @@ priv fn told<M>(mut v: ui.View<M>, key: str, symbol: str, text: str) {
 priv fn model_rows<M: std.Storable>(s: State, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     match s.model {
         .Missing => film.row(mut v, "missing", MODEL_NAME, "", { mut v =>
-            film.number(mut v, "size", size_text(DOWNLOAD_BYTES, w), 13.0, film.RAISED, film.SECONDARY)
+            film.number(mut v, "size", size_text(DOWNLOAD_BYTES, w), 13.5, film.RAISED, film.SECONDARY)
             film.button(mut v, "fetch", "Download", film.RAISED, film.ButtonSpec {}, wrap(.Fetch))
         })
         .Downloading(share) => film.row(mut v, "downloading", "Downloading", "", { mut v =>
             progress(mut v, "bar", share)
-            v.row("share", ui.Box { w: .Fixed { pt: 36.0 }, h: .Hug, justify: .End }) { mut v => film.number(mut v, "text", "${(share * 100.0).floor().to_i64()}%", 13.0, film.RAISED, film.SECONDARY) }
+            v.row("share", ui.Box { w: .Fixed { pt: 36.0 }, h: .Hug, justify: .End }) { mut v => film.number(mut v, "text", "${(share * 100.0).floor().to_i64()}%", 13.5, film.RAISED, film.SECONDARY) }
             film.button(mut v, "cancel", "Cancel", film.RAISED, film.ButtonSpec {}, wrap(.CancelFetch))
         })
         .Checking => told(mut v, "checking", "checkmark.shield", "Checking the download")

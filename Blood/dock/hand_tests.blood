@@ -265,6 +265,57 @@ test "only the bar takes clicks, and above it what the pointer brought up" {
     assert s.solid(p).0.y == headroom(p, s.icon_size(p)) - 28.0
 }
 
+/// Lets the strip come up or fade, and says where its first key is.
+priv fn first_key(mut w: ui.Scene<Msg>, mut sh: ui.FakeShell, mut s: Seen, mut now: u64) -> Option<ui.Rect> {
+    for _ in 0..30 {
+        now += 100_000_000
+        w.input_with(mut s, .Tick { now_ns: now }, shown, heard)
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, shown)
+    }
+    w.rect_of(ui.key("dock").child("strip").child("line").child("spaces").child("one"))
+}
+
+test "the numbered keys step aside for what opens over them, but not while the dock is edited" {
+    let s = Seen { dock: with([icon("a", SAFARI), icon("b", MAIL)]) }
+    let p = prefs.Table.new()
+    let size = s.dock.window_size(p)
+    let w = ui.Scene.open<Msg>(256, size.w, size.h)
+    let sh = ui.FakeShell {}
+    let now: u64 = 0
+    assert first_key(mut w, mut sh, mut s, mut now) is .None
+    w.input_with(mut s, .Move { x: MARGIN_X + PAD_X + 26.0, y: size.h - 40.0 }, shown, heard)
+    let Option.Some(there) = first_key(mut w, mut sh, mut s, mut now) else { assert false; return }
+    let place = s.dock.keys_place(p)
+    assert there.x == place.x && there.y == place.y && there.h == place.h
+    s.dock.covered = true
+    assert first_key(mut w, mut sh, mut s, mut now) is .None
+    s.dock.editing = true
+    assert first_key(mut w, mut sh, mut s, mut now) is .Some(_)
+    s.dock.editing = false
+    s.dock.covered = false
+    assert first_key(mut w, mut sh, mut s, mut now) is .Some(_)
+}
+
+test "the icon under the pointer grows and its name goes up with it, but not for who asked for less motion" {
+    let s = Seen { dock: with([icon("a", SAFARI), icon("b", MAIL)]) }
+    let p = prefs.Table.new()
+    let size = s.dock.window_size(p)
+    let w = ui.Scene.open<Msg>(256, size.w, size.h)
+    let sh = ui.FakeShell {}
+    let now: u64 = 0
+    let _ = first_key(mut w, mut sh, mut s, mut now)
+    w.input_with(mut s, .Move { x: MARGIN_X + PAD_X + 26.0, y: size.h - 40.0 }, shown, heard)
+    let _ = first_key(mut w, mut sh, mut s, mut now)
+    let name = ui.key("dock").child("name").child("line").child("pane")
+    let Option.Some(high) = w.rect_of(name) else { assert false; return }
+    s.dock.still = true
+    let _ = first_key(mut w, mut sh, mut s, mut now)
+    let Option.Some(low) = w.rect_of(name) else { assert false; return }
+    // As much as an icon of 52 points grows to 1.3 times its size.
+    assert (low.y - high.y - 15.6).abs() < 0.01
+}
+
 test "over a short bar the strip is as wide as its keys and buttons" {
     let p = prefs.Table.new()
     let s = Seen { dock: with([tile("w", .DigitalClock, .Compact)]) }

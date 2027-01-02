@@ -147,6 +147,7 @@ pub fn set_takes_keys(host: u64, on: bool) -> bool needs { mac.Windows, Own, mac
 
 priv const TITLED: u64 = 1
 priv const CLOSABLE: u64 = 2
+priv const SMALL: u64 = 4
 priv const RESIZABLE: u64 = 8
 priv const UNDER_BAR: u64 = 32768
 
@@ -162,6 +163,15 @@ fn give_bar(w: mac.Obj) needs { mac.Windows, Own } {
     Own.set_title_shown(w, 1)
     for which in [1u64, 2] { if Own.bar_button(w, which) is .Some(b) { Own.set_hidden(b, true) } }
     Own.set_frame(w, objc.CgRect.new(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height), true)
+}
+
+/// Takes the yellow and the green button out of use, or only the green one, for a window with one size. `ui`
+/// gives every ordinary window all three. A button that is out of use stays and is grey.
+pub fn without_buttons(host: u64, small: bool) -> bool needs { mac.Windows, Own } { with_window(host) { w => take_buttons(w, small) } }
+
+fn take_buttons(w: mac.Obj, small: bool) needs { Own } {
+    let kept = Own.style(w) & ~RESIZABLE
+    Own.set_style(w, if small { kept & ~SMALL } else { kept })
 }
 
 /// Takes the keyboard only for a click in a text field. Panels only.

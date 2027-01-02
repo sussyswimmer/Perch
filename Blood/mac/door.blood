@@ -36,11 +36,21 @@ pub fn Halt.new() -> Halt { Halt { number: match std.hot.try_box_new_shared<bool
 
 /// Ends the job, or frees the flag of one that is over. Saying it twice does no harm.
 pub fn Halt.raise(h: Halt) {
-    // The job holds the flag only while it looks at it, and then it cannot be taken away.
-    for _ in 0..1000 { if std.hot.try_box_drop<bool>(h.number) { return } }
+    // The job has the flag for a moment while it looks at it, and then it cannot be taken away.
+    while !std.hot.try_box_drop<bool>(h.number) { if h.is_raised() { return } }
 }
 
-pub fn Halt.is_raised(h: Halt) -> bool { std.hot.try_with_box<bool, bool>(h.number, { on => on }) is .None }
+/// A flag that somebody else looks at in this moment still stands.
+pub fn Halt.is_raised(h: Halt) -> bool {
+    match std.hot.try_box_claim<bool>(h.number) {
+        .Claimed { value } => {
+            let _ = std.hot.try_box_put<bool>(h.number, value)
+            false
+        }
+        .Invalid => true
+        .Busy => false
+    }
+}
 
 /// The right to the mouse, the keys and the clipboard while something is typed or clicked in another app.
 /// Two that did it at once would mix their keys, and one would take the other's text for what was on the

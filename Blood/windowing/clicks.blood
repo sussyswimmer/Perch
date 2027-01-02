@@ -111,6 +111,16 @@ pub enum Word {
     DragOver { x: f64, y: f64 }
 }
 
+/// What the loop was not told of a drag.
+@derive(Copy, Eq, Show)
+pub enum Untold {
+    Nothing
+    /// The pointer came here too soon after the step before for a word of its own.
+    Step(place.Point)
+    /// The tap was away, and the release may have gone by: nobody knows how the drag ended.
+    Lost
+}
+
 /// Everything the tap's thread and the loop share.
 pub struct Wire {
     pub rules: ClickRules = ClickRules {}
@@ -130,6 +140,10 @@ pub struct Wire {
     told_at: f64 = -1000.0
     /// The dragged window moves, so every step of the pointer counts.
     eager: bool = false
+    /// The newest step of a drag, and whether nobody was told of it.
+    step: place.Point = place.Point { x: 0.0, y: 0.0 }
+    untold: bool = false
+    lost: bool = false
 }
 
 /// Other rules. What was going on is over.
@@ -143,7 +157,9 @@ pub fn Wire.set_rules(mut w: Wire, move r: ClickRules) {
 pub fn Wire.reset(mut w: Wire) {
     w.take_release = false
     w.pulling = false
+    if w.down && w.far { w.lost = true }
     w.down = false
+    w.untold = false
 }
 
 /// The left button goes down. True when it has to be known what is under the pointer.
@@ -152,6 +168,7 @@ pub fn Wire.press(mut w: Wire, x: f64, y: f64) -> bool {
     w.down = w.rules.drag
     w.far = false
     w.eager = false
+    w.untold = false
     w.from_x = x
     w.from_y = y
     w.told_at = -1000.0
@@ -170,6 +187,7 @@ pub fn Wire.release(mut w: Wire, x: f64, y: f64) -> (bool, Option<Word>) {
     let heard = w.down && w.far
     w.take_release = false
     w.down = false
+    w.untold = false
     (taken, if heard { .Some(.DragOver { x, y }) } else { .None })
 }
 
@@ -180,16 +198,40 @@ pub fn Wire.drag(mut w: Wire, x: f64, y: f64, now: f64) -> Option<Word> {
     if !w.far {
         if (x - w.from_x).abs() <= 6.0 && (y - w.from_y).abs() <= 6.0 { return .None }
         w.far = true
+        w.lost = false
         return .Some(.DragFrom { x: w.from_x, y: w.from_y })
     }
-    if now - w.told_at < (if w.eager { 0.015 } else { 0.085 }) { return .None }
+    w.step = place.Point { x, y }
+    w.untold = w.is_early(now)
+    if w.untold { return .None }
     w.told_at = now
     .Some(.DragAt { x, y })
 }
 
+priv fn Wire.is_early(w: Wire, now: f64) -> bool { now - w.told_at < (if w.eager { 0.015 } else { 0.085 }) }
+
+/// The loop comes by for the step it was not told of. That may be the last one: a pointer that rests at the
+/// edge makes no more of them, and the pane has to show all the same.
+pub fn Wire.owes(mut w: Wire, now: f64) -> Untold {
+    if w.lost {
+        w.lost = false
+        return .Lost
+    }
+    if !w.untold || w.is_early(now) { return .Nothing }
+    w.told_at = now
+    w.untold = false
+    .Step(w.step)
+}
+
+/// Where the drag is now. A word of it may have waited behind a newer step, and must not lead back.
+pub fn Wire.newest(w: Wire) -> place.Point { w.step }
+
 /// The loop knows what the drag is: of no interest, or a window that moves.
 pub fn Wire.drag_is(mut w: Wire, over: bool, moving: bool) {
-    if over { w.down = false }
+    if over {
+        w.down = false
+        w.untold = false
+    }
     w.eager = moving
 }
 

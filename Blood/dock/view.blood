@@ -61,7 +61,7 @@ struct Frame { h: f64, left: f32, top: f32, wide: f32, strip: f32, window: ui.Si
 
 fn Frame.strip_left(f: Frame) -> f32 { (f.window.w - f.strip) / 2.0 }
 
-priv fn State.frame(s: State, p: prefs.Table, places: [Place], h: f64) -> Frame {
+fn State.frame(s: State, p: prefs.Table, places: [Place], h: f64) -> Frame {
     let wide = bar_width(places)
     let window = s.window_size(p)
     Frame { h, left: (window.w - wide) / 2.0, top: headroom(p, h), wide, strip: s.strip_width(p, wide), window }
@@ -268,8 +268,7 @@ priv fn State.minus<M: std.Storable>(s: State, one: Place, x: f32, y: f32, move_
         let hit = v.style(ui.Style { animate: true, transition: move_in })
         v.row("hit", ui.Box { w: .Fixed { pt: 25.0 }, h: .Fixed { pt: 25.0 }, align: .Center, justify: .Center, style: hit }) { mut v =>
             v.row("disc", ui.Box { w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 17.0 }, align: .Center, justify: .Center, style: v.style(disc) }) { mut v =>
-                let mark = v.style(ui.Style { color: .Some(film.paint(film.ON_INK)) })
-                v.icon_styled("symbol", "minus", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 3u8, pt_size: 9.0 }, mark)
+                film.dark_glyph(mut v, "symbol", "minus", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 3u8, pt_size: 9.0 })
             }
         }
         v.on_click(wrap(.Remove { id: one.id.clone() }))
@@ -359,7 +358,7 @@ priv fn plain_link<M: std.Storable>(kept: layout.Tile, t: film.Tile, mut v: ui.V
                 t.text(mut v, "letter", first_sign(film.link_name(kept)), h * 0.44 / t.u(), t.fg(), .Bold)
             } else {
                 let ink = v.style(ui.Style { color: .Some(t.dim()) })
-                v.icon_styled("plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)
+                film.glyph(mut v, "plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)
             }
         }
     }

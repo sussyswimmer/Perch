@@ -59,7 +59,7 @@ priv fn figures<M>(t: film.Tile, mut v: ui.View<M>, key: str, text: str, size: f
 
 priv fn glyph<M>(t: film.Tile, mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 2u8) {
     let side = size * 1.3 * t.u()
-    v.icon_styled(key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size * t.u() }, v.style(ui.Style { color: .Some(color) }))
+    film.glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size * t.u() }, v.style(ui.Style { color: .Some(color) }))
     v.decorative()
 }
 

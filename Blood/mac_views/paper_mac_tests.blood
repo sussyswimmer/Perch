@@ -58,3 +58,41 @@ test "a plain text that is taken out gives its memory back" {
         close_desk(w)
     }
 }
+
+@target(os: "macos")
+test "only a text that does not fit has a scroll bar" {
+    provide { std.Unsafe, mac.Queue, Bench, All } {
+        let pool = mac.Pool.push()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let w = open_desk(300.0, 200.0)
+        let .Some(root) = Views.content(w) else { assert false; return }
+        let .Some(v) = paper(PaperSpec { text: "Short" }, box, 6) else { assert false; return }
+        let .Some(s) = v.obj() else { assert false; return }
+        let place = Spot { x: 10.0, y: 30.0, width: 280.0, height: 160.0 }
+        assert put_in(root, v, place, .Over)
+        mac.let_run(0.05)
+        assert !Papers.has_bar(s)
+        set_paper(v, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen")
+        mac.let_run(0.05)
+        assert Papers.has_bar(s)
+        set_paper(v, "one\ntwo\nthree\nfour")
+        mac.let_run(0.05)
+        assert !Papers.has_bar(s)
+        // A window made smaller than its text.
+        assert move_to(v, Spot { height: 40.0, ..place })
+        mac.let_run(0.05)
+        assert Papers.has_bar(s)
+        // One line keeps its room, also when the window was larger before.
+        assert move_to(v, place)
+        set_paper(v, "one")
+        mac.let_run(0.05)
+        assert !Papers.has_bar(s)
+        assert move_to(v, Spot { height: 60.0, ..place })
+        mac.let_run(0.05)
+        assert !Papers.has_bar(s)
+        mac.Pool.pop(pool)
+        remove(v)
+        close_desk(w)
+    }
+}

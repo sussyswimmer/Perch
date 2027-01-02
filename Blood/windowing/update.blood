@@ -49,6 +49,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .DragFrom { x, y } => s.drag.press(x, y)
         .DragAt { x, y } => s.drag_to(x, y, p, w, mut out)
         .DragOver { x, y } => s.drag_over(x, y, p, w, mut out)
+        .DragLost => s.drop_drag(w)
         .DragWindow(win) => {
             s.drag.found(win)
             s.tell_wire(false, mut out)

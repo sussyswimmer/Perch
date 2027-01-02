@@ -141,13 +141,7 @@ fn shot_from(move p: Option<mac_screen.Picture>, scale: f64, at: Option<place.Re
 
 /// A copy of the pixels. Another worker may hold them for a moment.
 fn lent(one: Lent) -> Option<mac_screen.Picture> needs { mac_input.Threads } {
-    for _ in 0..100 {
-        let got = std.hot.try_with_box<mac_screen.Picture, mac_screen.Picture>(one.box, { p => p.clone() })
-        if got is .Some(_) { return got }
-        if one.box == 0 { return .None }
-        let _ = mac_input.Threads.rest(2_000)
-    }
-    .None
+    mac_input.surely<mac_screen.Picture, mac_screen.Picture>(one.box, { mut p => p.clone() })
 }
 
 priv fn png_of(one: Lent, scale: f64) -> Option<Vec<u8>> needs { mac_screen.Work, mac_input.Threads } {

@@ -97,7 +97,7 @@ test "the full window opens in the middle and the small one in the upper right c
         place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1920.0, h: 1080.0 }, visible: place.Rect { x: 1440.0, y: 80.0, w: 1920.0, h: 975.0 } }
     ]
     w.keys_on = 2
-    assert first_place(w, false) == mac_menus.Area { x: 2010.0, y: 317.5, width: 780.0, height: 500.0 }
+    assert first_place(w, false) == mac_menus.Area { x: 2010.0, y: 318.0, width: 780.0, height: 500.0 }
     assert first_place(w, true) == mac_menus.Area { x: 2992.0, y: 715.0, width: 340.0, height: 300.0 }
 }
 

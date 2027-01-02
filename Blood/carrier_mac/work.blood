@@ -56,7 +56,7 @@ const WHEELS: u32 = 0x10_0000
 /// The longer side of the picture an arrival shows, in pixels.
 priv const LONGEST: u64 = 1000
 /// The cards of the arrivals, in pixels across.
-priv const CARD: u64 = 271
+priv const CARD: u64 = 309
 
 /// How many pixels across such a picture is.
 fn wide_of(into: Into) -> u64 { if into == .Poster { CARD } else { (carrier.STAND_WIDE * carrier.SHARP).to_u64() } }

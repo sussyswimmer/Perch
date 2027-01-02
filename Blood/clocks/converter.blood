@@ -85,8 +85,8 @@ priv fn roll<M>(mut v: ui.View<M>, id: str, moved: bool, wrap: |move Msg| -> M) 
 priv fn town_row<M>(t: film.Tile, x: Town, i: u64, moved: bool, room: f32, mut v: ui.View<M>) {
     let u = t.u()
     let ink = if x.here { t.fg() } else { t.shade(0.88) }
-    v.row_at("town", i, ui.Box { w: .Fill, h: points(13.5 * u), gap: 3.5 * u, align: .Center }) { mut v =>
-        glyph(t, mut v, "sky", sky(x), 6.5, if x.here { t.fg() } else { t.dim() }, 2u8, 8.0)
+    v.row_at("town", i, ui.Box { w: .Fill, h: points(13.5 * u), gap: 3.5 * u, align: .Baseline }) { mut v =>
+        glyph_in_line(t, mut v, "sky", sky(x), 6.5, if x.here { t.fg() } else { t.dim() }, 8.0)
         let side = v.measure_text("${x.other_day}${x.time}${x.half}", mono(t, 11.5, .Bold))
         figures(t, mut v, "name", x.name, 7.0, name_color(t, x, moved), .Semibold, (room - side - 15.0 * u).max(12.0 * u), 0.6)
         push_apart(mut v, "space")

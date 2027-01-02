@@ -46,7 +46,7 @@ pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, mut v: ui.View<M
             film.plain_row(mut v, "open", { mut v =>
                 film.button(mut v, "full", "Open the Full-Screen Player", film.RAISED, film.ButtonSpec {}, wrap(.OpenFullScreen))
                 film.button(mut v, "float", "Show the Floating Player", film.RAISED, film.ButtonSpec {}, wrap(.Float))
-            })
+            }, 8.0)
         })
         between(mut v)
         film.card(mut v, "colors", "Song colors", { mut v => flag(mut v, "Take the colors from the album art", prefs.MUSIC_SONG_THEME, p, { move m => wrap(move m) }) })

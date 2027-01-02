@@ -72,6 +72,30 @@ test "the turn is one's alone until it is given back" {
     assert Turn {}.take() && Turn {}.take()
 }
 
+/// Looks at a flag again and again. True when it was never said to be up.
+priv fn never_up(flag: Halt, looks: u32) -> bool {
+    let left: u32 = looks
+    while left > 0 {
+        if flag.is_raised() { return false }
+        left -= 1
+    }
+    true
+}
+
+test "a flag that two look at at once still stands" {
+    let flag = Halt.new()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let one = fork { never_up(flag, 20_000) }
+            let two = fork { never_up(flag, 20_000) }
+            assert std.tasks.Task.join_ok(move one)
+            assert std.tasks.Task.join_ok(move two)
+        }
+    }
+    flag.raise()
+    assert flag.is_raised()
+}
+
 /// Takes the turn 500 times and gives it back. False when somebody else was inside as well.
 priv fn wants(turn: Turn, count: u64) -> bool {
     let (left, alone): (u32, bool) = (500, true)

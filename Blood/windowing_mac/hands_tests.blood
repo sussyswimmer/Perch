@@ -90,6 +90,50 @@ test "a watch ends once, and never while a worker is busy with it" {
     assert w.want([]) == [60, 52] && !w.begin(6, 61) && w.hold(6) is .None && w.missing().is_empty()
 }
 
+test "a window that comes alone is looked after until it has the keys" {
+    let all = Seen { app: true, over: true, top: true, keys: true }
+    // At once, and late.
+    let c = Coming {}
+    assert c.look(all) == .Done && c.looks == 1
+    let c = Coming {}
+    for _ in 0..8 { assert c.look(Seen { app: false, over: false, top: false, keys: false }) == .Wait }
+    assert c.raises == 0 && c.look(all) == .Done
+    // The app came with the keys in another window, or with another window on top: the one is raised again, but
+    // not before the app had a moment to say where the keys are.
+    for late in [Seen { keys: false, ..all }, Seen { top: false, keys: false, ..all }] {
+        let c = Coming {}
+        assert [c.look(late) for _ in 0..3] == [Next.Wait, .Wait, .Raise] && c.look(all) == .Done
+    }
+    // One whose app says that a question on it has the keys is not raised for ever.
+    let c = Coming {}
+    let acts = [c.look(Seen { keys: false, ..all }) for _ in 0..10]
+    assert acts.filter({ n => n == .Raise }).len() == 3 && acts[8] == .Raise && acts[9] == .Done
+    // Nor one with a search field hanging on it, and its app's other windows are not fetched for that.
+    let c = Coming {}
+    let acts = [c.look(Seen { top: false, ..all }) for _ in 0..10]
+    assert acts.filter({ n => n == .Raise }).len() == 3 && acts[9] == .Done && c.came
+}
+
+test "a window lies over the other apps when only its own app's come before it" {
+    let rows = [mac_windows.WindowRow { id: one.0, pid: one.1, layer: 0, ..mac_windows.WindowRow {} } for one in [(7u32, 50i32), (5u32, 50i32), (9u32, 60i32), (6u32, 50i32)]]
+    assert lies_over(rows, 7, 50) && lies_over(rows, 5, 50) && lies_over(rows[1..], 5, 50)
+    assert !lies_over(rows, 6, 50) && !lies_over(rows, 8, 50) && !lies_over([], 5, 50)
+}
+
+test "only a window that never came is brought the other way, and one the user left is let be" {
+    let away = Seen { app: false, over: false, top: false, keys: false }
+    let c = Coming {}
+    let acts: Vec<Next> = []
+    while acts.len() < 99 && (acts.is_empty() || acts[acts.len() - 1] == .Wait) { acts.push(c.look(away)) }
+    assert acts.len() == 25 && acts[24] == .Other
+    // The app in front without this window, to the end.
+    let c = Coming {}
+    let under = Seen { app: true, ..away }
+    assert [c.look(under) for _ in 0..25].filter({ n => n == .Raise }).len() == 3 && c.looks == 25 && c.look(under) == .Other
+    let c = Coming {}
+    assert c.look(Seen { app: true, over: true, top: true, keys: false }) == .Wait && c.look(away) == .Done
+}
+
 /// Stands in for the window library, which is not in the test program. No window of its is open here.
 @c_fn("blood_mac_nswindow")
 pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }

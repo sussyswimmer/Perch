@@ -80,11 +80,38 @@ test "a card opens over its tile, holds the bar and closes with the Space" {
         assert s.needs_pointer() && s.world.card is .None
         s.world.here.now += 0.3
         s.say(.Hover(.Due))
-        assert s.world.card == .Some("system") && s.dock.held
+        assert s.world.card == .Some("system") && s.dock.held && s.dock.covered
         assert s.hover.card is .Some(c) && c.id == "cpu" && c.tile == spot.rect
         s.say(.Dock(.AddSpace { copy: false }))
         s.say(.Dock(.Select(0)))
-        assert !s.hover.is_up()
+        assert !s.hover.is_up() && !s.dock.covered
+    }
+}
+
+test "the keys of the Spaces make room for a popover or a preview that lies on them, and for no other" {
+    provide { Counting } {
+        let tiles: Vec<layout.Tile> = [layout.Tile { path: .Some("/Applications/Mail.app"), ..piece("mail", .App) }]
+        for i in 0..6 { tiles.push(piece("clock $i", .DigitalClock)) }
+        let s = with_tiles(tiles)
+        assert !s.dock.covered
+        s.wish(.Popover { name: "x", by: .Spot("clock 5"), w: 200.0, h: 100.0 })
+        s.say(.Woken)
+        assert s.world.shows("x") && !s.dock.covered
+        s.close_popover()
+        s.wish(.Popover { name: "y", by: .Spot("mail"), w: 200.0, h: 100.0 })
+        s.say(.Woken)
+        assert s.world.shows("y") && s.dock.covered
+        s.close_popover()
+        s.say(.Woken)
+        assert !s.dock.covered
+        let spot = s.world.bar.spot("mail") ?? world.Spot {}
+        s.world.apps = [world.App { pid: 7, name: "Mail", path: "/Applications/Mail.app", bundle_id: "m" }]
+        s.say(.News(.Apps))
+        s.point(spot.rect.x + 5.0, spot.rect.y + 5.0, 0)
+        s.say(.Dock(.Over { id: "mail" }))
+        s.world.here.now += 0.5
+        s.say(.Hover(.Due))
+        assert s.hover.preview is .Some(_) && s.dock.covered
     }
 }
 

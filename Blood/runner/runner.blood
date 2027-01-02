@@ -396,6 +396,8 @@ pub struct Runner<WinId, Msg> {
     priv host_clock_ns: u64 = 0u64
     priv headless: bool = false
     priv headless_scale: ui.BackingScale = ui.BackingScale.Retina2x
+    /// The height that stands for one pixel of the screen, or 0 for none. See `hairline.blood`.
+    hairline: f32 = 0.0
     priv quit_flag: bool = false
     priv quit_req: bool = false
     priv wake_now_flag: bool = false
@@ -2674,6 +2676,7 @@ pub fn Runner.next<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
                     defer r.restore_slot(slot, move lw)
                     draw(wid, state, mut lw.session.scene.draft)
                 }
+                r.fit_lines(slot)
                 pump = r.after_draw()
             }
             .On { slot, msg } => {
@@ -2742,6 +2745,7 @@ pub fn run<S, Msg: std.Clone + std.Storable>(
                         defer r.restore_slot(slot, move lw)
                         draw(s, mut lw.session.scene.draft)
                     }
+                    r.fit_lines(slot)
                     pump = r.after_draw()
                 }
                 .On { slot, msg } => {

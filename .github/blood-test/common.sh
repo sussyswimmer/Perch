@@ -48,6 +48,20 @@ where() { puppet center "$@" 2>/dev/null || true; }
 seen() { puppet find "$@" >/dev/null 2>&1; }
 # box LINE: the window's left, top, width and height
 box() { sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' <<<"$1"; }
+# less_motion: whether macOS is asked for less motion, as a program that starts now hears it. Then nothing grows
+less_motion() { swift -e 'import AppKit; print(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)' 2>&1 | tail -1 | cut -c1-120; }
+# calm true|false: asks macOS for less motion, or for the usual, and says what came of it. Perch has to start after it
+calm() {
+  defaults write com.apple.universalaccess reduceMotion -bool "$1" 2>&1 | head -2; sleep 1
+  if [ "$(less_motion)" != "$1" ]; then
+    plutil -replace reduceMotion -bool "$1" "$HOME/Library/Preferences/com.apple.universalaccess.plist" 2>&1 | head -2; killall cfprefsd 2>/dev/null; sleep 2
+  fi
+  echo "less motion: $(less_motion), asked for: $1"
+}
+# icon_width X Y: how wide the icon is whose middle is there, in points. 34 to each side there is only the bar, also when it grew
+icon_width() { screencapture -x -R "$(($1-34)),$(($2-2)),68,4" out/icon-width.png; python3 .github/blood-test/pixels.py width out/icon-width.png 68; }
+# wider BEFORE AFTER FACTOR: whether a width became that many times as large, give or take 6 percent
+wider() { python3 -c 'import sys; a, b, f = map(float, sys.argv[1:]); print(f"the icon: {a:.1f} points, then {b:.1f}; right is {a * f:.1f}"); sys.exit(0 if a > 20 and abs(b / a - f) <= 0.06 * f else 1)' "${1:-0}" "${2:-0}" "$3"; }
 # rest WHAT LIMIT: how much of one core Perch takes in 20 seconds, in percent
 rest() {
   local a b p; p=$(pid); [ -n "$p" ] || { fail "$1: Perch does not run"; return 1; }

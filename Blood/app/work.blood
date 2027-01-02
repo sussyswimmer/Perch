@@ -36,8 +36,8 @@ pub enum Job {
     Tweaks(tweaks_mac.Job)
     Sweeper(sweeper_mac.Job)
     Welcome(welcome_mac.Job)
-    /// Makes the pixels of a picture; answered with `Answer.Painted` under the same number.
-    Paint { number: u64, want: film.Want }
+    /// Makes a picture with `sharp` pixels to a point; answered with `Answer.Painted` under the same number.
+    Paint { number: u64, want: film.Want, sharp: f64 }
 }
 
 /// What a worker has to say.
@@ -312,8 +312,8 @@ fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac
         let job = jobs.recv() catch { _ => return }
         while !turn.take() { let _ = mac_input.Threads.rest(TURN_LOOK) }
         mac.pooled() {
-            if job is .Paint { number, want } {
-                let _ = answers.send(.Painted { number, picture: painted(want, mut brush) })
+            if job is .Paint { number, want, sharp } {
+                let _ = answers.send(.Painted { number, picture: painted(want, sharp, mut brush) })
                 let _ = box.put(mac.Note { kind: .Job })
             } else if job is .SaveLayout(parcel) {
                 let _ = answers.send(.Saved { well: parcel.write() })

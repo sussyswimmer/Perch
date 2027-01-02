@@ -632,6 +632,18 @@ test "a window dragged to an edge snaps when it is let go" {
     assert b.did() == ["glide 1"] && b.frame(1) == box(0.0, 24.0, 720.0, 876.0)
 }
 
+test "a drag that nobody saw end takes its pane along and moves nothing" {
+    let b = bench()
+    assert !b.s.follows_drag()
+    b.pull(place.Point { x: 400.0, y: 160.0 }, place.Point { x: 1.0, y: 400.0 })
+    assert b.s.preview.shown && b.s.follows_drag()
+    b.tell(.DragLost)
+    assert !b.s.preview.shown && !b.s.follows_drag()
+    let _ = b.did()
+    b.pass(0.2)
+    assert !b.did().contains("glide 1")
+}
+
 test "a window let go in the middle, or not dragged at all, stays" {
     let b = bench()
     b.pull(place.Point { x: 400.0, y: 160.0 }, place.Point { x: 600.0, y: 400.0 })

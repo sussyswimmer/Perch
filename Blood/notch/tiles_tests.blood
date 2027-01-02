@@ -110,3 +110,13 @@ test "the menu of a tile has its size checked, and nothing for a tile that is go
         assert s.tile_menu("gone").is_empty()
     }
 }
+
+test "the line round a tile of the panel is mixed over the tile, not over the black of the panel" {
+    let t = face()
+    let card = film.Ground { color: layout.Rgb.hex("#262626") }
+    assert edge_line(t, false, false, false) == card.veil(film.WHITE, film.HAIRLINE)
+    assert edge_line(t, false, false, false) != BLACK.veil(film.WHITE, film.HAIRLINE)
+    // While the tiles are arranged the stronger line lies on the first one.
+    assert edge_line(t, true, false, false) == card.veil(film.WHITE, 0.3488)
+    assert edge_line(t, true, true, false) == film.paint(film.INK)
+}

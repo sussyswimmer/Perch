@@ -59,7 +59,7 @@ fn solid(mut v: ui.View<Msg>, key: str, title: str, height: f32, enabled: bool, 
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: height }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
         v.text("title", title, v.style(ui.Style { color: look.color, font: look.font }))
     }
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    film.pressable(mut v, move msg, enabled)
     v.describe_label(title)
 }
 
@@ -84,12 +84,12 @@ fn lined(mut v: ui.View<Msg>, key: str, title: str, q: Quiet, move msg: Msg) {
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: q.height }, style: v.style(look) }) { mut v =>
         let ink = v.style(ui.Style { color: look.color, font })
         v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
-            if !q.symbol.is_empty() { v.icon_styled("symbol", q.symbol, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { weight: 2u8, pt_size: 11.0 }, ink) }
+            if !q.symbol.is_empty() { film.glyph(mut v, "symbol", q.symbol, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { weight: 2u8, pt_size: 11.0 }, ink) }
             if !title.is_empty() { v.text("title", title, ink) }
         }
         v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, pad: ui.Insets.xy(film.RADIUS_M, 0.0) }) { mut v => film.edge_light(mut v, "light", over, w - 2.0 * film.RADIUS_M) }
     }
-    if q.enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    film.pressable(mut v, move msg, q.enabled)
     v.describe_label(title)
 }
 
@@ -109,7 +109,7 @@ fn tick_face(mut v: ui.View<Msg>, key: str, mark: Mark, enabled: bool = true) {
     let face = ui.Style { radius: film.RADIUS_XS, squircle: true, border_w: 1.0, border: .Some(edge), bg: .Some(if filled { edge } else { ui.Color.clear() }), opacity: if enabled { 1.0 } else { 0.5 } }
     v.row(key, ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center, style: v.style(face) }) { mut v =>
         match mark {
-            .Full => v.icon_styled("tick", "checkmark", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 3u8, pt_size: 8.5 }, v.style(ui.Style { color: .Some(film.paint(film.ON_INK)) }))
+            .Full => film.dark_glyph(mut v, "tick", "checkmark", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 3u8, pt_size: 8.5 })
             .Mixed => v.rect("bar", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 1.5 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.paint(film.ON_INK)) }) })
             .Empty => {}
         }
@@ -119,7 +119,7 @@ fn tick_face(mut v: ui.View<Msg>, key: str, mark: Mark, enabled: bool = true) {
 /// The box over a group: it ticks every row, or takes the ticks away when all have one.
 fn group_box(mut v: ui.View<Msg>, key: str, name: str, mark: Mark, enabled: bool, move msg: Msg) {
     v.row(key, ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 } }) { mut v => tick_face(mut v, "face", mark, enabled) }
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    film.pressable(mut v, move msg, enabled)
     v.describe_switch(mark == .Full)
     v.describe_label(name)
 }
@@ -188,7 +188,7 @@ fn grey(mut v: ui.View<Msg>, key: str, pics: film.Pictures, path: str, side: f32
 
 fn symbol(mut v: ui.View<Msg>, key: str, name: str, side: f32, size: f32, strength: f64, weight: u8 = 0u8) {
     let color = if strength >= 1.0 { film.paint(film.INK) } else { film.GROUND.white(strength) }
-    v.icon_styled(key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    film.glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
     v.decorative()
 }
 

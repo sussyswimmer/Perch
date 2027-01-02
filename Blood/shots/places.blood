@@ -90,11 +90,12 @@ priv fn under(at: Option<place.Rect>, displays: [place.Display]) -> Option<place
 
 /// Where a pin opens: over what it shows, or in the middle when it is made smaller or came from
 /// nowhere. `w` and `h` are the picture's points, `others` the pins that are there.
+/// The middle is on a whole point, or macOS would make the window a point larger than its picture.
 pub fn pin_place(w: f64, h: f64, at: Option<place.Rect>, displays: [place.Display], keys: place.Display, others: u64) -> place.Rect {
     let d = under(at, displays) ?? keys
     let fit = (d.visible.w * 0.7 / w.max(1.0)).min(d.visible.h * 0.7 / h.max(1.0)).min(1.0)
     let (wide, high) = ((w * fit).round(), (h * fit).round())
-    let (x, y) = (d.visible.x + d.visible.w / 2.0 - wide / 2.0, d.visible.y + d.visible.h / 2.0 - high / 2.0)
+    let (x, y) = ((d.visible.x + (d.visible.w - wide) / 2.0).round(), (d.visible.y + (d.visible.h - high) / 2.0).round())
     if at is .Some(r) && fit == 1.0 { x = r.x; y = r.y }
     let off = (others % 6).to_f64() * PIN_STEP
     place.Rect { x: x + off, y: y - off, w: wide, h: high }

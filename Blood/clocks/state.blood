@@ -143,6 +143,9 @@ pub enum Msg {
     MoveRange { id: str, by: i64 }
     RemoveRange(str)
     EditRange(daylight.Range)
+    /// The list of what the readouts count, and the one of the words beside the drawing.
+    PickCount
+    PickWords
     SameHours { id: str, same: bool }
     TypeTime { slot: Slot, text: str }
     EndTime

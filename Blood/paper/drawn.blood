@@ -125,7 +125,7 @@ fn State.drawn(s: State, wide: f32, answers: f32, mut v: ui.View<Msg>) {
                 if r.answer is .Some(answer) {
                     let strong = r.kind == .Subtotal
                     v.stack("answer", ui.Box { w: pt(answers - 11.0 - RIGHT), h: pt(high + roof) }) { mut v =>
-                        v.row("figure", ui.Box { align: .Center, justify: .End, style: v.style(ui.Style { pad: ui.Insets { top: roof } }), ..filled() }) { mut v => film.words(mut v, "text", film.fitted(mut v, answer, SHEET.text, .Medium, answers - 11.0 - RIGHT), SHEET.text, ON, 1.0, if strong { .Semibold } else { .Medium }) }
+                        v.row("figure", ui.Box { align: .Center, justify: .End, style: v.style(ui.Style { pad: ui.Insets { top: roof, right: CELL } }), ..filled() }) { mut v => film.words(mut v, "text", film.fitted(mut v, answer, SHEET.text, .Medium, answers - 11.0 - RIGHT - CELL * 2.0), SHEET.text, ON, 1.0, if strong { .Semibold } else { .Medium }) }
                         if strong { v.rect("rule", ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(ON.white(film.STRONG)) }) }) }
                     }
                 }

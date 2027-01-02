@@ -22,11 +22,11 @@ fn State.home<M: std.Storable>(s: State, room: f64, on: film.Ground, pics: film.
             for i in 0..s.tiles.len() {
                 // The tile on the pointer goes over the others.
                 if s.drag is .Some(d) && d.id == s.tiles[i].id { held = .Some((i, x + d.pulled - d.moved)) }
-                else { s.piece(s.tiles[i], x, false, t, on, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }) }
+                else { s.piece(s.tiles[i], x, false, t, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }) }
                 x += s.tiles[i].width(TILE) + SPACING
             }
-            v.col("add", at(x.to_f32(), 0.0)) { mut v => s.add_button(on, mut v, { move m => wrap(move m) }) }
-            if held is .Some((i, x)) { s.piece(s.tiles[i], x, true, t, on, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }) }
+            v.col("add", at(x.to_f32(), 0.0)) { mut v => s.add_button(mut v, { move m => wrap(move m) }) }
+            if held is .Some((i, x)) { s.piece(s.tiles[i], x, true, t, mut v, { move m => wrap(move m) }, { t, f, mut v => tile(t, f, mut v) }) }
         }
         v.margin_x(-slid.to_f32(), 0.0)
         if overflows(s.tiles, room) {
@@ -49,7 +49,7 @@ fn State.home<M: std.Storable>(s: State, room: f64, on: film.Ground, pics: film.
 
 /// One tile with its edge, and while the tiles are arranged with its knobs instead of its own clicks.
 priv fn State.piece<M: std.Storable>(
-    s: State, one: layout.Tile, x: f64, held: bool, t: film.Tile, on: film.Ground, mut v: ui.View<M>, wrap: |move Msg| -> M
+    s: State, one: layout.Tile, x: f64, held: bool, t: film.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M
     tile: |layout.Tile, film.Tile, mut ui.View<M>| -> ()
 ) {
     let wide = one.width(TILE)
@@ -60,9 +60,7 @@ priv fn State.piece<M: std.Storable>(
             v.col("tile", fixed(wide, TILE)) { mut v => tile(one, t, mut v) }
             v.on_right_click(wrap(.TileMenu { id: id.clone() }))
             // Every tile, whatever draws it, gets the same hairline edge.
-            let line = if !s.editing { on.white(film.HAIRLINE) } else if held { film.paint(film.INK) } else { on.white(film.STRONG) }
-            // Files held over a tile that keeps them: a brighter edge, nothing grows. An app only opens them.
-            if s.aim == one.id && one.kind != .App { line = on.white(0.6) }
+            let line = edge_line(t, s.editing, held, s.aim == one.id && one.kind != .App)
             let edge = v.style(ui.Style { radius: t.radius(), squircle: true, border_w: 1.0, border: .Some(line) })
             if s.editing {
                 v.rect("cover", ui.Box { style: edge, ..fixed(wide, TILE) })
@@ -80,6 +78,17 @@ priv fn State.piece<M: std.Storable>(
             }
         }
     }
+}
+
+/// The line round a tile. It lies on the tile, not on the black of the panel, and stays translucent for the
+/// tiles that are a picture. Files held over a tile that keeps them make it brighter, nothing grows: an app
+/// only opens them.
+fn edge_line(t: film.Tile, editing: bool, held: bool, aimed: bool) -> ui.Color {
+    let g = t.ground()
+    if aimed { return g.veil(film.WHITE, 0.6) }
+    if !editing { return g.veil(film.WHITE, film.HAIRLINE) }
+    // The stronger line of the editing lies on the hairline, which is still there.
+    if held { film.paint(film.INK) } else { g.veil(film.WHITE, 1.0 - (1.0 - film.HAIRLINE) * (1.0 - film.STRONG)) }
 }
 
 priv fn knobs<M: std.Storable>(one: layout.Tile, mut v: ui.View<M>, wrap: |move Msg| -> M) {
@@ -101,8 +110,8 @@ priv fn knob<M: std.Storable>(mut v: ui.View<M>, key: str, symbol: str, text: st
     v.row(key, ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: room }, align: .Center, justify: .Center }) { mut v =>
         let disc = ui.Style { bg: .Some(film.paint(film.INK)), corners: .Circle, pressed_opacity: .Some(0.8), fade_enter: true }
         v.row("disc", ui.Box { w: .Fixed { pt: KNOB }, h: .Fixed { pt: KNOB }, align: .Center, justify: .Center, style: v.style(disc) }) { mut v =>
-            let ink = v.style(ui.Style { color: .Some(film.paint(film.ON_INK)), font: film.type_centered(11.0, .Bold) })
-            if symbol.is_empty() { v.text("text", text, ink) } else { v.icon_styled("symbol", symbol, ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { weight: 3u8, pt_size: 10.0 }, ink) }
+            if symbol.is_empty() { v.text("text", text, v.style(ui.Style { color: .Some(film.paint(film.ON_INK)), font: film.type_centered(11.0, .Bold) })) }
+            else { film.dark_glyph(mut v, "symbol", symbol, ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { weight: 3u8, pt_size: 10.0 }) }
         }
     }
     v.on_click(move msg)
@@ -112,15 +121,15 @@ priv fn knob<M: std.Storable>(mut v: ui.View<M>, key: str, symbol: str, text: st
 }
 
 /// The button for a new tile, wide and with words while there is none.
-priv fn State.add_button<M: std.Storable>(s: State, on: film.Ground, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+priv fn State.add_button<M: std.Storable>(s: State, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     let alone = s.tiles.is_empty()
     let up = film.RAISED
     let look = ui.Style {
         bg: .Some(up.fill()), hover_bg: .Some(up.white(film.HOVER)), radius: face().radius(), squircle: true, transition: film.ease()
-        border_w: 1.0, border: .Some(on.white(film.HAIRLINE)), hover_border: .Some(on.white(film.STRONG))
+        border_w: 1.0, border: .Some(up.white(film.HAIRLINE)), hover_border: .Some(up.white(film.STRONG))
     }
     v.col("button", ui.Box { gap: 5.0, align: .Center, justify: .Center, style: v.style(look), ..fixed(if alone { ADD_ALONE } else { ADD }, TILE) }) { mut v =>
-        let ink = v.style(ui.Style { color: .Some(on.white(film.SECONDARY)), hover_color: .Some(film.paint(film.INK)), font: film.type_centered(11.0, .Semibold), inherit_hover: true, transition: film.ease() })
+        let ink = v.style(ui.Style { color: .Some(up.white(film.SECONDARY)), hover_color: .Some(film.paint(film.INK)), font: film.type_centered(11.0, .Semibold), inherit_hover: true, transition: film.ease() })
         v.icon_styled("plus", "plus", ui.Size { w: 18.0, h: 18.0 }, ui.IconSpec { weight: 2u8, pt_size: 15.0 }, ink)
         if alone { v.text("text", "Add a widget", ink) }
     }

@@ -62,7 +62,7 @@ else fail "the folder is on the bar"; fi
 open "$HOME/probe"; sleep 2
 F=$(AXAPP=com.apple.finder puppet center one.txt --exact 2>/dev/null || true); P=$(where "File Shelf" --exact); echo "file at ${F:-nowhere}, shelf at ${P:-nowhere}"
 if [ -n "$F" ] && [ -n "$P" ]; then
-  puppet drag $F $P 1.5 0.8; sleep 2; shot shelf; defaults read $D shelf 2>/dev/null | head -5
+  puppet drag $F $P 1.5 0.8; echo "front right after the drop: $(puppet front)"; sleep 2; shot shelf; defaults read $D shelf 2>/dev/null | head -5
   defaults read $D shelf >/dev/null 2>&1 && [ -f "$HOME/probe/one.txt" ] && pass "the shelf keeps a file and leaves it where it is" || fail "the shelf keeps a file and leaves it where it is"
   puppet click $P; sleep 1.2; shot shelf-open; [ -n "$(where one.txt)" ] && pass "the shelf lists it" || fail "the shelf lists it"
   puppet key esc; puppet click 400 300; sleep 0.8

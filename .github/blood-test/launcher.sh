@@ -1,5 +1,8 @@
 # Temporary: read by app.sh. The launcher window: its hot key, typing, rows that act, a question that Return
 # does not confirm, a clip that lands in the app in front, and the program of a row that is stopped.
+
+# The place of Quit in the open menu of a process, whose button is at X Y.
+quit_row() { local y; for y in $(seq $(($2-12)) 5 $(($2+70))); do puppet at $(($1-20)) "$y" | grep -q 'AXMenuItem "Quit" ' && { echo "$(($1-20)) $((y+3))"; return; }; done; }
 choose_clip() { open -a TextEdit; sleep 1; ask "clipboard history"; puppet key return; sleep 1.5; puppet type "$1"; sleep 1; }
 
 section "the launcher"
@@ -11,6 +14,11 @@ echo "windows before:"; puppet windows Perch; open -a TextEdit; sleep 1
 puppet key opt+space
 if opened; then
   pass "Option-Space opens the launcher"; echo "window: $(panel), in front: $(puppet front)"; puppet windows Perch; shot launcher-home
+  # A line of half a point covers the middle of no pixel on a screen with one pixel to the point, so it can be missing there.
+  read -r PX PY PW PH <<<"$(panel)"; screencapture -x -R"$PX,$PY,$PW,$PH" bin/rules.png
+  K=$(($(sips -g pixelWidth bin/rules.png | awk '/pixelWidth/ {print $2}') / ${PW:-1})); echo "pixels to the point: $K"
+  rule() { python3 .github/blood-test/pixels.py rules bin/rules.png "$K" $((PW - 8)) "$1" "$2"; }
+  rule 50 70 && rule $((PH - 62)) $((PH - 42)) && pass "the launcher has its two lines" || fail "the launcher has its two lines"
   [ "$(puppet front)" = TextEdit ] && pass "the app in front stays in front" || fail "the app in front stays in front: $(puppet front)"
   puppet type "calculator"; sleep 1.5; shot launcher-typed; tree 120
   says Calculator && pass "typing at once filters the list" || fail "typing at once filters the list"
@@ -42,8 +50,14 @@ if opened; then
   sleep 1000 & victim=$!; disown; ask processes; puppet key return; sleep 2
   listed ' layer 101 ' && pass "Processes opens its page in the panel of the menu bar" || { fail "Processes opens its page in the panel of the menu bar"; puppet windows Perch; }
   puppet clickon "Find a process by name or number"; sleep 0.5; puppet type "$victim"; sleep 1.5; shot launcher-processes
-  P=$(where "Stop sleep" --exact); echo "Stop sleep at ${P:-nowhere}"; if [ -n "$P" ]; then puppet click $P; sleep 1; shot launcher-stop-menu; puppet key down return; sleep 2; else tree 70; fi; shot launcher-stopped
-  kill -0 $victim 2>/dev/null && { fail "Quit in the menu of a process stops it"; kill $victim; } || pass "Quit in the menu of a process stops it"
+  P=$(where "Stop sleep" --exact); echo "Stop sleep at ${P:-nowhere}"
+  # The menu opens under the pointer, which may pick Quit at once. Down then goes on to Force Quit, so Quit is found and clicked.
+  if [ -n "$P" ]; then puppet click $P; sleep 1; shot launcher-stop-menu; Q=$(quit_row $P); echo "Quit at ${Q:-nowhere}"
+    if [ -n "$Q" ]; then puppet click $Q; else puppet move $((${P% *}-700)) ${P#* }; sleep 0.5; shot launcher-stop-aside; puppet key down return; fi; sleep 2; else tree 70; fi; shot launcher-stopped
+  W="Quit in the menu of a process asks it to quit"
+  if kill -0 $victim 2>/dev/null; then fail "$W: it still runs"; kill $victim
+  elif says "Asked sleep to quit"; then pass "$W"
+  else fail "$W: $(puppet ax $D 20 | grep -o '"[^"]*sleep[^"]*"' | tr '\n' ' ')"; fi
   puppet key esc; sleep 0.5
   [ -n "$(panel)" ] && puppet key esc esc; gone
   for word in "switch windows" "emoji" "ports" "disk images"; do ask "$word"; puppet key return; sleep 2; shot "launcher-${word/ /-}"; puppet key esc esc; gone || puppet key esc; done

@@ -3,6 +3,8 @@
 namespace windowing_mac
 
 pub layer Loop = { mac_menus.All, mac_input.All, mac_windows.All, mac_windows.Glider, mac_sound.Chime, mac_system.Facts, Body }
+/// The calls that are the own of this package. `main` has to provide them.
+pub layer Body = { Callback, Front }
 
 /// Seconds between two looks at the permission and at the tiling of macOS, which says nothing when either
 /// changes. A tap that outlives the permission can hold up every click.
@@ -75,6 +77,13 @@ pub fn keep(mut h: Hands, s: windowing.State, p: prefs.Table, w: world.World, do
     h.see_to_watches(s, w, door, mut out)
     h.see_to_monitors(s, p, door)
     h.dress(s, host, mut out)
+    if s.follows_drag() {
+        match surely<Shared, windowing.Untold>(h.shared, { mut it => it.wire.owes(mac_input.uptime()) }) {
+            .Some(.Step(at)) => out.heard.push(.DragAt { x: at.x, y: at.y })
+            .Some(.Lost) => out.heard.push(.DragLost)
+            _ => {}
+        }
+    }
     if w.now() >= h.sweep_at {
         h.sweep_at = w.now() + SWEEP_AGAIN
         h.table.sweep(s.keys())
@@ -172,7 +181,10 @@ pub fn note(mut h: Hands, n: mac.Note, s: windowing.State, _w: world.World, door
     match n.mark() {
         PULL => out.long.push(.Pull { serial: n.a, shared: h.shared })
         FROM => out.heard.push(.DragFrom { x: unpacked(n.a), y: unpacked(n.b) })
-        AT => out.heard.push(.DragAt { x: unpacked(n.a), y: unpacked(n.b) })
+        AT => {
+            let at = surely<Shared, place.Point>(h.shared, { mut it => it.wire.newest() }) ?? place.Point { x: unpacked(n.a), y: unpacked(n.b) }
+            out.heard.push(.DragAt { x: at.x, y: at.y })
+        }
         OVER => out.heard.push(.DragOver { x: unpacked(n.a), y: unpacked(n.b) })
         GREEN => out.jobs.push(.Green { key: n.a.to_u64(), pid: n.b.to_i32(), table: h.table })
         PICKED => {

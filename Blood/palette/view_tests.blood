@@ -167,6 +167,28 @@ test "the list of actions: a click does one, beside it closes the list, and its 
     }
 }
 
+test "the list of actions is as high as the Swift app's, and has a cursor only after what is typed" {
+    provide { Ids.Counting } {
+        let h = Stage { t: open() }
+        h.t.send(.TogglePanel)
+        let Some(a) = h.t.s.action_list(h.t.b, h.t.w) else { std.test.fail_msg("no actions"); return }
+        let none = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        let card = ui.key("launcher").child("actions").child("actions place").child("actions")
+        let cursor = card.child("filter").child("cursor")
+        let all = h.scene().rect_of(card) ?? none
+        let shown = std.num.min(a.list.len().to_f32() * 36.0 + 8.0, 260.0)
+        // The title, the rows with eight points under them, the rule, and the line that is typed in.
+        assert all.h == 34.0 + shown + 0.5 + 44.0 && all.y + all.h == HIGH - 8.0
+        assert (h.scene().rect_of(card.child("rows")) ?? none).y == all.y + 34.0
+        assert (h.scene().rect_of(card.child("filter")) ?? none).h == 44.0
+        assert !h.has(cursor)
+        h.t.send(.PanelFilter("o"))
+        assert h.has(cursor) && !h.words().contains("Search for actions…")
+        h.t.send(.PanelFilter("no such thing"))
+        assert (h.scene().rect_of(card) ?? none).h == 34.0 + 44.0 + 0.5 + 44.0 && h.has(cursor)
+    }
+}
+
 test "while a row waits for its hot key nothing under the card can be clicked" {
     provide { Ids.Counting } {
         let h = Stage { t: open() }

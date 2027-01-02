@@ -1,7 +1,9 @@
 /// What the windows of this package share.
 namespace welcome
 
-/// The height of the strip at the top by which a window is carried, as high as the system's own.
+/// The height of the strip at the top by which a window is carried, as high as the system's own bar with
+/// the three buttons. What the license window shows begins below it, as SwiftUI keeps that bar free in a
+/// window that does not ask for its room. The lines at the top of a page lie behind the buttons.
 const TITLE_BAR: f32 = 28.0
 
 /// The film's lines across the top of a window, with a rule at their foot.

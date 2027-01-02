@@ -1,0 +1,42 @@
+namespace runner
+
+priv const MARK: f32 = 0.51
+
+/// Three lines that begin on different parts of a point, as a window of Perch has them, and a part with a
+/// height of its own.
+priv fn lines(scale: ui.BackingScale, hairline: f32) -> Vec<ui.Rect> needs { ui.WindowHost } {
+    let r = runner.Runner.open_headless<u8, u8>(scale)
+    defer r.close()
+    r.hairline = hairline
+    let state: i32 = 0
+    for _ in 0..3 {
+        let _ = r.next(mut state, |_, mut shell| shell.window_with(1, "Lines", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: 200.0, h: 100.0 }, origin: .Some(runner.Point.new(0.0, 0.0)) } }), |_, _, mut v| {
+            v.col("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                for i in 0..3 {
+                    v.spacer("row ${i}", .Fixed { pt: 100.0 }, .Fixed { pt: 20.3 })
+                    v.rect("line ${i}", ui.Box { h: .Fixed { pt: MARK } })
+                    v.describe_click_label("Line")
+                }
+                v.rect("bar", ui.Box { h: .Fixed { pt: 4.0 } })
+                v.describe_click_label("Bar")
+            }
+        }, |mut _, move _, mut _| {})
+    }
+    [t.place for t in r.tips(1)]
+}
+
+/// How many rows of pixels a plain rectangle colors: those whose middle it holds.
+priv fn rows_of(r: ui.Rect, scale: f32) -> i64 { (((r.y + r.h) * scale - 0.5).ceil() - (r.y * scale - 0.5).ceil()).to_i64() }
+
+test "a line is one row of pixels high, wherever it begins and whatever the screen" {
+    provide { ui.WindowHost } {
+        for (scale, dots) in [(ui.BackingScale.Scale1x, 1.0f32), (ui.BackingScale.Retina2x, 2.0f32)] {
+            let drawn = lines(scale, MARK)
+            assert drawn.len() == 4
+            for i in 0..3 { assert rows_of(drawn[i], dots) == 1 }
+            assert drawn[3].h == 4.0
+        }
+        // Who names no height for lines gets what the view says.
+        assert lines(.Scale1x, 0.0)[0].h == MARK
+    }
+}

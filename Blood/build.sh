@@ -6,14 +6,26 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP=build/Perch.app
-# The icon without its entries icp4 and icp5: those hold PNG pictures, which macOS draws as colored
-# noise when they come from an app. It takes the sharper ones of the same size then.
+# AppIcon.icns is the icon of ../Resources with one change: in the sizes up to 256 pixels the shadow is in proportion. There
+# it ran to the edge of the picture, and macOS 15 showed a gray square behind a small icon. The two smallest entries are PNG
+# pictures in it (icp4 and icp5), which macOS draws as colored noise when they come from an app. iconutil writes them as it
+# should. Without the two, macOS makes the small sizes from larger ones, and then the perch and the bird run together. Only
+# when iconutil does not do it are they left out.
 ICON=build/AppIcon.icns
 icon() {
+  local set=build/AppIcon.iconset; rm -rf "$set"; mkdir -p "$set"
+  SET="$set" perl -0777 -ne 'my ($at, $to) = (8, $ENV{SET});
+    my %name = (icp4 => "16x16", icp5 => "32x32", ic11 => "16x16\@2x", ic12 => "32x32\@2x", ic07 => "128x128",
+      ic13 => "128x128\@2x", ic08 => "256x256", ic14 => "256x256\@2x", ic09 => "512x512", ic10 => "512x512\@2x");
+    while ($at + 8 <= length) { my ($kind, $long) = unpack "a4N", substr($_, $at, 8); last if $long < 8;
+      if (my $n = $name{$kind}) { open my $f, ">:raw", "$to/icon_$n.png" or die; print $f substr($_, $at + 8, $long - 8); close $f }
+      $at += $long }' AppIcon.icns
+  if iconutil -c icns -o "$ICON" "$set"; then return; fi
+  echo "iconutil does not make the icon, so it has no small sizes of its own" >&2
   perl -0777 -ne 'my ($at, $out) = (8, "");
     while ($at + 8 <= length) { my ($kind, $long) = unpack "a4N", substr($_, $at, 8); last if $long < 8;
       $out .= substr($_, $at, $long) unless $kind =~ /^icp[45]$/; $at += $long }
-    print "icns", pack("N", 8 + length $out), $out' ../Resources/AppIcon.icns > "$ICON"
+    print "icns", pack("N", 8 + length $out), $out' AppIcon.icns > "$ICON"
 }
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

@@ -67,8 +67,12 @@ pub fn shell(s: State, mut sh: runner.Shell<Win, Msg>) {
     sh.every("apps", std.time.seconds(3), .LookAtApps)
     if s.dock.needs_seconds() { sh.every("second", std.time.seconds(1), .Second) }
     if s.world.popover is .Some(p) {
-        let at = runner.Point.new(p.rect.x.to_f32(), p.rect.y.to_f32())
-        sh.window_with(.Popover, "Perch", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: p.rect.w.to_f32(), h: p.rect.h.to_f32() }, origin: .Some(at) } })
+        // Its arrow comes out of it, downwards unless it hangs under its button.
+        let arrow = s.world.popover_arrow(p, film.ARROW_CLEAR.to_f64())
+        let more: f32 = if arrow is .Some(_) { film.ARROW } else { 0.0 }
+        let down: f32 = if arrow is .Some(a) && !a.1 { more } else { 0.0 }
+        let at = runner.Point.new(p.rect.x.to_f32(), p.rect.y.to_f32() - down)
+        sh.window_with(.Popover, "Perch", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: p.rect.w.to_f32(), h: p.rect.h.to_f32() + more }, origin: .Some(at) } })
     }
     notes.windows(s.notes, s.world, mut sh, { w => .Notes(w) }, { move m => .Notes(move m) })
     folders.windows(s.folders, s.world, mut sh, { w => .Folders(w) }, { move m => .Folders(move m) })
@@ -316,10 +320,16 @@ priv fn shown_tile(s: State, one: layout.Tile, t: film.Tile, pics: film.Pictures
 /// What the open popover shows. Its name says whose it is.
 priv fn popover(s: State, pics: film.Pictures, mut v: ui.View<Msg>) {
     let Option.Some(open) = s.world.popover else { return }
-    if open.name == folders.SHELF_POPOVER { folders.popover(open.name, s.folders, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) }); return }
+    if s.world.popover_arrow(open, film.ARROW_CLEAR.to_f64()) is .Some(arrow) {
+        film.hung(mut v, "hung", open.rect.h.to_f32(), arrow.0.to_f32(), arrow.1, { mut v => s.inside_popover(open.name, pics, mut v) })
+    } else { s.inside_popover(open.name, pics, mut v) }
+}
+
+priv fn State.inside_popover(s: State, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
+    if name == folders.SHELF_POPOVER { folders.popover(name, s.folders, s.prefs, s.world, pics, mut v, { move m => .Folders(move m) }); return }
     film.sheet(mut v, "popover", { mut v =>
-        if open.name == clocks.POMODORO_PANEL { clocks.popover(open.name, s.clocks, mut v, { move m => .Clocks(move m) }) }
-        else { music.popover(open.name, s.music, s.prefs, s.world, mut v, { move m => .Music(move m) }) }
+        if name == clocks.POMODORO_PANEL { clocks.popover(name, s.clocks, mut v, { move m => .Clocks(move m) }) }
+        else { music.popover(name, s.music, s.prefs, s.world, mut v, { move m => .Music(move m) }) }
     })
 }
 

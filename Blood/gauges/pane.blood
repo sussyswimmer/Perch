@@ -38,9 +38,9 @@ pub fn pane<M: std.Storable>(p: prefs.Table, mut v: ui.View<M>, set: |move prefs
             for (name, title, symbol) in PANEL_TABS {
                 let is_shown = !hidden.any({ h => h == name })
                 let enabled = !is_last_tab(name, hidden)
-                let g = film.open_row(mut v, name)
-                film.symbol(mut v, "symbol", symbol, 13.5, film.RAISED, if enabled { 1.0 } else { 0.4 })
-                film.row_label(mut v, "label", title, "", enabled)
+                let g = film.open_row(mut v, name, 8.0)
+                film.symbol(mut v, "symbol", symbol, 13.5, film.RAISED)
+                film.row_label(mut v, "label", title)
                 film.switch(mut v, "switch", title, is_shown, film.RAISED, set(prefs.word(prefs.PANEL_HIDDEN, listed(hidden, name, is_shown))), enabled)
                 v.end(move g)
             }

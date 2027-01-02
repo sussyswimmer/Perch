@@ -20,7 +20,7 @@ pub fn State.palettes<M: std.Storable>(s: State, p: prefs.Table, pics: film.Pict
                     for k in i..std.num.min(i + 3, choices.len()) {
                         let (name, look, chosen, can) = choices[k]
                         s.swatch(name, look, chosen, can, p, pics, mut v, { one, move t, mut v => tile(one, move t, mut v) })
-                        if can { v.on_click(wrap(.Wear(look.clone()))) } else { v.describe(ui.DISABLED, "") }
+                        film.pressable(mut v, wrap(.Wear(look.clone())), can)
                         v.describe_radio(chosen)
                         v.describe_label("${name} palette")
                         if k >= all.len() { film.tip(mut v, wall_tip(k - all.len(), can)) }

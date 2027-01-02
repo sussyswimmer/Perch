@@ -53,7 +53,7 @@ priv const PATIENCE: u32 = 232
 
 /// Changes what is in a shared box. Another thread may have it for a moment; that is waited for, however
 /// long it takes. Nothing when the box is gone, and only then, so the answer can be relied on.
-fn surely<T: std.Storable, R>(number: u64, change: |mut T| -> R) -> Option<R> needs { Threads } { claimed<T, R>(number, 0, change) }
+pub fn surely<T: std.Storable, R>(number: u64, change: |mut T| -> R) -> Option<R> needs { Threads } { claimed<T, R>(number, 0, change) }
 
 /// The same for a decision about a key or a click, for which the whole Mac waits: a box that stays taken is
 /// given up, and then the answer is nothing too.

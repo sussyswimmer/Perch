@@ -168,7 +168,7 @@ priv fn small_button(mut v: ui.View<Msg>, key: str, title: str, label: str, enab
     v.row(key, ui.Box { w: .Hug, h: pt(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(look) }) { mut v =>
         film.words(mut v, "title", title, 11.0, PLATE, if enabled { 1.0 } else { film.DISABLED.to_f64() }, .Medium)
     }
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    film.pressable(mut v, move msg, enabled)
     v.describe_label(label)
 }
 

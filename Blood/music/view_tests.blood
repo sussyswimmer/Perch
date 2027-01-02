@@ -37,6 +37,19 @@ test "a click on the tile does one thing, once" {
     assert wide.heard[0] is .Act { at: _, act: _ }
 }
 
+test "the names of the players stay on one line, and the note inside the medium tile" {
+    let s = seen(.Medium, State {}, 52.0)
+    let w = ui.Scene.open<Msg>(256, 260.0, 120.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draws)
+    let line = ui.key("floats").child("place").child("grown").child("music").child("layers").child("idle")
+    let Option.Some(names) = w.rect_of(line.child("words").child("players")) else { assert false; return }
+    let Option.Some(note) = w.rect_of(line.child("note")) else { assert false; return }
+    let Option.Some(all) = w.rect_of(line) else { assert false; return }
+    // A second line would make it twice as high: a line of this type is 11 points.
+    assert names.h < 12.0 && note.x >= all.x && names.x > note.x + note.w
+}
+
 test "a tile that is pulled up far enough floats, and no button of it is pressed" {
     let playing = demo(world.World.new(1000.0))
     let s = seen(.Compact, playing)

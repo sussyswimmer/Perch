@@ -127,6 +127,7 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
     if song != s.dock.song { s.dock.song = move song; s.redraw = true; news = true }
     s.dock.playing = s.world.media.loaded
     s.dock.held = s.world.popover is .Some(_) || s.folders.is_open() || s.hover.holds(s.prefs, s.world)
+    s.dock.covered = s.covers_keys()
     let away = !s.prefs.flag(prefs.DOCK_ENABLED)
     if away { s.dock.editing = false; s.dock.drag = .None }
     s.library.around.editing = s.dock.editing

@@ -121,20 +121,32 @@ pub fn World.shows(w: World, name: str) -> bool { if w.popover is .Some(p) { p.n
 priv const GAP: f64 = 8.0
 priv const EDGE: f64 = 8.0
 
+/// What a popover hangs on. `.None` when its piece of the bar is gone.
+priv fn World.hook_of(w: World, by: Anchor) -> Option<place.Rect> {
+    match by {
+        .Spot(id) => {
+            let b = w.bar_with(id)?
+            .Some(place.Rect { y: b.rect.y, h: b.rect.h, ..b.spot(id)?.rect })
+        }
+        .At(r) | .Under(r) => .Some(r)
+    }
+}
+
+/// Where the arrow of a popover is: how far from the popover's left edge its middle is, and whether it
+/// comes out at the top, as the popover is under what it hangs on. It stays clear of the round corners,
+/// by `clear`. `.None` where the popover lies over what it hangs on, as the screen has no other room.
+pub fn World.popover_arrow(w: World, p: Popover, clear: f64) -> Option<(f64, bool)> {
+    let on = w.hook_of(p.by)?
+    let under = p.rect.y + p.rect.h <= on.y
+    if !under && p.rect.y < on.y + on.h { return .None }
+    .Some(((on.x + on.w / 2.0 - p.rect.x).min(p.rect.w - clear).max(clear), under))
+}
+
 /// Where a popover of this size goes: in the middle over what it hangs on, and wholly on the screen.
 /// `.None` when its piece of the bar is gone.
 pub fn World.popover_place(w: World, by: Anchor, wide: f64, high: f64) -> Option<place.Rect> {
-    let on = place.Rect {}
-    let below = false
-    match by {
-        .Spot(id) => {
-            let .Some(b) = w.bar_with(id) else { return .None }
-            let .Some(s) = b.spot(id) else { return .None }
-            on = place.Rect { y: b.rect.y, h: b.rect.h, ..s.rect }
-        }
-        .At(r) => on = r
-        .Under(r) => { on = r; below = true }
-    }
+    let on = w.hook_of(by)?
+    let below = by is .Under(_)
     let middle = on.x + on.w / 2.0
     let all = (place.display_at(w.displays, middle, on.y + on.h / 2.0) ?? w.first_display()).frame
     let full = by is .At(_) && on.y + on.h + GAP + high > all.y + all.h

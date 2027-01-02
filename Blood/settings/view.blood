@@ -146,18 +146,22 @@ priv fn State.result_list(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// What the parts of a row of the sidebar stand on. The one that is open has a fill, on which they are as
+/// strong as the others are on the window.
+fn row_ground(chosen: bool) -> film.Ground { if chosen { film.GROUND.under(film.WHITE, film.SELECTED) } else { film.GROUND } }
+
 priv fn side_row(mut v: ui.View<Msg>, key: str, pane: Pane, title: str, below: str, chosen: bool, height: f32) {
-    let on = film.GROUND
+    let on = row_ground(chosen)
     let look = ui.Style {
         radius: film.RADIUS_M, squircle: true, transition: film.ease()
-        bg: .Some(if chosen { on.white(film.SELECTED) } else { ui.Color.clear() })
-        hover_bg: .Some(on.white(if chosen { film.SELECTED } else { film.HOVER }))
+        bg: .Some(if chosen { on.fill() } else { ui.Color.clear() })
+        hover_bg: .Some(if chosen { on.fill() } else { on.white(film.HOVER) })
     }
     // A name of a setting is always in the full ink, a pane only while it is open.
     let strength = if chosen || below != "" || height > ROW { 1.0 } else { film.SECONDARY }
     v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: height }, gap: 10.0, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(look) }) { mut v =>
         let side: f32 = 26.0
-        let box_style = v.style(ui.Style { radius: film.corner(side), squircle: true, border_w: 1.0, border: .Some(on.white(film.HAIRLINE)) })
+        let box_style = v.style(ui.Style { radius: film.corner(side), squircle: true, border_w: 1.0, border: .Some(on.veil(film.WHITE, film.HAIRLINE)) })
         v.row("badge", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: box_style }) { mut v => film.symbol(mut v, "symbol", pane.symbol, side * 0.46, on) }
         v.decorative()
         let name = film.fitted(mut v, title, 13.5, .Medium, SIDEBAR_W - 20.0 - 14.0 - side - 10.0)

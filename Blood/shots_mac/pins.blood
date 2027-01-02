@@ -22,7 +22,7 @@ pub extern service Pins {
 }
 
 /// What the windows of this package are made with. For the loop only.
-pub layer Panels = { Pins, mac_views.All, mac_screen.Work }
+pub layer Panels = { Pins, mac_views.All, mac_screen.Work, mac_input.Threads }
 
 /// A pin on the screen. Its menu still needs the picture.
 struct Pin { number: u32, shot: shots.Shot, panel: mac.Obj }
@@ -114,7 +114,7 @@ priv fn pin_view_class() -> Option<objc.ObjcClass> needs { Panels } {
 priv fn image_of(box: u64) -> Option<mac.Obj> needs { Panels } {
     let bytes: Option<mac.Obj> = .None
     let (w, h): (u64, u64) = (0, 0)
-    let _ = std.hot.try_with_box<mac_screen.Picture, ()>(box, { p =>
+    let _ = mac_input.surely<mac_screen.Picture, ()>(box, { mut p =>
         if p.is_sound() { bytes = .Some(mac.data_of(p.rgba)); w = p.width; h = p.height }
     })
     let .Some(data) = bytes else { return .None }

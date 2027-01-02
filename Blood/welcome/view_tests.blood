@@ -122,6 +122,13 @@ test "the page of a version opens the others and closes with Return and Escape" 
     assert t.press(.Enter) == [Msg.Closed(.News)] && t.press(.Escape) == [Msg.Closed(.News)]
 }
 
+test "the lines of a page lie behind the three buttons of the window" {
+    let page = ui.key("window").child("news").child("page 2.3.0")
+    let w = open_window(.News).scene()
+    assert w.rect_of(page) is .Some(all) && all.y == 0.0
+    assert w.rect_of(page.child("band")) is .Some(band) && band.y == 0.0 && band.h == 176.0
+}
+
 test "a picture of a page stands only once it is there, in the room of its row" {
     let t = open_window(.News)
     t.s.start.pages = [updates.Article { version: "2.3.0", title: "Pictures", folder: "/p", hero: .Some("hero.png"), hero_alt: .Some("The dock"), blocks: [updates.Block { images: .Some(["a.png", "b.png"]), alt: .Some("Two tiles") }] }]

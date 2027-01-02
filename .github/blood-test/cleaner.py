@@ -24,9 +24,7 @@ def nodes(path):
 def name(n): return n["title"] or n["desc"]
 
 def at(path, want, role=""):
-    # A button of Perch that is off is read out as a group, without the role of a button.
-    fits = lambda n: not role or n["role"] == role or (role == "AXButton" and n["role"] == "AXGroup" and n["dead"])
-    found = [n for n in nodes(path) if name(n) == want and fits(n)]
+    found = [n for n in nodes(path) if name(n) == want and role in ("", n["role"])]
     found.sort(key=lambda n: (not n["press"], not n["dead"]))
     if not found: return 1
     n = found[0]; print(n["x"], n["y"], "dead" if n["dead"] or not (n["press"] or n["role"] == "AXTextField") else "on" if n["value"] == "1" else "off"); return 0

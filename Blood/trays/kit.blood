@@ -37,8 +37,7 @@ fn typed<M>(mut v: ui.View<M>, key: str, text: str, color: ui.Color, font: ui.Fo
 /// A symbol on a light block, in the dark ink.
 fn dark_symbol<M>(mut v: ui.View<M>, key: str, name: str, size: f32, weight: u8) {
     let side = (size * 1.3).round()
-    v.icon_styled(key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(film.paint(film.ON_INK)) }))
-    v.decorative()
+    film.dark_glyph(mut v, key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size })
 }
 
 /// `text` cut to fit into `room`, with the cut in its middle, so that a file keeps its ending.

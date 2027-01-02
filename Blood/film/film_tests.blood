@@ -158,6 +158,77 @@ test "buttons, the switch and the segments answer a click, and a button that is 
     assert s.picked == 2
 }
 
+/// Every kind of button that can be off, once on and once off.
+fn buttons(_s: Board, mut v: ui.View<Poke>) {
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+        for (key, can) in [("on", true), ("off", false)] {
+            v.col(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                button(mut v, "button", "Activate", GROUND, ButtonSpec { kind: .Primary, enabled: can }, .Press)
+                icon_button(mut v, "symbol", "minus", "Less", GROUND, 22.0, .Press, can)
+                menu_box(mut v, "menu", "Sound", "Glass", GROUND, .Press, Fit { enabled: can })
+                switch(mut v, "switch", "Sound", false, GROUND, .Press, can)
+                check(mut v, "check", "Sound", false, GROUND, .Press, can)
+                segments(mut v, "size", "Size", ["Small"], 0, GROUND, { _ => .Press }, Fit { enabled: can })
+            }
+        }
+    }
+}
+
+test "a control that is off is still what it is for a screen reader, and nothing presses it" {
+    let w = ui.Scene.open<Poke>(64, 400.0, 500.0)
+    let sh = ui.FakeShell {}
+    let s = Board {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, buttons)
+    let root = ui.key("root")
+    let kinds = [("button", "Activate, button"), ("symbol", "Less, button"), ("menu", "Sound, button"), ("switch", "Sound, switch"), ("check", "Sound, switch"), ("size", "Small, radio button, checked")]
+    for (half, can) in [("on", true), ("off", false)] {
+        for (key, words) in kinds {
+            let id = root.child(half).child(key)
+            if key == "size" { id = id.child("segment").index(0) }
+            assert w.a11y.speak(id) == (if can { words } else { "${words}, dimmed" })
+            let before = s.pressed
+            let r = w.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+            assert r.w > 0.0 && r.h > 0.0
+            w.input_with(mut s, .Down { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }, buttons, play)
+            w.input_with(mut s, .Up { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 }, buttons, play)
+            w.input_with(mut s, .Activate { id }, buttons, play)
+            assert s.pressed == before + (if can { 2 } else { 0 })
+        }
+    }
+}
+
+/// Rules that begin on whole points and on half points, and a row of a form.
+fn ruled(_s: Board, mut v: ui.View<Poke>) {
+    v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.spacer("above", .Fill, .Fixed { pt: 60.0 })
+        for i in 0..4 {
+            rule(mut v, "rule $i", GROUND)
+            v.spacer("below $i", .Fill, .Fixed { pt: 20.0 })
+        }
+        let g = open_row(mut v, "row")
+        v.end(move g)
+    }
+}
+
+test "a rule is one row of pixels high, with one pixel to the point and with two" {
+    let w = ui.Scene.open<Poke>(64, 400.0, 300.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Board {}, mut sh, ui.OutlineText {}, ruled)
+    let root = ui.key("root")
+    for id in [root.child("rule 0").child("ink"), root.child("rule 1").child("ink"), root.child("rule 2").child("ink"), root.child("rule 3").child("ink"), root.child("row-rule").child("line").child("ink")] {
+        let r = w.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        assert r.w > 0.0
+        for to_the_point in [1.0f32, 2.0] {
+            // As the window draws it: a pixel is colored when its middle lies from the upper edge on and before the lower.
+            let rows: u64 = 0
+            for n in 0..800 { let middle = (n.to_f32() + 0.5) / to_the_point; if middle >= r.y && middle < r.y + r.h { rows += 1 } }
+            assert rows == 1
+        }
+    }
+    // What stands below it keeps its place.
+    assert (w.rect_of(root.child("below 0")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)).y == 60.5
+}
+
 test "lines are laid on weaker than they look, for the window mixes in light" {
     let steps = Lines {}.strengths()
     assert steps.len() == 256 && steps[0] == 0 && steps[255] == 255
@@ -179,4 +250,53 @@ test "a picture smaller than its place is pulled to fit it" {
     // Half a point short by rounding: the pixels stay as they are.
     assert whole.size_shown(199, 50, 2.0) == (99.5, 25.0)
     assert whole.size_shown(0, 5, 2.0) == (0.0, 2.5)
+}
+
+test "a symbol has room for its full width and takes no more than its square" {
+    let w = ui.Scene.open<Poke>(64, 400.0, 300.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Board {}, mut sh, ui.OutlineText {}, { _s, mut v =>
+        v.row("line", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+            symbol(mut v, "cup", "cup.and.saucer.fill", 13.0, GROUND)
+            v.rect("next", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 } })
+            dark_glyph(mut v, "dark", "photo", ui.Size { w: 17.0, h: 17.0 }, ui.IconSpec { weight: 2u8, pt_size: 13.0 })
+        }
+    })
+    let none = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    let (line, cup, next) = (w.rect_of(ui.key("line")) ?? none, w.rect_of(ui.key("line").child("cup")) ?? none, w.rect_of(ui.key("line").child("next")) ?? none)
+    // The widest of the usual symbols are 1.6 times as wide as their type, and `ui` uses 0.92 of a box.
+    assert cup.w * 0.92 >= 13.0 * 1.6 && cup.x + cup.w / 2.0 == line.x + 8.5
+    assert next.x == line.x + 17.0 + 6.0
+    let dark = ui.key("line").child("dark")
+    assert w.rect_of(dark) is .Some(r) && r.w == 17.0
+    assert w.rect_of(dark.child("symbol")) is .Some(a) && w.rect_of(dark.child("again")) is .Some(b) && a == b && a.w == cup.w
+}
+
+test "the small label of a tile stays on one line where it has too little room" {
+    let w = ui.Scene.open<Poke>(64, 400.0, 300.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Board {}, mut sh, ui.OutlineText {}, { _s, mut v =>
+        v.row("narrow", ui.Box { w: .Fixed { pt: 60.0 }, h: .Hug }) { mut v => Tile.new(layout.palette("Dark")).label(mut v, "label", "Two or three words") }
+    })
+    let r = w.rect_of(ui.key("narrow").child("label")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    // At a size of 13 a line of these letters is 16 points high, and each of them 7 wide.
+    assert (r.h - 16.0 * 9.5 / 13.0).abs() < 0.1 && r.w > 18.0 * 7.0 * 9.5 / 13.0
+}
+
+priv fn hanging(up: bool, mut v: ui.View<u8>) {
+    hung(mut v, "hung", 100.0, 60.0, up, { mut v => sheet(mut v, "sheet", { mut v => v.rect("body", ui.Box { w: .Fill, h: .Fill }) }) })
+}
+
+test "the arrow of a popover comes out of it on its side, and the popover keeps its size" {
+    for up in [false, true] {
+        let w = ui.Scene.open<u8>(64, 200.0, 100.0 + ARROW)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(up, mut sh, ui.OutlineText {}, hanging)
+        let root = ui.key("hung")
+        let (Option.Some(pane), Option.Some(arrow)) = (w.rect_of(root.child("pane").child("sheet")), w.rect_of(root.child("arrow place").child("arrow"))) else { assert false; return }
+        assert pane.w == 200.0 && pane.h == 100.0 && pane.y == if up { ARROW } else { 0.0 }
+        // It ends with the window, and covers one point of the popover: the edge where it begins.
+        assert arrow.x + arrow.w / 2.0 == 60.0 && arrow.h == ARROW + 1.0
+        assert arrow.y == if up { 0.0 } else { 99.0 }
+    }
 }

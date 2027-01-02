@@ -92,31 +92,28 @@ fn State.action_card(s: State, a: Actions, b: Beside, mut v: ui.View<Msg>) {
     v.on_click(.ClosePanel)
     v.decorative()
     let on = film.LIFTED
-    let rows = actions_high(a.list.len())
-    let shown = std.num.min(rows, ACTIONS_MOST)
-    let titled = a.title is .Some(_)
-    let high = if titled { 42.0 } else { 0.0 } + if a.list.is_empty() { 42.0 } else { shown + 8.0 } + 0.5 + 44.0
+    // The eight points under the last row are in it, and the title has eight of its own above it.
+    let shown = std.num.min(actions_high(a.list.len()), ACTIONS_MOST)
+    let high = if a.title is .Some(_) { 34.0 } else { 0.0 } + shown + 0.5 + 44.0
     v.col("actions place", at(WIDE - 8.0 - PANEL, HIGH - 8.0 - high)) { mut v =>
         let look = ui.Style { border: .Some(on.white(film.STRONG)), fade_enter: true, fade_exit: true, transition: film.ease(), ..film.pane_style(on, film.RADIUS_L) }
         let g = v.open_col("actions", ui.Box { style: v.style(look), ..sized(PANEL, high) })
         if a.title is .Some(title) {
             let font = film.type_of(12.0, .Medium)
-            v.row("title", ui.Box { w: .Fill, h: pt(42.0), align: .Center, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 0.0 } }) { mut v => typed(mut v, "text", cut_line(mut v, title, font, PANEL - 32.0), on.white(film.LABEL), font) }
+            v.row("title", ui.Box { w: .Fill, h: pt(34.0), align: .Center, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 0.0 } }) { mut v => typed(mut v, "text", cut_line(mut v, title, font, PANEL - 32.0), on.white(film.LABEL), font) }
         }
         if a.list.is_empty() {
-            v.row("none", ui.Box { w: .Fill, h: pt(42.0), align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 8.0 } }) { mut v => film.words(mut v, "text", "No action has that name", 12.5, on, film.LABEL) }
+            v.row("none", ui.Box { w: .Fill, h: pt(shown), align: .Center, justify: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 10.0 } }) { mut v => film.words(mut v, "text", "No action has that name", 12.5, on, film.LABEL) }
         } else {
             s.action_rows(a, shown, b, mut v)
-            v.spacer("below", .Fill, pt(8.0))
         }
         film.rule(mut v, "rule", on)
         v.row("filter", ui.Box { w: .Fill, h: .Fill, gap: 1.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             let font = film.type_of(14.0)
-            let cursor = ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(film.INK)) }), ..sized(1.5, 15.0) }
-            if a.filter != "" { typed(mut v, "text", cut_line(mut v, a.filter, font, PANEL - 40.0, .Start), film.paint(film.INK), font) }
-            v.rect("cursor", cursor)
+            if a.filter == "" { film.words(mut v, "hint", "Search for actions…", 14.0, on, film.LABEL); return }
+            typed(mut v, "text", cut_line(mut v, a.filter, font, PANEL - 40.0, .Start), film.paint(film.INK), font)
+            v.rect("cursor", ui.Box { style: v.style(ui.Style { bg: .Some(film.paint(film.INK)) }), ..sized(1.5, 15.0) })
             v.decorative()
-            if a.filter == "" { film.words(mut v, "hint", "Search for actions…", 14.0, on, film.LABEL) }
         }
         v.end(move g)
         v.on_input_masked(ui.InputMask.of(.Down), { move _ => .Take })

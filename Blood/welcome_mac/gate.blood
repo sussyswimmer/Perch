@@ -97,6 +97,7 @@ fn see_to_gate(mut t: welcome.Porch, mut post: Post) needs { Loop, std.sys.Clock
         if mac_menus.frame_of(host) is .Some(at) { let _ = mac_menus.set_frame(host, resized(at, size)) }
     }
     if !t.gate.dressed {
+        let _ = mac_menus.without_buttons(host, true)
         let _ = mac_menus.center_window(host)
         t.hear(.Dressed, seconds())
         t.again = true

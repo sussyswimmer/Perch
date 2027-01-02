@@ -120,7 +120,7 @@ priv fn State.found<M: std.Storable>(s: State, a: Atlas, one: layout.Tile, t: fi
 }
 
 priv fn sign<M>(mut v: ui.View<M>, key: str, name: str, size: f32, color: ui.Color, weight: u8 = 2u8) {
-    v.icon_styled(key, name, ui.Size { w: size * 1.4, h: size * 1.4 }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    film.glyph(mut v, key, name, ui.Size { w: size * 1.4, h: size * 1.4 }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
     v.decorative()
 }
 

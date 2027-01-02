@@ -67,7 +67,7 @@ pub fn State.draw_link<M: std.Storable>(s: State, name: str, address: str, title
                 if film.picture(mut v, "site", pics, "${name} site", if wide { ui.Style { radius: film.corner(side), squircle: true } } else { ui.Style {} }) { return }
                 if film.address(address) is .None {
                     let ink = v.style(ui.Style { color: .Some(t.dim()) })
-                    v.icon_styled("plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)
+                    film.glyph(mut v, "plus", "link.badge.plus", ui.Size { w: h * 0.44, h: h * 0.44 }, ui.IconSpec { weight: 1u8, pt_size: h * 0.34 }, ink)
                 } else {
                     t.text(mut v, "letter", initial(title), h * 0.44 / t.u(), t.fg(), .Bold)
                 }

@@ -37,7 +37,7 @@ priv fn minus(mut v: ui.View<Msg>, name: str, move msg: Msg) {
 priv fn buttons(mut v: ui.View<Msg>, key: str, all: [(str, Msg)]) {
     film.plain_row(mut v, key, { mut v =>
         for b in all { film.button(mut v, b.0, b.0, film.RAISED, film.ButtonSpec {}, b.1.clone()) }
-    })
+    }, 8.0)
 }
 
 // The apps of the dock
@@ -147,19 +147,19 @@ pub fn State.dock_line(s: State, t: layout.Tile, mut v: ui.View<Msg>) {
 pub fn State.widget_cards(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
     film.card(mut v, "tiles", "Tiles", { mut v =>
         let all: Vec<layout.Tile> = if s.layout is .Some(l) { [t.clone() for t in l.tiles() if !t.kind.is_app_or_gap() && t.kind != .Apps] } else { [] }
-        if all.is_empty() { film.plain_row(mut v, "none", { mut v => film.words(mut v, "text", "No widgets", 13.0, film.RAISED, film.SECONDARY) }) }
+        if all.is_empty() { film.plain_row(mut v, "none", { mut v => film.words(mut v, "text", "No widgets", 13.5, film.RAISED, film.SECONDARY) }) }
         for t in all {
             let info = t.kind.info()
             film.plain_row(mut v, t.id, { mut v =>
-                v.row("symbol", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v => film.symbol(mut v, "symbol", info.category.symbol(), 13.0, film.RAISED, film.SECONDARY) }
+                v.row("symbol", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v => film.symbol(mut v, "symbol", info.category.symbol(), 13.5, film.RAISED, film.SECONDARY) }
                 let title = if t.kind == .AppGroup { s.group_title(t) } else { info.title.clone() }
-                film.words(mut v, "name", title, 13.0, film.RAISED)
+                film.words(mut v, "name", title, 13.5, film.RAISED)
                 room(mut v)
                 if info.sizes.len() > 1 {
                     film.segments(mut v, "size", "Size of ${info.title}", [z.title() for z in info.sizes], info.sizes.find_index({ z => z == t.size }) ?? 0, film.RAISED, { i => .SetSize { id: t.id.clone(), size: t.kind.info().sizes[i] } }, film.Fit { height: 22.0 })
                 }
                 minus(mut v, "Remove ${info.title} from the dock", .RemoveTile { id: t.id.clone() })
-            })
+            }, 10.0)
         }
         buttons(mut v, "more", [
             ("Add Widgets…", Msg.Ask(.Library { presets: false })), ("Presets…", Msg.Ask(.Library { presets: true }))

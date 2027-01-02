@@ -74,20 +74,32 @@ largest() { ask "maximize"; puppet key return; }
 step "" "the launcher moves the window that was in front" "$WHOLE" largest
 
 section "a window dragged to the edge"
-# to_edge PICTURE: drags the window by its title bar to the right edge. SHOWN says whether Perch showed where it will go
+# to_edge PICTURE: drags the window by its title bar to the right edge and holds it there. The pointer makes sixty steps
+# of 20 ms, but here each takes about three times as long. So nothing is said about when it arrives: Perch is watched
+# from the first step to the release. SHOWN says whether it showed where the window will go, LOOKS how often it was
+# looked for while the window lay at the edge, still held. The picture is of that moment.
 to_edge() {
-  local x y w h i d; SHOWN="not tried"; read -r x y w h <<<"$(frame)"; [ -n "${h:-}" ] || { echo "no window to drag"; return 1; }
-  puppet drag $((x + w / 2)) $((y + 12)) $((${WH% *} - 1)) 500 1.2 2.2 & d=$!; SHOWN=no; sleep 2
-  for i in 1 2 3 4 5; do shows $PREVIEW && { SHOWN=yes; break; }; sleep 0.1; done; shot "$1"; wait $d; sleep 1
+  local x y w h d f t came=never pane=never; SHOWN="not tried"; LOOKS=0; read -r x y w h <<<"$(frame)"; [ -n "${h:-}" ] || { echo "no window to drag"; return 1; }
+  puppet drag $((x + w / 2)) $((y + 12)) $((${WH% *} - 1)) 500 1.2 6 & d=$!; SHOWN=no; t=$SECONDS
+  while kill -0 $d 2>/dev/null && [ $((SECONDS - t)) -lt 40 ]; do
+    # First where the window is and then whether the pane shows, and a look counts only when the button was down after it.
+    f=$(frame); f=${f%% *}
+    if shows $PREVIEW; then [ $SHOWN = yes ] || { SHOWN=yes; pane="$((SECONDS - t)) s"; puppet windows Perch | grep "$PREVIEW\]"; shot "$1"; }; fi
+    if [ "${f:-0}" -gt $((${WH% *} - 1 - w / 2 - 15)) ] && kill -0 $d 2>/dev/null; then
+      [ $LOOKS -gt 0 ] || came="$((SECONDS - t)) s"; LOOKS=$((LOOKS + 1)); [ $LOOKS = 4 ] && [ $SHOWN = no ] && shot "$1"
+    fi; sleep 0.1
+  done
+  wait $d; echo "the window came to the edge after: $came; the pane after: $pane; $LOOKS looks at the edge"; sleep 1
 }
 edges() { local k; for k in $EDGES; do echo "$k=$(defaults read com.apple.WindowManager $k 2>/dev/null || echo unset)"; done | tr '\n' ' '; }
 place TextEdit 400 200 600 500; sleep 1; echo "macOS: $(edges)"
 step "" "a window dropped at the right edge takes the right half above the dock" "$RIGHT and $ABOVE" to_edge snap
-SNAPS=$SHOWN; [ "$SHOWN" = yes ] && pass "at the edge Perch shows where the window will go" || fail "at the edge Perch shows where the window will go"
+SNAPS=$SHOWN; [ "$SHOWN" = yes ] && pass "at the edge Perch shows where the window will go" || fail "at the edge Perch shows where the window will go: $SHOWN, after $LOOKS looks"
+[ "$SNAPS" = yes ] && ! shows $PREVIEW && pass "and no more once it is there" || fail "and no more once it is there: it was there: $SNAPS"
 # Perch looks at the switches of macOS every four seconds. Nobody has touched them then, and that is on.
 for k in $EDGES; do defaults delete com.apple.WindowManager $k; done; restart_tiling; sleep 6
 place TextEdit 400 200 600 500; sleep 1; to_edge snap-mac; echo "macOS: $(edges), and the window is at $(frame)"
-[ "$SNAPS" = yes ] && [ "$SHOWN" = no ] && ! now "near(x, 400) and near(y, 200)" && pass "where macOS tiles at the edges Perch keeps out of it" || fail "where macOS tiles at the edges Perch keeps out of it: Perch showed where it goes: $SHOWN, and before, when macOS did not tile: $SNAPS"
+[ "$SNAPS" = yes ] && [ "$SHOWN" = no ] && [ $LOOKS -ge 3 ] && ! now "near(x, 400) and near(y, 200)" && pass "where macOS tiles at the edges Perch keeps out of it" || fail "where macOS tiles at the edges Perch keeps out of it: Perch showed where it goes: $SHOWN, after $LOOKS looks, and before, when macOS did not tile: $SNAPS"
 
 section "a window stashed at the edge"
 # A strip of 18 points stays. Out, the window stands at the edge it waits at, as large as it was.

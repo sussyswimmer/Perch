@@ -145,7 +145,7 @@ priv fn colors_view(p: prefs.Table, mut v: ui.View<Msg>) {
     let on = film.GROUND
     v.col("colors", ui.Box { w: pt(336.0), h: .Hug, gap: 12.0 }) { mut v =>
         let g = v.open_row("pick", ui.Box { w: .Fill, h: pt(34.0), gap: 6.0, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(film.paint(film.INK)), hover_bg: .Some(on.ink(film.INK, 0.92)), radius: film.RADIUS_M, squircle: true, pressed_opacity: .Some(0.7), transition: film.ease() }) })
-        v.icon_styled("symbol", "eyedropper.halffull", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { weight: 3u8, pt_size: 11.0 }, v.style(ui.Style { color: .Some(film.paint(film.ON_INK)) }))
+        film.dark_glyph(mut v, "symbol", "eyedropper.halffull", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { weight: 3u8, pt_size: 11.0 })
         v.text("title", "Pick a color from the screen", v.style(ui.Style { color: .Some(film.paint(film.ON_INK)), font: film.type_of(12.0, .Semibold) }))
         v.end(move g)
         v.on_click(.PickColor)

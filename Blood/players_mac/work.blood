@@ -167,10 +167,10 @@ fn voice(a: mac_sound.SoundApp) -> players.Voice {
 fn can_be_drawn(w: f64, h: f64) -> bool { w >= 1.0 && h >= 1.0 && w <= 20000.0 && h <= 20000.0 }
 
 /// Draws the cover as large as a display and writes it. False when the cover is gone by now or any step failed.
-fn drew(cover: u64, w: f64, h: f64, file: str) -> bool needs { mac_screen.Work, std.sys.Fs } {
+fn drew(cover: u64, w: f64, h: f64, file: str) -> bool needs { mac_screen.Work, mac_input.Threads, std.sys.Fs } {
     if !can_be_drawn(w, h) { return false }
-    let art = std.hot.try_with_box<mac_screen.Picture, mac_screen.Picture>(cover, { p => mac_screen.Picture { width: p.width, height: p.height, rgba: p.rgba.clone() } })
-    let .Some(art) = art else { return false }
+    // A worker that draws the same cover for a window may have it for a moment.
+    let .Some(art) = mac_input.surely<mac_screen.Picture, mac_screen.Picture>(cover, { mut p => p.clone() }) else { return false }
     let .Some(made) = mac_screen.backdrop(art, w.to_u64(), h.to_u64()) else { return false }
     std.sys.Fs.make_dir_all(file[..file.rfind("/") ?? 0]) catch { _ => return false }
     mac_screen.save_picture(made, file, mac_screen.Writing {})

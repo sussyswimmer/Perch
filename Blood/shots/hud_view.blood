@@ -140,9 +140,9 @@ fn pill(mut v: ui.View<Msg>, key: str, title: str, symbol: str, filled: bool, on
     }
     let color = if filled { film.paint(film.ON_INK) } else { ink }
     let g = v.open_row(key, ui.Box { w: .Hug, h: pt(28.0), align: .Center, justify: .Center, style: v.style(look) })
-    if symbol != "" { v.icon_styled("symbol", symbol, ui.Size { w: 16.0, h: 16.0 }, ui.IconSpec { weight: 3u8, pt_size: 13.0 }, v.style(ui.Style { color: .Some(color) })) }
+    if symbol != "" { film.glyph(mut v, "symbol", symbol, ui.Size { w: 16.0, h: 16.0 }, ui.IconSpec { weight: 3u8, pt_size: 13.0 }, v.style(ui.Style { color: .Some(color) })) }
     else { v.text("title", title, v.style(ui.Style { color: .Some(color), font: film.type_of(12.0, .Semibold) })) }
     v.end(move g)
-    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    film.pressable(mut v, move msg, enabled)
     v.describe_label(title)
 }

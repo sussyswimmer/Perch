@@ -201,6 +201,8 @@ pub enum Msg {
     DragFrom { x: f64, y: f64 }
     DragAt { x: f64, y: f64 }
     DragOver { x: f64, y: f64 }
+    /// The release of a drag may have gone by unseen.
+    DragLost
     DragWindow(Option<Window>)
     DragFrame(Option<place.Rect>)
 
@@ -323,6 +325,9 @@ pub enum Ask {
 
 /// Windows at an edge wait for the pointer.
 pub fn needs_pointer(s: State, _w: world.World) -> bool { !s.stash.is_empty() }
+
+/// A window is being dragged, so the Mac half asks the tap for steps it did not tell.
+pub fn State.follows_drag(s: State) -> bool { s.drag.goes_on() }
 
 /// What the tap does with clicks and drags now.
 pub fn State.click_rules(s: State, p: prefs.Table, w: world.World) -> ClickRules {

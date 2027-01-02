@@ -55,6 +55,33 @@ test "a converter is dragged in quarter hours and clicked back to now" {
     assert d.s.converter("t").offset == 0
 }
 
+fn shown_at(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect { scene.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+
+/// Where the baseline of a text is.
+fn base(r: ui.Rect) -> f32 { r.y + r.h * 0.75 }
+
+test "a line of the converter stands on one baseline, and its symbol with it" {
+    let d = desk(.Tile, .TimeConverter, .Medium)
+    let scene = ui.Scene.open<Msg>(512, 130.0, 56.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(d, mut sh, ui.OutlineText {}, paint)
+    let line = ui.key("clock").child("towns").child("town").index(0)
+    let (name, time, sky) = (shown_at(scene, line.child("name")), shown_at(scene, line.child("clock").child("time")), shown_at(scene, line.child("sky").child("symbol")))
+    assert name.h > 0.0 && time.h > name.h + 4.0 && (base(name) - base(time)).abs() < 0.25
+    // Half a capital letter of its own size over the line.
+    assert sky.h > 0.0 && (base(time) - (sky.y + sky.h / 2.0) - 6.5 * 0.352).abs() < 0.25
+}
+
+test "the month and its day begin at the same place" {
+    let d = desk(.Tile, .MonthGrid, .Medium)
+    let scene = ui.Scene.open<Msg>(512, 130.0, 56.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(d, mut sh, ui.OutlineText {}, paint)
+    let head = ui.key("clock").child("month").child("head")
+    let (month, day) = (shown_at(scene, head.child("name")), shown_at(scene, head.child("day")))
+    assert month.w > 0.0 && day.w > 0.0 && month.w != day.w && month.x == day.x
+}
+
 test "the faces open the calendar and a converter does not" {
     for kind in [layout.Kind.DotClock, .DigitalClock, .NumeralClock, .Date, .MonthGrid, .DaysLeft, .Daylight] {
         let d = desk(.Tile, kind, .Medium)
@@ -136,6 +163,34 @@ test "on the page a range is added, opened and removed, and a style is chosen" {
     touch(mut scene, mut d, page.child("editor").child("rows").child("remove").child("button"))
     let .Some(three) = d.s.watch else { assert false; return }
     assert three.settings.ranges.len() == 1
+}
+
+test "what is counted and the words beside the drawing are picked from menus" {
+    let d = desk(.Page, .Daylight, .Medium)
+    let scene = ui.Scene.open<Msg>(4096, 620.0, 1700.0)
+    send(mut scene, mut d, [.Move { x: 1.0, y: 1.0 }])
+    let page = ui.key("form")
+    touch(mut scene, mut d, page.child("show").child("rows").child("which").child("menu"))
+    touch(mut scene, mut d, page.child("bar").child("rows").child("text").child("menu"))
+    let .Some(now) = d.s.watch else { assert false; return }
+    let now = now.settings.clone()
+    let counts: Vec<film.Entry<Msg>> = [film.checked("Remaining", now.remaining, .Daylight(daylight.Settings { remaining: true, ..now.clone() })), film.checked("Elapsed", !now.remaining, .Daylight(daylight.Settings { remaining: false, ..now.clone() }))]
+    let words: Vec<film.Entry<Msg>> = []
+    for (title, k) in [("None", daylight.Words.None), ("Percentage", .Percent), ("Time", .Time), ("Minutes", .Minutes)] { words.push(film.checked(title, now.menu_text == k, .Daylight(daylight.Settings { menu_text: k, ..now.clone() }))) }
+    assert [a.clone() for a in d.asked if a is .Menu(_)] == [Ask.Menu(counts), .Menu(words)]
+}
+
+test "the rows of the page have the measures of the Swift app" {
+    let d = desk(.Page, .Daylight, .Medium)
+    let .Some(one) = d.s.watch.clone() else { assert false; return }
+    let scene = ui.Scene.open<Msg>(4096, 599.0, 1700.0)
+    send(mut scene, mut d, [.Move { x: 1.0, y: 1.0 }])
+    let page = ui.key("form")
+    // The tile of 56 points, 4 more above and below it, and the 9 of every row.
+    assert shown_at(scene, page.child("preview").child("rows").child("preview")).h == 82.0
+    let row = page.child("ranges").child("rows").child("range-${one.settings.ranges[0].id}")
+    let (up, down) = (shown_at(scene, row.child("up")), shown_at(scene, row.child("down")))
+    assert up.w == 22.0 && down.x - up.x == 32.0
 }
 
 /// The texts of a window, in the order they are drawn.

@@ -25,7 +25,7 @@ pub fn Gate.wrapped(g: Gate) -> (Wrapped, Wrapped) {
 /// The height of the window, for the heights of its two longer texts. The message is not there when
 /// it is empty.
 pub fn Gate.height(g: Gate, message: f64, sent: f64) -> f64 {
-    34.0 + 64.0 + 14.0 + 24.0 + 18.0 + 32.0 + (if g.message.is_empty() { 0.0 } else { 10.0 + message }) + 20.0 + 32.0 + 18.0 + 0.5 + 12.0 + sent + 24.0
+    TITLE_BAR.to_f64() + 34.0 + 64.0 + 14.0 + 24.0 + 18.0 + 32.0 + (if g.message.is_empty() { 0.0 } else { 10.0 + message }) + 20.0 + 32.0 + 18.0 + 0.5 + 12.0 + sent + 24.0
 }
 
 fn gate_row() -> ui.Id { ui.key("gate").child("column").child("entry") }
@@ -65,7 +65,7 @@ pub fn Gate.draw(g: Gate, mut v: ui.View<GateMsg>) {
         v.rect("grip", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_BAR } })
         v.on_drag({ ev => if ev.kind == .Start { .Some(.Carry) } else { .None } })
         v.decorative()
-        v.col("column", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: GATE_SIDE, top: 34.0, right: GATE_SIDE, bottom: 24.0 } }) { mut v =>
+        v.col("column", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: GATE_SIDE, top: TITLE_BAR + 34.0, right: GATE_SIDE, bottom: 24.0 } }) { mut v =>
             app_icon(mut v, g.app)
             v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, align: .End }) { mut v => film.heading(mut v, "text", license.HEADING, 20.0) }
             v.rect("gap", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 } })

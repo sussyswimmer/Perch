@@ -5,6 +5,8 @@
 #   pixels.py arrow PICTURE K X Y                the same, and only the arrow has to be there
 #   pixels.py rows PICTURE K TEXT ANSWERS FAR TOP END   the lines of a sheet between TEXT and ANSWERS, and its answers up to FAR
 #   pixels.py lit PICTURE K X Y...               which of the rows at Y... have a ground at X
+#   pixels.py width PICTURE POINTS               how wide the icon is in the middle of a picture so many points wide
+#   pixels.py rules PICTURE K X TOP END          the lines of half a point that cross X between TOP and END, one at least
 import struct, sys, zlib
 
 
@@ -94,8 +96,48 @@ def bands(p, left, right, top, end):
     return out
 
 
+def rules(p, x, top, end):
+    """Where a line no thicker than a point crosses X: lighter than what lies over and under it, which are alike."""
+    at, out, rows = round(x * p.k), [], p.span(top, end)
+    light = {y: sum(p.dot(at, y)) / 3 for y in range(rows[0] - 1, rows[-1] + round(p.k) + 2)}
+    for y in rows:
+        for thick in range(1, round(p.k) + 1):
+            over, under = light[y - 1], light[y + thick]
+            if abs(over - under) < 3 and all(light[y + i] > over + 8 for i in range(thick)): out.append(y / p.k)
+    return out
+
+
+def width(picture, points):
+    """From the first to the last point of the middle row that is not as the bar at that end."""
+    p = Picture(picture, 1)
+    row = [p.dot(x, p.high // 2) for x in range(p.wide)]
+    far = lambda a, b: max(abs(c - d) for c, d in zip(a, b)) > 12
+    left = next((i for i, c in enumerate(row) if far(c, row[0])), None)
+    right = next((i for i, c in enumerate(reversed(row)) if far(c, row[-1])), None)
+    return 0 if left is None or right is None else (p.wide - left - right) * points / p.wide
+
+
+def glow(picture):
+    """The light of everything in the picture, from its top to its bottom, in steps of 255, as a column of pixels
+    has it on average. A line of one pixel gives its own strength, wherever between two pixels it lies."""
+    p = Picture(picture, 1)
+    return sum(sum(p.dot(x, y)) / 3 for x in range(p.wide) for y in range(p.high)) / p.wide
+
+
+def shades(picture):
+    """How many grays there are. What nothing was drawn on has one or two."""
+    p = Picture(picture, 1)
+    return len({sum(p.dot(x, y)) // 3 for x in range(p.wide) for y in range(p.high)})
+
+
 def main(what, a):
     n = [float(x) for x in a[{"veil": 3, "same": 2}.get(what, 1):]]
+    if what == "width":
+        wide = width(a[0], *n); print(f"{wide:.1f}"); return wide > 0
+    if what == "glow":
+        light = glow(a[0]); print(f"{light:.0f}"); return light > 0
+    if what == "shades":
+        many = shades(a[0]); print(f"{many} grays"); return many >= 30
     if what == "veil": return veil(*a[:3], *n)
     if what == "same": return same(*a[:2], *n)
     if what in ("marks", "arrow"):
@@ -107,6 +149,9 @@ def main(what, a):
         lines, beside = bands(p, text, answers - 8, top, end), bands(p, answers + 8, far - 8, top, end)
         print("lines at", *(f"{y:.0f}" for y in lines)); print("answers at", *(f"{y:.0f}" for y in beside))
         return len(lines) > 0 and len(lines) == len(beside) and all(abs(a - b) <= 5 for a, b in zip(lines, beside))
+    if what == "rules":
+        found = rules(p, *n[1:])
+        print("rules at", *(f"{y:.1f}" for y in found)); return len(found) > 0
     x, rows = n[1], n[2:]
     bare = p.light(x, rows[-1] + 60)
     print(*([str(i + 1) for i, y in enumerate(rows) if p.light(x, y) > bare + 6] or ["none"]))

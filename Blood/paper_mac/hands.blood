@@ -80,11 +80,7 @@ pub fn keep(mut h: Hands, s: paper.State, p: prefs.Table, w: world.World, door: 
     h.fill(s, p, w, mut out)
     if !h.wants_keys && !h.wants_focus { return }
     if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
-    if h.wants_keys {
-        // Perch is not the active app, and then taking the keys alone leaves the window behind the one in front.
-        let _ = mac_menus.bring_front(h.host)
-        let _ = mac_menus.front_with_keys(h.host)
-    }
+    if h.wants_keys { bring(h.host) }
     if h.editor is .Some(v) { let _ = mac_views.focus_editor(v) }
     h.wants_keys = false
     h.wants_focus = false
@@ -152,6 +148,13 @@ fn Hands.ask_habits(mut h: Hands, w: world.World, mut out: mac.Out<paper.Msg, Jo
 
 // The window.
 
+/// Puts the window in front of all others and gives it the keyboard, while another app stays the active one. AppKit's one
+/// call for both must not come after it: as Perch is not the active app, it puts the window behind the one with the keys.
+priv fn bring(host: u64) needs { Loop } {
+    if mac.Windows.of_host(host) is .Some(w) { mac_views.Films.take_keys(w) }
+    let _ = mac_menus.bring_front(host)
+}
+
 /// Gives the new window its look, its editor and its keys.
 priv fn Hands.dress(mut h: Hands, s: paper.State, w: world.World, door: mac.Door) needs { Loop } {
     let _ = mac_menus.give_close_button(h.host)
@@ -193,7 +196,8 @@ fn first_place(w: world.World, compact: bool) -> mac_menus.Area {
     let size = if compact { paper.COMPACT } else { paper.FULL }
     let (wide, high) = (size.w.to_f64(), size.h.to_f64())
     if compact { return mac_menus.Area { x: room.right() - wide - 28.0, y: room.far() - high - 40.0, width: wide, height: high } }
-    mac_menus.Area { x: room.x + (room.w - wide) / 2.0, y: room.y + (room.h - high) / 2.0, width: wide, height: high }
+    // On half a point macOS would make the window a point larger where a point is one pixel.
+    mac_menus.Area { x: (room.x + (room.w - wide) / 2.0).round(), y: (room.y + (room.h - high) / 2.0).round(), width: wide, height: high }
 }
 
 /// Listens for the window's keys where the layout has them now.

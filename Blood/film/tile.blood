@@ -92,8 +92,13 @@ pub fn Tile.text<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, text: str, size: f
     v.text(key, text, v.style(ui.Style { color: .Some(color), font: t.type_of(size, weight) }))
 }
 
-/// The small label of a gauge, in the quieter color.
-pub fn Tile.label<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, text: str) { t.text(mut v, key, text, 9.5, t.dim(), .Semibold) }
+/// The small label of a gauge, in the quieter color. It stays on one line also where there is less room
+/// than it needs: the tile cuts off what is left over, and a second line would push its neighbors away.
+pub fn Tile.label<Msg>(t: Tile, mut v: ui.View<Msg>, key: str, text: str) {
+    let font = t.type_of(9.5, .Semibold)
+    let wide = v.measure_text(text, font).ceil()
+    v.text_box(key, text, .Fixed { pt: wide }, .Hug, v.style(ui.Style { color: .Some(t.dim()), font }))
+}
 
 /// The rounded pane of a tile: its fill and a 1 px hairline edge. `bare` is for content with a clear
 /// background of its own, such as the Downloads icon: no box behind it.

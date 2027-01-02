@@ -190,6 +190,20 @@ test "two clicks open a file on the shelf, and its button takes it off" {
     }
 }
 
+test "the count of the shelf hangs over the upper right corner of its tile" {
+    let t = spec("s", .Shelf)
+    let p = prefs.Table.new()
+    p.put("shelf", .Words { texts: ["/a/one.txt", "/a/two.txt"] })
+    let h = Held { s: state_with([t.clone()], []), p, w: world_with([t.clone()]), one: .Some(t) }
+    let scene = ui.Scene.open<Msg>(64, 56.0, 56.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(h, mut sh, ui.OutlineText {}, one_tile)
+    let Option.Some(tile) = scene.rect_of(ui.key("whole")) else { assert false; return }
+    let Option.Some(badge) = scene.rect_of(ui.key("whole").child("badge place").child("badge")) else { assert false; return }
+    assert badge.y == tile.y - 4.0
+    assert badge.x + badge.w == tile.x + tile.w + 4.0
+}
+
 test "a tile takes its click, also under its badge and its dot" {
     let t = folder("f", "/Users/me/Documents")
     let w = world_with([t.clone()])

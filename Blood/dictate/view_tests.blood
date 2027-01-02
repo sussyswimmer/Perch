@@ -30,9 +30,9 @@ test "every control of the page does what it says" {
     assert click(mut h, 482.0, 27.0) == [Msg.Turn(true)]
     assert click(mut h, 460.0, 125.0) == [Msg.Remove]
     assert click(mut h, 424.0, 222.0) == [Msg.KeyMenu]
-    assert click(mut h, 488.0, 518.0) == [Msg.OpenAddress("https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3")]
-    assert click(mut h, 488.0, 568.0) == [Msg.OpenAddress("https://huggingface.co/moondream/parakeet-ultra")]
-    assert click(mut h, 488.0, 618.0) == [Msg.OpenAddress("https://huggingface.co/FluidInference/parakeet-ultra-coreml")]
+    assert click(mut h, 492.0, 518.0) == [Msg.OpenAddress("https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3")]
+    assert click(mut h, 492.0, 568.0) == [Msg.OpenAddress("https://huggingface.co/moondream/parakeet-ultra")]
+    assert click(mut h, 492.0, 618.0) == [Msg.OpenAddress("https://huggingface.co/FluidInference/parakeet-ultra-coreml")]
     assert click(mut h, 460.0, 667.0) == [Msg.OpenLicense]
     h.s.model = .Missing
     h.s.stand = Stand { installed: false, trusted: false, microphone: .NotAsked }

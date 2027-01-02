@@ -33,8 +33,8 @@ MORE=$(puppet windows Perch | grep -v '"Perch License"\| alpha 0 '); [ -z "$MORE
 [ "$(dockkeys)" = "$BEFORE" ] && pass "the system Dock is not touched" || fail "the system Dock is not touched: $(dockkeys)"
 [ ! -e "$L" ] && ! defaults read $D didFirstRun >/dev/null 2>&1 && pass "the first start is still to come" || fail "the first start is still to come"
 V=$(reply --license-status); [ "$V" = locked ] && pass "--license-status says locked" || { fail "--license-status says locked: $V"; head -5 out/reply-err.txt; }
-# waiting: Activate cannot be pressed. Then it is read out as a group, and its words stand in it once more
-waiting() { [ "$(puppet find Activate --exact | grep -v AXStaticText | grep -c DISABLED)" = 1 ]; }
+# waiting: Activate cannot be pressed, and is still read out as a button
+waiting() { [ "$(puppet find Activate --exact | grep AXButton | grep -c DISABLED)" = 1 ]; }
 waiting && pass "Activate waits for a key" || { fail "Activate waits for a key"; puppet find Activate --exact; }
 # Nobody asks the real server with a key that is made up: for this one question its name leads back to this Mac, where
 # nobody answers. So the words are those for a Mac without a connection.

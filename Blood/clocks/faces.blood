@@ -70,7 +70,7 @@ fn State.month_grid<M>(s: State, one: layout.Tile, t: film.Tile, w: world.World,
     let (u, across) = (t.u(), 10.0 * t.u())
     if one.size == .Compact {
         v.col("month", ui.Box { w: .Fill, h: .Fill, gap: 4.0 * u, pad: ui.Insets.xy(across, 9.0 * u) }) { mut v =>
-            v.row("head", ui.Box { w: .Fill, h: points(11.0 * u), align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: points(11.0 * u), align: .Baseline, justify: .SpaceBetween }) { mut v =>
                 figures(t, mut v, "name", month, 8.5, day_color(t))
                 figures(t, mut v, "day", day, 10.0, t.fg())
             }
@@ -79,7 +79,7 @@ fn State.month_grid<M>(s: State, one: layout.Tile, t: film.Tile, w: world.World,
     } else {
         let side = v.measure_text(month, mono(t, 8.5, .Bold)).max(v.measure_text(day, mono(t, 23.0, .Bold)))
         v.row("month", ui.Box { w: .Fill, h: .Fill, gap: 8.0 * u, pad: ui.Insets.xy(across, 7.0 * u), align: .Center }) { mut v =>
-            v.col("head", ui.Box { w: .Hug, align: .Center }) { mut v =>
+            v.col("head", ui.Box { w: .Hug, align: .Start }) { mut v =>
                 tight(t, mut v, "name", month, 8.5, day_color(t), .Bold, 9.0)
                 tight(t, mut v, "day", day, 23.0, t.fg(), .Bold, 26.0)
             }

@@ -24,7 +24,7 @@ struct Shared {
 }
 
 /// Where macOS finds the callback below.
-pub shareable extern service Body {
+pub shareable extern service Callback {
     @c_symbol("perch_windowing_event") fn body() -> std.ffi.CFn<fn(u64, u32, mac.Obj, u64) -> Option<mac.Obj>>
 }
 
@@ -38,8 +38,8 @@ fn events_of(r: windowing.ClickRules) -> u64 {
 }
 
 /// Starts the tap. None without the permission.
-fn start_line(events: u64, shared: u64) -> Option<mac_input.Line> needs { Body, mac.Tap, mac.Pool, mac_input.Threads } {
-    mac_input.Line.start(events, "perch.window-clicks", Body.body(), shared)
+fn start_line(events: u64, shared: u64) -> Option<mac_input.Line> needs { Callback, mac.Tap, mac.Pool, mac_input.Threads } {
+    mac_input.Line.start(events, "perch.window-clicks", Callback.body(), shared)
 }
 
 /// Every event of the tap. Nothing as the answer keeps it from the app.

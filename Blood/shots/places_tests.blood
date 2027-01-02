@@ -59,7 +59,19 @@ test "a pin lies over what it shows, and the next one a little off" {
     let big = pin_place(1440.0, 900.0, .Some(place.Rect { w: 1440.0, h: 900.0 }), [d.clone()], d, 0)
     assert big.w == 890.0 && big.h == 557.0 && big.x == 720.0 - 445.0
     let middle = pin_place(300.0, 200.0, .None, [d.clone()], d, 0)
-    assert middle.x == 570.0 && middle.y == 80.0 + 397.5 - 100.0
+    assert middle.x == 570.0 && middle.y == 378.0
+}
+
+test "a pin in the middle is on whole points, also where the room has an odd height" {
+    // What is left of a display of 1920 by 1080 under the menu bar of macOS 15 and of 26.
+    for high in [1055.0f64, 1049.0] {
+        let d = place.Display { id: 1, frame: place.Rect { w: 1920.0, h: 1080.0 }, visible: place.Rect { w: 1920.0, h: high } }
+        let at = pin_place(500.0, 400.0, .None, [d.clone()], d, 0)
+        assert at == place.Rect { x: 710.0, y: at.y.round(), w: 500.0, h: 400.0 }
+        assert (at.y + 200.0 - high / 2.0).abs() <= 0.5
+        let odd = pin_place(333.0, 201.0, .None, [d.clone()], d, 1)
+        assert odd.x == odd.x.round() && odd.y == odd.y.round() && odd.w == 333.0 && odd.h == 201.0
+    }
 }
 
 test "the window for marking up fits the picture and the display" {

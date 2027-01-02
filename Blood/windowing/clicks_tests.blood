@@ -71,6 +71,38 @@ test "the loop hears of a drag from six points on, and not of every step" {
     assert w.drag(25.0, 10.0, 2.0) is .None
 }
 
+test "the step after which the pointer rests is told when the loop comes by" {
+    let w = Wire { rules: rules() }
+    let _ = w.press(10.0, 10.0)
+    let _ = w.drag(20.0, 10.0, 1.0)
+    w.drag_is(false, true)
+    assert w.drag(500.0, 10.0, 1.1) is .Some(_) && w.owes(1.2) == .Nothing
+    assert w.drag(1919.0, 10.0, 1.208) is .Some(_) && w.drag(1919.0, 12.0, 1.216) is .None
+    // Too soon still: a fast mouse must not keep the loop busy.
+    assert w.owes(1.217) == .Nothing
+    assert w.owes(1.23) == .Step(place.Point { x: 1919.0, y: 12.0 }) && w.owes(1.4) == .Nothing
+    assert w.newest() == place.Point { x: 1919.0, y: 12.0 }
+    // The release brings its own place.
+    assert w.drag(1919.0, 14.0, 1.231) is .None && w.release(1919.0, 14.0).1 is .Some(_) && w.owes(2.0) == .Nothing
+}
+
+test "a drag whose release may have gone by unseen is lost, once" {
+    let w = Wire { rules: rules() }
+    let _ = w.press(10.0, 10.0)
+    w.reset()
+    assert w.owes(1.0) == .Nothing
+    let _ = w.press(10.0, 10.0)
+    let _ = w.drag(30.0, 10.0, 1.0)
+    w.reset()
+    assert w.owes(1.0) == .Lost && w.owes(1.0) == .Nothing
+    // A new drag takes the place of the old one by itself.
+    let _ = w.press(10.0, 10.0)
+    let _ = w.drag(30.0, 10.0, 2.0)
+    w.reset()
+    let _ = w.press(10.0, 10.0)
+    assert w.drag(30.0, 10.0, 3.0) is .Some(_) && w.owes(3.0) == .Nothing
+}
+
 test "a drag of no interest is heard of no more, and a click is no drag" {
     let w = Wire { rules: rules() }
     let _ = w.press(10.0, 10.0)

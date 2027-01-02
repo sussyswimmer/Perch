@@ -107,10 +107,7 @@ priv fn fact(mut v: ui.View<Msg>, key: str, symbol: str, title: str, detail: str
     }
 }
 
-priv fn pane_rule(mut v: ui.View<Msg>, key: str) {
-    v.rect(key, ui.Box { h: .Fixed { pt: 0.5 }, style: v.style(ui.Style { bg: .Some(film.RAISED.white(film.HAIRLINE)) }) })
-    v.decorative()
-}
+priv fn pane_rule(mut v: ui.View<Msg>, key: str) { film.rule(mut v, key, film.RAISED) }
 
 priv fn hide_step(hides: bool, mut v: ui.View<Msg>) {
     v.col("pane", ui.Box { w: .Fill, h: .Hug, style: v.style(film.pane_style(film.RAISED)) }) { mut v =>
