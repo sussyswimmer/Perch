@@ -10,9 +10,9 @@ jobs:
   mac:
     strategy:
       fail-fast: false
-      matrix: { os: [macos-15, macos-26], part: [tests, app] }
+      matrix: { os: [macos-15, macos-26], part: [tests, app, more] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -36,11 +36,18 @@ jobs:
             if [ $code = 0 ]; then echo "PASS $p"; else echo "FAIL $p ($code)"; bad=1; fi
           done
           exit $bad
+      # Three parts, app.sh, more.sh and last.sh, each on a Mac of its own. A part that hangs ends before the job does, as
+      # a job out of time uploads no pictures.
       - name: The app, on a screen
-        if: matrix.part == 'app'
+        if: matrix.part != 'tests'
+        timeout-minutes: 45
         run: |
-          bash Blood/build.sh 2>&1 | tail -40; [ "${PIPESTATUS[0]}" = 0 ] || exit 1
-          bash .github/blood-test/app.sh
+          bash .github/blood-test/build.sh
+          bash .github/blood-test/${{ matrix.part }}.sh
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.part == 'app'
-        with: { name: 'shots-${{ matrix.os }}', path: out, if-no-files-found: ignore, retention-days: 3 }
+        if: always() && matrix.part != 'tests'
+        with:
+          name: shots-${{ matrix.part != 'app' && format('{0}-', matrix.part) || '' }}${{ matrix.os }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 3

@@ -60,8 +60,11 @@ priv fn in_answer<R>(v: mac.Obj, work: |mut Answer| -> R) -> Option<R> needs { m
 @c_fn("perch_row_yes")
 pub fn row_yes(_me: mac.Obj, _cmd: objc.ObjcSel) -> bool { true }
 
+/// The pointer came in or moved. What is watched can be more than the answer (see `lies_on`).
 @c_fn("perch_row_over")
-pub fn row_over(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) { provide { EditorWork } { set_hover(me, true) } }
+pub fn row_over(me: mac.Obj, _cmd: objc.ObjcSel, event: Option<mac.Obj>) {
+    provide { EditorWork } { if event is .Some(e) { set_hover(me, lies_on(me, Hovers.place(e))) } }
+}
 
 @c_fn("perch_row_away")
 pub fn row_away(me: mac.Obj, _cmd: objc.ObjcSel, _event: Option<mac.Obj>) { provide { EditorWork } { set_hover(me, false) } }
@@ -175,7 +178,7 @@ fn answer_class() -> Option<objc.ObjcClass> needs { Rows, Kinds, Views, mac.Clas
     if mac.known_class(c"PerchAnswer") is .Some(c) { return .Some(c) }
     let .Some(made) = start_class(Views.cls(), c"PerchAnswer") else { return .None }
     let _ = Kinds.add_know(made, sel(c"isFlipped"), Rows.yes(), c"B@:")
-    let _ = Kinds.add_with(made, sel(c"mouseEntered:"), Rows.over(), c"v@:@")
+    for name in [c"mouseEntered:", c"mouseMoved:"] { let _ = Kinds.add_with(made, sel(name), Rows.over(), c"v@:@") }
     let _ = Kinds.add_with(made, sel(c"mouseExited:"), Rows.away(), c"v@:@")
     let _ = Kinds.add_plain(made, sel(c"viewDidHide"), Rows.hidden(), c"v@:")
     let _ = Kinds.add_with(made, sel(c"mouseDown:"), Rows.down(), c"v@:@")
@@ -212,7 +215,7 @@ fn new_answer(home: mac.Obj, text: mac.Obj) -> Option<mac.Obj> needs { EditorWor
     mac.Value.release(extra)
     let _ = hold(v, Answer { wash, label })
     mac.remember(v, c"perchHome", home.number())
-    watch_pointer(v, false)
+    watch_pointer(v, true)
     Views.add(text, v)
     mac.Value.release(v)
     .Some(v)
@@ -400,6 +403,14 @@ fn new_line(ink: Ink) -> mac.Obj needs { Views, Layers } {
     v
 }
 
+/// True when a point of the window lies on the part of an answer that shows. Since macOS 14 what shows
+/// of a view that does not clip reaches past its own edges, over all the text here, so both are asked.
+/// The Swift app asked only for the first, and there every answer had its wash at once.
+fn lies_on(v: mac.Obj, p: objc.CgPoint) -> bool needs { Typing, Views } {
+    let q = Views.from_view(v, p, .None)
+    spot_of(Views.bounds(v)).holds(q.x, q.y) && spot_of(Typing.in_sight(v)).holds(q.x, q.y)
+}
+
 /// Sets the wash of each answer from where the pointer rests. A row that scrolls, or that takes
 /// another line, moves under a pointer at rest, and no event tells it so.
 priv fn match_pointer(home: mac.Obj) needs { EditorWork } {
@@ -412,7 +423,7 @@ priv fn match_pointer(home: mac.Obj) needs { EditorWork } {
     for v in views {
         if Views.hidden(v) { continue }
         set_hover(v, match at {
-            .Some(p) => { let q = Views.from_view(v, p, .None); spot_of(Typing.in_sight(v)).holds(q.x, q.y) }
+            .Some(p) => lies_on(v, p)
             .None => false
         })
     }

@@ -1,7 +1,7 @@
 /// The windows of the screenshots, and what is drawn in each.
 namespace shots
 
-/// The screen lies under what is drawn.
+/// A picture of the screen lies under what is drawn. Over the live screen it is `film.over_screen`.
 const SCREEN: film.Ground = film.Ground { color: layout.Rgb { r: 0.5, g: 0.5, b: 0.5 }, solid: false }
 
 fn pt(n: f64) -> ui.Sizing { .Fixed { pt: n.to_f32() } }

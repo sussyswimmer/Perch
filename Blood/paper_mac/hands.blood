@@ -80,7 +80,11 @@ pub fn keep(mut h: Hands, s: paper.State, p: prefs.Table, w: world.World, door: 
     h.fill(s, p, w, mut out)
     if !h.wants_keys && !h.wants_focus { return }
     if !s.dressed || !mac_menus.is_showing(h.host) { out.again = true; return }
-    if h.wants_keys { let _ = mac_menus.front_with_keys(h.host) }
+    if h.wants_keys {
+        // Perch is not the active app, and then taking the keys alone leaves the window behind the one in front.
+        let _ = mac_menus.bring_front(h.host)
+        let _ = mac_menus.front_with_keys(h.host)
+    }
     if h.editor is .Some(v) { let _ = mac_views.focus_editor(v) }
     h.wants_keys = false
     h.wants_focus = false

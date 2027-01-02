@@ -34,6 +34,19 @@ pub fn mixed(under: layout.Rgb, ink: layout.Rgb, alpha: f64) -> layout.Rgb {
 /// The light a channel stands for.
 priv fn light(x: f64) -> f64 { if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) } }
 
+/// The channel that stands for a light.
+priv fn shown(x: f64) -> f64 { if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 } }
+
+/// `ink` at `alpha` over the live screen, where a window has nothing of its own below it. What a color
+/// adds is its light times its strength, and macOS reads the product as sRGB before it lays the window
+/// over the rest, in sRGB as the Swift app did. Plain white at a tenth would add more than a third. So
+/// the ink is darkened until it adds the tenth. Black adds nothing and is right at the strength written.
+pub fn over_screen(ink: layout.Rgb, alpha: f64) -> ui.Color {
+    let a = alpha.clamp(0.0, 1.0)
+    if a <= 0.0 { return ui.Color.clear() }
+    paint(layout.Rgb { r: shown(light(ink.r * a) / a), g: shown(light(ink.g * a) / a), b: shown(light(ink.b * a) / a) }, a)
+}
+
 /// The strength at which `ui` has to lay `ink` over `under` for the eye to see the sRGB mix.
 pub fn strength(under: layout.Rgb, ink: layout.Rgb, alpha: f64) -> f64 {
     let goal = mixed(under, ink, alpha)

@@ -74,6 +74,14 @@ test "every answer stands beside its own line, right of the rule" {
             assert shown[i].x == rule.origin.x + 1.0 && shown[i].height > 10.0 && shown[i].height < 60.0
             assert i == 0 || shown[i].y >= shown[i - 1].y + shown[i - 1].height - 1.0
         }
+        // A point on one answer lies on no other, and a point in the text on none.
+        let seen = [r for r in rows if !Views.hidden(r)]
+        for i in 0..3 {
+            let r = Views.to_view(seen[i], Views.bounds(seen[i]), .None)
+            let middle = r.origin.y + r.size.height / 2.0
+            assert [lies_on(v, objc.CgPoint { x: r.origin.x + 20.0, y: middle }) for v in seen] == [j == i for j in 0..3]
+            assert ![lies_on(v, objc.CgPoint { x: 30.0, y: middle }) for v in seen].contains(true)
+        }
         mac.Pool.pop(pool)
         remove(b.view)
         close_desk(b.window)

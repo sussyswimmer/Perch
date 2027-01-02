@@ -22,6 +22,27 @@ test "translucent ink is laid thinner, because the window mixes light" {
     assert strength(dark, WHITE, 2.0) == 1.0
 }
 
+/// What the eye sees of `c` over the live screen: the light of the ink times its strength, read as
+/// sRGB, and what is left of the grey below. So it was measured on pictures of two sheets over it.
+priv fn on_screen(c: ui.Color, below: f64) -> f64 {
+    shown(c.r.to_f64() * c.a.to_f64()) + below * (1.0 - c.a.to_f64())
+}
+
+test "ink over the live screen is as strong as the Swift app's" {
+    for below in [0.0f64, 0.07, 0.5, 0.9, 1.0] {
+        for ink in [WHITE, BLACK, GROUND.color, INK] {
+            for a in [0.1f64, 0.12, 0.26, 0.6, 0.85, 1.0] {
+                assert near(on_screen(over_screen(ink, a), below), below * (1.0 - a) + ink.r * a, 0.006)
+            }
+        }
+    }
+    // Ink made for a ground is made for a mix of light, and is wrong there by a lot.
+    let grey = Ground { color: layout.Rgb.grey(0.5), solid: false }
+    assert on_screen(grey.white(0.1), 0.9) > 1.1 && on_screen(grey.black(0.26), 1.0) < 0.55
+    assert over_screen(WHITE, 0.0) == ui.Color.clear() && over_screen(WHITE, 2.0) == paint(WHITE)
+    assert over_screen(BLACK, 0.26) == paint(BLACK, 0.26)
+}
+
 test "a box on a box is mixed from the color under it" {
     let inner = GROUND.under(WHITE, 0.06)
     assert near(inner.color.r, 0.1634, 0.0001)

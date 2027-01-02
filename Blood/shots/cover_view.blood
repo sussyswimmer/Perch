@@ -9,14 +9,14 @@ fn cover_view(id: u32, s: State, w: world.World, pics: film.Pictures, mut v: ui.
     v.key(.Escape, ui.Mods {}, .Cancel)
     let (wide, high) = (d.frame.w, d.frame.h)
     let sheet = v.open_stack("sheet", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) })
-    let _ = stretched(mut v, "still", pics, "still", wide, high)
+    let frozen = stretched(mut v, "still", pics, "still", wide, high)
     if c.waits && c.mode != .Window {
         // Nearly clear, so that no click and no scroll reaches an app while the stills are taken.
         v.rect("shield", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(SCREEN.black(0.005)) }) })
         v.decorative()
     } else {
         let hole = c.hole(d, w.displays)
-        dimmed(mut v, hole, wide, high)
+        dimmed(mut v, hole, wide, high, if frozen { SCREEN.black(DIM) } else { film.over_screen(film.BLACK, DIM) })
         if hole is .Some(r) {
             if c.mode == .Window { window_mark(mut v, r) } else { area_mark(mut v, r) }
         }
@@ -55,27 +55,27 @@ pub fn Choice.hole(c: Choice, d: place.Display, displays: [place.Display]) -> Op
 }
 
 /// The dark around the hole, in four parts that do not lie on each other.
-priv fn dimmed(mut v: ui.View<Msg>, hole: Option<place.Rect>, wide: f64, high: f64) {
-    let .Some(h) = hole else { dark(mut v, "dark", place.Rect { w: wide, h: high }); return }
+priv fn dimmed(mut v: ui.View<Msg>, hole: Option<place.Rect>, wide: f64, high: f64, ink: ui.Color) {
+    let .Some(h) = hole else { dark(mut v, "dark", place.Rect { w: wide, h: high }, ink); return }
     let (left, right) = (h.x.clamp(0.0, wide), h.right().clamp(0.0, wide))
     let (top, end) = (h.y.clamp(0.0, high), h.far().clamp(0.0, high))
-    dark(mut v, "above", place.Rect { w: wide, h: top })
-    dark(mut v, "below", place.Rect { y: end, w: wide, h: high - end })
-    dark(mut v, "left", place.Rect { y: top, w: left, h: end - top })
-    dark(mut v, "right", place.Rect { x: right, y: top, w: wide - right, h: end - top })
+    dark(mut v, "above", place.Rect { w: wide, h: top }, ink)
+    dark(mut v, "below", place.Rect { y: end, w: wide, h: high - end }, ink)
+    dark(mut v, "left", place.Rect { y: top, w: left, h: end - top }, ink)
+    dark(mut v, "right", place.Rect { x: right, y: top, w: wide - right, h: end - top }, ink)
 }
 
-priv fn dark(mut v: ui.View<Msg>, key: str, r: place.Rect) {
+priv fn dark(mut v: ui.View<Msg>, key: str, r: place.Rect, ink: ui.Color) {
     if r.w <= 0.0 || r.h <= 0.0 { return }
     lay(mut v, key, r.x, r.y) { mut v =>
-        v.rect("fill", ui.Box { style: v.style(ui.Style { bg: .Some(SCREEN.black(DIM)) }), ..sized(r.w, r.h) })
+        v.rect("fill", ui.Box { style: v.style(ui.Style { bg: .Some(ink) }), ..sized(r.w, r.h) })
         v.decorative()
     }
 }
 
 priv fn window_mark(mut v: ui.View<Msg>, r: place.Rect) {
     lay(mut v, "window", r.x, r.y) { mut v =>
-        v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(SCREEN.white(0.1)), border_w: 2.0, border: .Some(SCREEN.white(1.0)) }), ..sized(r.w, r.h) })
+        v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(film.over_screen(film.WHITE, 0.1)), border_w: 2.0, border: .Some(SCREEN.white(1.0)) }), ..sized(r.w, r.h) })
         v.decorative()
     }
 }

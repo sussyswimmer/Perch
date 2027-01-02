@@ -1,6 +1,5 @@
 # Temporary: read by app.sh. The notch: it opens under the pointer, shows its tabs, and lets go again; the
 # players, the clipboard, and the door for assistants.
-seen() { puppet find "$@" >/dev/null 2>&1; }
 section "the notch"
 stop || true; rm -f "$L"; puppet move 400 500
 mkdir -p "$HOME/probe"; echo "under the notch" > "$HOME/probe/under.txt"; open -a TextEdit "$HOME/probe/under.txt"; sleep 2

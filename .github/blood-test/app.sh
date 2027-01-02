@@ -1,38 +1,12 @@
 #!/bin/bash
-# Temporary: uses the Blood build of Perch on a throwaway GitHub Mac and says what works.
-# PASS and FAIL lines are the result; the pictures in out/ show the rest.
-set -uo pipefail
-[ "${GITHUB_ACTIONS:-}" = true ] || { echo "only for a GitHub Mac"; exit 1; }
-export PATH="$PWD/bin:$PATH"
-mkdir -p out bin; OUT=$PWD/out
-APP="$PWD/Blood/build/Perch.app"; SUP="$HOME/Library/Application Support/Perch"; L="$SUP/layout.json"
-pass() { echo "PASS $*"; }
-fail() { echo "FAIL $*"; }
-check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi; }
-section() { echo; echo "=== $* ($(date +%T))"; }
-shot() { perl -e 'alarm 15; exec @ARGV' screencapture -x "out/$1.png" && sips -Z 1600 "out/$1.png" >/dev/null; }
-pid() { pgrep -x Perch | head -1; }
-# start WHAT [ARGUMENT...]
-start() { local what="${1:-runs}"; shift || true; open -a "$APP" --stdout out/log.txt --stderr out/err.txt --args "$@"; sleep 5; check "$what" pgrep -x Perch; }
-stop() { osascript -e 'tell application id "dev.perch.Perch" to quit'; local i; for i in $(seq 1 20); do pgrep -x Perch >/dev/null || return 0; sleep 0.25; done; return 1; }
-dockkeys() { for k in autohide autohide-delay orientation; do echo "$k=$(defaults read com.apple.dock $k 2>/dev/null || echo unset)"; done | tr '\n' ' '; }
-# until_same SECONDS WHAT: waits until the system Dock has its old values again
-until_same() { local i; for i in $(seq 1 "$1"); do [ "$(dockkeys)" = "$BEFORE" ] && { pass "$2 (after ${i}s)"; return; }; sleep 1; done; fail "$2: $(dockkeys)"; }
-# allow SERVICE: gives Perch a permission of macOS. This Mac is thrown away after the run.
-allow() {
-  sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags) VALUES ('$1', 'dev.perch.Perch', 0, 2, 4, 1, 'UNUSED', 0);" && echo "allowed: $1" || echo "not allowed: $1"
-}
-at() { puppet center "$1" --role AXButton; }
-
-section tools
-git fetch -q --depth 1 origin claude/kind-brahmagupta-osi2jq && git show FETCH_HEAD:.github/app-test/puppet.swift > out/puppet.swift
-# An arrow key of a keyboard carries two flags of its own, and macOS gives a hot key with an arrow only then.
-sed -i '' 's/e?.flags = f; e?.post/e?.flags = (123...126).contains(code) ? f.union([.maskSecondaryFn, .maskNumericPad]) : f; e?.post/' out/puppet.swift; grep -q maskNumericPad out/puppet.swift || echo 'FAIL the arrow keys have their flags'
-swiftc -O out/puppet.swift -o bin/puppet 2>&1 | grep -A4 error:; rm -f out/puppet.swift
-puppet mode 1920 1080 || puppet mode 1440 900; sleep 1; puppet screens
+# Temporary: uses the Blood build of Perch on a throwaway GitHub Mac and says what works. This is the first of three
+# parts; more.sh and last.sh run on Macs of their own. PASS and FAIL lines are the result; the pictures in out/ show the rest.
+. .github/blood-test/common.sh
+# First, as the other sections start with a license in place and the first run behind them.
+. .github/blood-test/arrive.sh
 
 section start
-BEFORE=$(dockkeys); echo "before: $BEFORE"
+echo "before: $BEFORE"
 start; shot first
 echo "while running: $(dockkeys)"
 [ "$(dockkeys)" != "$BEFORE" ] && pass "the system Dock is put away" || fail "the system Dock is untouched"
@@ -65,7 +39,7 @@ if [ -n "$S" ]; then
   [ "$F" = Safari ] && pass "clicks above the bar go through" || fail "clicks above the bar go through"
   # Back from the clear part, without leaving the window's rectangle in between.
   for d in 60 40 20 0; do puppet move "$X" $((Y-d)); sleep 0.05; done; sleep 0.8; shot back
-  osascript -e 'tell application "Safari" to quit' >/dev/null 2>&1; sleep 1
+  shut Safari
   cp "$L" out/before-drag.json; puppet drag "$X" "$Y" $((X+190)) "$Y" 1.2 0.6; sleep 1.5; shot dragged
   cmp -s "$L" out/before-drag.json && fail "a drag changes the order" || pass "a drag changes the order"
   puppet key esc; sleep 0.4
@@ -90,8 +64,6 @@ defaults delete dev.perch.Perch autohide
 section notes
 N="$SUP/notes.json"
 pad() { puppet windows Perch | grep 'layer 3' | head -1; }
-# box LINE: the window's left, top, width and height
-box() { sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' <<<"$1"; }
 count() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d if isinstance(d,list) else d.get("notes",[])))' "$N" 2>/dev/null || echo 0; }
 stop; rm -f "$N"; defaults write dev.perch.Perch launcher.enabled -bool true
 start "runs for the notes" --run notes.toggle
@@ -171,10 +143,4 @@ until_same 6 "SIGTERM puts the system Dock back"
 . .github/blood-test/launcher.sh
 . .github/blood-test/bar.sh
 . .github/blood-test/finder.sh
-. .github/blood-test/sessions.sh
-. .github/blood-test/capture.sh
-. .github/blood-test/reach.sh
-cat out/log.txt out/err.txt 2>/dev/null | tail -40
-git show FETCH_HEAD:.github/app-test/stack.py > out/stack.py
-for f in "$HOME"/Library/Logs/DiagnosticReports/Perch*.ips; do [ -f "$f" ] && { fail crash; cp "$f" out/; python3 out/stack.py "$f"; }; done
-true
+finish

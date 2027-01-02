@@ -1,7 +1,4 @@
 # Temporary: read by app.sh. Every tile on the bar, and what opens from it.
-D=dev.perch.Perch
-count_windows() { puppet windows Perch | grep -c . ; }
-where() { puppet center "$@" 2>/dev/null || true; }
 # bar TILE...: the bar holds these and nothing else. TILE is kind,size or kind,size,key=value,key=value
 bar() {
   python3 - "$L" "$@" <<'P'
@@ -18,17 +15,6 @@ d["current"] = 0
 json.dump(d, open(path, "w"))
 P
 }
-# rest WHAT LIMIT: how much of one core Perch takes in 20 seconds, in percent
-rest() {
-  local a b; a=$(ps -o time= -p "$(pid)"); sleep 20; b=$(ps -o time= -p "$(pid)")
-  python3 - "$a" "$b" "$1" "$2" "$(ps -o rss= -p "$(pid)")" <<'P'
-import sys
-s = lambda t: sum(float(x) * 60**i for i, x in enumerate(reversed(t.strip().split(":"))))
-used = (s(sys.argv[2]) - s(sys.argv[1])) / 20 * 100
-print("PASS" if used <= float(sys.argv[4]) else "FAIL", f"{sys.argv[3]}: {used:.1f} % of a core, at most {sys.argv[4]}; {int(sys.argv[5]) // 1024} MB")
-P
-}
-tree() { puppet ax $D 14 | cut -c1-170 | grep -v '^ *$' | head -"${1:-220}"; }
 # with NAME TILE...: starts again with this bar
 with() { local name="$1"; shift; stop || fail "quits before $name"; bar "$@"; start "runs with $name"; sleep 4; puppet move 400 300; sleep 1; shot "$name"; }
 
@@ -81,7 +67,7 @@ fi
 open -a TextEdit "$HOME/probe/three.txt"; sleep 3; P=$(where TextEdit --exact); echo "TextEdit at ${P:-nowhere}"
 if [ -n "$P" ]; then A=$(count_windows); puppet move $P; sleep 2; puppet windows Perch; shot preview; [ "$(count_windows)" -gt "$A" ] && pass "resting on an open app shows its windows" || fail "resting on an open app shows its windows"; puppet move 400 300; sleep 1; fi
 rest "files at rest" 8
-osascript -e 'tell application "TextEdit" to quit' >/dev/null 2>&1
+shut TextEdit
 
 section settings
 stop; defaults delete $D magnify 2>/dev/null; start "runs for its settings" --run daylight.settings; sleep 1; puppet windows Perch; shot settings; tree 220
@@ -113,6 +99,6 @@ V=$(defaults read $D daylight.settings 2>/dev/null); open "perch://daylight/off?
 N2=$(defaults read $D daylight.settings 2>/dev/null); [ -n "$N2" ] && [ "$N2" != "$V" ] && pass "a perch:// link reaches Daylight" || fail "a perch:// link reaches Daylight"
 open "perch://daylight/on?range=Day"; sleep 1
 stop; start "runs to keep the Mac awake" --run awake; sleep 1; pmset -g assertions | grep -i perch | head -3
-pmset -g assertions | grep -qi perch && pass "Awake holds the Mac awake" || fail "Awake holds the Mac awake"
-stop; sleep 1; pmset -g assertions | grep -qi perch && fail "a quit lets go of it" || pass "a quit lets go of it"
+[ "$(pmset -g assertions | grep -ci perch)" -gt 0 ] && pass "Awake holds the Mac awake" || fail "Awake holds the Mac awake"
+stop; sleep 1; [ "$(pmset -g assertions | grep -ci perch)" = 0 ] && pass "a quit lets go of it" || fail "a quit lets go of it"
 start "runs after all features"

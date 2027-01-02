@@ -8,9 +8,6 @@ const ON: film.Ground = film.RAISED
 const SMOOTH: motion.Token = motion.Token { enter: motion.Spring { duration: 0.35, bounce: 0.14 }, exit: motion.Spring { duration: 0.35, bounce: 0.14 } }
 /// In its place when the person wants less motion.
 const FADE: motion.Token = motion.Token { enter: motion.Spring { duration: 0.18, bounce: 0.0 }, exit: motion.Spring { duration: 0.18, bounce: 0.0 } }
-/// What lies under the veil is not known. This is taken for it, so that the veil looks as strong as it
-/// was drawn.
-priv const DESKTOP: film.Ground = film.Ground { color: layout.Rgb { r: 0.5, g: 0.5, b: 0.5 } }
 
 @derive(Copy, Eq, Show)
 pub enum Win { Sheet }
@@ -84,7 +81,7 @@ pub fn draw<M: std.Storable>(_win: Win, s: State, _p: prefs.Table, w: world.Worl
     v.key(.Left, ui.Mods {}, wrap(.Step { by: -1 }))
     v.key(.Right, ui.Mods {}, wrap(.Step { by: 1 }))
     v.stack("sheet", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(DESKTOP.veil(film.GROUND.color, 0.85)), opacity: faded(open) }) })
+        v.rect("veil", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(film.over_screen(film.GROUND.color, 0.85)), opacity: faded(open) }) })
         v.on_click(wrap(.Close))
         v.decorative()
         pane(f, one.radius, s.held, mut v, { move m => wrap(move m) })

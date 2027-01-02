@@ -1,13 +1,6 @@
 # Temporary: read by app.sh. The launcher window: its hot key, typing, rows that act, a question that Return
 # does not confirm, a clip that lands in the app in front, and the program of a row that is stopped.
-panel() { puppet windows Perch | grep -v 'layer 20 \|layer 101' | sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' | awk '$3 > 500 && $3 < 1000 && $4 > 50 && $2 > 60' | head -1; }
-opened() { local i; for i in $(seq 1 20); do [ -n "$(panel)" ] && return 0; sleep 0.2; done; return 1; }
-gone() { local i; for i in $(seq 1 20); do [ -z "$(panel)" ] && return 0; sleep 0.2; done; return 1; }
-# ask TEXT: opens the launcher with its hot key and types
-ask() { [ -n "$(panel)" ] || { puppet key opt+space; opened; }; sleep 0.5; puppet type "$1"; sleep 1.5; }
-in_text() { AXAPP=com.apple.TextEdit puppet find "$1" --role AXTextArea >/dev/null 2>&1; }
 choose_clip() { open -a TextEdit; sleep 1; ask "clipboard history"; puppet key return; sleep 1.5; puppet type "$1"; sleep 1; }
-says() { puppet ax $D 20 | grep -q "$1"; }
 
 section "the launcher"
 stop || true; rm -f "$L"; puppet move 400 700
@@ -28,10 +21,10 @@ if opened; then
   puppet click 200 760; gone && pass "a click elsewhere closes the launcher" || fail "a click elsewhere closes the launcher: $(panel)"
   puppet key opt+space; opened; rest "the open launcher at rest" 10; puppet key opt+space; gone && pass "the hot key closes it again" || { fail "the hot key closes it again"; puppet key esc esc; }
 
-  osascript -e 'tell application "Calculator" to quit' >/dev/null 2>&1
+  shut Calculator
   ask calculator; puppet key return; for i in $(seq 1 20); do pgrep -x Calculator >/dev/null && break; sleep 0.5; done
   check "Return opens the app of the first row" pgrep -x Calculator; gone && pass "the launcher closes as it opens an app" || fail "the launcher closes as it opens an app"
-  osascript -e 'tell application "Calculator" to quit' >/dev/null 2>&1
+  shut Calculator
 
   # A question stands before what cannot be undone, and Return does not say yes.
   touch "$HOME/.Trash/keep-me.txt"; [ -e "$HOME/.Trash/keep-me.txt" ] || fail "a file for the Trash"; ask "empty trash"; shot launcher-trash; puppet key return; sleep 1.5; shot launcher-question; puppet windows Perch
@@ -47,7 +40,7 @@ if opened; then
   [ -n "$(panel)" ] && puppet key esc esc; gone
 
   sleep 1000 & victim=$!; disown; ask processes; puppet key return; sleep 2
-  puppet windows Perch | grep -q 'layer 101 ' && pass "Processes opens its page in the panel of the menu bar" || { fail "Processes opens its page in the panel of the menu bar"; puppet windows Perch; }
+  listed ' layer 101 ' && pass "Processes opens its page in the panel of the menu bar" || { fail "Processes opens its page in the panel of the menu bar"; puppet windows Perch; }
   puppet clickon "Find a process by name or number"; sleep 0.5; puppet type "$victim"; sleep 1.5; shot launcher-processes
   P=$(where "Stop sleep" --exact); echo "Stop sleep at ${P:-nowhere}"; if [ -n "$P" ]; then puppet click $P; sleep 1; shot launcher-stop-menu; puppet key down return; sleep 2; else tree 70; fi; shot launcher-stopped
   kill -0 $victim 2>/dev/null && { fail "Quit in the menu of a process stops it"; kill $victim; } || pass "Quit in the menu of a process stops it"
@@ -64,7 +57,7 @@ echo -n "third clip" | pbcopy; sleep 1.5; echo -n "fourth clip" | pbcopy; sleep 
 choose_clip third; puppet key return; sleep 2; shot launcher-pasted
 in_text "third clip" && pass "a chosen clip is pasted into the app in front" || { fail "a chosen clip is pasted into the app in front"; AXAPP=com.apple.TextEdit puppet find clip; puppet windows Perch; }
 gone; puppet key opt+space; opened && puppet clickon "Launcher Settings" --exact; sleep 2; shot launcher-settings
-puppet windows Perch | grep -q 'layer 0 ' && pass "the button opens the settings of the launcher" || { fail "the button opens the settings of the launcher"; puppet windows Perch; }
+listed '"Perch Settings" layer 0 ' && pass "the button opens the settings of the launcher" || { fail "the button opens the settings of the launcher"; puppet windows Perch; }
 stop || fail "quits after the launcher"
-osascript -e 'tell application "TextEdit" to quit saving no' >/dev/null 2>&1
+shut TextEdit
 defaults delete $D launcher.enabled; defaults delete $D clips.enabled
