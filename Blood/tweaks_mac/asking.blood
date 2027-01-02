@@ -1,0 +1,59 @@
+/// What the jobs share: how something is said, and how an app is asked with a script.
+namespace tweaks_mac
+
+const AUTOMATION: str = "Allow Perch under Privacy & Security, Automation"
+
+fn say(tell: |move tweaks.Msg|, symbol: str, title: str, detail: str = "", seconds: f64 = 3.5) {
+    tell(.Told { notice: launcher.Notice { symbol: symbol.clone(), title: title.clone(), detail: detail.clone() }, seconds })
+}
+
+/// Runs a script and answers with its text. None when it failed, which is said unless `failure` is empty.
+fn scripted(source: str, failure: str, tell: |move tweaks.Msg|) -> Option<str> needs { Work } {
+    let answer = mac_system.run_script(source)
+    if answer.ok { return .Some(answer.text.clone()) }
+    if failure != "" { say(tell, tweaks.WARNING, failure, AUTOMATION) }
+    .None
+}
+
+/// The process of an app that is open, or 0.
+fn open_app(bundle: str) -> i32 needs { Work } {
+    let all = mac_windows.apps_with_id(bundle)
+    if all.is_empty() { 0 } else { all[0].pid }
+}
+
+fn finder_in_front() -> bool needs { Work } { mac_windows.app_in_front() is .Some(app) && app.bundle_id == tweaks.FINDER }
+
+/// Whether something lies there.
+fn is_here(path: str) -> bool needs { Work } { mac.pooled() { mac.is_there(path) } }
+
+fn is_folder(path: str) -> bool needs { Work } { mac_system.about_file(path) is .Some(f) && f.folder }
+
+/// The names that are taken, for the rules that look for a free one.
+layer OnDisk: tweaks.Places needs { std.sys.Fs } {
+    // A name that cannot be looked at counts as taken, so that nothing is put over it.
+    fn exists(path: str) -> bool { std.sys.Fs.exists(path) catch { _ => true } }
+}
+
+/// A free name in this folder. What gets it is written or moved so that it never replaces a file, for the
+/// case that somebody takes the name in between.
+fn free_in(folder: str, name: str) -> str needs { Work } {
+    let mark = "${std.sys.Clock.wall().ns % 1_000_000}"
+    provide { OnDisk } { tweaks.free_path(folder, name, mark) }
+}
+
+fn first_untitled(folder: str, kind: tweaks.FileKind) -> Option<str> needs { Work } { provide { OnDisk } { tweaks.untitled(folder, kind) } }
+
+/// Writes a new file. False when something is there already, or when the disk did not take it.
+fn write_new(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let file = std.sys.Fs.open_os(std.path.OsPath.from_str(path), .CreateNew) catch { _ => return false }
+    let whole = written(file, bytes)
+    std.sys.Fs.close_quiet(move file)
+    // Half a file under this name would look like the whole one. It is ours: the name was free.
+    if !whole { std.sys.Fs.remove(path) catch { _ => {} } }
+    whole
+}
+
+priv fn written(file: std.os.Fd, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.write_all(file, bytes) catch { _ => return false }
+    true
+}

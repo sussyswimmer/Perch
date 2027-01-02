@@ -241,6 +241,55 @@ test "switched off in the middle of a picture, it lets go of everything" {
     }
 }
 
+test "the server goes on while the loop is writing new rules for it" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("busy") else { assert false; return }
+        let desk = std.hot.try_box_claim<Desk>(h.s.post.desk)
+        assert h.s.round(0.02, { move _m => () })
+        if move desk is .Claimed { value } { assert std.hot.try_box_put<Desk>(h.s.post.desk, move value) is .None } else { assert false }
+        assert h.s.round(0.02, { move _m => () })
+        // Without its desk there is nobody to serve for.
+        let _ = std.hot.try_box_drop<Desk>(h.s.post.desk)
+        assert !h.s.round(0.02, { move _m => () })
+        h.end()
+    }
+}
+
+/// The loop's side of a house that is open.
+priv fn loop_of(h: House) -> Hands needs { Kitchen } {
+    let desk = std.hot.try_with_box<Desk, Desk>(h.s.post.desk, { d => d.clone() }) ?? Desk { rules: carrier.Rules { key: "", folder: "", look: "", mac: "" }, offered: [], zone: time.TimeZone.utc() }
+    Hands { pages: "/pages", temp: "/temp", server: .Some(Served { run: 1, desk, zone: "", number: h.s.post.desk, wake: h.s.post.wake, begun: true }) }
+}
+
+test "a server that is stopped while it looks at its desk stops all the same" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("stopped") else { assert false; return }
+        let hands = loop_of(h)
+        let desk = std.hot.try_box_claim<Desk>(h.s.post.desk)
+        hands.hush()
+        if move desk is .Claimed { value } { assert std.hot.try_box_put<Desk>(h.s.post.desk, move value) is .None } else { assert false }
+        assert !h.s.round(0.02, { move _m => () })
+        h.end()
+    }
+}
+
+test "a new key reaches a server that looks at its desk" {
+    provide { Lit, Stand, Line } {
+        let Option.Some(h) = house("moved") else { assert false; return }
+        let hands = loop_of(h)
+        let desk = std.hot.try_box_claim<Desk>(h.s.post.desk)
+        let other = carrier.Rules { key: "ffeeddccbbaa99887766554433221100", folder: "${h.root}/pictures/Perch", look: "courier", mac: "Studio" }
+        hands.change(other, carrier.State.new(), world.World.new(0.0))
+        if move desk is .Claimed { value } { assert std.hot.try_box_put<Desk>(h.s.post.desk, move value) is .None } else { assert false }
+        assert says(h.ask("GET /hello?k=${KEY} HTTP/1.1\r\n\r\n"), 403, "This code is old.")
+        assert says(h.ask("GET /hello?k=ffeeddccbbaa99887766554433221100 HTTP/1.1\r\n\r\n"), 200, "mac")
+        // And it can be stopped.
+        hands.hush()
+        assert !h.s.round(0.02, { move _m => () })
+        h.end()
+    }
+}
+
 test "a new key counts from the next request on" {
     provide { Lit, Stand, Line } {
         let Option.Some(h) = house("key") else { assert false; return }

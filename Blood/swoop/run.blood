@@ -7,6 +7,8 @@ namespace swoop
 pub enum Halt {
     /// It was not done, and this is why. The model is told, or the person when no call was being done.
     No { text: str }
+    /// It cannot go on at all, whoever asked for the step. The person is told why.
+    Over { text: str }
     /// The person stopped it all.
     Stopped
     /// The network failed. Sending is tried again.
@@ -62,7 +64,7 @@ pub struct Run {
 /// Does what the person asks.
 pub fn Run.go(mut run: Run, words: str, key: std.Redacted<str>) -> Ending needs { Hands } {
     run.turns(words, key) catch {
-        Halt.No { text } => .Failed { text }
+        Halt.No { text } | Halt.Over { text } => .Failed { text }
         Halt.Stopped => .Stopped
         Halt.Network { text } | Halt.Odd { text } => if Hands.stopped() { .Stopped } else {
             .Failed { text: "No answer from ${run.talk.model.service().title()}. $text" }

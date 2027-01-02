@@ -139,6 +139,8 @@ pub enum Msg {
     Copied { id: str, then: Then, count: Option<i64> }
     /// The clip is on the clipboard, and the person has to paste it: Perch may not type.
     NotPasted
+    /// Another app came to the front first. It stays on the clipboard, which has this count after it.
+    LeftOnClipboard { count: i64 }
     Star { id: str }
     Delete { id: str }
     Put { id: str, folder: Option<str> }

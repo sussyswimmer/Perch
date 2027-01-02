@@ -3,7 +3,7 @@
 namespace hand_mac
 
 /// `run` is the number of the request, `bridge` the box it shares with the loop.
-layer Body(run: u64, bridge: u64, stop: mac.Halt, door: mac.Door): hand.Machine needs { Calls, Sights } {
+layer Body(run: u64, bridge: u64, stop: mac.Halt, turn: mac.Turn, door: mac.Door): hand.Machine needs { Calls, Sights } {
     // The person.
 
     fn stopped() -> bool { stop.is_raised() }
@@ -53,9 +53,12 @@ layer Body(run: u64, bridge: u64, stop: mac.Halt, door: mac.Door): hand.Machine 
         if part is .None { let _ = tell_loop(bridge, run, door, .Display { run, id: display }) }
         let (own, scales) = held<Bridge, (Vec<u32>, Vec<(u32, f64)>)>(bridge, { mut b => (b.own.clone(), b.scales.clone()) }) ?? ([], [])
         let piece: Option<place.Rect> = match part { .Some(a) => .Some(place.Rect { x: a.x, y: a.y, w: a.width, h: a.height }), .None => .None }
-        let hiding = own
-        for id in closed_windows() { if !hiding.contains(id) { hiding.push(id) } }
-        let .Some(shot) = shots_mac.picture(shots_mac.Wish { display, part: piece, scale: scale_of(scales, display), hiding, pointer: true }) else { return .NotTaken }
+        let scale = scale_of(scales, display)
+        let shot = match without_closed<mac_screen.Picture>(own, { hiding => shots_mac.picture(shots_mac.Wish { display, part: piece, scale, hiding: hiding.to_vec(), pointer: true }) }) {
+            .Made(it) => it
+            .NotTaken => return .NotTaken
+            .NotSafe => return .NotSafe
+        }
         let (width, height) = match size {
             .Exact { width, height } => (width, height)
             .Within(sight) => swoop.fit(shot.width.to_f64(), shot.height.to_f64(), sight)
@@ -76,6 +79,8 @@ layer Body(run: u64, bridge: u64, stop: mac.Halt, door: mac.Door): hand.Machine 
 
     // The hands.
 
+    fn take_turn() -> bool { wait_for_turn(turn, stop) }
+    fn give_turn() { turn.give() }
     fn pointer() -> swoop.Spot {
         let (x, y) = mac_input.pointer_place()
         swoop.Spot { x, y }

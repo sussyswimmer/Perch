@@ -68,7 +68,7 @@ pub fn draw<M: std.Storable>(win: Win, s: State, p: prefs.Table, w: world.World,
     v.scope("shots", { move m => wrap(move m) }, { mut v =>
         match win {
             .Cover { id } => cover_view(id, s, w, pics, mut v)
-            .Picker => picker_view(mut v)
+            .Picker => picker_view(s.keyboard, mut v)
             .Hud => hud_view(s, w, pics, mut v)
             .Outline => outline_view(mut v)
             .Bar => bar_view(s, mut v)

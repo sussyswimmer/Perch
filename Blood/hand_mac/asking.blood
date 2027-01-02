@@ -28,6 +28,15 @@ fn nap(stop: mac.Halt, seconds: f64) needs { mac_input.Threads } {
     }
 }
 
+/// Waits until nobody else types. False when the request was stopped first.
+fn wait_for_turn(turn: mac.Turn, stop: mac.Halt) -> bool needs { mac_input.Threads } {
+    while !stop.is_raised() {
+        if turn.take() { return true }
+        nap(stop, PIECE_OF_SLEEP)
+    }
+    false
+}
+
 /// Puts a question to the person and waits for the answer. Without one in time it is a no.
 fn put_question(bridge: u64, run: u64, stop: mac.Halt, door: mac.Door, question: str, kind: swoop.Kind) -> hand.Reply needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
     let number = next_number(bridge)

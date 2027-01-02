@@ -201,14 +201,21 @@ priv fn Hands.follow(mut h: Hands, w: world.World) needs { Loop, std.Unsafe } {
     let _ = h.taps.follow()
 }
 
+/// Whether a window has yet to be made the panel's. One that was given back to others comes again as a new one.
+fn Hands.is_bare(mut h: Hands, panel: u64, dressed: bool) -> bool {
+    let fresh = panel != h.panel
+    if fresh { h.panel = panel; h.size = place.Rect {} }
+    panel != 0 && (fresh || !dressed)
+}
+
 priv fn Hands.see_to_panel(mut h: Hands, s: switcher.State, host: |switcher.Win| -> u64, mut out: mac.Out<switcher.Msg, Job>) needs { Loop, std.Unsafe } {
     let panel = if s.is_warm() { host(.Panel) } else { 0 }
-    if panel != h.panel { h.panel = panel; h.size = place.Rect {} }
+    let bare = h.is_bare(panel, s.dressed)
     if panel == 0 {
         if s.is_open() && s.is_warm() { out.again = true }
         return
     }
-    if !s.dressed {
+    if bare {
         // Over everything Perch and the apps draw, full-screen apps included.
         let _ = mac_menus.set_level(panel, mac_menus.LEVEL_POP_UP)
         let _ = mac_menus.set_spaces(panel, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)

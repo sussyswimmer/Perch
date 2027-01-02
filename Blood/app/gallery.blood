@@ -91,7 +91,8 @@ fn Gallery.see(mut g: Gallery, mut s: core.State, mut r: runner.Runner<core.Win,
             g.last += 1
             g.hung.push(Hung { number: g.last, win, host, want: want.clone() })
             // All fields of lines go to one worker, so only one looks for the graphics processor.
-            let lane = if want.source is .Lines(_) { 0u32 } else { g.last.to_u32() }
+            // Only the four of the files: a higher number would be that of a feature with a worker of its own.
+            let lane = if want.source is .Lines(_) { 0u32 } else { (g.last % 4).to_u32() }
             lanes.send(lane, .Paint { number: g.last, want: want.clone() })
         }
     }

@@ -1,0 +1,55 @@
+/// The folder for downloads and the windows of Finder are heard, not looked at. Beginning may wait for a
+/// question of macOS or for Finder, so a worker does it; what runs lies in a box with what is wanted.
+namespace tweaks_mac
+
+struct Ears {
+    wants_folder: bool = false
+    folder: Option<mac_system.FolderWatch> = Option.None
+    /// The process of Finder, or 0.
+    wants_finder: i32 = 0
+    finder: Option<mac_windows.AppWatch> = Option.None
+}
+
+/// True while something that is wanted is not heard yet.
+fn is_deaf(ears: u64) -> bool needs { mac_input.Threads } {
+    surely<Ears, bool>(ears, { mut e => e.wants_folder && e.folder is .None || e.wants_finder != 0 && e.finder is .None }) ?? false
+}
+
+/// Brings what is heard in line with what is wanted. Several workers may be at it at once, so each keeps
+/// what it began only when the box has a place for it.
+fn listen(ears: u64, downloads: str, door: mac.Door) needs { Work } {
+    end_old(ears, false)
+    let (folder, finder) = surely<Ears, (bool, i32)>(ears, { mut e => (e.wants_folder && e.folder is .None, if e.finder is .None { e.wants_finder } else { 0 }) }) ?? (false, 0)
+    if folder && mac_system.watch_folder(downloads, door.box, door.tag(DOWNLOADS)) is .Some(made) {
+        let kept = surely<Ears, bool>(ears, { mut e =>
+            let free = e.wants_folder && e.folder is .None
+            if free { e.folder = .Some(made) }
+            free
+        }) ?? false
+        if kept { let _ = door.knock(DOWNLOADS) } else { made.end() }
+    }
+    if finder != 0 && mac_windows.watch_app(finder, [.WindowCreated, .FocusedWindow, .MainWindow, .TitleChanged], door.tag(FINDER), door.box) is .Some(made) {
+        let kept = surely<Ears, bool>(ears, { mut e =>
+            let free = e.wants_finder == finder && e.finder is .None
+            if free { e.finder = .Some(made) }
+            free
+        }) ?? false
+        if kept { let _ = door.knock(ATTACHED) } else { mac_windows.unwatch_app(made) }
+    }
+}
+
+/// Ends what nobody wants any more, or everything. It does not wait, so the loop may ask for it too.
+fn end_old(ears: u64, all: bool) needs { mac_input.Threads, mac_windows.WatchReach, mac_system.Watching } {
+    let old = surely<Ears, (Option<mac_system.FolderWatch>, Option<mac_windows.AppWatch>)>(ears, { mut e =>
+        if all {
+            e.wants_folder = false
+            e.wants_finder = 0
+        }
+        let folder: Option<mac_system.FolderWatch> = if e.wants_folder { .None } else { std.mem.replace(mut e.folder, .None) }
+        let finder: Option<mac_windows.AppWatch> = if e.finder is .Some(f) && f.pid == e.wants_finder { .None } else { std.mem.replace(mut e.finder, .None) }
+        (folder, finder)
+    }) ?? (.None, .None)
+    let (folder, finder) = old
+    if folder is .Some(f) { f.end() }
+    if finder is .Some(f) { mac_windows.unwatch_app(f) }
+}

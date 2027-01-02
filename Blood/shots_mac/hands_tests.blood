@@ -47,6 +47,17 @@ test "a picture stays while something shows it, a pin has it or a job reads it, 
     free(0)
 }
 
+test "a picture that is being saved outlives the end of Perch, and the others go" {
+    let h = Hands {}
+    let (saved, other) = (boxed(rows_picture(0, 2)), boxed(rows_picture(0, 2)))
+    h.pictures = [Kept { box: saved }, Kept { box: other }]
+    let one = h.lend(world.Held { number: saved, serial: 1 })
+    h.let_all_go()
+    assert lies_there(saved) && !lies_there(other) && h.pictures.is_empty()
+    one.done.raise()
+    free(saved)
+}
+
 test "a picture that only a pin had goes with it, and one that is shown elsewhere stays" {
     let h = Hands {}
     let (pinned, last) = (boxed(rows_picture(0, 2)), boxed(rows_picture(0, 2)))

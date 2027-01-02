@@ -247,6 +247,16 @@ test "a screen that is locked stops it and throws away what is being said" {
     assert t.s.face() == .Over { end: .Stopped, note: "The screen was locked" }
 }
 
+test "the Mac goes to sleep and nobody listens any more, but the work goes on" {
+    let t = begin()
+    let _run = t.work("go")
+    t.key(.Pressed)
+    t.pass(1.0)
+    let _ = t.take()
+    t.tell(.News(.Sleep))
+    assert t.take() == [Ask.Drop, .Waits(false)] && t.s.voice == .Off && t.s.working
+}
+
 test "Esc first ends what is nearest" {
     let t = begin()
     let _run = t.work("go")
@@ -559,6 +569,20 @@ test "switched on, it says why it wants the screen and the clicks, one after the
     // What is there is not asked for.
     t.tell(.SwitchedOn(Stand { trusted: true, sees: true, microphone: .Refused }))
     assert t.take() == []
+}
+
+test "speaking with a held key asks for the microphone when it is switched on" {
+    let t = begin()
+    t.s.stand.microphone = .NotAsked
+    t.tell(.Set(prefs.turn(prefs.SWOOP_TALK, true)))
+    assert t.take() == [Ask.Shared(.Set(prefs.turn(prefs.SWOOP_TALK, true))), .AskMicrophone]
+    t.tell(.Set(prefs.turn(prefs.SWOOP_TALK, false)))
+    t.tell(.Set(prefs.turn(prefs.SWOOP_ASKS, true)))
+    assert t.take() == [Ask.Shared(.Set(prefs.turn(prefs.SWOOP_TALK, false))), .Shared(.Set(prefs.turn(prefs.SWOOP_ASKS, true)))]
+    // macOS asks only once.
+    t.s.stand.microphone = .Refused
+    t.tell(.Set(prefs.turn(prefs.SWOOP_TALK, true)))
+    assert t.take() == [Ask.Shared(.Set(prefs.turn(prefs.SWOOP_TALK, true)))]
 }
 
 test "the keys that open the line are saved as the recorder gives them" {

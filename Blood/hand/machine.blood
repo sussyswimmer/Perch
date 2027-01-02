@@ -16,6 +16,8 @@ pub struct Under {
     pub thing: Option<swoop.Thing> = .None
     /// The place belongs to an app Swoop stays out of.
     pub closed: bool = false
+    /// macOS did not say which windows there are, so nobody knows whose place it is.
+    pub unknown: bool = false
 }
 
 /// What the keys go to.
@@ -54,9 +56,10 @@ pub enum Size {
     Within(swoop.Sight)
 }
 
-/// What became of a picture.
+/// What became of a picture. It is not safe when the windows of password managers could not be found, and
+/// then none is taken or handed over.
 @derive(Eq)
-pub enum Taken { Made(swoop.Picture), NotTaken, NotMade }
+pub enum Taken { Made(swoop.Picture), NotTaken, NotMade, NotSafe }
 
 /// What opening an app came to.
 @derive(Eq, Show)
@@ -128,6 +131,10 @@ pub service Machine {
 
     // The hands.
 
+    /// Waits until nothing else in Perch types or pastes, and keeps that away from now on. False when it was
+    /// stopped first. Asked for once, and then given back once.
+    fn take_turn() -> bool
+    fn give_turn()
     fn pointer() -> swoop.Spot
     /// Shows the person where the next click goes.
     fn point(at: swoop.Spot)

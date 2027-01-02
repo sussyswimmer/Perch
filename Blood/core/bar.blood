@@ -12,6 +12,7 @@ priv const MENU_LEAST: f64 = 0.1
 pub fn State.needs_pointer(s: State) -> bool {
     s.dock.needs_pointer(s.prefs) || s.world.popover is .Some(_)
         || s.hover.needs_pointer(s.world) || library.needs_pointer(s.library, s.world) || music.needs_pointer(s.music, s.world) || notch.needs_pointer(s.notch, s.world)
+        || windowing.needs_pointer(s.windowing, s.world)
 }
 
 /// A menu opens at the pointer. One that opens out of the popover or the panel is a part of it, and

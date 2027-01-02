@@ -15,7 +15,8 @@ priv const CLEAR: f64 = 0.01
 /// What the eyes ask of macOS, so that the rules here run on any computer in the tests.
 pub service Sights {
     fn me() -> i32
-    /// The windows on the screen from front to back.
+    /// The windows on the screen from front to back. macOS always names some, such as its menu bar: none at
+    /// all means that it gave no list.
     fn rows() -> Vec<mac_windows.WindowRow>
     /// The bundle ID and the name of an open app. Empty when it is gone.
     fn app(pid: i32) -> (str, str)
@@ -122,9 +123,9 @@ priv fn is_pressed(role: str) -> bool {
 }
 
 /// The app whose window is the first under a place, Perch's own left out.
-fn owner_at(at: swoop.Spot) -> Option<(i32, str)> needs { Sights } {
+fn owner_at(at: swoop.Spot, rows: [mac_windows.WindowRow]) -> Option<(i32, str)> needs { Sights } {
     let me = Sights.me()
-    for w in Sights.rows() {
+    for w in rows {
         if w.pid == me || w.alpha <= CLEAR || !w.frame.holds(at.x, at.y) { continue }
         // The menu bar and the pointer. Clicks there go to the app in front.
         if w.owner == "Window Server" { continue }
@@ -135,7 +136,15 @@ fn owner_at(at: swoop.Spot) -> Option<(i32, str)> needs { Sights } {
 
 /// What a click at this place would hit.
 fn look_under(at: swoop.Spot) -> hand.Under needs { Sights } {
-    let below = owner_at(at)
+    let rows = Sights.rows()
+    let found = found_under(at, rows)
+    // An app that gives no element is known by its window alone.
+    if rows.is_empty() && !found.closed { return hand.Under { unknown: true } }
+    found
+}
+
+priv fn found_under(at: swoop.Spot, rows: [mac_windows.WindowRow]) -> hand.Under needs { Sights } {
+    let below = owner_at(at, rows)
     if below is .Some((pid, owner)) {
         let (app, _) = Sights.app(pid)
         if swoop.is_closed(app, owner) { return hand.Under { closed: true } }
@@ -187,11 +196,13 @@ fn title_of(pid: i32) -> str needs { Sights } {
     Sights.text(window, "AXTitle") ?? ""
 }
 
-/// Windows that no picture may show.
-fn closed_windows() -> Vec<u32> needs { Sights } {
+/// Windows that no picture may show. Nothing when nobody knows which those are.
+fn closed_windows() -> Option<Vec<u32>> needs { Sights } {
     let known: Vec<(i32, bool)> = []
     let out: Vec<u32> = []
-    for w in Sights.rows() {
+    let rows = Sights.rows()
+    if rows.is_empty() { return .None }
+    for w in rows {
         let seen: Option<bool> = .None
         for (pid, closed) in known { if pid == w.pid { seen = .Some(closed) } }
         let closed = match seen {
@@ -205,7 +216,29 @@ fn closed_windows() -> Vec<u32> needs { Sights } {
         }
         if closed { out.push(w.id) }
     }
-    out
+    .Some(out)
+}
+
+/// What became of a picture without the closed windows. It is not safe when they are not known.
+enum Without<T> { Made(T), NotTaken, NotSafe }
+
+/// So often a picture is taken anew because a closed window came up meanwhile.
+priv const AGAIN: u32 = 3
+
+/// Takes a picture that shows neither `own` nor a closed window. One can open while it is being taken, so
+/// they are looked for once more before anybody gets it.
+fn without_closed<T: std.Storable>(own: [u32], take: |[u32]| -> Option<T>) -> Without<T> needs { Sights } {
+    let hiding = own.to_vec()
+    let .Some(before) = closed_windows() else { return .NotSafe }
+    for id in before { if !hiding.contains(id) { hiding.push(id) } }
+    for _ in 0..AGAIN {
+        let .Some(shot) = take(hiding) else { return .NotTaken }
+        let .Some(after) = closed_windows() else { return .NotSafe }
+        let known = hiding.len()
+        for id in after { if !hiding.contains(id) { hiding.push(id) } }
+        if hiding.len() == known { return .Made(shot) }
+    }
+    .NotSafe
 }
 
 /// A window has to be larger than this to say on which display an app is.

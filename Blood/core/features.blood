@@ -273,6 +273,122 @@ fn State.to_assistant(mut s: State, move m: assistant.Msg) needs { layout.Ids } 
     }
 }
 
+fn State.to_switcher(mut s: State, move m: switcher.Msg) {
+    let out: Vec<switcher.Ask> = []
+    switcher.update(mut s.switcher, move m, s.prefs, s.world, mut out)
+    for ask in move out { s.asks.push(.Switcher(move ask)) }
+}
+
+fn State.to_dictate(mut s: State, move m: dictate.Msg) needs { layout.Ids } {
+    let out: Vec<dictate.Ask> = []
+    dictate.update(mut s.dictate, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Dictate(move m) })
+            .Question(q) => s.question(move q, { move m => .Dictate(move m) })
+            // Swoop can be spoken to, and its recordings are written down here as well.
+            .Heard { name, ok, text, error } => if name.starts_with(SWOOPS) { s.to_hand(.Heard { name: move name, ok, text: move text, error: move error }) }
+            other => s.asks.push(.Dictate(move other))
+        }
+    }
+}
+
+fn State.to_carrier(mut s: State, move m: carrier.Msg) needs { layout.Ids } {
+    let out: Vec<carrier.Ask> = []
+    carrier.update(mut s.carrier, move m, s.prefs, s.world, mut out)
+    for ask in move out { match move ask { .Shared(wish) => s.wish(move wish), other => s.asks.push(.Carrier(move other)) } }
+}
+
+fn State.to_shots(mut s: State, move m: shots.Msg) needs { layout.Ids } {
+    let out: Vec<shots.Ask> = []
+    shots.update(mut s.shots, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Shots(move m) })
+            .Question(q) => s.question(move q, { move m => .Shots(move m) })
+            .Turn { id, on } => s.to_settings(.Turn { id: move id, on })
+            // The page that asked for a picture must not be in it.
+            .StepAside => s.to_settings(.Close)
+            .Kept { name } => s.to_clips(.Shot { name: move name })
+            .Text { lines } => s.to_clips(.Lines { lines: move lines, own: false })
+            // The previews of windows wait for the same permission, and it counts only after a restart.
+            .AllowScreen => { s.to_hover(.Asked); s.asks.push(.Shots(.AllowScreen)) }
+            other => s.asks.push(.Shots(move other))
+        }
+    }
+}
+
+/// The question whether a sheet really goes hangs at the window of the Calculator, so it is not one of the
+/// app's own.
+fn State.to_paper(mut s: State, move m: paper.Msg) needs { layout.Ids } {
+    let out: Vec<paper.Ask> = []
+    paper.update(mut s.paper, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Paper(move m) })
+            other => s.asks.push(.Paper(move other))
+        }
+    }
+}
+
+/// A click on the tile of an app comes back as the wish to open the app, unless something else is to be done
+/// with its windows. The dock hears of it when that fails.
+fn State.to_windowing(mut s: State, move m: windowing.Msg) needs { layout.Ids } {
+    let out: Vec<windowing.Ask> = []
+    windowing.update(mut s.windowing, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(.OpenApp { path, bundle_id }) => s.asks.push(.Dock(.Open { path: move path, bundle_id: move bundle_id }))
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Windowing(move m) })
+            .Question(q) => s.question(move q, { move m => .Windowing(move m) })
+            other => s.asks.push(.Windowing(move other))
+        }
+    }
+}
+
+/// How the names of Swoop's recordings begin.
+priv const SWOOPS: str = "swoop-"
+/// The launcher opens apps by their names for an assistant and for Swoop, each with numbers of its own.
+/// Those of Swoop begin here.
+const FOR_HAND: u64 = 1_000_000_000_000
+
+/// What Swoop has to know of the others, as it is now. A step of it waits until a folder or the launcher is gone.
+fn State.look_around_hand(mut s: State) {
+    s.hand.around.hears = s.dictate.model == .Ready
+    s.hand.around.dictating = s.dictate.phase != .Idle
+    s.hand.around.folder = s.folders.is_open()
+    s.hand.around.launcher = s.palette.shown
+    let keys = s.settings.keys.perch
+    let had = s.hand.around.keys
+    let same = had.len() == keys.len()
+    if same { for i in 0..keys.len() { if had[i].combo != keys[i].combo || had[i].title != keys[i].title { same = false } } }
+    if !same { s.hand.around.keys = [hand.Held { combo: k.combo, title: k.title.clone() } for k in keys] }
+}
+
+fn State.to_hand(mut s: State, move m: hand.Msg) needs { layout.Ids } {
+    s.look_around_hand()
+    let out: Vec<hand.Ask> = []
+    hand.update(mut s.hand, move m, s.prefs, s.world, mut out)
+    for ask in move out {
+        match move ask {
+            .Shared(wish) => s.wish(move wish)
+            .Menu(entries) => s.menu(move entries, { move m => .Hand(move m) })
+            .Question(q) => s.question(move q, { move m => .Hand(move m) })
+            .CloseOpen => { s.to_folders(.Close); s.to_hover(.CloseCard); s.to_hover(.ClosePreview) }
+            .CloseFolder => s.to_folders(.Close)
+            .HideLauncher => s.to_palette(.Hide)
+            .OpenApp { number, name } => s.to_palette(.OpenNamedApp { id: FOR_HAND + number, name: move name })
+            .WarmUp => s.to_dictate(.WarmUp)
+            .Transcribe { name, file } => s.to_dictate(.Hear { name: move name, file: move file })
+            other => s.asks.push(.Hand(move other))
+        }
+    }
+}
+
 /// What an assistant that works for the person may know of the icons here.
 priv fn State.around_assistant(s: State) -> assistant.Around {
     let around = assistant.Around.of(s.dock.layout.tiles(), [], s.dock.unplaced(), s.prefs.flag(prefs.SHOW_RUNNING), s.world.home, { path => s.library.name(path) })

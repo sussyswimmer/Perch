@@ -67,6 +67,12 @@ test "a picture is kept as long as a card has it, and one that comes after the e
     assert !lies_there(two) && h.boxes.is_empty()
 }
 
+test "a window that comes again after it was given back is dressed again" {
+    let h = Hands.new(door())
+    assert h.is_bare(7, false) && !h.is_bare(7, true)
+    assert !h.is_bare(0, true) && h.is_bare(8, true) && !h.is_bare(8, true)
+}
+
 test "a second window asked for ends the walk to the first" {
     let h = Hands.new(door())
     let out = none_out()

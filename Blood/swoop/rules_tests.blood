@@ -196,6 +196,11 @@ test "how the question is put" {
     assert question(.Delete, none, Step { press: .Some("⌘⌫") }) == "Press ⌘⌫?"
     assert question(.Run, none, Step { press: .Some("Return"), typed: "ls -la\n" }) == "Run this?\nls -la"
     assert question(.Run, none, Step { press: .Some("⌃M"), typed: "rm x" }) == "Press ⌃M? It may run what is typed there.\nrm x"
+    // Nothing is left out unseen.
+    let long = "${"echo ".repeat(90)}; rm x"
+    assert question(.Run, none, Step { press: .Some("Return"), typed: long.clone() }).ends_with("; rm x")
+    assert question(.Run, none, Step { press: .Some("⌃M"), typed: long.clone() }).ends_with("; rm x")
+    assert question(.Delete, .Some(in_app("AXButton", "Delete $long", "com.apple.mail", "Mail")), Step {}).ends_with("echo ech…” in Mail?")
     assert question(.Send, .Some(on_web("AXTextArea", "Message")), Step { press: .Some("Return"), typed: "Hi Ann" }) == "Press Return in Safari? It may send what is written there."
 }
 

@@ -130,7 +130,7 @@ pub fn take(mut h: Hands, ask: settings.Ask, s: settings.State, p: prefs.Table, 
         // would mix with this one. The v is looked for with ⌘ down: some layouts have it elsewhere then.
         .Snippet { text } => {
             let paste = mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V
-            if stand_in_line(h.line, Placing { text: text.clone(), here: w.here.clone(), id: layout.Ids.next(), paste }) { out.long.push(.PutIn { line: h.line }) }
+            if stand_in_line(h.line, Placing { text: text.clone(), here: w.here.clone(), id: layout.Ids.next(), paste, goal: mac_windows.goal() }) { out.long.push(.PutIn { line: h.line }) }
         }
         // The app shows menus and questions, moves the keys and the list, and passes the rest on.
         .Shared(_) | .Menu(_) | .Question(_) | .Focus | .ScrollTo { .. } | .Layout(_) | .Edit { .. } | .ResetIcon { .. } | .NewKeys { .. } => {}

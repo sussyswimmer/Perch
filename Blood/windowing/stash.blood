@@ -24,6 +24,9 @@ priv fn rect_of(n: [f64]) -> Option<place.Rect> { if n.len() == 4 { .Some(place.
 @derive(Copy, Eq, Show)
 pub struct Lost { pub pid: i32, pub shown: place.Rect, pub hidden: place.Rect }
 
+/// Whether a window at `f` is where the lost one waited.
+pub fn Lost.waits_at(l: Lost, f: place.Rect) -> bool { (f.x - l.hidden.x).abs() < 8.0 && (f.y - l.hidden.y).abs() < 8.0 }
+
 /// Entries that do not make sense are left out.
 pub fn read_kept(text: str) -> Vec<Lost> {
     let out: Vec<Lost> = []
@@ -35,7 +38,7 @@ pub fn read_kept(text: str) -> Vec<Lost> {
 /// Which of an app's windows is the lost one: the one at the place where it waited, or one that was still on
 /// its way there when Perch ended.
 pub fn Lost.among(l: Lost, frames: [Option<place.Rect>]) -> Option<u64> {
-    for i in 0..frames.len() { if frames[i] is .Some(f) && (f.x - l.hidden.x).abs() < 8.0 && (f.y - l.hidden.y).abs() < 8.0 { return .Some(i) } }
+    for i in 0..frames.len() { if frames[i] is .Some(f) && l.waits_at(f) { return .Some(i) } }
     let (low, high) = (l.hidden.x.min(l.shown.x), l.hidden.x.max(l.shown.x))
     for i in 0..frames.len() {
         let .Some(f) = frames[i] else { continue }
@@ -61,11 +64,13 @@ pub struct Stashed {
     before: i32 = 0
 }
 
+pub fn Stashed.lost(e: Stashed) -> Lost { Lost { pid: e.pid, shown: e.shown, hidden: e.hidden } }
+
 pub struct Stash {
     entries: Vec<Stashed> = []
     /// On their way back to the display. They stay in the file until they are there.
     returning: Vec<Stashed> = []
-    /// Of an earlier Perch, until they have been looked for.
+    /// Of an earlier Perch, until they are back.
     lost: Vec<Lost> = []
 }
 
@@ -125,16 +130,45 @@ pub fn Stash.bring_back(mut s: Stash, key: u64) -> Option<Stashed> {
     .Some(e)
 }
 
-/// The window was given a place, or the person took it: it is stashed no longer.
+/// The window is on its way to a place it was given. It is stashed no longer, but remembered until it is there.
+pub fn Stash.let_go(mut s: Stash, key: u64, to: place.Rect) {
+    let .Some(e) = s.away().find({ e => e.key == key }) else { return }
+    s.forget(key)
+    e.shown = to
+    s.returning.push(e)
+}
+
+/// The window is gone, or the person took it: it is stashed no longer.
 pub fn Stash.forget(mut s: Stash, key: u64) {
     s.entries.retain({ e => e.key != key })
     s.returning.retain({ e => e.key != key })
 }
 
+/// These were looked for, and `left` are still at the edge because their app gave no answer.
+pub fn Stash.looked_for(mut s: Stash, asked: [Lost], left: [Lost]) {
+    let back = [l for l in asked if !left.any({ x => x == l })]
+    s.lost.retain({ l => !back.any({ b => b == l }) })
+    s.returning.retain({ e => !back.any({ b => b == e.lost() }) })
+}
+
+/// Perch ends. The file keeps every window until it is known to be back.
+pub fn Stash.close(mut s: Stash) {
+    for e in s.away() { s.lost.push(e.lost()) }
+    s.entries = []
+    s.returning = []
+}
+
+/// What is to come back and has not yet, of one app.
+pub fn Stash.owed(s: Stash, pid: i32) -> Vec<Lost> {
+    let all = [l for l in s.lost if l.pid == pid]
+    for e in s.returning { if e.pid == pid { all.push(e.lost()) } }
+    all
+}
+
 /// Where a window ended up. An app may keep its window from going all the way: where it stopped is where it
 /// waits, and where it let the window go is where it is out.
 pub fn Stash.landed(mut s: Stash, key: u64, to: place.Rect, took: place.Rect, now: f64) {
-    s.returning.retain({ e => e.key != key || e.shown != to })
+    s.returning.retain({ e => e.key != key || e.shown != to || e.lost().waits_at(took) })
     for i in 0..s.entries.len() {
         let e = s.entries[i]
         if e.key != key { continue }

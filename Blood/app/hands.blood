@@ -17,6 +17,13 @@ struct Hands {
     players: players_mac.Hands
     assistant: assistant_mac.Hands
     palette: palette_mac.Hands
+    switcher: switcher_mac.Hands
+    dictate: dictate_mac.Hands
+    carrier: carrier_mac.Hands
+    shots: shots_mac.Hands
+    paper: paper_mac.Hands
+    windowing: windowing_mac.Hands
+    hand: hand_mac.Hands
 }
 
 /// What passes between the features' halves and the app: messages, jobs, and whether someone waits
@@ -39,6 +46,13 @@ struct Round {
     players: mac.Out<players.Msg, players_mac.Job> = mac.Out.new()
     assistant: mac.Out<assistant.Msg, assistant_mac.Job> = mac.Out.new()
     palette: mac.Out<palette.Msg, palette_mac.Job> = mac.Out.new()
+    switcher: mac.Out<switcher.Msg, switcher_mac.Job> = mac.Out.new()
+    dictate: mac.Out<dictate.Msg, dictate_mac.Job> = mac.Out.new()
+    carrier: mac.Out<carrier.Msg, carrier_mac.Job> = mac.Out.new()
+    shots: mac.Out<shots.Msg, shots_mac.Job> = mac.Out.new()
+    paper: mac.Out<paper.Msg, paper_mac.Job> = mac.Out.new()
+    windowing: mac.Out<windowing.Msg, windowing_mac.Job> = mac.Out.new()
+    hand: mac.Out<hand.Msg, hand_mac.Job> = mac.Out.new()
 }
 
 fn door(area: u32, box: mac.Inbox) -> mac.Door { mac.Door { box, area } }
@@ -51,7 +65,8 @@ priv fn tray_panel(s: core.State, r: runner.Runner<core.Win, core.Msg>) -> trays
     if s.notch.tab_at(s.prefs, s.world) is .Some((win, at)) { trays_mac.Panel { host: handle_of(r, .Notch(win)), x: at.x, y: at.y, wide: at.w } } else { trays_mac.Panel {} }
 }
 
-fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> Hands needs { Loop } {
+/// `turn` is that of everybody who types into other apps.
+fn Hands.start(s: core.State, box: mac.Inbox, turn: mac.Turn, lanes: Lanes, mut round: Round) -> Hands needs { Loop } {
     let hands = Hands {
         notes: notes_mac.start(s.prefs, s.world, door(core.NOTES, box), mut round.notes)
         folders: folders_mac.start(s.prefs, s.world, door(core.FOLDERS, box), mut round.folders)
@@ -68,6 +83,13 @@ fn Hands.start(s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) ->
         players: players_mac.start(s.prefs, s.world, door(core.PLAYERS, box), mut round.players)
         assistant: assistant_mac.start(s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
         palette: palette_mac.start(s.prefs, s.world, door(core.PALETTE, box), mut round.palette)
+        switcher: switcher_mac.start(s.prefs, s.world, door(core.SWITCHER, box), mut round.switcher)
+        dictate: dictate_mac.start(s.prefs, s.world, door(core.DICTATE, box), mut round.dictate)
+        carrier: carrier_mac.start(s.prefs, s.world, door(core.CARRIER, box), mut round.carrier)
+        shots: shots_mac.start(s.prefs, s.world, door(core.SHOTS, box), mut round.shots)
+        paper: paper_mac.start(s.prefs, s.world, door(core.PAPER, box), mut round.paper)
+        windowing: windowing_mac.start(s.prefs, s.world, door(core.WINDOWING, box), mut round.windowing)
+        hand: hand_mac.start(s.prefs, s.world, door(core.HAND, box), turn, mut round.hand)
     }
     round.pass_on(lanes)
     hands
@@ -91,6 +113,13 @@ fn Hands.keep(mut h: Hands, s: core.State, r: runner.Runner<core.Win, core.Msg>,
     players_mac.keep(mut h.players, s.players, s.prefs, s.world, door(core.PLAYERS, box), { w => handle_of(r, .Players(w)) }, mut round.players)
     assistant_mac.keep(mut h.assistant, s.assistant, s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
     palette_mac.keep(mut h.palette, s.palette, s.prefs, s.world, door(core.PALETTE, box), handle_of(r, .Launcher(.Launcher)), mut round.palette)
+    switcher_mac.keep(mut h.switcher, s.switcher, s.prefs, s.world, door(core.SWITCHER, box), { w => handle_of(r, .Switcher(w)) }, mut round.switcher)
+    dictate_mac.keep(mut h.dictate, s.dictate, s.prefs, s.world, door(core.DICTATE, box), { w => handle_of(r, .Dictate(w)) }, mut round.dictate)
+    carrier_mac.keep(mut h.carrier, s.carrier, s.prefs, s.world, door(core.CARRIER, box), mut round.carrier)
+    shots_mac.keep(mut h.shots, s.shots, s.prefs, s.world, door(core.SHOTS, box), { w => handle_of(r, .Shots(w)) }, mut round.shots)
+    paper_mac.keep(mut h.paper, s.paper, s.prefs, s.world, door(core.PAPER, box), { w => handle_of(r, .Paper(w)) }, mut round.paper)
+    windowing_mac.keep(mut h.windowing, s.windowing, s.prefs, s.world, door(core.WINDOWING, box), { w => handle_of(r, .Windowing(w)) }, mut round.windowing)
+    hand_mac.keep(mut h.hand, s.hand, s.prefs, s.world, door(core.HAND, box), { w => handle_of(r, .Hand(w)) }, passage, mut round.hand)
     round.pass_on(lanes)
 }
 
@@ -113,7 +142,17 @@ fn Hands.take(mut h: Hands, ask: core.Ask, s: core.State, r: runner.Runner<core.
         .Assistant(one) => assistant_mac.take(mut h.assistant, one, s.assistant, s.prefs, s.world, door(core.ASSISTANT, box), mut round.assistant)
         // One set of hot keys for all of Perch. What changes here takes effect with the next `keep`.
         .Palette(.PauseKeys(on)) => { settings_mac.pause_keys(mut h.settings, on); round.again = true }
+        // The list of ⌘ Tab knows every window and how to bring one to the front.
+        .Palette(.Act(.ReadWindows)) => round.heard.push(.Palette(.Windows(switcher_mac.list_for_launcher(mut h.switcher))))
+        .Palette(.Act(.Activate(window))) => if !switcher_mac.activate(mut h.switcher, window, mut round.switcher) { palette_mac.take(mut h.palette, .Act(.Activate(window.clone())), s.palette, s.prefs, s.world, door(core.PALETTE, box), 0, mut round.palette) }
         .Palette(one) => palette_mac.take(mut h.palette, one, s.palette, s.prefs, s.world, door(core.PALETTE, box), handle_of(r, .Launcher(.Launcher)), mut round.palette)
+        .Switcher(one) => switcher_mac.take(mut h.switcher, one, s.switcher, s.prefs, s.world, door(core.SWITCHER, box), { w => handle_of(r, .Switcher(w)) }, mut round.switcher)
+        .Dictate(one) => dictate_mac.take(mut h.dictate, one, s.dictate, s.prefs, s.world, door(core.DICTATE, box), mut round.dictate)
+        .Carrier(one) => carrier_mac.take(mut h.carrier, one, s.carrier, s.prefs, s.world, door(core.CARRIER, box), mut round.carrier)
+        .Shots(one) => shots_mac.take(mut h.shots, one, s.shots, s.prefs, s.world, door(core.SHOTS, box), { w => handle_of(r, .Shots(w)) }, mut round.shots)
+        .Paper(one) => paper_mac.take(mut h.paper, one, s.paper, s.prefs, s.world, door(core.PAPER, box), { w => handle_of(r, .Paper(w)) }, mut round.paper)
+        .Windowing(one) => windowing_mac.take(mut h.windowing, one, s.windowing, s.prefs, s.world, door(core.WINDOWING, box), { w => handle_of(r, .Windowing(w)) }, mut round.windowing)
+        .Hand(one) => hand_mac.take(mut h.hand, one, s.hand, s.prefs, s.world, door(core.HAND, box), mut round.hand)
         // The panel opens under the icon, whose place only its own half knows.
         .ShowPage { tab, page } => {
             round.heard.push(.Library(library_mac.show_tab(h.library, tab, s.world)))
@@ -131,8 +170,17 @@ fn Hands.take(mut h: Hands, ask: core.Ask, s: core.State, r: runner.Runner<core.
     true
 }
 
-/// A note with a feature's number on it. False when it belongs to none.
+/// A note with a feature's number on it, or one that several of them wait for. False when it belongs to none.
 fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> bool needs { Loop } {
+    if is_for_all(n) {
+        switcher_mac.note(mut h.switcher, n, s.switcher, s.world, door(core.SWITCHER, box), mut round.switcher)
+        dictate_mac.note(mut h.dictate, n, s.dictate, s.world, door(core.DICTATE, box), mut round.dictate)
+        clips_mac.note(mut h.clips, n, s.clips, s.world, door(core.CLIPS, box), mut round.clips)
+        windowing_mac.note(mut h.windowing, n, s.windowing, s.world, door(core.WINDOWING, box), mut round.windowing)
+        hand_mac.note(mut h.hand, n, s.hand, s.world, door(core.HAND, box), mut round.hand)
+        round.pass_on(lanes)
+        return true
+    }
     match area_of(n) {
         core.NOTES => notes_mac.note(mut h.notes, n, s.notes, s.world, door(core.NOTES, box), mut round.notes)
         core.FOLDERS => folders_mac.note(mut h.folders, n, s.folders, s.world, door(core.FOLDERS, box), mut round.folders)
@@ -149,6 +197,13 @@ fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: L
         core.PLAYERS => players_mac.note(mut h.players, n, s.players, s.world, door(core.PLAYERS, box), mut round.players)
         core.ASSISTANT => assistant_mac.note(mut h.assistant, n, s.assistant, s.world, door(core.ASSISTANT, box), mut round.assistant)
         core.PALETTE => palette_mac.note(mut h.palette, n, s.palette, s.world, door(core.PALETTE, box), mut round.palette)
+        core.SWITCHER => switcher_mac.note(mut h.switcher, n, s.switcher, s.world, door(core.SWITCHER, box), mut round.switcher)
+        core.DICTATE => dictate_mac.note(mut h.dictate, n, s.dictate, s.world, door(core.DICTATE, box), mut round.dictate)
+        core.CARRIER => carrier_mac.note(mut h.carrier, n, s.carrier, s.world, door(core.CARRIER, box), mut round.carrier)
+        core.SHOTS => shots_mac.note(mut h.shots, n, s.shots, s.world, door(core.SHOTS, box), mut round.shots)
+        core.PAPER => paper_mac.note(mut h.paper, n, s.paper, s.world, door(core.PAPER, box), mut round.paper)
+        core.WINDOWING => windowing_mac.note(mut h.windowing, n, s.windowing, s.world, door(core.WINDOWING, box), mut round.windowing)
+        core.HAND => hand_mac.note(mut h.hand, n, s.hand, s.world, door(core.HAND, box), mut round.hand)
         _ => return false
     }
     round.pass_on(lanes)
@@ -156,6 +211,14 @@ fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: L
 }
 
 fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
+    // First those that stand between the person and the keyboard.
+    switcher_mac.end(mut h.switcher, s.switcher)
+    dictate_mac.end(mut h.dictate, s.dictate)
+    windowing_mac.end(mut h.windowing, s.windowing)
+    // A request lets go of the mouse and the keys first, for which it gets up to two seconds.
+    hand_mac.end(mut h.hand, s.hand)
+    // The covers lie over everything and have the keys.
+    shots_mac.end(mut h.shots, s.shots)
     notes_mac.end(mut h.notes, s.notes)
     folders_mac.end(mut h.folders, s.folders)
     hover_mac.end(mut h.hover, s.hover)
@@ -170,6 +233,8 @@ fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
     players_mac.end(mut h.players, s.players)
     assistant_mac.end(mut h.assistant, s.assistant)
     palette_mac.end(mut h.palette, s.palette)
+    carrier_mac.end(mut h.carrier, s.carrier)
+    paper_mac.end(mut h.paper, s.paper)
     // Last, because it takes up to a second when something is being recorded.
     trays_mac.end(mut h.trays, s.trays)
 }
@@ -189,8 +254,12 @@ fn Hands.hot_key(mut h: Hands, n: mac.Note, number: u32, s: core.State, box: mac
     round.pass_on(lanes)
 }
 
+/// Whether a note is from the one place where Perch follows the keys. It has no number: the windows on ⌘ Tab,
+/// dictation, the snippets, the ring and Swoop each know their own by what it says.
+fn is_for_all(n: mac.Note) -> bool { mac_input.heard(n) is .Some(said) && !(said is .Watched { .. } | .HotKey { .. }) }
+
 /// The number of the feature a note is for, or 0. What was typed or clicked carries it inside.
-priv fn area_of(n: mac.Note) -> u32 {
+fn area_of(n: mac.Note) -> u32 {
     if mac_input.heard(n) is .Some(said) { return if said is .Watched { mark, .. } { mark.to_u32() } else { 0 } }
     match n.kind { .Job | .Picked => n.area(), _ => 0 }
 }
@@ -212,12 +281,23 @@ priv fn Round.pass_on(mut round: Round, lanes: Lanes) {
     passed(mut round.players, core.PLAYERS, lanes, mut round.heard, mut round.again, { move m => .Players(move m) }, { move j => .Players(move j) })
     passed(mut round.assistant, core.ASSISTANT, lanes, mut round.heard, mut round.again, { move m => .Assistant(move m) }, { move j => .Assistant(move j) })
     passed(mut round.palette, core.PALETTE, lanes, mut round.heard, mut round.again, { move m => .Palette(move m) }, { move j => .Palette(move j) })
+    passed(mut round.switcher, core.SWITCHER, lanes, mut round.heard, mut round.again, { move m => .Switcher(move m) }, { move j => .Switcher(move j) })
+    passed(mut round.dictate, core.DICTATE, lanes, mut round.heard, mut round.again, { move m => .Dictate(move m) }, { move j => .Dictate(move j) })
+    passed(mut round.carrier, core.CARRIER, lanes, mut round.heard, mut round.again, { move m => .Carrier(move m) }, { move j => .Carrier(move j) })
+    passed(mut round.shots, core.SHOTS, lanes, mut round.heard, mut round.again, { move m => .Shots(move m) }, { move j => .Shots(move j) })
+    passed(mut round.paper, core.PAPER, lanes, mut round.heard, mut round.again, { move m => .Paper(move m) }, { move j => .Paper(move j) })
+    passed(mut round.windowing, core.WINDOWING, lanes, mut round.heard, mut round.again, { move m => .Windowing(move m) }, { move j => .Windowing(move j) })
+    passed(mut round.hand, core.HAND, lanes, mut round.heard, mut round.again, { move m => .Hand(move m) }, { move j => .Hand(move j) })
 }
 
 priv fn passed<M: std.Storable, J: std.Storable>(mut out: mac.Out<M, J>, area: u32, lanes: Lanes, mut heard: Vec<core.Msg>, mut again: bool, msg: |move M| -> core.Msg, job: |move J| -> Job) {
     let mac.Out { heard: said, jobs, long, again: more } = std.mem.replace(mut out, mac.Out.new())
     for m in move said { heard.push(msg(move m)) }
     for j in move jobs { lanes.send(area, job(move j)) }
-    for j in move long { let _ = lanes.send_long(job(move j)) }
+    for j in move long {
+        let one = job(move j)
+        // What saves something goes to the files: the end of Perch waits for those, and hardly for the others.
+        if saves(one) { lanes.send(area, move one) } else { let _ = lanes.send_long(move one) }
+    }
     again = again || more
 }

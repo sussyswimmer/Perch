@@ -34,7 +34,7 @@ fn State.on_editor(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, 
         .DrawEnd { id, last } => {
             let types = false
             for e in mut s.editors { if e.id == id { e.press = .None; e.sheet.drop(last); types = e.sheet.editing is .Some(_) } }
-            if types { s.focus += 1 }
+            if types { s.focus += 1; s.focus_in = id }
         }
         .DrawOff { id } => for e in mut s.editors { if e.id == id { e.press = .None; e.sheet.give_up() } }
         .Words { id, text } => for e in mut s.editors { if e.id == id { e.sheet.type_words(text) } }

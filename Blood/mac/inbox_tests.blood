@@ -47,6 +47,27 @@ test "a flag ends its job, and only that one" {
     assert other.is_raised()
 }
 
+test "the turn is one's alone until it is given back" {
+    let (turn, other) = (Turn.new(), Turn.new())
+    assert turn.take()
+    assert !turn.take() && other.take()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let elsewhere = fork { turn.take() }
+            assert !std.tasks.Task.join_ok(move elsewhere)
+            turn.give()
+            let next = fork { turn.take() }
+            assert std.tasks.Task.join_ok(move next)
+        }
+    }
+    // Another thread has it now, and gives it back from there or from here.
+    assert !turn.take()
+    turn.give()
+    assert turn.take()
+    // One that could not be made holds nobody up.
+    assert Turn {}.take() && Turn {}.take()
+}
+
 test "a tag names the feature and its own mark" {
     let d = Door { box: Inbox { reader: 0, writer: 0 }, area: 41 }
     let n = Note { tag: d.tag(70000) }

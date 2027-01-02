@@ -59,6 +59,29 @@ test "words are typed right after the click, and Return, Escape and the keys of 
     assert h.give([.Key { key: .Escape }]) == [.EditorEsc { id: 1 }] && h.d.s.editors.is_empty()
 }
 
+/// What one key does in the picker on a keyboard of this layout.
+priv fn picked(typed: [str], ch: u32, shift: bool) -> Vec<Msg> {
+    let d = desk()
+    let _ = d.hear(.PickerAt { at: place.Point {}, typed: [one.clone() for one in typed] })
+    let h = Drive { d, win: .Picker, wide: PICKER_WIDTH.to_f32(), high: PICKER_HEIGHT.to_f32() }
+    h.give([.Key { key: .Char { ch }, mods: ui.Mods { shift } }])
+}
+
+test "the numbers of the picker go by the place of their keys" {
+    let us = launcher.Keyboard.us().typed
+    // A French keyboard writes its digits with Shift only; by themselves these keys write signs.
+    let french = us.clone()
+    let signs: [(u32, str); 4] = [(0x26, "&"), (0xE9, "é"), (0x22, "\""), (0x27, "'")]
+    for i in 0..signs.len() { french[18 + i] = signs[i].1.clone() }
+    for i in 0..signs.len() {
+        assert picked(french, signs[i].0, false) == [.Take { mode: MODES[i] }]
+        assert picked(french, 49u32 + i.to_u32(), true) == [.Take { mode: MODES[i] }]
+    }
+    for i in 0..MODES.len() { assert picked(us, 49u32 + i.to_u32(), false) == [.Take { mode: MODES[i] }] }
+    assert picked([], 49, false) == [.Take { mode: .Area }]
+    assert picked(us, 0x26, false) == [] && picked(us, 53, false) == []
+}
+
 test "a pull on the picture draws a mark to scale" {
     let h = editing()
     // The well is 1066 by 417 inside of its margins, so the picture stands 834 by 417 at 138, 81.

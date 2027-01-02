@@ -11,7 +11,6 @@ pub layer Loop = {
 }
 
 /// The marks of the notes.
-priv const PULLED: u32 = 1
 const WATCHED: u32 = 2
 const CHANGED: u32 = 3
 priv const SPOTTED: u32 = 4
@@ -76,7 +75,6 @@ pub struct Hands {
     pictures: Vec<u64> = []
     wanted: Vec<Wanted> = []
     choosing: Option<Choosing> = Option.None
-    pulled_from: u64 = 0
     /// The window for drawing a box that has its level, and the pointer is a cross.
     sheet: u64 = 0
     wants_keys: bool = false
@@ -187,7 +185,7 @@ pub fn take(mut h: Hands, ask: clips.Ask, s: clips.State, p: prefs.Table, w: wor
         }
         .Compare { clip, files } => send(.Compare { dir, clip: clip.clone(), files: files.clone() }, mut out)
         .Remove(names) => send(.Remove { dir, names: names.clone() }, mut out)
-        .Copy { clip, then } => send(.Copy { dir, clip: clip.clone(), then, key: paste_key() }, mut out)
+        .Copy { clip, then } => send(.Copy { dir, clip: clip.clone(), then, key: paste_key(), goal: mac_windows.goal() }, mut out)
         .CopyText { text, own } => send(.CopyText { text: text.clone(), own }, mut out)
         .Preview { id, address } => send(.Preview { id: id.clone(), address: address.clone() }, mut out)
         .KeepPicture { id, name, bytes } => send(.KeepPicture { dir, id: id.clone(), name: name.clone(), bytes: bytes.clone() }, mut out)
@@ -240,7 +238,6 @@ pub fn note(mut h: Hands, n: mac.Note, _s: clips.State, w: world.World, door: ma
     if mac_input.heard(n) is .Some(said) { h.said(said, w, mut out); return }
     if n.kind != .Job || n.area() != door.area { return }
     match n.mark() {
-        PULLED => { let_go_of_button(h.pulled_from); h.pulled_from = 0 }
         WATCHED => h.watching(n.a.to_u32(), n.b.to_u64(), w)
         CHANGED => if h.folder != 0 { out.heard.push(.ShotsMoved) }
         SPOTTED => if h.spotlight is .Some(one) {
@@ -308,7 +305,7 @@ fn Hands.hit(h: Hands, index: i64, edition: i64) -> Option<launcher.Snippet> {
 /// Puts a text in the line, and sends a worker when none is at it. Not with the other jobs of this part,
 /// where one that takes long could hold it up until another app is in front.
 priv fn Hands.line_up(mut h: Hands, text: str, from: From, w: world.World, mut out: mac.Out<clips.Msg, Job>) needs { Loop, std.Unsafe } {
-    if stand_in_line(h.line, Placing { text: text.clone(), here: w.here.clone(), key: paste_key(), from: from.clone() }) { send(.PutIn { line: h.line }, mut out) }
+    if stand_in_line(h.line, Placing { text: text.clone(), here: w.here.clone(), key: paste_key(), goal: mac_windows.goal(), from: from.clone() }) { send(.PutIn { line: h.line }, mut out) }
 }
 
 /// A job that can take long goes to the workers for those. The others are done in their order.
@@ -359,8 +356,7 @@ fn Hands.remove_scratch(mut h: Hands, path: str) needs { std.sys.Fs } {
 priv fn Hands.drag(mut h: Hands, clip: clips.Clip, dir: str, panel: u64, door: mac.Door) needs { Loop } {
     let load = if clip.file(dir) is .Some(path) { mac_menus.Load { file: path.clone() } } else { mac_menus.Load { text: clips.whole_text(dir, clip) ?? "" } }
     if load.file == "" && load.text == "" { return }
-    h.pulled_from = panel
-    if !mac_menus.drag_out(panel, mac_menus.Cargo { items: [load] }, door.tag(PULLED), door.box) { h.pulled_from = 0 }
+    let _ = mac_menus.drag_out(panel, mac_menus.Cargo { items: [load] }, 0, door.box)
 }
 
 priv fn name_folder(mut out: mac.Out<clips.Msg, Job>) needs { Loop } {

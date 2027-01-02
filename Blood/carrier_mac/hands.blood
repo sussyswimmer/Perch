@@ -153,13 +153,20 @@ fn Hands.begin(mut h: Hands, mut out: mac.Out<carrier.Msg, Job>) needs { mac.Pip
 fn Hands.change(mut h: Hands, rules: carrier.Rules, s: carrier.State, w: world.World) needs { mac.Pipe } {
     let .Some(one) = h.server else { return }
     let desk = Desk { rules: rules.clone(), offered: s.offered(), zone: w.here.zone.clone() }
-    put_desk(one.number, desk)
-    let _ = one.wake.put(mac.Note { kind: .Job, tag: 0 })
-    h.server = .Some(Served { desk, zone: w.here.zone_name.clone(), ..one.clone() })
+    let number = one.number
+    let note = mac.Note { kind: .Job }
+    // The system can hold the worker up while it has the box. The old key must not stay good because of that.
+    if !put_desk(number, desk) {
+        number = std.hot.try_box_new_shared<Desk>(desk.clone()) catch { _ => 0u64 }
+        note.tag = MOVED
+        note.a = number.to_i64()
+    }
+    let _ = one.wake.put(note)
+    h.server = .Some(Served { desk, zone: w.here.zone_name.clone(), number, ..one.clone() })
 }
 
-/// The worker holds the box only for as long as it takes to copy it.
-priv fn put_desk(number: u64, d: Desk) {
+/// The worker holds the box only for as long as it takes to copy it. False when it did not let go of it.
+priv fn put_desk(number: u64, d: Desk) -> bool {
     for _ in 0..10_000 {
         let done = std.hot.try_with_box_mut<Desk, bool>(number, { mut old =>
             old.rules = d.rules.clone()
@@ -168,16 +175,18 @@ priv fn put_desk(number: u64, d: Desk) {
             old.stop = d.stop
             true
         })
-        if done is .Some(_) { return }
+        if done is .Some(_) { return true }
     }
+    false
 }
 
 fn Hands.hush(mut h: Hands) needs { mac.Pipe } {
     let .Some(one) = h.server.clone() else { return }
     h.server = .None
     if !one.begun { return one.drop() }
-    put_desk(one.number, Desk { stop: true, ..one.desk.clone() })
-    let _ = one.wake.put(mac.Note { kind: .Job, tag: 0 })
+    // The note alone stops it too, should the worker be at its desk just now.
+    let _ = put_desk(one.number, Desk { stop: true, ..one.desk.clone() })
+    let _ = one.wake.put(mac.Note { kind: .Job, tag: STOP })
     h.leaving.push(one.clone())
 }
 

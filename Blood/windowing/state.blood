@@ -171,6 +171,7 @@ pub struct DockClick {
     pub middle: bool = false
 }
 
+@derive(Eq, Show)
 pub enum Msg {
     News(world.News)
     /// What `act` makes of an id.
@@ -179,6 +180,8 @@ pub enum Msg {
     Found { order: Order, found: Found }
     /// A window arrived. `took` is the frame it ended up with.
     Landed { key: u64, to: place.Rect, took: place.Rect }
+    /// The app of this window gives no answer, so nobody knows whether it arrived.
+    Unseen { key: u64, to: place.Rect }
     /// A window is not there any more.
     Gone { key: u64 }
     May(May)
@@ -203,8 +206,8 @@ pub enum Msg {
 
     /// Where a stashed window is now that the pointer touches it or left it.
     StashAt { key: u64, out: bool, frame: place.Rect }
-    /// The windows an earlier Perch left at an edge were looked for.
-    Recovered
+    /// The `asked` ones were looked for, and `left` are still at an edge because their app gave no answer.
+    Recovered { asked: Vec<Lost>, left: Vec<Lost> }
 
     /// The green button of this window was clicked.
     Green(Window)
@@ -245,6 +248,7 @@ pub enum Msg {
 @derive(Copy, Eq, Show)
 pub enum KeyEvent { Down { code: u16, again: bool, shift: bool }, Shift { on: bool }, Up { code: u16 } }
 
+@derive(Eq, Show)
 pub enum Ask {
     Shared(world.Ask)
     Question(film.Question<Msg>)
@@ -255,7 +259,7 @@ pub enum Ask {
     Tick
     /// Where is this window? The answer is `Found`.
     Find { who: Who, order: Order }
-    /// Glides a window, or sets it at once. The answer is `Landed`, or `Gone`, or nothing when another move
+    /// Glides a window, or sets it at once. The answer is `Landed`, `Unseen` or `Gone`, or nothing when another move
     /// of the same window took over.
     Move { key: u64, from: place.Rect, to: place.Rect, animated: bool, fps: f64 }
     /// Sets a frame at once, without an answer.
@@ -284,12 +288,12 @@ pub enum Ask {
 
     /// Where is this stashed window? The answer is `StashAt`, or `Gone`, or nothing while its app is busy.
     StashAt { key: u64, out: bool }
-    /// Look for the windows an earlier Perch left at an edge and bring them back. The answer is `Recovered`.
+    /// Look for windows that were left at an edge and bring them back. The answer is `Recovered`.
     Recover(Vec<Lost>)
-    /// Bring these back at once. The answers are `Landed` and `Gone`.
+    /// Bring these back at once. The answers are `Landed`, `Unseen` and `Gone`.
     Release(Vec<Stashed>)
     /// Perch quits: bring `last_back` back and do what `gives_edge_back` says, before anything else happens.
-    /// What the file says about these windows is taken out right after it.
+    /// The answer is `Recovered`, and only then the file forgets these windows.
     LastBack
 
     Tidy(Tidy)

@@ -55,7 +55,7 @@ pub fn work(job: Job, _door: mac.Door, tell: |move windowing.Msg|) needs { Work,
     match job {
         .Find { who, order, front, table } => tell(.Found { order, found: find(who, front, table) })
         .Move { key, serial, from, to, animated, fps, table } => if table.is_wanted(key, serial) {
-            if move_window(key, from, to, animated, fps, false, table) is .Some(msg) { tell(move msg) }
+            if move_window(key, from, to, animated, fps, table) is .Some(msg) { tell(move msg) }
         }
         // The glider, so that a glide still on its way does not pull the window back.
         .Put { key, to, table } => if (with(table, key) { w => mac_windows.Glider.glide(w, to, to, false, 60) }) is .None { tell(.Gone { key }) }
@@ -75,10 +75,10 @@ pub fn work(job: Job, _door: mac.Door, tell: |move windowing.Msg|) needs { Work,
         .DragFrame { key, table } => tell(.DragFrame((with(table, key) { w => w.frame() }) ?? .None))
         .StashAt { key, out, table } => if stash_at(key, out, table) is .Some(msg) { tell(move msg) }
         .Recover(all) => {
-            for l in all { recover(l) }
-            tell(.Recovered)
+            let left = [l for l in all if !recover(l)]
+            tell(.Recovered { asked: all.clone(), left })
         }
-        .Release { all, table } => for e in all { if move_window(e.key, e.shown, e.shown, false, 60, true, table) is .Some(msg) { tell(move msg) } }
+        .Release { all, table } => for e in all { if move_window(e.key, e.shown, e.shown, false, 60, table) is .Some(msg) { tell(move msg) } }
         .Tidy { what, front } => tidy(what, front)
         .LastLook { pid } => last_look(pid)
         .ComeBack { pid, every } => come_back(pid, every)
@@ -126,15 +126,15 @@ priv fn find(who: windowing.Who, front: i32, table: Table) -> windowing.Found ne
     match found { .Some(win) => .Window(win), .None => .Nothing }
 }
 
-/// Takes a window on its way. With `strict` a window that gives no answer is not taken for one that arrived.
-priv fn move_window(key: u64, from: place.Rect, to: place.Rect, animated: bool, fps: i64, strict: bool, table: Table) -> Option<windowing.Msg> needs { Work, std.Unsafe } {
+/// Takes a window on its way. One that gives no answer is not taken for one that arrived.
+priv fn move_window(key: u64, from: place.Rect, to: place.Rect, animated: bool, fps: i64, table: Table) -> Option<windowing.Msg> needs { Work, std.Unsafe } {
     let answer = with<Option<windowing.Msg>>(table, key) { w =>
         match mac_windows.Glider.glide(w, from, to, animated, fps) {
             // Another move of this window goes on from where it was.
             .TakenOver => .None
             .Landed { frame } => match frame {
                 .Some(took) => .Some(.Landed { key, to, took })
-                .None => if is_gone(w) { .Some(.Gone { key }) } else if strict { .None } else { .Some(.Landed { key, to, took: to }) }
+                .None => if is_gone(w) { .Some(.Gone { key }) } else { .Some(.Unseen { key, to }) }
             }
         }
     }
@@ -219,13 +219,28 @@ priv fn stash_at(key: u64, out: bool, table: Table) -> Option<windowing.Msg> nee
     match answer { .Some(msg) => msg, .None => .Some(.Gone { key }) }
 }
 
-/// Brings a window back that an earlier Perch left at the edge of a display.
-priv fn recover(l: windowing.Lost) needs { Work, std.Unsafe } {
-    if l.pid <= 0 || l.pid == mac_windows.Shared.me() { return }
-    mac.pooled() {
+/// Brings a window back that was left at the edge of a display. False when it is still there.
+priv fn recover(l: windowing.Lost) -> bool needs { Work, std.Unsafe } {
+    if l.pid <= 0 || l.pid == mac_windows.Shared.me() { return true }
+    let took: Option<place.Rect> = mac.pooled() {
         let windows = mac_windows.windows_of(l.pid, SLOW)
-        if l.among([w.frame() for w in windows]) is .Some(i) { windows[i].set_frame(l.shown) }
+        match l.among([w.frame() for w in windows]) {
+            .Some(i) => {
+                windows[i].set_frame(l.shown)
+                windows[i].frame()
+            }
+            .None => .None
+        }
     }
+    !still_waits(l, took)
+}
+
+/// Whether a window is still at the edge. Its app says where it went, and when the app says nothing, the list of
+/// all windows does, which macOS has without asking the app.
+fn still_waits(l: windowing.Lost, took: Option<place.Rect>) -> bool needs { mac_windows.Lists, mac_windows.Shared, mac.Value, mac.Text, mac.Pool } {
+    if took is .Some(frame) { return l.waits_at(frame) }
+    let .Some(rows) = mac_windows.window_rows(.All) else { return true }
+    rows.any({ r => r.pid == l.pid && l.waits_at(r.frame) })
 }
 
 priv fn minimize_all(windows: [mac_windows.Element], on: bool) needs { mac_windows.Reach } { for w in windows { let _ = w.minimize(on) } }

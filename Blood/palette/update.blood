@@ -150,6 +150,7 @@ pub fn update(mut s: State, move msg: Msg, b: Beside, p: prefs.Table, w: world.W
         .Ejected { count, failed } => told(mut out, launcher.ejected(count, failed))
         .HiddenFiles(showing) => turn_hidden_files(showing, mut out)
         .DesktopFailed => told(mut out, launcher.desktop_failed())
+        .LeftOnClipboard => shared(mut out, world.left_on_clipboard("launcher"))
 
         .Task(one) => s.tasks.update(one, b.me, w.now(), mut out)
         .Tool(one) => s.tools.update(one, b, p, w, mut out)

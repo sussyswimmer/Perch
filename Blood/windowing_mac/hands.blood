@@ -127,7 +127,10 @@ pub fn take(mut h: Hands, ask: windowing.Ask, s: windowing.State, _p: prefs.Tabl
             out.long.push(.Release { all: all.clone(), table })
         }
 
-        .LastBack => h.give_back(s)
+        .LastBack => {
+            let asked = [e.lost() for e in s.last_back()]
+            out.heard.push(.Recovered { asked, left: h.give_back(s) })
+        }
 
         .Tidy(what) => out.long.push(.Tidy { what, front: w.front })
         .LastLook { pid } => out.long.push(.LastLook { pid })
@@ -200,25 +203,30 @@ pub fn end(mut h: Hands, s: windowing.State) needs { Loop, std.Unsafe } {
     h.recorder = .None
     h.middle = .None
     let _ = want_apps(h.watches, [])
-    h.give_back(s)
+    let _ = h.give_back(s)
     h.table.close()
     // The boxes of the tap and the watches stay: a worker may still look into them, and Perch ends anyway.
 }
 
-/// No window may stay out of sight, and macOS gets back what was its own. Once.
-priv fn Hands.give_back(mut h: Hands, s: windowing.State) needs { Loop, std.Unsafe } {
-    if h.gave_back { return }
+/// No window may stay out of sight, and macOS gets back what was its own. Once. Gives the windows that are
+/// still at an edge, because their app hangs.
+priv fn Hands.give_back(mut h: Hands, s: windowing.State) -> Vec<windowing.Lost> needs { Loop, std.Unsafe } {
+    if h.gave_back { return [] }
     h.gave_back = true
-    for e in s.last_back() { h.put_back(e) }
+    let left: Vec<windowing.Lost> = []
+    for e in s.last_back() { if !h.put_back(e) { left.push(e.lost()) } }
     if s.gives_edge_back() { set_edge(true) }
+    left
 }
 
-/// At once, and a glide that is still on its way ends first.
-priv fn Hands.put_back(h: Hands, e: windowing.Stashed) needs { Loop, std.Unsafe } {
+/// At once, and a glide that is still on its way ends first. False when the window is still at the edge.
+priv fn Hands.put_back(h: Hands, e: windowing.Stashed) -> bool needs { Loop, std.Unsafe } {
     let _ = h.table.want(e.key)
-    let .Some(w) = h.table.find(e.key) else { return }
-    let _ = mac.pooled() { mac_windows.Glider.glide(w, e.shown, e.shown, false, 60) }
+    let .Some(w) = h.table.find(e.key) else { return true }
+    let landing = mac.pooled() { mac_windows.Glider.glide(w, e.shown, e.shown, false, 60) }
     w.let_go()
+    let took: Option<place.Rect> = match landing { .Landed { frame } => frame, .TakenOver => .None }
+    !still_waits(e.lost(), took)
 }
 
 priv fn Hands.stop_following(mut h: Hands) {

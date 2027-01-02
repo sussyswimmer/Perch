@@ -33,8 +33,9 @@ pub enum Job {
     Finish { take: u64, deck: u64 }
     Drop { deck: u64 }
     RemoveFile { deck: u64, file: str }
-    /// One request, from the first picture to the end. Runs as long as that takes.
-    Run { start: hand.Start, bridge: u64, stop: mac.Halt }
+    /// One request, from the first picture to the end. Runs as long as that takes. `turn` is that of all
+    /// who type into other apps.
+    Run { start: hand.Start, bridge: u64, stop: mac.Halt, turn: mac.Turn }
 }
 
 pub fn work(job: Job, door: mac.Door, tell: |move hand.Msg|) needs { Work, std.Unsafe } {
@@ -51,7 +52,7 @@ pub fn work(job: Job, door: mac.Door, tell: |move hand.Msg|) needs { Work, std.U
         .Finish { take, deck } => .Some(finish(deck, take, mac_system.temporary_folder()))
         .Drop { deck } => { drop_take(deck); .None }
         .RemoveFile { deck, file } => { forget_file(deck, file); .None }
-        .Run { start, bridge, stop } => { do_request(start, bridge, stop, door); .None }
+        .Run { start, bridge, stop, turn } => { do_request(start, bridge, stop, turn, door); .None }
     }
     if word is .Some(m) { tell(m.clone()) }
 }
@@ -65,7 +66,7 @@ fn wait_for_hands(bridge: u64, run: u64, stop: mac.Halt) -> bool needs { mac_inp
     }
 }
 
-priv fn do_request(start: hand.Start, bridge: u64, stop: mac.Halt, door: mac.Door) needs { Work, std.Unsafe } {
+priv fn do_request(start: hand.Start, bridge: u64, stop: mac.Halt, turn: mac.Turn, door: mac.Door) needs { Work, std.Unsafe } {
     let came: (hand.End, str) = (.Stopped, "")
     if wait_for_hands(bridge, start.run, stop) {
         nap(stop, start.wait)
@@ -73,7 +74,7 @@ priv fn do_request(start: hand.Start, bridge: u64, stop: mac.Halt, door: mac.Doo
         // The key lives for this one request, in a form that no log or text shows.
         let key = match mac_system.read_secret(hand.KEYCHAIN, hand.account(service)) { .Some(k) => std.Redacted.new<str>(move k), .None => std.Redacted.new<str>("") }
         if key.expose() == "" { came = (.Failed, hand.no_key(service)) } else {
-            provide { Body(start.run, bridge, stop, door) } { came = carry_out(start, bridge, key) }
+            provide { Body(start.run, bridge, stop, turn, door) } { came = carry_out(start, bridge, key) }
         }
         give_hands(bridge)
     }

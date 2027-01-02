@@ -65,6 +65,18 @@ test "a mark is drawn in pixels of the picture, from the press on" {
     assert sent(pen_input(3, at, 0.5, event(.Cancel, 10.0, 20.0))) == .DrawOff { id: 3 }
 }
 
+test "of two pictures, the one that was written on last is named for the keys" {
+    let d = desk()
+    d.s.editors = [Editor { id, shot: shot(id), sheet: Sheet.new(200.0, 100.0), at: place.Rect { w: 900.0, h: 520.0 } } for id in [1u64, 2]]
+    let spot = Spot { x: 10.0, y: 10.0 }
+    for (id, calls) in [(2u64, 1u64), (1, 2), (2, 3)] {
+        let _ = d.hear(.Tool { id, tool: .Text })
+        let _ = d.hear(.Draw { id, first: spot, now: spot })
+        let _ = d.hear(.DrawEnd { id, last: spot })
+        assert d.s.focus == calls && d.s.focus_in == id
+    }
+}
+
 test "the press is kept while a mark is drawn, and words ask for the keys" {
     let d = desk()
     d.s.editors = [Editor { id: 1, shot: shot(1), sheet: Sheet.new(200.0, 100.0), at: place.Rect { w: 900.0, h: 520.0 } }]
@@ -76,7 +88,7 @@ test "the press is kept while a mark is drawn, and words ask for the keys" {
     let _ = d.hear(.Tool { id: 1, tool: .Text })
     let _ = d.hear(.Draw { id: 1, first, now: first })
     let _ = d.hear(.DrawEnd { id: 1, last: first })
-    assert d.s.editors[0].sheet.editing is .Some(_) && d.s.focus == 1
+    assert d.s.editors[0].sheet.editing is .Some(_) && d.s.focus == 1 && d.s.focus_in == 1
     let _ = d.hear(.Draw { id: 1, first, now })
     let _ = d.hear(.DrawOff { id: 1 })
     assert d.s.editors[0].press is .None

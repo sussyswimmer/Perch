@@ -44,6 +44,7 @@ pub struct Hands {
     /// An answer of the helper is owed.
     waits: bool = false
     dressed: Vec<Dressed> = []
+    rounds: u32 = 0
     /// Ends the download that runs.
     fetch: Option<mac.Halt> = Option.None
     session: Option<mac_menus.Watch> = Option.None
@@ -104,27 +105,36 @@ fn Hands.keep_answers(mut h: Hands, waits: bool, mut out: mac.Out<dictate.Msg, J
 /// The windows of the pill lie above all others and go along to every space, also over a full screen
 /// app. They are shown once they do.
 priv fn Hands.keep_pills(mut h: Hands, s: dictate.State, w: world.World, host: |dictate.Win| -> u64, mut out: mac.Out<dictate.Msg, Job>) needs { Loop } {
-    if !s.is_up() { h.dressed.clear(); return }
-    let (here, all) = hosts_of(w, host)
+    if !s.is_up() { h.dressed.clear(); h.rounds = 0; return }
+    let here = hosts_of(w, host)
+    let all = is_all(here, h.dressed, w.displays.len())
     for one in here {
         if h.dressed.contains(one) { continue }
         let _ = mac_menus.set_level(one.host, mac_menus.LEVEL_STATUS)
         let _ = mac_menus.set_spaces(one.host, mac_menus.ON_ALL_SPACES | mac_menus.STATIONARY | mac_menus.NOT_IN_CYCLE | mac_menus.WITH_FULL_SCREEN)
     }
     h.dressed = here
-    if !all { out.again = true } else if !s.is_dressed() { out.heard.push(.Dressed) }
+    h.rounds += 1
+    // Without any window there is nothing to wait for in the end.
+    if !all { out.again = h.rounds < PATIENCE } else if !s.is_dressed() { out.heard.push(.Dressed) }
 }
 
-/// The windows that are there, and whether each display has one.
-fn hosts_of(w: world.World, host: |dictate.Win| -> u64) -> (Vec<Dressed>, bool) {
+/// The windows that are there.
+fn hosts_of(w: world.World, host: |dictate.Win| -> u64) -> Vec<Dressed> {
     let out: Vec<Dressed> = []
     for d in w.displays {
         let n = host(.Pill(d.id))
         if n != 0 { out.push(Dressed { display: d.id, host: n }) }
     }
-    let all = out.len() == w.displays.len()
-    (out, all)
+    out
 }
+
+/// Whether the pill has all its windows. With many others open there is no room for one on each
+/// display: then it has those that are there when no more came since the last round.
+fn is_all(here: [Dressed], before: [Dressed], displays: u64) -> bool { here.len() == displays || (!here.is_empty() && here == before) }
+
+/// So often the loop comes round at once for a window of the pill.
+priv const PATIENCE: u32 = 50
 
 /// The key with the V of ⌘V. Keyboards without one have it where it is on the US keyboard.
 priv fn paste_key() -> u16 needs { Loop, std.Unsafe } { mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V }
@@ -159,7 +169,7 @@ pub fn take(mut h: Hands, ask: dictate.Ask, _s: dictate.State, _p: prefs.Table, 
         .Finish { take } => out.jobs.push(.Finish { take, deck: h.deck })
         .ResetKey => h.reset_key()
         .RemoveFile { file } => out.jobs.push(.RemoveFile { deck: h.deck, file: file.clone() })
-        .Put { text } => if stand_in_line(h.line, Words { text: text.clone(), paste: paste_key() }) { out.long.push(.Put { line: h.line }) }
+        .Put { text } => if stand_in_line(h.line, Words { text: text.clone(), paste: paste_key(), goal: mac_windows.goal() }) { out.long.push(.Put { line: h.line }) }
         .StartHelper { child } => out.jobs.push(.StartHelper { child, mouth: h.mouth, program: h.program.clone() })
         .SendHelper { child, line } => out.jobs.push(.TellHelper { child, mouth: h.mouth, line: line.clone() })
         .StopHelper { child } => out.jobs.push(.StopHelper { child, mouth: h.mouth })

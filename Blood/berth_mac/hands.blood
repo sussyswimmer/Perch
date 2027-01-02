@@ -1,0 +1,153 @@
+/// What the docks of the other displays do through macOS: the place of each window among the others, the
+/// part of it that takes clicks, the slide over the edge, and the files that are held over it. It also hears
+/// that Perch was opened again.
+///
+/// The app calls `start` once, `keep` after every turn of the windows, `take` for each `.Slide`, `note` for
+/// each note with this feature's number on it, and `end` before Perch quits. Nothing here is for a worker,
+/// so `jobs` and `long` stay empty.
+namespace berth_mac
+
+pub layer Loop = { mac_menus.All, Copies, Openings }
+
+/// The mark of the note that a slide has ended.
+const SLID: u32 = 1
+/// Perch was opened again.
+const OPENED: u32 = 2
+/// AppKit has finished launching.
+const LAUNCHED: u32 = 3
+/// From here on a mark is the number of a window that files are dragged over.
+const DROPS: u32 = 0x1000
+
+/// The window of a display that has its level and hears of drags.
+struct Pane {
+    display: u32, host: u64
+    /// Its own number, for the notes of the files dragged over it.
+    number: u32
+    drops: Option<mac_menus.DropSpot> = Option.None
+    /// What was said last about whether files may be let go.
+    takes: bool = false
+    /// It was turned away from the mouse without the help of the passage.
+    away: bool = false
+}
+
+pub struct Hands {
+    panes: Vec<Pane> = []
+    last: u32 = 0
+    /// Files are among what is held over a bar. Only the first word about a drag says it.
+    files: bool = false
+    ear: Option<Ear> = Option.None
+    launch: Option<mac_menus.Watch> = Option.None
+}
+
+/// The first window may have been open before, so the event is taken now and once more when AppKit is ready.
+pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out<berth.Msg, ()>) -> Hands needs { Loop } {
+    let ear = new_ear(door, OPENED)
+    if ear is .Some(e) { e.listen() }
+    Hands { ear, launch: .Some(mac_menus.watch_start(door.tag(LAUNCHED), door.box)) }
+}
+
+/// Brings the windows in line with what the docks say. `passage` is the one that follows the pointer for
+/// every window of the app.
+pub fn keep(
+    mut h: Hands, s: berth.State, d: dock.State, p: prefs.Table, door: mac.Door, host: |berth.Win| -> u64, passage: Option<mac_menus.Passage>
+    mut out: mac.Out<berth.Msg, ()>
+) needs { Loop } {
+    for one in h.gone(s, { win => host(win) }) {
+        if one.drops is .Some(spot) { spot.remove() }
+        if passage is .Some(net) { net.drop(one.host) }
+        h.panes.retain({ other => other.host != one.host })
+    }
+    for b in s.docks {
+        if h.pane(b.display) is .None {
+            let now = host(.Dock(b.display))
+            if now == 0 { out.again = true; continue }
+            h.dress(b.display, now, door)
+        }
+        let .Some(i) = h.panes.find_index({ one => one.display == b.display }) else { continue }
+        let at = h.panes[i].host
+        if passage is .Some(net) { let _ = net.set(at, shape(b, d, p)) }
+        else if b.hidden != h.panes[i].away && mac_menus.set_click_through(at, b.hidden) { h.panes[i].away = b.hidden }
+        if h.panes[i].takes != b.takes && h.panes[i].drops is .Some(spot) {
+            spot.allow(b.takes)
+            h.panes[i].takes = b.takes
+        }
+        // A new size or another place of the display puts a window back over the edge.
+        if b.hidden && mac_menus.alpha_of(at) == .Some(0.0) && mac_menus.frame_of(at) is .Some(f) {
+            let to = lowered(f, b.screen)
+            if to.y != f.y { let _ = mac_menus.set_frame(at, to) }
+        }
+    }
+}
+
+/// Does what the docks ask for. Every other wish of theirs is for the app.
+pub fn take(mut h: Hands, ask: berth.Ask, s: berth.State, door: mac.Door) needs { Loop } {
+    let .Slide { display, up } = ask else { return }
+    let .Some(b) = s.on(display) else { return }
+    let .Some(one) = h.pane(display) else { return }
+    let .Some(f) = mac_menus.frame_of(one.host) else { return }
+    let _ = mac_menus.glide(one.host, slide(f, b.screen, up), door.tag(SLID), door.box)
+}
+
+/// A note with this feature's number. The end of a slide needs no answer: the windows are looked at again
+/// after it, and then files find a bar that can be seen.
+pub fn note(mut h: Hands, n: mac.Note, mut out: mac.Out<berth.Msg, ()>) needs { Loop } {
+    if n.mark() == OPENED { out.heard.push(.Opened) }
+    if n.mark() == LAUNCHED && h.ear is .Some(e) { e.listen() }
+    if n.mark() >= DROPS { h.dragged(n.mark() - DROPS, mac_menus.drag_of(n), mut out) }
+}
+
+pub fn end(mut h: Hands) needs { Loop } {
+    for one in h.panes { if one.drops is .Some(spot) { spot.remove() } }
+    h.panes = []
+    if h.launch.take() is .Some(w) { w.stop() }
+    if h.ear.take() is .Some(e) { e.close() }
+}
+
+fn Hands.pane(h: Hands, display: u32) -> Option<Pane> { h.panes.find({ one => one.display == display }) }
+
+/// The windows of displays that are gone, and those that were closed and opened again.
+fn Hands.gone(h: Hands, s: berth.State, host: |berth.Win| -> u64) -> Vec<Pane> {
+    [one.clone() for one in h.panes if s.on(one.display) is .None || host(.Dock(one.display)) != one.host]
+}
+
+/// Gives a new window the place of a dock and lets files be held over it.
+priv fn Hands.dress(mut h: Hands, display: u32, host: u64, door: mac.Door) needs { Loop } {
+    let _ = mac.make_dock(host)
+    h.last = h.last % 0xFFFF + 1
+    let drops = mac_menus.take_drops(host, mac_menus.Takes {}, door.tag(DROPS + h.last), door.box)
+    if drops is .Some(spot) { spot.allow(false) }
+    h.panes.push(Pane { display, host, number: h.last, drops })
+}
+
+/// What is held or let go over the window with this number. Folders count as files here.
+fn Hands.dragged(mut h: Hands, number: u32, drag: mac_menus.Drag, mut out: mac.Out<berth.Msg, ()>) {
+    let .Some(one) = h.panes.find({ one => one.number == number }) else { return }
+    let what: dock.Msg = match drag.phase {
+        .Entered | .Moved => {
+            if drag.phase == .Entered { h.files = drag.items.any({ item => item.file != "" }) }
+            .Aimed { x: drag.x, y: drag.y, files: h.files }
+        }
+        .Left => .AimLost
+        .Dropped => .Dropped { x: drag.x, y: drag.y, files: [item.file.clone() for item in drag.items if item.file != ""], folders: [], link: "" }
+    }
+    out.heard.push(.On { display: one.display, what: move what })
+}
+
+/// The parts of the window that take the mouse. A bar below its edge has none: another display may be there.
+fn shape(b: berth.Berth, d: dock.State, p: prefs.Table) -> mac_menus.Shape {
+    if b.hidden { return mac_menus.Shape {} }
+    let .Some(m) = b.measured(d, p) else { return mac_menus.Shape {} }
+    let (a, k) = m.solid()
+    mac_menus.Shape { solid: [area(a.x, a.y, a.w, a.h)], kept: [area(k.x, k.y, k.w, k.h)], drops: mac_menus.Takes {}.kinds() }
+}
+
+fn area(x: f32, y: f32, w: f32, h: f32) -> mac_menus.Area { mac_menus.Area { x: x.to_f64(), y: y.to_f64(), width: w.to_f64(), height: h.to_f64() } }
+
+/// Where the window is while its bar is hidden: right below its own display.
+fn lowered(f: mac_menus.Area, screen: place.Rect) -> mac_menus.Area { mac_menus.Area { y: screen.y - f.height, ..f } }
+
+/// The way over the edge of the display, or below it.
+fn slide(f: mac_menus.Area, screen: place.Rect, up: bool) -> mac_menus.Glide {
+    if up { mac_menus.Glide { frame: .Some(mac_menus.Area { y: screen.y, ..f }), alpha: .Some(1.0), seconds: 0.2, ease: .Out } }
+    else { mac_menus.Glide { frame: .Some(lowered(f, screen)), alpha: .Some(0.0), seconds: 0.16, ease: .In } }
+}

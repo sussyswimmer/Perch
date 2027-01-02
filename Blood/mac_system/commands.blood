@@ -35,11 +35,11 @@ pub fn end_session(how: Ending) -> Answer needs { Scripts, Basic } {
 pub fn empty_trash() -> Answer needs { Scripts, Basic } { run_script("tell application \"Finder\" to empty trash") }
 
 /// Starts Perch again once this run has ended: a shell waits for it, then opens the bundle.
-pub fn open_after_quit(bundle: str) -> bool needs { Tasks, mac.Pipe, mac.Class, objc.Runtime, Basic, Processes } {
+pub fn open_after_quit(bundle: str) -> bool needs { Tasks, mac.Pipe, mac.Class, Basic, Processes } {
     start_and_forget("/bin/sh", ["-c", "while kill -0 \"$$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$$0\"", bundle.clone(), "${own_pid()}"])
 }
 
 /// Opens the bundle in a moment, for a Perch that is about to quit.
-pub fn open_soon(bundle: str) -> bool needs { Tasks, mac.Pipe, mac.Class, objc.Runtime, Basic } {
+pub fn open_soon(bundle: str) -> bool needs { Tasks, mac.Pipe, mac.Class, Basic } {
     start_and_forget("/bin/sh", ["-c", "sleep 0.6; /usr/bin/open \"$$0\"", bundle.clone()])
 }

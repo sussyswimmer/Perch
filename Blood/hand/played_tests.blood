@@ -28,10 +28,16 @@ struct Mac {
     opens: Vec<Opened> = []
     pages: bool = true
     blind: bool = false
+    /// So many pictures are taken, and then the windows of password managers are not found any more.
+    safe: u64 = 1000
     wakes: bool = false
 
     /// True while the person writes; it ends at this time.
     waits_until: f64 = 0.0
+    /// While the request waited for its turn, the person began to write, for so many seconds. At the first
+    /// turn, or at a later one.
+    writes_at_turn: f64 = 0.0
+    turns_before: u64 = 0
     words: Vec<str> = []
     /// Said while a question stands.
     words_at_question: str = ""
@@ -41,12 +47,19 @@ struct Mac {
 
     /// The person stops it when a line beginning with this is written, or at this time.
     stop_on: str = ""
+    /// Whether the request has the mouse and the keys for itself, and what it did wrong with that.
+    turn: bool = false
+    wrong: Vec<str> = []
     stop_at: f64 = 0.0
     stopped: bool = false
 }
 
 fn Mac.note(mut m: Mac, line: str) {
     m.log.push(line.clone())
+    // Nothing of Perch may type into a step, and nothing waits while the person reads a question.
+    if is_deed(line) && !line.starts_with("up ") && !m.turn { m.wrong.push("out of turn: $line") }
+    if is_deed(line) && !line.starts_with("up ") && m.now < m.waits_until { m.wrong.push("while the person writes: $line") }
+    if m.turn && (line.starts_with("confirm ") || line.starts_with("answer ")) { m.wrong.push("kept the turn: $line") }
     if m.stop_on != "" && line.starts_with(m.stop_on) { m.stopped = true }
 }
 
@@ -100,6 +113,8 @@ layer Machine.Played(mac: std.sync.Shared<std.sync.Mutex<Mac>>): Machine {
     fn picture(display: u32, part: Option<swoop.Area>, size: Size) -> Taken {
         let blind = mac.with_mutex { mut m => { m.note(if part is .Some(_) { "look closer" } else { "look $display" }); m.blind } }
         if blind { return .NotTaken }
+        let lost: bool = mac.with_mutex { mut m => { let over = m.safe == 0; if !over { m.safe -= 1 }; over } }
+        if lost { return .NotSafe }
         let (width, height): (i64, i64) = match size { .Exact { width, height } => (width, height), .Within(_) => (400, 300) }
         .Made(swoop.Picture { jpeg: [1u8, 2u8, 3u8], width, height })
     }
@@ -107,6 +122,8 @@ layer Machine.Played(mac: std.sync.Shared<std.sync.Mutex<Mac>>): Machine {
     fn close_folder() -> bool { mac.with_mutex { mut m => { let was = m.folder; if was { m.note("close folder") }; m.folder = false; was } } }
     fn hide_launcher() -> bool { mac.with_mutex { mut m => { let was = m.launcher; if was { m.note("hide launcher") }; m.launcher = false; was } } }
     fn owner(code: u16, mods: swoop.Mods) -> Option<str> { mac.with_mutex { mut m => m.owner.clone() } }
+    fn take_turn() -> bool { mac.with_mutex { mut m => { if m.turn { m.wrong.push("took the turn twice") }; if !m.is_stopped() { m.turn = true }; if m.turns_before > 0 { m.turns_before -= 1 } else if m.writes_at_turn > 0.0 { m.waits_until = m.now + m.writes_at_turn; m.writes_at_turn = 0.0 }; m.turn } } }
+    fn give_turn() { mac.with_mutex { mut m => { if !m.turn { m.wrong.push("gave what it had not") }; m.turn = false } } }
     fn pointer() -> swoop.Spot { mac.with_mutex { mut m => m.pointer } }
     fn point(at: swoop.Spot) { mac.with_mutex { mut m => m.note("ring ${at_words(at)}") } }
     fn aside(on: bool) { mac.with_mutex { mut m => m.note(if on { "aside" } else { "back" }) } }
@@ -143,7 +160,11 @@ fn place_of(log: [str], start: str) -> u64 {
 /// Lines that are a deed: they change something on the Mac.
 fn is_deed(line: str) -> bool { ["down", "up", "drag", "scroll", "press", "key", "insert", "page", "open"].any({ word => line.starts_with("$word ") }) }
 
-fn Came.deeds(c: Came) -> str { std.text.join([line.clone() for line in c.log if is_deed(line)], ", ") }
+/// What was done, or what was wrong about whose turn it was.
+fn Came.deeds(c: Came) -> str {
+    if c.mac.turn { return "the turn was never given back" }
+    std.text.join(if c.mac.wrong.is_empty() { [line.clone() for line in c.log if is_deed(line)] } else { c.mac.wrong.clone() }, ", ")
+}
 fn Came.questions(c: Came) -> Vec<str> { [line.clone() for line in c.log if line.starts_with("confirm ") || line.starts_with("answer ")] }
 /// Whether the model was told this.
 fn Came.told(c: Came, text: str) -> bool { c.messages.any({ m => m.contains(text) }) }

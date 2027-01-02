@@ -21,7 +21,6 @@ Package {
     ffi: Ffi {
         symbols: [
             "NSCursor", "crosshairCursor", "push", "pop", "NSEvent", "mouseLocation", "NSBundle", "mainBundle", "bundlePath",
-            "NSApplication", "sharedApplication", "postEvent:atStart:",
         ]
         macos: Link { frameworks: ["AppKit"] }
     }

@@ -1,0 +1,201 @@
+/// What the switcher, the dictation and the pictures from the phone have to do with the rest of Perch.
+namespace core
+
+priv fn bench() -> State needs { layout.Ids } {
+    let s = with_tiles([piece("clock", .DigitalClock)])
+    s.world.apps = [world.App { pid: 7, name: "Notes", bundle_id: "com.apple.Notes", path: "/A/Notes.app" }, world.App { pid: 8, name: "Maps", path: "/A/Maps.app" }]
+    s.world.front = 7
+    s.say(.News(.Apps))
+    s.asks = []
+    s
+}
+
+fn State.wins(s: State) -> Vec<Win> {
+    let sh = runner.Shell.new<Win, Msg>()
+    shell(s, mut sh)
+    [one.id for one in sh.items]
+}
+
+fn State.takes(mut s: State) -> Vec<Ask> { std.mem.replace(mut s.asks, []) }
+
+/// Time goes on, and what is due comes.
+priv fn State.later(mut s: State, seconds: f64, move m: Msg) needs { layout.Ids } { s.world.here.now = s.world.now() + seconds; s.say(move m) }
+
+priv fn entry(n: u32, app: str) -> switcher.Entry {
+    switcher.Entry { id: "w${n}", window: .Some(n), pid: n.to_i32(), app: app.clone(), title: "Window ${n}", frame: place.Rect { w: 1440.0, h: 900.0 } }
+}
+
+/// ⌘ Tab, held until the list is on the screen.
+priv fn State.held(mut s: State) needs { layout.Ids } {
+    s.say(.Switcher(.Began { session: 1, backwards: false }))
+    let turn = 0u64
+    for one in s.takes() { if one is .Switcher(.Scan { turn: t, .. }) { turn = t } }
+    s.say(.Switcher(.Found(switcher.Found { turn, entries: [entry(7, "Notes"), entry(8, "Maps")], see: true, front: 7, area: .Some(s.world.displays[0].visible) })))
+    s.later(0.3, .Switcher(.Due))
+}
+
+test "the list of windows opens over everything, and a lost key-up does not leave it open" {
+    provide { Counting } {
+        let s = bench()
+        assert !s.wins().contains(.Switcher(.Panel))
+        s.held()
+        assert s.wins().contains(.Switcher(.Panel)) && s.timers().contains("switcher hold")
+        s.asks = []
+        s.redraw = false
+        s.say(.Switcher(.Hold))
+        // Looking at the key draws nothing again.
+        assert s.takes() == [Ask.Switcher(.Hold)] && !s.redraw
+        s.say(.Switcher(.Released))
+        let after = s.takes()
+        assert after.contains(.Switcher(.Finish { session: 1 })) && after.any({ a => a is .Switcher(.Bring(e)) && e.id == "w8" })
+        assert !s.switcher.is_open() && !s.timers().contains("switcher hold")
+    }
+}
+
+test "the pictures of the windows are kept while the list is there" {
+    provide { Counting } {
+        let s = bench()
+        s.held()
+        let turn = 0u64
+        for one in s.takes() { if one is .Switcher(.Pictures { turn: t, .. }) { turn = t } }
+        s.say(.Switcher(.Taken { turn, window: 8, picture: world.Held { number: 5, serial: 1 } }))
+        assert [1u32 for (win, _) in wanted(s) if win == .Switcher(.Panel)].len() == 1
+        s.say(.Set(prefs.turn(prefs.SWITCHER, false)))
+        assert !s.wins().contains(.Switcher(.Panel)) && !wanted(s).any({ one => one.0 == .Switcher(.Panel) })
+    }
+}
+
+/// Dictation that may begin.
+priv fn State.can_speak(mut s: State) needs { layout.Ids } {
+    s.say(.Set(prefs.turn(prefs.DICTATION_ENABLED, true)))
+    s.say(.Dictate(.SwitchedOn(dictate.Stand { installed: true, trusted: true, microphone: .Allowed })))
+    s.asks = []
+}
+
+/// The key is down, and the pill is there.
+priv fn State.speaks(mut s: State) needs { layout.Ids } {
+    s.say(.Dictate(.Key { key: .Pressed, microphone: .Allowed }))
+    s.later(0.5, .Dictate(.Tick))
+}
+
+priv fn State.pills(s: State) -> u64 { [1u32 for w in s.wins() if w is .Dictate(_)].len() }
+
+test "while a person speaks only the pills are drawn again" {
+    provide { Counting } {
+        let s = bench()
+        s.world.displays.push(place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1440.0, h: 900.0 }, visible: place.Rect { x: 1440.0, w: 1440.0, h: 900.0 } })
+        s.can_speak()
+        s.speaks()
+        assert s.pills() == 2 && s.timers().contains("dictation beat")
+        s.redraw = false
+        s.stirred = []
+        s.say(.Dictate(.Beat))
+        s.say(.Dictate(.Loud(0.4)))
+        assert !s.redraw && s.stirred.contains(.Dictate(.Pill(1))) && s.stirred.contains(.Dictate(.Pill(2)))
+    }
+}
+
+test "an arrival on the small screen draws only the settings again" {
+    provide { Counting } {
+        let s = bench()
+        s.say(.Dock(.Settings { pane: "portal" }))
+        s.say(.Carrier(.Replay))
+        assert s.timers().any({ name => name.starts_with("portal plays") })
+        s.redraw = false
+        s.stirred = []
+        s.later(0.1, .Carrier(.Tick))
+        assert !s.redraw && s.stirred == [Win.Settings(.Window)]
+    }
+}
+
+test "what is switched off has no window and no timer" {
+    provide { Counting } {
+        let s = bench()
+        s.say(.Set(prefs.turn(prefs.SWITCHER, false)))
+        s.say(.Switcher(.Began { session: 1, backwards: false }))
+        s.speaks()
+        s.say(.Carrier(.Pane { id: "" }))
+        assert !s.wins().any({ w => w is .Switcher(_) | .Dictate(_) })
+        assert !s.timers().any({ name => name.starts_with("switcher") || name.starts_with("dictation") || name.starts_with("portal") || name.starts_with("wheel") || name.starts_with("arrival") })
+        // The keys of ⌘ Tab are given back, and nothing records or serves.
+        let asks = s.takes()
+        assert asks.contains(.Switcher(.Finish { session: 1 }))
+        assert !asks.any({ a => a is .Dictate(.Record { .. }) | .Carrier(.Listen { .. }) })
+    }
+}
+
+test "the settings tell a feature when its page is in sight" {
+    provide { Counting } {
+        let s = bench()
+        s.say(.Set(prefs.turn(prefs.DICTATION_ENABLED, true)))
+        s.say(.Dock(.Settings { pane: "windows" }))
+        assert s.timers().contains("switcher permissions") && !s.dictate.sight
+        s.say(.Dock(.Settings { pane: "dictation" }))
+        assert s.timers().contains("dictation look") && !s.timers().contains("switcher permissions")
+        s.say(.Dock(.Settings { pane: "portal" }))
+        assert s.carrier.pane == "portal" && !s.dictate.sight
+        s.say(.Settings(.Close))
+        assert s.carrier.pane == "" && !s.timers().any({ name => name.starts_with("switcher") || name.starts_with("dictation") })
+    }
+}
+
+test "each page of the three is in the settings" {
+    provide { Counting } {
+        let s = bench()
+        for (pane, words) in [("windows", "Tab"), ("dictation", "Dictation"), ("carrier", "Shortcut"), ("portal", "Screen"), ("wheel", "wheel")] {
+            s.say(.Dock(.Settings { pane: pane.clone() }))
+            assert s.reads(.Settings(.Window), 900.0, 640.0, words)
+        }
+    }
+}
+
+test "pictures from a phone are taken only while it is switched on, and never after Perch" {
+    provide { Counting } {
+        let s = bench()
+        assert !s.takes().any({ a => a is .Carrier(.Listen { .. }) })
+        s.say(.Set(prefs.turn(prefs.CARRIER_ENABLED, true)))
+        assert s.takes().contains(.Carrier(.Key))
+        // The key is a setting, and with it there the server is started.
+        s.say(.Carrier(.Key { key: "0123456789abcdef0123456789abcdef" }))
+        assert s.takes().any({ a => a is .Carrier(.Names { .. }) })
+        s.say(.Carrier(.Names(carrier.Names { shown: "A Mac" })))
+        assert s.takes().any({ a => a is .Carrier(.Listen { .. }) })
+        s.say(.Set(prefs.turn(prefs.CARRIER_ENABLED, false)))
+        assert s.takes().contains(.Carrier(.Hush))
+    }
+}
+
+/// The window that is left when there is room for one of the two.
+priv fn State.stays(s: State, one: Win, other: Win) -> Win {
+    let sh = runner.Shell.new<Win, Msg>()
+    for w in [one, other] { sh.window_with(w, "Perch", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: 10.0, h: 10.0 }, origin: .None } }) }
+    s.make_room(mut sh, 1)
+    sh.items[0].id
+}
+
+test "a list of windows that waits unseen gives its window back before anything that is seen" {
+    provide { Counting } {
+        let s = bench()
+        s.held()
+        assert s.stays(.Hover(.Card), .Switcher(.Panel)) == .Switcher(.Panel)
+        s.say(.Switcher(.Released))
+        // It is kept for the next time, and nobody sees it.
+        assert s.wins().contains(.Switcher(.Panel)) && !s.switcher.shown
+        for seen in [Win.Hover(.Card), .Popover, .Folders(.Sheet), .Library(.Panel), .Launcher(.Launcher)] {
+            assert s.stays(.Switcher(.Panel), seen) == seen
+        }
+    }
+}
+
+test "there is room for every window, and the pills take what is left" {
+    provide { Counting } {
+        let s = bench()
+        s.can_speak()
+        s.held()
+        s.speaks()
+        for id in 2..12 { s.world.displays.push(place.Display { id: id.to_u32(), frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { w: 1440.0, h: 900.0 } }) }
+        let all = s.wins()
+        assert all.len() == MOST_WINDOWS && all.contains(.Switcher(.Panel)) && all.contains(.Dock)
+        assert s.pills() > 0
+    }
+}

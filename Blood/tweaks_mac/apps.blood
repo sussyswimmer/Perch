@@ -1,0 +1,90 @@
+/// What apps are asked for: to quit, to hide, for their settings, and what they have on a key. On workers.
+namespace tweaks_mac
+
+fn leave(apps: [tweaks.Leave]) needs { Work } {
+    for a in apps { let _ = if a.hide { mac_windows.hide_app(a.pid, true) } else { mac_windows.quit_app(a.pid) } }
+}
+
+fn in_use() -> tweaks.Msg needs { Work } { .InUse { camera: mac_sound.camera_in_use(), listening: mac_sound.mic_pids() } }
+
+/// The names and places of apps, for the lists of the settings. What is not on this Mac keeps its id.
+fn named(ids: [str]) -> Vec<tweaks.Named> needs { Work } { mac.pooled() { [named_one(id) for id in ids] } }
+
+priv fn named_one(id: str) -> tweaks.Named needs { Work } {
+    let path = mac_windows.path_of_app(id)
+    tweaks.Named { id: id.clone(), name: if path == "" { id.clone() } else { mac.shown_name(path) }, path }
+}
+
+/// An app that was chosen in a panel. None for a folder that only ends like an app.
+fn app_at(path: str) -> Option<tweaks.Named> needs { Work } {
+    mac.pooled() {
+        let id = mac.bundle_id_of(path)
+        if id == "" { .None } else { .Some(tweaks.Named { id, name: mac.shown_name(path), path: path.clone() }) }
+    }
+}
+
+// MARK: Settings and permissions
+
+priv const DEFAULTS: str = "/usr/bin/defaults"
+/// An app writes its settings as it quits, so it has a moment to finish first.
+priv const LAST_WORDS: u32 = 1_200_000
+
+fn export_settings(app: tweaks.Named, file: str, tell: |move tweaks.Msg|) needs { Work } {
+    let done = mac_system.run(DEFAULTS, ["export", app.id.clone(), file.clone()]).status == 0
+    let own = mac.pooled() { mac.is_there("${app.path}/Contents/Frameworks/Electron Framework.framework") }
+    told(.Exported { app: app.name.clone(), file: file.clone(), own_files: own }, done, tell)
+}
+
+fn import_settings(app: tweaks.Named, file: str, tell: |move tweaks.Msg|) needs { Work } {
+    let pid = open_app(app.id)
+    if pid != 0 {
+        let _ = mac_windows.quit_app(pid)
+        let _ = mac_input.Threads.rest(LAST_WORDS)
+    }
+    told(.Imported { app: app.name.clone() }, mac_system.run(DEFAULTS, ["import", app.id.clone(), file.clone()]).status == 0, tell)
+}
+
+fn reset_permissions(app: tweaks.Named, tell: |move tweaks.Msg|) needs { Work } {
+    told(.Reset { app: app.name.clone() }, mac_system.run("/usr/bin/tccutil", ["reset", "All", app.id.clone()]).status == 0, tell)
+}
+
+priv fn told(c: tweaks.Change, done: bool, tell: |move tweaks.Msg|) { tell(.Told { notice: tweaks.change_notice(c, done), seconds: 3.5 }) }
+
+// MARK: Disk images
+
+/// The license sheet of a disk image comes from a small agent of macOS. Its default button is Agree.
+fn agree_to_license() needs { Work } {
+    for a in mac_windows.all_apps() {
+        if tweaks.shows_licenses(a.bundle_id, a.name) { agree_in(a.pid); return }
+    }
+}
+
+priv fn agree_in(pid: i32) needs { Work } {
+    for w in mac_windows.windows_of(pid, 0.3) {
+        let buttons = w.all_at("AXChildren").count({ e => (e.text_at("AXRole") ?? "") == "AXButton" })
+        let agree = w.one_at("AXDefaultButton")
+        if agree is .Some(button) && tweaks.is_license(buttons, true) { let _ = button.press() }
+    }
+}
+
+// MARK: The inspector
+
+/// How many apps are named, and how long in nanoseconds the search may take.
+priv const USERS: u64 = 30
+priv const SEARCH: u64 = 4_000_000_000
+
+/// The open apps that have a menu item on these keys, as "App: Menu Item". Asks each of them in turn, until
+/// another combination is looked for.
+fn users_of(combo: launcher.Combo, key: Option<str>, halt: mac.Halt) -> Vec<str> needs { Work } {
+    let out: Vec<str> = []
+    if !mac_windows.is_trusted() { return out }
+    let me = mac_system.own_pid()
+    let ends = std.sys.Clock.now() + SEARCH
+    for a in mac_windows.all_apps() {
+        if a.kind != .Regular || a.pid == me { continue }
+        if halt.is_raised() || out.len() >= USERS || std.sys.Clock.now() >= ends { break }
+        let found = mac.pooled() { mac_windows.command_on_keys(a.pid, combo.code, combo.mods, key, ends) }
+        if found is .Some(title) { out.push("${if a.name == "" { "An app" } else { a.name }}: $title") }
+    }
+    out
+}

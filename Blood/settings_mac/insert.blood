@@ -2,8 +2,8 @@
 namespace settings_mac
 
 /// A snippet on its way. `id` is a new id for the place in it that asks for one, and `paste` the key with
-/// the v while ⌘ is down.
-pub struct Placing { text: str, here: almanac.Here, id: str, paste: u16 }
+/// the v while ⌘ is down. `goal` is the app it is meant for.
+pub struct Placing { text: str, here: almanac.Here, id: str, paste: u16, goal: i32 }
 
 /// The snippets that were asked for. One goes in at a time, in order: the keys of two would mix, and the
 /// second would keep the text of the first as the person's clipboard. They lie in a box that the loop
@@ -108,6 +108,8 @@ enum Placed {
     Done
     /// Only copied. The count of the clipboard tells the history that nobody copied it by hand.
     Copied { count: i64 }
+    /// Only copied too, as another app came to the front.
+    GoneOn { count: i64 }
     Left
 }
 
@@ -119,6 +121,7 @@ fn words_on(placed: Placed) -> Vec<settings.Msg> {
             .Ask(.Publish(.OwnCopy(count)))
             .Ask(world.tell("settings", "doc.on.clipboard", "Copied the snippet", "Press ⌘V. Typing it needs Accessibility"))
         ]
+        .GoneOn { count } => [.Ask(.Publish(.OwnCopy(count))), .Ask(world.left_on_clipboard("settings"))]
         // One sentence on the two lines of a notice.
         .Left => [.Ask(world.tell("settings", "doc.on.clipboard", "The clipboard is too large to put back,", "so the snippet was not inserted"))]
     }
@@ -152,6 +155,7 @@ fn put_in(one: Placing, line: u64) -> Placed needs { Work } {
     let full = launcher.expand(one.text, one.here, || one.id.clone(), || mac_screen.board_text(.Clipboard) ?? "")
     if !trusted { return .Copied { count: mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: [] }) ?? 0 } }
     std.sys.Clock.sleep(std.time.millis(12))
+    if mac_windows.is_gone_from(one.goal) { return .GoneOn { count: mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: [] }) ?? 0 } }
     if !set_out(line) { return .Done }
     let placed = put_now(full, one.paste)
     arrive(line)

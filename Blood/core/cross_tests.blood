@@ -136,7 +136,7 @@ test "the full-screen player closes the card it was opened from" {
     }
 }
 
-priv fn State.timers(s: State) -> Vec<str> {
+fn State.timers(s: State) -> Vec<str> {
     let sh = runner.Shell.new<Win, Msg>()
     shell(s, mut sh)
     [std.text.from_utf8(sh.name_bytes[one.name_off..one.name_off + one.name_len].to_vec()) ?? "" for one in sh.everies]

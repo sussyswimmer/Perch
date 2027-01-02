@@ -62,3 +62,6 @@ pub enum MediaAct { Toggle, Next, Back, Seek(f64), Volume(f64), Shuffle, Repeat,
 pub fn tell(source: str, symbol: str, title: str, detail: str = "") -> Ask {
     .Tell { source: source.clone(), symbol: symbol.clone(), title: title.clone(), detail: detail.clone(), seconds: 3.0 }
 }
+
+/// Says that a text was left on the clipboard because the person went on to another app before it could go in.
+pub fn left_on_clipboard(source: str) -> Ask { tell(source, "doc.on.clipboard", "Copied, not pasted", "Another app came to the front. Press ⌘V") }

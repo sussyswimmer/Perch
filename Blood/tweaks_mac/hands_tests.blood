@@ -1,0 +1,226 @@
+/// What the hands make of keys and words, and on a Mac what they do there.
+namespace tweaks_mac
+
+test "the tap asks only for what a setting needs" {
+    let keys = mac.mask([mac.KEY_DOWN, mac.KEY_UP])
+    let wheel = mac.mask([mac.OTHER_DOWN, mac.OTHER_UP])
+    assert events_of(tweaks.KeyRules {}) == 0
+    assert events_of(tweaks.KeyRules { cut: true }) == keys
+    assert events_of(tweaks.KeyRules { safari: true }) == keys
+    assert events_of(tweaks.KeyRules { middle_click: true }) == wheel
+    assert events_of(tweaks.KeyRules { esc_up: true, middle_click: true }) == keys | wheel
+}
+
+test "only keys and the wheel's own click reach the rules" {
+    let e = mac_input.Event { kind: 0, code: 7, flags: tweaks.COMMAND, again: true, x: 40.0, y: 60.0, button: 2 }
+    assert press_of(mac.KEY_DOWN, e) == .Some(.Down { code: 7, flags: tweaks.COMMAND, again: true })
+    assert press_of(mac.KEY_UP, e) == .Some(.Up { code: 7 })
+    assert press_of(mac.OTHER_DOWN, e) == .Some(.WheelDown { x: 40.0, y: 60.0 }) && press_of(mac.OTHER_UP, e) == .Some(.WheelUp)
+    assert press_of(mac.OTHER_DOWN, mac_input.Event { button: 3, ..e.clone() }) is .None && press_of(mac.LEFT_DOWN, e) is .None
+}
+
+test "the modifiers of a key become those of a hot key" {
+    assert carbon_of(0) == 0 && carbon_of(mac_input.COMMAND) == launcher.COMMAND
+    assert carbon_of(mac_input.SHIFT | mac_input.OPTION | mac_input.CONTROL) == launcher.SHIFT | launcher.OPTION | launcher.CONTROL
+}
+
+test "the letters follow the keyboard, and stay where they are on a US one without an answer" {
+    assert finder_letters([]) == tweaks.Letters {}
+    let keys: Vec<str> = [if i == 3 { "X" } else { "" } for i in 0..50]
+    assert finder_letters(keys) == tweaks.Letters { x: 3 }
+}
+
+test "the app around a program" {
+    assert app_around("/Applications/Perch.app/Contents/MacOS/Perch") == "/Applications/Perch.app"
+    assert app_around("/usr/local/bin/perch") == "" && app_around("") == ""
+}
+
+test "every setting comes through the two halves as it was" {
+    for v in [tweaks.Value.Flag { on: true }, .Whole { value: -3 }, .Number { value: 0.25 }, .Word { text: "a \"b\"" }, .Words { texts: ["x", "y"] }] { assert value_of(setting_of(v)) == v }
+}
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+/// What the app gives the workers and the loop, with the helpers of `mac_windows` in place of the service they stand for.
+priv layer Both = {
+    mac_menus.All, mac_input.All, mac_windows.All, mac_windows.Helpers, mac_screen.Work, mac_sound.All, mac_system.All, mac.Kinds
+    Body, NoWindows
+}
+
+/// A folder of this test only.
+priv fn empty_folder(name: str) -> str needs { std.sys.Fs } {
+    let folder = "/tmp/perch-tweaks-$name"
+    std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    std.sys.Fs.make_dir_all(folder) catch { _ => {} }
+    folder
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => {} } }
+priv fn text_of(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "-" } }
+
+/// The settings of a program that does not exist, and no program to restart.
+priv fn wish(id: str, key: str, value: tweaks.Value) -> tweaks.Wish { tweaks.Wish { id: id.clone(), domain: "dev.perch.tests.tweaks", key: key.clone(), value: value.clone() } }
+
+@target(os: "macos")
+test "a Mac holds a setting, gives back what was there, and holds nothing after the end" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let folder = empty_folder("keeper")
+        let (old, new) = (wish("a", "was", .Word { text: "before" }), wish("b", "missing", .Flag { on: true }))
+        let _ = mac_system.write_setting(old.domain, old.key, .Some(.Whole { value: 7 }), false)
+        let _ = mac_system.write_setting(new.domain, new.key, .None, false)
+        let kept = boxed<Kept>(Kept { folder: folder.clone() })
+        settle(kept, [old.clone(), new.clone()])
+        assert mac_system.stored_setting(old.domain, old.key, false) == .Known { value: .Word { text: "before" } }
+        assert mac_system.stored_setting(new.domain, new.key, false) == .Known { value: .Flag { on: true } }
+        assert text_of("$folder/defaults-restore.json") != "-"
+        // One switch goes off: only its setting goes back.
+        settle(kept, [new.clone()])
+        assert mac_system.stored_setting(old.domain, old.key, false) == .Known { value: .Whole { value: 7 } }
+        assert mac_system.stored_setting(new.domain, new.key, false) == .Known { value: .Flag { on: true } }
+        give_back(kept)
+        assert mac_system.stored_setting(new.domain, new.key, false) == .Nothing
+        settle(kept, [new.clone()])
+        assert mac_system.stored_setting(new.domain, new.key, false) == .Nothing
+        let _ = mac_system.write_setting(old.domain, old.key, .None, false)
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    }
+}
+
+@target(os: "macos")
+test "a Mac: no new or moved file takes the place of another" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let folder = empty_folder("files")
+        put("$folder/note.txt", "old")
+        assert !write_new("$folder/note.txt", std.bytes.of_str("new")) && text_of("$folder/note.txt") == "old"
+        let free = free_in(folder, "note.txt")
+        assert free != "$folder/note.txt" && write_new(free, std.bytes.of_str("new")) && text_of(free) == "new"
+
+        std.sys.Fs.make_dir_all("$folder/in") catch { _ => {} }
+        put("$folder/in/note.txt", "there")
+        move_in("$folder/note.txt", "$folder/in")
+        assert text_of("$folder/in/note.txt") == "there" && text_of("$folder/note.txt") == "-"
+        assert names_in("$folder/in") is .Some(names) && names.len() == 2
+        // A folder that is gone takes nothing: the file stays where it is.
+        put("$folder/stays.txt", "here")
+        move_in("$folder/stays.txt", "$folder/none")
+        assert text_of("$folder/stays.txt") == "here" && names_in("$folder/none") is .None
+        // Nothing here is a day old.
+        put_away(folder, 1.0)
+        assert text_of("$folder/stays.txt") == "here"
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    }
+}
+
+@target(os: "macos")
+test "a Mac waits until a new file holds still, and forgets one that went away" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let folder = empty_folder("settle")
+        put("$folder/a.zip", "a")
+        let box = boxed<Settling>(Settling {})
+        assert wait_for(box, "a.zip") && !wait_for(box, "gone.zip")
+        let told: Vec<tweaks.Msg> = []
+        settle_files(box, folder, { move m => told.push(move m) })
+        assert told.len() == 1 && told[0] is .Arrived { name, airdrop } && name == "a.zip" && !airdrop
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    }
+}
+
+@target(os: "macos")
+test "a Mac tells of a new file in the folder until nobody wants to hear of it" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let folder = empty_folder("ears")
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let ears = boxed<Ears>(Ears { wants_folder: true })
+        listen(ears, folder, door)
+        assert !is_deaf(ears) && next_mark(box) == .Some(DOWNLOADS)
+        put("$folder/new", "x")
+        assert next_mark(box) == .Some(DOWNLOADS)
+        end_old(ears, true)
+        assert surely<Ears, bool>(ears, { mut e => e.folder is .None && e.finder is .None }) == .Some(true)
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    }
+}
+
+/// The mark of the next note, waited for at most four seconds.
+priv fn next_mark(box: mac.Inbox) -> Option<u32> needs { mac.Pipe, mac.Queue, std.Unsafe } {
+    for _ in 0..200 {
+        if box.take() is .Some(n) { return .Some(n.mark()) }
+        mac.let_run(0.02)
+    }
+    .None
+}
+
+@target(os: "macos")
+test "a Mac: a demo touches nothing, and leaves the record of a Perch that runs beside it" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let folder = empty_folder("demo")
+        put("$folder/defaults-restore.json", "[]")
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let (p, w, s) = (prefs.Table.new(), world.World.new(1000.0), tweaks.State { started: true })
+        p.set_flag(prefs.FINDER_NEW_FILE, true)
+        w.dir = folder.clone()
+        w.demo = true
+        let out = mac.Out.new<tweaks.Msg, Job>()
+        let h = start(p, w, door, mut out)
+        keep(mut h, s, p, w, door, { _win => 0 }, mut out)
+        assert out.jobs.is_empty() && out.long.is_empty() && h.requests is .None && h.line is .None && h.wishes is .None
+        end(mut h, s)
+        assert text_of("$folder/defaults-restore.json") == "[]"
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    }
+}
+
+/// Every switch is off and the folders are its own, so nothing of this Mac is changed.
+@target(os: "macos")
+test "a Mac answers, nothing listens while everything is off, and the end lets go" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let folder = empty_folder("hands")
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 9 }
+        let (p, w, s) = (prefs.Table.new(), world.World.new(1000.0), tweaks.State { started: true })
+        w.dir = folder.clone()
+        w.home = folder.clone()
+        let out = mac.Out.new<tweaks.Msg, Job>()
+        let h = start(p, w, door, mut out)
+        assert out.heard[0] is .Here { me } && me == mac_system.own_pid()
+        let .May(may) = out.heard[1].clone() else { assert false; return }
+        s.may = may
+        keep(mut h, s, p, w, door, { _win => 0 }, mut out)
+        assert h.line is .None && h.watch is .None && h.pads is .None && h.requests is .None && h.recorder is .None
+        // At once again there is nothing to do.
+        let jobs = out.jobs.len()
+        keep(mut h, s, p, w, door, { _win => 0 }, mut out)
+        assert out.jobs.len() == jobs && out.long.is_empty() && !out.again
+
+        take(mut h, .Do(.Use), s, p, w, door, { _win => 0 }, mut out)
+        take(mut h, .Do(.Names(["com.apple.finder", "com.example.gone"])), s, p, w, door, { _win => 0 }, mut out)
+        take(mut h, .Do(.FindUsers { serial: 3, combo: launcher.Combo { code: 49, mods: launcher.COMMAND } }), s, p, w, door, { _win => 0 }, mut out)
+        assert out.long.len() == 1
+        // Another question ends the one before, whose answer nobody waits for any more.
+        take(mut h, .Do(.FindUsers { serial: 4, combo: launcher.Combo { code: 49, mods: launcher.COMMAND } }), s, p, w, door, { _win => 0 }, mut out)
+        let told: Vec<tweaks.Msg> = []
+        for j in out.jobs { work(j, door, { move m => told.push(move m) }) }
+        for j in out.long { work(j, door, { move m => told.push(move m) }) }
+        assert told.any({ m => m is .InUse { .. } }) && told.any({ m => m is .Caps(_) })
+        assert told.any({ m => m is .Names(all) && all.len() == 1 && all[0].id == "com.apple.finder" && all[0].name != "" })
+        assert !told.any({ m => m is .Users { serial, .. } && serial == 3 }) && told.any({ m => m is .Users { serial, .. } && serial == 4 })
+        end(mut h, s)
+        assert h.line is .None && h.watch is .None
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    }
+}

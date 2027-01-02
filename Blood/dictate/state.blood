@@ -101,6 +101,8 @@ pub enum Msg {
     Onward { trust: bool }
     /// The screen is locked, or another person uses the Mac.
     Away
+    /// Another app came to the front before the words could go in. The clipboard has them, with this count.
+    LeftOnClipboard { count: i64 }
     NotStarted { take: u64, why: str }
     /// How loud the microphone is now, as the recorder counts it.
     Loud(f64)

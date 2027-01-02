@@ -2,8 +2,8 @@
 /// shortcut or the launcher asks for. Settings sends its snippets here too.
 namespace clips_mac
 
-/// A text on its way. `key` is the one with the V of ⌘V.
-struct Placing { text: str, here: almanac.Here, key: u16, from: From }
+/// A text on its way. `key` is the one with the V of ⌘V, and `goal` the app it is meant for.
+struct Placing { text: str, here: almanac.Here, key: u16, goal: i32, from: From }
 
 enum From {
     /// The text takes the place of its trigger, which the app has but for the last character.
@@ -139,6 +139,10 @@ fn put_in(one: Placing, line: u64) -> Option<clips.Msg> needs { Work } {
         mac_input.wait_for_free_keys()
     }
     let full = written(one.text, one.here)
+    if mac_windows.is_gone_from(one.goal) {
+        let count = mac_screen.put_text(.Clipboard, full, mac_screen.Putting { marks: [] })?
+        return .Some(.LeftOnClipboard { count })
+    }
     if !set_out(line) { return .None }
     let well = put_over(one.from, full, one.key)
     arrive(line)

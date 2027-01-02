@@ -50,17 +50,23 @@ fn clear(board: mac_screen.Board, count: i64) -> Option<i64> needs { mac_screen.
 /// is back, this is what every history of the clipboard sees.
 fn marks_kept(types: [str]) -> Vec<str> { [m.clone() for m in mac_screen.marks_for_history() if types.any({ t => t == m })] }
 
+/// What came of a paste as plain text: there was no text, it stays on the clipboard for the person to paste, or it
+/// went in.
+@derive(Copy, Eq, Show)
+enum Plain { Nothing, Left, Pasted }
+
 /// Pastes the copied text as plain text and puts back what was copied, unless something else was
 /// copied meanwhile. `key` is the one with the V of Command V. Every change of the clipboard is told,
-/// so that the history does not take it for news.
-fn paste_plain(board: mac_screen.Board, press: ||, changed: |i64|) -> bool needs { mac_screen.Work, mac_input.Threads } {
-    let .Some(text) = mac_screen.board_text(board) else { return false }
-    let .Some(before) = mac_screen.board_items(board, EVERYTHING) else { return false }
-    let .Some(ours) = mac_screen.put_text(board, text, mac_screen.Putting { marks: marks_kept(mac_screen.board_types(board)) }) else { return false }
+/// so that the history does not take it for news. `press` is false when the keys may not go out: the plain
+/// text then stays for the person to paste.
+fn paste_plain(board: mac_screen.Board, press: || -> bool, changed: |i64|) -> Plain needs { mac_screen.Work, mac_input.Threads } {
+    let .Some(text) = mac_screen.board_text(board) else { return .Nothing }
+    let .Some(before) = mac_screen.board_items(board, EVERYTHING) else { return .Nothing }
+    let .Some(ours) = mac_screen.put_text(board, text, mac_screen.Putting { marks: marks_kept(mac_screen.board_types(board)) }) else { return .Nothing }
     changed(ours)
     let _ = mac_input.Threads.rest(BEFORE_PASTE)
-    press()
+    if !press() { return .Left }
     let _ = mac_input.Threads.rest(AFTER_PASTE)
     if mac_screen.put_back(board, before, [], ours) is .Some(now) { changed(now) }
-    true
+    .Pasted
 }

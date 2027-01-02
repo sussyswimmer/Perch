@@ -105,7 +105,7 @@ test "one worker listens, and only while an answer is owed" {
     }
 }
 
-priv fn words(text: str) -> Words { Words { text: text.clone(), paste: 9 } }
+priv fn words(text: str) -> Words { Words { text: text.clone(), paste: 9, goal: 0 } }
 priv fn next_words(line: u64) -> str needs { mac_input.Threads } { if next_in_line(line) is .Some(one) { one.text.clone() } else { "" } }
 
 test "one worker puts words in, one after the other" {

@@ -151,6 +151,13 @@ priv fn Hands.keep_window(mut h: Hands, s: palette.State, door: mac.Door, host: 
     let _ = mac_menus.front_with_keys(wanted)
 }
 
+/// Takes the window off the screen once the launcher is closed. For before a question is put: it would stand
+/// behind the window, and the person could not get at it.
+pub fn make_way(mut h: Hands, s: palette.State) needs { Loop } { if h.is_in_way(s.shown) { h.leave_window() } }
+
+/// The window is still on the screen although the launcher is closed.
+fn Hands.is_in_way(h: Hands, shown: bool) -> bool { h.window != 0 && !shown }
+
 priv fn Hands.dress(mut h: Hands, host: u64, s: palette.State, door: mac.Door) needs { Loop } {
     h.window = host
     h.focus = s.focus
@@ -216,8 +223,8 @@ pub fn take(mut h: Hands, ask: palette.Ask, s: palette.State, p: prefs.Table, w:
         }
         .Glance { path } => h.glance(path, door)
         .LetGo(held) => h.let_go(held.number)
-        .Paste => out.jobs.push(.Paste { key: paste_key() })
-        .PastePlain => out.jobs.push(.PastePlain { key: paste_key() })
+        .Paste => out.jobs.push(.Paste { key: paste_key(), goal: goal_of(s.front) })
+        .PastePlain => out.jobs.push(.PastePlain { key: paste_key(), goal: mac_windows.goal() })
         .QuickLook { path } => if mac_screen.show_file(path) { h.looks = true }
         .Press(entry) => if h.item(entry.element) is .Some(item) {
             // The job has its own hold on the item: the list may be gone before it runs.
@@ -297,6 +304,9 @@ pub fn end(mut h: Hands, _s: palette.State) needs { Loop } {
 
 /// The key with the V of Command V. Keyboards without one have it where it is on the US keyboard.
 priv fn paste_key() -> u16 needs { Loop } { mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V }
+
+/// The app that was in front when the launcher came, or the one that is now.
+priv fn goal_of(front: Option<world.App>) -> i32 needs { Loop } { if front is .Some(app) { app.pid } else { mac_windows.goal() } }
 
 /// Explains first, then lets macOS ask. What needs it starts by itself once it is given.
 priv fn ask_for_access(why: str) needs { Loop } {

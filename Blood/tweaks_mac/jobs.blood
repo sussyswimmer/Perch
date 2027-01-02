@@ -1,0 +1,151 @@
+/// What waits for another app, for the disk or for a device. On workers. Nothing of it is logged.
+namespace tweaks_mac
+
+/// One by one for `mac_system`, whose own list also holds the clock and the files of the host.
+pub layer Work = {
+    mac_windows.ForWorkers, mac_screen.Work, mac_input.Work, mac_sound.Worker, mac.Queue, mac.Pipe, mac.Kinds, mac.Class
+    mac_system.Reading, mac_system.FileReading, mac_system.Moving, mac_system.Watching, mac_system.Attributes, mac_system.Private, mac_system.Lights
+    mac_system.Processes, mac_system.Signals, mac_system.Scripts, mac_system.Tasks, mac_system.Trash
+    std.sys.Process, std.sys.Fs, std.sys.Clock, std.Unsafe
+}
+
+/// The marks that come back through the door of the tweaks.
+const DEED: u32 = 1
+const HIDE: u32 = 2
+const SHOW: u32 = 3
+const RENAME: u32 = 4
+const REQUEST: u32 = 5
+const FINDER: u32 = 6
+const DOWNLOADS: u32 = 7
+const PICKED: u32 = 8
+const ATTACHED: u32 = 9
+
+/// Numbers in a job are boxes of the Mac half.
+pub enum Job {
+    /// Holds these settings of macOS, and no others.
+    Hold { kept: u64, wishes: Vec<tweaks.Wish> }
+    Caps { kept: u64, as_super: bool, without_wait: bool }
+    FreeMic
+    MuteMic { typing: u64 }
+    /// The folders that this run begins with.
+    Begin { own_folder: str }
+    ListDownloads { folder: str }
+    /// Something quick that is asked for now and then.
+    Do(tweaks.Work)
+    /// The same for what belongs to the folder for downloads, or to Notification Center.
+    DoIn { what: tweaks.Work, downloads: str, own_folder: str, bell: u64 }
+    Settle { settling: u64, folder: str }
+    /// Begins or ends to hear of the folder for downloads and of Finder's windows.
+    Listen { ears: u64, downloads: str }
+    /// Whoever chose an app in a panel gets its name and its id.
+    NameApp { what: tweaks.Choosing, path: str }
+    FindUsers { serial: i64, combo: launcher.Combo, system: bool, key: Option<str>, halt: mac.Halt }
+    CheckCut { wire: u64, before: i64 }
+    TellPlayer { player: str, key: i64 }
+
+    /// These type into the app in front, so they belong to the one worker that types. Each can wait behind
+    /// another one, so each says what it is meant for. `app` is the one that the key was kept from.
+    Press { code: u16, flags: u64, app: str }
+    NewTab { x: f64, y: f64 }
+    Rename
+    /// `at` is when the fingers tapped.
+    MiddleClick { at: f64 }
+    Fit { quiet: bool }
+    ClearClipboard { quiet: bool }
+
+    /// Runs for as long as a setting needs it.
+    Watch { halt: mac.Halt, wires: Wires }
+}
+
+/// Seconds after which a click with several fingers is not made any more.
+priv const LATE: f64 = 1.0
+
+pub fn work(job: Job, door: mac.Door, tell: |move tweaks.Msg|) needs { Work } {
+    match job {
+        .Hold { kept, wishes } => settle(kept, wishes)
+        .Caps { kept, as_super, without_wait } => set_caps(kept, as_super, without_wait, tell)
+        .FreeMic => free_mic()
+        .MuteMic { typing } => mute_mic(typing)
+        .Begin { own_folder } => forget_invites(own_folder)
+        .ListDownloads { folder } => if names_in(folder) is .Some(names) { tell(.Listed(names)) }
+        .Do(what) => do(what, tell)
+        .DoIn { what, downloads, own_folder, bell } => do_in(what, downloads, own_folder, bell, door, tell)
+        .Settle { settling, folder } => settle_files(settling, folder, tell)
+        .Listen { ears, downloads } => listen(ears, downloads, door)
+        .NameApp { what, path } => tell(.Chosen { what: what.clone(), picked: app_at(path) })
+        .FindUsers { serial, combo, system, key, halt } => {
+            let names = users_of(combo, key, halt)
+            if !halt.is_raised() { tell(.Users { serial, system, names }) }
+        }
+        .CheckCut { wire, before } => if cut_since(before, tell) is .Some(board) { let _ = surely<Shared, ()>(wire, { mut s => s.wire.was_cut(board) }) }
+        .TellPlayer { player, key } => tell_player(player, key, tell)
+        // The person may have gone on: ⌘ Delete throws away a file in Finder, and a letter in Mail.
+        .Press { code, flags, app } => if mac_windows.app_in_front() is .Some(now) && now.bundle_id == app { mac_input.press(code, flags) }
+        .NewTab { x, y } => open_tab(x, y)
+        .Rename => rename_selected()
+        .MiddleClick { at } => if mac_input.uptime() - at < LATE { mac_input.click_here(.Middle, 0) }
+        .Fit { quiet } => mac.pooled() { fit_columns(quiet, tell) }
+        .ClearClipboard { quiet } => clear_clipboard(quiet, tell)
+        .Watch { halt, wires } => watch(halt, wires, door)
+    }
+}
+
+priv fn do(what: tweaks.Work, tell: |move tweaks.Msg|) needs { Work } {
+    match what {
+        .Leave(apps) => leave(apps)
+        .Use => tell(in_use())
+        .ClearClipboard { quiet } => clear_clipboard(quiet, tell)
+        .ReadCodes => read_codes(tell)
+        .Center => center_pointer()
+        .NextInput => next_input(tell)
+        .CapVolume { most } => cap_volume(most, tell)
+        .Light { up } => step_light(up, tell)
+        .FlushNames => flush_names(tell)
+        .MailLink => ask_mail(tell)
+        .NotesLink => copy_notes_link(tell)
+        .Export { app, file } => export_settings(app, file, tell)
+        .Import { app, file } => import_settings(app, file, tell)
+        .Reset(app) => reset_permissions(app, tell)
+        .Names(ids) => tell(.Names(named(ids)))
+        .ToggleApp { bundle } => toggle_app(bundle, tell)
+        .EnsureWindow => ensure_window()
+        .CloseFinder => { let _ = scripted(tweaks.close_all_script(), "Could not close Finder's windows", tell) }
+        .Invert => { let _ = scripted(tweaks.invert_script(), "Could not change Finder's selection", tell) }
+        .Select { copy } => ask_selection(copy, tell)
+        .Move { copy, paths, folder } => move_to(copy, paths, folder, tell)
+        .PasteFile { kind } => paste_file(kind, tell)
+        .ListWindows => list_windows(tell)
+        .OpenWindow { path } => open_window(path, tell)
+        .ReadExtension => tell(.Extension(extension_state()))
+        .TurnExtension { on } => tell(.Extension(turn_extension(on)))
+        .GoBack { pid } => go_back(pid)
+        // The rest needs more than its own words, and has jobs of its own.
+        .ClearNotices | .TopNotice | .OpenMenuItem(_) | .Fit { .. } | .MakeFile(_) | .Settle { .. } | .MoveIn { .. } | .Invite { .. } | .PutAway { .. } | .FindUsers { .. } => {}
+    }
+}
+
+priv fn do_in(what: tweaks.Work, downloads: str, own_folder: str, bell: u64, door: mac.Door, tell: |move tweaks.Msg|) needs { Work } {
+    match what {
+        .ClearNotices => clear_notices(bell, tell)
+        .TopNotice => open_top(bell, tell)
+        .OpenMenuItem(m) => open_item(bell, m, tell)
+        .MakeFile(f) => if make_file(f, tell) { let _ = door.knock(RENAME) }
+        .MoveIn { name, folder } => move_in("$downloads/$name", folder)
+        .Invite { name, without_alarms } => open_invite("$downloads/$name", without_alarms, own_folder)
+        .PutAway { days } => put_away(downloads, days)
+        _ => do(what, tell)
+    }
+}
+
+/// The middle of the main display.
+priv fn center_pointer() needs { Work } {
+    let all = mac_windows.main_bounds()
+    let _ = mac_input.put_pointer(all.x + all.w / 2.0, all.y + all.h / 2.0)
+}
+
+/// A media key for the chosen player. It is only asked when it is open: the key must not open it.
+priv fn tell_player(player: str, key: i64, tell: |move tweaks.Msg|) needs { Work } {
+    let .Some(p) = mac_sound.player_of(player) else { return }
+    let .Some(c) = mac_sound.command_of_key(key) else { return }
+    if !mac_sound.tell(p, c) { say(tell, tweaks.WARNING, "Could not reach ${p.name()}", AUTOMATION) }
+}

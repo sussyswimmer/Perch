@@ -156,7 +156,7 @@ test "a Mac answers, nothing listens while everything is off, and the end lets g
         // A program that is not there any more loses nothing and is not waited for.
         heard = []
         work(.Recover([windowing.Lost { pid: 0, shown: place.Rect {}, hidden: place.Rect {} }]), door, { move m => heard.push(move m) })
-        assert heard.len() == 1 && heard[0] is .Recovered
+        assert heard.len() == 1 && heard[0] is .Recovered { .. }
         end(mut h, s)
         assert !h.taps.running() && h.line is .None
     }

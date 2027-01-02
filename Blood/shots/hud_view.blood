@@ -70,10 +70,20 @@ priv fn action(mut v: ui.View<Msg>, key: str, title: str, symbol: str, name: str
     v.describe_label(name)
 }
 
+/// The code of the key with the 1. Those of 2, 3 and 4 follow.
+priv const FIRST_NUMBER: u32 = 18
+
 /// The four modes, side by side.
-fn picker_view(mut v: ui.View<Msg>) {
+fn picker_view(keyboard: launcher.Keyboard, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .HidePicker)
-    for i in 0..MODES.len() { v.key(.Char { ch: 49u32 + i.to_u32() }, ui.Mods {}, .Take { mode: MODES[i] }) }
+    for i in 0..MODES.len() {
+        let digit = 49u32 + i.to_u32()
+        v.key(.Char { ch: digit }, ui.Mods {}, .Take { mode: MODES[i] })
+        // On a French keyboard the digits need Shift, and their keys write signs by themselves.
+        v.key(.Char { ch: digit }, ui.Mods { shift: true }, .Take { mode: MODES[i] })
+        let own = keyboard.character(FIRST_NUMBER + i.to_u32()) ?? ""
+        if launcher.count(own) == 1 { for ch in own.chars() { if ch != digit { v.key(.Char { ch }, ui.Mods {}, .Take { mode: MODES[i] }) } } }
+    }
     v.row("all", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
         v.row("panel", ui.Box { w: .Hug, h: .Hug, gap: 8.0, style: v.style(ui.Style { fade_enter: true, ..film.pane_style(film.GROUND, film.RADIUS_XL, ui.Insets.all(10.0)) }) }) { mut v =>
             for i in 0..MODES.len() { mode_tile(mut v, MODES[i], i + 1) }

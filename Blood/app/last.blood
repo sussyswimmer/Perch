@@ -24,7 +24,10 @@ fn saves(job: Job) -> bool {
     match job {
         .Notes(.Save { .. }) | .Settings(.SaveOwn { .. }) | .Settings(.Export { .. }) | .Clocks(.WriteFile { .. }) => true
         .Outside(.WriteUsage { .. }) | .Music(.Write { .. }) | .Notch(.Save { .. }) => true
+        .Shots(.Save { .. }) | .Shots(.Keep { .. }) | .Paper(.Save { .. }) | .Paper(.Write { .. }) => true
         .Clips(.Save { .. }) | .Clips(.SaveSnippets { .. }) | .Clips(.KeepPicture { .. }) | .Clips(.Remove { .. }) | .Clips(.WriteExport { .. }) => true
+        // What the person said, and the key they took back.
+        .Hand(.RemoveFile { .. }) | .Hand(.DropKey { .. }) => true
         _ => false
     }
 }

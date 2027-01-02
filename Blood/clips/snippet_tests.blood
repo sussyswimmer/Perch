@@ -52,6 +52,14 @@ test "a snippet that is gone is named, and one that cannot be typed is copied" {
     }
 }
 
+test "a text stays on the clipboard when another app came to the front" {
+    provide { Counted } {
+        let d = running()
+        let asks = d.hear(.LeftOnClipboard { count: 20 })
+        assert said(asks) == .Some(("Copied, not pasted", "Another app came to the front. Press ⌘V")) && d.s.last == .Some(20)
+    }
+}
+
 test "the person hears that a full clipboard kept a text out, and the history looks on" {
     provide { Counted } {
         let d = running()

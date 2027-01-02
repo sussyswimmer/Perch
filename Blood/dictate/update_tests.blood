@@ -238,6 +238,20 @@ test "a microphone that does not start, and one that changes" {
     assert t.notices() == [("mic.slash", "Dictation", "The microphone changed. Hold the key again", 3.0)] && t.out[0] == .Drop && t.s.phase == .Idle
 }
 
+test "the microphone does not go on again when the Mac wakes up" {
+    let t = begin()
+    // Hands-free: no key is held that could be let go.
+    t.key(.Pressed)
+    t.pass(0.1)
+    t.key(.Released)
+    assert t.s.hands_free
+    let _ = t.take()
+    t.tell(.News(.Sleep))
+    assert t.take() == [Ask.ResetKey, Ask.Drop] && t.s.phase == .Idle
+    t.tell(.News(.Wake))
+    assert t.take().is_empty() && t.s.phase == .Idle
+}
+
 test "a locked screen, another person and a lost permission throw the take away" {
     let t = begin()
     t.tell(.News(.Locked))
@@ -302,6 +316,13 @@ test "the words follow the app in front while the take goes on, and not after" {
     t.w.front = 7
     t.tell(.News(.Front))
     assert t.s.target == .Some(Target { pid: 8, name: "This app", path: "/A/x" })
+}
+
+test "words that came too late for their app stay on the clipboard, and the history looks on" {
+    let t = begin()
+    t.tell(.LeftOnClipboard { count: 5 })
+    assert t.out[0] is .Shared(.Publish(.OwnCopy(count))) && count == 5
+    assert t.out[1] is .Shared(.Tell { title, detail, .. }) && title == "Copied, not pasted" && detail == "Another app came to the front. Press ⌘V"
 }
 
 test "a hold that records nothing says why" {

@@ -24,6 +24,7 @@ pub struct Hands {
     taps: mac_input.Taps
     deck: u64
     bridge: u64
+    turn: mac.Turn
     /// Ends the request that runs.
     stop: Option<mac.Halt> = Option.None
     /// The rules as the tap has them, and whether a take goes on.
@@ -49,9 +50,10 @@ pub struct Hands {
 @derive(Eq, Show)
 struct Seen { folder: bool = false, launcher: bool = false, waits: bool = false, keys: Vec<hand.Held> = [], own: Vec<u32> = [], scales: Vec<(u32, f64)> = [] }
 
-pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, mut _out: mac.Out<hand.Msg, Job>) -> Hands needs { Loop } { Hands.new(door) }
+/// `turn` is that of everybody in Perch who types into other apps.
+pub fn start(_p: prefs.Table, _w: world.World, door: mac.Door, turn: mac.Turn, mut _out: mac.Out<hand.Msg, Job>) -> Hands needs { Loop } { Hands.new(door, turn) }
 
-fn Hands.new(door: mac.Door) -> Hands { Hands { taps: mac_input.Taps.open(door.box), deck: box_of<Deck>(Deck {}), bridge: box_of<Bridge>(Bridge {}) } }
+fn Hands.new(door: mac.Door, turn: mac.Turn) -> Hands { Hands { turn, taps: mac_input.Taps.open(door.box), deck: box_of<Deck>(Deck {}), bridge: box_of<Bridge>(Bridge {}) } }
 
 /// Brings what macOS does in line with what Swoop says. It does nothing when nothing changed.
 /// `passage` is the one that follows the pointer for every window of the app.
@@ -263,7 +265,7 @@ pub fn take(mut h: Hands, ask: hand.Ask, s: hand.State, p: prefs.Table, w: world
             h.stop = .Some(stop)
             h.seen = seen_now(s, w, [number_of(h.box), number_of(h.ring)])
             begin_on(h.bridge, begin, h.seen, mac_input.typed_keys(), mac_input.key_for(mac_input.command_keys(), "v") ?? mac_input.KEY_V)
-            out.long.push(.Run { start: begin.clone(), bridge: h.bridge, stop })
+            out.long.push(.Run { start: begin.clone(), bridge: h.bridge, stop, turn: h.turn })
         }
         .Halt => { if h.stop is .Some(stop) { stop.raise() }; h.stop = .None }
         .Say { text } => { let _ = held<Bridge, ()>(h.bridge, { mut b => b.words.push(text.clone()) }) }

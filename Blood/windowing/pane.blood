@@ -251,6 +251,12 @@ priv fn touch(radius: f32) -> ui.Style {
     }
 }
 
+/// What the page wants to be tall, with the gap of 12 between its two parts.
+pub fn page_height() -> f64 {
+    let rows = ((in_panel().len() + 2) / 3).to_f64()
+    22.0 + rows * 64.0 + (rows - 1.0) * 6.0 + 12.0 + 44.0
+}
+
 /// It is 336 wide, as every page of the panel.
 pub fn page<M: std.Storable>(mut v: ui.View<M>, wrap: |move Msg| -> M) {
     v.col("window in front", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>

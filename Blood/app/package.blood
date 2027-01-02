@@ -7,17 +7,23 @@ Package {
         Dep { name: "almanac", caps: [.Fs] }
         Dep { name: "assistant", caps: [.Fs] }
         Dep { name: "assistant_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "carrier", caps: [.Fs] }
+        Dep { name: "carrier_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "clips", caps: [.Fs] }
         Dep { name: "clips_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "clocks", caps: [.Fs] }
         Dep { name: "clocks_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "core", caps: [.Fs] }
+        Dep { name: "dictate", caps: [.Fs] }
+        Dep { name: "dictate_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "dock" }
         Dep { name: "film" }
         Dep { name: "folders", caps: [.Fs] }
         Dep { name: "folders_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "gauges", caps: [.Fs] }
         Dep { name: "gauges_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "hand", caps: [.Fs] }
+        Dep { name: "hand_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "hover", caps: [.Fs] }
         Dep { name: "hover_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "layout" }
@@ -42,6 +48,8 @@ Package {
         Dep { name: "outside_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "palette", caps: [.Fs] }
         Dep { name: "palette_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "paper", caps: [.Fs] }
+        Dep { name: "paper_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "place" }
         Dep { name: "players", caps: [.Fs] }
         Dep { name: "players_mac", allow_ffi: true, caps: [.Fs] }
@@ -49,10 +57,16 @@ Package {
         Dep { name: "runner", allow_ffi: true }
         Dep { name: "settings", caps: [.Fs] }
         Dep { name: "settings_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "shots", caps: [.Fs] }
+        Dep { name: "shots_mac", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "switcher", caps: [.Fs] }
+        Dep { name: "switcher_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "time", source: .Blood, caps: [.Fs] }
         Dep { name: "trays", caps: [.Fs] }
         Dep { name: "trays_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "windowing", caps: [.Fs] }
+        Dep { name: "windowing_mac", allow_ffi: true, caps: [.Fs] }
         Dep { name: "world", caps: [.Fs] }
     ]
     // For `std.Unsafe`, which a few services need to call what they found by name.

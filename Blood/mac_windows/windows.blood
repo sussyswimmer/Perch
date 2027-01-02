@@ -130,6 +130,20 @@ pub fn front_app() -> i32 needs { mac.Workspace, mac.Pool } {
     }
 }
 
+/// The app that a text is meant for which is asked for now, or 0 when nobody or Perch itself is in front. Any thread.
+pub fn goal() -> i32 needs { Shared, mac.Workspace, mac.Pool } {
+    let front = front_app()
+    if front == Shared.me() { 0 } else { front }
+}
+
+/// True when the person went on to another app since `goal` was asked for. What was meant for the first one
+/// must not be typed then. Any thread.
+pub fn is_gone_from(goal: i32) -> bool needs { Shared, mac.Workspace, mac.Pool } { went_on(goal, front_app(), Shared.me()) }
+
+/// Perch does not count as another app: a window of its own may still be closing. Nor does nobody, which
+/// macOS says for a moment between two apps.
+pub fn went_on(goal: i32, front: i32, me: i32) -> bool { goal != 0 && front != 0 && front != me && front != goal }
+
 /// How many steps upwards it takes at most from something in a window to the window.
 priv const UP: u32 = 12
 

@@ -152,6 +152,8 @@ pub struct State {
     pub turn: u64 = 0
     /// The display whose mode picker is open, and where it stands.
     pub picker: Option<place.Rect> = .None
+    /// What the keys of this keyboard type, for the numbers of the picker.
+    pub keyboard: launcher.Keyboard = launcher.Keyboard.us()
     pub scroll: Option<Scroll> = .None
     pub hud: Option<Hud> = .None
     pub flight: u64 = 0
@@ -159,6 +161,8 @@ pub struct State {
     pub next: u64 = 1
     /// Goes up when words are about to be typed on a picture: the field `words_id` names takes the keys.
     pub focus: u64 = 0
+    /// The editor the last call was for. Another one can have words open as well.
+    pub focus_in: u64 = 0
     /// Windows that have their level and their look.
     pub dressed: Vec<Win> = []
     /// A picture that is taken after a moment, once the settings have stepped aside.
@@ -202,8 +206,9 @@ pub enum Msg {
     /// A picture was taken, or not.
     Took { shot: Option<Shot> }
     Picker
-    /// Where the pointer is: the picker opens on that display.
-    PickerAt { at: place.Point }
+    /// Where the pointer is: the picker opens on that display. `typed` is what each key types by its code,
+    /// or nothing when macOS names no layout.
+    PickerAt { at: place.Point, typed: Vec<str> = [] }
     HidePicker
     /// Another window has the keys.
     PickerLeft

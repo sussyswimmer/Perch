@@ -19,7 +19,7 @@ priv fn write(stage: u64, stop: mac.Halt, line: str) needs { mac_input.Threads }
 priv fn screen() -> hand.Glass { hand.Glass { id: 7, area: swoop.Area { x: 0.0, y: 0.0, width: 400.0, height: 300.0 } } }
 
 /// The person's side is that of `Body`. What macOS would do is written down.
-layer OnStage(stage: u64, run: u64, bridge: u64, stop: mac.Halt, door: mac.Door): hand.Machine needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
+layer OnStage(stage: u64, run: u64, bridge: u64, stop: mac.Halt, turn: mac.Turn, door: mac.Door): hand.Machine needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
     fn stopped() -> bool { stop.is_raised() }
     fn waits() -> bool { held<Bridge, bool>(bridge, { mut b => b.waits }) ?? false }
     fn unread() -> bool { held<Bridge, bool>(bridge, { mut b => !b.words.is_empty() }) ?? false }
@@ -49,6 +49,8 @@ layer OnStage(stage: u64, run: u64, bridge: u64, stop: mac.Halt, door: mac.Door)
     fn close_folder() -> bool { take_away(bridge, run, stop, door, .Folder) }
     fn hide_launcher() -> bool { take_away(bridge, run, stop, door, .Launcher) }
     fn owner(code: u16, mods: swoop.Mods) -> Option<str> { .None }
+    fn take_turn() -> bool { wait_for_turn(turn, stop) }
+    fn give_turn() { turn.give() }
     fn pointer() -> swoop.Spot { swoop.Spot { x: 200.0, y: 200.0 } }
     fn point(at: swoop.Spot) { let _ = tell_loop(bridge, run, door, .Point { run, x: at.x, y: at.y }) }
     fn aside(on: bool) { step_aside(bridge, run, stop, door, on) }
@@ -115,7 +117,7 @@ fn request(g: Ground, start: hand.Start, stage: u64, person: Person, perch: bool
 
 priv fn on_stage(g: Ground, start: hand.Start, stage: u64) -> (hand.End, str) needs { mac_input.Threads, mac.Pipe, std.sys.Clock } {
     let came: (hand.End, str) = (.Stopped, "")
-    provide { OnStage(stage, start.run, g.bridge, g.stop, g.door) } { came = carry_out(start, g.bridge, std.Redacted.new<str>("test-key")) }
+    provide { OnStage(stage, start.run, g.bridge, g.stop, g.turn, g.door) } { came = carry_out(start, g.bridge, std.Redacted.new<str>("test-key")) }
     give_hands(g.bridge)
     came
 }
@@ -134,6 +136,40 @@ test "Send is pressed after the yes that came over the bridge, and not before" {
         assert no.asked == 1 && no.deeds() == ""
         let words = ask_once(.Replies(.Words { text: "Add Ann first" }), false, Stage { under: named("Send"), answers: [using("left_click", AT), says("Ok.")] })
         assert words.asked == 1 && words.deeds() == ""
+    }
+}
+
+/// The line that types for the rest of Perch has the keys when the request wants to click.
+priv fn while_typing(stage: u64, g: Ground, stops: bool) -> Came needs { mac_input.Threads, mac.Pipe, std.sys.Clock, std.tasks.Tasks } {
+    let came: Option<Came> = .None
+    let _ = g.turn.take()
+    scope {
+        let worker = fork { request(g, a_start(4), stage, .Never, false) }
+        // Long enough for it to come to the click.
+        for _ in 0..60 { let _ = mac_input.Threads.rest(1000) }
+        assert (held<Stage, bool>(stage, { mut t => t.log.contains("down") }) ?? true) == false
+        if stops { g.stop.raise() } else { g.turn.give() }
+        came = .Some(std.tasks.Task.join_ok(move worker))
+    }
+    if stops { g.turn.give() }
+    came ?? Came { end: .Stopped, text: "never came back", log: [], asked: 0, told: [] }
+}
+
+test "a click waits until the line has typed, and the keys are free again after" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        let came = while_typing(box_of<Stage>(Stage { answers: [using("left_click", AT), says("Done.")] }), g, false)
+        assert came.deeds() == "down, up" && came.end == .Done
+        assert g.turn.take()
+    }
+}
+
+test "stopped while it waits for the keys, it ends at once and has clicked nothing" {
+    provide { mac_input.Threads, mac.Pipe, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let g = Ground.new(4)
+        let came = while_typing(box_of<Stage>(Stage { answers: [using("left_click", AT), says("Done.")] }), g, true)
+        assert came.deeds() == "" && came.end == .Stopped
+        assert g.turn.take()
     }
 }
 

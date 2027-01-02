@@ -59,19 +59,19 @@ pub struct Start {
 }
 
 /// Starts a program. Gives it, or why macOS did not start it.
-pub fn start_child(how: Start) -> std.Result<Child, str> needs { Tasks, mac.Pipe, mac.Class, objc.Runtime, Basic } {
+pub fn start_child(how: Start) -> std.Result<Child, str> needs { Tasks, mac.Pipe, mac.Class, Basic } {
     mac.pooled({ || start_now(how) })
 }
 
 /// Starts a program that Perch does not follow: it outlives Perch. False when it did not start.
-pub fn start_and_forget(program: str, args: [str]) -> bool needs { Tasks, mac.Pipe, mac.Class, objc.Runtime, Basic } {
+pub fn start_and_forget(program: str, args: [str]) -> bool needs { Tasks, mac.Pipe, mac.Class, Basic } {
     match start_child(Start { program: program.clone(), args: args.to_vec() }) {
         .Ok { value } => { value.end(); true }
         .Err { .. } => false
     }
 }
 
-priv fn start_now(how: Start) -> std.Result<Child, str> needs { Tasks, mac.Pipe, mac.Class, objc.Runtime, Basic } {
+priv fn start_now(how: Start) -> std.Result<Child, str> needs { Tasks, mac.Pipe, mac.Class, Basic } {
     let .Some(program) = mac.file_url(how.program) else { return .Err { error: "" } }
     let task = Tasks.make(Tasks.cls())
     Tasks.set_program(task, program)
@@ -157,7 +157,7 @@ priv const HUNG_UP: std.ffi.CStr = c"perchHungUp"
 
 /// Writes all of `bytes` to it. False when it no longer listens or after `hang_up`. Waits when the program is slow
 /// to read more than about 64 KB, so long texts belong on a worker.
-pub fn Child.tell(c: Child, bytes: [u8]) -> bool needs { Tasks, mac.Class, mac.Value, objc.Runtime } {
+pub fn Child.tell(c: Child, bytes: [u8]) -> bool needs { Tasks, mac.Class, mac.Value } {
     let .Some(pipe) = c.feed else { return false }
     if mac.recall(c.task, HUNG_UP) != 0 { return false }
     let fd = Tasks.number(Tasks.writing(pipe))
@@ -172,7 +172,7 @@ pub fn Child.tell(c: Child, bytes: [u8]) -> bool needs { Tasks, mac.Class, mac.V
 }
 
 /// Closes the pipe to it, which tells a helper to quit.
-pub fn Child.hang_up(c: Child) needs { Tasks, mac.Class, mac.Value, objc.Runtime } {
+pub fn Child.hang_up(c: Child) needs { Tasks, mac.Class, mac.Value } {
     let .Some(pipe) = c.feed else { return }
     mac.remember(c.task, HUNG_UP, 1)
     let _ = Tasks.close(Tasks.writing(pipe), .None)
@@ -198,7 +198,7 @@ pub fn Child.hear(c: Child) -> Option<Vec<u8>> needs { Tasks } {
 }
 
 /// Lets go of the program and closes the pipes. It goes on by itself when it still runs.
-pub fn Child.end(c: Child) needs { Tasks, mac.Class, mac.Value, objc.Runtime } {
+pub fn Child.end(c: Child) needs { Tasks, mac.Class, mac.Value } {
     c.hang_up()
     if c.answers is .Some(pipe) { let _ = Tasks.close(Tasks.reading(pipe), .None) }
     mac.Value.release(c.task)

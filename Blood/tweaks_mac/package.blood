@@ -1,0 +1,24 @@
+/// The tweaks on a Mac: the settings of macOS that are held, the tap for Finder's keys, what is looked at
+/// now and then, and everything that Finder, the apps and the menu bar are asked for.
+Package {
+    name: "tweaks_mac"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "mac", allow_ffi: true }
+        Dep { name: "mac_input", allow_ffi: true }
+        Dep { name: "mac_menus", allow_ffi: true }
+        Dep { name: "mac_screen", allow_ffi: true }
+        Dep { name: "mac_sound", allow_ffi: true }
+        Dep { name: "mac_system", caps: [.Fs], allow_ffi: true }
+        Dep { name: "mac_windows", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "tweaks", caps: [.Fs] }
+        Dep { name: "world", caps: [.Fs] }
+    ]
+    // The first is the callback of the tap. The second is for the tests, which stand in for the window
+    // library.
+    ffi: Ffi { symbols: ["perch_tweaks_event", "blood_mac_nswindow"] }
+}

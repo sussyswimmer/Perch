@@ -1,4 +1,4 @@
-/// The pointer: where it is, the cross for drawing a box, and the button after a drag. And where Perch is.
+/// The pointer: where it is, and the cross for drawing a box. And where Perch is.
 namespace clips_mac
 
 /// Belongs to the main thread, as AppKit wants it.
@@ -9,14 +9,8 @@ pub extern service Pointer {
     @objc("pop") fn pop(c: objc.ObjcClass)
     @objc_class("NSEvent") fn event_cls() -> objc.ObjcClass
     @objc("mouseLocation") fn at(c: objc.ObjcClass) -> objc.CgPoint
-    @objc_class("NSApplication") fn app_cls() -> objc.ObjcClass
-    @objc("sharedApplication") fn app(c: objc.ObjcClass) -> mac.Obj
-    @objc("postEvent:atStart:") fn post(app: mac.Obj, event: mac.Obj, first: bool)
     @objc("bundlePath") fn path(bundle: mac.Obj) -> mac.Obj
 }
-
-/// The kind of event that lets the left button go.
-priv const LEFT_UP: u64 = 2
 
 /// In AppKit's system, from the lower left corner of the first display.
 fn pointer_now() -> place.Point needs { Pointer } {
@@ -28,14 +22,6 @@ fn pointer_now() -> place.Point needs { Pointer } {
 fn cross_pointer() needs { Pointer } { Pointer.push(Pointer.cross(Pointer.cls())) }
 
 fn plain_pointer() needs { Pointer } { Pointer.pop(Pointer.cls()) }
-
-/// Tells the window that the button is up. macOS keeps that to itself when a drag out of the window
-/// ends, and the window would go on waiting for it.
-fn let_go_of_button(host: u64) needs { Pointer, mac_menus.Own, mac_menus.Basic, mac.Windows } {
-    let .Some(w) = mac.Windows.of_host(host) else { return }
-    let up = mac_menus.Own.press(mac_menus.Basic.event_cls(), LEFT_UP, mac_menus.Own.mouse_in(w), 0, 0.0, mac_menus.Own.number(w), .None, 0, 1, 0.0f32)
-    if up is .Some(e) { Pointer.post(Pointer.app(Pointer.app_cls()), e, false) }
-}
 
 /// Perch's own place on the disk: an icon for what it copied itself.
 fn own_path() -> str needs { Pointer, mac.Apps, mac.Text, mac.Pool } { mac.pooled() { mac.str_of(.Some(Pointer.path(mac.Apps.main_bundle(mac.Apps.bundle_cls())))) } }

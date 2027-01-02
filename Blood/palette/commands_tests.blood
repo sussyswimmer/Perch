@@ -74,6 +74,7 @@ test "what went wrong is told" {
         assert notices(t.ask(.WiFi(.None))).len() == 1
         assert notices(t.ask(.Bluetooth(.None))).len() == 1
         assert notices(t.ask(.DesktopFailed)).len() == 1
+        assert notices(t.ask(.LeftOnClipboard)) == ["Copied, not pasted"]
         assert notices(t.ask(.Ejected { count: 2, failed: ["Disk"] })).len() == 1
         assert notices(t.ask(.ScriptFailed("Could not restart"))) == ["Could not restart"]
     }

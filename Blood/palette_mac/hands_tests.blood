@@ -23,6 +23,13 @@ test "the keys of macOS are looked at when the launcher opens, and while and aft
     assert h.keys_may_differ(false, with_front(5, "test.one", 1204.0)) && !h.keys_may_differ(false, with_front(5, "test.one", 1300.0))
 }
 
+test "a launcher that was closed makes way for a question, an open one stays" {
+    let h = Hands.new()
+    assert !h.is_in_way(false) && !h.is_in_way(true)
+    h.window = 5
+    assert h.is_in_way(false) && !h.is_in_way(true)
+}
+
 test "a keyboard without names has those of the US one" {
     assert keyboard_of([]) == launcher.Keyboard.us()
     assert keyboard_of(["q"]) == launcher.Keyboard { typed: ["q"] }

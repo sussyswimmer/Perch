@@ -328,6 +328,8 @@ pub enum Msg {
     Selected { command: launcher.AskCommand, text: Option<str> }
     /// The clipboard has this count after something of Perch's own was put on it.
     Wrote(i64)
+    /// Another app came to the front before the keys that paste could go out.
+    LeftOnClipboard
     ToolDone(launcher.Done)
     Trashed { path: str, moved: bool }
     ScriptFailed(str)

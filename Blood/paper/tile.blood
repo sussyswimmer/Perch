@@ -39,6 +39,17 @@ pub fn tile<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, p: prefs.
     film.tip(mut v, words)
 }
 
+/// The size at which a line fits into `room`, and never less than 0.45 of `size`. `wide` says how wide the
+/// line is at a size. Small letters are a little wider for their size than large ones, so the widths
+/// alone would lead to one that is still too wide.
+fn shrunk(size: f32, room: f32, wide: |f32| -> f32) -> f32 {
+    let (least, full) = (size * 0.45, wide(size))
+    if full <= room || full <= 0.0 { return size }
+    let fit = (size * room / full).max(least)
+    while fit > least && wide(fit) > room { fit = (fit - 0.25).max(least) }
+    fit
+}
+
 /// The total over the name of the sheet. A long figure gets smaller, down to less than half.
 priv fn total_over_name<M>(reading: Option<Reading>, t: film.Tile, size: f32, room: f32, leading: bool, mut v: ui.View<M>) {
     let (title, answer, color) = ("Calculator", DASH, t.dim())
@@ -49,8 +60,7 @@ priv fn total_over_name<M>(reading: Option<Reading>, t: film.Tile, size: f32, ro
             color = t.fg()
         }
     }
-    let wide = v.measure_text(answer, film.type_of(size * t.u(), .Bold))
-    let fit = if wide > room && wide > 0.0 { size * (room / wide).max(0.45) } else { size }
+    let fit = shrunk(size, room, { at => v.measure_text(answer, film.type_of(at * t.u(), .Bold)) })
     v.col("figure", ui.Box { w: pt(room), h: .Hug, gap: 3.0 * t.u(), align: if leading { .Start } else { .Center } }) { mut v =>
         let (shown, name) = (film.fitted(mut v, answer, fit * t.u(), .Bold, room), film.fitted(mut v, title, 8.5 * t.u(), .Semibold, room))
         t.text(mut v, "answer", shown, fit, color, .Bold)

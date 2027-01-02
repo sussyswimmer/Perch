@@ -7,7 +7,7 @@ fn State.told(s: State) -> str {
 }
 
 /// Everything a window shows, as text.
-priv fn State.reads(s: State, win: Win, w: f32, h: f32, text: str) -> bool {
+fn State.reads(s: State, win: Win, w: f32, h: f32, text: str) -> bool {
     let scene = ui.Scene.open<Msg>(8192, w, h)
     let _ = scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, { s, mut v => draw(win, s, mut v) })
     (std.text.from_utf8(scene.slab.v.decl.bytes.view_of().to_vec()) ?? "").contains(text)

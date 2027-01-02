@@ -22,7 +22,7 @@ pub fn check_lines(allowed: Allowed, keys: [Service], model: Model, speech_model
 pub fn check_picture() -> (str, u8) needs { Hands } {
     let started = Hands.now()
     let picture = Hands.look(.None) catch {
-        Halt.No { text } | Halt.Network { text } | Halt.Odd { text } => return ("picture: $text", 1)
+        Halt.No { text } | Halt.Over { text } | Halt.Network { text } | Halt.Odd { text } => return ("picture: $text", 1)
         // Nothing stops this check, so nobody reads this.
         Halt.Stopped => return ("picture: stopped", 1)
     }

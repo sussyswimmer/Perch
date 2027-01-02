@@ -2,8 +2,9 @@
 /// `Hands`. Whatever takes time goes to a worker.
 namespace shots_mac
 
+/// `std.Unsafe` is for the keyboard layout, which macOS gives as plain memory.
 pub layer Loop = {
-    mac_menus.All, mac_input.All, mac_screen.Work, mac_views.All, mac_windows.ForWorkers, Pointer, Pins
+    mac_menus.All, mac_input.All, mac_screen.Work, mac_views.All, mac_windows.ForWorkers, Pointer, Pins, std.Unsafe
 }
 
 /// The marks of the notes. `MADE` is 1.
@@ -279,7 +280,7 @@ pub fn take(mut h: Hands, ask: shots.Ask, s: shots.State, p: prefs.Table, w: wor
         .MaySee { mode } => out.heard.push(.May { mode, yes: mac_screen.may_see(), at: pointer_now() })
         // macOS asks once. After that only its settings help.
         .AllowScreen => if !mac_screen.ask_to_see() { let _ = mac_windows.open_url(launcher.SCREEN_PRIVACY) }
-        .MayPick => out.heard.push(.PickerAt { at: pointer_now() })
+        .MayPick => out.heard.push(.PickerAt { at: pointer_now(), typed: mac_input.typed_keys() })
         .Freeze { turn, displays } => {
             let serial = h.next_serial(displays.len())
             send(.Freeze { turn, displays: [d for d in displays], hiding: h.own_windows(false), serial }, mut out)
@@ -452,7 +453,8 @@ priv fn Hands.keep_mirror(mut h: Hands, side: f64, circle: bool) needs { Loop } 
 
 priv fn Hands.close_mirror(mut h: Hands) needs { Loop } { if h.mirror.take() is .Some(one) { one.close() } }
 
-/// Takes the pins and the mirror away and lets go of every picture. The pointer is an arrow again.
+/// Takes the pins and the mirror away and lets go of every picture but those a job still has to save. The
+/// pointer is an arrow again.
 /// Nothing else outside Perch was changed.
 pub fn end(mut h: Hands, _s: shots.State) needs { Loop } {
     for one in std.mem.replace(mut h.windows, []) { h.leave(one) }
@@ -460,6 +462,12 @@ pub fn end(mut h: Hands, _s: shots.State) needs { Loop } {
     for one in std.mem.replace(mut h.pins, []) { shut(one.panel) }
     h.close_mirror()
     if h.roll.take() is .Some((_, box)) { let _ = std.hot.try_box_drop<Roll>(box) }
-    for one in std.mem.replace(mut h.pictures, []) { free(one.box) }
-    h.uses = []
+    h.let_all_go()
+}
+
+/// Lets go of every picture that no job reads. Perch ends before the rest would be of use to anyone, and
+/// a job that saves one has to find it until then.
+fn Hands.let_all_go(mut h: Hands) {
+    h.uses.retain({ one => !one.done.is_raised() })
+    for one in std.mem.replace(mut h.pictures, []) { if !h.holds(one.box) { free(one.box) } }
 }

@@ -25,6 +25,7 @@ pub layer Worker = {
     mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, mac_views.Metals, mac.Class, mac.Value, mac.Text, mac.Pool, std.sys.Fs
     notes_mac.Work, folders_mac.Work, hover_mac.Work, library_mac.Work, settings_mac.Work, gauges_mac.Work, clocks_mac.Work, outside_mac.Work, music_mac.Work
     notch_mac.Work, trays_mac.Work, clips_mac.Work, players_mac.Work, assistant_mac.Work, palette_mac.Work
+    switcher_mac.Work, dictate_mac.Work, carrier_mac.Work, shots_mac.Work, paper_mac.Work, windowing_mac.Work, hand_mac.Work, std.sys.Clock, std.sys.Process
 }
 
 /// What the loop may use as well.
@@ -33,6 +34,7 @@ pub layer Loop = {
     std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.Unsafe, layout.Ids, ui.WindowHost
     notes_mac.Loop, folders_mac.Loop, hover_mac.Loop, library_mac.Loop, settings_mac.Loop, gauges_mac.Loop, clocks_mac.Loop, outside_mac.Loop, music_mac.Loop
     notch_mac.Loop, trays_mac.Loop, clips_mac.Loop, players_mac.Loop, assistant_mac.Loop, assistant_mac.Desk, palette_mac.Loop
+    switcher_mac.Loop, dictate_mac.Loop, carrier_mac.Loop, shots_mac.Loop, paper_mac.Loop, windowing_mac.Loop, hand_mac.Loop
 }
 
 /// The services of macOS, each once.
@@ -42,6 +44,9 @@ pub layer Mac = {
     Talking, folders_mac.Button, library_mac.Sizes, clocks_mac.Calendars, clocks_mac.Order, outside_mac.Weeks, music_mac.Sqlite
     trays_mac.Button, clips_mac.Pointer, players_mac.KeyCalls, assistant_mac.Ports, assistant_mac.Secrets, assistant_mac.Program, assistant_mac.Wire, assistant_mac.OverThePort
     palette_mac.Bars, palette_mac.Dice, palette_mac.OnMac, palette_mac.OnSystem
+    dictate_mac.Bundle, carrier_mac.Scenery, carrier_mac.Panels, carrier_mac.Kinds, carrier_mac.Chips, carrier_mac.Strokes, carrier_mac.Aside, carrier_mac.Pantry.Mac
+    shots_mac.Pointer, shots_mac.Steps, shots_mac.Pins, paper_mac.Naming
+    windowing_mac.Body, shots_mac.Taking, hand_mac.Mine, hand_mac.Secrets
 }
 
 /// `mac_system` one by one: its own layers of everything hold the clock and the files of `std.sys.Host` too.
@@ -99,6 +104,10 @@ struct Desk {
     relaunching: bool = false
     /// The cursor is to go into the field of the launcher, as soon as its window is there.
     cursor: bool = false
+    /// The same for the line of Swoop.
+    line: bool = false
+    /// The same for the words on a picture, in the window of this editor.
+    words: Option<u64> = Option.None
 }
 
 /// Gives the layout to a worker when it is due. `last` also gives what is not certain to be on the disk.
@@ -246,7 +255,7 @@ fn turn(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: D
     hands.keep(s, r, desk.box, desk.passage, lanes, mut round)
     settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
     see_to_cursor(mut s, mut r, mut desk)
-    desk.again = round.again || desk.cursor
+    desk.again = round.again || desk.cursor || desk.line || desk.words is .Some(_)
     if desk.gallery.is_due(s.turns, [(win, handle_of(r, win)) for win in r.shown()]) { desk.gallery.see(mut s, mut r, lanes) }
     save_layout(s, mut desk, lanes, false)
     mac.save_settings(desk.saved_in, mut s.prefs)
@@ -279,7 +288,8 @@ fn settle(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk:
         }
         hand_out(mut s, mut r, mut desk, mut hands, lanes, mut round)
     }
-    if s.redraw { s.redraw = false; r.invalidate_all() }
+    if s.redraw { s.redraw = false; r.invalidate_all() } else { for win in s.stirred { r.invalidate(win) } }
+    s.stirred = []
 }
 
 fn area(r: ui.Rect) -> mac_menus.Area { mac_menus.Area { x: r.x.to_f64(), y: r.y.to_f64(), width: r.w.to_f64(), height: r.h.to_f64() } }
@@ -307,8 +317,17 @@ fn see_to_dock_window(s: core.State, host: u64, open: bool, mut desk: Desk) need
     }
 }
 
-/// Puts the cursor into the field of the launcher. Without it no key does anything there.
+/// Puts the cursor into the field of the launcher, the one for the words on a picture or the line of Swoop.
+/// Without it no key does anything there.
 fn see_to_cursor(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk) needs { ui.WindowHost } {
+    if desk.words is .Some(id) {
+        let typing = s.shots.editor(id) is .Some(e) && e.sheet.editing is .Some(_)
+        if !typing || r.send(mut s, .Shots(.Editor { id }), .Woken, { mut _s, move _m, mut c => c.focus(shots.words_id()) }) { desk.words = .None }
+    }
+    if desk.line {
+        let field = hand.field_id(s.hand)
+        if !s.hand.writes() || r.send(mut s, .Hand(.Box), .Woken, { mut _s, move _m, mut c => c.focus(field) }) { desk.line = false }
+    }
     if !desk.cursor { return }
     if !s.palette.shown { desk.cursor = false; return }
     let field = palette.field_id(s.palette)
@@ -364,23 +383,160 @@ fn shell(s: core.State, desk: Desk, mut sh: runner.Shell<core.Win, core.Msg>) {
     if s.hides_system_dock() { sh.every("system dock", std.time.seconds(2), .Woken) }
     let pace = if desk.save_at != 0.0 { 200 } else { desk.keeper.pace() }
     if pace != 0 { sh.every("save", std.time.millis(pace), .Woken) }
-    if desk.again { sh.every("again", std.time.millis(8), .Woken) }
+    // With all the windows there can be, one that is waited for may not come for a while.
+    if desk.again { sh.every("again", std.time.millis(if sh.items.len() < core.MOST_WINDOWS { 8 } else { 200 }), .Woken) }
     // It is silent, too, about its own keys. They can only change while its settings are in front.
     if s.world.front_app() is .Some(app) && app.bundle_id == SYSTEM_SETTINGS { sh.every("system keys", std.time.seconds(3), .Woken) }
     // macOS says nothing when it takes back the right to follow the keys, so the snippets look for it.
     if !s.clips.watched(s.prefs, s.world).is_empty() { sh.every("snippets", std.time.seconds(3), .Woken) }
 }
 
-/// True when an assistant started this copy to talk to the one that runs: with `--mcp`.
-priv fn asks_for_desk() -> bool needs { std.sys.Env } {
-    // The name of the program is not among the arguments: the first of them is number 0.
+/// What follows `name` on the command line: "" when nothing does, and none when the name is not there.
+priv fn argument(name: str) -> Option<str> needs { std.sys.Env } {
     let i: u64 = 0
-    while std.sys.Env.arg(i) is .Some(one) { if one == "--mcp" { return true }; i += 1 }
-    false
+    while std.sys.Env.arg(i) is .Some(one) { if one == name { return .Some(std.sys.Env.arg(i + 1) ?? "") }; i += 1 }
+    .None
 }
 
-fn run() -> u8 needs { Loop } {
-    if asks_for_desk() { return assistant_mac.serve_assistant() }
+/// The two looks at the windows on ⌘ Tab without the keys: what it would list, and whether it brings the
+/// window with a number to the front.
+priv fn try_switcher() -> Option<u8> needs { Loop, std.sys.Stdio } {
+    let (lines, code) = if argument("--switcher-list") is .Some(_) { (switcher_mac.describe(), 0u8) }
+        else if argument("--switcher-go") is .Some(which) { switcher_mac.go_check(which, argument("--back") is .Some(_)) }
+        else { return .None }
+    for line in lines { std.sys.Stdio.write_out("$line\n") catch { _ => {} } }
+    .Some(code)
+}
+
+/// Whether the stills of the displays have all of their pixels, without showing or saving anything.
+priv fn try_freezing() -> u8 needs { Loop, std.sys.Stdio } {
+    let (lines, code) = shots_mac.freeze_check(mac_windows.displays())
+    for line in lines { std.sys.Stdio.write_out("$line\n") catch { _ => {} } }
+    code
+}
+
+/// The windows from the first to the last, with all that is heard and asked for meanwhile. The `lanes` are
+/// closed at the end, so the workers finish what is waiting and stop.
+fn live(mut s: core.State, mut desk: Desk, move lanes: Lanes, answers: std.sync.Channel<Answer>, keys: mac.Turn, unread: bool) needs { Loop } {
+    let r = runner.Runner.open<core.Win, core.Msg>()
+    let round = Round {}
+    let hands = Hands.start(s, desk.box, keys, lanes, mut round)
+    round.heard.push(.News(.Started))
+    for id in wanted() { round.heard.push(.Run(id.clone())) }
+    if unread { round.heard.push(trouble("Your dock could not be read")) }
+    settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
+    while r.next(mut s, { s, mut sh => shell(s, desk, mut sh) }, core.draw, { mut s, move m, mut c => s.world.here.now = seconds(); hands.look_near(mut s); core.update(mut s, move m, mut c) }) {
+        s.world.here.now = seconds()
+        mac.pooled() { turn(mut s, mut r, mut desk, mut hands, lanes, answers) }
+    }
+    // The last words: what is not saved yet goes to the workers before they end. What was typed a moment
+    // ago may not have been heard yet.
+    listen(mut s, mut r, mut desk, mut hands, lanes, answers, mut round)
+    round.heard.push(.News(.Quitting))
+    settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
+    save_layout(s, mut desk, lanes, true)
+    mac.save_settings(desk.saved_in, mut s.prefs)
+    hands.end(s)
+    if desk.passage is .Some(p) { p.stop() }
+    // Nobody answers the windows any more.
+    r.close()
+    Lanes.close(move lanes, s.hides_system_dock())
+}
+
+/// The workers, around the life of the windows. It is apart from `run` and from `live`, because the compiler
+/// does not take so many channels and tasks in one function with the rest.
+fn staffed(mut s: core.State, mut desk: Desk, unread: bool) needs { Loop } {
+    let box = desk.box
+    let first = std.sync.Channel.new<Job>(0)
+    let second = std.sync.Channel.new<Job>(0)
+    let third = std.sync.Channel.new<Job>(0)
+    let fourth = std.sync.Channel.new<Job>(0)
+    let fifth = std.sync.Channel.new<Job>(0)
+    let slow = std.sync.Channel.new<Job>(0)
+    let texts = std.sync.Channel.new<Job>(0)
+    let launches = std.sync.Channel.new<Job>(0)
+    let hunts = std.sync.Channel.new<Job>(0)
+    let scripts = std.sync.Channel.new<Job>(0)
+    let talk = std.sync.Channel.new<Job>(0)
+    let sessions = std.sync.Channel.new<Job>(0)
+    let windows = std.sync.Channel.new<Job>(0)
+    let moves = std.sync.Channel.new<Job>(0)
+    let swoops = std.sync.Channel.new<Job>(0)
+    let requests = std.sync.Channel.new<Job>(0)
+    let answers = std.sync.Channel.new<Answer>(0)
+    // Swoop and the worker that types never have the keys at once.
+    let keys = mac.Turn.new()
+    scope {
+        let one = fork { work(first, answers, box) }
+        let two = fork { work(second, answers, box) }
+        let three = fork { work(third, answers, box) }
+        let four = fork { work(fourth, answers, box) }
+        let five = fork { work(fifth, answers, box) }
+        let typist = fork { work(texts, answers, box, keys) }
+        let long = fork { crew(slow, answers, box) }
+        let launching = fork { launcher_crew(launches, scripts, hunts, answers, box) }
+        let lasting = fork { session_crew(talk, sessions, answers, box) }
+        let reaching = fork { reach_crew(windows, moves, swoops, requests, answers, box) }
+        let lanes = Lanes {
+            one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink(), typing: texts.sink()
+            launcher: launches.sink(), hunts: hunts.sink(), scripts: scripts.sink(), talk: talk.sink(), sessions: sessions.sink()
+            windows: windows.sink(), moves: moves.sink(), hand: swoops.sink(), requests: requests.sink()
+        }
+        live(mut s, mut desk, move lanes, answers, keys, unread)
+        let patience = Patience { looks: FILE_LOOKS }
+        while !(one.is_finished() && two.is_finished() && three.is_finished() && four.is_finished() && five.is_finished() && typist.is_finished()) && patience.holds() {}
+        let well = patience.looks != 0
+        if !well {
+            // The one for the sound saves nothing.
+            save_rest(first, box)
+            save_rest(second, box)
+            save_rest(third, box)
+            save_rest(fourth, box)
+        }
+        end_saving(mut s, mut desk, answers)
+        // Nobody else sees to the system Dock now.
+        if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
+        patience.looks = if well { LAST_LOOKS } else { 0 }
+        while !(long.is_finished() && launching.is_finished() && lasting.is_finished() && reaching.is_finished()) && patience.holds() {}
+        // What waits behind a question of macOS about the Keychain.
+        if !reaching.is_finished() { save_rest(swoops, box) }
+        // What still goes on does so by itself, or has to end with Perch.
+        if patience.looks == 0 { std.sys.Process.exit(0) }
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+        std.tasks.Task.join_ok(move four)
+        std.tasks.Task.join_ok(move five)
+        std.tasks.Task.join_ok(move typist)
+        std.tasks.Task.join_ok(move long)
+        std.tasks.Task.join_ok(move launching)
+        std.tasks.Task.join_ok(move lasting)
+        std.tasks.Task.join_ok(move reaching)
+    }
+    std.sync.Channel.release(move first)
+    std.sync.Channel.release(move second)
+    std.sync.Channel.release(move third)
+    std.sync.Channel.release(move fourth)
+    std.sync.Channel.release(move fifth)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move texts)
+    std.sync.Channel.release(move launches)
+    std.sync.Channel.release(move hunts)
+    std.sync.Channel.release(move scripts)
+    std.sync.Channel.release(move talk)
+    std.sync.Channel.release(move sessions)
+    std.sync.Channel.release(move windows)
+    std.sync.Channel.release(move moves)
+    std.sync.Channel.release(move swoops)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move answers)
+}
+
+fn run() -> u8 needs { Loop, std.sys.Stdio } {
+    // An assistant started this copy to talk to the one that runs.
+    if argument("--mcp") is .Some(_) { return assistant_mac.serve_assistant() }
+    if try_switcher() is .Some(code) { return code }
+    if argument("--freeze-check") is .Some(_) { return try_freezing() }
     let box = mac.Inbox.open() catch { _ => return 1 }
     let id = mac.own_bundle_id()
     let table = mac.load_settings(if id == "" { BUNDLE_ID } else { id })
@@ -398,85 +554,9 @@ fn run() -> u8 needs { Loop } {
     let signals = mac_menus.watch_signals(MARK_SIGNAL, box)
     mac.be_accessory()
 
-    let first = std.sync.Channel.new<Job>(0)
-    let second = std.sync.Channel.new<Job>(0)
-    let third = std.sync.Channel.new<Job>(0)
-    let fourth = std.sync.Channel.new<Job>(0)
-    let fifth = std.sync.Channel.new<Job>(0)
-    let slow = std.sync.Channel.new<Job>(0)
-    let texts = std.sync.Channel.new<Job>(0)
-    let launches = std.sync.Channel.new<Job>(0)
-    let hunts = std.sync.Channel.new<Job>(0)
-    let answers = std.sync.Channel.new<Answer>(0)
-    scope {
-        let one = fork { work(first, answers, box) }
-        let two = fork { work(second, answers, box) }
-        let three = fork { work(third, answers, box) }
-        let four = fork { work(fourth, answers, box) }
-        let five = fork { work(fifth, answers, box) }
-        let typist = fork { work(texts, answers, box) }
-        let long = fork { crew(slow, answers, box) }
-        let launching = fork { launcher_crew(launches, hunts, answers, box) }
-        let r = runner.Runner.open<core.Win, core.Msg>()
-        let lanes = Lanes { one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink(), typing: texts.sink(), launcher: launches.sink(), hunts: hunts.sink() }
-        let round = Round {}
-        let hands = Hands.start(s, box, lanes, mut round)
-        round.heard.push(.News(.Started))
-        for id in wanted() { round.heard.push(.Run(id.clone())) }
-        if unread { round.heard.push(trouble("Your dock could not be read")) }
-        settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
-        while r.next(mut s, { s, mut sh => shell(s, desk, mut sh) }, core.draw, { mut s, move m, mut c => s.world.here.now = seconds(); hands.look_near(mut s); core.update(mut s, move m, mut c) }) {
-            s.world.here.now = seconds()
-            mac.pooled() { turn(mut s, mut r, mut desk, mut hands, lanes, answers) }
-        }
-        // The last words: what is not saved yet goes to the workers before they end.
-        round.heard.push(.News(.Quitting))
-        settle(mut s, mut r, mut desk, mut hands, lanes, mut round)
-        save_layout(s, mut desk, lanes, true)
-        mac.save_settings(desk.saved_in, mut s.prefs)
-        hands.end(s)
-        if desk.passage is .Some(p) { p.stop() }
-        // Nobody answers the windows any more.
-        r.close()
-        Lanes.close(move lanes, s.hides_system_dock())
-        let patience = Patience { looks: FILE_LOOKS }
-        while !(one.is_finished() && two.is_finished() && three.is_finished() && four.is_finished() && five.is_finished() && typist.is_finished()) && patience.holds() {}
-        let well = patience.looks != 0
-        if !well {
-            // The one for the sound saves nothing.
-            save_rest(first, box)
-            save_rest(second, box)
-            save_rest(third, box)
-            save_rest(fourth, box)
-        }
-        end_saving(mut s, mut desk, answers)
-        // Nobody else sees to the system Dock now.
-        if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
-        patience.looks = if well { LAST_LOOKS } else { 0 }
-        while !(long.is_finished() && launching.is_finished()) && patience.holds() {}
-        // What still goes on does so by itself, or has to end with Perch.
-        if patience.looks == 0 { std.sys.Process.exit(0) }
-        std.tasks.Task.join_ok(move one)
-        std.tasks.Task.join_ok(move two)
-        std.tasks.Task.join_ok(move three)
-        std.tasks.Task.join_ok(move four)
-        std.tasks.Task.join_ok(move five)
-        std.tasks.Task.join_ok(move typist)
-        std.tasks.Task.join_ok(move long)
-        std.tasks.Task.join_ok(move launching)
-    }
+    staffed(mut s, mut desk, unread)
     if links is .Some(door) { door.close() }
     mac_menus.SignalWatch.stop(move signals)
-    std.sync.Channel.release(move first)
-    std.sync.Channel.release(move second)
-    std.sync.Channel.release(move third)
-    std.sync.Channel.release(move fourth)
-    std.sync.Channel.release(move fifth)
-    std.sync.Channel.release(move slow)
-    std.sync.Channel.release(move texts)
-    std.sync.Channel.release(move launches)
-    std.sync.Channel.release(move hunts)
-    std.sync.Channel.release(move answers)
     0
 }
 
@@ -508,6 +588,8 @@ pub fn main() -> u8 {
     provide {
         std.sys.Host, std.Unsafe, std.tasks.Tasks = std.tasks.PoolTasks
         Mac, mac_windows.Helpers
+        // It calls Accessibility by address, and such a layer can only be provided here.
+        hand_mac.Sights = hand_mac.SightsLive
         layout.Ids = layout.Ids.Live, ui.WindowHost
     } { run() }
 }

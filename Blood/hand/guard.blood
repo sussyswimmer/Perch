@@ -5,7 +5,9 @@ namespace hand
 
 priv const PERCH: str = "That is a part of Perch, which cannot be clicked. Use open_app to open an app or bring it to the front."
 priv const CLOSED: str = "A password manager or a question from macOS is there. It is kept out of the pictures and cannot be clicked. The user has to do that part."
+priv const UNSEEN: str = "Whose window is at that place could not be seen, so this was not done. Wait a little and look again."
 priv const SECRET: str = "A password field has the keyboard, or an app keeps the keys to itself as one does (secure input). This was not done. Ask the user to do this part."
+priv const TOO_LONG: str = "This is too long to be shown whole in a question, so nobody was asked and it was not done. Do it in shorter parts, or leave this step to the user."
 priv const SPOKEN: str = "The user said something in the meantime. Their words come with this. Read them before you go on."
 
 /// How often somebody who waits looks whether they were stopped.
@@ -25,6 +27,8 @@ pub struct Desk {
     display: u32 = 0
     /// The left button is down.
     held: bool = false
+    /// The mouse, the keys and the clipboard are this request's alone.
+    turn: bool = false
     /// What was typed since the last Return, to show before a line runs in a terminal.
     typed: str = ""
     /// When a click or a key last could have given the keyboard to another field.
@@ -51,12 +55,16 @@ pub layer Guarded(desk: std.sync.Shared<std.sync.Mutex<Desk>>): swoop.Hands need
     fn scene() -> str { scene() }
     fn act(act: swoop.Act) -> str fails { swoop.Halt } {
         let d = taken(desk)
-        let text = d.act(act) catch { why => { put_back(desk, move d); fail why } }
+        let text = d.act(act) catch { why => { d.end_step(); put_back(desk, move d); fail why } }
+        d.end_step()
         put_back(desk, move d)
         text
     }
     fn show(step: str) { Machine.show(step) }
-    fn agrees(words: str) -> bool fails { swoop.Halt } { put(words, .Confirm)? == .Yes }
+    fn agrees(words: str) -> bool fails { swoop.Halt } {
+        desk.with_mutex { mut d => d.give_turn() }
+        put(words, .Confirm)? == .Yes
+    }
     fn target() -> swoop.Picture fails { swoop.Halt } {
         let .Some(made) = Machine.square() else { fail no("No test picture could be made.") }
         made
@@ -102,6 +110,8 @@ priv fn nap(seconds: f64) needs { Machine } fails { swoop.Halt } {
 /// Puts a question to the person. The box needs a moment to go before the next click or picture.
 priv fn put(words: str, kind: swoop.Kind) -> Reply needs { Machine } fails { swoop.Halt } {
     check()?
+    // A yes would also be one to the part that is cut off.
+    if !is_shown_whole(words) { fail no(TOO_LONG) }
     let reply = Machine.put(words, kind)
     if reply == .Stopped { fail swoop.Halt.Stopped }
     pause(0.15)
@@ -159,6 +169,7 @@ priv fn Desk.look(mut d: Desk, box: Option<Vec<f64>>) -> swoop.Picture needs { M
             if part is .None { d.frame = .Some(now) }
             picture
         }
+        .NotSafe => fail swoop.Halt.Over { text: "No picture was taken, because Perch could not find the windows of your password managers to leave them out." }
         .NotTaken => { check()?; fail no("No picture of the screen could be taken.") }
         .NotMade => {
             if part is .None { d.frame = .Some(now) }
@@ -185,6 +196,11 @@ priv fn Desk.find(mut d: Desk) needs { Machine } {
 
 priv fn Desk.act(mut d: Desk, act: swoop.Act) -> str needs { Machine } fails { swoop.Halt } {
     while Machine.waits() { nap(0.1)? }
+    match act {
+        .Look | .Zoom { box: _ } | .Pointer | .Wait { seconds: _ } | .Ask { question: _, kind: _ } => {}
+        // Before anything is looked at, so that it is still so when the hands move.
+        _ => d.take_turn()?
+    }
     // "No, not that one" has to come before the click it is about, so the model reads it first.
     if Machine.unread() { d.pass = .None; fail no(SPOKEN) }
     make_room()
@@ -265,6 +281,7 @@ priv fn Desk.clear(mut d: Desk, point: swoop.Spot, asking: bool, dropping: bool)
     if Machine.is_perch(point) { fail no(PERCH) }
     let under = Machine.under(point)
     if under.closed { fail no(CLOSED) }
+    if under.unknown { fail no(UNSEEN) }
     let .Some(thing) = under.thing else { return }
     // Text dropped on a password field, and Paste chosen from a menu, would fill it in.
     if dropping && thing.secure { fail no(SECRET) }
@@ -274,7 +291,7 @@ priv fn Desk.clear(mut d: Desk, point: swoop.Spot, asking: bool, dropping: bool)
     if !d.consent(stake, swoop.question(stake, .Some(thing.clone()), swoop.Step {}))? { return }
     // Time went by while the person read it.
     let now = Machine.under(point)
-    if now.thing != .Some(thing.clone()) || Machine.is_perch(point) { fail no("The user agreed, but the screen has changed since. Look again before you click.") }
+    if now.closed || now.unknown || now.thing != .Some(thing.clone()) || Machine.is_perch(point) { fail no("The user agreed, but the screen has changed since. Look again before you click.") }
 }
 
 /// True when a question was asked and answered with yes, false when none was needed.
@@ -282,8 +299,11 @@ priv fn Desk.consent(mut d: Desk, stake: swoop.Stake, words: str) -> bool needs 
     if !(d.asks || stake.always()) || d.granted.contains(stake) { return false }
     if Machine.unread() { d.pass = .None }
     if d.pass is .Some(pass) && swoop.covers(pass.question, stake, words) { d.pass = .None; return false }
+    // The person may take minutes, and what they let Perch type meanwhile does not wait for them.
+    d.give_turn()
     match put(words, .Confirm)? {
         .Yes => {
+            d.take_turn()?
             if stake.once() { d.granted.push(stake) }
             // "Make it two", said just before the yes. The words may have changed the step, so it is asked
             // about again once the model has read them.
@@ -297,6 +317,7 @@ priv fn Desk.consent(mut d: Desk, stake: swoop.Stake, words: str) -> bool needs 
 }
 
 priv fn Desk.ask(mut d: Desk, words: str, kind: swoop.Kind) -> str needs { Machine } fails { swoop.Halt } {
+    d.give_turn()
     match put(words, kind)? {
         .Yes => {
             // Words said just before the yes may have changed the step.
@@ -320,6 +341,27 @@ priv fn Desk.open(mut d: Desk, name: str) -> str needs { Machine } fails { swoop
     }
     fail no("The list of apps could not be read.")
 }
+
+// Whose turn it is. The texts that Perch itself types into other apps wait while a step has it.
+
+priv fn Desk.take_turn(mut d: Desk) needs { Machine } fails { swoop.Halt } {
+    loop {
+        if !d.turn && !Machine.take_turn() { fail swoop.Halt.Stopped }
+        d.turn = true
+        if !Machine.waits() { return }
+        // Another job had the keys for a while, and the person has begun to write meanwhile.
+        if !d.held { d.give_turn() }
+        while Machine.waits() { nap(0.1)? }
+    }
+}
+
+priv fn Desk.give_turn(mut d: Desk) needs { Machine } {
+    if d.turn { Machine.give_turn() }
+    d.turn = false
+}
+
+/// A button that stays down keeps the turn until it comes up.
+priv fn Desk.end_step(mut d: Desk) needs { Machine } { if !d.held { d.give_turn() } }
 
 // The pointer.
 
@@ -534,6 +576,7 @@ priv fn Desk.hold(d: Desk, strokes: [swoop.Stroke], seconds: f64) needs { Machin
 pub fn Desk.finish(mut d: Desk) needs { Machine } {
     if d.held { Machine.mouse(Mouse { beat: .Up, at: Machine.pointer() }) }
     d.held = false
+    d.give_turn()
     if !d.woken.is_empty() { Machine.let_sleep(d.woken) }
     d.woken = []
     d.met = []

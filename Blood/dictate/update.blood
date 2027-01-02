@@ -49,6 +49,10 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .Onward { trust } => s.go_on(trust, mut out)
         // A key that is let go now is never seen.
         .Away => if s.phase == .Listening { out.push(.ResetKey); s.cancel(w, mut out) }
+        .LeftOnClipboard { count } => {
+            out.push(.Shared(.Publish(.OwnCopy(count))))
+            out.push(.Shared(world.left_on_clipboard("dictation")))
+        }
         .NotStarted { take, why } => if take == s.take && s.phase == .Listening {
             s.quiet()
             s.phase = .Idle
@@ -148,7 +152,8 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
         }
         // The words go to the app that comes to the front, and the pill says so.
         .Front => if s.phase != .Idle && w.front_app() is .Some(_) { s.target = front(w) }
-        .Locked => if s.phase == .Listening { out.push(.ResetKey); s.cancel(w, mut out) }
+        // Without a password to unlock it, a Mac that wakes up would go on recording with nobody there.
+        .Locked | .Sleep => if s.phase == .Listening { out.push(.ResetKey); s.cancel(w, mut out) }
         .Displays => s.dressed = false
         _ => {}
     }

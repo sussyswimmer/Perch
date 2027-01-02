@@ -44,6 +44,10 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .Copy { id, then } => if s.clip(id) is .Some(c) { s.own += 1; out.push(.Copy { clip: c.clone(), then }) }
         .Copied { id, then, count } => s.was_copied(id, then, count, w, mut out)
         .NotPasted => say(launcher.paste_notice(), 3.0, mut out)
+        .LeftOnClipboard { count } => {
+            s.skip_copy(count, mut out)
+            out.push(.Shared(world.left_on_clipboard(SOURCE)))
+        }
         .Star { id } => if s.at(id) is .Some(i) { s.clips[i].pinned = !s.clips[i].pinned; s.changed(w) }
         .Delete { id } => if s.at(id) is .Some(i) {
             out.push(.Remove(s.clips[i].files()))

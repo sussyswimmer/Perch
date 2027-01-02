@@ -165,6 +165,18 @@ test "a scrolling capture takes one picture at a time and joins them at the end"
     assert d.s.scroll is .None && d.s.last is .Some(one) && one.at is .None
 }
 
+test "a scrolling capture ends with what it has when its display is taken away" {
+    let d = desk()
+    let _ = d.allowed(.Scrolling)
+    let _ = d.pull()
+    let turn = (d.s.scroll ?? Scroll {}).turn
+    let _ = d.hear(.Rowed { turn, high: 400, step: .Some(.First) })
+    // Another display came or went: this one still scrolls.
+    assert d.hear(.News(.Displays)) == [] && d.s.scrolls()
+    for one in mut d.w.displays { one.id += 40 }
+    assert d.hear(.News(.Displays)) == [Ask.Join { turn, scale: 2.0 }] && !d.s.scrolls()
+}
+
 test "a scrolling capture that is ended leaves nothing, and a full one ends by itself" {
     let d = desk()
     let _ = d.allowed(.Scrolling)

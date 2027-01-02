@@ -64,6 +64,17 @@ test "a secret is neither shown nor handed on" {
     }
 }
 
+/// The keys go out, and the other app sees what is on the clipboard then.
+priv fn looked(mut during: Vec<str>) -> bool needs { mac_screen.Work } {
+    during = mac_screen.board_types(.Named(OURS))
+    true
+}
+
+priv fn counted(mut n: i64) -> bool {
+    n += 1
+    true
+}
+
 @target(os: "macos")
 test "what was copied comes back after pasting as plain text, unless something new was copied" {
     provide { mac_screen.Work, mac_input.Threads } {
@@ -72,20 +83,24 @@ test "what was copied comes back after pasting as plain text, unless something n
         let _ = mac_screen.put_forms(.Named(OURS), [rich, words], mac_screen.Putting { marks: [] })
         let during: Vec<str> = []
         let told: i64 = 0
-        assert paste_plain(.Named(OURS), { || during = mac_screen.board_types(.Named(OURS)) }, { _ => told += 1 })
+        assert paste_plain(.Named(OURS), { || looked(mut during) }, { _ => told += 1 }) == .Pasted
         assert told == 2 && !during.any({ t => t == "dev.perch.test.form" })
         assert mac_screen.board_types(.Named(OURS)).any({ t => t == "dev.perch.test.form" }) && mac_screen.board_text(.Named(OURS)) == .Some("words")
         told = 0
-        assert paste_plain(.Named(OURS), { => let _ = put("news", []) }, { _ => told += 1 })
+        assert paste_plain(.Named(OURS), { || put("news", []) >= 0 }, { _ => told += 1 }) == .Pasted
         assert told == 1 && mac_screen.board_text(.Named(OURS)) == .Some("news")
         let _ = mac_screen.clear_board(.Named(OURS))
         let _ = put("hidden words", [launcher.CONCEALED])
-        assert paste_plain(.Named(OURS), { || during = mac_screen.board_types(.Named(OURS)) }, { _ => {} })
+        assert paste_plain(.Named(OURS), { || looked(mut during) }, { _ => {} }) == .Pasted
         assert during.contains(launcher.CONCEALED) && mac_screen.board_types(.Named(OURS)).contains(launcher.CONCEALED)
+        // Another app is in front: the plain text stays, and a secret stays one.
+        told = 0
+        assert paste_plain(.Named(OURS), { || false }, { _ => told += 1 }) == .Left && told == 1
+        assert mac_screen.board_text(.Named(OURS)) == .Some("hidden words") && mac_screen.board_types(.Named(OURS)).contains(launcher.CONCEALED)
         let _ = mac_screen.clear_board(.Named(OURS))
         let pressed: i64 = 0
         told = 0
-        assert !paste_plain(.Named(OURS), { || pressed += 1 }, { _ => told += 1 }) && told == 0 && pressed == 0
+        assert paste_plain(.Named(OURS), { || counted(mut pressed) }, { _ => told += 1 }) == .Nothing && told == 0 && pressed == 0
         mac_screen.end_board(.Named(OURS))
     }
 }

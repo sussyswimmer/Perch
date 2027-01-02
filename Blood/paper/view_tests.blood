@@ -69,3 +69,16 @@ test "the numbers of the small window move as little as needed for the open shee
     assert slid_to(150.0, 100.0, 300.0, 120.0, 148.0) == 120.0
     assert slid_to(260.0, 100.0, 300.0, 270.0, 298.0) == 200.0 && slid_to(40.0, 100.0, 80.0, 10.0, 40.0) == 0.0
 }
+
+/// Nine letters that are half as wide as they are high, and a little more each.
+priv fn nine(size: f32) -> f32 { 9.0 * (size * 0.5 + 0.8) }
+
+test "a long total gets smaller until it fits, also where small letters are wider for their size" {
+    assert shrunk(12.5, 100.0, { at => nine(at) }) == 12.5
+    for room in [35.0f32, 41.0, 46.0, 55.0, 63.0] {
+        let fit = shrunk(12.5, room, { at => nine(at) })
+        assert fit < 12.5 && nine(fit) <= room && nine(fit + 0.5) > room
+    }
+    // It is not made so small that nobody can read it.
+    assert shrunk(12.5, 5.0, { at => nine(at) }) == 12.5f32 * 0.45 && shrunk(12.5, 5.0, { _at => 0.0 }) == 12.5
+}

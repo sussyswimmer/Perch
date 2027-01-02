@@ -3,12 +3,12 @@ namespace hand_mac
 
 /// What both sides of a test hold.
 @derive(Copy)
-struct Ground { bridge: u64, stop: mac.Halt, door: mac.Door }
+struct Ground { bridge: u64, stop: mac.Halt, turn: mac.Turn, door: mac.Door }
 
 fn Ground.new(run: u64) -> Ground needs { mac.Pipe, mac_input.Threads } {
     let bridge = box_of<Bridge>(Bridge {})
     begin_on(bridge, a_start(run), Seen {}, [], 9)
-    Ground { bridge, stop: mac.Halt.new(), door: mac.Door { box: mac.Inbox.open() catch { _ => mac.Inbox { reader: -1, writer: -1 } }, area: 7 } }
+    Ground { bridge, stop: mac.Halt.new(), turn: mac.Turn.new(), door: mac.Door { box: mac.Inbox.open() catch { _ => mac.Inbox { reader: -1, writer: -1 } }, area: 7 } }
 }
 
 fn a_start(run: u64) -> hand.Start { hand.Start { run, words: "Go", model: .Opus, asks: true, goes_on: false, wait: 0.0 } }

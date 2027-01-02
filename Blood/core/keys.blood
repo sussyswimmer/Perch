@@ -8,7 +8,9 @@ fn State.give_keys(mut s: State, head: str, move keys: Vec<settings.Wanted>) { s
 /// A hot key of a feature was recorded, or taken away.
 fn State.new_keys(mut s: State, id: str, combo: Option<launcher.Combo>) needs { layout.Ids } {
     if id == notch.KEY_ID { s.to_notch(.NewKeys { combo }) }
+    else if id == hand.HOTKEY { s.to_hand(.SetKeys(combo)) }
     else if id.starts_with(palette.ROW_KEY) { s.to_palette(.KeyRow { id: id[palette.ROW_KEY.len()..id.len()].clone(), combo }) }
+    else if id.starts_with(SHOT) { if shots.Key.of(id[SHOT.len()..id.len()]) is .Some(key) { s.to_shots(.SetKeys { key, combo }) } }
     else if id.starts_with(TOOL) { s.prefs.apply(prefs.json(TOOL_KEYS, with_tool_key(s.prefs.json(TOOL_KEYS) ?? "", tool_of(id), combo))) }
 }
 
@@ -18,10 +20,18 @@ fn State.tell_keys(mut s: State) needs { layout.Ids } {
     s.told.keys_at = .Some(s.prefs.version)
     let clips = [settings.Wanted { id: "clips.${id}", combo, title: "Copy Text from Screen" } for (id, combo) in clips.keys(s.prefs)]
     if clips != s.told.clip_keys { s.told.clip_keys = clips.clone(); s.give_keys("clips.", move clips) }
+    let pictures = [settings.Wanted { id: k.id.clone(), combo, title: k.title.clone() } for k in shots.hot_keys(s.prefs) if k.combo is .Some(combo)]
+    if pictures != s.told.shot_keys { s.told.shot_keys = pictures.clone(); s.give_keys(SHOT, move pictures) }
+    let swoop = hand.hot_key(s.prefs)
+    if swoop != s.told.swoop_key {
+        s.told.swoop_key = swoop
+        s.give_keys(hand.HOTKEY, if swoop is .Some(combo) { [settings.Wanted { id: hand.HOTKEY.clone(), combo, title: hand.HOTKEY_TITLE.clone() }] } else { [] })
+    }
     // Each under its own name as the head: the launcher has keys that start with "tool." as well.
     let tools: Vec<settings.Wanted> = []
     for (flag, id, title, _) in TOOLS {
-        if s.prefs.flag(flag) && tool_key(s.prefs, id) is .Some(combo) { tools.push(settings.Wanted { id: "${TOOL}${id}", combo, title: title.clone() }) }
+        // The calculator has its key only while it is on itself.
+        if s.prefs.flag(flag) && (id != "tally" || paper.is_on(s.prefs)) && tool_key(s.prefs, id) is .Some(combo) { tools.push(settings.Wanted { id: "${TOOL}${id}", combo, title: title.clone() }) }
     }
     if tools == s.told.tool_keys { return }
     for (_, id, _, _) in TOOLS {
@@ -33,14 +43,19 @@ fn State.tell_keys(mut s: State) needs { layout.Ids } {
 }
 
 const TOOL: str = "tool."
+/// The keys that take a picture of the screen, in place of those of macOS.
+const SHOT: str = "shot."
 /// The saved keys of all tools: the ones the person set, and the names of those that were taken away.
 priv const TOOL_KEYS: str = "tools.keys"
 
 /// The tools with a key, each with the switch that turns the key on and the combination it has at first:
-/// Control, Option and Command with O and with M.
-priv const TOOLS: [(prefs.Flag, str, str, launcher.Combo); 2] = [
-    (prefs.SOUND_OUTPUT_KEY, "output", "Next Sound Output", launcher.Combo { code: 31, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND })
-    (prefs.SOUND_MIC_KEY, "mic", "Mute Microphone", launcher.Combo { code: 46, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND })
+/// Control, Option and Command with O, M, C and K. The camera has none until the person sets one.
+priv const TOOLS: [(prefs.Flag, str, str, Option<launcher.Combo>); 5] = [
+    (prefs.SOUND_OUTPUT_KEY, "output", "Next Sound Output", .Some(launcher.Combo { code: 31, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND }))
+    (prefs.SOUND_MIC_KEY, "mic", "Mute Microphone", .Some(launcher.Combo { code: 46, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND }))
+    (prefs.TOOLS_COLOR_KEY, "color", "Pick a Color", .Some(launcher.Combo { code: 8, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND }))
+    (prefs.TOOLS_CAMERA_KEY, "camera", "Camera Mirror", .None)
+    (prefs.TOOLS_TALLY_KEY, "tally", "Calculator", .Some(launcher.Combo { code: 40, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND }))
 ]
 
 @derive(Eq, Show, std.Json)
@@ -57,7 +72,7 @@ fn tool_key(p: prefs.Table, id: str) -> Option<launcher.Combo> {
     let saved = read_tool_keys(p.json(TOOL_KEYS) ?? "")
     if saved.keys.get_cloned(id) is .Some(own) { return .Some(own) }
     if saved.cleared.contains(id) { return .None }
-    for (_, name, _, usual) in TOOLS { if name == id { return .Some(usual) } }
+    for (_, name, _, usual) in TOOLS { if name == id { return usual } }
     .None
 }
 

@@ -44,6 +44,10 @@ pub struct Post {
     pub port: i64 = carrier.PORT
 }
 
+/// Notes to the worker: stop, and the desk is another box from now on, whose number is in `a`.
+const STOP: u32 = 1
+const MOVED: u32 = 2
+
 /// What pieces of pictures are called while they come.
 const PIECE: str = "perch-carrier-"
 const OLD: f64 = 3600.0
@@ -96,8 +100,25 @@ fn Server.round(mut s: Server, most: f64, tell: |move carrier.Msg|) -> bool need
         [g.caller.clone() for g in s.guests if g.visit.stage == .Answer],
         .Some(s.post.wake.clone()), std.f64.min(soonest(s.guests, now) - now, most),
     )
-    while s.post.wake.take() is .Some(_) {}
-    let Option.Some(d) = std.hot.try_with_box<Desk, Desk>(s.post.desk, { d => d.clone() }) else { return false }
+    let stop = false
+    while s.post.wake.take() is .Some(note) {
+        if note.tag == STOP { stop = true }
+        if note.tag == MOVED {
+            let _ = std.hot.try_box_drop<Desk>(s.post.desk)
+            s.post.desk = note.a.to_u64()
+        }
+    }
+    if stop { return false }
+    let d = match std.hot.try_box_claim<Desk>(s.post.desk) {
+        .Claimed { value } => {
+            let copy = value.clone()
+            let _ = std.hot.try_box_put<Desk>(s.post.desk, move value)
+            copy
+        }
+        // The loop is writing on it this moment, and wakes the server afterwards.
+        .Busy => return true
+        .Invalid => return false
+    }
     if d.stop { return false }
     greet(s.listener, mut s.guests)
     let gone = false

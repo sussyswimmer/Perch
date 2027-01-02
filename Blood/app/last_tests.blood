@@ -26,44 +26,139 @@ test "what saves something is done also when it stands behind a job that never e
     std.sync.Channel.release(move jobs)
 }
 
+/// A channel for each kind of worker, so a test can see what arrives where. The workers for the files share one.
+priv linear struct Halls {
+    files: std.sync.Channel<Job>
+    slow: std.sync.Channel<Job>
+    texts: std.sync.Channel<Job>
+    own: std.sync.Channel<Job>
+    hunts: std.sync.Channel<Job>
+    scripts: std.sync.Channel<Job>
+    talk: std.sync.Channel<Job>
+    sessions: std.sync.Channel<Job>
+    windows: std.sync.Channel<Job>
+    moves: std.sync.Channel<Job>
+    hand: std.sync.Channel<Job>
+    requests: std.sync.Channel<Job>
+}
+
+priv fn halls() -> Halls {
+    Halls {
+        files: std.sync.Channel.new<Job>(0), slow: std.sync.Channel.new<Job>(0), texts: std.sync.Channel.new<Job>(0), own: std.sync.Channel.new<Job>(0)
+        hunts: std.sync.Channel.new<Job>(0), scripts: std.sync.Channel.new<Job>(0), talk: std.sync.Channel.new<Job>(0), sessions: std.sync.Channel.new<Job>(0)
+        windows: std.sync.Channel.new<Job>(0), moves: std.sync.Channel.new<Job>(0), hand: std.sync.Channel.new<Job>(0), requests: std.sync.Channel.new<Job>(0)
+    }
+}
+
+priv fn Halls.lanes(h: Halls) -> Lanes {
+    Lanes {
+        one: h.files.sink(), two: h.files.sink(), three: h.files.sink(), four: h.files.sink(), sound: h.files.sink(), long: h.slow.sink(), typing: h.texts.sink()
+        launcher: h.own.sink(), hunts: h.hunts.sink(), scripts: h.scripts.sink(), talk: h.talk.sink(), sessions: h.sessions.sink()
+        windows: h.windows.sink(), moves: h.moves.sink(), hand: h.hand.sink(), requests: h.requests.sink()
+    }
+}
+
+priv fn Halls.release(move h: Halls) {
+    let Halls { files, slow, texts, own, hunts, scripts, talk, sessions, windows, moves, hand, requests } = move h
+    std.sync.Channel.release(move files)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move texts)
+    std.sync.Channel.release(move own)
+    std.sync.Channel.release(move hunts)
+    std.sync.Channel.release(move scripts)
+    std.sync.Channel.release(move talk)
+    std.sync.Channel.release(move sessions)
+    std.sync.Channel.release(move windows)
+    std.sync.Channel.release(move moves)
+    std.sync.Channel.release(move hand)
+    std.sync.Channel.release(move requests)
+}
+
 test "a text for another app does not stand behind what takes long" {
-    let (files, slow, texts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
-    let (own, hunts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
-    let lanes = Lanes { one: files.sink(), two: files.sink(), three: files.sink(), four: files.sink(), sound: files.sink(), long: slow.sink(), typing: texts.sink(), launcher: own.sink(), hunts: hunts.sink() }
+    let h = halls()
+    let lanes = h.lanes()
     // More than there are workers: nobody waits to hand one over either.
     for _ in 0..20 { assert lanes.send_long(.Clips(.ReadPictures(["/a.png"]))) }
     assert lanes.send_long(.Clips(.PutIn { line: 1 })) && lanes.send_long(.Settings(.PutIn { line: 2 }))
-    assert std.sync.Channel.len(slow) == 20 && std.sync.Channel.len(texts) == 2
+    assert std.sync.Channel.len(h.slow) == 20 && std.sync.Channel.len(h.texts) == 2
     Lanes.release(move lanes)
-    std.sync.Channel.release(move own)
-    std.sync.Channel.release(move hunts)
-    std.sync.Channel.release(move files)
-    std.sync.Channel.release(move slow)
-    std.sync.Channel.release(move texts)
+    Halls.release(move h)
 }
 
 test "what the launcher does holds up no other feature, and a copy is there before it is pasted" {
-    let (files, slow, texts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
-    let (own, hunts) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0))
-    let lanes = Lanes {
-        one: files.sink(), two: files.sink(), three: files.sink(), four: files.sink(), sound: files.sink(), long: slow.sink(), typing: texts.sink()
-        launcher: own.sink(), hunts: hunts.sink()
-    }
+    let h = halls()
+    let lanes = h.lanes()
     for _ in 0..20 { assert lanes.send_long(.Palette(.Do(.ReadApps))) }
     lanes.send(core.PALETTE, .Palette(.Do(.Trash { path: "/a" })))
     lanes.send(core.PALETTE, .Palette(.Do(.Copy { text: "one", own: true, concealed: false })))
-    lanes.send(core.PALETTE, .Palette(.Paste { key: 9 }))
+    lanes.send(core.PALETTE, .Palette(.Paste { key: 9, goal: 0 }))
     lanes.send(core.CLIPS, .Clips(.Save { dir: "/perch", json: "1" }))
-    assert std.sync.Channel.len(hunts) == 20 && std.sync.Channel.len(own) == 1 && std.sync.Channel.len(files) == 1 && std.sync.Channel.len(slow) == 0
+    assert std.sync.Channel.len(h.hunts) == 20 && std.sync.Channel.len(h.own) == 1 && std.sync.Channel.len(h.files) == 1 && std.sync.Channel.len(h.slow) == 0
     let all: Vec<Job> = []
-    let _ = std.sync.Channel.drain(texts, mut all)
+    let _ = std.sync.Channel.drain(h.texts, mut all)
     assert all.len() == 2 && all[0] is .Palette(.Do(.Copy { .. })) && all[1] is .Palette(.Paste { .. })
     Lanes.release(move lanes)
-    std.sync.Channel.release(move files)
-    std.sync.Channel.release(move slow)
-    std.sync.Channel.release(move texts)
-    std.sync.Channel.release(move own)
-    std.sync.Channel.release(move hunts)
+    Halls.release(move h)
+}
+
+test "dictation has a worker of its own, and what lasts has others" {
+    let h = halls()
+    let lanes = h.lanes()
+    let halt = mac.Halt.new()
+    lanes.send(core.DICTATE, .Dictate(.StartHelper { child: 1, mouth: 2, program: "/p" }))
+    lanes.send(core.DICTATE, .Dictate(.TellHelper { child: 1, mouth: 2, line: "a" }))
+    assert lanes.send_long(.Dictate(.Listen { mouth: 2 })) && lanes.send_long(.Dictate(.Fetch { run: 1, support: "/s", stop: halt }))
+    assert lanes.send_long(.Dictate(.Put { line: 3 })) && lanes.send_long(.Switcher(.Close(switcher.Entry { id: "w1", pid: 2, app: "Notes" })))
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.talk, mut all)
+    assert all.len() == 2 && all[0] is .Dictate(.StartHelper { .. }) && all[1] is .Dictate(.TellHelper { .. })
+    assert std.sync.Channel.len(h.sessions) == 2 && std.sync.Channel.len(h.texts) == 1 && std.sync.Channel.len(h.slow) == 1 && std.sync.Channel.len(h.files) == 0
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "a window on its way stands behind nothing slow, and the ring asks in order" {
+    let h = halls()
+    let lanes = h.lanes()
+    lanes.send(core.WINDOWING, .Windowing(.Hide { pid: 5 }))
+    lanes.send(core.WINDOWING, .Windowing(.SetEdge(false)))
+    assert lanes.send_long(.Windowing(.Recover([]))) && lanes.send_long(.Windowing(.LastLook { pid: 5 })) && lanes.send_long(.Windowing(.Tidy { what: .HideAll, front: 5 }))
+    assert lanes.send_long(.Windowing(.Follow { halt: mac.Halt.new() })) && lanes.send_long(.Windowing(.DockMiddle { pid: 5, how: .Quit })) && lanes.send_long(.Windowing(.NewWindow { pid: 5, code: 45 }))
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.windows, mut all)
+    assert all.len() == 2 && all[0] is .Windowing(.Hide { .. }) && all[1] is .Windowing(.SetEdge(_))
+    // ⌘ N is pressed by the one that types.
+    assert std.sync.Channel.len(h.moves) == 2 && std.sync.Channel.len(h.slow) == 3 && std.sync.Channel.len(h.texts) == 1 && std.sync.Channel.len(h.files) == 0
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "a request of Swoop holds up nobody, and what it recorded goes also when Perch ends" {
+    let h = halls()
+    let lanes = h.lanes()
+    let (stop, turn) = (mac.Halt.new(), mac.Turn.new())
+    for run in 1u64..3 { assert lanes.send_long(.Hand(.Run { start: hand.Start { run, words: "Go", model: .Opus, asks: true, goes_on: false, wait: 0.0 }, bridge: 0, stop, turn })) }
+    let out = mac.Out.new<hand.Msg, hand_mac.Job>()
+    out.jobs = [.Record { take: 1, deck: 2, tag: 3 }, .Finish { take: 1, deck: 2 }, .RemoveFile { deck: 2, file: "/a.wav" }]
+    let (heard, again) = (Vec<core.Msg>.new(), false)
+    passed(mut out, core.HAND, lanes, mut heard, mut again, { move m => .Hand(move m) }, { move j => .Hand(move j) })
+    assert std.sync.Channel.len(h.requests) == 2 && std.sync.Channel.len(h.slow) == 0 && std.sync.Channel.len(h.hand) == 3
+    let gone: u64 = 0
+    write_rest(h.hand, { job => if job is .Hand(.RemoveFile { .. }) { gone += 1 } })
+    assert gone == 1 && std.sync.Channel.len(h.hand) == 0
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "the scripts of the launcher run one after the other, in the order they were asked for" {
+    let h = halls()
+    let lanes = h.lanes()
+    assert lanes.send_long(.Palette(.Do(.WiFi))) && lanes.send_long(.Palette(.Do(.ReadApps))) && lanes.send_long(.Palette(.Do(.Bluetooth)))
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.scripts, mut all)
+    assert all.len() == 2 && all[0] is .Palette(.Do(.WiFi)) && all[1] is .Palette(.Do(.Bluetooth)) && std.sync.Channel.len(h.hunts) == 1
+    Lanes.release(move lanes)
+    Halls.release(move h)
 }
 
 test "the pictures are seen to when a window or a picture came, also without a message" {
@@ -75,4 +170,28 @@ test "the pictures are seen to when a window or a picture came, also without a m
     assert g.is_due(1, [(core.Win.Dock, 8)])
     g.changed = false
     assert !g.is_due(1, [(core.Win.Dock, 8)]) && g.is_due(2, [(core.Win.Dock, 8)])
+}
+
+test "what saves is not among what takes long, because the end waits for the files alone" {
+    let h = halls()
+    let lanes = h.lanes()
+    let out = mac.Out.new<paper.Msg, paper_mac.Job>()
+    out.long = [.Rates, .Save { dir: "/perch", json: "[]" }, .Clocks(["Europe/Berlin"])]
+    out.heard = [.Tick]
+    let (heard, again) = (Vec<core.Msg>.new(), false)
+    passed(mut out, core.PAPER, lanes, mut heard, mut again, { move m => .Paper(move m) }, { move j => .Paper(move j) })
+    let all: Vec<Job> = []
+    let _ = std.sync.Channel.drain(h.files, mut all)
+    assert all.len() == 1 && all[0] is .Paper(.Save { .. }) && std.sync.Channel.len(h.slow) == 2 && heard == [core.Msg.Paper(.Tick)] && !again
+    assert out.long.is_empty() && out.heard.is_empty()
+    Lanes.release(move lanes)
+    Halls.release(move h)
+}
+
+test "a click in a window or a menu that macOS draws goes to the feature it is marked for" {
+    let tag = core.SHOTS << 24 | 3
+    assert area_of(mac.Note { kind: .Picked, tag }) == core.SHOTS && area_of(mac.Note { kind: .Job, tag }) == core.SHOTS
+    // What macOS tells everybody belongs to nobody, whatever its number.
+    assert area_of(mac.Note { kind: .AppQuit, tag }) == 0 && area_of(mac.Note { kind: .Picked, tag: 3 }) == 0
+    for one in [core.SHOTS, core.PAPER, core.WINDOWING, core.HAND] { assert one < 73 }
 }

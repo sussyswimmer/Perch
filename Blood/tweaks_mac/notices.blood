@@ -1,0 +1,163 @@
+/// The windows of Notification Center and the items of the menu bar, reached through Accessibility. macOS
+/// has no other way to them. One at a time, because both open and close each other.
+namespace tweaks_mac
+
+/// How deep the windows are looked through, and how many elements at most.
+priv const DEEP: u32 = 9
+priv const MANY: u64 = 400
+/// Older notifications come in with Notification Center.
+priv const OPENING: u32 = 700_000
+priv const CLOSING: u32 = 150_000
+priv const BAR_APPS: [str; 2] = ["com.apple.controlcenter", "com.apple.systemuiserver"]
+
+/// Whoever holds this box is at Notification Center or at the menu bar.
+struct Bell { runs: i64 = 0 }
+
+/// Every element in the windows of Notification Center, depth first. Only for use inside one pool.
+priv fn notices(most: u64) -> Vec<mac_windows.Element> needs { Work } {
+    let out: Vec<mac_windows.Element> = []
+    let pid = open_app(tweaks.NOTICES)
+    if pid == 0 { return out }
+    for w in mac_windows.windows_of(pid, 0.3) { walk(w, 0, most, mut out) }
+    out
+}
+
+priv fn walk(e: mac_windows.Element, deep: u32, most: u64, mut out: Vec<mac_windows.Element>) needs { Work } {
+    if deep >= DEEP || out.len() >= most { return }
+    for child in e.all_at("AXChildren") {
+        out.push(child)
+        walk(child, deep + 1, most, mut out)
+    }
+}
+
+/// Closes notifications one at a time, and groups with Clear All. Returns how many went.
+priv fn close_all() -> u64 needs { Work } {
+    let closed = 0u64
+    while closed < 80 {
+        let went = mac.pooled() { close_first() }
+        if !went { break }
+        closed += 1
+        let _ = mac_input.Threads.rest(CLOSING)
+    }
+    closed
+}
+
+priv fn close_first() -> bool needs { Work } {
+    for e in notices(MANY) {
+        if tweaks.action_with(e.actions(), ["Clear All", "Close"]) is .Some(name) { return e.act(name) == .Done }
+    }
+    false
+}
+
+fn clear_notices(bell: u64, tell: |move tweaks.Msg|) needs { Work } {
+    let .Some(held) = held<Bell>(bell) else { return }
+    let closed = close_all()
+    // Older notifications are only there while Notification Center is open. The clock opens it.
+    if press_item(["clock"]) {
+        let _ = mac_input.Threads.rest(OPENING)
+        closed += close_all()
+        let _ = press_item(["clock"])
+    }
+    let _ = std.hot.try_box_put<Bell>(bell, move held)
+    say(tell, "bell.slash.fill", if closed == 0 { "No notifications" } else { "Notifications cleared" })
+}
+
+/// Opens the notification at the top, the way a click on it does.
+fn open_top(bell: u64, tell: |move tweaks.Msg|) needs { Work } {
+    let .Some(held) = held<Bell>(bell) else { return }
+    let opened = mac.pooled() { press_first() }
+    let _ = std.hot.try_box_put<Bell>(bell, move held)
+    if !opened { say(tell, "bell.fill", "No notification to open") }
+}
+
+priv fn press_first() -> bool needs { Work } {
+    for e in notices(MANY) {
+        let actions = e.actions()
+        if tweaks.action_with(actions, ["Close"]) is .Some(_) && actions.contains("AXPress") { return e.press() == .Done }
+    }
+    false
+}
+
+/// Closes the banners that Shortcuts shows while an automation runs. Leaves it for the next time when
+/// somebody else is at Notification Center.
+fn close_shortcuts_banners(bell: u64) needs { Work } {
+    let held = match std.hot.try_box_claim<Bell>(bell) { .Claimed { value } => value, _ => return }
+    for e in notices(MANY / 2) { close_banner(e) }
+    let _ = std.hot.try_box_put<Bell>(bell, move held)
+}
+
+priv fn close_banner(e: mac_windows.Element) needs { Work } {
+    let .Some(close) = tweaks.action_with(e.actions(), ["Close"]) else { return }
+    if tweaks.is_shortcuts_banner(e.text_at("AXDescription") ?? "", words_of(e)) { let _ = e.act(close) }
+}
+
+/// The words of a notification and of what is in it.
+priv fn words_of(e: mac_windows.Element) -> str needs { Work } {
+    let parts: Vec<str> = []
+    for name in ["AXDescription", "AXTitle", "AXValue"] { if e.text_at(name) is .Some(text) { parts.push(text) } }
+    for child in e.all_at("AXChildren") {
+        for name in ["AXDescription", "AXValue"] { if child.text_at(name) is .Some(text) { parts.push(text) } }
+    }
+    std.text.join(parts, " ")
+}
+
+// MARK: The menu bar
+
+/// Opens an item of the menu bar, or the app when the item is not in the menu bar.
+fn open_item(bell: u64, m: tweaks.MenuItem, tell: |move tweaks.Msg|) needs { Work } {
+    let .Some(held) = held<Bell>(bell) else { return }
+    let pressed = press_item(m.words)
+    let _ = std.hot.try_box_put<Bell>(bell, move held)
+    if pressed { return }
+    let path = if m.app == "" { "" } else { mac_windows.path_of_app(m.app) }
+    if path == "" { say(tell, "menubar.rectangle", m.missing) } else { let _ = mac_windows.open_path(path) }
+}
+
+/// Presses an item on the right of the menu bar whose name has one of the words.
+priv fn press_item(words: [str]) -> bool needs { Work } {
+    let all = mac_windows.all_apps()
+    let bar: Vec<str> = [b.clone() for b in BAR_APPS]
+    // macOS keeps its own in these two, so they are asked before everybody else.
+    for a in all { if bar.contains(a.bundle_id) && press_in(a.pid, words) is .Some(done) { return done } }
+    for a in all { if !bar.contains(a.bundle_id) && a.kind != .Regular && press_in(a.pid, words) is .Some(done) { return done } }
+    false
+}
+
+/// None when this app has no such item.
+priv fn press_in(pid: i32, words: [str]) -> Option<bool> needs { Work } {
+    mac.pooled() {
+        let app = mac_windows.app_element(pid, 0.2)?
+        let bar = app.one_at("AXExtrasMenuBar")?
+        item_in(bar, words)
+    }
+}
+
+priv fn item_in(bar: mac_windows.Element, words: [str]) -> Option<bool> needs { Work } {
+    for item in bar.all_at("AXChildren") {
+        if tweaks.is_menu_item(item.text_at("AXIdentifier") ?? "", item.text_at("AXDescription") ?? "", item.text_at("AXTitle") ?? "", words) { return .Some(item.press() == .Done) }
+    }
+    .None
+}
+
+// MARK: Mail and Notes
+
+fn ask_mail(tell: |move tweaks.Msg|) needs { Work } {
+    if scripted(tweaks.mail_script(), "Could not reach Mail", tell) is .Some(id) { tell(.MailLink(id)) }
+}
+
+/// Notes has its own Copy Link in its menus; it is found and pressed.
+fn copy_notes_link(tell: |move tweaks.Msg|) needs { Work } {
+    let pid = open_app(tweaks.NOTES)
+    if pid == 0 { say(tell, "note.text", "Notes is not open"); return }
+    let all = mac_windows.menu_commands(pid)
+    let pressed = press_copy_link(all)
+    mac_windows.let_go_commands(all)
+    say(tell, "note.text", if pressed { "Copied the note link" } else { "No note selected in Notes" })
+}
+
+priv fn press_copy_link(all: [mac_windows.MenuCommand]) -> bool needs { Work } {
+    for c in all { if c.title.starts_with("Copy Link") { let _ = mac_windows.press_command(c.item, c.title); return true } }
+    false
+}
+
+fn flush_names(tell: |move tweaks.Msg|) needs { Work } { if mac_system.flush_names() { say(tell, "network", "DNS cache flushed") } }

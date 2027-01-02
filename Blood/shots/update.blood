@@ -81,8 +81,9 @@ priv fn State.on(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mu
         .Took { shot } => { s.busy = false; s.finish(move shot, p, w, mut out) }
         // Asked again while it is open, it closes.
         .Picker => if s.picker is .Some(_) { s.picker = .None } else if s.may_pick(p, w) { out.push(.MayPick) }
-        .PickerAt { at } => if s.may_pick(p, w) && s.picker is .None {
+        .PickerAt { at, typed } => if s.may_pick(p, w) && s.picker is .None {
             s.end_choice()
+            s.keyboard = if typed.is_empty() { launcher.Keyboard.us() } else { launcher.Keyboard { typed: move typed } }
             s.picker = .Some(picker_place(place.display_at(w.displays, at.x, at.y) ?? w.key_display()))
         }
         .HidePicker | .PickerLeft => s.picker = .None
@@ -147,7 +148,11 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
         .Started | .Settings => s.follow(p, w, mut out)
         .Facts => if s.pane && !w.demo { out.push(.LookFacts) }
         // What covers the screen must not outlive the displays it was made for.
-        .Displays => if s.choice is .Some(c) && c.mode != .Window && c.from is .Some(_) { s.end_choice() }
+        .Displays => {
+            if s.choice is .Some(c) && c.mode != .Window && c.from is .Some(_) { s.end_choice() }
+            // Its bar went with the display, and until it ends there is no other picture.
+            if s.scroll is .Some(c) && place.display_with(w.displays, c.display.id) is .None { s.join(mut out) }
+        }
         .Quitting => s.end_choice()
         _ => {}
     }

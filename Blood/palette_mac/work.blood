@@ -22,9 +22,9 @@ pub enum Job {
     Activate { window: launcher.Window, halt: mac.Halt }
     /// `new_id` is for the tool that makes one. Only the loop can make ids.
     Tool { id: str, new_id: str }
-    /// `key` is the one with the V of Command V.
-    Paste { key: u16 }
-    PastePlain { key: u16 }
+    /// `key` is the one with the V of Command V, and `goal` the app that it is meant for.
+    Paste { key: u16, goal: i32 }
+    PastePlain { key: u16, goal: i32 }
     /// Looks at the clipboard. `last` is its count at the last look; without `read` only the count is told.
     LookAtClipboard { last: i64, read: bool }
     /// Keeps the picture of a file that a note brought.
@@ -51,10 +51,11 @@ pub fn work(job: Job, door: mac.Door, tell: |move palette.Msg|) needs { Work } {
         }
         .Activate { window, halt } => activate(window, halt)
         .Tool { id, new_id } => tell(.ToolDone(run_tool(id, new_id)))
-        .Paste { key } => mac_input.press(key, mac_input.COMMAND)
-        .PastePlain { key } => {
-            let pasted = paste_plain(.Clipboard, { || mac_input.press(key, mac_input.COMMAND) }, { count => { tell(.Tool(.Replaced(count))); tell(.Wrote(count)) } })
-            tell(.Tool(.PlainDone(pasted)))
+        .Paste { key, goal } => if !press_paste(key, goal) { tell(.LeftOnClipboard) }
+        .PastePlain { key, goal } => {
+            let went = paste_plain(.Clipboard, { || press_paste(key, goal) }, { count => { tell(.Tool(.Replaced(count))); tell(.Wrote(count)) } })
+            tell(.Tool(.PlainDone(went != .Nothing)))
+            if went == .Left { tell(.LeftOnClipboard) }
         }
         .LookAtClipboard { last, read } => {
             let seen = look(.Clipboard, last, read)
@@ -68,6 +69,13 @@ pub fn work(job: Job, door: mac.Door, tell: |move palette.Msg|) needs { Work } {
         .WatchDownloads { number, folder } => watch_downloads(number, folder, door)
         .ReadImages { folder } => tell(.Tool(.Images(read_images(folder))))
     }
+}
+
+/// False when the person went on to another app. The text stays on the clipboard then.
+priv fn press_paste(key: u16, goal: i32) -> bool needs { Work } {
+    if mac_windows.is_gone_from(goal) { return false }
+    mac_input.press(key, mac_input.COMMAND)
+    true
 }
 
 priv fn do_one(act: palette.Act, door: mac.Door, tell: |move palette.Msg|) needs { Work } {

@@ -1,8 +1,8 @@
 /// How the words get into the app in front.
 namespace dictate_mac
 
-/// Words on their way, and the key with the v while ⌘ is down.
-struct Words { text: str, paste: u16 }
+/// Words on their way, the key with the v while ⌘ is down, and the app they are meant for.
+struct Words { text: str, paste: u16, goal: i32 }
 
 /// The words that were asked for. One text goes in at a time: the keys of two would mix, and the second
 /// would take the first for what the person had copied.
@@ -101,9 +101,13 @@ fn wants_space(words: str) -> bool needs { mac_windows.Reach } {
 }
 
 /// Puts in whatever is in the line, one after the other.
-fn put_all(line: u64) needs { Work, std.Unsafe } {
+fn put_all(line: u64, tell: |move dictate.Msg|) needs { Work, std.Unsafe } {
     loop {
         let .Some(one) = next_in_line(line) else { return }
+        if mac_windows.is_gone_from(one.goal) {
+            if mac_screen.put_text(.Clipboard, one.text, mac_screen.Putting { marks: [] }) is .Some(count) { tell(.LeftOnClipboard { count }) }
+            continue
+        }
         let text = dictate.with_space(one.text, wants_space(one.text))
         if !set_out(line) { continue }
         put_now(text, one.paste)

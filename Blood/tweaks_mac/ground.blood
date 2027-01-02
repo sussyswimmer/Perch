@@ -1,0 +1,136 @@
+/// The settings of macOS that tweaks hold, and the two files that bring them back.
+namespace tweaks_mac
+
+/// The names that the Swift Perch gave these files, so that an update in the middle still finds them.
+priv const LIST: str = "defaults-restore.json"
+priv const SCRIPT: str = "tweaks-restore.sh"
+/// Shell lines of older versions that undo a change which is not a setting.
+priv const UNDO: str = "tweaks.undo"
+priv const TOOLS: str = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+/// What the two halves of this need. Without `std.Unsafe`, which a service for several workers cannot have.
+pub layer Grounding = {
+    mac_system.Reading, mac_system.Tasks, mac_system.Processes, mac.Defaults, mac.Pipe, mac.Class, std.sys.Process, std.sys.Fs
+}
+
+/// Where the rules of the keeper reach the Mac. `folder` is Perch's own one.
+layer OnGround(folder: str): tweaks.Ground needs { Grounding } {
+    fn now(w: tweaks.Wish) -> tweaks.Now {
+        match mac_system.stored_setting(w.domain, w.key, w.this_mac) {
+            .Nothing => .Nothing
+            .Known { value } => .Known { value: value_of(value) }
+            .Other => .Other
+        }
+    }
+    fn write(w: tweaks.Wish, value: Option<tweaks.Value>) -> bool {
+        mac_system.write_setting(w.domain, w.key, match value { .Some(v) => .Some(setting_of(v)), .None => .None }, w.this_mac)
+    }
+    fn restart(name: str) { mac_system.restart_program(name) }
+    fn list() -> Option<str> { .Some(std.sys.Fs.read_text("$folder/$LIST") catch { _ => return .None }) }
+    fn keep_list(text: Option<str>) -> bool { keep_file(folder, LIST, text) }
+    fn keep_script(text: Option<str>) -> bool { keep_file(folder, SCRIPT, text) }
+    fn start_helper() -> bool { start_guard("$folder/$SCRIPT") }
+}
+
+/// The shell helper that outlives Perch and runs the lines of `file` when Perch ended without taking them
+/// away. Like `mac_system.guard`, which asks for the runtime of Objective-C, and no worker may have that.
+priv fn start_guard(file: str) -> bool needs { Grounding } {
+    let args: Vec<str> = ["-c", mac_system.TWEAKS_GUARD.clone(), "perch-tweaks-watchdog", "${mac_system.own_pid()}", file.clone()]
+    match mac_system.start_child(mac_system.Start { program: "/bin/sh", args, environment: [("PATH", TOOLS.clone())], only: true }) {
+        .Ok { value } => { value.end(); true }
+        .Err { .. } => false
+    }
+}
+
+fn value_of(s: mac_system.Setting) -> tweaks.Value {
+    match s {
+        .Flag { on } => .Flag { on }
+        .Whole { value } => .Whole { value }
+        .Number { value } => .Number { value }
+        .Word { text } => .Word { text: text.clone() }
+        .Words { texts } => .Words { texts: texts.clone() }
+    }
+}
+
+fn setting_of(v: tweaks.Value) -> mac_system.Setting {
+    match v {
+        .Flag { on } => .Flag { on }
+        .Whole { value } => .Whole { value }
+        .Number { value } => .Number { value }
+        .Word { text } => .Word { text: text.clone() }
+        .Words { texts } => .Words { texts: texts.clone() }
+    }
+}
+
+/// Writes one of the two files in one piece, or takes it away. False when the disk did not do it.
+fn keep_file(folder: str, name: str, text: Option<str>) -> bool needs { std.sys.Fs } {
+    let path = "$folder/$name"
+    let .Some(t) = text else {
+        std.sys.Fs.remove(path) catch { e => return e.kind is .NotFound }
+        return true
+    }
+    std.sys.Fs.make_dir_all(folder) catch { _ => return false }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(t)) catch { _ => return false }
+    true
+}
+
+/// The keeper between two jobs. `gone` once Perch gave everything back: what a worker still wants to hold
+/// then would stay behind.
+struct Kept {
+    folder: str
+    keeper: Option<tweaks.Keeper> = Option.None
+    gone: bool = false
+}
+
+/// Holds exactly these. The first time it also takes over what an earlier run left.
+fn settle(kept: u64, wishes: [tweaks.Wish]) needs { Grounding, mac_input.Threads } {
+    let .Some(it) = held<Kept>(kept) else { return }
+    let all = it
+    if !all.gone {
+        let first = all.keeper is .None
+        let keeper = settled(all.folder, std.mem.replace(mut all.keeper, .None), wishes, first)
+        all.keeper = .Some(keeper)
+    }
+    let _ = std.hot.try_box_put<Kept>(kept, move all)
+}
+
+/// Everything back as it was, for when Perch quits. Waits for a job that is at it.
+fn give_back(kept: u64) needs { Grounding, mac_input.Threads } {
+    let .Some(it) = held<Kept>(kept) else { return }
+    let all = it
+    if !all.gone {
+        all.gone = true
+        freed(all.folder, std.mem.replace(mut all.keeper, .None))
+        mac.pooled() { mac.save(mac.defaults(), UNDO, .None) }
+    }
+    let _ = std.hot.try_box_put<Kept>(kept, move all)
+}
+
+priv fn settled(folder: str, move old: Option<tweaks.Keeper>, wishes: [tweaks.Wish], first: bool) -> tweaks.Keeper needs { Grounding } {
+    let lines = mac.pooled() { undo_lines() }
+    provide { OnGround(folder.clone()) } {
+        let keeper = old ?? tweaks.Keeper.load(lines)
+        keeper.settle(wishes)
+        if first { keeper.arm() }
+        keeper
+    }
+}
+
+priv fn freed(folder: str, move old: Option<tweaks.Keeper>) needs { Grounding } {
+    let lines = mac.pooled() { undo_lines() }
+    provide { OnGround(folder.clone()) } {
+        let keeper = old ?? tweaks.Keeper.load(lines)
+        keeper.release_all()
+    }
+}
+
+priv fn undo_lines() -> Vec<str> needs { Grounding } {
+    let .Some(table) = mac.saved(mac.defaults(), UNDO) else { return [] }
+    if !mac.Value.is_kind(table, mac.Value.table_cls()) { return [] }
+    [line for key in mac.items_of(.Some(mac.Value.keys(table))) if line_at(table, key) is .Some(line)]
+}
+
+priv fn line_at(table: mac.Obj, key: mac.Obj) -> Option<str> needs { Grounding } {
+    let line = mac.Value.get(table, key)?
+    if mac.Value.is_kind(line, mac.Value.string_cls()) { .Some(mac.str_of(.Some(line))) } else { .None }
+}

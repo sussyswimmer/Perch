@@ -19,7 +19,7 @@ Package {
             "NSData", "dataWithBytes:length:", "length", "getBytes:length:",
             "NSURL", "fileURLWithPath:", "URLWithString:", "absoluteString",
             "NSUserDefaults", "standardUserDefaults", "initWithSuiteName:", "removeObjectForKey:", "removePersistentDomainForName:",
-            "NSObject", "new", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "objc_setAssociatedObject", "objc_getAssociatedObject", "tag", "respondsToSelector:", "perch_target_fire", "perch_target_allow",
+            "NSObject", "new", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "objc_setAssociatedObject", "objc_getAssociatedObject", "sel_registerName", "tag", "respondsToSelector:", "perch_target_fire", "perch_target_allow",
             "@indirect", "dlopen", "dlsym", "dispatch_get_global_queue", "dispatch_async_f", "kCFRunLoopDefaultMode", "CFRunLoopRunInMode",
             "NSApplication", "sharedApplication", "NSMenu", "NSMenuItem", "addItem:", "setTarget:", "setAction:", "setTag:", "performActionForItemAtIndex:", "perch_test_job",
             "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",

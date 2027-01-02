@@ -6,9 +6,10 @@ namespace dictate_mac
 pub layer RecorderEnd = { mac_sound.Ear, mac_sound.Memory, mac_sound.Microphone }
 
 /// `std.Unsafe` goes beside it, for the memory that the recorder shares with macOS.
+/// Not `mac_input.Work`: that one has `objc.Runtime` too, which no worker may use.
 pub layer Work = {
     RecorderEnd, mac_sound.Hal, mac_sound.Problem, HelperWork
-    mac_input.Work, mac_screen.Work, mac_windows.ForWorkers, mac_system.Asking, mac_system.Signals
+    mac_input.Threads, mac_input.Posts, mac.Tap, mac.Class, mac.Pool, mac_screen.Work, mac_windows.ForWorkers, mac_system.Asking, mac_system.Signals
     mac.Apps, mac.Text, mac.Value, std.sys.Process, std.sys.Clock, std.sys.Fs, layout.Ids
 }
 
@@ -48,7 +49,7 @@ pub fn work(job: Job, door: mac.Door, tell: |move dictate.Msg|) needs { Work, st
         .Room { home } => .Some(.Room { free: mac_system.space_at(home).important })
         .Fetch { run, support, stop } => { fetch(run, support, stop, tell); .None }
         .RemoveModel { support } => { dictate.remove_model(support); .None }
-        .Put { line } => { put_all(line); .None }
+        .Put { line } => { put_all(line, tell); .None }
     }
     if word is .Some(m) { tell(m.clone()) }
 }

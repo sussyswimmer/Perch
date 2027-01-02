@@ -51,6 +51,8 @@ fn State.tab_height(s: State, name: str) -> f64 {
         "mixer" => players.tab_height(name, s.players, s.prefs, s.world)
         "media" => trays.media_height(s.trays)
         "processes" | "ports" | "images" => palette.panel_page_height(name, s.palette)
+        "colors" => shots.colors_page_height(s.prefs)
+        "layout" => windowing.page_height()
         _ => gauges.tab_height(name, s.gauges, s.beside_gauges())
     }
 }
@@ -66,6 +68,10 @@ fn tab(s: State, name: str, pics: film.Pictures, mut v: ui.View<Msg>) {
         "media" => v.scroll("media page", ui.Box { w: .Fill, h: .Fill }) { mut v => trays.media_page(s.trays, s.world, mut v, { move m => .Trays(move m) }) }
         "processes" | "ports" | "images" => v.scroll("$name page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             palette.panel_page(name, s.palette, mut v, { move m => .Palette(move m) }, { id, mut v => switch_card(s, id, mut v) })
+        }
+        "colors" => v.scroll("colors page", ui.Box { w: .Fill, h: .Fill }) { mut v => shots.colors_page(s.prefs, mut v, { move m => .Shots(move m) }) }
+        "layout" => v.scroll("layout page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("page", ui.Box { w: .Fixed { pt: 336.0 }, h: .Hug, gap: 12.0 }) { mut v => windowing.page(mut v, { move m => .Windowing(move m) }) }
         }
         _ => gauges.panel_tab(name, s.gauges, s.prefs, s.world, s.beside_gauges(), mut v, { move m => .Gauges(move m) }, { page => .Library(.Open(library.page_named(page) ?? .Processes)) })
     }
@@ -88,8 +94,13 @@ priv fn recorder(s: State, id: str, combo: Option<launcher.Combo>, mut v: ui.Vie
     settings.recorder(mut v, "recorder", combo, s.settings.recording == id, s.settings.keys.keyboard(), Msg.Settings(.Record { id: id.clone() }), Msg.Settings(.ClearKeys { id: id.clone() }))
 }
 
+/// The row of a tool with the field for its key.
+priv fn tool_key_row(s: State, tool: str, title: str, mut v: ui.View<Msg>) {
+    film.row(mut v, tool, title, "") { mut v => recorder(s, "${TOOL}${tool}", tool_key(s.prefs, tool), mut v) }
+}
+
 /// A page of the settings that belongs to a feature, or the part of a page that does.
-fn pane(s: State, id: str, mut v: ui.View<Msg>) {
+fn pane(s: State, id: str, pics: film.Pictures, mut v: ui.View<Msg>) {
     match id {
         "panel" => gauges.pane(s.prefs, mut v, { move c => .Set(move c) })
         "daylight" => clocks.pane(id, s.clocks, s.prefs, s.world, mut v, { move m => .Clocks(move m) })
@@ -97,9 +108,7 @@ fn pane(s: State, id: str, mut v: ui.View<Msg>) {
         "music" => music.pane(id, s.music, s.prefs, mut v, { move m => .Music(move m) }, { mut v =>
             players.lock_part(s.players, s.prefs, mut v, { move m => .Players(move m) }, { id, on => turn(id, on) })
         })
-        "sound" => players.pane(id, s.players, s.prefs, mut v, { move m => .Players(move m) }, { id, on => turn(id, on) }, { tool, title, mut v =>
-            film.row(mut v, tool, title, "") { mut v => recorder(s, "${TOOL}${tool}", tool_key(s.prefs, tool), mut v) }
-        }, { mut _v => {} })
+        "sound" => players.pane(id, s.players, s.prefs, mut v, { move m => .Players(move m) }, { id, on => turn(id, on) }, { tool, title, mut v => tool_key_row(s, tool, title, mut v) }, { mut _v => {} })
         "notch" | "notices" => {
             let combo = notch.saved_key(s.prefs)
             let taken = combo is .Some(c) && s.settings.keys.system.any({ one => one == c })
@@ -112,6 +121,24 @@ fn pane(s: State, id: str, mut v: ui.View<Msg>) {
             { mut v => assistant.pane("launcher.answers", s.assistant, s.prefs, s.world, mut v, { move m => .Assistant(move m) }) }
             { mut v => clips.pane("snippets", s.clips, s.prefs, s.world, mut v, { move m => .Clips(move m) }) }
         )
+        "windows" => film.form(mut v, id) { mut v =>
+            switcher.part(s.switcher, s.prefs, mut v, { move m => .Switcher(move m) }, { id, on => turn(id, on) })
+            windowing.pane(s.windowing, s.prefs, s.world, mut v, { move m => .Windowing(move m) }, { id, on => turn(id, on) })
+        }
+        "swoop" => hand.pane(
+            id, s.hand, s.prefs, s.world, mut v, { move m => .Hand(move m) }, { id, on => turn(id, on) }, { id, combo, mut v => recorder(s, id, combo, mut v) }
+            { id, combo => s.settings.keys.warnings(id, combo) }
+        )
+        // The page "tools" comes with the toolbox. In its card "Windows" stand the four rows of
+        // `windowing.window_rows`, and right after that card the cards of `windowing.tools_part`, with the
+        // pictures of `windowing.pictures`.
+        "dictation" => dictate.pane(id, s.dictate, s.prefs, s.world, mut v, { move m => .Dictate(move m) })
+        "carrier" | "portal" | "wheel" => carrier.pane(id, s.carrier, s.prefs, pics, mut v, { move m => .Carrier(move m) }, { id, on => turn(id, on) })
+        "screenshots" => shots.pane(
+            id, s.shots, s.prefs, s.world, mut v, { move m => .Shots(move m) }, { id, on => turn(id, on) }, { id, combo, mut v => recorder(s, id, combo, mut v) }
+            { id, combo => s.settings.keys.warnings(id, combo) }
+        )
+        "tally" => paper.pane(id, s.paper, s.prefs, s.world, mut v, { move m => .Paper(move m) }, { id, on => turn(id, on) }, { tool, title, mut v => tool_key_row(s, tool, title, mut v) })
         "icons.assistants" => assistant.pane(id, s.assistant, s.prefs, s.world, mut v, { move m => .Assistant(move m) })
         _ => {}
     }

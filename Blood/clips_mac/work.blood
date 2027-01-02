@@ -16,7 +16,7 @@ pub enum Job {
     Compare { dir: str, clip: clips.Clip, files: Vec<str> }
     Remove { dir: str, names: Vec<str> }
     /// `key` is the one with the V of ⌘V.
-    Copy { dir: str, clip: clips.Clip, then: clips.Then, key: u16 }
+    Copy { dir: str, clip: clips.Clip, then: clips.Then, key: u16, goal: i32 }
     CopyText { text: str, own: bool }
     Preview { id: str, address: str }
     KeepPicture { dir: str, id: str, name: str, bytes: Vec<u8> }
@@ -76,7 +76,7 @@ pub fn work(job: Job, door: mac.Door, tell: |move clips.Msg|) needs { Work } {
             tell(.Compared { clip: clip.clone(), same })
         }
         .Remove { dir, names } => clips.remove(dir, names)
-        .Copy { dir, clip, then, key } => copy(dir, clip, then, key, tell)
+        .Copy { dir, clip, then, key, goal } => copy(dir, clip, then, key, goal, tell)
         .CopyText { text, own } => {
             let count = mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks: [] })
             if own { tell(.OwnCopy { count }) }
@@ -128,12 +128,13 @@ priv fn seen(rule: clips.Rule) -> clips.Look needs { Work } { provide { OnBoard(
 
 priv fn rest(micros: u32) needs { mac_input.Threads } { let _ = mac_input.Threads.rest(micros) }
 
-priv fn copy(dir: str, clip: clips.Clip, then: clips.Then, key: u16, tell: |move clips.Msg|) needs { Work } {
+priv fn copy(dir: str, clip: clips.Clip, then: clips.Then, key: u16, goal: i32, tell: |move clips.Msg|) needs { Work } {
     let count = put_clip(.Clipboard, dir, clip)
     tell(.Copied { id: clip.id.clone(), then, count })
     if count is .None || then != .Paste { return }
     if !mac_windows.is_trusted() { tell(.NotPasted); return }
     rest(BEFORE_PASTE)
+    if mac_windows.is_gone_from(goal) { tell(.LeftOnClipboard { count: count ?? 0 }); return }
     mac_input.press(key, mac_input.COMMAND)
 }
 

@@ -24,6 +24,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
             s.mover.landed(key, to, took)
             s.stash.landed(key, to, took, w.now())
         }
+        .Unseen { key, to } => s.mover.landed(key, to, to)
         .Gone { key } => { s.stash.forget(key) }
         .May(may) => s.learn(may, p, w, mut out)
         .Due => s.due(p, w, mut out)
@@ -55,7 +56,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .DragFrame(frame) => s.drag_frame(frame, p, w, mut out)
 
         .StashAt { key, out: comes, frame } => s.stash_at(key, comes, frame, p, w, mut out)
-        .Recovered => { s.stash.lost = [] }
+        .Recovered { asked, left } => s.stash.looked_for(asked, left)
 
         .Green(win) => if !win.full {
             if s.green.click(desk_of(w, p), win) is .Some(to) { out.push(.Put { key: win.key, to }) }
@@ -168,7 +169,12 @@ priv fn State.news(mut s: State, n: world.News, p: prefs.Table, w: world.World, 
             out.push(.Look)
         }
         .Front => {
-            if w.front != 0 && w.front != s.front { s.came_forward(p, w) }
+            if w.front != 0 && w.front != s.front {
+                s.came_forward(p, w)
+                // An app that gave no answer when its window was to come back does now, if the person uses it.
+                let owed = s.stash.owed(w.front)
+                if !owed.is_empty() && s.recovered && s.may.trusted { out.push(.Recover(move owed)) }
+            }
             s.front = w.front
         }
         .Pointer => {
@@ -181,8 +187,7 @@ priv fn State.news(mut s: State, n: world.News, p: prefs.Table, w: world.World, 
             s.drag = Drag {}
             s.last = s.stash.away()
             out.push(.LastBack)
-            s.stash.entries = []
-            s.stash.returning = []
+            s.stash.close()
             s.on = false
             return
         }
@@ -290,9 +295,11 @@ priv fn State.perform(mut s: State, o: Order, found: Found, p: prefs.Table, w: w
         .StashLeft => s.toggle(win, .Left, d, p, w, mut out)
         .StashRight => s.toggle(win, .Right, d, p, w, mut out)
         _ => if win.full { out.push(.Beep) } else {
-            s.stash.forget(win.key)
             let chosen = d.all.find({ x => x.id == o.display })
-            if s.mover.place_it(d, o.action, win, chosen) is .Some(to) { s.move_to(win.key, win.frame, to, p, w, mut out) } else { out.push(.Beep) }
+            if s.mover.place_it(d, o.action, win, chosen) is .Some(to) {
+                s.stash.let_go(win.key, to)
+                s.move_to(win.key, win.frame, to, p, w, mut out)
+            } else { out.push(.Beep) }
         }
     }
     if o.raise { out.push(.Raise { key: win.key, pid: win.pid, front: true }) }

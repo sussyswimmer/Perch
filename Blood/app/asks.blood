@@ -4,6 +4,8 @@ namespace perch
 /// Does what the features ask for, or hands it to the workers. What is answered at once goes into
 /// `round`.
 fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut desk: Desk, mut hands: Hands, lanes: Lanes, mut round: Round) needs { Loop } {
+    // What is asked for here can be a question, and the launcher it comes from lies over everything.
+    palette_mac.make_way(mut hands.palette, s.palette)
     for ask in std.mem.replace(mut s.asks, []) {
         if ask is .Settings(.Focus) {
             let _ = r.send(mut s, .Settings(.Window), .Woken, { mut _s, move _m, mut c => c.focus(settings.search_id()) })
@@ -11,6 +13,8 @@ fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut des
         }
         // Its window may not be open yet, so the cursor goes there at the end of a turn.
         if ask is .LauncherField { desk.cursor = true; continue }
+        if ask is .HandField { desk.line = true; continue }
+        if ask is .ShotWords { id } { desk.words = .Some(id); continue }
         if hands.take(ask, s, r, desk.box, lanes, mut round) { continue }
         match ask {
             .LookAtApps => {

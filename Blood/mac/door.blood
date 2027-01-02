@@ -41,3 +41,18 @@ pub fn Halt.raise(h: Halt) {
 }
 
 pub fn Halt.is_raised(h: Halt) -> bool { std.hot.try_with_box<bool, bool>(h.number, { on => on }) is .None }
+
+/// The right to the mouse, the keys and the clipboard while something is typed or clicked in another app.
+/// Two that did it at once would mix their keys, and one would take the other's text for what was on the
+/// clipboard. Everybody who types gets a copy of the same one.
+@derive(Copy, Eq, Show)
+pub struct Turn { number: u64 = 0 }
+
+pub fn Turn.new() -> Turn { Turn { number: match std.hot.try_box_new_shared<bool>(true) { .Ok(n) => n, .Err(_) => 0 } } }
+
+/// False while it is somebody's, also while it is the caller's own. It waits for nothing. Without a box
+/// there is nobody to wait for.
+pub fn Turn.take(t: Turn) -> bool { match std.hot.try_box_claim<bool>(t.number) { .Claimed { value: _ } | .Invalid => true, .Busy => false } }
+
+/// Only who took it may say this.
+pub fn Turn.give(t: Turn) { let _ = std.hot.try_box_put<bool>(t.number, true) }

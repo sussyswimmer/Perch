@@ -7,7 +7,7 @@ priv fn none_out() -> mac.Out<clips.Msg, Job> { mac.Out.new<clips.Msg, Job>() }
 
 priv fn here() -> almanac.Here { world.World.new(1767961800.5).here }
 
-priv fn placing(text: str) -> Placing { Placing { text: text.clone(), here: here(), key: 9, from: .Asked { snippet: true } } }
+priv fn placing(text: str) -> Placing { Placing { text: text.clone(), here: here(), key: 9, goal: 0, from: .Asked { snippet: true } } }
 
 priv fn next_text(line: u64) -> str needs { mac_input.Threads } { if next_in_line(line) is .Some(one) { one.text.clone() } else { "" } }
 

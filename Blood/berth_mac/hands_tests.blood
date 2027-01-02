@@ -1,0 +1,128 @@
+/// What the loop's half keeps in mind. What macOS itself does can only be seen there.
+namespace berth_mac
+
+/// Stands in for the window library, which is not in the test program. No window of its is open here.
+@c_fn("blood_mac_nswindow")
+pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
+
+extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
+
+priv fn heard() -> mac.Out<berth.Msg, ()> { mac.Out.new<berth.Msg, ()>() }
+
+priv fn held(phase: mac_menus.Phase, files: [str]) -> mac_menus.Drag {
+    mac_menus.Drag { phase, x: 4.0, y: 5.0, items: [mac_menus.Load { file: f.clone() } for f in files] }
+}
+
+priv fn one(display: u32, y: f64, hidden: bool = false) -> berth.Berth {
+    berth.Berth { key: "D${display}", display, screen: place.Rect { x: 1440.0, y, w: 1920.0, h: 1080.0 }, hidden }
+}
+
+/// A dock whose second Space is on the display "D2".
+priv fn dock_state() -> dock.State {
+    let displays = std.BTreeMap.new<str, str>()
+    displays.insert("D2", "two")
+    let tile = layout.Tile { id: "t", kind: .Trash, size: .Compact }
+    let spaces: Vec<layout.Space> = [
+        layout.Space { id: "one", tiles: [], pinned: [], look: layout.palette("Dark") }
+        layout.Space { id: "two", tiles: [tile], pinned: [], look: layout.palette("Dark") }
+    ]
+    dock.State.new(layout.Layout { spaces, current: 0, displays })
+}
+
+test "files are heard of with their display, and only the first word says whether there are any" {
+    let (h, out) = (Hands { panes: [Pane { display: 2, host: 1, number: 7 }, Pane { display: 3, host: 2, number: 8 }] }, heard())
+    h.dragged(9, held(.Entered, ["/a"]), mut out)
+    assert out.heard.is_empty()
+    h.dragged(8, held(.Entered, ["/a", ""]), mut out)
+    h.dragged(8, held(.Moved, []), mut out)
+    h.dragged(8, held(.Left, []), mut out)
+    h.dragged(7, held(.Entered, [""]), mut out)
+    h.dragged(7, held(.Moved, []), mut out)
+    h.dragged(7, held(.Dropped, ["/a", "", "/b"]), mut out)
+    assert out.heard == [
+        berth.Msg.On { display: 3, what: .Aimed { x: 4.0, y: 5.0, files: true } }, .On { display: 3, what: .Aimed { x: 4.0, y: 5.0, files: true } }
+        .On { display: 3, what: .AimLost }, .On { display: 2, what: .Aimed { x: 4.0, y: 5.0, files: false } }
+        .On { display: 2, what: .Aimed { x: 4.0, y: 5.0, files: false } }
+        .On { display: 2, what: .Dropped { x: 4.0, y: 5.0, files: ["/a", "/b"], folders: [], link: "" } }
+    ]
+}
+
+test "a bar slides over the edge of its own display and back" {
+    let f = mac_menus.Area { x: 1500.0, y: -180.0, width: 400.0, height: 120.0 }
+    let screen = one(2, -180.0).screen
+    let down = slide(f, screen, false)
+    assert down.frame == .Some(mac_menus.Area { y: -300.0, ..f }) && down.alpha == .Some(0.0) && down.seconds == 0.16 && down.ease == .In
+    let up = slide(lowered(f, screen), screen, true)
+    assert up.frame == .Some(f) && up.alpha == .Some(1.0) && up.seconds == 0.2 && up.ease == .Out
+}
+
+priv fn is_clear(s: mac_menus.Shape) -> bool { s.solid.is_empty() && s.kept.is_empty() && s.drops.is_empty() }
+
+test "a hidden bar takes no click and no file, and a shown one only where it is" {
+    let (d, p) = (dock_state(), prefs.Table.new())
+    assert is_clear(shape(one(2, 0.0, true), d, p))
+    let it = shape(one(2, 0.0), d, p)
+    assert it.solid.len() == 1 && it.kept.len() == 1 && it.drops == mac_menus.Takes {}.kinds()
+    assert it.solid[0].width >= 72.0 && it.solid[0].width < 130.0
+    // Without a Space there is nothing to click.
+    assert is_clear(shape(one(3, 0.0), d, p))
+}
+
+test "a window that was opened anew is another one, and the one of a lost display is let go" {
+    let h = Hands { panes: [Pane { display: 2, host: 10, number: 1 }, Pane { display: 3, host: 20, number: 2 }, Pane { display: 4, host: 30, number: 3 }] }
+    let s = berth.State { docks: [one(2, 0.0), one(3, 0.0)] }
+    let gone = h.gone(s, { win => if win == .Dock(2) { 10u64 } else { 21u64 } })
+    assert [g.display for g in gone] == [3u32, 4u32]
+}
+
+test "a copy that comes second gives way, and of two that start together one stays" {
+    assert !comes_after(50, [])
+    assert comes_after(50, [Copy { pid: 90, up: true }])
+    assert comes_after(50, [Copy { pid: 40, up: false }]) && !comes_after(40, [Copy { pid: 50, up: false }])
+}
+
+/// What macOS does when the running app is opened once more. The event goes to this test program alone.
+@target(os: "macos")
+test "Perch hears that it was opened again" {
+    provide { std.Unsafe, Loop, NoWindows, mac.Pool } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let (door, out) = (mac.Door { box, area: 25 }, heard())
+        let h = start(prefs.Table.new(), world.World.new(1000.0), door, mut out)
+        defer end(mut h)
+        let .Some(ear) = h.ear else { assert false; return }
+        opened_body(ear.target, mac.Class.selector(c"opened:with:"), .None, .None)
+        let .Some(n) = box.take() else { assert false; return }
+        assert n.area() == 25 && n.mark() == OPENED
+        note(mut h, n, mut out)
+        note(mut h, mac.Note { kind: .Job, tag: door.tag(LAUNCHED) }, mut out)
+        assert out.heard == [berth.Msg.Opened]
+    }
+}
+
+/// No window is open in a test, so nothing is moved.
+@target(os: "macos")
+test "a Mac without the windows leaves everything as it is and asks again" {
+    provide { std.Unsafe, Loop, NoWindows, mac.Pool } {
+        let _ = NoWindows.body()
+        let box = mac.Inbox.open()?
+        defer box.close()
+        let door = mac.Door { box, area: 25 }
+        let (d, p, out) = (dock_state(), prefs.Table.new(), heard())
+        let h = start(p, world.World.new(1000.0), door, mut out)
+        let s = berth.State { docks: [one(2, 0.0)] }
+        keep(mut h, s, d, p, door, { _ => 0 }, .None, mut out)
+        assert out.again && h.panes.is_empty()
+        out.again = false
+        keep(mut h, s, d, p, door, { _ => 77 }, .None, mut out)
+        assert !out.again && h.panes.len() == 1 && h.panes[0].drops is .None
+        take(mut h, .Slide { display: 2, up: false }, s, door)
+        note(mut h, mac.Note { kind: .Job, tag: door.tag(SLID) }, mut out)
+        keep(mut h, berth.State {}, d, p, door, { _ => 77 }, .None, mut out)
+        assert h.panes.is_empty() && out.heard.is_empty()
+        end(mut h)
+        // The test program is in no bundle.
+        assert !is_second_copy()
+    }
+}

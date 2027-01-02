@@ -1,0 +1,277 @@
+/// The hands on the windows of other apps, and Swoop, among the other features.
+namespace core
+
+priv fn with_maps() -> State needs { layout.Ids } {
+    let s = with_tiles([layout.Tile { id: "notes", ..layout.Tile.app("/A/Notes.app") }, layout.Tile { id: "maps", ..layout.Tile.app("/A/Maps.app") }, piece("song", .Music)])
+    s.world.apps = [world.App { pid: 9, name: "Spotify", bundle_id: "com.spotify.client", path: "/A/Spotify.app" }, world.App { pid: 7, name: "Notes", bundle_id: "com.apple.Notes", path: "/A/Notes.app" }]
+    s.world.front = 7
+    s.say(.News(.Apps))
+    s.say(.Windowing(.May(windowing.May { trusted: true })))
+    s.asks = []
+    s
+}
+
+/// Swoop is on, and a request is under way.
+priv fn at_work() -> State needs { layout.Ids } {
+    let s = with_maps()
+    s.say(.Set(prefs.turn(prefs.SWOOP_ENABLED, true)))
+    s.say(.Hand(.AskFor("Put the milk on my list")))
+    s.say(.Hand(.Ready { has_key: true, trusted: true, sees: true, watched: true }))
+    assert s.hand.working
+    s.asks = []
+    s
+}
+
+priv fn State.opens_app(s: State) -> bool { s.asks.any({ a => a is .Dock(.Open { .. }) }) }
+
+test "a click on a tile goes past the windows, and comes back to open what is closed" {
+    provide { Counting } {
+        let s = with_maps()
+        s.say(.Dock(.Open { path: "/A/Notes.app" }))
+        let asked: Option<windowing.DockClick> = Option.None
+        for a in s.takes() {
+            assert !(a is .Dock(.Open { .. }))
+            if a is .Windowing(.DockFacts { click, .. }) { asked = .Some(click.clone()) }
+        }
+        let .Some(click) = asked else { assert false; return }
+        assert click.pid == 7 && click.path == "/A/Notes.app" && !click.middle
+        // With the rules for it on, the windows of the app are seen to first.
+        s.prefs.set_flag(prefs.WINDOWS_DOCK_MINIMIZE, true)
+        s.say(.Windowing(.DockFacts { click: windowing.DockClick { bundle_id: "com.apple.Notes", ..click.clone() }, shift: false, other: false }))
+        assert s.asks.any({ a => a is .Windowing(.DockTile { .. }) }) && !s.opens_app()
+        s.say(.Windowing(.DockDone { click: click.clone() }))
+        assert s.asks.any({ a => a is .Dock(.Open { path, .. }) && path == "/A/Notes.app" })
+
+        s.asks = []
+        s.say(.Dock(.Open { path: "/A/Maps.app" }))
+        assert s.asks.any({ a => a is .Windowing(.DockFacts { click, .. }) && click.pid == 0 })
+        s.say(.Windowing(.DockFacts { click: windowing.DockClick { path: "/A/Maps.app" }, shift: false, other: false }))
+        assert s.asks.any({ a => a is .Dock(.Open { path, .. }) && path == "/A/Maps.app" })
+    }
+}
+
+test "the windows hear whose tile the pointer is on, once for each change" {
+    provide { Counting } {
+        let s = with_maps()
+        for _ in 0..3 { s.say(.Dock(.Over { id: "notes" })) }
+        assert s.windowing.dock_over == 7
+        s.say(.Dock(.Over { id: "maps" }))
+        assert s.windowing.dock_over == 0
+    }
+}
+
+test "the ids of window places, of tidying and of Swoop do what they say" {
+    provide { Counting } {
+        let s = with_maps()
+        s.say(.Run("tile.left"))
+        assert s.takes().any({ a => a is .Windowing(.Find { order, .. }) && order.action == .Left })
+        s.say(.Run("tweak.hideall"))
+        assert s.takes().any({ a => a is .Windowing(.Tidy(.HideAll)) })
+        s.say(.Run("tile.nowhere"))
+        assert !s.takes().any({ a => a is .Windowing(_) })
+        // Swoop says what it needs while it is off, and has a line to write in while it is on.
+        s.say(.Set(prefs.turn(prefs.SWOOP_ENABLED, true)))
+        s.asks = []
+        s.say(.Run("swoop.ask"))
+        assert s.hand.typing && s.wins().contains(.Hand(.Box)) && s.asks.contains(.HandField)
+        s.say(.Hand(.CloseLine))
+        assert !s.wins().contains(.Hand(.Box))
+        s.say(.Run("swoop"))
+        assert s.hand.typing
+    }
+}
+
+test "the launcher offers the places, the tidying, the layout page and Swoop, and each is answered" {
+    provide { Counting } {
+        let s = with_search()
+        for (words, title) in [("left half", "Left Half"), ("minimize all", "Minimize All Windows"), ("window layout", "Window Layout")] {
+            s.looks_for(words)
+            assert s.lists(title)
+        }
+        assert !s.beside().swoop
+        s.looks_for("ask swoop")
+        assert !s.lists("Ask Swoop")
+        s.say(.Set(prefs.turn(prefs.SWOOP_ENABLED, true)))
+        s.looks_for("ask swoop")
+        assert s.beside().swoop && s.lists("Ask Swoop")
+    }
+}
+
+/// Looks for a row and runs it, and lets the launcher get out of the way.
+priv fn State.picks(mut s: State, words: str) needs { layout.Ids } {
+    s.say(.Run("launcher"))
+    s.looks_for(words)
+    s.asks = []
+    s.say(.Palette(.Key(palette.Key { code: 36, mods: 0 })))
+    s.world.here.now = s.world.now() + 1.0
+    s.say(.Palette(.Tick))
+}
+
+test "what the launcher asks of the windows and of Swoop reaches them" {
+    provide { Counting } {
+        let s = with_search()
+        s.near.trusted = true
+        s.say(.Windowing(.May(windowing.May { trusted: true })))
+        s.say(.Run("launcher"))
+        s.say(.Set(prefs.turn(prefs.SWOOP_ENABLED, true)))
+        for c in windowing.Tidy.values() {
+            assert s.settings.commands.any({ one => one.id == c.command().id })
+            s.picks(c.command().title.lower())
+            assert s.takes().contains(.Windowing(.Tidy(c)))
+        }
+        s.picks("bottom right")
+        assert s.takes().any({ a => a is .Windowing(.Find { order, .. }) && order.action == .BottomRight })
+        s.picks("window layout")
+        assert s.takes().contains(.ShowPage { tab: .Tools, page: .Layout })
+        s.library.panel.page = .Some(.Layout)
+        assert s.tab_height("layout") > 400.0 && s.reads(.Library(.Panel), 360.0, 700.0, "Move the window in front")
+        s.picks("ask swoop")
+        assert s.hand.typing && s.wins().contains(.Hand(.Box))
+        s.say(.Hand(.AskFor("Book a table")))
+        s.say(.Hand(.Ready { has_key: true, trusted: true, sees: true, watched: true }))
+        s.picks("stop swoop")
+        assert s.hand.stopping && s.takes().contains(.Hand(.Halt))
+    }
+}
+
+/// The program that reads recordings answers what it was asked about a file.
+priv fn State.reads_out(mut s: State, file: str, words: str) needs { layout.Ids } {
+    let (of, id): (u64, u64) = (0, 0)
+    for a in s.takes() {
+        if a is .Dictate(.SendHelper { child, line }) && line.contains(file) {
+            of = child
+            for n in 1..20 { if line.contains("\"id\":${n},") || line.contains("\"id\":${n}}") { id = n } }
+        }
+    }
+    assert of > 0 && id > 0
+    s.say(.Dictate(.HelperSaid { child: of, bytes: std.bytes.of_str("{\"id\":${id},\"ok\":true,\"text\":\"${words}\"}\n"), trusted: true }))
+}
+
+test "what is said to Swoop is read by the dictation, and comes back to it alone" {
+    provide { Counting } {
+        let s = with_maps()
+        s.say(.Dictate(.Stand(dictate.Stand { installed: true, trusted: true, microphone: .Allowed })))
+        s.say(.Set(prefs.turn(prefs.SWOOP_ENABLED, true)))
+        s.say(.Hand(.Talk { key: .Pressed, microphone: .Allowed }))
+        s.world.here.now = s.world.now() + 2.0
+        s.say(.Hand(.Tick))
+        let take: u64 = 0
+        for a in s.asks { if a is .Hand(.Record { take: one }) { take = one } }
+        assert take > 0
+        // The model is loaded while the words are said.
+        s.reads_out("\"load\"", "")
+        s.say(.Hand(.Talk { key: .Released, microphone: .Allowed }))
+        s.say(.Hand(.Recorded { take, samples: 32_000, file: "/tmp/a.f32", trouble: "" }))
+        s.reads_out("/tmp/a.f32", "Call Anna")
+        assert s.takes().any({ a => a is .Hand(.Ready { .. }) })
+        s.say(.Dictate(.Hear { name: "other", file: "/tmp/b.f32" }))
+        s.reads_out("/tmp/b.f32", "Call Ben")
+        assert !s.takes().any({ a => a is .Hand(_) })
+    }
+}
+
+test "an app that Swoop opens goes through the launcher, and the answer comes back to it" {
+    provide { Counting } {
+        let s = at_work()
+        s.say(.Palette(.Apps([launcher.App { path: "/A/Maps.app", name: "Maps" }])))
+        s.asks = []
+        s.say(.Hand(.OpenApp { number: 3, name: "Maps" }))
+        assert s.asks.any({ a => a is .Hand(.GiveOpened { number: 3, ok: true, .. }) })
+        s.asks = []
+        s.say(.Hand(.OpenApp { number: 4, name: "No Such App" }))
+        assert s.asks.any({ a => a is .Hand(.GiveOpened { number: 4, ok: false, .. }) })
+    }
+}
+
+/// The pointer comes onto the song, and stays there.
+priv fn State.rests_on_song(mut s: State) -> bool needs { layout.Ids } {
+    let spot = s.world.bar.spot("song") ?? world.Spot {}
+    s.point(spot.rect.x + 5.0, spot.rect.y + 5.0, 0)
+    s.say(.Dock(.Over { id: "song" }))
+    s.world.here.now += 0.5
+    s.say(.Hover(.Due))
+    s.hover.is_up()
+}
+
+test "while Swoop works nothing opens under its pointer, and the dock knows of it" {
+    provide { Counting } {
+        let s = at_work()
+        s.say(.Music(.Read(.Some(music.Reading { title: "One", artist: "A", app: "com.spotify.client", playing: true, at: 0.0, length: 200.0 }))))
+        assert s.library.around.swoop && s.wins().contains(.Hand(.Box)) && !s.rests_on_song()
+        s.say(.Hand(.Finished { run: s.hand.run, end: .Done, text: "It is on the list." }))
+        assert !s.hand.working && !s.library.around.swoop
+        s.point(700.0, 700.0, 0)
+        s.say(.Dock(.Over { id: "" }))
+        assert s.rests_on_song()
+    }
+}
+
+test "what Swoop hears from the microphone and from its looks does not draw every window again" {
+    provide { Counting } {
+        let s = at_work()
+        s.redraw = false
+        for m in [hand.Msg.Beat, .Loud(0.2), .LookDeaf, .Stand(s.hand.stand.clone()), .Deaf(s.hand.deaf)] {
+            s.say(.Hand(m.clone()))
+            assert !s.redraw
+        }
+        for m in [windowing.Msg.Look, .May(s.windowing.may.clone())] {
+            s.say(.Windowing(m.clone()))
+            assert !s.redraw
+        }
+        s.say(.Windowing(.May(windowing.May {})))
+        assert s.redraw
+    }
+}
+
+test "the keys of Swoop are asked for while it is on, and the recorder sets them" {
+    provide { Counting } {
+        let s = with_maps()
+        s.say(.Set(prefs.turn(prefs.SWOOP_ENABLED, true)))
+        let keys: u64 = 0
+        for a in s.takes() { if a is .Settings(.Keys { head, keys: some }) && head == hand.HOTKEY { keys = some.len() } }
+        assert keys == 1
+        s.new_keys("swoop", .None)
+        s.say(.Second)
+        assert hand.hot_key(s.prefs) is .None
+        let left: u64 = 9
+        for a in s.takes() { if a is .Settings(.Keys { head, keys: some }) && head == hand.HOTKEY { left = some.len() } }
+        assert left == 0
+    }
+}
+
+test "both have their pages in the settings, and look only while these can be seen" {
+    provide { Counting } {
+        let s = with_maps()
+        s.say(.Set(prefs.turn(prefs.SWOOP_ENABLED, true)))
+        for (pane, words, timer) in [("windows", "Window Ring", "windowing look"), ("swoop", "Write a request", "swoop look")] {
+            s.say(.Dock(.Settings { pane: pane.clone() }))
+            assert s.reads(.Settings(.Window), 900.0, 1800.0, words)
+            assert s.timers().contains(timer)
+        }
+        s.say(.Settings(.Close))
+        assert !s.timers().contains("windowing look") && !s.timers().contains("swoop look")
+    }
+}
+
+test "the box of Swoop stands when there are more windows than can be, and the unseen ring gives way first" {
+    provide { Counting } {
+        let s = with_both()
+        s.say(.Windowing(.May(windowing.May { trusted: true })))
+        s.say(.Set(prefs.turn(prefs.SWOOP_ENABLED, true)))
+        s.say(.Hand(.Open))
+        assert s.wins().contains(.Windowing(.Ring))
+        for id in 2..5 { s.world.displays.push(place.Display { id: id.to_u32(), frame: place.Rect { x: 1440.0 * (id - 1).to_f64(), w: 1440.0, h: 900.0 }, visible: place.Rect { x: 1440.0 * (id - 1).to_f64(), w: 1440.0, h: 900.0 } }) }
+        s.say(.News(.Displays))
+        s.say(.Dock(.Settings { pane: "swoop" }))
+        s.say(.Run("tool.tally"))
+        s.library.panel.open = true
+        s.palette.shown = true
+        for number in 7..10 { s.say(.Shots(.Annotate { shot: shot(number) })) }
+        s.covered()
+        s.dictate = dictate.demo(s.world)
+        let all = s.wins()
+        assert all.len() <= MOST_WINDOWS && all.contains(.Hand(.Box)) && !all.contains(.Windowing(.Ring))
+        for id in 1..5 { assert all.contains(.Shots(.Cover { id: id.to_u32() })) }
+        assert all.any({ w => w is .Dictate(.Pill(_)) }) && all.contains(.Settings(.Window)) && all.contains(.Dock)
+    }
+}

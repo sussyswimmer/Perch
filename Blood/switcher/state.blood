@@ -85,6 +85,7 @@ pub struct State {
 }
 
 /// What was found for a press of ⌘ Tab.
+@derive(Eq, Show)
 pub struct Found {
     pub turn: u64
     pub entries: Vec<Entry> = []
@@ -96,6 +97,7 @@ pub struct Found {
     pub area: Option<place.Rect> = Option.None
 }
 
+@derive(Eq, Show)
 pub enum Msg {
     News(world.News)
     /// ⌘ Tab. A session goes until ⌘ is let go.
@@ -127,6 +129,7 @@ pub enum Msg {
     AllowSight
 }
 
+@derive(Eq, Show)
 pub enum Ask {
     /// Make the list of windows. The answer is `Found`.
     Scan { turn: u64, recent: Vec<i32> }

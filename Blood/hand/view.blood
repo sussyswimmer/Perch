@@ -96,6 +96,10 @@ priv fn lines_about(text: str, size: f64, room: f64, most: u64) -> f64 {
     std.num.min(lines, most).to_f64()
 }
 
+/// Whether a question can be read to its end before it is answered. The lines are only estimated here, so
+/// two are kept free.
+fn is_shown_whole(question: str) -> bool { lines_about(question, 14.0, CARD_W - 2.0 * CARD_PAD, MOST_ASKED) <= (MOST_ASKED - 2).to_f64() }
+
 /// Where the ring lies, counted from the bottom left. Out of the way while nothing was clicked.
 fn ring_place(s: State, w: world.World) -> place.Rect {
     let first = w.first_display().frame

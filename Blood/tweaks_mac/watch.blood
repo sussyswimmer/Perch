@@ -1,0 +1,53 @@
+/// What nobody tells of is looked at now and then, by one worker and only while a setting needs it.
+namespace tweaks_mac
+
+/// What is looked at, and whether the pointer is hidden now. The loop writes both.
+struct Eye { rules: tweaks.Watching = tweaks.Watching {}, hidden: bool = false }
+
+/// The boxes that the worker reads.
+@derive(Copy)
+pub struct Wires { eye: u64, typing: u64, bell: u64 }
+
+/// Looks until `halt`. Ends with the microphone on, if Perch muted it.
+fn watch(halt: mac.Halt, wires: Wires, door: mac.Door) needs { Work } {
+    let rhythm = tweaks.Rhythm {}
+    let follower = tweaks.Follower {}
+    let picks = tweaks.Picks {}
+    while !halt.is_raised() {
+        let .Some(eye) = surely<Eye, Eye>(wires.eye, { mut e => Eye { rules: e.rules.clone(), hidden: e.hidden } }) else { break }
+        let now = mac_input.uptime()
+        for g in rhythm.due(eye.rules, now) { glance(g, eye, now, wires, door, mut follower, mut picks) }
+        let _ = mac_input.Threads.rest((rhythm.rest(eye.rules, mac_input.uptime(), 0.5) * 1.0e6).to_u32())
+    }
+    unmute_mic(wires.typing, .None, 0.0)
+}
+
+priv fn glance(g: tweaks.Glance, eye: Eye, now: f64, wires: Wires, door: mac.Door, mut follower: tweaks.Follower, mut picks: tweaks.Picks) needs { Work } {
+    match g {
+        .Focus => if eye.rules.focus is .Some(delay) {
+            let (x, y) = mac_input.pointer_place()
+            if follower.step(x, y, delay, now) { mac.pooled() { give_keys(x, y, eye.rules) } }
+        }
+        .Pointer => if eye.rules.hide is .Some(after) {
+            match mac_input.pointer_turn(eye.hidden, mac_input.pointer_idle(), after) {
+                .Hide => { let _ = door.knock(HIDE) }
+                .Show => { let _ = door.knock(SHOW) }
+                .Nothing => {}
+            }
+        }
+        .Quiet => unmute_mic(wires.typing, eye.rules.typing, now)
+        .License => mac.pooled() { agree_to_license() }
+        .Banners => mac.pooled() { close_shortcuts_banners(wires.bell) }
+        .AirDrop => mac.pooled() { pick_device(eye.rules.airdrop, mut picks) }
+    }
+}
+
+/// Gives the keys to the window under the resting pointer.
+priv fn give_keys(x: f64, y: f64, rules: tweaks.Watching) needs { Work } {
+    let .Some(window) = mac_windows.window_under(x, y) else { return }
+    let .Some(app) = mac_windows.app_with(window.pid()) else { return }
+    let has_keys = app.active && mac_windows.focused_window(app.pid, 0.3) is .Some(f) && f.is(window)
+    if !tweaks.takes_keys(rules, mac_input.button_held(), has_keys, app.kind == .Regular, app.bundle_id) { return }
+    window.raise()
+    mac_windows.bring_to_front(app.pid)
+}

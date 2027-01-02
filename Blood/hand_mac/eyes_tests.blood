@@ -8,7 +8,8 @@ struct Made {
 }
 
 struct Desktop {
-    rows: Vec<mac_windows.WindowRow> = [], things: Vec<Made> = []
+    /// The windows now, and what they are each time after they were listed.
+    rows: Vec<mac_windows.WindowRow> = [], later: Vec<Vec<mac_windows.WindowRow>> = [], things: Vec<Made> = []
     /// What macOS finds at any place, and what it finds in the app that is asked.
     at: i64 = 0, at_in: i64 = 0
     /// The element of every app.
@@ -24,7 +25,7 @@ priv fn made(d: u64, e: mac_windows.Element) -> Made needs { mac_input.Threads }
 
 layer Drawn(d: u64): Sights needs { mac_input.Threads } {
     fn me() -> i32 { 1 }
-    fn rows() -> Vec<mac_windows.WindowRow> { held<Desktop, Vec<mac_windows.WindowRow>>(d, { mut it => it.rows.clone() }) ?? [] }
+    fn rows() -> Vec<mac_windows.WindowRow> { held<Desktop, Vec<mac_windows.WindowRow>>(d, { mut it => { let now = it.rows.clone(); if !it.later.is_empty() { it.rows = it.later.remove(0) ?? [] }; now } }) ?? [] }
     fn app(pid: i32) -> (str, str) {
         match pid { 50 => ("com.apple.mail", "Mail"), 60 => ("com.1password.1password", "1Password"), _ => ("", "") }
     }
@@ -156,7 +157,41 @@ test "what the keys go to, and the button Return presses" {
 test "no picture shows a window of a closed app" {
     provide { mac_input.Threads } {
         let box = box_of<Desktop>(Desktop { rows: [row(3, 50, "Mail"), row(4, 60, "1Password"), row(5, 60, "1Password"), row(6, 77, "Window Server")] })
-        provide { Drawn(box) } { assert closed_windows() == [4, 5] }
+        provide { Drawn(box) } { assert closed_windows() == .Some([4, 5]) }
+    }
+}
+
+test "without a list of the windows nobody knows what is closed" {
+    provide { mac_input.Threads } {
+        let box = box_of<Desktop>(Desktop { rows: [] })
+        provide { Drawn(box) } { assert closed_windows() is .None }
+        // A click there might land on a password manager that gives no element.
+        let got = under(Desktop { rows: [], at: 1, things: [Made { text: words("AXButton", [("AXTitle", "Reply")]) }] })
+        assert got.unknown && got.thing is .None
+        assert !under(Desktop { rows: [row(3, 50, "Mail")], at: 1, things: [Made { text: words("AXButton", []) }] }).unknown
+    }
+}
+
+/// A desktop whose windows change each time they are listed.
+priv fn pictured(lists: [Vec<mac_windows.WindowRow>]) -> (Option<Vec<u32>>, u64) needs { mac_input.Threads } {
+    let box = box_of<Desktop>(Desktop { rows: lists[0].clone(), later: lists[1..lists.len()].to_vec() })
+    let taken: u64 = 0
+    let got: Option<Vec<u32>> = .None
+    provide { Drawn(box) } {
+        got = match without_closed<Vec<u32>>([9], { hiding => { taken += 1; .Some(hiding.to_vec()) } }) { .Made(hidden) => .Some(hidden), _ => .None }
+    }
+    (got, taken)
+}
+
+test "a password manager that opens while the picture is taken is not in it" {
+    provide { mac_input.Threads } {
+        let (before, after) = ([row(3, 50, "Mail")], [row(4, 60, "1Password"), row(3, 50, "Mail")])
+        assert pictured([before.to_vec(), before.to_vec()]) == (.Some([9]), 1)
+        assert pictured([after.to_vec(), after.to_vec()]) == (.Some([9, 4]), 1)
+        assert pictured([before.to_vec(), after.to_vec(), after.to_vec()]) == (.Some([9, 4]), 2)
+        // Without a list before or after it there is no picture.
+        assert pictured([[], before.to_vec()]) == (.None, 0)
+        assert pictured([before.to_vec(), []]) == (.None, 1)
     }
 }
 

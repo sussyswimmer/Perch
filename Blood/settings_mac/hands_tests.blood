@@ -1,7 +1,7 @@
 /// What the hands decide without asking macOS.
 namespace settings_mac
 
-priv fn placing(text: str) -> Placing { Placing { text: text.clone(), here: world.World.new(0.0).here, id: "1", paste: 9 } }
+priv fn placing(text: str) -> Placing { Placing { text: text.clone(), here: world.World.new(0.0).here, id: "1", paste: 9, goal: 0 } }
 
 priv fn next_text(line: u64) -> str needs { mac_input.Threads } { if next_in_line(line) is .Some(one) { one.text.clone() } else { "" } }
 
@@ -89,6 +89,8 @@ test "a clipboard too large to put back keeps the snippet out, and the person is
     assert told.len() == 1 && told[0] is .Ask(.Tell { title, detail, .. })
         && "${title} ${detail}" == "The clipboard is too large to put back, so the snippet was not inserted"
     assert words_on(.Done).is_empty()
+    assert words_on(.GoneOn { count: 7 })[0] is .Ask(.Publish(.OwnCopy(now))) && now == 7
+    assert words_on(.GoneOn { count: 7 })[1] is .Ask(.Tell { title: says, .. }) && says == "Copied, not pasted"
     assert words_on(.Copied { count: 7 })[0] is .Ask(.Publish(.OwnCopy(count))) && count == 7
 }
 

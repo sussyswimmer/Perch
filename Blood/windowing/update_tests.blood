@@ -19,6 +19,8 @@ pub struct Bench {
     late: bool = false
     asked: i64 = 0
     shift: bool = false
+    /// The app of every window hangs: its windows stay where they are.
+    hangs: bool = false
 }
 
 fn bench() -> Bench {
@@ -84,6 +86,7 @@ priv fn Bench.take(mut b: Bench, move a: Ask) {
         }
         .Move { key, from: _, to, animated, fps: _ } => {
             b.log.push("${if animated { "glide" } else { "move" }} ${key}")
+            if b.hangs { b.tell(.Unseen { key, to }); return }
             if b.flying.any({ f => f.key == key }) { b.flying.retain({ f => f.key != key }) }
             b.flying.push(at(key, to))
             if !b.slow { b.land() }
@@ -107,15 +110,19 @@ priv fn Bench.take(mut b: Bench, move a: Ask) {
         .DragFrame { key } => { let f: Option<place.Rect> = if b.window(key) is .Some(x) { .Some(x.frame) } else { .None }; b.tell(.DragFrame(f)) }
         .DragIs { over, moving } => b.log.push("drag over ${over} moving ${moving}")
         .StashAt { key, out } => if b.window(key) is .Some(x) { b.tell(.StashAt { key, out, frame: x.frame }) } else { b.tell(.Gone { key }) }
-        .Recover(all) => { b.log.push("recover ${all.len()}"); b.tell(.Recovered) }
+        .Recover(all) => { b.log.push("recover ${all.len()}"); b.recover(all) }
         .Release(all) => {
             b.log.push("release ${all.len()}")
+            if b.hangs { return }
             for e in all { b.put(e.key, e.shown); b.tell(.Landed { key: e.key, to: e.shown, took: e.shown }) }
         }
         .LastBack => {
             // Killed from here on, Perch would still find them by the file.
             b.log.push(if b.p.json(STASHED) is .None { "back without a file" } else { "back" })
+            let all = [e.lost() for e in b.s.last_back()]
+            if b.hangs { b.tell(.Recovered { asked: all.clone(), left: all.clone() }); return }
             for e in b.s.last_back() { b.put(e.key, e.shown) }
+            b.tell(.Recovered { asked: all.clone(), left: [] })
         }
         .Tidy(t) => b.log.push("tidy ${t.command().id}")
         .LastLook { pid } => b.log.push("last look ${pid}")
@@ -132,6 +139,11 @@ priv fn Bench.take(mut b: Bench, move a: Ask) {
         .ReadKeys => b.tell(.Typed(launcher.Keyboard.us()))
         .Names(ids) => b.tell(.Names([Named { id: id.clone(), name: id.clone(), path: "" } for id in ids]))
     }
+}
+
+priv fn Bench.recover(mut b: Bench, all: [Lost]) {
+    if !b.hangs { for l in all { for x in b.windows.clone() { if x.pid == l.pid && l.among([.Some(x.frame)]) is .Some(_) { b.put(x.key, l.shown) } } } }
+    b.tell(.Recovered { asked: all.to_vec(), left: if b.hangs { all.to_vec() } else { [] } })
 }
 
 fn Bench.pass(mut b: Bench, seconds: f64) {
@@ -518,6 +530,70 @@ test "windows an earlier Perch left at an edge are looked for once, when macOS a
     assert b.did() == ["recover 1", "forget ring.stashed"]
     b.tell(.News(.Settings))
     assert b.did() == []
+}
+
+test "a window whose app hangs when it is to come back is not forgotten, and comes back once the app is in front" {
+    for how in 0..2 {
+        let b = bench()
+        b.tell(.Act(.StashLeft))
+        b.hangs = true
+        if how == 0 { b.tell(.Act(.StashLeft)) } else {
+            b.p.set_flag(prefs.RING_ENABLED, false)
+            b.tell(.News(.Settings))
+        }
+        assert b.frame(1).x < 0.0 && b.p.json(STASHED) is .Some(_)
+        b.w.front = 6
+        b.tell(.News(.Front))
+        b.hangs = false
+        assert b.frame(1).x < 0.0
+        b.w.front = 5
+        b.tell(.News(.Front))
+        assert b.frame(1).x >= 0.0 && b.p.json(STASHED) is .None
+    }
+}
+
+test "a stashed window that is given a place is remembered until it is there" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    b.hangs = true
+    b.tell(.Act(.Left))
+    assert b.frame(1).x < 0.0 && b.p.json(STASHED) is .Some(_)
+    b.w.front = 6
+    b.tell(.News(.Front))
+    b.hangs = false
+    b.w.front = 5
+    b.tell(.News(.Front))
+    assert b.frame(1).x >= 0.0 && b.p.json(STASHED) is .None
+}
+
+test "what has no place to give leaves a stashed window on the list" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    let _ = b.did()
+    b.tell(.Act(.Restore))
+    assert b.did() == ["beep"] && b.frame(1).x < 0.0 && b.p.json(STASHED) is .Some(_)
+}
+
+test "what an app that hangs keeps at the edge when Perch quits is still in the file" {
+    let b = bench()
+    b.tell(.Act(.StashLeft))
+    b.hangs = true
+    b.tell(.News(.Quitting))
+    assert b.frame(1).x < 0.0 && read_kept(b.p.json(STASHED) ?? "").len() == 1
+}
+
+test "a window of an earlier Perch whose app hangs is looked for again" {
+    let first = bench()
+    first.tell(.Act(.StashLeft))
+    let b = Bench { w: world.World.new(1000.0), p: prefs.Table.new(), hangs: true, windows: first.windows.clone() }
+    b.w.displays = alone().all
+    b.p.set_json(STASHED, first.p.json(STASHED) ?? "")
+    b.tell(.News(.Started))
+    assert b.did().contains("recover 1") && b.frame(1).x < 0.0 && b.p.json(STASHED) is .Some(_)
+    b.hangs = false
+    b.w.front = 5
+    b.tell(.News(.Front))
+    assert b.frame(1).x >= 0.0 && b.p.json(STASHED) is .None
 }
 
 test "what could not come back without permission comes back when it is given again" {
