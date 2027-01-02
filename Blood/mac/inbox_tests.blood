@@ -56,16 +56,53 @@ test "the turn is one's alone until it is given back" {
             let elsewhere = fork { turn.take() }
             assert !std.tasks.Task.join_ok(move elsewhere)
             turn.give()
-            let next = fork { turn.take() }
-            assert std.tasks.Task.join_ok(move next)
+            // Who waits for a fork may do its work himself. One that says it is done was done by another thread.
+            let done = std.sync.Channel.new<bool>(1)
+            let next = fork { let _ = done.send(turn.take()) }
+            assert done.recv() catch { _ => false }
+            std.tasks.Task.join_ok(move next)
+            std.sync.Channel.release(move done)
+            // That one has it now, and this one may give it back.
+            assert !turn.take()
+            turn.give()
+            assert turn.take()
         }
     }
-    // Another thread has it now, and gives it back from there or from here.
-    assert !turn.take()
-    turn.give()
-    assert turn.take()
     // One that could not be made holds nobody up.
     assert Turn {}.take() && Turn {}.take()
+}
+
+/// Takes the turn 500 times and gives it back. False when somebody else was inside as well.
+priv fn wants(turn: Turn, count: u64) -> bool {
+    let (left, alone): (u32, bool) = (500, true)
+    while left > 0 {
+        if turn.take() {
+            // Two at once would find the box held, or see the other inside.
+            let inside = std.hot.try_with_box_mut<(i64, i64), i64>(count, { mut c => c = (c.0 + 1, c.1); c.0 })
+            if inside != .Some(1) { alone = false }
+            let _ = std.hot.try_with_box_mut<(i64, i64), ()>(count, { mut c => c = (c.0 - 1, c.1 + 1) })
+            turn.give()
+            left -= 1
+        }
+    }
+    alone
+}
+
+test "of many who want the turn one has it, and it is never lost" {
+    let turn = Turn.new()
+    let count = match std.hot.try_box_new_shared<(i64, i64)>((0, 0)) { .Ok(n) => n, .Err(_) => 0 }
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let one = fork { wants(turn, count) }
+            let two = fork { wants(turn, count) }
+            let three = fork { wants(turn, count) }
+            assert std.tasks.Task.join_ok(move one)
+            assert std.tasks.Task.join_ok(move two)
+            assert std.tasks.Task.join_ok(move three)
+        }
+    }
+    assert std.hot.try_box_into_inner<(i64, i64)>(count) == .Some((0, 1500))
+    assert turn.take()
 }
 
 test "a tag names the feature and its own mark" {

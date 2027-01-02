@@ -50,9 +50,26 @@ pub struct Turn { number: u64 = 0 }
 
 pub fn Turn.new() -> Turn { Turn { number: match std.hot.try_box_new_shared<bool>(true) { .Ok(n) => n, .Err(_) => 0 } } }
 
-/// False while it is somebody's, also while it is the caller's own. It waits for nothing. Without a box
+/// False while it is somebody's, also while it is the caller's own. It waits for nobody. Without a box
 /// there is nobody to wait for.
-pub fn Turn.take(t: Turn) -> bool { match std.hot.try_box_claim<bool>(t.number) { .Claimed { value: _ } | .Invalid => true, .Busy => false } }
+pub fn Turn.take(t: Turn) -> bool { t.becomes(false) ?? true }
 
-/// Only who took it may say this.
-pub fn Turn.give(t: Turn) { let _ = std.hot.try_box_put<bool>(t.number, true) }
+/// Only who took it may say this, from any thread.
+pub fn Turn.give(t: Turn) { let _ = t.becomes(true) }
+
+/// Says in the box whether the turn is free, and answers what was there. Nobody keeps the box for the length of
+/// the turn, for only the thread that emptied a box can fill it again. None without a box.
+priv fn Turn.becomes(t: Turn, free: bool) -> Option<bool> {
+    while true {
+        match std.hot.try_box_claim<bool>(t.number) {
+            .Claimed { value } => {
+                let _ = std.hot.try_box_put<bool>(t.number, free)
+                return .Some(value)
+            }
+            .Invalid => return .None
+            // Another thread is between these two lines.
+            .Busy => {}
+        }
+    }
+    .None
+}
