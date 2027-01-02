@@ -6,13 +6,22 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP=build/Perch.app
-ICON=../Resources/AppIcon.icns
+# The icon without its entries icp4 and icp5: those hold PNG pictures, which macOS draws as colored
+# noise when they come from an app. It takes the sharper ones of the same size then.
+ICON=build/AppIcon.icns
+icon() {
+  perl -0777 -ne 'my ($at, $out) = (8, "");
+    while ($at + 8 <= length) { my ($kind, $long) = unpack "a4N", substr($_, $at, 8); last if $long < 8;
+      $out .= substr($_, $at, $long) unless $kind =~ /^icp[45]$/; $at += $long }
+    print "icns", pack("N", 8 + length $out), $out' ../Resources/AppIcon.icns > "$ICON"
+}
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 blood build app/ --release -o "$APP/Contents/MacOS/Perch"
 cp ../Resources/Info.plist "$APP/Contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string 15.0 "$APP/Contents/Info.plist"
-for one in AppIcon.icns Carrier WhatsNew Intro Cleaner Licenses; do
+icon; cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
+for one in Carrier WhatsNew Intro Cleaner Licenses; do
   if [ -e "../Resources/$one" ]; then cp -R "../Resources/$one" "$APP/Contents/Resources/$one"; fi
 done
 
@@ -32,7 +41,7 @@ if [ -d "../vendor/Perch Wheel.app" ]; then
   mkdir -p "$APP/Contents/Helpers"
   ditto "../vendor/Perch Wheel.app" "$WHEEL"
   # macOS draws the helper's own icon wherever it shows it; give it the one Perch has now.
-  if [ -f "$ICON" ]; then cp "$ICON" "$WHEEL/Contents/Resources/icon.icns"; fi
+  cp "$ICON" "$WHEEL/Contents/Resources/icon.icns"
 fi
 LISTEN="$APP/Contents/Helpers/PerchListen"
 if [ -f ../vendor/PerchListen ]; then

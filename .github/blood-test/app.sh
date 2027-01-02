@@ -129,6 +129,31 @@ pgrep -x Perch >/dev/null || start "runs after the notes"
 
 . .github/blood-test/features.sh
 
+section "the icon"
+# As macOS draws it in lists. It is black and white: a color in it is noise.
+cat > out/icon.swift <<'E'
+import AppKit
+for path in CommandLine.arguments.dropFirst() {
+    var colored = 0
+    for side in [16, 32] {
+        let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: b)
+        NSWorkspace.shared.icon(forFile: path).draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        for x in 0..<side { for y in 0..<side {
+            guard let c = b.colorAt(x: x, y: y), c.alphaComponent > 0.5 else { continue }
+            let parts = [c.redComponent, c.greenComponent, c.blueComponent]
+            if parts.max()! - parts.min()! > 0.3 { colored += 1 }
+        } }
+        try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "out/icon-\(side)-\((path as NSString).lastPathComponent).png"))
+    }
+    print(colored)
+}
+E
+mkdir -p out/Before.app/Contents/Resources out/Before.app/Contents/MacOS; sed 's/dev\.perch\.Perch/dev.perch.Before/' "$APP/Contents/Info.plist" > out/Before.app/Contents/Info.plist
+cp Resources/AppIcon.icns out/Before.app/Contents/Resources/; cp /usr/bin/true out/Before.app/Contents/MacOS/Perch
+read -r -d '' NEW OLD <<<"$(swift out/icon.swift "$APP" out/Before.app)"; echo "colored points: ${NEW:-none}, in an app with the icon file as it is: ${OLD:-none}"; rm -rf out/Before.app out/icon.swift
+[ "${NEW:-1}" = 0 ] && pass "the icon is black and white at every size" || fail "the icon is black and white at every size"
+
 section "rest and crash"
 ps -o %cpu=,rss= -p "$(pid)"; sleep 15; ps -o %cpu=,rss=,time= -p "$(pid)"
 sample Perch 2 -file out/sample.txt >/dev/null 2>&1; sed -n '/Call graph/,/Total number/p' out/sample.txt | cut -c1-150 | head -40
