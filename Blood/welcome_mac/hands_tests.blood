@@ -195,22 +195,33 @@ test "a zip is listed and unpacked, and a link is no app" {
 }
 
 priv const OTHER: str = "/System/Applications/Calculator.app"
+/// A maker. A rule without a certificate names none, and such a copy turns every app away unread.
+priv const PERCH: str = "identifier \"dev.perch.Perch\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\""
+priv const APPLE: str = "identifier \"com.apple.calculator\" and anchor apple"
+
+/// Each refusal has its own words. A test that only asks for some refusal passes for the wrong reason.
+priv fn refused(found: Option<str>, words: [str]) needs { std.test.Asserts } {
+    let got = found ?? "nothing was wrong"
+    if !words.any({ w => got.contains(w) }) { std.test.fail_msg("expected: ${words[0]}, got: $got") }
+}
 
 @target(os: "macos")
 test "an app of another maker is refused, and so is every app while nobody knows the own maker" {
     provide { Everything, std.Unsafe } {
         let _ = NoWindows.body()
-        let own = updates.Own { id: "com.apple.calculator", version: "0.0.1", requirement: .Some("identifier \"dev.perch.Perch\" and anchor apple generic") }
+        let own = updates.Own { id: "com.apple.calculator", version: "0.0.1", requirement: .Some(PERCH) }
         assert facts_in("$OTHER/Contents/Info.plist").id == .Some("com.apple.calculator") && facts_in("/none").id.is_none()
-        provide { Signed("identifier \"dev.perch.Perch\" and anchor apple generic"), OnThisMac } {
-            assert updates.verify_app(OTHER, own, false).is_some()
-        }
+        provide { Signed(PERCH), OnThisMac } { refused(updates.verify_app(OTHER, own, false), ["not signed by the maker"]) }
         provide { Signed(""), OnThisMac } {
             assert updates.Bench.signature(OTHER) != (updates.Signature.Checked { status: 0 })
-            assert updates.verify_app(OTHER, updates.Own { requirement: .None, ..own.clone() }, false).is_some()
+            refused(updates.verify_app(OTHER, updates.Own { requirement: .None, ..own.clone() }, false), ["signed ad-hoc"])
         }
-        // The same check lets an app through that is of the maker asked for.
-        provide { Signed("identifier \"com.apple.calculator\" and anchor apple"), OnThisMac } { assert updates.verify_app(OTHER, own, false).is_none() }
+        provide { Signed(APPLE), OnThisMac } {
+            // The same check lets an app through that is of the maker asked for, when it is the right app.
+            refused(updates.verify_app(OTHER, own, true), ["nothing was wrong"])
+            refused(updates.verify_app(OTHER, updates.Own { id: "dev.perch.Perch", ..own.clone() }, false), ["is not Perch"])
+            refused(updates.verify_app(OTHER, updates.Own { version: "9999.0", ..own.clone() }, true), ["is not newer"])
+        }
     }
 }
 
@@ -218,20 +229,42 @@ test "an app of another maker is refused, and so is every app while nobody knows
 test "an install ends at the first trouble, and the app that was there stays" {
     provide { Everything, std.Unsafe } {
         let _ = NoWindows.body()
-        provide { Signed("identifier \"dev.perch.Perch\" and anchor apple generic"), OnThisMac } {
+        provide { Signed(PERCH), OnThisMac } {
             let root = folder_for("install")
             let (app, other) = ("$root/Perch.app", "$root/other/Perch.app")
             for one in [app.clone(), other.clone()] { std.sys.Fs.make_dir_all("$one/Contents") catch { _ => {} } }
             put("$app/Contents/name", "old")
             put("$other/Contents/name", "new")
+            put("$other/Contents/Info.plist", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>dev.perch.Perch</string><key>CFBundleShortVersionString</key><string>0.5.0</string></dict></plist>")
             assert mac_system.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", other.clone(), "$root/Perch.zip"]).status == 0
-            let own = updates.Own { id: "dev.perch.Perch", version: "0.4.0", requirement: .Some("identifier \"dev.perch.Perch\" and anchor apple generic") }
+            let own = updates.Own { id: "dev.perch.Perch", version: "0.4.0", requirement: .Some(PERCH) }
             let release = updates.Release { version: "0.5.0", download: .Some("file://$root/Perch.zip") }
-            // Nobody signed it.
-            assert replace(release, app, own) is .Some(why) && why != ""
+            // Nobody signed it. It was fetched and unpacked, and only its signature is in the way.
+            refused(replace(release, app, own), ["not signed by the maker", "not an app macOS can read"])
             assert text_of("$app/Contents/name") == "old"
             let gone = updates.Release { download: .Some("file://$root/none.zip"), ..release.clone() }
             assert replace(gone, app, own) is .Some(_) && text_of("$app/Contents/name") == "old"
+            std.sys.Fs.remove_tree(root) catch { _ => {} }
+        }
+    }
+}
+
+@target(os: "macos")
+test "an app of the right maker takes the place of the one that was there" {
+    provide { Everything, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(APPLE), OnThisMac } {
+            let root = folder_for("replaced")
+            let (app, other) = ("$root/Perch.app", "$root/other/Perch.app")
+            std.sys.Fs.make_dir_all("$app/Contents") catch { _ => {} }
+            put("$app/Contents/name", "old")
+            // Apple signed this one, so a real signature is checked, before the trade and after it.
+            assert mac_system.run("/usr/bin/ditto", ["--norsrc", "--noextattr", OTHER.clone(), other.clone()]).status == 0
+            assert mac_system.run("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", other.clone(), "$root/Perch.zip"]).status == 0
+            let own = updates.Own { id: "com.apple.calculator", version: "0.0.1", requirement: .Some(PERCH) }
+            let release = updates.Release { version: "0.0.2", download: .Some("file://$root/Perch.zip") }
+            refused(replace(release, app, own), ["nothing was wrong"])
+            assert facts_in("$app/Contents/Info.plist").id == .Some("com.apple.calculator") && text_of("$app/Contents/name") == ""
             std.sys.Fs.remove_tree(root) catch { _ => {} }
         }
     }
