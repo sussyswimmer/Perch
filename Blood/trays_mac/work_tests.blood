@@ -125,9 +125,18 @@ test "a smaller picture lies beside the original, which stays as it was" {
     }
 }
 
+/// The next note, waited for at most four seconds.
+priv fn note_within(box: mac.Inbox) -> Option<mac.Note> needs { mac.Pipe, std.sys.Clock } {
+    for _ in 0..200 {
+        if box.take() is .Some(n) { return .Some(n) }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    .None
+}
+
 @target(os: "macos")
 test "the camera and the microphone are looked at without a question, and a folder is watched" {
-    provide { Desk } {
+    provide { Desk, std.sys.Clock.Live } {
         let place = std.test.TempDir.new_in("/tmp", "perch-trays")?
         defer { std.test.TempDir.close_quiet(move place) }
         let dir = place.path().clone()
@@ -146,9 +155,16 @@ test "the camera and the microphone are looked at without a question, and a fold
         work(.LookAtHooks { home: dir.clone() }, door, { move m => heard.push(move m) })
         assert heard == [trays.Msg.HooksFound(true)]
         assert std.sys.Fs.exists("$dir/Claude")?
-        let .Some(n) = box.take() else { assert false; return }
-        assert n.mark() == WATCHED && n.b != 0
-        end_watch(n.b.to_u64())
+        // macOS may tell of the folder itself as well, which was made a moment before, and may do so first.
+        let held: u64 = 0
+        for _ in 0..3 { if held == 0 && note_within(box) is .Some(n) && n.mark() == WATCHED { held = n.b.to_u64() } }
+        assert held != 0
+        put("$dir/Claude/one.json", "{}")
+        assert note_within(box) is .Some(c) && c.mark() == CHANGED
+        end_watch(held)
+        for _ in 0..50 { if box.take() is .None { break } }
+        put("$dir/Claude/two.json", "{}")
+        std.sys.Clock.sleep(std.time.millis(600))
         assert box.take() is .None
         box.close()
     }
