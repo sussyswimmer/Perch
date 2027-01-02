@@ -1,0 +1,48 @@
+namespace sweeper_mac
+
+test "a server is known by its name alone" {
+    assert server_of("https://Example.com/app/appcast.xml") == "example.com"
+    assert server_of("http://example.com:8080?x=https://other.com/") == "example.com"
+    assert server_of("https://someone@example.com#top") == "example.com"
+    assert server_of("no address") == "" && server_of("") == ""
+}
+
+/// Goes through all addresses. The oldest question ends whenever no other may begin. Gives the order of the
+/// beginnings, and the most that were under way at a time: of all, and to one server.
+priv fn played(servers: [str]) -> (Vec<u64>, u64, u64) {
+    let begun: Vec<bool> = [false for _ in servers]
+    let (order, going): (Vec<u64>, Vec<u64>) = ([], [])
+    let (most, to_one): (u64, u64) = (0, 0)
+    loop {
+        while next_to_ask(servers, begun, going) is .Some(i) {
+            begun[i] = true
+            order.push(i)
+            going.push(i)
+            if going.len() > most { most = going.len() }
+            for g in going {
+                let same = [h for h in going if servers[h] == servers[g]].len()
+                if same > to_one { to_one = same }
+            }
+        }
+        if going.is_empty() { return (order, most, to_one) }
+        going = [g for g in going if g != going[0]]
+    }
+}
+
+test "every address is asked once, six at a time and two at one server" {
+    let servers: Vec<str> = []
+    for i in 0..20 { servers.push(if i < 9 { "store" } else { "server${i}" }) }
+    let (order, most, to_one) = played(servers)
+    assert most == updates.AT_ONCE && to_one == updates.AT_ONE_SERVER
+    assert order.len() == 20
+    for i in 0u64..20u64 { assert order.contains(i) }
+    // The busy server does not hold up the others.
+    assert order[0..6] == [0u64, 1, 9, 10, 11, 12]
+}
+
+test "one server alone gets two questions at a time" {
+    let (order, most, to_one) = played(["a", "a", "a", "a", "a"])
+    assert order == [0u64, 1, 2, 3, 4] && most == 2 && to_one == 2
+    let (none, _, _) = played([])
+    assert none.is_empty()
+}

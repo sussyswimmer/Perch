@@ -1,0 +1,21 @@
+namespace tweaks
+
+test "every command has a name of its own, and only quitting others asks" {
+    let all = commands()
+    assert all.len() == 29 && all[0].id == "quitothers" && all[16].id == "toggle.nightShift" && all[28].id == "noteslink"
+    for i in 0..all.len() {
+        assert all[i].title != "" && all[i].symbol != "" && !all[i].keywords.contains("")
+        for k in 0..i { assert all[i].id != all[k].id }
+        assert (all[i].confirm is .Some(_)) == (i == 0)
+    }
+    assert all[16].title == "Turn Night Shift On or Off" && all[16].keywords == ["toggle", "switch", "night", "shift"]
+}
+
+test "the switches of the system belong to another package" {
+    assert answers("maillink") && answers("tweak.inspector") && answers("quitothers")
+    assert !answers("toggle.corners") && !answers("inspector") && !answers("tweak.translate") && !answers("tweak.") && !answers("lock")
+}
+
+test "no two hot keys have the same combination" {
+    for i in 0..KEYS.len() { for k in 0..i { assert KEYS[i].3 != KEYS[k].3 && KEYS[i].1 != KEYS[k].1 } }
+}

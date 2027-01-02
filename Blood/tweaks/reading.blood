@@ -1,0 +1,86 @@
+/// Words that come from macOS and from pictures, and what they mean here: the buttons of Notification
+/// Center, the items of the menu bar, codes, and the number of a message in Mail.
+namespace tweaks
+
+pub const NOTICES: str = "com.apple.notificationcenterui"
+
+/// The name of an action of Notification Center. Its own actions come as "Name:Close" with more lines
+/// behind, the usual ones plain.
+pub fn action_name(raw: str) -> str {
+    let text = if std.text.find_sub_in(raw, 0, raw.len(), "Name:") is .Some(at) { raw[at + 5..] } else { raw }
+    let end = std.text.find_sub_in(text, 0, text.len(), "\n") ?? text.len()
+    text[..end].clone()
+}
+
+/// The first of the actions that begins with one of the words, as macOS has to be asked for it.
+pub fn action_with(actions: [str], words: [str]) -> Option<str> {
+    for raw in actions {
+        let name = action_name(raw)
+        for word in words { if name.starts_with(word) { return .Some(raw.clone()) } }
+    }
+    .None
+}
+
+/// What of a notice has to be read before it is closed as one of the Shortcuts app.
+pub fn is_shortcuts_banner(description: str, words: str) -> bool {
+    let all = words.lower()
+    description.lower().starts_with("shortcuts") && (all.contains("running") || all.contains("automation"))
+}
+
+/// Whether an item of the menu bar is the one that is looked for. `words` are in small letters.
+pub fn is_menu_item(identifier: str, description: str, title: str, words: [str]) -> bool {
+    let name = "$identifier $description $title".lower()
+    for word in words { if name.contains(word) { return true } }
+    false
+}
+
+/// An item of the menu bar that a command opens, the app that stands in for it, and the notice when neither
+/// is there.
+@derive(Eq, Show)
+pub struct MenuItem { pub words: Vec<str>, pub app: str, pub missing: str }
+
+pub fn now_playing_item() -> MenuItem { MenuItem { words: ["now playing", "now-playing", "nowplaying"], app: "", missing: "Now Playing is not in the menu bar" } }
+pub fn passwords_item() -> MenuItem { MenuItem { words: ["password"], app: "com.apple.Passwords", missing: "Passwords is not in the menu bar" } }
+pub fn weather_item() -> MenuItem { MenuItem { words: ["weather"], app: "com.apple.weather", missing: "Weather is not in the menu bar" } }
+
+/// What is said about the codes of a picture, and the text for the clipboard. None when there was no code.
+pub fn codes_notice(found: [str]) -> Option<(launcher.Notice, str)> {
+    if found.len() == 0 { return .None }
+    let first = found[0].clone()
+    let low = first.lower()
+    let title = if found.len() > 1 { "Copied ${found.len()} codes" } else if low.starts_with("http:") || low.starts_with("https:") { "Copied a link" } else { "Copied a code" }
+    .Some((launcher.Notice { symbol: "qrcode", title, detail: first }, std.text.join(found.to_vec(), "\n")))
+}
+
+/// The codes of several pictures, each once, in the order they were found.
+pub fn each_once(found: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in found { if one != "" && !out.contains(one) { out.push(one.clone()) } }
+    out
+}
+
+pub fn mail_script() -> str { "tell application \"Mail\"\nset picked to selection\nif picked is {} then return \"\"\nreturn message id of item 1 of picked\nend tell" }
+
+/// The address that opens this message in Mail. `id` is what Mail calls it. Nothing when Mail gave none.
+pub fn mail_link(id: str) -> Option<str> {
+    let bare = id.trim()
+    if bare == "" { .None } else { .Some("message://%3C${escaped_path(bare)}%3E") }
+}
+
+/// Written the way a path in an address is.
+priv fn escaped_path(text: str) -> str {
+    let out = ""
+    for at in 0..text.len() {
+        let b = text.byte(at)
+        if may_stand(b) { out.push_byte(b) } else { out.push("%"); std.text.push_hex_u64_upper(mut out, b.to_u64(), 2) }
+    }
+    out
+}
+
+priv const PLAIN_MARKS: str = "!$$&'()*+,-./:=@_~"
+
+priv fn may_stand(b: u8) -> bool {
+    if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) { return true }
+    for i in 0..PLAIN_MARKS.len() { if PLAIN_MARKS.byte(i) == b { return true } }
+    false
+}

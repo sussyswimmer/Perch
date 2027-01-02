@@ -1,0 +1,255 @@
+/// What the start, the license and the updates do through macOS. `Hands` is kept by the loop; `work` runs
+/// on a worker.
+namespace welcome_mac
+
+pub layer Loop = { Work, mac_system.Writers, mac_system.Region, mac_menus.All, mac_views.All, mac_screen.Work, mac_screen.Desk, std.sys.Env, std.Unsafe }
+
+/// The marks of the notes that come back. `STARTED` is the one for `listen`.
+const STARTED: u32 = 1
+const WAITED: u32 = 2
+const OPENED: u32 = 3
+const FILM: u32 = 4
+
+priv const WINDOWS: [welcome.Win; 3] = [.FirstRun, .Update, .News]
+
+pub struct Hands {
+    /// Where this copy lies, and who it is. Read once: later another app may lie there.
+    priv app: str = ""
+    priv own: updates.Own
+    priv seat: Seat
+    priv pid: i32 = 0
+    priv handed_over: bool = false
+    /// What macOS said about the start: how many of its two notes came, and whether one named a login.
+    priv told: i64 = 0
+    priv said: bool = false
+    priv at_login: bool = false
+    /// The look at the start waits for those notes.
+    priv waits: bool = false
+    /// The open windows, in the order of `WINDOWS`, or 0. One that was closed and opened again is another.
+    priv hosts: Vec<u64> = [0, 0, 0]
+    /// The window that wants the front as soon as it shows, and whether it wants the keyboard too.
+    priv front: Option<(welcome.Win, bool)> = Option.None
+    /// The text of the update window that was measured last, and its height.
+    priv text: Option<(welcome.Wrapped, f64)> = Option.None
+    priv tall: f64 = 0.0
+    priv film: Option<mac_views.Film> = Option.None
+    priv stop: mac.Halt
+    /// For which answer of GitHub, and in which minute, the time since was written.
+    priv ago_of: f64 = 0.0
+    priv ago_at: f64 = 0.0
+}
+
+/// Hears from macOS how this copy was started. Call it before the first window of any kind opens: what
+/// it tells is there only while the app gets ready. The notes come to the door of this package.
+pub fn listen(door: mac.Door) -> mac_menus.Watch needs { Loop } { mac_menus.watch_start(door.tag(STARTED), door.box) }
+
+pub fn start(_p: prefs.Table, w: world.World, _door: mac.Door, mut _out: mac.Out<welcome.Msg, Job>) -> Hands needs { Loop } {
+    let pid = mac_system.own_pid()
+    Hands {
+        app: mac_menus.own_path(), own: this_copy(), seat: Seat.find(w.dir), pid
+        handed_over: updates.previous(arguments(), pid).is_some()
+        at_login: mac_menus.opened_at_login(false, mac_menus.last_login(), w.now())
+        stop: mac.Halt.new()
+    }
+}
+
+/// Who this copy is, with what it was signed.
+pub fn this_copy() -> updates.Own needs { Loop } {
+    let rule = Rule.words()
+    updates.Own { id: mac.own_bundle_id(), version: mac.own_version(), requirement: if rule == "" { .None } else { .Some(rule) } }
+}
+
+/// The words Perch was started with.
+pub fn arguments() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(one) { out.push(one); i += 1 }
+    out
+}
+
+/// Where the files lie that came with an app.
+fn resources(app: str) -> str { if app.ends_with(".app") { "$app/Contents/Resources" } else { app.clone() } }
+
+/// The folder with a folder for every page: the one of a check, or the one in the app.
+fn pages_folder(args: [str], app: str) -> str {
+    for i in 0..args.len() { if args[i] == "--whats-new-dir" && i + 1 < args.len() { return args[i + 1].clone() } }
+    "${resources(app)}/WhatsNew"
+}
+
+/// Brings what macOS shows in line with the state.
+pub fn keep(mut h: Hands, s: welcome.State, _p: prefs.Table, w: world.World, _door: mac.Door, host: |welcome.Win| -> u64, mut out: mac.Out<welcome.Msg, Job>) needs { Loop } {
+    if w.demo { return }
+    for i in 0..WINDOWS.len() {
+        let win = WINDOWS[i]
+        let now = if s.is_open(win) { host(win) } else { 0 }
+        if s.is_open(win) && now == 0 { out.again = true }
+        if now == h.hosts[i] { continue }
+        h.hosts[i] = now
+        if now != 0 { h.dress(win, now, s, w); out.heard.push(.Dressed(win)) }
+    }
+    if h.host_of(.Update) != 0 && s.is_dressed(.Update) { h.fit_update(s) }
+    h.bring(s, mut out)
+    h.tell_time(s, w, mut out)
+}
+
+priv fn Hands.host_of(h: Hands, win: welcome.Win) -> u64 {
+    for i in 0..WINDOWS.len() { if WINDOWS[i] == win { return h.hosts[i] } }
+    0
+}
+
+/// The size of a new window and its place in the middle of the screen. Only the pages can be resized.
+priv fn Hands.dress(mut h: Hands, win: welcome.Win, host: u64, s: welcome.State, w: world.World) needs { Loop } {
+    let (size, least, most) = match win {
+        .FirstRun => (FIRST_RUN, FIRST_RUN, FIRST_RUN)
+        .Update => {
+            h.tall = s.update_height(h.text_height(s.update_wrapped()))
+            let fixed = (welcome.UPDATE_WIDTH, h.tall)
+            (fixed, fixed, fixed)
+        }
+        .News => {
+            let wide = welcome.NEWS_WIDTH
+            ((wide, welcome.news_height(w.key_display().visible.h)), (wide, welcome.NEWS_LEAST), (wide, welcome.NEWS_MOST))
+        }
+    }
+    let _ = mac_menus.set_size_limits(host, least, most)
+    if mac_menus.frame_of(host) is .Some(at) { let _ = mac_menus.set_frame(host, resized(at, size)) }
+    let _ = mac_menus.center_window(host)
+}
+
+priv const FIRST_RUN: (f64, f64) = (620.0, 540.0)
+
+/// The frame with another size. Its upper edge stays where it is, as macOS counts from below.
+fn resized(at: mac_menus.Area, size: (f64, f64)) -> mac_menus.Area {
+    mac_menus.Area { x: at.x, y: at.y + at.height - size.1, width: size.0, height: size.1 }
+}
+
+/// The update window is as high as what it says.
+priv fn Hands.fit_update(mut h: Hands, s: welcome.State) needs { Loop } {
+    let tall = s.update_height(h.text_height(s.update_wrapped()))
+    if tall == h.tall { return }
+    let host = h.host_of(.Update)
+    let Option.Some(at) = mac_menus.frame_of(host) else { return }
+    h.tall = tall
+    let size = (welcome.UPDATE_WIDTH, tall)
+    let _ = mac_menus.set_size_limits(host, size, size)
+    let _ = mac_menus.set_frame(host, resized(at, size))
+}
+
+/// macOS measures a text, and only when it is another one than before.
+priv fn Hands.text_height(mut h: Hands, text: welcome.Wrapped) -> f64 needs { mac_screen.Work } {
+    if h.text is .Some((known, tall)) && known == text { return tall }
+    let tall = height_of(text)
+    h.text = .Some((text.clone(), tall))
+    tall
+}
+
+fn height_of(text: welcome.Wrapped) -> f64 needs { mac_screen.Work } {
+    if text.text == "" { return 0.0 }
+    mac_screen.words_height(mac_screen.Writ { runs: [mac_screen.Run { text: text.text.clone(), look: mac_screen.Lettering { size: text.size } }] }, text.room).ceil()
+}
+
+/// A window comes to the front once it shows.
+priv fn Hands.bring(mut h: Hands, s: welcome.State, mut out: mac.Out<welcome.Msg, Job>) needs { Loop } {
+    let Option.Some((win, keys)) = h.front else { return }
+    if !s.is_open(win) { h.front = .None; return }
+    let host = h.host_of(win)
+    if host == 0 || !s.is_dressed(win) || !mac_menus.is_showing(host) { out.again = true; return }
+    h.front = .None
+    if !keys { let _ = mac_menus.bring_front(host); return }
+    mac_menus.activate_perch()
+    let _ = mac_menus.front_with_keys(host)
+}
+
+/// How long the last answer of GitHub is ago, in words. Written again at most once a minute, and only when
+/// something else woke the loop.
+priv fn Hands.tell_time(mut h: Hands, s: welcome.State, w: world.World, mut out: mac.Out<welcome.Msg, Job>) needs { Loop } {
+    let at = s.updater.checked_at
+    let minute = (w.now() / 60.0).floor()
+    if at <= 0.0 || (h.ago_of == at && h.ago_at == minute) { return }
+    h.ago_of = at
+    h.ago_at = minute
+    let text = mac_system.ago_text(at, w.now(), true)
+    if text != s.ago { out.heard.push(.Ago { text }) }
+}
+
+pub fn take(mut h: Hands, ask: welcome.Ask, s: welcome.State, _p: prefs.Table, w: world.World, door: mac.Door, _host: |welcome.Win| -> u64, mut out: mac.Out<welcome.Msg, Job>) needs { Loop } {
+    match ask {
+        .Look => if h.knows() { h.look(w, mut out) } else { h.waits = true; out.long.push(.Wait) }
+        .PlayFilm => h.play(w, door, mut out)
+        .Front { win, keys } => h.front = .Some((win, keys))
+        .Carry(win) => { let _ = mac_menus.carry_window(h.host_of(win)) }
+
+        .LookForUpdate { asked } => out.long.push(.Latest { asked, version: h.own.version.clone() })
+        .Install { release, link } => {
+            h.stop.raise()
+            h.stop = mac.Halt.new()
+            out.long.push(.Install { release: release.clone(), link: link.clone(), own: h.own.clone(), app: h.app.clone(), stop: h.stop })
+        }
+        .StopDownload => h.stop.raise()
+        .OpenNew => if !mac_menus.open_copy(h.app, updates.handover_arguments(h.pid, []), door.tag(OPENED), door.box) { out.heard.push(.Opened { well: false }) }
+        .LookForNew => out.heard.push(.Opened { well: mac_menus.other_copy(0) })
+        .OpenAfterQuit { version } => out.heard.push(.Reopening { version: version.clone(), well: h.open_later() })
+        .RemoveOld { path } => out.long.push(.RemoveOld { path: path.clone() })
+
+        // The key goes to the worker that asks with it, and to nobody else.
+        .AskServer { question, key } => out.long.push(.Ask { question, key: key.clone(), seat: h.seat.clone() })
+        // Here and not on a worker, so that Perch cannot end before the file says what is true.
+        .SaveLicense { text } => h.seat.save(text)
+        .RemoveLicense => h.seat.remove()
+        .OpenLocked => { let _ = h.open_later() }
+
+        // The app answers these.
+        .Shared(_) | .Question(_) | .UsePreset { .. } | .Leave { .. } => {}
+    }
+}
+
+/// Opens this app again once this copy is gone.
+priv fn Hands.open_later(h: Hands) -> bool needs { Loop } {
+    let (program, words) = updates.reopen_command(h.app, h.pid)
+    mac_menus.start_program(program, words)
+}
+
+/// What macOS says about the start is all there.
+fn Hands.knows(h: Hands) -> bool { h.said || h.told >= 2 }
+
+priv fn Hands.look(mut h: Hands, w: world.World, mut out: mac.Out<welcome.Msg, Job>) needs { Loop } {
+    h.waits = false
+    let paper = mac_screen.wallpaper_of(w.key_display().id)
+    out.long.push(.Look {
+        start: welcome.Start {
+            app: h.app.clone(), handed_over: h.handed_over, at_login: h.said || h.at_login
+            wallpaper: if paper is .Some(one) { one.path.clone() } else { "" }
+        }
+        own: h.own.clone(), pages: pages_folder(arguments(), h.app), film: h.film_file("intro.mp4")
+    })
+}
+
+priv fn Hands.film_file(h: Hands, name: str) -> str { "${resources(h.app)}/Intro/$name" }
+
+priv fn Hands.play(mut h: Hands, w: world.World, door: mac.Door, mut out: mac.Out<welcome.Msg, Job>) needs { Loop } {
+    let spec = mac_views.FilmSpec { movie: h.film_file("intro.mp4"), still: h.film_file("intro-end.png"), reduce: w.still }
+    h.film = mac_views.play_film(spec, door.box, door.tag(FILM))
+    if h.film.is_none() { out.heard.push(.FilmEnded) }
+}
+
+pub fn note(mut h: Hands, n: mac.Note, _s: welcome.State, w: world.World, door: mac.Door, mut out: mac.Out<welcome.Msg, Job>) needs { Loop } {
+    if n.area() != door.area { return }
+    match n.mark() {
+        STARTED => {
+            h.told += 1
+            if n.a == 1 { h.said = true }
+            if h.waits && h.knows() { h.look(w, mut out) }
+        }
+        WAITED => if h.waits { h.look(w, mut out) }
+        OPENED => out.heard.push(.Opened { well: n.a == 1 })
+        FILM => if mac_views.heard(n) is .Some(what) && what.said == .Finished { h.film = .None; out.heard.push(.FilmEnded) }
+        _ => {}
+    }
+}
+
+/// The film goes at once, and a download stops. An install that is past its download runs to its end.
+pub fn end(mut h: Hands, _s: welcome.State) needs { Loop } {
+    if h.film is .Some(film) { mac_views.end_film(film, true) }
+    h.film = .None
+    h.stop.raise()
+}

@@ -1,0 +1,66 @@
+/// This Mac's seat on a license key: who it is for the server, the file the receipt lies in, and the one
+/// request. The key goes to the server and into that file, and nowhere else.
+namespace welcome_mac
+
+/// What the seat needs of macOS. For any thread; the name of this Mac and the request make it wait.
+pub layer Seating = { Calls }
+
+/// One by one and not `mac_system.Work`: that one has `objc.Runtime` too, which no worker may use.
+layer Calls = {
+    mac.Value, mac.Text, mac.Pool, mac.Loader, mac.Class, mac.Pipe, mac_system.Memory, mac_system.Optional, mac_system.Ears
+    mac_system.Urls, mac_system.Web, mac_system.Kettle, mac_system.Machine, mac_system.Registry, mac_system.Names
+    mac_system.Movers, mac_system.Dates, mac_system.Files, mac_system.Plists, mac_system.Signatures, mac_system.Processes, mac_system.Scripts
+    std.sys.Fs, std.sys.Process, std.sys.Clock
+}
+
+/// What the server hears of this Mac, and where the receipt lies.
+@derive(Eq, Show)
+pub struct Seat {
+    /// The stand-in for this Mac, see `license.device_id`.
+    pub device: str = ""
+    /// The kind of Mac, such as `Mac15,12`.
+    pub model: str = ""
+    /// The path of license.json.
+    pub file: str = ""
+}
+
+/// The seat of this Mac. `dir` is the folder of Perch's own files. A Mac that does not tell its UUID is
+/// asked for its name in the network, and that can take a moment.
+pub fn Seat.find(dir: str) -> Seat needs { Seating } {
+    let board = mac_system.hardware_id() ?? license.stand_in(mac_system.user_name(), mac_system.network_name())
+    Seat { device: license.device_id(board), model: mac_system.mac_model(), file: "$dir/license.json" }
+}
+
+/// The license as the last copy of Perch left it.
+pub fn Seat.open(seat: Seat, p: prefs.Table, now: f64) -> license.License needs { Seating } { seat.read_as(p, license.SIGNER, now) }
+
+/// `signer` is the key of a test there.
+fn Seat.read_as(seat: Seat, p: prefs.Table, signer: str, now: f64) -> license.License needs { std.sys.Fs } {
+    let mark: Option<str> = if p.has(license.LOCK_MARK) { .Some(p.word(prefs.Word { key: license.LOCK_MARK, fallback: "" })) } else { .None }
+    let bytes = std.sys.Fs.read(seat.file) catch { _ => return provide { crypto.Unaudited } { license.License.open(.None, mark, seat.device, signer, now) } }
+    provide { crypto.Unaudited } { license.License.open(.Some(bytes[..]), mark, seat.device, signer, now) }
+}
+
+/// Writes license.json in one step, for this person alone. Perch runs on without it until it quits.
+pub fn Seat.save(seat: Seat, text: str) needs { Seating } { let _ = save_private(seat.file, text) }
+
+pub fn Seat.remove(seat: Seat) needs { std.sys.Fs } { std.sys.Fs.remove(seat.file) catch { _ => {} } }
+
+/// Asks the server. Waits up to fifteen seconds between two words of it, so it belongs on a worker.
+pub fn Seat.ask(seat: Seat, question: license.Question, key: str) -> license.Answer needs { Seating } {
+    what_came(mac_system.fetch(seat.request(question, key), { || false }))
+}
+
+fn Seat.request(seat: Seat, question: license.Question, key: str) -> mac_system.Ask {
+    mac_system.Ask {
+        url: license.ADDRESS, method: "POST", headers: [("Content-Type", "application/json")]
+        body: std.bytes.of_str(license.request_body(question, key, seat.device, seat.model))
+        patience: license.ANSWER_TIME, private: true
+    }
+}
+
+/// The status of the answer says nothing the text of it does not say.
+fn what_came(got: mac_system.Fetched) -> license.Answer {
+    if got.status == 0 || got.trouble.is_some() { return .Unreachable }
+    license.read_answer(got.body)
+}

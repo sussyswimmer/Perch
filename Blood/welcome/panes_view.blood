@@ -1,0 +1,35 @@
+/// What Settings > General shows of this package: Perch's own updates and the license.
+namespace welcome
+
+pub fn pane<M: std.Storable>(id: str, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>, wrap: |move Msg| -> M) {
+    match id {
+        "general.updates" => v.scope("updates", { move m => wrap(move m) }, { mut v => s.updates_card(p, mut v) })
+        "general.license" => v.scope("license", { move m => wrap(move m) }, { mut v => s.license_card(w, mut v) })
+        _ => {}
+    }
+}
+
+priv fn State.updates_card(s: State, p: prefs.Table, mut v: ui.View<Msg>) {
+    film.card(mut v, "card", "Updates", { mut v =>
+        let on = p.flag(prefs.UPDATES_AUTOMATIC)
+        film.toggle_row(mut v, "updates", "Check for updates", "", on, .Automatic { on: !on })
+        film.row(mut v, "version", "Perch ${s.updater.current}", "", { mut v =>
+            let all = s.updater.settings_buttons(s.has_pages())
+            for i in 0..all.len() {
+                let (title, enabled) = all[i]
+                let told: Msg = if title == "Check Now" { .CheckNow } else if title == "What's New" { .ShowNews } else { .ShowUpdate }
+                film.button(mut v, "button $title", title, film.RAISED, film.ButtonSpec { enabled }, move told)
+            }
+        })
+        let status = s.updater.status(s.ago)
+        film.plain_row(mut v, "status", { mut v => film.status_line(mut v, "line", status.symbol, status.text) })
+    })
+}
+
+priv fn State.license_card(s: State, w: world.World, mut v: ui.View<Msg>) {
+    film.card(mut v, "card", license.SECTION, { mut v =>
+        let caption = s.license.caption(w.demo, { day => day_text(w, day, w.here.dates.day) })
+        film.action_row(mut v, "seat", s.license.title(w.demo), caption, license.DEACTIVATE, .Deactivate, s.license.can_deactivate(w.demo, s.busy))
+        if !s.problem.is_empty() { film.plain_row(mut v, "problem", { mut v => warning(mut v, "line", s.problem, 11.0, film.RAISED, 1.0, "exclamationmark.triangle") }) }
+    })
+}

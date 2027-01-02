@@ -1,0 +1,40 @@
+namespace tweaks
+
+test "an action is found by its name, in either of the two ways macOS writes it" {
+    assert action_name("Name:Clear All\nTarget:0x0\nSelector:(null)") == "Clear All" && action_name("AXPress") == "AXPress"
+    let all = ["AXPress", "Name:Show\nTarget:0", "Name:Close\nTarget:0"]
+    assert action_with(all, ["Clear All", "Close"]) == .Some("Name:Close\nTarget:0")
+    assert action_with(all, ["Clear All"]) == .None && action_with([], ["Close"]) == .None
+}
+
+test "only a notice of Shortcuts that tells of a run is closed" {
+    assert is_shortcuts_banner("Shortcuts, Running", "Running “Lights”")
+    assert is_shortcuts_banner("Shortcuts, now", "Your Automation is on")
+    assert !is_shortcuts_banner("Shortcuts, now", "Shortcut failed: no permission")
+    assert !is_shortcuts_banner("Mail, now", "automation running")
+    assert !is_shortcuts_banner("", "running")
+}
+
+test "an item of the menu bar is known by any of its names" {
+    assert is_menu_item("com.apple.menuextra.now-playing", "", "", now_playing_item().words)
+    assert is_menu_item("", "Passwords", "", passwords_item().words) && is_menu_item("", "", "Weather", weather_item().words)
+    assert !is_menu_item("com.apple.menuextra.clock", "Clock", "", weather_item().words)
+}
+
+fn told(found: [str]) -> (launcher.Notice, str) { codes_notice(found) ?? (launcher.Notice { symbol: "", title: "none" }, "") }
+
+test "codes are told by what they are, and all of them are copied" {
+    assert codes_notice([]) == .None
+    let (one, text) = told(["HTTPS://example.com"])
+    assert one.title == "Copied a link" && one.detail == "HTTPS://example.com" && text == "HTTPS://example.com"
+    assert told(["4006381333931"]).0.title == "Copied a code"
+    let (many, both) = told(["a", "b"])
+    assert many.title == "Copied 2 codes" && many.detail == "a" && both == "a\nb"
+    assert each_once(["a", "b", "a", ""]) == ["a", "b"]
+}
+
+test "the number of a message is written so that no sign of it ends the address" {
+    assert mail_link("") == .None && mail_link(" \n") == .None
+    assert mail_link("abc-1.2@mail.example.com\n") == .Some("message://%3Cabc-1.2@mail.example.com%3E")
+    assert mail_link("a b#c?d%e>f\"é") == .Some("message://%3Ca%20b%23c%3Fd%25e%3Ef%22%C3%A9%3E")
+}

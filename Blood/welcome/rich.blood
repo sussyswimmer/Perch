@@ -1,0 +1,180 @@
+/// Text of several looks, broken into lines: bold, code and links stand in the middle of a sentence,
+/// and one text of `ui` has one look.
+namespace welcome
+
+@derive(Copy, Eq, Show)
+struct Look { strong: bool = false, code: bool = false, strike: bool = false }
+
+@derive(Eq, Show)
+struct Piece { text: str, look: Look = Look {}, link: Option<str> = Option.None }
+
+/// How a text stands: its size, the points between its lines beyond the font's own, and the white it
+/// has where nothing is stressed. On a `page` stressed words and links stand out in the ink.
+@derive(Copy)
+struct Prose { size: f32, room: f32, apart: f32 = 0.0, strength: f64 = film.SECONDARY, page: bool = true, on: film.Ground = film.GROUND }
+
+/// How high a line of the system font is, as a share of its size.
+const LINE: f32 = 1.194
+
+fn look_of(r: updates.Run) -> Look { Look { strong: r.strong, code: r.code && !r.strong, strike: r.strike } }
+
+fn Prose.font(p: Prose, look: Look) -> ui.Font {
+    if look.code { ui.Font.sized(p.size - 1.5, ui.FACE_MONO) } else { film.type_of(p.size, if look.strong { .Semibold } else { .Regular }) }
+}
+
+/// The words of a text, each with the blanks behind it; a line end is a word of its own.
+fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == 10u8 {
+            if at > from { out.push(text[from..at].clone()) }
+            out.push("\n")
+            at += 1
+            from = at
+            continue
+        }
+        at += 1
+        if c == 32u8 && (at == text.len() || (text.byte(at) != 32u8 && text.byte(at) != 10u8)) {
+            out.push(text[from..at].clone())
+            from = at
+        }
+    }
+    if at > from { out.push(text[from..at].clone()) }
+    out
+}
+
+/// Breaks `runs` into lines of at most `room` points, `wide` telling how wide a text of a look is.
+/// Words that touch stay on one line though their looks differ; a word wider than the room is cut.
+fn broken(runs: [updates.Run], room: f32, wide: |str, Look| -> f32) -> Vec<Vec<Piece>> {
+    let lines: Vec<Vec<Piece>> = []
+    let line: Vec<Piece> = []
+    let used: f32 = 0.0
+    // What belongs together up to the next blank.
+    let word: Vec<Piece> = []
+    let close = false
+    for r in runs {
+        let look = look_of(r)
+        for w in words_of(r.text) {
+            if w == "\n" {
+                used = settle(mut lines, mut line, move word, used, room, { t, l => wide(t, l) })
+                word = []
+                lines.push(move line)
+                line = []
+                used = 0.0
+                continue
+            }
+            close = w.ends_with(" ")
+            word.push(Piece { text: w.clone(), look, link: r.link.clone() })
+            if close { used = settle(mut lines, mut line, move word, used, room, { t, l => wide(t, l) }); word = [] }
+        }
+    }
+    let _ = settle(mut lines, mut line, move word, used, room, { t, l => wide(t, l) })
+    lines.push(move line)
+    lines
+}
+
+/// Puts a word at the end of the line, or on the next one, and tells how much of the line is used.
+priv fn settle(mut lines: Vec<Vec<Piece>>, mut line: Vec<Piece>, move word: Vec<Piece>, used: f32, room: f32, wide: |str, Look| -> f32) -> f32 {
+    if word.is_empty() { return used }
+    let (full, bare): (f32, f32) = (0.0, 0.0)
+    for i in 0..word.len() {
+        let w = wide(word[i].text, word[i].look)
+        bare = full + if i + 1 == word.len() { wide(word[i].text.trim_end(), word[i].look) } else { w }
+        full += w
+    }
+    let at = used
+    if used > 0.0 && used + bare > room {
+        let old: Vec<Piece> = []
+        std.mem.swap(mut line, mut old)
+        lines.push(move old)
+        at = 0.0
+    }
+    for p in move word {
+        let rest = p.text.clone()
+        // Only what is wider than a whole line is cut, at a letter.
+        while at + wide(rest.trim_end(), p.look) > room && bare > room {
+            let cut: u64 = 0
+            while cut < rest.len() {
+                let next = std.text.next_grapheme(rest, cut)
+                if at + wide(rest[0..next].clone(), p.look) > room { break }
+                cut = next
+            }
+            if cut == 0 && at == 0.0 { cut = std.text.next_grapheme(rest, 0) }
+            if cut > 0 { join(mut line, rest[0..cut].clone(), p) }
+            let old: Vec<Piece> = []
+            std.mem.swap(mut line, mut old)
+            lines.push(move old)
+            at = 0.0
+            rest = rest[cut..rest.len()].clone()
+            if rest.is_empty() { break }
+        }
+        at += wide(rest, p.look)
+        join(mut line, move rest, p)
+    }
+    at
+}
+
+/// Adds to the last piece of the line where that looks the same, so that letters stand as in one text.
+priv fn join(mut line: Vec<Piece>, move text: str, like: Piece) {
+    if text.is_empty() { return }
+    if !line.is_empty() {
+        let last = line.len() - 1
+        if line[last].look == like.look && line[last].link == like.link { line[last].text = "${line[last].text}${text}"; return }
+    }
+    line.push(Piece { text: move text, look: like.look, link: like.link.clone() })
+}
+
+/// The text as it is said.
+fn plain(runs: [updates.Run]) -> str { std.text.join([r.text.clone() for r in runs], "") }
+
+/// Draws Markdown inside a line: bold in the ink, links in the ink and underlined, code in the mono
+/// face. `ui` has no slanted face on a Mac, so stressed text stands upright.
+fn prose(mut v: ui.View<Msg>, key: str, text: str, p: Prose) {
+    let runs = updates.rich(text)
+    let ink = p.on.white(p.strength)
+    if !runs.any({ r => r.strong || r.code || r.strike || r.link.is_some() }) {
+        let font = ui.Font { line_height: (p.size * LINE).ceil() + p.apart, ..p.font(Look {}) }
+        v.text(key, plain(runs), v.style(ui.Style { color: .Some(ink), font }))
+        return
+    }
+    let lines = broken(runs, p.room, { t, l => v.measure_text(t, p.font(l)) })
+    let high = (p.size * LINE).ceil()
+    v.col(key, ui.Box { w: .Fixed { pt: p.room }, h: .Hug, gap: p.apart }) { mut v =>
+        for i in 0..lines.len() {
+            v.row_at("line", i, ui.Box { w: .Fill, h: .Fixed { pt: high }, align: .End }) { mut v =>
+                for k in 0..lines[i].len() { piece(mut v, k, lines[i][k], p, ink, high) }
+            }
+        }
+    }
+    v.describe_label(plain(runs))
+}
+
+priv fn piece(mut v: ui.View<Msg>, at: u64, one: Piece, p: Prose, ink: ui.Color, high: f32) {
+    let font = ui.Font { line_height: high, trim_line_height: false, ..p.font(one.look) }
+    let color = if (p.page && one.look.strong) || one.link.is_some() { film.paint(film.INK) } else { ink }
+    if one.link.is_none() && !one.look.strike {
+        v.row_at("piece", at, ui.Box { w: .Hug, h: .Fixed { pt: high } }) { mut v =>
+            v.text("text", one.text, v.style(ui.Style { color: .Some(color), font }))
+            v.decorative()
+        }
+        return
+    }
+    let wide = v.measure_text(one.text, font)
+    let bare = v.measure_text(one.text.trim_end(), font)
+    let (under, name) = (if one.look.strike { high * 0.55 } else { high - 2.0 }, one.text.trim_end().clone())
+    v.stack_at("piece", at, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high } }) { mut v =>
+        v.text("text", one.text, v.style(ui.Style { color: .Some(color), font }))
+        v.col("place", ui.Box { w: .Fixed { pt: bare }, h: .Fill, pad: ui.Insets { top: under } }) { mut v =>
+            if p.page || one.look.strike { v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(color) }) }) }
+        }
+        v.decorative()
+    }
+    if one.link is .Some(url) {
+        v.cursor(.Pointer)
+        v.on_click(.OpenPage { url: url.clone() })
+        v.describe_label(name)
+    } else { v.decorative() }
+}

@@ -1,0 +1,156 @@
+/// The Mac itself behind what `cleaner` and `sweeper` ask for.
+namespace sweeper_mac
+
+/// For any thread.
+pub shareable extern service Bits {
+    fn home_of(name: mac.Obj) -> Option<mac.Obj> = "NSHomeDirectoryForUser"
+    @objc("isExecutableFileAtPath:") fn can_run(files: mac.Obj, path: mac.Obj) -> bool
+    @objc("executableURL") fn program(app: mac.Obj) -> Option<mac.Obj>
+    @objc("bundlePath") fn path(bundle: mac.Obj) -> mac.Obj
+}
+
+/// What the rules and the deeds of the cleaner need. One by one and not in the groups of the packages: they
+/// hold services that no worker may use or that cannot be handed on to a layer.
+layer Calls = {
+    mac_windows.Running, mac_input.Threads, mac.Workspace, mac.Apps, mac.Defaults, mac.Loader, mac.Value, mac.Text, mac.Pool, mac.Pipe, mac.Class
+    mac_system.Optional, mac_system.Files, mac_system.Trash, mac_system.Scripts, mac_system.Dates, mac_system.Memory, mac_system.Web, mac_system.Urls
+    mac_system.Processes, mac_system.Kettle, mac_system.Ears, mac_system.Region, mac_system.Words, mac_system.Writers, mac_system.Signatures
+    mac_system.Spotlight, mac_system.Facts, Bits
+}
+
+pub layer Work = { Calls, mac_screen.Work, std.sys.Fs, std.sys.Process }
+
+/// The two names that macOS has for the room a file takes: the whole of it, and the one it always knows.
+/// They are looked up once for an errand, as a scan asks for them with every file.
+@derive(Copy)
+struct SizeNames { taken: Option<mac.Obj>, bare: Option<mac.Obj> }
+
+priv const FOUNDATION: std.ffi.CStr = c"/System/Library/Frameworks/Foundation.framework/Foundation"
+
+fn size_names() -> SizeNames needs { Calls } {
+    SizeNames { taken: constant(c"NSURLTotalFileAllocatedSizeKey"), bare: constant(c"NSURLFileAllocatedSizeKey") }
+}
+
+/// What Foundation keeps under a name of its own.
+priv fn constant(name: std.ffi.CStr) -> Option<mac.Obj> needs { Calls } {
+    let at = mac.symbol(FOUNDATION, name)
+    if at == 0 { return .None }
+    let bytes: Vec<u8> = [0u8 for _ in 0..8]
+    let _ = mac_system.Memory.copy(mut bytes, at, std.ffi.CSize.from_u64(8))
+    let number: u64 = 0
+    for i in 0..8 { number = number | bytes[i].to_u64() << (8 * i) }
+    mac.Obj.of(number.to_i64())
+}
+
+/// The room of one file. One that is gone by now takes none.
+fn room_of(path: str, names: SizeNames) -> i64 needs { Calls } {
+    mac.pooled() {
+        let .Some(url) = mac.file_url(path) else { return 0 }
+        let list = mac.array_of([n for one in [names.taken, names.bare] if one is .Some(n)])
+        let .Some(facts) = mac_system.Urls.facts(url, list, .None) else { return 0 }
+        for one in [names.taken, names.bare] {
+            let .Some(name) = one else { continue }
+            if mac.Value.get(facts, name) is .Some(size) { return mac.Value.i64_of(size) }
+        }
+        0
+    }
+}
+
+/// What the rules ask the Mac. Nothing here changes anything.
+layer OnThisMac(names: SizeNames): cleaner.Mac needs { Calls, std.sys.Process } {
+    fn home() -> str { mac_system.home_folder() }
+    fn home_of(name: str) -> Option<str> {
+        mac.pooled() {
+            let .Some(n) = mac.ns(name) else { return .None }
+            let .Some(path) = Bits.home_of(n) else { return .None }
+            .Some(mac.str_of(.Some(path)))
+        }
+    }
+    fn user() -> u32 { mac_system.own_user_id() }
+    fn running() -> Vec<cleaner.Running> { open_apps() }
+    fn app_for(id: str) -> Option<str> { full(mac_windows.path_of_app(id)) }
+    fn apps_for(id: str) -> Vec<str> { mac_windows.paths_of_app(id) }
+    fn signer(path: str) -> cleaner.Signer {
+        let .Some(s) = mac_system.signature_of(path) else { return cleaner.Signer {} }
+        cleaner.Signer { team: full(s.team), groups: s.groups.clone() }
+    }
+    fn last_used(path: str) -> Option<std.time.Timestamp> { .Some(sweeper.stamp(mac_system.last_opened(path)?)) }
+    fn room(path: str, len: i64) -> i64 { room_of(path, names) }
+    fn made(path: str) -> Option<std.time.Timestamp> { .Some(sweeper.stamp(mac_system.about_file(path)?.created?)) }
+    fn hidden(folder: str) -> Vec<str> {
+        unseen(mac_system.folder_paths(folder, true) ?? [], mac_system.folder_paths(folder, false) ?? [])
+    }
+    fn space(path: str) -> Option<cleaner.Space> {
+        let s = mac_system.space_at(path)
+        .Some(cleaner.Space { available: s.plain?, important: s.important?, total: s.total?, name: s.name.clone() })
+    }
+    fn can_run(path: str) -> bool {
+        mac.pooled() {
+            let .Some(p) = mac.ns(path) else { return false }
+            Bits.can_run(mac_system.Urls.files(mac_system.Urls.files_cls()), p)
+        }
+    }
+    fn run(program: str, args: Vec<str>) -> cleaner.Ran {
+        let ran = mac_system.run(program, args)
+        cleaner.Ran { status: ran.status, output: ran.out.clone() }
+    }
+    fn order(a: str, b: str) -> std.Ordering { mac_system.plain_order(a, b) }
+    fn day(at: std.time.Timestamp) -> str { mac_system.date_text(sweeper.seconds_of(at), .Parts { template: mac_system.DAY_ABBREVIATED }) }
+}
+
+priv fn full(text: str) -> Option<str> { if text.is_empty() { .None } else { .Some(text.clone()) } }
+
+priv fn open_apps() -> Vec<cleaner.Running> needs { Calls } {
+    mac.pooled() {
+        let out: Vec<cleaner.Running> = []
+        for app in mac.items_of(.Some(mac.Workspace.running(mac.Workspace.shared(mac.Workspace.cls())))) {
+            let id: Option<str> = match mac.Workspace.bundle_id(app) { .Some(o) => .Some(mac.str_of(.Some(o))), .None => .None }
+            let name = match mac.Workspace.name(app) {
+                .Some(o) => mac.str_of(.Some(o))
+                .None => match Bits.program(app) { .Some(url) => cleaner.last_part(mac.str_of(mac.Value.path_of(url))), .None => "" }
+            }
+            out.push(cleaner.Running { id, name })
+        }
+        out
+    }
+}
+
+/// The names of what is in `all` and not in `seen`, without those that start with a dot.
+fn unseen(all: [str], seen: [str]) -> Vec<str> {
+    let shown: std.Set<str> = std.Set.new()
+    for path in seen { let _ = shown.insert(path.clone()) }
+    let out: Vec<str> = []
+    for path in all {
+        let name = cleaner.last_part(path)
+        if !shown.contains(path) && !name.starts_with(".") { out.push(name) }
+    }
+    out
+}
+
+/// A scan ends as soon as its flag is raised. Every job has a flag of its own: while one job looks at a
+/// flag, another finds it taken and would believe that it was raised.
+layer Flagged(halt: mac.Halt): cleaner.Stop { fn asked() -> bool { halt.is_raised() } }
+
+/// When the weekly look was last made. macOS keeps it as a date.
+const WEEKLY_CHECKED: str = "cleaner.weeklyChecked"
+
+/// What the cleaner does on the Mac. Things leave their place through the Trash and in no other way.
+layer WithThisMac: sweeper.Tools needs { Calls } {
+    fn trash(path: str) -> bool { mac_system.move_to_trash(path).ok }
+    fn script(text: str) -> bool { mac_system.run_script(text).ok }
+    fn quit(bundle_id: str) { for app in mac_windows.apps_with_id(bundle_id) { let _ = mac_windows.quit_app(app.pid) } }
+    fn fetch(addresses: Vec<str>) -> Vec<sweeper.Reply> { read_all(addresses) }
+    fn macos() -> (i64, i64, i64) {
+        let v = mac_system.mac_version()
+        (v.major, v.minor, v.patch)
+    }
+    fn order(a: str, b: str) -> std.Ordering { mac_system.finder_order(a, b) }
+    fn weekly() -> Option<f64> {
+        mac.pooled() {
+            let .Some(at) = mac.saved(mac.defaults(), WEEKLY_CHECKED) else { return .None }
+            if mac.Value.is_kind(at, mac_system.Dates.cls()) { .Some(mac_system.Dates.since_1970(at)) } else { .None }
+        }
+    }
+    fn keep_weekly(at: f64) { mac.pooled() { mac.save(mac.defaults(), WEEKLY_CHECKED, .Some(mac_system.Dates.at(mac_system.Dates.cls(), at))) } }
+    fn made_up() -> Option<str> { .None }
+}

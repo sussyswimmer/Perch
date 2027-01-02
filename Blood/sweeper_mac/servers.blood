@@ -1,0 +1,62 @@
+/// The questions to the servers that know of updates: a few at a time, and fewer still to one server.
+namespace sweeper_mac
+
+/// A question under way, and the address it belongs to.
+@derive(Copy)
+priv struct Going { at: u64, transfer: mac_system.Transfer }
+
+/// The worker looks for itself how far an answer is, so that no note wakes the loop.
+priv const NOBODY: mac.Inbox = mac.Inbox { reader: -1, writer: -1 }
+priv const LOOK_EVERY_US: u32 = 20_000
+
+/// The name of a server in an address, in small letters and without its port.
+fn server_of(address: str) -> str {
+    let after = address.split("://")
+    if after.len() < 2 { return "" }
+    let whole = after[1].split("/")[0].split("?")[0].split("#")[0].split("@")
+    whole[whole.len() - 1].split(":")[0].lower()
+}
+
+/// The next address that may be asked now, in the order of the list. None while it has to wait.
+fn next_to_ask(servers: [str], begun: [bool], going: [u64]) -> Option<u64> {
+    if going.len() >= updates.AT_ONCE { return .None }
+    for i in 0..servers.len() {
+        if begun[i] { continue }
+        let same: u64 = 0
+        for g in going { if servers[g] == servers[i] { same += 1 } }
+        if same < updates.AT_ONE_SERVER { return .Some(i) }
+    }
+    .None
+}
+
+/// An answer that broke off counts as none, whatever had come of it.
+fn read_all(addresses: [str]) -> Vec<sweeper.Reply> needs { Calls } {
+    let out: Vec<sweeper.Reply> = [sweeper.Reply {} for _ in addresses]
+    let servers: Vec<str> = [server_of(a) for a in addresses]
+    let begun: Vec<bool> = [false for _ in addresses]
+    let going: Vec<Going> = []
+    loop {
+        while next_to_ask(servers, begun, [g.at for g in going]) is .Some(i) {
+            begun[i] = true
+            let ask = mac_system.Ask { url: addresses[i].clone(), patience: updates.ANSWER_TIME, whole_time: updates.ANSWER_TIME, private: true }
+            if mac_system.start_ask(ask, NOBODY, 0) is .Some(transfer) { going.push(Going { at: i, transfer }) }
+        }
+        if going.is_empty() { return out }
+        let _ = mac_input.Threads.rest(LOOK_EVERY_US)
+        going = mac.pooled({ || take_what_came(going, mut out) })
+    }
+}
+
+/// Takes the bytes that are there, and answers with the questions that are still under way.
+priv fn take_what_came(going: [Going], mut out: Vec<sweeper.Reply>) -> Vec<Going> needs { Calls } {
+    let still: Vec<Going> = []
+    for g in going {
+        // Asked before the bytes are taken: what came ahead of the end is then among them.
+        let over = g.transfer.ended()
+        for b in g.transfer.take() { out[g.at].body.push(b) }
+        if !over { still.push(g); continue }
+        if g.transfer.trouble() is .None { out[g.at].status = g.transfer.status() } else { out[g.at] = sweeper.Reply {} }
+        g.transfer.end()
+    }
+    still
+}

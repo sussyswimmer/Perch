@@ -1,0 +1,56 @@
+/// The pointer on the windows: the views hand on what they are told, at the right piece.
+namespace berth
+
+struct Held { k: Desk, heard: Vec<Msg> = [] }
+
+fn shown(h: Held, mut v: ui.View<Msg>) {
+    draw(
+        .Dock(h.k.s.docks[0].display), h.k.s, h.k.d, h.k.p, mut v, { move m => move m }, { move _one, move _t, mut v => v.rect("tile", ui.Box { w: .Fill, h: .Fill }) }
+        { name, _path, side, _style, mut v => v.rect(name, ui.Box { w: .Fixed { pt: side.to_f32() }, h: .Fixed { pt: side.to_f32() } }) }, { one, _t, mut v => v.rect(one.id, ui.Box { w: .Fill, h: .Fill }) }
+    )
+}
+
+fn taken(mut h: Held, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    h.heard.push(move m)
+    move cmds
+}
+
+/// The pointer at each of the places of the first window, and what the window said then.
+priv fn at(move k: Desk, events: [ui.Input]) -> Vec<Msg> {
+    let h = Held { k: move k }
+    let Option.Some(m) = h.k.s.docks[0].measured(h.k.d, h.k.p) else { return [] }
+    let w = ui.Scene.open<Msg>(1024, m.window.w.to_f32(), m.window.h.to_f32())
+    let sh = ui.FakeShell {}
+    for e in events {
+        let _ = w.step_with(h, mut sh, ui.OutlineText {}, shown)
+        w.input_with(mut h, e, shown, taken)
+    }
+    move h.heard
+}
+
+test "a press and its end on an icon are heard with the display" {
+    provide { Ids.Counting } {
+        let k = desk()
+        let _ = k.say(.News(.Started))
+        let (x, y) = k.at("b")
+        let heard = at(k.clone(), [ui.Input.Down { x: x.to_f32(), y: y.to_f32() }, ui.Input.Up { x: x.to_f32(), y: y.to_f32() }])
+        let asks: Vec<Ask> = []
+        for m in heard { for a in k.say(m.clone()) { asks.push(a.clone()) } }
+        assert heard.contains(.On { display: 2, what: .Press { id: "b" } })
+        assert asks == [Ask.Dock(.Open { path: MAIL.clone() })]
+    }
+}
+
+test "the piece under the pointer is the right one in a bar that is cut off" {
+    provide { Ids.Counting } {
+        let k = desk()
+        k.w.displays[1].frame.w = 1280.0
+        k.d.layout.spaces[1].tiles = [icon("t${i}", "/Applications/${i}.app") for i in 0..40]
+        let _ = k.say(.News(.Started))
+        let (_, y) = k.at("t19")
+        for (x, id) in [(630.0f32, "t19"), (650.0f32, "t20"), (2.0f32, "t9"), (1270.0f32, "t30")] {
+            let heard = at(k.clone(), [ui.Input.Move { x, y: y.to_f32() }])
+            assert heard == [Msg.On { display: 2, what: .Over { id: id.clone() } }]
+        }
+    }
+}

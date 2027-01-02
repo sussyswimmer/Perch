@@ -1,0 +1,18 @@
+/// Tweaks of macOS, the screen, Finder, other apps and the input devices: what they remember and decide,
+/// the keeper that puts back everything changed outside Perch, and the settings panes of these parts. Pure.
+Package {
+    name: "tweaks"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "almanac", caps: [.Fs] }
+        Dep { name: "film" }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "layout" }
+        Dep { name: "place" }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "runner", allow_ffi: true }
+    ]
+}

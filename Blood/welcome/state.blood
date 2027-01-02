@@ -1,0 +1,175 @@
+/// What the start of Perch, its license and its own updates know, what can happen to them, and what
+/// they ask for.
+namespace welcome
+
+@derive(Copy, Eq, Show)
+pub enum Win { FirstRun, Update, News }
+
+/// What the Mac tells once, when everything stands.
+@derive(Eq, Show)
+pub struct Start {
+    /// The pages about what is new that came with this copy, in any order.
+    pub pages: Vec<updates.Article> = []
+    /// Why this copy cannot replace itself, see `updates.cannot_install_here`.
+    pub refusal: Option<str> = Option.None
+    /// Where this copy lies.
+    pub app: str = ""
+    /// The wallpaper of the display with the keys, for the cards of the first run.
+    pub wallpaper: str = ""
+    /// The film and its last picture came with this copy.
+    pub film: bool = false
+    /// Another copy started this one after it had put it in its own place.
+    pub handed_over: bool = false
+    /// The login item started this copy, not a person.
+    pub at_login: bool = false
+}
+
+pub struct State {
+    /// What the license window left. It is open there before anything else of Perch exists.
+    pub license: license.License = license.License { device: "", signer: "" }
+    pub updater: updates.Updater = updates.Updater { current: "" }
+    pub start: Start = Start {}
+    /// The start is decided. Nothing here looks or asks before.
+    pub begun: bool = false
+    /// The first look for an update is behind it.
+    pub looked: bool = false
+    /// The film plays.
+    pub playing: bool = false
+    /// The start goes on once the film is over: whether it is the first one, and whether an update came.
+    waiting: Option<(bool, bool)> = Option.None
+
+    /// The first run: whether its window is open, the step it is at, and the chosen start.
+    pub first: bool = false
+    pub step: i64 = 0
+    pub choice: str = AS_IT_IS
+    pub updating: bool = false
+    /// The version whose page is open.
+    pub page: Option<str> = Option.None
+    /// The windows that have their look and their place, and may be shown.
+    dressed: Vec<Win> = []
+
+    /// The server is asked to give the seat on the key back.
+    pub busy: bool = false
+    /// What came of that.
+    pub problem: str = ""
+    /// How long the last answer of GitHub is ago, in words.
+    pub ago: str = ""
+    /// The new copy lies in place and macOS was asked to open it: its version.
+    opening: Option<str> = Option.None
+}
+
+/// The start that changes nothing.
+pub const AS_IT_IS: str = "current"
+
+pub fn State.new(move l: license.License, version: str) -> State {
+    State { license: move l, updater: updates.Updater { current: version.clone() } }
+}
+
+pub fn State.is_dressed(s: State, win: Win) -> bool { s.dressed.contains(win) }
+
+pub fn State.is_open(s: State, win: Win) -> bool {
+    match win { .FirstRun => s.first, .Update => s.updating, .News => s.page.is_some() }
+}
+
+/// The name on the key, for the page about Perch.
+pub fn State.owner(s: State) -> Option<str> { if s.license.receipt is .Some(r) { .Some(r.name.clone()) } else { .None } }
+
+/// There are pages about what is new.
+pub fn State.has_pages(s: State) -> bool { !s.start.pages.is_empty() }
+
+pub fn State.shown_page(s: State) -> Option<updates.Article> {
+    let version = s.page.clone()?
+    s.start.pages.find({ a => a.version == version })
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    Ready(Start)
+    FilmEnded
+    /// The launcher asks for the film.
+    PlayFilm
+
+    Dressed(Win)
+    Closed(Win)
+    Carry(Win)
+
+    /// The first run.
+    Choose { id: str }
+    Hides { on: bool }
+    Next
+    Back
+    OpenSettings
+
+    /// What is new: the newest page, or the one of a version.
+    ShowNews
+    ShowPage { version: str }
+    /// A link in a text, or the page of a release.
+    OpenPage { url: str }
+    /// The page of a release in the browser, in place of the update window.
+    OpenRelease { url: str }
+
+    /// Half a minute after the start, and every hour.
+    FirstLook
+    Hour
+    /// The entry in the menu: shows what is on offer, or asks GitHub in the window.
+    Menu
+    CheckNow
+    /// The switch in Settings.
+    Automatic { on: bool }
+    ShowUpdate
+    Latest { answer: updates.Answer, asked: bool }
+    Skip
+    Install
+    Cancel
+    Progress { release: updates.Release, received: i64, total: i64 }
+    Downloaded { release: updates.Release, end: updates.Fetched }
+    /// The install ended. Without a problem the new copy lies in place, and the one before in `work`.
+    Installed { release: updates.Release, problem: Option<str>, work: str }
+    /// macOS said nothing for a while about the copy it was to open.
+    StillOpening
+    Opened { well: bool }
+    Reopening { version: str, well: bool }
+    Ago { text: str }
+
+    Deactivate
+    DeactivateNow
+    Told { question: license.Question, key: str, answer: license.Answer }
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Shared(world.Ask)
+    Question(film.Question<Msg>)
+    /// Everything of `Start`. Answered by `.Ready`.
+    Look
+    PlayFilm
+    /// Brings a window to the front: with the keyboard, or only above the others.
+    Front { win: Win, keys: bool }
+    Carry(Win)
+    /// Puts a preset in place of what the dock holds. The dock answers it.
+    UsePreset { name: str }
+
+    /// Asks GitHub for the newest release. Answered by `.Latest`.
+    LookForUpdate { asked: bool }
+    /// Downloads, checks and puts in place. Answered by `.Progress`, `.Downloaded` and `.Installed`.
+    Install { release: updates.Release, link: str }
+    StopDownload
+    /// Opens the copy that now lies in place, as a second one. Answered by `.Opened`.
+    OpenNew
+    /// Looks whether that copy runs, as macOS did not say. Answered by `.Opened`.
+    LookForNew
+    /// Has the new copy open as soon as this one is gone. Answered by `.Reopening`.
+    OpenAfterQuit { version: str }
+    /// Removes the copy from before the update.
+    RemoveOld { path: str }
+
+    /// Asks the license server. Answered by `.Told`.
+    AskServer { question: license.Question, key: str }
+    SaveLicense { text: str }
+    RemoveLicense
+    /// Has Perch open at the license window as soon as it is gone.
+    OpenLocked
+    /// Ends Perch. `keeps_dock`: a copy takes over at once, so the system Dock stays hidden.
+    Leave { keeps_dock: bool }
+}

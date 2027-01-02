@@ -1,0 +1,93 @@
+/// The keys of the tools. Each has a combination from the start, and the person can set another or take it
+/// away. Both are saved in one value, whose form is that of the Perch before this one.
+namespace toolbox
+
+priv const SAVED: str = "tools.keys"
+
+priv const ALL_THREE: u32 = launcher.CONTROL | launcher.OPTION | launcher.COMMAND
+priv const WITH_SHIFT: u32 = launcher.CONTROL | launcher.OPTION | launcher.SHIFT
+
+/// The switch that turns the key on, the id, the title, the combination it has at first, and who runs it.
+/// The camera has none until the person sets one.
+pub const KEYS: [(prefs.Flag, str, str, Option<launcher.Combo>, Order); 18] = [
+    (prefs.FILES_PASTE_PLAIN, "pastePlain", "Paste as Plain Text", .Some(launcher.Combo { code: 9, mods: launcher.OPTION | launcher.SHIFT | launcher.COMMAND }), .PastePlain)
+    (prefs.FILES_RENAME_KEY, "rename", "Rename in Finder", .Some(launcher.Combo { code: 120, mods: 0 }), .Rename)
+    (prefs.SOUND_OUTPUT_KEY, "output", "Next Sound Output", .Some(launcher.Combo { code: 31, mods: ALL_THREE }), .Output)
+    (prefs.SOUND_MIC_KEY, "mic", "Mute Microphone", .Some(launcher.Combo { code: 46, mods: ALL_THREE }), .Microphone)
+    (prefs.TOOLS_COLOR_KEY, "color", "Pick a Color", .Some(launcher.Combo { code: 8, mods: ALL_THREE }), .PickColor)
+    (prefs.TOOLS_CAMERA_KEY, "camera", "Camera Mirror", .None, .Mirror)
+    (prefs.TOOLS_TALLY_KEY, "tally", "Calculator", .Some(launcher.Combo { code: 40, mods: ALL_THREE }), .Calculator)
+    (prefs.FINDER_VISOR, "finderVisor", "Show or Hide Finder", .Some(launcher.Combo { code: 3, mods: ALL_THREE }), .Tweak)
+    (prefs.FINDER_TERMINAL_VISOR, "terminalVisor", "Show or Hide Terminal", .Some(launcher.Combo { code: 50, mods: ALL_THREE }), .Tweak)
+    (prefs.FINDER_INVERT, "invert", "Invert Selection in Finder", .Some(launcher.Combo { code: 0, mods: ALL_THREE }), .Tweak)
+    (prefs.FINDER_MOVE_COPY, "moveTo", "Move Finder Selection To…", .Some(launcher.Combo { code: 46, mods: WITH_SHIFT }), .Tweak)
+    (prefs.FINDER_MOVE_COPY, "copyTo", "Copy Finder Selection To…", .Some(launcher.Combo { code: 8, mods: WITH_SHIFT }), .Tweak)
+    (prefs.FINDER_FIT_COLUMNS, "fitColumns", "Fit Finder Columns", .Some(launcher.Combo { code: 24, mods: ALL_THREE }), .Tweak)
+    (prefs.SCREEN_QR_KEY, "qr", "Scan a Code on the Screen", .Some(launcher.Combo { code: 11, mods: ALL_THREE }), .Tweak)
+    (prefs.SOUND_INPUT_KEY, "input", "Next Sound Input", .Some(launcher.Combo { code: 34, mods: ALL_THREE }), .Tweak)
+    (prefs.KEYS_KEYBOARD_LIGHT, "lightUp", "Keyboard Light Brighter", .Some(launcher.Combo { code: 30, mods: ALL_THREE }), .Tweak)
+    (prefs.KEYS_KEYBOARD_LIGHT, "lightDown", "Keyboard Light Dimmer", .Some(launcher.Combo { code: 33, mods: ALL_THREE }), .Tweak)
+    (prefs.MOUSE_AUTO_HIDE, "hidePointer", "Hide the Pointer", .Some(launcher.Combo { code: 35, mods: ALL_THREE }), .Tweak)
+]
+
+@derive(Eq, Show, std.Json)
+pub struct Keys {
+    priv keys: std.BTreeMap<str, launcher.Combo>
+    /// The ids of the keys that were taken away.
+    priv cleared: Vec<str>
+}
+
+/// What the person set. A value that cannot be read counts as none.
+pub fn saved(p: prefs.Table) -> Keys {
+    let none = Keys { keys: std.BTreeMap.new(), cleared: [] }
+    let .Some(text) = p.json(SAVED) else { return none }
+    std.json.decode<Keys>(text) catch { _ => none }
+}
+
+/// The combination of a key, by its id. None where it was taken away, or where there is none at first.
+pub fn Keys.combo(k: Keys, id: str) -> Option<launcher.Combo> {
+    if k.keys.get_cloned(id) is .Some(own) { return .Some(own) }
+    if k.cleared.any({ one => one == id }) { return .None }
+    for (_, name, _, usual, _) in KEYS { if name == id { return usual } }
+    .None
+}
+
+pub fn combo(p: prefs.Table, id: str) -> Option<launcher.Combo> { saved(p).combo(id) }
+
+/// As the keyboard shows it, or nothing.
+pub fn Keys.text(k: Keys, id: str, keyboard: launcher.Keyboard) -> str { match k.combo(id) { .Some(c) => c.display(keyboard), .None => "" } }
+
+/// The change that gives a key another combination. None takes it away. The others keep theirs, also those
+/// that are not known here.
+pub fn with_key(p: prefs.Table, id: str, combo: Option<launcher.Combo>) -> prefs.Change {
+    let all = saved(p)
+    let _ = all.keys.remove(id)
+    all.cleared.retain({ one => one != id })
+    if combo is .Some(own) { all.keys.insert(id.clone(), own) } else { all.cleared.push(id.clone()) }
+    prefs.json(SAVED, std.json.encode(all))
+}
+
+/// A hot key recorded under `tool.` and its id, or taken away. None for the key of somebody else.
+pub fn recorded(p: prefs.Table, id: str, combo: Option<launcher.Combo>) -> Option<prefs.Change> {
+    if !id.starts_with(HEAD) { return .None }
+    let bare = id[HEAD.len()..id.len()].clone()
+    for (_, name, _, _, _) in KEYS { if name == bare { return .Some(with_key(p, bare, combo)) } }
+    .None
+}
+
+/// A hot key that is wanted now.
+@derive(Eq, Show)
+pub struct Wanted { pub id: str, pub combo: launcher.Combo, pub title: str, pub order: Order }
+
+/// The keys that are switched on and have a combination. Two with the same one are both here: macOS gives
+/// it to the first, and the list of hot keys says so at the other. The key that renames is wanted only
+/// while the Finder is in front.
+pub fn wanted(p: prefs.Table, renames: bool) -> Vec<Wanted> {
+    let keys = saved(p)
+    let out: Vec<Wanted> = []
+    for (flag, id, title, _, order) in KEYS {
+        if !p.flag(flag) || (order == .Rename && !renames) || (order == .Calculator && !p.flag(prefs.TALLY_ENABLED)) { continue }
+        if keys.combo(id) is .Some(combo) { out.push(Wanted { id: "$HEAD$id", combo, title: title.clone(), order }) }
+    }
+    out
+}

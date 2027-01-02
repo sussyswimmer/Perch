@@ -1,0 +1,265 @@
+/// The docks of the other displays: which there are, what they show, their menus, clicks, drops and hiding.
+namespace berth
+
+const SAFARI: str = "/Applications/Safari.app"
+const MAIL: str = "/System/Applications/Mail.app"
+const NOTES: str = "/System/Applications/Notes.app"
+const NOW: f64 = 1000.0
+
+/// Ids in order: new-1, new-2.
+layer Ids.Counting: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "new-${count.fetch_add(1, .Relaxed) + 1}" }
+}
+
+fn tile(id: str, kind: layout.Kind, size: layout.Size = .Compact) -> layout.Tile { layout.Tile { id: id.clone(), kind, size } }
+
+fn icon(id: str, path: str) -> layout.Tile { layout.Tile { path: .Some(path.clone()), ..tile(id, .App) } }
+
+fn space(id: str, move tiles: Vec<layout.Tile>, look: str = "Graphite") -> layout.Space {
+    layout.Space { id: id.clone(), tiles: move tiles, pinned: [], look: layout.palette(look) }
+}
+
+/// The main display, a larger one to the right of it that reaches lower, and one to the left.
+fn screens(n: u64 = 3) -> Vec<place.Display> {
+    let all = [
+        place.Display { id: 1, uuid: "A", frame: place.Rect { w: 1440.0, h: 900.0 } }
+        place.Display { id: 2, uuid: "B", frame: place.Rect { x: 1440.0, y: -180.0, w: 1920.0, h: 1080.0 } }
+        place.Display { id: 3, uuid: "C", frame: place.Rect { x: -1280.0, y: 100.0, w: 1280.0, h: 800.0 } }
+    ]
+    [all[i].clone() for i in 0..n]
+}
+
+/// Everything around the feature, as the app would have it.
+struct Desk { s: State, d: dock.State, p: prefs.Table, w: world.World, saved: u64 = 0 }
+
+/// Two Spaces, the first of them on the main display, and the displays of `screens` up to `n`.
+fn desk(n: u64 = 2) -> Desk {
+    let spaces: Vec<layout.Space> = [space("one", [icon("a", SAFARI)]), space("two", [icon("b", MAIL), tile("t", .Trash), tile("c", .DigitalClock, .Medium)], "Dark")]
+    let d = dock.State.new(layout.Layout { spaces, current: 0, displays: std.BTreeMap.new() })
+    let w = world.World.new(NOW)
+    w.displays = screens(n)
+    Desk { s: State {}, d, p: prefs.Table.new(), w }
+}
+
+/// Hands one message over and does with the answers what the app does: a layout goes to the dock, and the
+/// docks here hear of it.
+fn Desk.say(mut k: Desk, move m: Msg) -> Vec<Ask> needs { layout.Ids } {
+    let out: Vec<Ask> = []
+    update(mut k.s, move m, k.d, k.p, k.w, mut out)
+    for a in out.clone() {
+        if a is .Dock(one) && one is .Take(_) | .Select(_) {
+            let asks: Vec<dock.Ask> = []
+            dock.update(mut k.d, one.clone(), mut k.p, k.w.now(), mut asks)
+            if asks.contains(.SaveLayout) { k.saved += 1 }
+            for more in k.say(.Layout) { out.push(more.clone()) }
+        }
+    }
+    out
+}
+
+/// A look at the pointer `after` seconds later.
+fn Desk.look(mut k: Desk, x: f64, y: f64, after: f64 = 0.0) -> Vec<Ask> needs { layout.Ids } {
+    k.w.here.now += after
+    k.w.pointer = place.Point { x, y }
+    [a.clone() for a in k.say(.News(.Pointer)) if a != Ask.Shared(.Redraw)]
+}
+
+fn Desk.shows(k: Desk, display: u32) -> str {
+    if k.s.on(display) is .Some(b) && b.space(k.d) is .Some(one) { one.id } else { "" }
+}
+
+fn titles(menu: [film.Entry<Msg>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in menu {
+        out.push(match e { .Line => "-", .Title(t) => "# ${t}", .Item(i) => if i.enabled { i.title.clone() } else { "(${i.title})" }, .Sub { title, .. } => "${title} >" })
+    }
+    out
+}
+
+priv fn sub(menu: [film.Entry<Msg>], name: str) -> Vec<film.Entry<Msg>> {
+    for e in menu { if e is .Sub { title, items } && title == name { return items.clone() } }
+    []
+}
+
+priv fn message(menu: [film.Entry<Msg>], name: str) -> Msg {
+    for e in menu { if e is .Item(i) && i.title == name { return i.msg.clone() } }
+    Msg.Layout
+}
+
+fn Desk.menu(mut k: Desk, display: u32) -> Vec<film.Entry<Msg>> needs { layout.Ids } {
+    for a in k.say(.On { display, what: .Menu { id: "" } }) { if a is .Menu(all) { return all.clone() } }
+    []
+}
+
+test "every display but the first has a dock, as long as the docks are on" {
+    provide { Ids.Counting } {
+        let k = desk(3)
+        let _ = k.say(.News(.Started))
+        assert [b.display for b in k.s.docks] == [2u32, 3u32]
+        // Without a lasting name a display could not keep its Space.
+        k.w.displays[1].uuid = ""
+        let _ = k.say(.News(.Displays))
+        assert [b.display for b in k.s.docks] == [3u32]
+        k.p.set_flag(prefs.PER_DISPLAY, false)
+        let _ = k.say(.News(.Settings))
+        assert k.s.docks.is_empty() && !needs_pointer(k.s, k.p)
+        k.p.set_flag(prefs.PER_DISPLAY, true)
+        k.p.set_flag(prefs.DOCK_ENABLED, false)
+        let _ = k.say(.News(.Settings))
+        assert k.s.docks.is_empty()
+        k.p.set_flag(prefs.DOCK_ENABLED, true)
+        let _ = k.say(.News(.Settings))
+        assert k.s.docks.len() == 1
+        // None is known for a moment while the displays change.
+        k.w.displays = []
+        let _ = k.say(.News(.Displays))
+        assert k.s.docks.is_empty()
+    }
+}
+
+test "a new display takes a Space nobody shows, or a copy of the one on the first display" {
+    provide { Ids.Counting } {
+        let k = desk(3)
+        let _ = k.say(.News(.Started))
+        assert k.shows(2) == "two"
+        assert k.saved == 1
+        let copy = k.shows(3)
+        assert k.d.layout.spaces.len() == 3 && copy == k.d.layout.spaces[2].id
+        // The copy has the same app under an id of its own.
+        let tiles = k.d.layout.spaces[2].tiles
+        assert tiles.len() == 1 && tiles[0].path == .Some(SAFARI.clone()) && tiles[0].id != "a"
+        // The same again changes nothing.
+        assert k.say(.News(.Displays)).is_empty() && k.say(.Layout).is_empty() && k.saved == 1
+    }
+}
+
+test "a display that comes back shows its Space again" {
+    provide { Ids.Counting } {
+        let k = desk(3)
+        let _ = k.say(.News(.Started))
+        let before = k.shows(3)
+        k.w.displays = screens(2)
+        let _ = k.say(.News(.Displays))
+        assert k.s.docks.len() == 1
+        // macOS counts it anew, its name is the same.
+        k.w.displays = screens()
+        k.w.displays[2].id = 9
+        let _ = k.say(.News(.Displays))
+        assert k.shows(9) == before && before != ""
+        assert k.saved == 1
+    }
+}
+
+test "a Space that goes, or goes to the first display, leaves another one here" {
+    provide { Ids.Counting } {
+        let k = desk()
+        let _ = k.say(.News(.Started))
+        let asks: Vec<dock.Ask> = []
+        dock.update(mut k.d, .Delete { space: "two" }, mut k.p, NOW, mut asks)
+        assert k.shows(2) == ""
+        let _ = k.say(.Layout)
+        assert k.shows(2) != "" && k.shows(2) != "one"
+        // The two displays change places.
+        let here = k.shows(2)
+        dock.update(mut k.d, .Select(1), mut k.p, NOW, mut asks)
+        assert k.say(.Layout).is_empty()
+        assert k.d.layout.space().id == here && k.shows(2) == "one"
+    }
+}
+
+test "the bar's menu adds widgets and changes the Space of this display" {
+    provide { Ids.Counting } {
+        let k = desk()
+        let _ = k.say(.News(.Started))
+        let menu = k.menu(2)
+        assert titles(menu) == ["Add Widget >", "Show Another Space Here >", "Edit This Space on the Main Display", "-", "Perch Settings…"]
+        let add = sub(menu, "Add Widget")
+        assert titles(add) == ["Clock >", "Calendar >", "System >", "Music >", "Focus >", "Weather >", "Apps & Folders >"]
+        // Every widget of the library but a folder, which has to be told which one.
+        let all: Vec<str> = []
+        for e in add { if e is .Sub { items, .. } { for t in titles(items) { all.push(t.clone()) } } }
+        assert all.len() == layout.library().len() - 1 && !all.contains(layout.Kind.Folder.info().title)
+        assert titles(sub(menu, "Show Another Space Here")) == ["Space 1 (on the main display)", "(Space 2 (here now))"]
+        assert k.say(message(menu, "Perch Settings…")) == [Ask.Dock(.Settings { pane: "" })]
+    }
+}
+
+test "a widget from the menu comes last in the Space of this display, and a single one only once" {
+    provide { Ids.Counting } {
+        let k = desk()
+        let _ = k.say(.News(.Started))
+        let _ = k.say(.Add { space: "two", kind: .Battery })
+        assert [t.kind for t in k.d.layout.spaces[1].tiles] == [layout.Kind.App, .Trash, .DigitalClock, .Battery]
+        assert k.d.layout.spaces[0].tiles.len() == 1
+        assert k.say(.Add { space: "two", kind: .Trash }).is_empty()
+        assert k.say(.Add { space: "gone", kind: .Battery }).is_empty()
+    }
+}
+
+test "another Space comes here, in exchange when a display shows it" {
+    provide { Ids.Counting } {
+        let k = desk()
+        k.d.layout.spaces.push(space("three", []))
+        let _ = k.say(.News(.Started))
+        let spaces = sub(k.menu(2), "Show Another Space Here")
+        assert titles(spaces) == ["Space 1 (on the main display)", "(Space 2 (here now))", "Space 3"]
+        let _ = k.say(message(spaces, "Space 3"))
+        assert k.shows(2) == "three" && k.d.layout.current == 0
+        let _ = k.say(message(spaces, "Space 1 (on the main display)"))
+        assert k.shows(2) == "one" && k.d.layout.space().id == "three"
+        // To edit it, it changes places with the one on the first display.
+        let _ = k.say(message(k.menu(2), "Edit This Space on the Main Display"))
+        assert k.d.layout.space().id == "one" && k.shows(2) == "three"
+    }
+}
+
+test "a click on an app opens it, and no pull moves it or takes it out" {
+    provide { Ids.Counting } {
+        let k = desk()
+        let _ = k.say(.News(.Started))
+        let before = k.d.layout.clone()
+        assert k.say(.On { display: 2, what: .Press { id: "b" } }).is_empty()
+        assert k.say(.On { display: 2, what: .Pull { dx: 3.0, dy: 4.0 } }).is_empty()
+        assert k.say(.On { display: 2, what: .LetGo }) == [Ask.Dock(.Open { path: MAIL.clone() })]
+        // Far away it is no click any more, also when the hand comes back.
+        let _ = k.say(.On { display: 2, what: .Press { id: "b" } })
+        let _ = k.say(.On { display: 2, what: .Pull { dx: 0.0, dy: -200.0 } })
+        let _ = k.say(.On { display: 2, what: .Pull { dx: 0.0, dy: 0.0 } })
+        assert k.say(.On { display: 2, what: .LetGo }).is_empty()
+        let _ = k.say(.On { display: 2, what: .Press { id: "b" } })
+        let _ = k.say(.On { display: 2, what: .Cancel })
+        assert k.say(.On { display: 2, what: .LetGo }).is_empty()
+        assert k.d.layout == before && k.saved == 1
+        // The keyboard and screen readers click without a press. The menus of the pieces are the dock's.
+        assert k.say(.On { display: 2, what: .Open { path: MAIL.clone() } }) == [Ask.Dock(.Open { path: MAIL.clone() })]
+        assert k.say(.On { display: 2, what: .Menu { id: "b" } }) == [Ask.Dock(.Menu { id: "b" })]
+        // A display that is gone by now has nothing to click.
+        assert k.say(.On { display: 7, what: .Menu { id: "" } }).is_empty()
+    }
+}
+
+test "Perch opened again shows its settings at the last page" {
+    provide { Ids.Counting } {
+        let k = desk()
+        assert k.say(.Opened) == [Ask.Shared(.Settings { pane: "" })]
+    }
+}
+
+test "a click on an app that was not chosen yet, or on a link, goes on to the dock" {
+    provide { Ids.Counting } {
+        let k = desk()
+        k.d.layout.spaces[1].tiles = [tile("n", .App), layout.Tile { path: .Some("example.com"), ..tile("l", .Link) }, tile("g", .Spacer)]
+        let _ = k.say(.News(.Started))
+        let _ = k.say(.On { display: 2, what: .Press { id: "n" } })
+        assert k.say(.On { display: 2, what: .LetGo }) == [Ask.Dock(.ChooseApp { id: "n" })]
+        let _ = k.say(.On { display: 2, what: .Press { id: "l" } })
+        assert k.say(.On { display: 2, what: .LetGo }) == [Ask.Dock(.Follow { id: "l" })]
+        let _ = k.say(.On { display: 2, what: .Press { id: "g" } })
+        assert k.say(.On { display: 2, what: .LetGo }).is_empty()
+        // Also while the first dock is edited, where clicks there do nothing.
+        k.d.editing = true
+        let _ = k.say(.On { display: 2, what: .Press { id: "l" } })
+        assert k.say(.On { display: 2, what: .LetGo }) == [Ask.Dock(.Follow { id: "l" })]
+    }
+}

@@ -1,0 +1,36 @@
+/// The saved settings only the start of Perch reads, under the names of the Swift app.
+namespace welcome
+
+/// Whether the first run was shown.
+pub const FIRST_RUN_DONE: prefs.Flag = prefs.Flag { key: "didFirstRun", fallback: false }
+/// The version whose pages about what is new were shown last.
+pub const PAGE_SEEN: prefs.Word = prefs.Word { key: "whatsNew.seen", fallback: "" }
+/// The version the copy before this one put in place. The start of that version reads it, once.
+pub const INSTALLED: prefs.Word = prefs.Word { key: "updates.installed", fallback: "" }
+/// The folder that update worked in.
+pub const LEFTOVER: prefs.Word = prefs.Word { key: "updates.leftover", fallback: "" }
+/// Why Perch is locked, see `license.LOCK_MARK`.
+pub const LOCKED: prefs.Word = prefs.Word { key: license.LOCK_MARK, fallback: "" }
+
+/// How far `heal` got.
+pub const HEALED: prefs.Whole = prefs.Whole { key: "migrations.heal", fallback: 0 }
+
+const DRAWER_MOVED: prefs.Flag = prefs.Flag { key: "drawer.appsMoved", fallback: false }
+const DRAWER_ENABLED: prefs.Flag = prefs.Flag { key: "drawer.enabled", fallback: true }
+const DRAWER_SECTIONS: prefs.Word = prefs.Word { key: "drawer.sections", fallback: "emoji,controls,apps,shortcuts" }
+const DRAWER_APPS: str = "drawer.apps"
+const ICONS_FINDER: prefs.Flag = prefs.Flag { key: "icons.finder", fallback: true }
+const ICONS_IN_FINDER: str = "icons.inFinder"
+const ICONS_VERSIONS: str = "icons.finderVersions"
+const SIDEBAR_SPACERS: prefs.Flag = prefs.Flag { key: "finder.sidebarSpacers", fallback: false }
+const SPACERS_ADDED: prefs.Whole = prefs.Whole { key: "finder.spacersAdded", fallback: 0 }
+const FAVORITES: str = "launcher.favorites"
+const ALIASES: str = "launcher.aliases"
+const HOTKEYS: str = "launcher.hotkeys"
+const PANEL_MOVED: prefs.Flag = prefs.Flag { key: "tools.panelMoved", fallback: false }
+const PANEL_KEY: prefs.Flag = prefs.Flag { key: "tools.quickPanel", fallback: false }
+const RING_KEY: prefs.Flag = prefs.Flag { key: "tools.radial", fallback: false }
+const PANEL_TOOLS: prefs.Word = prefs.Word { key: "tools.favorites", fallback: "color,grab,shot,scratch,awake,camera,clean,processes" }
+const SCRATCH_KEY: prefs.Flag = prefs.Flag { key: "tools.scratchKey", fallback: false }
+const TALLY_KEY: prefs.Flag = prefs.Flag { key: "tools.tallyKey", fallback: false }
+const TOOL_KEYS: str = "tools.keys"

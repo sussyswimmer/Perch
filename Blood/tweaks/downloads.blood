@@ -1,0 +1,141 @@
+/// What arrives in the Downloads folder: files from AirDrop, invitations, and what has been there long.
+/// Nothing here touches a file. It says what has to be done, and a worker does it.
+namespace tweaks
+
+/// Finder came forward for a delivery when the two are not further apart than this.
+pub const TOGETHER: f64 = 4.0
+pub const OLDER: str = "Older Downloads"
+/// Seconds since 1970 of the last look for old downloads.
+pub const SWEPT: prefs.Number = prefs.Number { key: "files.downloadsSwept", fallback: 0.0 }
+priv const SWEEP_REST: f64 = 72000.0
+priv const A_DAY: f64 = 86400.0
+/// What a browser still writes to.
+priv const PARTIAL: [str; 5] = ["download", "crdownload", "part", "partial", "opdownload"]
+
+/// The ending of a name in small letters, without its dot.
+pub fn ending_of(name: str) -> str {
+    let (_, ending) = split_name(name)
+    if ending == "" { "" } else { ending[1..].lower() }
+}
+
+fn among(text: str, all: [str]) -> bool { for one in all { if one == text { return true } }; false }
+priv fn has_number(all: [u32], n: u32) -> bool { for one in all { if one == n { return true } }; false }
+
+/// A name that is new in the folder and worth waiting for.
+priv fn counts(name: str) -> bool { !name.starts_with(".") && !among(ending_of(name), PARTIAL) }
+
+@derive(Copy, Eq, Show)
+pub struct DropRules { pub move_airdrop: bool = false, pub keep_finder: bool = false, pub open_invites: bool = false }
+
+pub fn drop_rules(p: prefs.Table, live: bool) -> DropRules {
+    DropRules {
+        move_airdrop: live && p.flag(prefs.FILES_AIRDROP_MOVE)
+        keep_finder: live && p.flag(prefs.FILES_AIRDROP_NO_FINDER)
+        open_invites: live && p.flag(prefs.FILES_ICS_OPEN)
+    }
+}
+
+pub fn DropRules.any(r: DropRules) -> bool { r.move_airdrop || r.keep_finder || r.open_invites }
+
+/// What has to be done about a file that has arrived.
+@derive(Eq, Show)
+pub enum Landing {
+    /// To this folder, under a name that is free there.
+    Into(str)
+    Invite
+    Nothing
+}
+
+/// What is known of the folder, and of Finder's way to the front.
+@derive(Eq, Show)
+pub struct Downloads {
+    /// The names in the folder. None until it was read once: what is there then is not new.
+    known: Option<Vec<str>> = Option.None
+    arrived_at: f64 = 0.0
+    finder_at: f64 = 0.0
+    before: i32 = 0
+}
+
+pub fn Downloads.forget(mut d: Downloads) { d.known = .None }
+
+/// The names that are new since the last look.
+pub fn Downloads.listed(mut d: Downloads, move names: Vec<str>) -> Vec<str> {
+    let new: Vec<str> = []
+    if d.known is .Some(known) { for name in names { if counts(name) && !known.contains(name) { new.push(name.clone()) } } }
+    d.known = .Some(move names)
+    new
+}
+
+/// Finder came to the front, and `before` was there before. The app that gets the front back, or 0.
+pub fn Downloads.finder_came(mut d: Downloads, before: i32, now: f64) -> i32 {
+    d.finder_at = now
+    d.before = before
+    if d.arrived_at != 0.0 && now - d.arrived_at < TOGETHER { d.send_back() } else { 0 }
+}
+
+/// A file from AirDrop is there. The app that gets the front back, or 0.
+pub fn Downloads.delivered(mut d: Downloads, r: DropRules, now: f64) -> i32 {
+    d.arrived_at = now
+    if r.keep_finder && d.finder_at != 0.0 && now - d.finder_at < TOGETHER { d.send_back() } else { 0 }
+}
+
+priv fn Downloads.send_back(mut d: Downloads) -> i32 {
+    d.arrived_at = 0.0
+    d.finder_at = 0.0
+    std.mem.replace(mut d.before, 0)
+}
+
+/// Where a file that holds still goes. `folder` is the chosen one, written out in full.
+pub fn landing(name: str, airdrop: bool, r: DropRules, folder: str) -> Landing {
+    if airdrop { return if r.move_airdrop && folder != "" { .Into(folder.clone()) } else { .Nothing } }
+    if r.open_invites && ending_of(name) == "ics" { .Invite } else { .Nothing }
+}
+
+/// A path that begins with the home folder's sign, written out.
+pub fn in_full(path: str, home: str) -> str {
+    if path == "~" { home.clone() } else if path.starts_with("~/") { "$home${path[1..]}" } else { path.clone() }
+}
+
+/// An invitation without its alarms. Calendar would take them over and ring by them.
+pub fn without_alarms(text: str) -> str {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let kept: Vec<str> = []
+    let alarm = false
+    for line in text.split(newline) {
+        let bare = line.trim().upper()
+        if bare == "BEGIN:VALARM" { alarm = true } else if alarm { if bare == "END:VALARM" { alarm = false } } else { kept.push(line.clone()) }
+    }
+    std.text.join(kept, newline)
+}
+
+/// An item of the folder, and the day it was added when macOS knows it.
+@derive(Eq, Show)
+pub struct Item { pub name: str, pub added: Option<f64> = Option.None }
+
+/// Old downloads are looked for once a day, however often Perch is started.
+pub fn sweep_is_due(p: prefs.Table, now: f64) -> bool { p.flag(prefs.FILES_DOWNLOADS_ARCHIVE) && now - p.number(SWEPT) > SWEEP_REST }
+
+/// The items that lie there longer than `days`. An item without a date counts as new.
+pub fn old_ones(all: [Item], days: f64, now: f64) -> Vec<str> {
+    let limit = now - days.max(1.0) * A_DAY
+    [i.name.clone() for i in all if !i.name.starts_with(".") && i.name != OLDER && !ending_of(i.name).ends_with("download") && (i.added ?? now) < limit]
+}
+
+/// The windows of AirDrop in which the chosen device was pressed already.
+@derive(Eq, Show)
+pub struct Picks { pressed: Vec<u32> = [] }
+
+/// The windows to look through now. A window that closed may be looked through again when it comes back.
+pub fn Picks.open(mut k: Picks, showing: [u32]) -> Vec<u32> {
+    k.pressed.retain({ n => has_number(showing, n) })
+    [n for n in showing if !k.pressed.contains(n)]
+}
+
+pub fn Picks.press(mut k: Picks, window: u32) { k.pressed.push(window) }
+
+priv const AIRDROP_OWNERS: [str; 3] = ["sharingd", "SharingUIService", "AirDrop"]
+
+pub fn is_airdrop_window(owner: str, name: str) -> bool { among(owner, AIRDROP_OWNERS) || name.lower().contains("airdrop") }
+
+/// The name to look for, or an empty text while there is none.
+pub fn airdrop_device(p: prefs.Table, live: bool) -> str { if live && p.flag(prefs.FILES_AIRDROP_TARGET) { p.word(prefs.FILES_AIRDROP_DEVICE).trim().lower() } else { "" } }

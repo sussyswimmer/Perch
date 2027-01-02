@@ -1,0 +1,291 @@
+/// The healing beside what the Swift app does with the same settings, and one test for each thing it must
+/// not touch.
+namespace welcome
+
+struct FakeMac {
+    paths: Vec<str> = []
+    /// Icons macOS will not let go.
+    stuck: Vec<str> = []
+    files: Vec<(str, str)> = []
+    log: Vec<str> = []
+}
+
+service Peek {
+    fn log() -> Vec<str>
+    fn has(path: str) -> bool
+}
+
+priv fn new_mac(paths: Vec<str>, stuck: Vec<str>, shortcuts: str) -> std.sync.Mutex<FakeMac> {
+    std.sync.Mutex.new(FakeMac { paths: paths.clone(), stuck: stuck.clone(), files: [("/p/shortcuts.json", shortcuts.clone())] })
+}
+
+/// Folders end with a slash in `paths`.
+layer Outside.Fake(paths: Vec<str>, stuck: Vec<str>, shortcuts: str): Outside, Peek {
+    let mac: std.sync.Mutex<FakeMac> = new_mac(paths, stuck, shortcuts)
+
+    fn exists(path: str) -> bool { mac.with { mut m => m.paths.any({ one => one == path || one.starts_with("${path}/") }) } }
+    fn names(folder: str) -> Option<Vec<str>> {
+        mac.with { mut m =>
+            let out: Vec<str> = []
+            let found = false
+            for path in m.paths {
+                if !path.starts_with("${folder}/") { continue }
+                found = true
+                let name = std.text.split(std.text.replace(path, "${folder}/", ""), "/")[0].clone()
+                if name != "" && !out.contains(name) { out.push(name) }
+            }
+            if found { Option.Some(out) } else { Option.None }
+        }
+    }
+    fn remove_empty(folder: str) -> bool {
+        mac.with { mut m =>
+            m.log.push("remove $folder")
+            m.paths = [one.clone() for one in m.paths if !one.starts_with("${folder}/")]
+            true
+        }
+    }
+    fn take_icon(path: str) -> bool {
+        mac.with { mut m =>
+            m.log.push("icon $path")
+            if m.stuck.contains(path) { return false }
+            m.paths = [one.clone() for one in m.paths if one != "${path}/Icon\r"]
+            true
+        }
+    }
+    fn forget_favorites(folder: str) -> i64 { mac.with { mut m => m.log.push("sidebar $folder"); 2 } }
+    fn forget_site_key() -> bool { mac.with { mut m => m.log.push("key"); true } }
+    fn read(path: str) -> Option<str> {
+        mac.with { mut m =>
+            for (name, text) in m.files { if name == path && text != "" { return Option.Some(text.clone()) } }
+            Option.None
+        }
+    }
+    fn write_private(path: str, text: str) -> bool {
+        mac.with { mut m => m.log.push("write $path"); m.files = [(path.clone(), text.clone())]; true }
+    }
+    fn log() -> Vec<str> { mac.with { mut m => std.mem.replace(mut m.log, []) } }
+    fn has(path: str) -> bool { mac.with { mut m => m.paths.contains(path) } }
+}
+
+layer Numbered: layout.Ids {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn next() -> str { "tile-${count.fetch_add(1, .Relaxed)}" }
+}
+
+fn same(what: str, got: str, want: str) needs { std.test.Asserts } { if got != want { std.test.fail_msg("${what}\n  got  ${got}\n  want ${want}") } }
+
+priv fn on(p: prefs.Table, key: prefs.Flag) -> str { if p.has(key.key) { "${p.flag(key)}" } else { "-" } }
+
+priv fn words(list: Vec<str>) -> str { std.text.join(list, " ") }
+
+/// What is checked after the settings were healed: the favorites, the other names, the launcher's keys,
+/// the tools' keys, and the switches of the panel, the ring, the scratchpad and the calculator.
+priv fn said(p: prefs.Table) -> Vec<str> { [
+    words(p.words(FAVORITES))
+    words([ "${id}=${alias}" for (id, alias) in p.pairs(ALIASES)])
+    p.json(HOTKEYS) ?? "-"
+    p.json(TOOL_KEYS) ?? "-"
+    words([on(p, key) for key in [PANEL_KEY, RING_KEY, SCRATCH_KEY, TALLY_KEY, PANEL_MOVED]])
+] }
+
+/// Heals the settings twice. The second time changes nothing.
+priv fn healed(name: str, mut p: prefs.Table, want: [str]) needs { Outside, std.test.Asserts } {
+    let notes: Vec<str> = []
+    heal_settings(mut p, "/p/shortcuts.json", mut notes)
+    let got = said(p)
+    for i in 0..want.len() { same(name, got[i], want[i]) }
+    let _ = p.take_changes()
+    heal_settings(mut p, "/p/shortcuts.json", mut notes)
+    same("${name} again", words(p.take_changes()), "")
+}
+
+test "rows of the launcher move to the ones that took their place, as in the Swift app" {
+    let saved = r#"[{"id":"a","action":{"kind":"feature","value":"glow"}},{"id":"b","action":{"kind":"command","value":"tweak.catMode"}},{"id":"c","action":{"kind":"script","value":"glow"}},{"id":"d","action":7},{"id":"e"},{"id":"f","action":{"kind":"command","value":"lock"}}]"#
+    provide { Outside.Fake([], [], saved) } {
+        let p = prefs.Table.new()
+        p.put(FAVORITES, .Words { texts: ["app.notes", "act.color", "feature.tool.color", "feature.tool.brew", "feature.tool.cleaner", "feature.tool.spaceLens"] })
+        p.put(ALIASES, .Pairs { pairs: [("act.color", "pick"), ("feature.tool.brew", "b"), ("feature.tool.appUpdates", "up"), ("x", "y")] })
+        p.set_json(HOTKEYS, r#"{"act.color":{"mods":256,"code":8},"feature.glow":{"code":1,"mods":2},"feature.tool.scanEverything":{"code":3,"mods":4},"feature.tool.cleanup":{"code":5,"mods":6},"mine":{"code":7,"mods":8,"more":[1,2]}}"#)
+        healed("rows", mut p, [
+            "app.notes feature.tool.color feature.tool.appUpdates feature.tool.cleanup"
+            "feature.tool.appUpdates=up x=y feature.tool.color=pick"
+            r#"{"feature.tool.cleanup":{"code":5,"mods":6},"feature.tool.color":{"code":8,"mods":256},"mine":{"code":7,"mods":8,"more":[1,2]}}"#
+            "-"
+            "- - - - true"
+        ])
+        // Only the shortcuts of features that are gone left the file, and it was written once.
+        assert Peek.log() == ["write /p/shortcuts.json"]
+        let left = std.json.Value.parse(Outside.read("/p/shortcuts.json") ?? "")?
+        assert left.len() == 4
+        assert !(left.encode().contains("catMode")) && left.encode().contains("\"id\":\"d\"")
+    }
+}
+
+test "the tools of the quick panel join the launcher's favorites, as in the Swift app" {
+    provide { Outside.Fake([], [], "{\"no\":1}") } {
+        let p = prefs.Table.new()
+        p.set_flag(RING_KEY, true)
+        p.set_word(PANEL_TOOLS, "color,\n shot , quick,teleporter,cleaner,cleanup,scratch")
+        p.put(FAVORITES, .Words { texts: ["feature.tool.shot", "app.x"] })
+        p.set_json(TOOL_KEYS, r#"{"keys":{"quickPanel":{"code":9,"mods":1},"grab":{"code":5,"mods":1}},"cleared":["radial","rename"]}"#)
+        healed("picked", mut p, [
+            "feature.tool.shot app.x feature.tool.color feature.tool.cleanup feature.tool.scratch", "", "-"
+            r#"{"cleared":["rename"],"keys":{"grab":{"code":5,"mods":1}}}"#, "- false - - true"
+        ])
+
+        let eight = prefs.Table.new()
+        eight.set_flag(PANEL_KEY, true)
+        eight.set_word(PANEL_TOOLS, "")
+        healed("first eight", mut eight, [
+            "feature.tool.shot feature.tool.grab feature.tool.color feature.tool.colors feature.tool.record feature.tool.camera feature.tool.media feature.tool.scratch"
+            "", "-", "-", "false - - - true"
+        ])
+
+        let usual = prefs.Table.new()
+        usual.set_flag(PANEL_KEY, true)
+        healed("the usual ones", mut usual, [
+            "feature.tool.color feature.tool.grab feature.tool.shot feature.tool.scratch feature.tool.awake feature.tool.camera feature.tool.processes"
+            "", "-", "-", "false - - - true"
+        ])
+        // A file that is not a list of shortcuts is left alone.
+        assert Peek.log().is_empty()
+    }
+}
+
+test "favorites stay as they are without a panel, and once its tools have moved" {
+    provide { Outside.Fake([], [], "") } {
+        let none = prefs.Table.new()
+        none.set_word(PANEL_TOOLS, "nothing")
+        healed("no key", mut none, ["", "", "-", "-", "- - - - true"])
+        assert !none.has(FAVORITES)
+        let moved = prefs.Table.new()
+        moved.set_flag(PANEL_MOVED, true)
+        moved.set_word(PANEL_TOOLS, "color")
+        healed("moved", mut moved, ["", "", "-", "-", "- - - - true"])
+        let fresh = prefs.Table.new()
+        healed("fresh", mut fresh, ["", "", "-", "-", "- - - - true"])
+    }
+}
+
+test "the scratchpad's key becomes the calculator's, as in the Swift app" {
+    provide { Outside.Fake([], [], "") } {
+        for (name, keys, tally, want, switches) in [
+            ("usual", "", false, r#"{"cleared":[],"keys":{"tally":{"code":45,"mods":6400}}}"#, "- - false true true")
+            ("own", r#"{"keys":{"scratch":{"code":9,"mods":1}},"cleared":["tally"]}"#, false, r#"{"cleared":[],"keys":{"tally":{"code":9,"mods":1}}}"#, "- - false true true")
+            ("cleared", r#"{"keys":{},"cleared":["scratch"]}"#, false, r#"{"cleared":[],"keys":{}}"#, "- - false - true")
+            ("calculator on", r#"{"keys":{"scratch":{"code":9,"mods":1}},"cleared":[]}"#, true, r#"{"cleared":[],"keys":{}}"#, "- - false true true")
+        ] {
+            let p = prefs.Table.new()
+            p.set_flag(SCRATCH_KEY, true)
+            if keys != "" { p.set_json(TOOL_KEYS, keys) }
+            if tally { p.set_flag(TALLY_KEY, true) }
+            healed(name, mut p, ["", "", "-", want.clone(), switches.clone()])
+        }
+    }
+}
+
+test "keys that cannot be read are left alone" {
+    provide { Outside.Fake([], [], "{broken") } {
+        let p = prefs.Table.new()
+        p.set_json(HOTKEYS, "{broken")
+        p.set_json(TOOL_KEYS, "{broken")
+        p.put(FAVORITES, .Words { texts: ["act.color"] })
+        healed("broken", mut p, ["feature.tool.color", "", "{broken", "{broken", "- - - - true"])
+        assert Peek.log().is_empty()
+    }
+}
+
+priv fn one_space(kinds: [layout.Kind]) -> layout.Layout needs { layout.Ids } {
+    let l = layout.first([])
+    l.spaces[0].tiles = [layout.Tile.new(kind) for kind in kinds]
+    l
+}
+
+priv fn kinds(l: layout.Layout) -> str { words([t.kind.name() for t in l.tiles()]) }
+
+test "everything is healed once, and leaves keys it does not know alone" {
+    provide { Outside.Fake(["/A/One.app/", "/A/Two.app/"], [], ""), Numbered } {
+        let p = prefs.Table.new()
+        p.set_word(prefs.Word { key: "someone.else", fallback: "" }, "stays")
+        p.put(DRAWER_APPS, .Words { texts: ["/A/One.app", "/A/Gone.app", "/A/Two.app", "/A/One.app", "/A/readme.txt"] })
+        let l = one_space([.DotClock, .Apps, .App, .ActiveApps, .Trash])
+        let done = heal(mut p, mut l, "/p")
+        assert done.moved_tiles
+        same("tiles", kinds(l), "dotClock apps app appGroup activeApps trash")
+        assert l.tiles()[3].paths == .Some(["/A/One.app", "/A/Two.app"]) && l.tiles()[3].label == .Some("Drawer")
+        assert p.whole(HEALED) == HEAL_VERSION && p.word(prefs.Word { key: "someone.else", fallback: "" }) == "stays"
+        assert !p.flag(ICONS_FINDER) && Peek.log() == ["key"]
+
+        let _ = p.take_changes()
+        let again = heal(mut p, mut l, "/p")
+        assert !again.moved_tiles && again.notes.is_empty() && p.take_changes().is_empty() && Peek.log().is_empty()
+    }
+}
+
+test "the drawer's apps move once, only when they were shown and picked, nine to a group" {
+    let paths = ["/A/${i}.app/" for i in 0..12]
+    let apps = ["/A/${i}.app" for i in 0..12]
+    provide { Outside.Fake(paths, [], ""), Numbered } {
+        let notes: Vec<str> = []
+        for (name, set, want) in [
+            ("off", 0u64, "dotClock trash"), ("no section", 1, "dotClock trash"), ("moved", 2, "dotClock trash"), ("none picked", 3, "dotClock trash"), ("picked", 4, "dotClock appGroup appGroup trash")
+        ] {
+            let p = prefs.Table.new()
+            let l = one_space([.DotClock, .Trash])
+            if set != 3 { p.put(DRAWER_APPS, .Words { texts: apps.clone() }) }
+            if set == 0 { p.set_flag(DRAWER_ENABLED, false) }
+            if set == 1 { p.set_word(DRAWER_SECTIONS, "emoji,controls") }
+            if set == 2 { p.set_flag(DRAWER_MOVED, true) }
+            assert move_drawer(mut p, mut l, mut notes) == (set == 4)
+            same(name, kinds(l), want)
+            assert p.flag(DRAWER_MOVED)
+            if set == 4 { assert (l.tiles()[1].paths ?? []).len() == 9 && (l.tiles()[2].paths ?? []).len() == 3 }
+        }
+        let p = prefs.Table.new()
+        p.put(DRAWER_APPS, .Words { texts: ["/A/1.app"] })
+        let l = one_space([.DotClock, .Cpu])
+        assert move_drawer(mut p, mut l, mut notes)
+        same("at the end", kinds(l), "dotClock cpu appGroup")
+    }
+}
+
+test "only icons Perch wrote come off, and the ones that could not stay on the list" {
+    let paths: Vec<str> = ["/A/Mine.app/Icon\r", "/A/Bare.app/", "/A/Stuck.app/Icon\r", "/A/Other.app/Icon\r"]
+    provide { Outside.Fake(paths, ["/A/Stuck.app"], "") } {
+        let p = prefs.Table.new()
+        p.put(ICONS_IN_FINDER, .Words { texts: ["/A/Mine.app", "/A/Bare.app", "/A/Stuck.app", "/Volumes/Away/X.app"] })
+        p.put(ICONS_VERSIONS, .Pairs { pairs: [("/A/Mine.app", "1"), ("/A/Stuck.app", "2"), ("/Volumes/Away/X.app", "3")] })
+        let notes: Vec<str> = []
+        heal_icons(mut p, mut notes)
+        assert p.words(ICONS_IN_FINDER) == ["/A/Stuck.app", "/Volumes/Away/X.app"]
+        assert p.pairs(ICONS_VERSIONS) == [("/A/Stuck.app", "2"), ("/Volumes/Away/X.app", "3")]
+        assert Peek.log() == ["icon /A/Mine.app", "icon /A/Stuck.app"] && Peek.has("/A/Other.app/Icon\r")
+        assert notes == ["1 Finder icons Perch wrote were taken off, 1 could not be, 1 are not there now."]
+    }
+}
+
+test "only blank and empty spacer folders are deleted" {
+    let paths: Vec<str> = ["/p/Spacers/\u{00A0}/", "/p/Spacers/\u{00A0}\u{00A0}/.DS_Store", "/p/Spacers/\u{00A0}\u{00A0}\u{00A0}/letter.txt", "/p/Spacers/Papers/"]
+    provide { Outside.Fake(paths, [], "") } {
+        let p = prefs.Table.new()
+        p.set_flag(SIDEBAR_SPACERS, true)
+        p.set_whole(SPACERS_ADDED, 4)
+        let notes: Vec<str> = []
+        heal_spacers(mut p, "/p/Spacers", mut notes)
+        assert Peek.log() == ["sidebar /p/Spacers", "remove /p/Spacers/\u{00A0}", "remove /p/Spacers/\u{00A0}\u{00A0}"]
+        assert Peek.has("/p/Spacers/\u{00A0}\u{00A0}\u{00A0}/letter.txt") && Peek.has("/p/Spacers/Papers/")
+        assert !p.flag(SIDEBAR_SPACERS) && p.whole(SPACERS_ADDED) == 0
+    }
+    provide { Outside.Fake(["/p/Spacers/.DS_Store"], [], "") } {
+        let p = prefs.Table.new()
+        let notes: Vec<str> = []
+        heal_spacers(mut p, "/p/Spacers", mut notes)
+        assert Peek.log() == ["sidebar /p/Spacers", "remove /p/Spacers"]
+    }
+    provide { Outside.Fake([], [], "") } {
+        let p = prefs.Table.new()
+        let notes: Vec<str> = []
+        heal_spacers(mut p, "/p/Spacers", mut notes)
+        assert Peek.log().is_empty() && notes.is_empty()
+    }
+}

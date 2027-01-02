@@ -1,0 +1,40 @@
+/// The windows of these docks.
+namespace berth
+
+/// One window for each, in the middle of the lower edge of its display. While its bar is hidden it does not
+/// take the mouse from a display that lies below.
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, d: dock.State, p: prefs.Table, mut sh: runner.Shell<W, M>, win: |Win| -> W) {
+    for b in s.docks {
+        let .Some(m) = b.measured(d, p) else { continue }
+        let at = runner.Point.new(m.window.x.to_f32(), m.window.y.to_f32())
+        let size = ui.Size { w: m.window.w.to_f32(), h: m.window.h.to_f32() }
+        sh.window_with(win(.Dock(b.display)), "Perch", runner.WindowSpec { kind: .OverlayHud { size, origin: .Some(at), ignores_mouse: b.hidden } })
+    }
+}
+
+/// Draws one. `tile`, `icon` and `link` draw what the first dock has drawn by others, see `dock.view_with`.
+pub fn draw<M: std.Storable>(
+    win: Win, s: State, d: dock.State, p: prefs.Table, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |move layout.Tile, move film.Tile, mut ui.View<M>| -> ()
+    icon: |str, str, f64, ui.Style, mut ui.View<M>| -> (), link: |layout.Tile, film.Tile, mut ui.View<M>| -> ()
+) {
+    let Win.Dock(display) = win
+    let .Some(b) = s.on(display) else { return }
+    let .Some(m) = b.measured(d, p) else { return }
+    // A bar wider than its display is cut off on both sides alike.
+    v.row("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.stack("whole", ui.Box { w: .Fixed { pt: m.full.w }, h: .Fixed { pt: m.full.h } }) { mut v =>
+            dock.view_with(m.face, m.prefs, mut v, { move one => wrap(.On { display, what: move one }) }, { move one, move t, mut v => tile(move one, move t, mut v) }, icon, link)
+            if d.editing { gaps(m, mut v) }
+        }
+    }
+}
+
+/// While the first dock is edited the gaps of the others show where they are, too.
+priv fn gaps<M: std.Storable>(m: Measured, mut v: ui.View<M>) {
+    let t = film.Tile.new(m.face.look(), m.face.icon_size(m.prefs))
+    let (pieces, _, _) = m.face.pieces(m.prefs)
+    for one in pieces {
+        if one.kind != .Spacer { continue }
+        v.col("${one.id}:gap", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: one.rect.x, top: one.rect.y } }) { mut v => t.gap(mut v, one.rect.w, false, true) }
+    }
+}

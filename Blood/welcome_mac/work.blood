@@ -1,0 +1,139 @@
+/// What takes its time: the pages in the app, the question to GitHub, an install, and the license server.
+/// A worker does it.
+namespace welcome_mac
+
+/// For any worker.
+pub layer Work = { Seating, Installing }
+
+pub enum Job {
+    /// Waits for what macOS says about the start, no longer than a moment, then knocks.
+    Wait
+    /// Everything of `start` that is read from the disk. `pages` is the folder of the pages.
+    Look { start: welcome.Start, own: updates.Own, pages: str, film: str }
+    Latest { asked: bool, version: str }
+    /// Downloads a release and puts it in the place of `app`. `stop` ends the download.
+    Install { release: updates.Release, link: str, own: updates.Own, app: str, stop: mac.Halt }
+    RemoveOld { path: str }
+    Ask { question: license.Question, key: str, seat: Seat }
+}
+
+/// What macOS says about the start comes while the first window opens.
+priv const WAIT: i64 = 1500
+/// So often at most the progress of a download is told: each time this share of it came.
+priv const STEPS: i64 = 200
+priv const STEP_LEAST: i64 = 65_536
+
+pub fn work(job: Job, door: mac.Door, tell: |move welcome.Msg|) needs { Work } {
+    match job {
+        .Wait => {
+            std.sys.Clock.sleep(std.time.millis(WAIT))
+            let _ = door.knock(WAITED)
+        }
+        .Look { start, own, pages, film } => tell(.Ready(look(start, own, pages, film)))
+        .Latest { asked, version } => tell(.Latest { answer: ask_github(version), asked })
+        .Install { release, link, own, app, stop } => provide { OnThisMac } { install(release, link, own, app, stop, tell) }
+        .RemoveOld { path } => provide { OnThisMac } { updates.Bench.remove(path) }
+        .Ask { question, key, seat } => tell(.Told { question, key: key.clone(), answer: seat.ask(question, key) })
+    }
+}
+
+/// The pages and the film lie in the app itself, and the folder around the app is the one an update
+/// would be put into.
+fn look(start: welcome.Start, own: updates.Own, pages: str, film: str) -> welcome.Start needs { mac_system.Movers, std.sys.Fs } {
+    let out = start.clone()
+    out.pages = pages_in(pages)
+    out.film = std.sys.Fs.exists(film) catch { _ => false }
+    out.refusal = refusal(start.app, own)
+    out
+}
+
+/// Why this copy cannot replace itself, or none when it can.
+fn refusal(app: str, own: updates.Own) -> Option<str> needs { mac_system.Movers } { updates.cannot_install_here(app, mac_system.can_write(around(app)), own) }
+
+/// The folder something lies in.
+fn around(path: str) -> str {
+    let at = path.rfind("/") ?? 0
+    if at == 0 { "/" } else { path[0..at].clone() }
+}
+
+/// Every folder with a page in it. One whose page cannot be read is left out.
+fn pages_in(folder: str) -> Vec<updates.Article> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) catch { _ => return [] }
+    let out: Vec<updates.Article> = []
+    for one in all {
+        if one.name.starts_with(".") { continue }
+        let path = std.path.join(folder, one.name)
+        let bytes = std.sys.Fs.read("$path/article.json") catch { _ => continue }
+        if updates.read_article(bytes, path) is .Some(page) { out.push(page) }
+    }
+    out
+}
+
+fn asked_as(move request: updates.Request) -> mac_system.Ask {
+    mac_system.Ask { url: request.url, headers: request.headers, patience: request.timeout, private: true }
+}
+
+fn ask_github(version: str) -> updates.Answer needs { Work } { what_github_said(mac_system.fetch(asked_as(updates.latest_request(version)), { || false })) }
+
+fn what_github_said(got: mac_system.Fetched) -> updates.Answer {
+    if got.status == 0 || got.trouble.is_some() { updates.unreachable() } else { updates.read_answer(got.status, got.body) }
+}
+
+/// Downloads, checks and installs, and ends at the first trouble. The copy that runs stays in the work
+/// folder until the new one has opened.
+priv fn install(release: updates.Release, link: str, own: updates.Own, app: str, stop: mac.Halt, tell: |move welcome.Msg|) needs { Work, updates.Bench } {
+    let job = match updates.begin(release, app) {
+        .Ok(made) => made
+        .Err(why) => { tell(.Installed { release: release.clone(), problem: .Some(why), work: "" }); return }
+    }
+    let end = download(release, link, own.version, job.zip(), stop, { so_far, total => tell(.Progress { release: release.clone(), received: so_far, total }) })
+    if !(end is .Saved) { job.discard() }
+    tell(.Downloaded { release: release.clone(), end: end.clone() })
+    if !(end is .Saved) { return }
+    tell(.Installed { release: release.clone(), problem: job.install(own, true), work: job.work.clone() })
+}
+
+fn download(release: updates.Release, link: str, version: str, zip: str, stop: mac.Halt, heard: |i64, i64|) -> updates.Fetched needs { Work } {
+    let d = updates.Download.new(release)
+    // A file on this Mac is the release of a test.
+    if link.lower().starts_with("file:") {
+        d.arrived(.None, mac_system.copy_item(path_of(link), zip))
+        return d.result(.None)
+    }
+    let ask = asked_as(updates.download_request(link, version))
+    ask.limit = d.limit
+    let told: i64 = 0
+    let got = mac_system.fetch_file(ask, zip, { || stop.is_raised() }) { so_far, all =>
+        let total = if all > 0 { all } else { release.size }
+        if so_far - told >= step_of(total) || so_far == total { told = so_far; heard(so_far, total) }
+        d.wrote(so_far, all)
+    }
+    what_came_of(mut d, got, stop.is_raised())
+}
+
+fn step_of(total: i64) -> i64 { std.num.max(total / STEPS, STEP_LEAST) }
+
+/// What the end of a download means, in the words of `updates`.
+fn what_came_of(mut d: updates.Download, got: mac_system.Fetched, stopped: bool) -> updates.Fetched {
+    if stopped { d.cancel() }
+    let .Some(t) = got.trouble else {
+        d.arrived(.Some(got.status), .None)
+        return d.result(.None)
+    }
+    match t.code {
+        mac_system.TOO_LONG => { let _ = d.wrote(d.limit + 1, 0) }
+        mac_system.WRONG_STATUS => d.arrived(.Some(got.status), .None)
+        mac_system.NOT_SAVED => d.arrived(.Some(200), .Some(t.text.clone()))
+        _ => {}
+    }
+    d.result(.Some(t.text.clone()))
+}
+
+/// The path of a file:// link.
+fn path_of(link: str) -> str needs { mac.Value, mac.Text, mac.Pool } {
+    mac.pooled() {
+        let .Some(text) = mac.ns(link) else { return "" }
+        let .Some(url) = mac.Value.web_url(mac.Value.url_cls(), text) else { return "" }
+        mac.str_of(mac.Value.path_of(url))
+    }
+}

@@ -1,0 +1,52 @@
+/// Saved JSON that is changed in a few places and keeps everything else as it was.
+namespace welcome
+
+/// The entries of the table in `text`, in the order they were written, or nothing when it is not a table.
+fn read_table(text: str) -> Option<Vec<(str, std.json.Value)>> {
+    let value = std.json.Value.parse(text) catch { _ => return .None }
+    entries_of(value)
+}
+
+fn entries_of(value: std.json.Value) -> Option<Vec<(str, std.json.Value)>> {
+    match value {
+        .Object { keys, values } => .Some([(keys[i].clone(), values[i].clone()) for i in 0..keys.len()])
+        _ => .None
+    }
+}
+
+fn entry(all: [(str, std.json.Value)], key: str) -> Option<std.json.Value> {
+    for (name, value) in all { if name == key { return .Some(value.clone()) } }
+    .None
+}
+
+fn has_entry(all: [(str, std.json.Value)], key: str) -> bool { all.any({ one => one.0 == key }) }
+
+/// Without the entry `key`.
+fn without(all: [(str, std.json.Value)], key: str) -> Vec<(str, std.json.Value)> { [(name.clone(), value.clone()) for (name, value) in all if name != key] }
+
+/// The entries as a table, in the order of their names.
+fn table_of(all: [(str, std.json.Value)]) -> std.json.Value {
+    let sorted: std.BTreeMap<str, std.json.Value> = std.BTreeMap.new()
+    for (name, value) in all { sorted.insert(name.clone(), in_order(value)) }
+    let made = std.json.object()
+    for (name, value) in sorted.entries_cloned() { made.push(name, value) }
+    made.finish()
+}
+
+/// The same value with every table in it in the order of its names, so two that say the same are written
+/// the same.
+fn in_order(value: std.json.Value) -> std.json.Value {
+    match value {
+        .Object { keys, values } => table_of([(keys[i].clone(), values[i].clone()) for i in 0..keys.len()])
+        .List { items } => list_of([in_order(items[i]) for i in 0..items.len()])
+        _ => value.clone()
+    }
+}
+
+fn list_of(all: [std.json.Value]) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for one in all { items.push(one.clone()) }
+    .List { items }
+}
+
+fn text_of(text: str) -> std.json.Value { .Str { value: text.clone() } }

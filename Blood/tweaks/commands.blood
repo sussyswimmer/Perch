@@ -1,0 +1,100 @@
+/// What the launcher, hot keys and shortcuts can start here. The questions of a command are asked by the
+/// launcher, before it gives the command on.
+namespace tweaks
+
+/// The switches of the system. The package that flips them answers "toggle." with these ids.
+priv const SYSTEM_SWITCHES: [(str, str, str); 7] = [
+    ("nightShift", "Night Shift", "sunset.fill")
+    ("trueTone", "True Tone", "sun.max.fill")
+    ("grayscale", "Grayscale", "camera.filters")
+    ("corners", "Hot Corners", "rectangle.dashed")
+    ("menuBar", "Hide the Menu Bar", "menubar.rectangle")
+    ("fnKeys", "Standard Function Keys", "fn")
+    ("widgets", "Desktop Widgets", "square.grid.2x2.fill")
+]
+
+/// Id, title, symbol and the words it is found by.
+priv const BEFORE: [(str, str, str, str); 16] = [
+    ("quitothers", "Quit All Except Front", "xmark.rectangle.portrait.fill", "quit others except front apps")
+    ("exportsettings", "Export App Settings…", "square.and.arrow.up.fill", "export settings backup preferences app")
+    ("importsettings", "Import App Settings…", "square.and.arrow.down.fill", "import settings restore preferences app")
+    ("resetpermissions", "Reset an App's Permissions…", "hand.raised.slash.fill", "reset permissions privacy tcc app")
+    ("finderInvert", "Invert Selection in Finder", "checklist", "invert selection finder select")
+    ("finderMoveTo", "Move Finder Selection To…", "folder.badge.plus", "move selection finder folder")
+    ("finderCopyTo", "Copy Finder Selection To…", "doc.on.doc.fill", "copy selection finder folder")
+    ("finderReopen", "Reopen Closed Finder Window", "arrow.uturn.backward.circle.fill", "reopen finder window tab closed")
+    ("finderFit", "Fit Finder Columns", "rectangle.split.3x1.fill", "fit columns finder width")
+    ("clearclipboard", "Clear Clipboard", "clipboard", "clear clipboard empty pasteboard")
+    ("centerpointer", "Center the Pointer", "cursorarrow.rays", "center pointer cursor mouse find")
+    ("clearnotifications", "Clear Notifications", "bell.slash.fill", "clear notifications dismiss banners")
+    ("topnotification", "Click Top Notification", "bell.badge.fill", "click open notification top latest")
+    ("nowplayingmenu", "Show Now Playing", "play.circle.fill", "now playing music menu bar")
+    ("passwordsmenu", "Show Passwords", "key.fill", "passwords keychain menu bar")
+    ("weathermenu", "Show Weather", "cloud.sun.fill", "weather forecast menu bar")
+]
+
+priv const AFTER: [(str, str, str, str); 6] = [
+    ("flushdns", "Flush DNS Cache", "network", "flush dns cache network reset")
+    ("hidemyemail", "Hide My Email Settings", "envelope.badge.shield.half.filled", "hide my email icloud settings")
+    ("privaterelay", "Private Relay Settings", "network.badge.shield.half.filled", "private relay icloud settings")
+    ("vpnsettings", "VPN and Filters Settings", "lock.shield.fill", "vpn filters network settings")
+    ("maillink", "Copy Mail Message Link", "envelope.fill", "copy mail message link email")
+    ("noteslink", "Copy Notes Link", "note.text", "copy notes note link")
+]
+
+/// What a shortcut or a tile can start, with "tweak." before the id.
+priv const FEATURES: [(str, str, str, str); 5] = [
+    ("finderVisor", "Show or Hide Finder", "folder.fill", "finder show hide visor")
+    ("terminalVisor", "Show or Hide Terminal", "terminal.fill", "terminal show hide visor")
+    ("qrScreen", "Scan QR Code on Screen", "qrcode.viewfinder", "qr barcode scan code")
+    ("qrClipboard", "Scan QR Code in Clipboard", "qrcode", "qr barcode scan clipboard")
+    ("inspector", "Shortcut Inspector", "keyboard.badge.eye", "shortcut inspector keys conflict who")
+]
+pub const FEATURE: str = "tweak."
+
+priv fn command(id: str, title: str, symbol: str, words: str) -> launcher.QuickCommand {
+    let confirm: Option<launcher.Question> = .None
+    if id == "quitothers" {
+        confirm = .Some(launcher.Question { question: "Quit every other app?", detail: "Each app is asked to quit, and may ask about unsaved changes.", button: "Quit Others" })
+    }
+    launcher.QuickCommand { id: id.clone(), title: title.clone(), symbol: symbol.clone(), keywords: words.split(" "), confirm: move confirm }
+}
+
+/// The commands for the launcher, in their order.
+pub fn commands() -> Vec<launcher.QuickCommand> {
+    let out: Vec<launcher.QuickCommand> = []
+    for (id, title, symbol, words) in BEFORE { out.push(command(id, title, symbol, words)) }
+    for (id, title, symbol) in SYSTEM_SWITCHES { out.push(command("toggle.$id", "Turn $title On or Off", symbol, "toggle switch ${title.lower()}")) }
+    for (id, title, symbol, words) in AFTER { out.push(command(id, title, symbol, words)) }
+    out
+}
+
+/// The features a shortcut, a tile or the launcher starts as "tweak.<id>": id, title, symbol, words.
+pub fn features() -> Vec<(str, str, str, str)> { [("$FEATURE$id", title.clone(), symbol.clone(), words.clone()) for (id, title, symbol, words) in FEATURES] }
+
+/// Whether a command is one of these. Those with "toggle." are not: another package flips them.
+pub fn answers(id: str) -> bool {
+    let bare = if id.starts_with(FEATURE) { id[FEATURE.len()..].clone() } else { "" }
+    for (one, _, _, _) in FEATURES { if bare == one { return true } }
+    for (one, _, _, _) in BEFORE { if id == one { return true } }
+    for (one, _, _, _) in AFTER { if id == one { return true } }
+    false
+}
+
+priv const ALL_THREE: u32 = launcher.CONTROL | launcher.OPTION | launcher.COMMAND
+priv const WITH_SHIFT: u32 = launcher.CONTROL | launcher.OPTION | launcher.SHIFT
+
+/// The hot keys: the switch that turns each on, its id, its title, and the combination it has at first.
+pub const KEYS: [(prefs.Flag, str, str, launcher.Combo); 11] = [
+    (prefs.FINDER_VISOR, "finderVisor", "Show or Hide Finder", launcher.Combo { code: 3, mods: ALL_THREE })
+    (prefs.FINDER_TERMINAL_VISOR, "terminalVisor", "Show or Hide Terminal", launcher.Combo { code: 50, mods: ALL_THREE })
+    (prefs.FINDER_INVERT, "invert", "Invert Selection in Finder", launcher.Combo { code: 0, mods: ALL_THREE })
+    (prefs.FINDER_MOVE_COPY, "moveTo", "Move Finder Selection To…", launcher.Combo { code: 46, mods: WITH_SHIFT })
+    (prefs.FINDER_MOVE_COPY, "copyTo", "Copy Finder Selection To…", launcher.Combo { code: 8, mods: WITH_SHIFT })
+    (prefs.FINDER_FIT_COLUMNS, "fitColumns", "Fit Finder Columns", launcher.Combo { code: 24, mods: ALL_THREE })
+    (prefs.SCREEN_QR_KEY, "qr", "Scan a Code on the Screen", launcher.Combo { code: 11, mods: ALL_THREE })
+    (prefs.SOUND_INPUT_KEY, "input", "Next Sound Input", launcher.Combo { code: 34, mods: ALL_THREE })
+    (prefs.KEYS_KEYBOARD_LIGHT, "lightUp", "Keyboard Light Brighter", launcher.Combo { code: 30, mods: ALL_THREE })
+    (prefs.KEYS_KEYBOARD_LIGHT, "lightDown", "Keyboard Light Dimmer", launcher.Combo { code: 33, mods: ALL_THREE })
+    (prefs.MOUSE_AUTO_HIDE, "hidePointer", "Hide the Pointer", launcher.Combo { code: 35, mods: ALL_THREE })
+]

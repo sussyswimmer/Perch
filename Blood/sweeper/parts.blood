@@ -1,0 +1,265 @@
+/// The pieces the cleaner's screens are built from.
+namespace sweeper
+
+/// Type of one width: paths, identifiers, small numbers.
+fn mono(mut v: ui.View<Msg>, key: str, text: str, size: f32, strength: f64, on: film.Ground = film.GROUND) {
+    let color = if strength >= 1.0 { film.paint(film.INK) } else { on.white(strength) }
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, ui.FACE_MONO) }))
+}
+
+/// A small line in capitals that is stronger than `film.label`. In a row that is pressed it turns to ink
+/// under the pointer.
+fn caps(mut v: ui.View<Msg>, key: str, text: str, strength: f64, on: film.Ground = film.GROUND, warms: bool = false) {
+    let ink = film.paint(film.INK)
+    let look = ui.Style { color: .Some(on.white(strength)), font: ui.Font.sized(11.0, ui.FACE_MONO), hover_color: if warms { .Some(ink) } else { .None }, inherit_hover: warms, transition: film.ease() }
+    v.text(key, text.upper(), v.style(look))
+    v.describe_label(text)
+}
+
+/// A number at the right end of a column `w` wide.
+fn number(mut v: ui.View<Msg>, key: str, text: str, strength: f64, w: f32 = 78.0) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, justify: .End, align: .Center }) { mut v => mono(mut v, "text", text, 12.0, strength) }
+}
+
+/// The text, or its two ends with a sign for what is missing between them: of a path, both ends matter.
+fn middle(mut v: ui.View<Msg>, text: str, size: f32, room: f32) -> str {
+    let font = ui.Font.sized(size, ui.FACE_MONO)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let ends: Vec<u64> = [0]
+    let at: u64 = 0
+    while at < text.len() { at = std.text.next_grapheme(text, at); ends.push(at) }
+    let signs = ends.len() - 1
+    let keep = std.num.min((room / v.measure_text("0", font).max(1.0)).to_u64(), signs)
+    while keep > 1 {
+        keep -= 1
+        let front = (keep + 1) / 2
+        let short = "${text[0..ends[front]]}\u{2026}${text[ends[signs - keep / 2]..]}"
+        if v.measure_text(short, font) <= room { return move short }
+    }
+    "\u{2026}"
+}
+
+/// The text, or its beginning with a sign for the rest.
+fn end_cut(mut v: ui.View<Msg>, text: str, size: f32, room: f32) -> str {
+    let font = ui.Font.sized(size, ui.FACE_MONO)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let keep = (room / v.measure_text("0", font).max(1.0)).to_u64()
+    let (at, signs): (u64, u64) = (0, 0)
+    while at < text.len() && signs + 1 < keep { at = std.text.next_grapheme(text, at); signs += 1 }
+    "${text[0..at]}\u{2026}"
+}
+
+/// The room the two lines of a row of files have in a list `wide` points wide.
+fn row_room(wide: f32) -> f32 { wide - 32.0 - 24.0 - 15.0 - 24.0 - 78.0 - 42.0 }
+
+/// The block of ink with dark type, for the button that acts. `least` is the narrowest its title gets.
+fn solid(mut v: ui.View<Msg>, key: str, title: str, height: f32, enabled: bool, move msg: Msg, least: f32 = 0.0) {
+    let look = ui.Style { pad: ui.Insets.xy(18.0, 0.0), opacity: if enabled { 1.0 } else { 0.3 }, ..film.ButtonSpec { kind: .Primary, height, enabled }.style(film.GROUND) }
+    let w = v.measure_text(title, look.font).ceil().max(least) + 36.0
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: height }, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+        v.text("title", title, v.style(ui.Style { color: look.color, font: look.font }))
+    }
+    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_label(title)
+}
+
+/// How a quiet button stands there.
+struct Quiet {
+    height: f32 = 36.0
+    enabled: bool = true
+    still: bool = false
+    /// An SF Symbol before the title.
+    symbol: str = ""
+    /// The narrowest its title gets.
+    least: f32 = 0.0
+}
+
+/// A quiet rounded box. When the pointer comes, a light slides once along its top edge, clear of the
+/// corners.
+fn lined(mut v: ui.View<Msg>, key: str, title: str, q: Quiet, move msg: Msg) {
+    let over = q.enabled && !q.still && v.is_hovered(v.scope_id().child(key))
+    let font = film.type_centered(12.5, .Medium)
+    let look = ui.Style { pad: ui.Insets.zero(), font, opacity: if q.enabled { 1.0 } else { 0.3 }, ..film.ButtonSpec { height: q.height, enabled: q.enabled }.style(film.GROUND) }
+    let w = v.measure_text(title, font).ceil().max(q.least) + 28.0 + if q.symbol.is_empty() { 0.0 } else if title.is_empty() { 10.0 } else { 18.0 }
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: q.height }, style: v.style(look) }) { mut v =>
+        let ink = v.style(ui.Style { color: look.color, font })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+            if !q.symbol.is_empty() { v.icon_styled("symbol", q.symbol, ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { weight: 2u8, pt_size: 11.0 }, ink) }
+            if !title.is_empty() { v.text("title", title, ink) }
+        }
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, pad: ui.Insets.xy(film.RADIUS_M, 0.0) }) { mut v => film.edge_light(mut v, "light", over, w - 2.0 * film.RADIUS_M) }
+    }
+    if q.enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_label(title)
+}
+
+@derive(Copy, Eq, Show)
+enum Mark { Empty, Full, Mixed }
+
+/// What a box over several rows shows.
+fn mark_of(rows: [cleaner.Item]) -> Mark {
+    let (on, off) = (rows.any({ r => r.chosen }), rows.any({ r => !r.chosen }))
+    if on && off { .Mixed } else if on { .Full } else { .Empty }
+}
+
+/// The drawing of a box that can be ticked. What it stands in takes the click.
+fn tick_face(mut v: ui.View<Msg>, key: str, mark: Mark, enabled: bool = true) {
+    let filled = mark != .Empty
+    let edge = if filled { film.paint(film.INK) } else { film.GROUND.white(film.STRONG) }
+    let face = ui.Style { radius: film.RADIUS_XS, squircle: true, border_w: 1.0, border: .Some(edge), bg: .Some(if filled { edge } else { ui.Color.clear() }), opacity: if enabled { 1.0 } else { 0.5 } }
+    v.row(key, ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center, style: v.style(face) }) { mut v =>
+        match mark {
+            .Full => v.icon_styled("tick", "checkmark", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 3u8, pt_size: 8.5 }, v.style(ui.Style { color: .Some(film.paint(film.ON_INK)) }))
+            .Mixed => v.rect("bar", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 1.5 }, style: v.style(ui.Style { corners: .Capsule, bg: .Some(film.paint(film.ON_INK)) }) })
+            .Empty => {}
+        }
+    }
+}
+
+/// The box over a group: it ticks every row, or takes the ticks away when all have one.
+fn group_box(mut v: ui.View<Msg>, key: str, name: str, mark: Mark, enabled: bool, move msg: Msg) {
+    v.row(key, ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 } }) { mut v => tick_face(mut v, "face", mark, enabled) }
+    if enabled { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+    v.describe_switch(mark == .Full)
+    v.describe_label(name)
+}
+
+/// A hairline. `inset` keeps it away from both sides.
+fn hair(mut v: ui.View<Msg>, key: str, inset: f32 = 0.0) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(film.GROUND.white(film.HAIRLINE)) }) })
+    }
+    v.decorative()
+}
+
+const DRIFT: f32 = 220.0
+
+/// The hairline under a picture. While something is read, a light drifts along it, and only then does the
+/// window draw without being asked to.
+fn scan_line(mut v: ui.View<Msg>, key: str, running: bool, width: f32, still: bool) {
+    if !running || still { hair(mut v, key); return }
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        hair(mut v, "line")
+        v.canvas("light", ui.Size { w: width, h: 1.0 }) { mut c, t =>
+            let pass = t.cycle_ms(2_800u64)
+            let x = (width + DRIFT) * pass * pass * (3.0 - 2.0 * pass) - DRIFT
+            // Hard in the middle and gone at both ends.
+            let (gone, full) = (film.GROUND.veil(film.WHITE, 0.0), film.GROUND.veil(film.WHITE, 1.0))
+            for (from, to, a, b) in [(0.0f32, 0.45f32, gone, full), (0.45, 0.55, full, full), (0.55, 1.0, full, gone)] {
+                let (l, r) = ((x + DRIFT * from).max(0.0), (x + DRIFT * to).min(width))
+                if r <= l { continue }
+                c.tri(ui.canvas.Pt.new(l, 0.0), ui.canvas.Pt.new(r, 0.0), ui.canvas.Pt.new(l, 1.0), a, b, a, 0u32)
+                c.tri(ui.canvas.Pt.new(r, 0.0), ui.canvas.Pt.new(r, 1.0), ui.canvas.Pt.new(l, 1.0), b, b, a, 0u32)
+            }
+        }
+    }
+    v.decorative()
+}
+
+/// The size a section's drawing has for the window library, and the one of the card in the settings.
+const HERO: ui.Size = ui.Size { w: 1200.0, h: 280.0 }
+const PLATE: ui.Size = ui.Size { w: 600.0, h: 168.0 }
+
+/// A drawing that covers its strip; what spills over is cut off. `low` keeps its bottom edge in sight.
+fn art(mut v: ui.View<Msg>, key: str, pics: film.Pictures, name: str, own: ui.Size, width: f32, height: f32, low: bool) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: height }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if pics.find(name) is .Some(one) {
+            let by = (width / own.w).max(height / own.h)
+            let (w, h) = (own.w * by, own.h * by)
+            let pad = ui.Insets { left: (width - w) * 0.5, top: if low { height - h } else { (height - h) * 0.5 }, right: 0.0, bottom: 0.0 }
+            v.stack("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => v.image_styled("lines", ui.Size { w, h }, one.id, v.style(ui.Style {})) }
+        }
+    }
+    v.decorative()
+}
+
+/// The name an app's icon without its colours has among the pictures.
+fn grey_name(path: str) -> str { "grey:${path}" }
+
+/// An app's icon in grey. Its place stays free until it is there.
+fn grey(mut v: ui.View<Msg>, key: str, pics: film.Pictures, path: str, side: f32) {
+    if pics.find(grey_name(path)) is .Some(one) {
+        v.image_styled(key, ui.Size { w: side, h: side }, one.id, v.style(ui.Style {}))
+    } else {
+        v.spacer(key, .Fixed { pt: side }, .Fixed { pt: side })
+    }
+    v.decorative()
+}
+
+fn symbol(mut v: ui.View<Msg>, key: str, name: str, side: f32, size: f32, strength: f64, weight: u8 = 0u8) {
+    let color = if strength >= 1.0 { film.paint(film.INK) } else { film.GROUND.white(strength) }
+    v.icon_styled(key, name, ui.Size { w: side, h: side }, ui.IconSpec { weight, pt_size: size }, v.style(ui.Style { color: .Some(color) }))
+    v.decorative()
+}
+
+/// A quiet sentence in the middle of an empty place.
+fn empty(mut v: ui.View<Msg>, key: str, text: str) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => film.words(mut v, "text", text, 13.0, film.GROUND, film.SECONDARY) }
+}
+
+/// The way back to the summary.
+fn back(mut v: ui.View<Msg>, still: bool) {
+    lined(mut v, "back", "", Quiet { height: 32.0, still, symbol: "chevron.left" }, .Back)
+    v.describe_label("Back to the summary")
+    film.tip(mut v, "Back to the summary")
+}
+
+/// What a row of files is drawn with.
+struct Row {
+    key: str
+    title: str
+    /// An SF Symbol; without one it is the icon of the app the row belongs to.
+    symbol: Option<str> = Option.None
+    /// "Always Skip This" is in its menu.
+    skip: bool = false
+    /// The room its two lines have.
+    room: f32
+    still: bool = false
+    /// Another button is at work, so this one waits.
+    waits: bool = false
+    works: bool = false
+}
+
+/// A file or a folder with its box, where it is, what is to know about it and how much room it takes. A
+/// click anywhere on it ticks it.
+fn item_row(mut v: ui.View<Msg>, i: u64, one: cleaner.Item, r: Row, pics: film.Pictures, marks: cleaner.Marks, move tick: Msg) {
+    let look = ui.Style { radius: film.RADIUS_M, squircle: true, hover_bg: .Some(film.GROUND.white(film.HOVER)), pad: ui.Insets.xy(12.0, 0.0), transition: film.ease() }
+    let g = v.open_row_at(r.key, i, ui.Box { w: .Fill, h: .Fixed { pt: 50.0 }, gap: 14.0, align: .Center, style: v.style(look) })
+    let boxed = one.action.is_none()
+    if boxed { tick_face(mut v, "box", if one.chosen && one.selectable() { .Full } else { .Empty }, one.selectable()) } else { v.spacer("box", .Fixed { pt: 15.0 }, .Fixed { pt: 15.0 }) }
+    if r.symbol.is_none() && one.owner_path is .Some(app) {
+        grey(mut v, "icon", pics, app, 24.0)
+    } else {
+        v.row("icon", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center }) { mut v => symbol(mut v, "symbol", r.symbol ?? one.category.symbol(), 18.0, 13.0, film.LABEL, 0u8) }
+    }
+    let note = one.note()
+    let note_font = film.type_of(11.5, .Regular)
+    let note_w: f32 = if note is .Some(n) { v.measure_text(n.1, note_font).ceil().min(260.0) + if n.0 { 16.0 } else { 0.0 } + 14.0 } else { 0.0 }
+    let button = if one.locked == .Some(cleaner.NEEDS_FULL_DISK_ACCESS) { 90.0f32 } else if one.action is .Some(a) { v.measure_text(a.command(), film.type_centered(12.5, .Medium)).ceil().max(32.0) + 42.0 } else { 0.0 }
+    let room = (r.room - note_w - button).max(60.0)
+    v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        film.words(mut v, "title", film.fitted(mut v, r.title, 13.0, .Regular, room), 13.0, film.GROUND)
+        if !one.detail.is_empty() { mono(mut v, "detail", middle(mut v, one.detail, 11.0, room), 11.0, film.LABEL) }
+    }
+    if note is .Some(n) {
+        v.row("note", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if n.0 { symbol(mut v, "lock", "lock", 11.0, 10.0, film.SECONDARY) }
+            film.words(mut v, "text", film.fitted(mut v, n.1, 11.5, .Regular, 260.0), 11.5, film.GROUND, if n.0 { film.SECONDARY } else { film.LABEL })
+        }
+    }
+    number(mut v, "size", cleaner.size_or_dash(one.bytes, marks), film.SECONDARY)
+    if one.locked == .Some(cleaner.NEEDS_FULL_DISK_ACCESS) {
+        lined(mut v, "allow", "Allow\u{2026}", Quiet { height: 30.0, still: r.still }, .Allow(one.category))
+    } else if one.action is .Some(a) && one.locked.is_none() {
+        if r.works {
+            v.row("works", ui.Box { w: .Fixed { pt: 60.0 }, h: .Hug, align: .Center }) { mut v => film.label(mut v, "text", "Working", film.GROUND) }
+        } else {
+            lined(mut v, "act", a.command(), Quiet { height: 30.0, still: r.still, enabled: !r.waits }, .Act { id: one.id() })
+        }
+    }
+    v.end(move g)
+    if boxed && one.selectable() { v.on_click(move tick) }
+    if boxed { v.describe_switch(one.chosen && one.selectable()) }
+    v.describe_label(r.title)
+    v.on_right_click(.RowMenu { path: one.path.clone(), skip: r.skip })
+}

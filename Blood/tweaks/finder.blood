@@ -1,0 +1,207 @@
+/// What Perch does for Finder outside of the keys: names that never run into another file, the texts sent
+/// to Finder's scripting, requests of the New File menu, and the folders of windows that were closed.
+namespace tweaks
+
+/// Text between double quotes in a script. A line break is written as `\n`, so a script stays on its lines.
+pub fn script_quoted(text: str) -> str {
+    let out = std.text.replace(std.text.replace(text, "\\", "\\\\"), "\"", "\\\"")
+    "\"${std.text.replace(std.text.replace(out, "\n", "\\n"), "\r", "\\r")}\""
+}
+
+pub fn ensure_window_script() -> str { "tell application \"Finder\"\nif (count of Finder windows) = 0 then make new Finder window\nactivate\nend tell" }
+pub fn close_all_script() -> str { "tell application \"Finder\" to close every window" }
+pub fn selection_script() -> str {
+    "tell application \"Finder\"\n    set out to \"\"\n    repeat with one in (selection as alias list)\n        set out to out & POSIX path of one & linefeed\n    end repeat\n    return out\nend tell"
+}
+pub fn invert_script() -> str {
+    "tell application \"Finder\"\n    if (count of Finder windows) = 0 then return\n    set chosen to selection as alias list\n    set others to {}\n    repeat with one in (every item of (target of front Finder window) as alias list)\n        if chosen does not contain (contents of one) then set end of others to (contents of one)\n    end repeat\n    select others\nend tell"
+}
+/// The folder where Finder would put something new.
+pub fn folder_script() -> str { "tell application \"Finder\" to return POSIX path of (insertion location as alias)" }
+pub fn select_script(path: str) -> str { "tell application \"Finder\"\nselect (POSIX file ${script_quoted(path)} as alias)\nend tell" }
+/// Every window of Finder with its number and its folder.
+pub fn windows_script() -> str {
+    "tell application \"Finder\"\n    set out to \"\"\n    repeat with one in (every Finder window)\n        try\n            set out to out & (id of one) & tab & (POSIX path of (target of one as alias)) & linefeed\n        end try\n    end repeat\n    return out\nend tell"
+}
+pub fn open_window_script(path: str) -> str { "tell application \"Finder\"\nactivate\nmake new Finder window to (POSIX file ${script_quoted(path)} as alias)\nend tell" }
+
+/// The files in an answer of `selection_script`.
+pub fn paths_in(answer: str) -> Vec<str> { [line.clone() for line in answer.split("\n") if line.starts_with("/")] }
+
+/// The last part of a path.
+pub fn name_of(path: str) -> str {
+    let parts = [p.clone() for p in path.split("/") if p != ""]
+    if parts.is_empty() { "/" } else { parts[parts.len() - 1].clone() }
+}
+
+/// A name without its ending, and the ending with its dot. A dot at the start is no ending.
+pub fn split_name(name: str) -> (str, str) {
+    let at = 0u64
+    for i: u64 in 1..name.len() { if name[i..i + 1] == "." { at = i } }
+    if at == 0 || at + 1 == name.len() || name[at..].contains(" ") { return (name.clone(), "") }
+    (name[..at].clone(), name[at..].clone())
+}
+
+/// What is already in the folders, for the one who looks for a free name.
+pub shareable service Places { fn exists(path: str) -> bool }
+
+/// `name` in this folder, or with a number when something is already there. `mark` ends the last name that is
+/// tried. Who writes still has to refuse to write over a file that came in between.
+pub fn free_path(folder: str, name: str, mark: str) -> str needs { Places } {
+    let base = if folder.ends_with("/") { folder.clone() } else { "$folder/" }
+    if !Places.exists("$base$name") { return "$base$name" }
+    let (stem, ending) = split_name(name)
+    for number in 2..1000 {
+        let next = "$base$stem $number$ending"
+        if !Places.exists(next) { return next }
+    }
+    "$base$stem $mark$ending"
+}
+
+/// `1 item`, `3 items`.
+pub fn items(count: u64) -> str { if count == 1 { "1 item" } else { "$count items" } }
+
+/// The line over the folder picker of Move To and Copy To.
+pub fn move_message(copy: bool, paths: [str]) -> str {
+    "${if copy { "Copy" } else { "Move" }} ${if paths.len() == 1 { name_of(paths[0]) } else { items(paths.len()) }}"
+}
+
+// MARK: Paste as a file
+
+/// The name of a file made from text on the clipboard.
+pub fn text_file_name(text: str) -> str { if looks_like_markdown(text) { "Pasted Text.md" } else { "Pasted Text.txt" } }
+
+fn looks_like_markdown(text: str) -> bool {
+    if text.contains("](") { return true }
+    let seen: i64 = 0
+    for line in std.text.replace(std.text.replace(text, "\r\n", "\n"), "\r", "\n").split("\n") {
+        if line == "" { continue }
+        if seen >= 40 { return false }
+        seen += 1
+        if ["# ", "## ", "- ", "* ", "```"].any({ start => line.starts_with(start) }) { return true }
+    }
+    false
+}
+
+// MARK: New File
+
+pub const EXTENSION: str = "dev.perch.Perch.FinderSync"
+/// The name under which the extension tells what was chosen in its menu.
+pub const NEW_FILE_REQUEST: str = "dev.perch.Perch.newFile"
+
+@derive(Eq, Show)
+pub struct FileKind { pub id: str, pub ending: str, pub content: str }
+
+/// The only kinds there are. The request names one of them; it never carries a file name or content of its own.
+priv fn file_kinds() -> Vec<FileKind> {
+    [
+        FileKind { id: "txt", ending: ".txt", content: "" }
+        FileKind { id: "md", ending: ".md", content: "" }
+        FileKind { id: "swift", ending: ".swift", content: "import Foundation\n\n" }
+        FileKind { id: "py", ending: ".py", content: "#!/usr/bin/env python3\n\n" }
+        FileKind { id: "empty", ending: "", content: "" }
+    ]
+}
+
+/// A file to make in a folder.
+@derive(Eq, Show)
+pub struct NewFile { pub kind: FileKind, pub folder: str }
+
+/// What the New File menu asked for. Any app can send such a request, so it is held to what the menu can
+/// ask: one of the fixed kinds, in a folder given by its whole path.
+pub fn new_file_of(text: str) -> Option<NewFile> {
+    if std.text.grapheme_count(text) >= 4096 { return .None }
+    let bar = std.text.find_sub_in(text, 0, text.len(), "|")?
+    let id = text[..bar]
+    let kind = file_kinds().find({ k => k.id == id })?
+    let folder = text[bar + 1..]
+    if !folder.starts_with("/") || has_control(folder) { return .None }
+    .Some(NewFile { kind: kind.clone(), folder: plain_path(folder) })
+}
+
+/// Characters that are not seen, such as a line break or a mark that turns the direction of writing.
+priv fn has_control(text: str) -> bool {
+    let at = 0u64
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        let n: u32 = next.c
+        if n < 0x20 || n >= 0x7F && n < 0xA0 || n == 0xAD || n == 0x61C || n == 0x180E || n == 0xFEFF { return true }
+        if n >= 0x200B && n <= 0x200F || n >= 0x202A && n <= 0x202E || n >= 0x2060 && n <= 0x206F { return true }
+        if n >= 0x600 && n <= 0x605 || n == 0x6DD || n == 0x70F || n >= 0xFFF9 && n <= 0xFFFB || n >= 0xE0001 && n <= 0xE007F { return true }
+        at += next.len
+    }
+    false
+}
+
+/// A whole path without `.`, `..` and doubled slashes.
+pub fn plain_path(path: str) -> str {
+    let out: Vec<str> = []
+    for part in path.split("/") {
+        if part == "" || part == "." { continue }
+        if part == ".." { let _ = out.pop() catch { _ => "" } } else { out.push(part.clone()) }
+    }
+    "/${std.text.join(out, "/")}"
+}
+
+/// How often the menu asked lately.
+@derive(Eq, Show)
+pub struct Requests { priv times: Vec<f64> = [] }
+
+/// Seconds since a button or a key was used, at most, for a request to come from the menu.
+pub const MENU_REST: f64 = 2.0
+
+/// Lets at most five requests through in ten seconds.
+pub fn Requests.lets_in(mut r: Requests, now: f64) -> bool {
+    r.times = [t for t in r.times if now - t < 10.0 && now >= t]
+    if r.times.len() >= 5 { return false }
+    r.times.push(now)
+    true
+}
+
+/// The name of a new file: "Untitled", then with a number. None when none is free.
+pub fn untitled(folder: str, kind: FileKind) -> Option<str> needs { Places } {
+    let base = if folder == "/" { "" } else { folder }
+    for number in 1..500 {
+        let path = if number == 1 { "$base/Untitled${kind.ending}" } else { "$base/Untitled $number${kind.ending}" }
+        if !Places.exists(path) { return .Some(path) }
+    }
+    .None
+}
+
+/// What macOS says about the extension.
+@derive(Copy, Eq, Show)
+pub enum Extension { Unknown, On, Off, Missing }
+
+/// From the answer of `pluginkit -m -i`.
+pub fn extension_in(listing: str) -> Extension {
+    let .Some(line) = listing.split("\n").find({ l => l.contains(EXTENSION) }) else { return .Missing }
+    if line.trim().starts_with("+") { .On } else { .Off }
+}
+
+// MARK: Closed windows
+
+/// The folders of Finder's windows, and of those that were closed, the last one at the end.
+@derive(Eq, Show)
+pub struct Closed {
+    priv known: Vec<(str, str)> = []
+    priv folders: Vec<str> = []
+}
+
+/// A new answer of `windows_script`.
+pub fn Closed.sample(mut c: Closed, answer: str) {
+    let now: Vec<(str, str)> = []
+    for line in answer.split("\n") {
+        let .Some(at) = std.text.find_sub_in(line, 0, line.len(), "\t") else { continue }
+        if at > 0 && at + 1 < line.len() { now.push((line[..at].clone(), line[at + 1..].clone())) }
+    }
+    for (id, path) in c.known.clone() {
+        if now.any({ x => x.0 == id }) { continue }
+        c.folders = [f.clone() for f in c.folders if f != path]
+        c.folders.push(path.clone())
+    }
+    while c.folders.len() > 20 { let _ = c.folders.remove(0) catch { _ => "" } }
+    c.known = now.clone()
+}
+
+/// The folder of the window that was closed last. It may be gone by now.
+pub fn Closed.take(mut c: Closed) -> Option<str> { .Some(c.folders.pop() catch { _ => return .None }) }

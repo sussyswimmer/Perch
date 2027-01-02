@@ -1,0 +1,24 @@
+/// Made-up switches for pictures.
+namespace toolbox
+
+pub fn Beside.demo() -> Beside { Beside {
+    keyboard: launcher.Keyboard.us()
+    waiting: true
+    groups: [
+        Group { id: "tool.windows", title: "Window Fixes", switches: [
+            Switch { id: "tool.greenZoom", title: "Green button fills the screen", symbol: "arrow.up.left.and.arrow.down.right", on: true }
+            Switch { id: "tool.quitLast", title: "Quit an app with its last window", symbol: "xmark.square.fill" }
+        ] }
+        Group { id: "tool.files", title: "Clipboard and Files", switches: [
+            Switch { id: "tool.clearClipboard", title: "Empty the clipboard after a while", symbol: "timer" }
+            Switch { id: "tool.clearOnLock", title: "Also empty it when the Mac sleeps or locks", symbol: "lock.fill", can: false }
+        ] }
+        Group { id: "tool.system", title: "System", switches: [
+            Switch { id: "tool.calendarWeeks", title: "Week numbers in Calendar", symbol: "calendar" }
+        ] }
+        Group { id: "tool.keys", title: "Tools on a Key", switches: [
+            Switch { id: "tool.colorKey", title: "Key for the color picker", symbol: "eyedropper.halffull", on: true }
+            Switch { id: "tool.translateKey", title: "Key to capture and translate", on: true }
+        ] }
+    ]
+} }

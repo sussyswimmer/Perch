@@ -1,0 +1,68 @@
+/// The page "tools" of the settings. Its rows about windows, files and the screen belong to the features
+/// that do the work, so the page leaves their places to `part`.
+namespace toolbox
+
+/// What others put on the page, each in its place.
+@derive(Copy, Eq, Show)
+pub enum Part {
+    /// The rows of the card "Windows".
+    WindowRows
+    /// The cards after it: the buttons of windows, moving them, and the apps to leave alone.
+    WindowCards
+    /// The row under the time after which the clipboard is emptied. Only while it is emptied at all.
+    LockRow
+    /// The row about the clipboard of other devices.
+    DevicesRow
+    /// The cards about AirDrop and Downloads.
+    FileCards
+    /// The rows with the keys that read the screen.
+    ScreenRows
+}
+
+priv const MINUTES: film.Scale = film.Scale { min: 1.0, max: 60.0 }
+
+/// `turn` is the click on a switch of the settings, `keys` the row that records the key of a tool.
+/// `bluetooth` says whether this macOS lets Perch switch Bluetooth.
+pub fn pane<M: std.Storable>(p: prefs.Table, bluetooth: bool, mut v: ui.View<M>, wrap: |move Msg| -> M, turn: |str, bool| -> M, keys: |str, str, mut ui.View<M>| -> (), part: |Part, mut ui.View<M>| -> ()) {
+    film.form(mut v, "tools") { mut v =>
+        film.card(mut v, "windows", "Windows") { mut v => part(.WindowRows, mut v) }
+        part(.WindowCards, mut v)
+        film.card(mut v, "clipboard and files", "Clipboard and Files") { mut v =>
+            flag(mut v, "tool.pastePlain", "Paste as plain text", prefs.FILES_PASTE_PLAIN, p, turn)
+            if p.flag(prefs.FILES_PASTE_PLAIN) { keys("pastePlain", "Key that pastes plain text", mut v) }
+            flag(mut v, "tool.cleanURL", "Take tracking out of copied links", prefs.FILES_CLEAN_URL, p, turn)
+            flag(mut v, "tool.clearClipboard", "Empty the clipboard after a while", prefs.FILES_CLEAR_CLIPBOARD, p, turn)
+            if p.flag(prefs.FILES_CLEAR_CLIPBOARD) {
+                let after = p.number(prefs.FILES_CLEAR_AFTER)
+                film.slider_row(mut v, "after", "Empty it after", "", after, minutes(after), MINUTES, { x => wrap(.Set(prefs.number(prefs.FILES_CLEAR_AFTER, x))) })
+                part(.LockRow, mut v)
+            }
+            part(.DevicesRow, mut v)
+            flag(mut v, "tool.dmgInstall", "Offer to install downloaded disk images", prefs.FILES_DMG_INSTALL, p, turn)
+            if p.flag(prefs.FILES_DMG_INSTALL) {
+                let trash = p.flag(prefs.FILES_DMG_TRASH)
+                film.toggle_row(mut v, "trash", "Move the image to the Trash after installing", "", trash, wrap(.Set(prefs.turn(prefs.FILES_DMG_TRASH, !trash))))
+            }
+        }
+        part(.FileCards, mut v)
+        film.card(mut v, "on a key", "Tools on a Key") { mut v =>
+            flag(mut v, "tool.colorKey", "Key for the color picker", prefs.TOOLS_COLOR_KEY, p, turn)
+            if p.flag(prefs.TOOLS_COLOR_KEY) { keys("color", "Key for the color picker", mut v) }
+            flag(mut v, "tool.cameraKey", "Key for the camera mirror", prefs.TOOLS_CAMERA_KEY, p, turn)
+            if p.flag(prefs.TOOLS_CAMERA_KEY) { keys("camera", "Key for the camera mirror", mut v) }
+            part(.ScreenRows, mut v)
+        }
+        film.card(mut v, "energy", "Energy") { mut v =>
+            flag(mut v, "tool.awakeDisplay", "Keep Awake holds the display on", prefs.AWAKE_DISPLAY, p, turn)
+            flag(mut v, "tool.bluetoothSleep", "Bluetooth off while the Mac sleeps", prefs.ENERGY_BLUETOOTH_SLEEP, p, turn)
+            if !bluetooth { film.plain_row(mut v, "no bluetooth") { mut v => film.status_line(mut v, "why", "exclamationmark.triangle.fill", "Not supported on this macOS") } }
+        }
+    }
+}
+
+priv fn minutes(x: f64) -> str { "${x.to_i64()} min" }
+
+priv fn flag<M: std.Storable>(mut v: ui.View<M>, id: str, title: str, flag: prefs.Flag, p: prefs.Table, turn: |str, bool| -> M) {
+    let is_on = p.flag(flag)
+    film.toggle_row(mut v, id, title, "", is_on, turn(id, !is_on))
+}

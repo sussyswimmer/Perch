@@ -1,0 +1,102 @@
+/// On a Mac, and only what reads. Nothing here moves a file, quits an app or asks a server: that is looked
+/// at by hand, with a file of one's own.
+namespace sweeper_mac
+
+test "what macOS hides is told apart by what it shows" {
+    let all: Vec<str> = ["/a/Shown", "/a/.dot", "/a/usr", "/a/Library"]
+    assert unseen(all, ["/a/Shown"]) == ["usr", "Library"]
+    assert unseen(all, all).is_empty() && unseen([], all).is_empty()
+}
+
+@target(os: "macos")
+test "the Mac answers what the rules ask" {
+    provide { Calls, std.sys.Process = std.sys.SystemProcess } {
+        let names = size_names()
+        assert names.taken.is_some() && names.bare.is_some()
+        provide { OnThisMac(names) } {
+            assert cleaner.Mac.home().starts_with("/") && cleaner.Mac.home().len() > 1
+            assert cleaner.Mac.home_of("root") == .Some("/var/root")
+            assert cleaner.Mac.home_of("nobody-of-this-name") is .None
+            assert cleaner.Mac.app_for("com.apple.finder") is .Some(path) && path.ends_with("/Finder.app")
+            assert cleaner.Mac.app_for("none.such.app") is .None && cleaner.Mac.apps_for("none.such.app").is_empty()
+            assert cleaner.Mac.can_run("/bin/ls") && !cleaner.Mac.can_run("/etc/hosts") && !cleaner.Mac.can_run("/none")
+            assert cleaner.Mac.signer("/System/Library/CoreServices/Finder.app").team is .None
+            assert cleaner.Mac.space("/") is .Some(s) && s.total > 0 && s.available > 0 && s.available <= s.total
+        }
+    }
+}
+
+@target(os: "macos")
+test "the room of a file is what macOS tells, and a file that is gone takes none" {
+    provide { Calls, std.sys.Process = std.sys.SystemProcess } {
+        let names = size_names()
+        let list = "/System/Library/CoreServices/SystemVersion.plist"
+        assert room_of(list, names) == mac_system.size_on_disk(list, { || false })
+        assert room_of("/none/such/file", names) == 0
+        assert room_of(list, SizeNames { taken: .None, bare: .None }) == 0
+    }
+}
+
+@target(os: "macos")
+test "the folders that macOS hides in the root are told, and the shown ones are not" {
+    provide { Calls, std.sys.Process = std.sys.SystemProcess } {
+        provide { OnThisMac(size_names()) } {
+            let hidden = cleaner.Mac.hidden("/")
+            assert hidden.contains("usr") && hidden.contains("bin") && !hidden.contains("Applications")
+            assert cleaner.Mac.hidden("/none/such/folder").is_empty()
+        }
+    }
+}
+
+/// A name with blanks and marks stays one word: no shell reads it.
+@target(os: "macos")
+test "a program gets each word as it is" {
+    provide { Calls, std.sys.Process = std.sys.SystemProcess } {
+        provide { OnThisMac(size_names()) } {
+            let ran = cleaner.Mac.run("/bin/echo", ["a  b; exit 3", "$$HOME"])
+            assert ran.status == 0 && ran.output == "a  b; exit 3 $$HOME\n"
+            assert cleaner.Mac.run("/usr/bin/false", []).status == 1
+            assert cleaner.Mac.run("/none/such/program", []).status == -1
+        }
+    }
+}
+
+@target(os: "macos")
+test "the day of the weekly look is kept as a date" {
+    provide { Calls, std.sys.Process = std.sys.SystemProcess } {
+        provide { WithThisMac } {
+            mac.pooled() { mac.save(mac.defaults(), WEEKLY_CHECKED, .None) }
+            assert sweeper.Tools.weekly() is .None
+            sweeper.Tools.keep_weekly(1_700_000_000.0)
+            assert sweeper.Tools.weekly() == .Some(1_700_000_000.0)
+            // Anything else under the name counts as never.
+            mac.pooled() { mac.save(mac.defaults(), WEEKLY_CHECKED, mac.ns("yesterday")) }
+            assert sweeper.Tools.weekly() is .None
+            mac.pooled() { mac.save(mac.defaults(), WEEKLY_CHECKED, .None) }
+            assert sweeper.Tools.macos().0 >= 11 && sweeper.Tools.made_up() is .None
+            assert sweeper.Tools.order("App 2", "App 10") == .Less
+        }
+    }
+}
+
+/// No address here leaves the Mac: one is none, and at the other nobody listens.
+@target(os: "macos")
+test "a question without an answer counts as none, and the others go on" {
+    provide { Calls, std.sys.Process = std.sys.SystemProcess } {
+        let answers = read_all(["no address", "http://127.0.0.1:1/appcast.xml", ""])
+        assert answers.len() == 3
+        for a in answers { assert a.status == 0 && a.body.is_empty() }
+        assert read_all([]).is_empty()
+    }
+}
+
+priv layer WithPictures = { Calls, mac_screen.Work }
+
+@target(os: "macos")
+test "an icon is made grey, and a drawing that is not there is told" {
+    provide { WithPictures, std.sys.Fs = std.sys.SystemFs, std.sys.Process = std.sys.SystemProcess } {
+        assert grey_icon("/System/Library/CoreServices/Finder.app") is .Some(p) && p.is_sound() && p.width == ICON_SIDE
+        // The test program has no drawings in its bundle.
+        assert drawing("none-such") is .None
+    }
+}

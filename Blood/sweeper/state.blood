@@ -1,0 +1,253 @@
+/// What the cleaner's window holds, what can happen to it, and what it wants done.
+namespace sweeper
+
+/// "Check for app updates every week". Its switch stands with the other updates.
+pub const WEEKLY_UPDATES: prefs.Flag = prefs.Flag { key: "cleaner.weeklyUpdates", fallback: false }
+
+/// Rules that run side by side, and apps that are measured side by side.
+pub const LANES: u64 = 4
+const SIZE_LANES: u64 = 3
+/// Apps measured in one go.
+const SIZES_AT_ONCE: u64 = 4
+
+/// What a question in the window is about, and so what its yes moves.
+@derive(Eq, Show)
+pub enum What {
+    Cleanup
+    App { app: cleaner.AppEntry, reset: bool }
+    Orphans
+}
+
+/// The question before anything moves. Only its "Move to Trash" acts, and it moves these rows and no
+/// others.
+@derive(Eq, Show)
+pub struct Sheet { pub what: What, pub rows: Vec<cleaner.Item>, pub question: cleaner.Question }
+
+/// A group of rows that was opened or closed by hand.
+@derive(Copy, Eq, Show)
+pub struct Fold { pub category: cleaner.Category, pub open: bool }
+
+/// The scan under way: the rules that wait, and how many run.
+pub struct Hunt {
+    pub ticket: u64 = 0
+    pub index: cleaner.AppIndex = cleaner.AppIndex {}
+    pub waiting: Vec<cleaner.Category> = []
+    pub running: u64 = 0
+}
+
+/// The apps that wait to be measured.
+pub struct Measure { pub ticket: u64 = 0, pub waiting: Vec<str> = [], pub running: u64 = 0 }
+
+pub struct State {
+    pub open: bool = false
+    /// The Mac half has given the window its look.
+    pub dressed: bool = false
+    pub module: cleaner.Module = cleaner.Module.Cleanup
+    pub cleanup: cleaner.Cleanup = cleaner.Cleanup {}
+    /// The groups are shown instead of the summary.
+    pub reviewing: bool = false
+    pub folds: Vec<Fold> = []
+    pub center: cleaner.Center
+    pub updater: updates.AppUpdater = updates.AppUpdater {}
+    pub sheet: Option<Sheet> = Option.None
+    /// The rows for the question are being looked at.
+    pub asking: bool = false
+    pub brew: Option<str> = Option.None
+    pub space: Option<cleaner.Space> = Option.None
+    /// Full Disk Access, once it was read.
+    pub access: Option<bool> = Option.None
+    /// The installed apps of the last scan of them, so that the parts of an app need no second look.
+    pub index: Option<cleaner.AppIndex> = Option.None
+    pub hunt: Hunt = Hunt {}
+    pub measure: Measure = Measure {}
+    /// The weekly look is switched on, and its first look since then is still to come.
+    pub weekly: bool = false
+    pub weekly_soon: bool = false
+    /// The settings show the cleaner's card.
+    pub pane: bool = false
+    /// The pictures the Mac half made, while the window or the card is there.
+    pub held: Vec<Plate> = []
+}
+
+/// A picture the Mac half made and holds under a number: a section's drawing, or an app's icon in grey.
+@derive(Eq, Show)
+pub struct Plate { pub name: str, pub held: world.Held }
+
+pub fn State.new() -> State { State { center: empty_center() } }
+
+/// The applications before anything was read. `cleaner` makes only a filled one for others, so that one is
+/// emptied.
+fn empty_center() -> cleaner.Center {
+    let c = cleaner.demo_center(std.time.Timestamp { ns: 0 })
+    c.apps = []
+    c.orphans = []
+    c.scanned_at = .None
+    c.selected = .None
+    c.parts = []
+    c
+}
+
+pub enum Msg {
+    News(world.News)
+    /// Opens the window, in a section or in the one it was left in.
+    Show(Option<cleaner.Module>)
+    ShowApps
+    ShowUpdates
+    Close
+    Dressed
+    /// The window is taken by its upper edge.
+    Carry
+    Held(Plate)
+    /// Nothing but the words that say how long ago something was.
+    Tick
+    DiskTick
+    WeeklyTick
+
+    Pick(cleaner.Module)
+    Back
+    Scan
+    Stop
+    Review
+    Open(cleaner.Opens)
+    Fold(Fold)
+    TickRows { ids: Vec<str>, on: bool }
+    AskMove
+    Act { id: str }
+    ActYes(cleaner.Item)
+    Allow(cleaner.Category)
+    RowMenu { path: str, skip: bool }
+    Skip { path: str }
+    Reveal { path: str }
+    Copy { text: str }
+    /// The answers to the question in the window.
+    Yes
+    No
+
+    Tab(cleaner.AppsTab)
+    Query(str)
+    FilterMenu
+    Filter(cleaner.AppFilter)
+    Choose { path: str }
+    Quit
+    Uninstall { reset: bool }
+    Brew
+    BrewYes { app: cleaner.AppEntry, command: cleaner.Command }
+    TickPart { id: str, on: bool }
+    TickOrphans { ids: Vec<str>, on: bool }
+    AskOrphans
+    /// An app was let go over the window.
+    Drop { path: str }
+
+    Check
+    Update { path: str }
+    UpdateAll
+    UpgradeYes(updates.Upgrade)
+    UpdateMenu { path: str }
+
+    /// The card in the settings came into sight or left it.
+    PaneShown(bool)
+    OpenAccess
+    /// The lines of "Places Perch Cleaner Skips".
+    Places { text: str }
+
+    /// What the work found.
+    Facts { brew: Option<str>, access: bool }
+    Disk(Option<cleaner.Space>)
+    Running(Vec<str>)
+    Indexed { ticket: u64, index: cleaner.AppIndex }
+    Found { ticket: u64, category: cleaner.Category, rows: Option<Vec<cleaner.Item>> }
+    Listed { ticket: u64, apps: Vec<cleaner.AppEntry>, index: cleaner.AppIndex }
+    Orphaned { ticket: u64, rows: Vec<cleaner.Item> }
+    Sized { ticket: u64, sizes: Vec<(str, i64)> }
+    Parts { path: str, rows: Vec<cleaner.Item>, index: cleaner.AppIndex }
+    Asked(Sheet)
+    /// There is nothing to ask about. `note` says why, and `gone` that the app is not there any more.
+    NotAsked { what: What, note: Option<str>, gone: bool }
+    Moved(cleaner.Moved)
+    AppMoved { app: cleaner.AppEntry, outcome: cleaner.Outcome }
+    /// The app was opened after the question was asked, so nothing moved.
+    AppOpened { app: cleaner.AppEntry }
+    OrphansMoved { gone: Vec<str>, result: cleaner.Moved }
+    Acted { row: cleaner.Item, said: str }
+    Zapped { app: cleaner.AppEntry, status: i64, gone: bool }
+    Dropped { app: Option<cleaner.AppEntry>, note: Option<str> }
+    Skipped { path: str, from: str, text: str }
+    Access { category: Option<cleaner.Category>, granted: bool }
+    WeeklyRead { last: Option<f64> }
+    Checked { ticket: i64, found: Vec<updates.AppUpdate> }
+    Upgraded { asked: updates.Upgrade, status: i64 }
+}
+
+pub enum Ask {
+    Shared(world.Ask)
+    Menu(Vec<film.Entry<Msg>>)
+    Question(film.Question<Msg>)
+    /// Work that is short, done in the order it was asked for.
+    Do(Order)
+    /// Work that can take long and may run beside other work.
+    Long(Order)
+    /// The scan of the cleanup stops as soon as it can.
+    Halt
+    /// Puts the window in front of the others and gives it the keys.
+    Front
+    /// The window follows the pointer until the button is let go.
+    Carry
+}
+
+/// A piece of work, with the skip list and the time it was given at.
+pub struct Order {
+    pub errand: Errand
+    pub ignored: str
+    pub now: f64
+    pub marks: cleaner.Marks
+}
+
+pub enum Errand {
+    Facts
+    Disk
+    Running
+    Index { ticket: u64 }
+    Rule { ticket: u64, category: cleaner.Category, index: cleaner.AppIndex }
+    Apps { ticket: u64 }
+    Orphans { ticket: u64, index: cleaner.AppIndex }
+    Sizes { ticket: u64, paths: Vec<str> }
+    Parts { app: cleaner.AppEntry, index: Option<cleaner.AppIndex> }
+    /// Gets a question ready. Nothing moves.
+    AskRows { what: What, rows: Vec<cleaner.Item> }
+    AskApp { app: cleaner.AppEntry, parts: Vec<cleaner.Item>, reset: bool }
+    /// The three that move files. Each comes only from the yes of its question.
+    Move { rows: Vec<cleaner.Item> }
+    MoveApp { app: cleaner.AppEntry, rows: Vec<cleaner.Item>, reset: bool }
+    MoveOrphans { rows: Vec<cleaner.Item> }
+    Act { row: cleaner.Item }
+    Zap { app: cleaner.AppEntry, command: cleaner.Command }
+    Quit { bundle_id: str }
+    Look { path: str, apps: Vec<cleaner.AppEntry> }
+    Skip { path: str }
+    Access { category: Option<cleaner.Category> }
+    ReadWeekly
+    KeepWeekly
+    Check { ticket: i64, apps: Vec<cleaner.AppEntry> }
+    Upgrade { asked: updates.Upgrade, brew: str }
+}
+
+/// The rows of one kind, in their order.
+pub fn State.rows_of(s: State, category: cleaner.Category) -> Vec<cleaner.Item> { [r.clone() for r in s.cleanup.scan.items if r.category == category] }
+
+pub fn stamp(seconds: f64) -> std.time.Timestamp { std.time.Timestamp { ns: (seconds * 1_000_000_000.0).to_i64() } }
+
+pub fn seconds_of(at: std.time.Timestamp) -> f64 { at.ns.to_f64() / 1_000_000_000.0 }
+
+pub fn marks_of(w: world.World) -> cleaner.Marks { cleaner.Marks { point: w.here.numbers.decimal.clone(), group: w.here.numbers.grouping.clone() } }
+
+/// True while a repeated message changes nothing that is seen: the window is closed.
+pub fn State.is_quiet(s: State) -> bool { !s.open && !s.pane }
+
+pub fn State.is_folded(s: State, category: cleaner.Category, rows: u64) -> bool {
+    if s.folds.find({ f => f.category == category }) is .Some(f) { !f.open } else { rows > 12 }
+}
+
+/// What the Updates tab knows, for the summary and the tabs.
+pub fn State.seen(s: State) -> cleaner.UpdatesSeen {
+    cleaner.UpdatesSeen { count: s.updater.updates.len(), looked: s.updater.checked_at.is_some(), looking: s.updater.checking }
+}

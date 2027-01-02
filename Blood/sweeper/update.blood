@@ -1,0 +1,460 @@
+/// The rules of the cleaner's window. Nothing here reads or moves a file: that is asked for as an errand,
+/// and the errands that move files are asked for in one place only, `State.yes`.
+namespace sweeper
+
+pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .News(news) => s.hear(news, p, w, mut out)
+        .Show(section) => {
+            if section is .Some(m) { s.module = m }
+            s.show(p, w, mut out)
+        }
+        .ShowApps => {
+            s.module = .Applications
+            s.center.tab = .Apps
+            s.center.filter = .All
+            s.center.query = ""
+            s.center.reviewing = true
+            s.scan_apps_once(p, w, mut out)
+            s.show(p, w, mut out)
+        }
+        .ShowUpdates => {
+            s.module = .Applications
+            s.center.tab = .Updates
+            s.center.reviewing = true
+            s.scan_apps_once(p, w, mut out)
+            s.show(p, w, mut out)
+            s.check(false, p, w, mut out)
+        }
+        // A question that is open when its window goes is not answered: nothing moves.
+        .Close => {
+            s.open = false
+            s.dressed = false
+            s.sheet = .None
+            if s.is_quiet() { s.held = [] }
+        }
+        .Dressed => s.dressed = s.open
+        .Carry => out.push(.Carry)
+        // What comes after the window is gone has been let go of already.
+        .Held(plate) => if !s.is_quiet() {
+            s.held.retain({ h => h.name != plate.name })
+            s.held.push(move plate)
+        }
+        .Tick => {}
+        .DiskTick => if s.open { out.push(s.errand(.Disk, p, w)) }
+        .WeeklyTick => {
+            s.weekly_soon = false
+            if s.weekly { out.push(s.errand(.ReadWeekly, p, w)) }
+        }
+        .Pick(m) => s.module = m
+        .Back => if s.module == .Cleanup { s.reviewing = false } else { s.center.reviewing = false }
+        .Scan => if s.module == .Cleanup { s.scan(p, w, mut out) } else { s.scan_apps(p, w, mut out) }
+        .Stop => if s.cleanup.scan.scanning {
+            s.cleanup.scan.cancel()
+            s.hunt = Hunt {}
+            out.push(.Halt)
+        }
+        .Review => if s.module == .Cleanup { s.reviewing = true } else { s.center.filter = .All; s.center.query = ""; s.center.tab = .Apps; s.center.reviewing = true }
+        .Open(what) => s.open_line(what, p, w, mut out)
+        .Fold(f) => s.fold(f.category, f.open)
+        .TickRows { ids, on } => if !s.cleanup.moving { cleaner.tick(mut s.cleanup.scan.items, ids, on) }
+        .AskMove => {
+            let rows = cleaner.picked(s.cleanup.scan.items)
+            if s.cleanup.is_busy() || rows.is_empty() { return }
+            s.ask(.AskRows { what: .Cleanup, rows }, p, w, mut out)
+        }
+        .Act { id } => s.ask_action(id, mut out)
+        .ActYes(row) => if s.cleanup.action(row).is_some() && s.holds(row) {
+            s.cleanup.begin_action(row)
+            out.push(s.long(.Act { row }, p, w))
+        }
+        .Allow(category) => out.push(s.errand(.Access { category: .Some(category) }, p, w))
+        .RowMenu { path, skip } => {
+            let lines: Vec<film.Entry<Msg>> = []
+            if skip { lines.push(film.item("Always Skip This", .Skip { path: path.clone() })) }
+            lines.push(film.item("Show in Finder", .Reveal { path: path.clone() }))
+            lines.push(film.item("Copy Path", .Copy { text: path.clone() }))
+            out.push(.Menu(lines))
+        }
+        .Skip { path } => if !s.cleanup.moving {
+            s.cleanup.scan.leave_out(path)
+            out.push(s.errand(.Skip { path }, p, w))
+        }
+        .Reveal { path } => out.push(.Shared(.Reveal([path])))
+        .Copy { text } => out.push(.Shared(.Copy(text)))
+        .Yes => s.yes(p, w, mut out)
+        .No => s.sheet = .None
+        .Tab(t) => {
+            s.center.tab = t
+            if t == .Updates { s.check(false, p, w, mut out) }
+        }
+        .Query(text) => s.center.query = text
+        .FilterMenu => out.push(.Menu([film.checked(f.title(), f == s.center.filter, .Filter(f)) for f in cleaner.AppFilter.values()]))
+        .Filter(f) => s.center.filter = f
+        .Choose { path } => if !s.center.busy {
+            let app = s.center.apps.find({ a => cleaner.same(a.path, path) }) ?? return
+            s.choose(app.clone(), p, w, mut out)
+        }
+        .Quit => if s.center.selected is .Some(app) { out.push(s.errand(.Quit { bundle_id: app.bundle_id.clone() }, p, w)) }
+        .Uninstall { reset } => if s.center.selected is .Some(app) && !s.center.busy {
+            let (chosen, parts) = (app.clone(), s.center.parts.clone())
+            s.ask(.AskApp { app: chosen, parts, reset }, p, w, mut out)
+        }
+        .Brew => s.ask_brew(mut out)
+        .BrewYes { app, command } => if !s.center.busy && s.is_chosen(app.path) {
+            if s.center.is_open(app) { s.center.note = .Some("Quit ${app.name} first.") } else {
+                s.center.begin_move()
+                out.push(s.long(.Zap { app, command }, p, w))
+            }
+        }
+        .TickPart { id, on } => if !s.center.busy { s.center.tick_part(id, on) }
+        .TickOrphans { ids, on } => if !s.center.busy { cleaner.tick(mut s.center.orphans, ids, on) }
+        .AskOrphans => if s.center.review_orphans() is .Some(rows) { s.ask(.AskRows { what: .Orphans, rows }, p, w, mut out) }
+        .Drop { path } => if s.open && !s.center.busy && cleaner.ending(path) == "app" {
+            s.module = .Applications
+            out.push(s.errand(.Look { path, apps: s.center.apps.clone() }, p, w))
+        }
+        .Check => s.check(true, p, w, mut out)
+        .Update { path } => s.update_one(path, mut out)
+        .UpdateAll => s.ask_upgrade(s.updater.casks(), mut out)
+        .UpgradeYes(asked) => if !s.updater.busy && s.brew is .Some(brew) {
+            let program = brew.clone()
+            s.updater.begin_upgrade()
+            out.push(s.long(.Upgrade { asked, brew: program }, p, w))
+        }
+        .UpdateMenu { path } => out.push(.Menu([film.item("Show in Finder", .Reveal { path })]))
+        .PaneShown(on) => {
+            s.pane = on
+            if s.is_quiet() { s.held = [] }
+            if on { out.push(s.errand(.Access { category: .None }, p, w)) }
+        }
+        .OpenAccess => out.push(.Shared(.OpenAddress(cleaner.FULL_DISK_ACCESS_SETTINGS)))
+        .Places { text } => out.push(.Shared(.Set(prefs.word(prefs.CLEANUP_IGNORE, text))))
+        other => s.answer(move other, p, w, mut out)
+    }
+}
+
+/// What the work found.
+priv fn State.answer(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match move msg {
+        .Facts { brew, access } => {
+            s.brew = brew
+            s.access = .Some(access)
+        }
+        .Disk(space) => s.space = space
+        .Running(ids) => s.center.running = ids
+        .Indexed { ticket, index } => if ticket == s.hunt.ticket && s.cleanup.scan.scanning {
+            s.hunt.index = index
+            s.run_rules(p, w, mut out)
+        }
+        .Found { ticket, category, rows } => if ticket == s.hunt.ticket && s.cleanup.scan.scanning {
+            s.hunt.running -= 1
+            if rows is .Some(found) { s.cleanup.scan.take(category, found.clone(), ticket) }
+            s.run_rules(p, w, mut out)
+        }
+        .Listed { ticket, apps, index } => if ticket == s.measure.ticket && s.center.scanning {
+            s.index = .Some(index.clone())
+            s.center.take_apps(move apps, ticket)
+            out.push(s.long(.Orphans { ticket, index }, p, w))
+        }
+        .Orphaned { ticket, rows } => if ticket == s.measure.ticket && s.center.scanning {
+            s.center.take_orphans(move rows, ticket, stamp(w.now()))
+            s.measure.waiting = [a.path.clone() for a in s.center.apps]
+            s.run_sizes(p, w, mut out)
+        }
+        .Sized { ticket, sizes } => if ticket == s.measure.ticket && s.measure.running > 0 {
+            s.measure.running -= 1
+            for (path, bytes) in sizes { s.center.take_size(path, bytes, ticket) }
+            s.run_sizes(p, w, mut out)
+        }
+        .Parts { path, rows, index } => {
+            if s.index.is_none() { s.index = .Some(index) }
+            s.center.take_parts(path, move rows)
+        }
+        .Asked(sheet) => {
+            s.asking = false
+            if s.open && s.may_ask(sheet.what) { s.sheet = .Some(sheet) }
+        }
+        .NotAsked { what, note, gone } => {
+            s.asking = false
+            if what is .App { app, .. } && s.is_chosen(app.path) {
+                if gone { s.forget(app.path) }
+                if note is .Some(text) { s.center.note = .Some(text.clone()) }
+            }
+        }
+        .Moved(result) => {
+            let work = s.cleanup.end_move(result, marks_of(w))
+            s.hunt_for(work, p, w, mut out)
+            out.push(s.errand(.Disk, p, w))
+        }
+        .AppMoved { app, outcome } => {
+            if s.center.end_move(app, outcome, marks_of(w)) { s.find_parts(app, p, w, mut out) }
+            out.push(s.errand(.Disk, p, w))
+        }
+        .AppOpened { app } => {
+            s.center.busy = false
+            s.center.note = .Some("Quit ${app.name} first.")
+            out.push(s.errand(.Running, p, w))
+        }
+        .OrphansMoved { gone, result } => {
+            s.center.busy = false
+            s.center.orphans = [o.clone() for o in s.center.orphans if !gone.any({ id => cleaner.same(id, o.id()) })]
+            s.center.note = .Some(result.summary(marks_of(w)))
+            // The cleanup lists the same ones.
+            if s.cleanup.scan.scanned_at.is_some() {
+                let work = s.cleanup.scan.begin_again([.Leftovers])
+                s.hunt_for(work, p, w, mut out)
+            }
+            out.push(s.errand(.Disk, p, w))
+        }
+        .Acted { row, said } => {
+            let work = s.cleanup.end_action(row, said)
+            s.hunt_for(work, p, w, mut out)
+            out.push(s.errand(.Disk, p, w))
+        }
+        .Zapped { app, status, gone } => {
+            s.center.end_brew(app, status, gone)
+            out.push(s.errand(.Disk, p, w))
+        }
+        .Dropped { app, note } => {
+            s.center.reviewing = true
+            s.center.tab = .Apps
+            s.center.filter = .All
+            s.center.query = ""
+            if app is .Some(one) { s.choose(one.clone(), p, w, mut out) } else { s.center.choose(.None) }
+            s.center.note = note
+            s.scan_apps_once(p, w, mut out)
+        }
+        // The list can have been changed in the settings meanwhile. Then the path goes on what stands now.
+        .Skipped { path, from, text } => if p.word(prefs.CLEANUP_IGNORE) == from {
+            if text != from { out.push(.Shared(.Set(prefs.word(prefs.CLEANUP_IGNORE, text)))) }
+        } else { out.push(s.errand(.Skip { path }, p, w)) }
+        .Access { category, granted } => {
+            s.access = .Some(granted)
+            let id = category ?? return
+            if granted {
+                let work = s.cleanup.scan.begin_again([id])
+                s.hunt_for(work, p, w, mut out)
+            } else { out.push(.Question(access_question())) }
+        }
+        .WeeklyRead { last } => if s.updater.begin_weekly(s.weekly, last, w.now()) is .Some(ticket) {
+            out.push(s.errand(.KeepWeekly, p, w))
+            out.push(s.long(.Check { ticket, apps: s.center.apps.clone() }, p, w))
+        }
+        .Checked { ticket, found } => if s.updater.finish(ticket, found, w.now()) is .Some(n) {
+            out.push(.Shared(.Tell { source: "updates.apps", symbol: n.symbol.clone(), title: n.title.clone(), detail: n.detail.clone(), seconds: n.hold }))
+        }
+        .Upgraded { asked, status } => s.updater.finish_upgrade(asked, if status == 0 { 0 } else { 1 })
+        _ => {}
+    }
+}
+
+priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match news {
+        .Started | .Settings => {
+            let on = p.flag(WEEKLY_UPDATES)
+            if on && !s.weekly { s.weekly_soon = true }
+            if !on { s.weekly_soon = false }
+            s.weekly = on
+        }
+        // Which apps are open decides what may be taken away.
+        .Apps => if s.open { out.push(s.errand(.Running, p, w)) }
+        // The person may come back from the system's settings with the switch on.
+        .Front => if s.pane && s.access != .Some(true) { out.push(s.errand(.Access { category: .None }, p, w)) }
+        _ => {}
+    }
+}
+
+fn State.errand(s: State, move errand: Errand, p: prefs.Table, w: world.World) -> Ask { .Do(order(move errand, p, w)) }
+
+fn State.long(s: State, move errand: Errand, p: prefs.Table, w: world.World) -> Ask { .Long(order(move errand, p, w)) }
+
+fn order(move errand: Errand, p: prefs.Table, w: world.World) -> Order { Order { errand, ignored: p.word(prefs.CLEANUP_IGNORE), now: w.now(), marks: marks_of(w) } }
+
+priv fn State.show(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if !s.open {
+        s.open = true
+        if !w.demo { for one in [Errand.Facts, Errand.Disk, Errand.Running] { out.push(s.errand(one.clone(), p, w)) } }
+    }
+    out.push(.Front)
+}
+
+/// "Scan" and "Scan Again" of the cleanup.
+priv fn State.scan(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let work = s.cleanup.begin()
+    s.hunt_for(work, p, w, mut out)
+}
+
+/// Every scan begins with the installed apps: what belongs to one of them is not a leftover.
+priv fn State.hunt_for(mut s: State, work: Option<cleaner.Work>, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let .Some(found) = work else { return }
+    s.hunt = Hunt { ticket: found.ticket, waiting: [r.id for r in found.rules] }
+    out.push(s.long(.Index { ticket: found.ticket }, p, w))
+}
+
+/// Gives every free lane its next rule. When none is left and none runs, the scan is over.
+priv fn State.run_rules(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    while s.hunt.running < LANES && !s.hunt.waiting.is_empty() {
+        let category = s.hunt.waiting.remove(0) catch { _ => break }
+        s.hunt.running += 1
+        out.push(s.long(.Rule { ticket: s.hunt.ticket, category, index: s.hunt.index.clone() }, p, w))
+    }
+    if s.hunt.running == 0 { s.cleanup.scan.end(s.hunt.ticket, stamp(w.now())) }
+}
+
+priv fn State.scan_apps(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let ticket = s.center.begin() ?? return
+    s.measure = Measure { ticket }
+    out.push(s.long(.Apps { ticket }, p, w))
+}
+
+priv fn State.scan_apps_once(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) { if s.center.scanned_at.is_none() { s.scan_apps(p, w, mut out) } }
+
+priv fn State.run_sizes(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    while s.measure.running < SIZE_LANES && !s.measure.waiting.is_empty() {
+        let n = std.num.min(SIZES_AT_ONCE, s.measure.waiting.len())
+        let paths = s.measure.waiting[0..n].to_vec()
+        s.measure.waiting = s.measure.waiting[n..s.measure.waiting.len()].to_vec()
+        s.measure.running += 1
+        out.push(s.long(.Sizes { ticket: s.measure.ticket, paths }, p, w))
+    }
+    if s.measure.running == 0 { s.center.end(s.measure.ticket) }
+}
+
+/// A line of a summary was clicked.
+priv fn State.open_line(mut s: State, what: cleaner.Opens, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    match what {
+        .Group { category } => {
+            // The list begins at its top, so the groups before this one are closed to bring it into sight.
+            for c in cleaner.groups(s.cleanup.scan.items) { if c == category { break } else { s.fold(c, false) } }
+            s.fold(category, true)
+            s.reviewing = true
+        }
+        .Apps { filter } => {
+            s.center.tab = .Apps
+            s.center.filter = filter
+            s.center.query = ""
+            s.center.reviewing = true
+        }
+        .Tab { tab } => {
+            s.center.tab = tab
+            s.center.reviewing = true
+            if tab == .Updates { s.check(false, p, w, mut out) }
+        }
+    }
+}
+
+priv fn State.fold(mut s: State, category: cleaner.Category, open: bool) {
+    s.folds = [f for f in s.folds if f.category != category]
+    s.folds.push(Fold { category, open })
+}
+
+priv fn State.choose(mut s: State, app: cleaner.AppEntry, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    s.center.choose(.Some(app.clone()))
+    s.find_parts(app, p, w, mut out)
+}
+
+priv fn State.find_parts(mut s: State, app: cleaner.AppEntry, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    out.push(s.long(.Parts { app: app.clone(), index: s.index.clone() }, p, w))
+}
+
+priv fn State.is_chosen(s: State, path: str) -> bool { if s.center.selected is .Some(app) { cleaner.same(app.path, path) } else { false } }
+
+/// The app is gone without Perch's doing.
+priv fn State.forget(mut s: State, path: str) {
+    s.center.apps = [a.clone() for a in s.center.apps if !cleaner.same(a.path, path)]
+    s.center.choose(.None)
+}
+
+/// A row the person could have seen: still listed, with the same button.
+priv fn State.holds(s: State, row: cleaner.Item) -> bool { s.cleanup.scan.items.any({ r => r.id() == row.id() && r.action == row.action }) }
+
+/// Asks for the lines of a question. One at a time, and none over another.
+priv fn State.ask(mut s: State, move errand: Errand, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if s.asking || s.sheet.is_some() { return }
+    s.asking = true
+    out.push(s.errand(move errand, p, w))
+}
+
+/// Whether a question that is ready still fits what the window shows.
+priv fn State.may_ask(s: State, what: What) -> bool {
+    match what {
+        .Cleanup => !s.cleanup.is_busy()
+        .App { app, .. } => !s.center.busy && s.is_chosen(app.path)
+        .Orphans => !s.center.busy
+    }
+}
+
+/// "Move to Trash" in the question: the only way to the errands that move files. What goes is what the
+/// question listed.
+priv fn State.yes(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    let sheet = s.sheet.clone() ?? return
+    s.sheet = .None
+    if !s.may_ask(sheet.what) { return }
+    match sheet.what.clone() {
+        .Cleanup => {
+            s.cleanup.begin_move()
+            out.push(s.long(.Move { rows: sheet.rows.clone() }, p, w))
+        }
+        .App { app, reset } => {
+            s.center.begin_move()
+            out.push(s.long(.MoveApp { app, rows: sheet.rows.clone(), reset }, p, w))
+        }
+        .Orphans => {
+            s.center.begin_move()
+            out.push(s.long(.MoveOrphans { rows: sheet.rows.clone() }, p, w))
+        }
+    }
+}
+
+/// A row with a button: what it does can't be undone from the Trash, so macOS's own question comes first.
+priv fn State.ask_action(mut s: State, id: str, mut out: Vec<Ask>) {
+    let row = s.cleanup.scan.items.find({ r => r.id() == id }) ?? return
+    let action = s.cleanup.action(row) ?? return
+    out.push(.Question(warned(action.warning(), .ActYes(row.clone()))))
+}
+
+fn warned(warning: cleaner.Warning, move yes: Msg) -> film.Question<Msg> {
+    film.Question { title: warning.title.clone(), detail: warning.text.clone(), answers: [film.Answer { title: warning.button.clone(), msg: .Some(move yes) }, film.Answer { title: "Cancel" }] }
+}
+
+fn access_question() -> film.Question<Msg> {
+    film.Question {
+        title: "Perch needs Full Disk Access for this"
+        detail: "Perch reads iPhone backups, Mail downloads and other apps' folders only to measure them. Nothing leaves this Mac."
+        answers: [film.Answer { title: "Continue", msg: .Some(.OpenAccess) }, film.Answer { title: "Not Now" }]
+    }
+}
+
+/// A name that Homebrew would read as an option is no name.
+fn is_plain(name: str) -> bool { !name.is_empty() && !name.starts_with("-") }
+
+priv fn State.ask_brew(mut s: State, mut out: Vec<Ask>) {
+    let app = s.center.selected.clone() ?? return
+    if !is_plain(app.cask ?? "") { return }
+    let brew = s.brew.clone()
+    let (warning, command) = s.center.brew_question(app, brew) ?? return
+    out.push(.Question(warned(warning, .BrewYes { app, command })))
+}
+
+priv fn State.check(mut s: State, force: bool, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    if w.demo { return }
+    let ticket = s.updater.begin(force, w.now()) ?? return
+    out.push(s.long(.Check { ticket, apps: s.center.apps.clone() }, p, w))
+}
+
+priv fn State.update_one(mut s: State, path: str, mut out: Vec<Ask>) {
+    let one = (s.updater.updates.find({ u => u.path == path }) ?? return).clone()
+    match one.source {
+        // It offers its own update once it is open.
+        .Sparkle => out.push(.Shared(.OpenApp { path: one.path.clone(), bundle_id: "" }))
+        .AppStore => if one.store_page() is .Some(page) { out.push(.Shared(.OpenAddress(page))) }
+        .Homebrew => s.ask_upgrade([one], mut out)
+    }
+}
+
+priv fn State.ask_upgrade(mut s: State, list: [updates.AppUpdate], mut out: Vec<Ask>) {
+    if list.any({ u => !is_plain(u.cask ?? "") }) { return }
+    let asked = s.updater.upgrade(list, s.brew.is_some()) ?? return
+    out.push(.Question(film.Question { title: asked.title.clone(), detail: asked.text.clone(), answers: [film.Answer { title: asked.buttons[0].clone(), msg: .Some(.UpgradeYes(asked.clone())) }, film.Answer { title: asked.buttons[1].clone() }] }))
+}

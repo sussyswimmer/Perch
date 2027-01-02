@@ -1,0 +1,43 @@
+/// The wait of a copy that an update opened: the one it takes over from still runs, and both would write
+/// the same files. This comes before anything of the settings or the dock is read.
+namespace welcome_mac
+
+pub layer Arriving = { Loop, welcome.OwnLoops, std.sys.Clock }
+
+priv const LEFT: u32 = 1
+
+/// Waits until the copy this one takes over from has quit. It is asked again after 8 seconds and stopped
+/// after 15, and never anything but Perch itself. False when this copy is to end at once: another one
+/// runs by now. Without `--after-update` on the command line there is nothing to wait for.
+pub fn take_over(args: [str]) -> bool needs { Arriving } {
+    let .Some(before) = updates.previous(args, mac_system.own_pid()) else { return true }
+    wait_for(before)
+    !mac.pooled() { mac_menus.other_copy(before) }
+}
+
+priv fn wait_for(before: i32) needs { Arriving } {
+    let box = mac.Inbox.open() catch { _ => return }
+    mac.be_accessory()
+    let watch = mac_menus.watch_exit(before, LEFT, box)
+    let way = updates.Handover {}
+    let began = std.sys.Clock.now()
+    welcome.OwnLoops.wait(box.reader) {
+        while box.take() is .Some(_) {}
+        step_on(mut way, before, (std.sys.Clock.now() - began).to_f64() / 1e9)
+    }
+    if watch is .Some(w) { w.stop() }
+    box.close()
+}
+
+/// One look at the copy before this one. True when the wait is over.
+fn step_on(mut way: updates.Handover, before: i32, seconds: f64) -> bool needs { mac_menus.All, mac.Pool } {
+    mac.pooled() {
+        match way.step(seconds, mac_menus.is_perch(before)) {
+            .Wait => {}
+            .Ask => { let _ = mac_menus.stop_copy(before, false) }
+            .Stop => { let _ = mac_menus.stop_copy(before, true) }
+            .GoOn => return true
+        }
+        false
+    }
+}

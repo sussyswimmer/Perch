@@ -1,0 +1,25 @@
+/// The menu of a dock on another display.
+namespace berth
+
+fn bar_menu(l: layout.Layout, b: Berth) -> Vec<film.Entry<Msg>> {
+    let .Some(here) = l.on_display(b.key) else { return [] }
+    let kinds: Vec<film.Entry<Msg>> = []
+    for c in layout.Category.values() {
+        // A folder needs to be told which one.
+        let items = [film.item(k.info().title, Msg.Add { space: here.id.clone(), kind: k }) for k in layout.library() if k != .Folder && k.info().category == c]
+        kinds.push(.Sub { title: c.title(), items })
+    }
+    let spaces: Vec<film.Entry<Msg>> = []
+    for i in 0..l.spaces.len() {
+        let id = l.spaces[i].id
+        let note = if id == here.id { " (here now)" } else if i == l.current { " (on the main display)" } else { "" }
+        spaces.push(.Item(film.Item { title: "Space ${i + 1}${note}", msg: Msg.Show { space: id.clone(), key: b.key.clone() }, enabled: id != here.id }))
+    }
+    [
+        .Sub { title: "Add Widget", items: kinds }
+        .Sub { title: "Show Another Space Here", items: spaces }
+        film.item("Edit This Space on the Main Display", Msg.Bring { space: here.id.clone() })
+        .Line
+        film.item("Perch Settings…", Msg.Pass(.Settings { pane: "" }))
+    ]
+}

@@ -1,0 +1,283 @@
+/// The keys that Perch changes in Finder and in Safari, and a middle click on Finder's sidebar.
+///
+/// The tap has a thread of its own, and the whole Mac waits for its answer. So the rules first say what
+/// has to be looked up for an event, if anything, and decide when that is known. Without an answer every
+/// key stays what it was.
+namespace tweaks
+
+pub const FINDER: str = "com.apple.finder"
+pub const SAFARI: str = "com.apple.Safari"
+
+// The modifier bits of an event.
+pub const SHIFT: u64 = 0x20000
+pub const CONTROL: u64 = 0x40000
+pub const OPTION: u64 = 0x80000
+pub const COMMAND: u64 = 0x100000
+priv const HELD: u64 = 0x1E0000
+
+pub const KEY_RETURN: u16 = 36
+pub const KEY_ENTER: u16 = 76
+pub const KEY_DELETE: u16 = 51
+pub const KEY_ESCAPE: u16 = 53
+pub const KEY_DOWN: u16 = 125
+pub const KEY_UP: u16 = 126
+
+/// The keys that type these letters in the keyboard layout in use.
+@derive(Copy, Eq, Show)
+pub struct Letters {
+    pub c: u16 = 8
+    pub x: u16 = 7
+    pub v: u16 = 9
+    pub t: u16 = 17
+    pub q: u16 = 12
+    pub open: u16 = 33
+    pub close: u16 = 30
+}
+
+@derive(Copy, Eq, Show)
+pub struct KeyRules {
+    /// ⌘X marks files, ⌘V moves them.
+    pub cut: bool = false
+    pub return_opens: bool = false
+    pub delete_trash: bool = false
+    pub delete_back: bool = false
+    pub esc_up: bool = false
+    pub paste_as_file: bool = false
+    pub reopen_tab: bool = false
+    pub quit_closes: bool = false
+    pub middle_click: bool = false
+    /// Delete goes back a page in Safari.
+    pub safari: bool = false
+    pub letters: Letters = Letters {}
+}
+
+/// `live` is false while macOS does not allow Perch to control the Mac. Then nothing is listened for.
+pub fn key_rules(p: prefs.Table, live: bool, letters: Letters) -> KeyRules {
+    if !live { return KeyRules {} }
+    KeyRules {
+        cut: p.flag(prefs.FINDER_CUT)
+        return_opens: p.flag(prefs.FINDER_RETURN_OPENS)
+        delete_trash: p.flag(prefs.FINDER_DELETE_TRASH)
+        delete_back: p.flag(prefs.FINDER_DELETE_BACK) && !p.flag(prefs.FINDER_DELETE_TRASH)
+        esc_up: p.flag(prefs.FINDER_ESC_UP)
+        paste_as_file: p.flag(prefs.FINDER_PASTE_AS_FILE)
+        reopen_tab: p.flag(prefs.FINDER_REOPEN_TAB)
+        quit_closes: p.flag(prefs.FINDER_QUIT_CLOSES)
+        middle_click: p.flag(prefs.FINDER_MIDDLE_CLICK)
+        safari: p.flag(prefs.APPS_SAFARI_DELETE_NAV)
+        letters
+    }
+}
+
+/// Whether the tap has to see keys.
+pub fn KeyRules.wants_keys(r: KeyRules) -> bool {
+    r.cut || r.return_opens || r.delete_trash || r.delete_back || r.esc_up || r.paste_as_file || r.reopen_tab || r.quit_closes || r.safari
+}
+pub fn KeyRules.any(r: KeyRules) -> bool { r.wants_keys() || r.middle_click }
+
+/// What ⌘V in Finder can turn into a file.
+@derive(Copy, Eq, Show)
+pub enum Pasted { Image, Text }
+
+/// What is on the clipboard for ⌘V in Finder. None while there are files, which are pasted the usual way.
+pub fn pasted_of(types: [str]) -> Option<Pasted> {
+    if types.any({ t => t == "public.file-url" }) { return .None }
+    if types.any({ t => t == "public.png" || t == "public.tiff" }) { return .Some(.Image) }
+    if types.any({ t => t == "public.utf8-plain-text" }) { .Some(.Text) } else { .None }
+}
+
+/// One event of the tap.
+@derive(Copy, Eq, Show)
+pub enum Press {
+    Down { code: u16, flags: u64, again: bool }
+    Up { code: u16 }
+    WheelDown { x: f64, y: f64 }
+    WheelUp
+}
+
+/// What has to be looked up before an event is decided.
+@derive(Copy, Eq, Show)
+pub enum Look {
+    Nothing
+    /// Whether a text field has the keys.
+    Field
+    /// The same, and whether the clipboard holds something for a file.
+    Clipboard
+    /// Whether the app shows its plain content with nothing else taking the keys.
+    Plain
+    /// Whether there is an item of Finder's sidebar at the point.
+    Sidebar
+}
+
+/// What was found. Without an answer it says that someone types.
+@derive(Copy, Eq, Show)
+pub struct Facts {
+    /// Keys go into text, also into text of a kind that Perch does not know.
+    pub is_typing: bool = true
+    /// Keys go into a field for text. ⌘X and ⌘V ask only for that.
+    pub is_in_field: bool = true
+    pub is_dragging: bool = false
+    /// A sheet or Quick Look is in front.
+    pub has_panel: bool = false
+    pub pasted: Option<Pasted> = Option.None
+    /// The clipboard counts its changes.
+    pub board: i64 = 0
+    pub on_sidebar: bool = false
+}
+
+priv fn Facts.plain(f: Facts) -> bool { !f.is_dragging && !f.is_typing && !f.has_panel }
+
+/// What Perch does instead of the key, after the tap has answered.
+@derive(Copy, Eq, Show)
+pub enum Deed {
+    /// Presses this key with these modifiers.
+    Type { code: u16, flags: u64 }
+    /// Clicks with ⌘, which opens an item of the sidebar in a new tab.
+    NewTab { x: f64, y: f64 }
+    PasteFile { kind: Pasted }
+    Reopen
+    CloseAll
+    /// ⌘X went to Finder as ⌘C. Whether files were copied shows when the clipboard has left this count.
+    WasCut { board: i64 }
+}
+
+/// What happens to an event.
+@derive(Copy, Eq, Show)
+pub struct Verdict {
+    /// The app does not get it.
+    pub take: bool = false
+    /// It goes on as another key, or with other modifiers.
+    pub code: Option<u16> = Option.None
+    pub flags: Option<u64> = Option.None
+    pub deed: Option<Deed> = Option.None
+}
+
+/// What the thread of the tap and the loop share.
+@derive(Eq, Show)
+pub struct KeyWire {
+    pub rules: KeyRules = KeyRules {}
+    /// The app in front.
+    pub front: str = ""
+    /// Keys whose press was kept from the app, so their release is kept too.
+    kept: Vec<u16> = []
+    kept_wheel: bool = false
+    /// The release of X goes on as the release of C, like its press did.
+    release_as_copy: bool = false
+    /// The clipboard's count right after files were cut. Until they are pasted or something else is copied.
+    cut: Option<i64> = Option.None
+}
+
+/// The tap missed keys for a moment.
+pub fn KeyWire.reset(mut k: KeyWire) {
+    k.kept = []
+    k.kept_wheel = false
+    k.release_as_copy = false
+}
+
+/// New rules. Files that were cut are forgotten when that is switched off.
+pub fn KeyWire.follow(mut k: KeyWire, r: KeyRules) {
+    if !r.cut {
+        k.cut = .None
+        k.release_as_copy = false
+    }
+    k.rules = r
+}
+
+/// The clipboard holds cut files, and this is its count now.
+pub fn KeyWire.was_cut(mut k: KeyWire, board: i64) { if k.rules.cut { k.cut = .Some(board) } }
+
+priv fn is_return(code: u16) -> bool { code == KEY_RETURN || code == KEY_ENTER }
+
+/// What has to be known about this event.
+pub fn KeyWire.look(k: KeyWire, e: Press) -> Look {
+    let r = k.rules
+    match e {
+        .Up { .. } | .WheelUp => .Nothing
+        .WheelDown { .. } => if r.middle_click { .Sidebar } else { .Nothing }
+        .Down { code, flags, again: _ } => {
+            let held = flags & HELD
+            if k.front == SAFARI { return if r.safari && code == KEY_DELETE && (held == 0 || held == SHIFT) { .Plain } else { .Nothing } }
+            if k.front != FINDER { return .Nothing }
+            if is_return(code) { return if r.return_opens && (held == 0 || held == SHIFT) { .Plain } else { .Nothing } }
+            if code == KEY_DELETE { return if (r.delete_trash || r.delete_back) && held == 0 { .Plain } else { .Nothing } }
+            if code == KEY_ESCAPE { return if r.esc_up && held == 0 { .Plain } else { .Nothing } }
+            if held == COMMAND && code == r.letters.v && (r.paste_as_file || r.cut && k.cut is .Some(_)) { return .Clipboard }
+            if held == COMMAND && code == r.letters.x && r.cut { return .Clipboard }
+            if held == COMMAND | SHIFT && code == r.letters.t && r.reopen_tab { return .Field }
+            .Nothing
+        }
+    }
+}
+
+/// Decides, with what `look` asked for.
+pub fn KeyWire.meet(mut k: KeyWire, e: Press, f: Facts) -> Verdict {
+    match e {
+        .Down { code, flags, again } => k.press(code, flags, again, f)
+        .Up { code } => k.release(code)
+        .WheelUp => Verdict { take: std.mem.replace(mut k.kept_wheel, false) }
+        .WheelDown { x, y } => {
+            if !k.rules.middle_click || !f.on_sidebar { return Verdict {} }
+            k.kept_wheel = true
+            Verdict { take: true, deed: .Some(.NewTab { x, y }) }
+        }
+    }
+}
+
+priv fn KeyWire.release(mut k: KeyWire, code: u16) -> Verdict {
+    if k.kept.find_index({ c => c == code }) is .Some(at) {
+        let _ = k.kept.remove(at) catch { _ => 0 }
+        return Verdict { take: true }
+    }
+    if k.release_as_copy && code == k.rules.letters.x {
+        k.release_as_copy = false
+        return Verdict { code: .Some(k.rules.letters.c) }
+    }
+    Verdict {}
+}
+
+/// Keeps a press and its release from the app. Held down, a key does its deed once.
+priv fn KeyWire.take(mut k: KeyWire, code: u16, again: bool, deed: Deed) -> Verdict {
+    if !k.kept.contains(code) { k.kept.push(code) }
+    Verdict { take: true, deed: if again { .None } else { .Some(deed) } }
+}
+
+priv fn KeyWire.press(mut k: KeyWire, code: u16, flags: u64, again: bool, f: Facts) -> Verdict {
+    let (r, held) = (k.rules, flags & HELD)
+    if k.front == SAFARI {
+        if !r.safari || code != KEY_DELETE || held != 0 && held != SHIFT || !f.plain() { return Verdict {} }
+        return k.take(code, again, .Type { code: if held == 0 { r.letters.open } else { r.letters.close }, flags: COMMAND })
+    }
+    if k.front != FINDER { return Verdict {} }
+    if is_return(code) && r.return_opens && f.plain() {
+        // ⇧Return is the Return of before: rename.
+        if held == SHIFT { return Verdict { flags: .Some(flags & ~SHIFT) } }
+        if held == 0 { return k.take(code, again, .Type { code: KEY_DOWN, flags: COMMAND }) }
+    }
+    if held == 0 && code == KEY_DELETE && f.plain() {
+        if r.delete_trash { return k.take(code, again, .Type { code: KEY_DELETE, flags: COMMAND }) }
+        if r.delete_back { return k.take(code, again, .Type { code: r.letters.open, flags: COMMAND }) }
+    }
+    if held == 0 && code == KEY_ESCAPE && r.esc_up && f.plain() { return k.take(code, again, .Type { code: KEY_UP, flags: COMMAND }) }
+    if held == COMMAND | SHIFT && code == r.letters.t && r.reopen_tab && !f.is_typing { return k.take(code, again, .Reopen) }
+    if held != COMMAND { return Verdict {} }
+    if code == r.letters.v && r.paste_as_file && !f.is_typing && f.pasted is .Some(kind) { return k.take(code, again, .PasteFile { kind }) }
+    if code == r.letters.q && r.quit_closes { return k.take(code, again, .CloseAll) }
+    if r.cut && code == r.letters.x && !f.is_in_field {
+        // Finder copies the files. Whether it really did is checked a moment later.
+        k.release_as_copy = true
+        k.cut = .None
+        return Verdict { code: .Some(r.letters.c), deed: .Some(.WasCut { board: f.board }) }
+    }
+    if r.cut && code == r.letters.v && k.cut is .Some(count) {
+        // Something else was copied since: this is a plain paste again.
+        if f.board != count {
+            k.cut = .None
+            return Verdict {}
+        }
+        if f.is_in_field { return Verdict {} }
+        k.cut = .None
+        // With ⌥, Finder moves what was copied instead of copying it.
+        return Verdict { flags: .Some(flags | OPTION) }
+    }
+    Verdict {}
+}

@@ -1,0 +1,102 @@
+/// A made-up home folder on a made-up disk, for the tests of the work. All of it is in memory: no test here
+/// touches a file of the computer it runs on.
+namespace sweeper
+
+const MADE: str = "/made/mac"
+const HOME: str = "/made/mac/home"
+const LIB: str = "/made/mac/home/Library"
+/// The disk with its Applications and Library, and a place that no rule looks at.
+const TOP: str = "/made/mac/disk"
+const AWAY: str = "/made/mac/away"
+
+/// 2026-12-15, when everything is looked at, and the start of 2026, when it was last touched.
+const TODAY: f64 = 1_797_292_800.0
+const LONG_AGO: std.time.Timestamp = std.time.Timestamp { ns: 1_767_225_600_000_000_000 }
+
+const PLIST_HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n"
+
+fn touch(path: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.set_times_nofollow(path, .At { value: LONG_AGO }, .At { value: LONG_AGO })? }
+
+/// A file of that many bytes, last changed long ago.
+fn blob(path: str, size: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(cleaner.parent(path))?
+    std.sys.Fs.write(path, std.Vec.filled(size, 7u8))?
+    touch(path)?
+}
+
+fn put_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(cleaner.parent(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+    touch(path)?
+}
+
+fn put_plist(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } { put_text(path, "$PLIST_HEAD<dict>$body</dict></plist>")? }
+
+fn link(at: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(cleaner.parent(at))?
+    std.sys.Fs.symlink(to, at)?
+}
+
+fn app_at(path: str, id: str, more: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = cleaner.stem(path)
+    blob("$path/Contents/MacOS/$name", 5_000)?
+    put_plist("$path/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id</string><key>CFBundleExecutable</key><string>$name</string><key>CFBundleName</key><string>$name</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.2</string><key>CFBundleVersion</key><string>12</string>$more")?
+}
+
+/// Folders get the time of what was last put in them, so they are made old after they are filled.
+fn age(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if cleaner.is_folder(path) { for one in std.sys.Fs.list(path)? { age("$path/${one.name}")? } }
+    touch(path)?
+}
+
+/// One thing of every kind that can move, with things beside them that must stay.
+fn fill() needs { std.sys.Fs } fails { std.sys.IoError } {
+    app_at("$TOP/Applications/Tool.app", "org.made.tool", "")?
+    blob("$LIB/Caches/org.made.tool/data", 2_000_000)?
+    blob("$LIB/Caches/org.made.tool/more", 100_000)?
+    blob("$LIB/Logs/Tool/log.txt", 1_500_000)?
+    blob("$LIB/Logs/DiagnosticReports/Tool-2026-01-02-030405.ips", 9_000)?
+    put_text("$LIB/Preferences/org.made.broken.plist", "no settings")?
+    put_plist("$LIB/LaunchAgents/org.made.gone.plist", "<key>Label</key><string>org.made.gone</string><key>Program</key><string>$TOP/opt/missing/tool</string>")?
+    blob("$LIB/Application Support/com.gone.app/file", 40_000)?
+    blob("$LIB/Developer/Xcode/DerivedData/Build/file", 2_000_000)?
+    blob("$HOME/.npm/_cacache/file", 2_000_000)?
+    put_plist("$LIB/Application Support/MobileSync/Backup/0001/Info.plist", "<key>Device Name</key><string>My phone</string>")?
+    blob("$LIB/iTunes/iPhone Software Updates/one.ipsw", 60_000)?
+    blob("$LIB/Containers/com.apple.mail/Data/Library/Mail Downloads/A/file", 20_000)?
+    blob("$HOME/Downloads/old.dmg", 50_000)?
+    blob("$LIB/Application Support/org.made.tool/file", 8_000)?
+    put_plist("$LIB/Preferences/org.made.tool.plist", "<key>a</key><string>b</string>")?
+    blob("$HOME/Documents/letter.txt", 10_000)?
+    blob("$LIB/Keychains/login.keychain-db", 10_000)?
+    blob("$AWAY/precious.txt", 10_000)?
+    std.sys.Fs.make_dir_all("$TOP/Library")?
+    age(HOME)?
+}
+
+fn made_mac() -> cleaner.Answers { cleaner.Answers { home: HOME } }
+
+fn made_order(errand: Errand, ignored: str) -> Order { Order { errand: errand.clone(), ignored: ignored.clone(), now: TODAY, marks: cleaner.Marks {} } }
+
+/// What came of a piece of work: its answers, and what the made-up tools were asked to do, in order.
+struct Done { heard: Vec<Msg>, lines: Vec<str> }
+
+fn work_with(errand: Errand, ignored: str, answers: cleaner.Answers) -> Done needs { std.sys.Fs } {
+    let heard: Vec<Msg> = []
+    let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+    provide { cleaner.Mac.Test(answers.clone()), cleaner.Stop.Never, Tools.Made(MADE, HOME, TOP, log) } {
+        run_errand(made_order(errand, ignored), { move m => heard.push(move m) })
+    }
+    let lines = log.with_mutex { mut l => l.clone() }
+    std.sync.Shared.release_mutex(move log)
+    Done { heard, lines }
+}
+
+fn work_out(errand: Errand) -> Done needs { std.sys.Fs } { work_with(errand, "", made_mac()) }
+
+fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) catch { _ => return [] }
+    let out = [one.name.clone() for one in all]
+    out.sort()
+    out
+}

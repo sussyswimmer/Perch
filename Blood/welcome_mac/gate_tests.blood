@@ -1,0 +1,59 @@
+/// The license window and the wait for the copy before this one, with loops that open no window.
+namespace welcome_mac
+
+/// The loops of a person who quits at once. What the wait is asked is counted.
+layer AtOnce: welcome.OwnLoops {
+    fn gate(mut t: welcome.Porch, _reader: i32, turn: |mut welcome.Porch, u64| -> bool) {
+        let _ = turn(mut t, 0)
+        t.hear(.Quit, 1_800_000_000.0)
+        let _ = turn(mut t, 0)
+    }
+    fn wait(_reader: i32, done: || -> bool) { for _ in 0..3 { if done() { return } } }
+}
+
+/// A Dock of the system that only notes whether it was put back: it is hidden until then.
+layer NotedDock: mac_windows.SystemDock {
+    let back: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
+    fn hide() -> bool { false }
+    fn keep_hidden() {}
+    fn restore(_user_asked: bool) { back.with { mut b => b = true } }
+    fn leave_hidden() {}
+    fn end(_hiding: bool) {}
+    fn is_hidden() -> bool { !back.with { mut b => b } }
+    fn note_if_showing(_dragging: bool) {}
+}
+
+@target(os: "macos")
+test "a locked Perch puts the system Dock back, shows its window, and ends when the person quits" {
+    provide { Everything, AtOnce, NotedDock, std.tasks.Tasks = std.tasks.PoolTasks, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(""), OnThisMac } {
+            let root = folder_for("locked")
+            let seat = Seat { device: "a", model: "b", file: "$root/license.json" }
+            let p = prefs.Table.new()
+            assert mac_windows.SystemDock.is_hidden()
+            assert license_to_start(seat, mut p, .None).is_none()
+            assert !mac_windows.SystemDock.is_hidden()
+            // Quitting asks nobody and writes nothing.
+            assert !(std.sys.Fs.exists(seat.file) catch { _ => true }) && p.take_changes().is_empty()
+            std.sys.Fs.remove_tree(root) catch { _ => {} }
+        }
+    }
+}
+
+@target(os: "macos")
+test "a copy waits only for the one it was told of, and only while that runs" {
+    provide { Everything, AtOnce, std.Unsafe } {
+        let _ = NoWindows.body()
+        provide { Signed(""), OnThisMac } {
+            assert take_over([]) && take_over(["--after-update"]) && take_over(["--after-update", "1"])
+            // No process has a number this high.
+            assert take_over(["--after-update", "999999"])
+            let way = updates.Handover {}
+            assert step_on(mut way, 999_999, 0.0)
+            // This process is no Perch that was replaced, and it is never stopped.
+            let me = mac_system.own_pid()
+            assert take_over(["--after-update", "${me}"]) && !mac_menus.stop_copy(me, true)
+        }
+    }
+}

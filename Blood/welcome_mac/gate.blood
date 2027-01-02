@@ -1,0 +1,137 @@
+/// The license window with a loop of its own. It comes before everything else of Perch, so nothing of it
+/// is read, drawn or started while there is no license.
+namespace welcome_mac
+
+pub layer Gating = { Loop, welcome.OwnLoops, mac_windows.SystemDock, mac.Defaults, std.sys.Clock, std.tasks.Tasks }
+
+/// The mark of the notes in the box of this loop. One without a mark only wakes it.
+priv const BROUGHT: u32 = 1
+
+/// A key for the server, and what it said.
+priv struct Said { key: str, answer: license.Answer }
+
+fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1e9 }
+
+/// The license Perch starts with. Without one the system Dock comes back and the license window opens;
+/// then this returns once a key is accepted, or nothing when Perch is to quit. `saved_in` is where the
+/// settings are kept. Call it from the loop, before any other window.
+pub fn license_to_start(seat: Seat, mut p: prefs.Table, saved_in: Option<mac.Obj>) -> Option<license.License> needs { Gating } {
+    let found = seat.open(p, seconds())
+    if found.unlocked() { return .Some(move found) }
+    let box = mac.Inbox.open() catch { _ => return .None }
+    mac.be_accessory()
+    let _ = mac_menus.install_main_menu()
+    let watch = mac_menus.watch_mac([.PerchActive], BROUGHT, box)
+    let out = stand(seat, move found, mut p, saved_in, box)
+    watch.stop()
+    box.close()
+    out
+}
+
+/// What the turns of the loop keep beside the window.
+struct Post { wants_front: bool = true, host: u64 = 0 }
+
+priv fn stand(seat: Seat, move locked: license.License, mut p: prefs.Table, saved_in: Option<mac.Obj>, box: mac.Inbox) -> Option<license.License> needs { Gating } {
+    let t = welcome.Porch.new(move locked, mac_menus.own_path())
+    t.tall = height_of_gate(t)
+    let post = Post {}
+    let keys = std.sync.Channel.new<str>(0)
+    let answers = std.sync.Channel.new<Said>(0)
+    scope {
+        let server = fork { at_the_server(keys, answers, seat, box) }
+        let line = keys.sink()
+        welcome.OwnLoops.gate(mut t, box.reader) { mut t, host =>
+            let changed = false
+            post.host = host
+            while box.take() is .Some(n) { if mac_menus.event_of(n) == .Some(.PerchActive) { t.hear(.Again, seconds()) } }
+            while answers.try_recv() is .Ok(said) {
+                t.hear(.Told { key: said.key.clone(), answer: said.answer.clone() }, seconds())
+                changed = true
+            }
+            mac.pooled() {
+                see_to_gate(mut t, mut post)
+                while !t.asks.is_empty() {
+                    changed = true
+                    for one in std.mem.replace(mut t.asks, []) {
+                        if one is .AskServer { key } { let _ = line.send(key.clone()) } else { answer_gate(mut t, mut post, one, seat, mut p, saved_in) }
+                    }
+                }
+            }
+            changed
+        }
+        std.sync.Sink.release(move line)
+        std.tasks.Task.join_ok(move server)
+    }
+    std.sync.Channel.release(move keys)
+    std.sync.Channel.release(move answers)
+    if t.gate.license.unlocked() { .Some(t.gate.license.clone()) } else { .None }
+}
+
+/// Puts the system Dock back, and then asks the server for each key. A thread of its own, as both wait.
+priv fn at_the_server(keys: std.sync.Channel<str>, answers: std.sync.Channel<Said>, seat: Seat, box: mac.Inbox) needs { Work, mac_windows.SystemDock } {
+    mac_windows.SystemDock.restore(false)
+    while true {
+        let key = keys.recv() catch { _ => return }
+        mac.pooled() {
+            let _ = answers.send(Said { key: key.clone(), answer: seat.ask(.Activate, key) })
+            let _ = box.put(mac.Note { kind: .Job })
+        }
+    }
+}
+
+fn height_of_gate(t: welcome.Porch) -> f64 needs { mac_screen.Work } {
+    let (message, sent) = t.gate.wrapped()
+    t.gate.height(height_of(message), height_of(sent))
+}
+
+/// Gives the window its size and place, keeps it as high as its texts, and brings it to the front.
+fn see_to_gate(mut t: welcome.Porch, mut post: Post) needs { Loop, std.sys.Clock } {
+    t.again = false
+    let host = post.host
+    if host == 0 || t.gate.over { return }
+    let tall = height_of_gate(t)
+    let size = (welcome.GATE_WIDTH, tall)
+    if tall != t.tall || !t.gate.dressed {
+        t.tall = tall
+        let _ = mac_menus.set_size_limits(host, size, size)
+        if mac_menus.frame_of(host) is .Some(at) { let _ = mac_menus.set_frame(host, resized(at, size)) }
+    }
+    if !t.gate.dressed {
+        let _ = mac_menus.center_window(host)
+        t.hear(.Dressed, seconds())
+        t.again = true
+        return
+    }
+    if !post.wants_front { return }
+    if !mac_menus.is_showing(host) { t.again = true; return }
+    post.wants_front = false
+    mac_menus.activate_perch()
+    let _ = mac_menus.front_with_keys(host)
+}
+
+fn answer_gate(mut t: welcome.Porch, mut post: Post, ask: welcome.GateAsk, seat: Seat, mut p: prefs.Table, saved_in: Option<mac.Obj>) needs { Loop, mac.Defaults, std.sys.Clock } {
+    match ask {
+        .Front => { post.wants_front = true; t.again = true }
+        .Focus => t.wants_field = true
+        .ReadClipboard => if mac_screen.board_text(.Clipboard) is .Some(text) { t.hear(.Pasted { text }, seconds()) }
+        .Carry => { let _ = mac_menus.carry_window(post.host) }
+        .Do(act) => {
+            obey(act, seat, mut p)
+            mac.save_settings(saved_in, mut p)
+        }
+        // The thread of the server takes it.
+        .AskServer { .. } => {}
+    }
+}
+
+/// What a license wants done outside the running app: the receipt goes to the disk, and the lock into the
+/// settings. Nothing restarts from here.
+fn obey(act: license.Act, seat: Seat, mut p: prefs.Table) needs { Seating } {
+    match act {
+        .Unmark => p.forget(license.LOCK_MARK)
+        .Mark { why } => p.set_word(prefs.Word { key: license.LOCK_MARK, fallback: "" }, why)
+        .Save { text } => seat.save(text)
+        .Remove => seat.remove()
+        .StopLooks | .Restart => {}
+    }
+}

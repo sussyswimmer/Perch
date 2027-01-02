@@ -1,0 +1,77 @@
+/// What the docks of the other displays know, hear and ask for. The dock of the first display is `dock`;
+/// these show another Space of the same layout and are drawn by the same code.
+namespace berth
+
+/// The dock of one display.
+@derive(Eq, Show)
+pub struct Berth {
+    /// The name of the display that stays when it is unplugged. The layout keeps its Space under it.
+    pub key: str
+    /// Its number while it is connected.
+    pub display: u32
+    /// The whole display, in AppKit's system.
+    pub screen: place.Rect
+    /// The bar is below the edge of its display.
+    pub hidden: bool = false
+    /// When the pointer was on the bar last, or something held it up.
+    pub inside_at: f64 = 0.0
+    /// The id of the piece under the pointer, or empty.
+    pub over: str = ""
+    /// The id of the tile that files are held over and that would take them, or empty.
+    pub aim: str = ""
+    /// What is held over the bar would be taken where it is.
+    pub takes: bool = false
+    press: Option<Press> = Option.None
+}
+
+/// A press on an app or a gap, and the farthest the pointer went since.
+@derive(Eq, Show)
+struct Press { id: str, far: f64 = 0.0 }
+
+pub struct State { pub docks: Vec<Berth> = [] }
+
+/// A window of this feature: the dock of the display with this number.
+@derive(Copy, Eq, Show)
+pub enum Win { Dock(u32) }
+
+@derive(Eq, Show)
+pub enum Msg {
+    News(world.News)
+    /// The layout changed, whoever did it: a Space may be gone, or shown on the first display now.
+    Layout
+    /// What a person does on the dock of a display, in the words of the dock.
+    On { display: u32, what: dock.Msg }
+    /// Another widget at the end of a Space.
+    Add { space: str, kind: layout.Kind }
+    /// Another Space on the display of this name.
+    Show { space: str, key: str }
+    /// A Space on the first display, where it can be edited.
+    Bring { space: str }
+    /// For the dock, as it is.
+    Pass(dock.Msg)
+    /// Perch was opened again while it runs.
+    Opened
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    Menu(Vec<film.Entry<Msg>>)
+    /// For `dock.update`. `.Open` is a click on an app or a choice in its menu.
+    Dock(dock.Msg)
+    /// Files were let go over the Trash or the Shelf.
+    DroppedOn { tile: layout.Tile, files: Vec<str> }
+    /// Moves the bar of a display over its edge, or below it.
+    Slide { display: u32, up: bool }
+    Shared(world.Ask)
+}
+
+/// The dock of the display with this number.
+pub fn State.on(s: State, display: u32) -> Option<Berth> { s.docks.find({ b => b.display == display }) }
+
+priv fn State.index(s: State, display: u32) -> Option<u64> { s.docks.find_index({ b => b.display == display }) }
+
+/// Changes the dock of one display. Nothing when it is gone by now.
+fn State.change(mut s: State, display: u32, how: |mut Berth|) {
+    let .Some(i) = s.index(display) else { return }
+    how(mut s.docks[i])
+}

@@ -1,0 +1,13 @@
+/// The tools of Perch as one list, for the panel of the menu bar, the launcher and the settings, and their
+/// keys. What a tool does belongs to its own feature: here stands only which one that is.
+Package {
+    name: "toolbox"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "film" }
+        Dep { name: "launcher", caps: [.Fs] }
+        Dep { name: "prefs" }
+        Dep { name: "world", caps: [.Fs] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

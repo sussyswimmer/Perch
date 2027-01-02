@@ -1,0 +1,84 @@
+/// The windows of the start, and the pictures they want.
+namespace welcome
+
+/// The size a window opens with. That of the update window hangs on its text, which the Mac measures.
+fn State.size_of(s: State, win: Win) -> ui.Size {
+    match win {
+        .FirstRun => FIRST_SIZE
+        .Update => ui.Size { w: UPDATE_WIDTH.to_f32(), h: s.update_height(ONE_LINE).to_f32() }
+        .News => ui.Size { w: NEWS_WIDTH.to_f32(), h: 820.0 }
+    }
+}
+
+pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, win: |Win| -> W, wrap: |move Msg| -> M) {
+    if s.begun && !w.demo {
+        if !s.looked { sh.every("welcome first", std.time.seconds(updates.FIRST_LOOK.to_i64()), wrap(.FirstLook)) }
+        sh.every("welcome hour", std.time.seconds(updates.LOOK_EVERY.to_i64()), wrap(.Hour))
+    }
+    if s.opening.is_some() { sh.every("welcome opening", std.time.seconds(updates.OPENS_WITHIN.to_i64()), wrap(.StillOpening)) }
+    for one in [Win.FirstRun, Win.Update, Win.News] {
+        if !s.is_open(one) { continue }
+        let least: Option<ui.Size> = if one == .News { .Some(ui.Size { w: NEWS_WIDTH.to_f32(), h: NEWS_LEAST.to_f32() }) } else { .None }
+        let kind = runner.WindowKind.Standard { initial_size: s.size_of(one), min: least, visible: s.is_dressed(one) || w.demo }
+        let title = match one { .FirstRun => "Welcome to Perch", .Update => "Perch Update", .News => updates.WHATS_NEW }
+        sh.window_with(win(one), title, runner.WindowSpec { kind, theme: .Dark })
+        sh.on_close(wrap(.Closed(one)))
+    }
+}
+
+/// `l` is the layout of the dock, `notch_key` the key of the notch panel as it is written or empty, and
+/// `tile` what a tile of the dock shows.
+pub fn draw<M: std.Storable>(win: Win, s: State, l: layout.Layout, p: prefs.Table, w: world.World, pics: film.Pictures, notch_key: str, mut v: ui.View<M>, wrap: |move Msg| -> M, tile: |layout.Tile, move film.Tile, mut ui.View<M>| -> ()) {
+    match win {
+        .FirstRun => s.draw_first(l, p, pics, notch_key, mut v, { move m => wrap(move m) }, { t, move how, mut v => tile(t, move how, mut v) })
+        .Update => v.scope("window", { move m => wrap(move m) }, { mut v => s.draw_update(pics, mut v) })
+        .News => v.scope("window", { move m => wrap(move m) }, { mut v => s.draw_news(w, pics, mut v) })
+    }
+}
+
+/// The pictures a window wants. The tiles in the first run want more, see `State.staged`.
+pub fn pictures(win: Win, s: State) -> Vec<film.Want> {
+    match win {
+        .FirstRun => {
+            let step = std.num.clamp(s.step, 0, 2)
+            let x = [0.64f64, 0.42, 0.74][step.to_u64()]
+            let out = [film.lines_wanted("band", film.Lines { size: 0.5, x, y: 0.6, mirror: step == 1 }, FIRST_SIZE.w.to_f64(), FIRST_BAND.to_f64())]
+            if step == 0 && !s.start.wallpaper.is_empty() {
+                out.push(film.Want { name: "wall", source: .File { path: s.start.wallpaper.clone() }, w: CARD.to_f64(), h: CARD_H.to_f64() })
+            }
+            out
+        }
+        .Update => [film.lines_wanted("band", film.Lines { size: 0.5, x: 0.66, y: 0.62, light: if s.updater.busy() { .Still } else { .Pointer } }, UPDATE_WIDTH, UPDATE_BAND.to_f64())]
+        .News => {
+            let out = [film.lines_wanted("band", film.Lines { size: 0.46, x: 0.64, y: 0.62, light: .Pointer }, NEWS_WIDTH, NEWS_BAND.to_f64())]
+            if s.shown_page() is .Some(a) { for one in page_pictures(a) { out.push(one.clone()) } }
+            out
+        }
+    }
+}
+
+/// Made-up content for pictures of the windows, with nothing of a person in it.
+pub fn demo() -> State {
+    let s = State.new(license.License { device: "", signer: "" }, "2.3.0")
+    s.begun = true
+    s.looked = true
+    s.ago = "2 hours ago"
+    s.start = Start {
+        pages: [
+            updates.Article {
+                version: "2.3.0", date: .Some("2026-11-14"), title: "A calmer dock, and a notch panel that listens"
+                dek: .Some("The dock steps back while you work, and the panel at the top of the screen answers to a key of your choice.")
+                folder: ""
+                blocks: [
+                    updates.Block { heading: .Some("The notch panel") }
+                    updates.Block { text: .Some("Point at the top of the screen, or press **\u{2325}Space**. The panel opens with *what plays*, the next event and your timers. Read more in [the notes](https://example.com/notes).") }
+                    updates.Block { heading: .Some("Also new") }
+                    updates.Block { list: .Some(["**Faster start.** Perch opens in half the time.", "`perch --layout-check` reads a layout and says what it holds, without changing it.", "Small fixes."]) }
+                ]
+            }
+            updates.Article { version: "2.2.0", date: .Some("2026-10-02"), title: "Folders in the dock", folder: "" }
+            updates.Article { version: "2.1.0", date: .Some("2026-08-20"), title: "Listening Room", folder: "" }
+        ]
+    }
+    s
+}

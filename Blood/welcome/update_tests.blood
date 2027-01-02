@@ -1,0 +1,427 @@
+/// The start, the license and the updates, each step as the app would send it.
+namespace welcome.update_tests
+
+const NOW: f64 = 1_800_000_000.0
+const DAY: f64 = 86400.0
+
+/// A little of Perch around the package: what it asks to set is set.
+pub struct Desk { pub s: welcome.State, pub p: prefs.Table, pub w: world.World }
+
+fn Desk.new() -> Desk {
+    let receipt = license.Receipt { lic: "L", name: "Zoë", dev: "mac", iat: NOW - DAY, until: NOW + 29.0 * DAY }
+    let l = license.License { device: "mac", signer: "", receipt: .Some(receipt), key: "typed", checked_at: NOW }
+    let p = prefs.Table.new()
+    p.set_number(prefs.UPDATES_CHECKED_AT, NOW)
+    Desk { s: welcome.State.new(move l, "1.2"), p: move p, w: world.World.new(NOW) }
+}
+
+fn Desk.send(mut d: Desk, move msg: welcome.Msg) -> Vec<welcome.Ask> {
+    let out: Vec<welcome.Ask> = []
+    welcome.update(mut d.s, move msg, d.p, d.w, mut out)
+    let rest: Vec<welcome.Ask> = []
+    for one in move out {
+        if one is .Shared(.Set(change)) { d.p.apply(change.clone()) } else { rest.push(move one) }
+    }
+    rest
+}
+
+/// The start of a copy that has run before.
+fn Desk.old() -> Desk {
+    let d = Desk.new()
+    d.p.set_flag(welcome.FIRST_RUN_DONE, true)
+    d
+}
+
+fn page(version: str) -> updates.Article { updates.Article { version: version.clone(), title: "New in ${version}", folder: "/pages/${version}" } }
+fn release(version: str) -> updates.Release {
+    updates.Release { version: version.clone(), notes: "- One", page: "https://example.com/${version}", download: .Some("https://example.com/Perch.zip"), size: 10 }
+}
+fn settings() -> welcome.Ask { .Shared(.Settings { pane: "" }) }
+fn same(got: Vec<welcome.Ask>, want: Vec<welcome.Ask>) needs { std.test.Asserts } { if got != want { std.test.fail_msg("got  ${got}\nwant ${want}") } }
+
+// The start
+
+test "the very first start plays the film and then shows the first run" {
+    let d = Desk.new()
+    same(d.send(.News(.Started)), [.Look])
+    same(d.send(.Ready(welcome.Start { film: true, pages: [page("1.2")] })), [.PlayFilm])
+    assert !d.s.first && d.s.playing && d.p.flag(welcome.FIRST_RUN_DONE)
+    same(d.send(.FilmEnded), [.Front { win: .FirstRun, keys: true }])
+    assert d.s.first && d.s.step == 0 && d.p.word(welcome.PAGE_SEEN) == "1.2"
+    // The film comes once, and its end starts nothing twice.
+    same(d.send(.FilmEnded), [])
+    same(d.send(.Ready(welcome.Start {})), [])
+}
+
+test "a start opens one window at the most" {
+    // A plain start.
+    let d = Desk.old()
+    same(d.send(.Ready(welcome.Start { film: true })), [settings()])
+    // At login nothing opens.
+    let d = Desk.old()
+    same(d.send(.Ready(welcome.Start { at_login: true })), [])
+    // Without the film the first run comes at once.
+    let d = Desk.new()
+    d.p.set_flag(prefs.WHATS_NEW_FILM, false)
+    same(d.send(.Ready(welcome.Start { film: true })), [.Front { win: .FirstRun, keys: true }])
+    // The first start is no update, whatever started it.
+    let d = Desk.new()
+    same(d.send(.Ready(welcome.Start { handed_over: true, pages: [page("1.2")] })), [.Front { win: .FirstRun, keys: true }])
+}
+
+test "the start after an update tells of it, tidies up and shows its page" {
+    let d = Desk.old()
+    d.p.set_word(welcome.INSTALLED, "1.2")
+    d.p.set_word(welcome.LEFTOVER, "/var/folders/x/TemporaryItems/y")
+    d.p.set_word(welcome.PAGE_SEEN, "1.1")
+    let asks = d.send(.Ready(welcome.Start { pages: [page("1.1"), page("1.2")], handed_over: true }))
+    same(asks, [
+        .Shared(.Tell { source: "updates", symbol: "arrow.down.circle", title: "Perch 1.2", detail: "Updated", seconds: 4.0 })
+        .RemoveOld { path: "/var/folders/x/TemporaryItems/y" }
+        .Front { win: .News, keys: true }
+    ])
+    assert d.s.shown_page() == Option.Some(page("1.2"))
+    assert !d.p.has(welcome.INSTALLED.key) && !d.p.has(welcome.LEFTOVER.key)
+    // The next start has nothing of it left.
+    let again = Desk { s: Desk.new().s, p: d.p.clone(), w: world.World.new(NOW) }
+    same(again.send(.Ready(welcome.Start { pages: [page("1.2")] })), [settings()])
+}
+
+test "only a folder macOS gave for the update is removed" {
+    let d = Desk.old()
+    d.p.set_word(welcome.INSTALLED, "1.2")
+    d.p.set_word(welcome.LEFTOVER, "/Users/me/Documents")
+    let asks = d.send(.Ready(welcome.Start {}))
+    assert !asks.any({ a => a is .RemoveOld { .. } }) && !d.p.has(welcome.LEFTOVER.key)
+}
+
+test "an update without a page opens nothing" {
+    let d = Desk.old()
+    d.p.set_word(welcome.INSTALLED, "1.2")
+    same([a.clone() for a in d.send(.Ready(welcome.Start {})) if !(a is .Shared(.Tell { .. }))], [])
+}
+
+test "the film of the launcher plays once at a time" {
+    let d = Desk.old()
+    same(d.send(.PlayFilm), [])
+    let _ = d.send(.Ready(welcome.Start { film: true }))
+    same(d.send(.PlayFilm), [.PlayFilm])
+    same(d.send(.PlayFilm), [])
+    same(d.send(.FilmEnded), [])
+    same(d.send(.PlayFilm), [.PlayFilm])
+}
+
+// The first run
+
+test "the first run sets what is chosen in it" {
+    let d = Desk.new()
+    let _ = d.send(.Ready(welcome.Start {}))
+    same(d.send(.Dressed(.FirstRun)), [])
+    assert d.s.is_dressed(.FirstRun)
+    // Nothing chosen leaves the dock as it is.
+    same(d.send(.Next), [])
+    same(d.send(.Back), [])
+    same(d.send(.Back), [])
+    assert d.s.step == 0
+    let _ = d.send(.Choose { id: "Daybreak" })
+    same(d.send(.Next), [.UsePreset { name: "Daybreak" }])
+    same(d.send(.Hides { on: true }), [])
+    assert d.p.flag(prefs.AUTOHIDE) && d.s.step == 1
+    same(d.send(.Next), [])
+    same(d.send(.OpenSettings), [settings()])
+    assert !d.s.first && !d.s.is_dressed(.FirstRun)
+}
+
+test "the last step closes the first run" {
+    let d = Desk.new()
+    let _ = d.send(.Ready(welcome.Start {}))
+    for _ in 0..3 { same(d.send(.Next), []) }
+    assert !d.s.first && !d.p.flag(prefs.AUTOHIDE)
+}
+
+// What is new
+
+test "the pages open by themselves and from each other" {
+    let d = Desk.old()
+    same(d.send(.ShowNews), [])
+    let _ = d.send(.Ready(welcome.Start { pages: [page("1.9"), page("1.10"), page("1.2")] }))
+    same(d.send(.ShowNews), [.Front { win: .News, keys: true }])
+    assert d.s.page == Option.Some("1.10")
+    let _ = d.send(.ShowPage { version: "1.2" })
+    assert d.s.page == Option.Some("1.2")
+    same(d.send(.ShowPage { version: "7" }), [])
+    assert d.s.page == Option.Some("1.2")
+    let _ = d.send(.Closed(.News))
+    assert d.s.page.is_none()
+}
+
+// The license
+
+test "a license that ran out ends the start before anything else" {
+    let d = Desk.old()
+    d.p.set_word(welcome.INSTALLED, "1.2")
+    d.w.here.now = NOW + 30.0 * DAY
+    let asks = d.send(.Ready(welcome.Start { film: true }))
+    assert asks.len() == 3 && asks[0] is .SaveLicense { .. } && asks[1] == .OpenLocked && asks[2] == .Leave { keeps_dock: false }
+    if asks[0] is .SaveLicense { text } { assert !text.contains("receipt") }
+    assert d.p.has(license.LOCK_MARK) && d.p.has(welcome.INSTALLED.key) && !d.s.license.unlocked()
+    // The system Dock comes back once, not every hour.
+    same(d.send(.Hour), [])
+}
+
+test "the license is checked once a day, and a key that was turned off locks" {
+    let d = Desk.old()
+    let _ = d.send(.Ready(welcome.Start {}))
+    same(d.send(.Hour), [])
+    d.w.here.now = NOW + DAY
+    d.p.set_number(prefs.UPDATES_CHECKED_AT, d.w.now())
+    same(d.send(.Hour), [.AskServer { question: .Check, key: "typed" }])
+    same(d.send(.Hour), [])
+    // No connection changes nothing, and the next hour asks again.
+    same(d.send(.Told { question: .Check, key: "typed", answer: .Unreachable }), [])
+    assert d.s.license.unlocked()
+    same(d.send(.Hour), [.AskServer { question: .Check, key: "typed" }])
+    // An answer about another key is no answer.
+    same(d.send(.Told { question: .Check, key: "other", answer: .Refused { error: "revoked" } }), [])
+    same(d.send(.Hour), [.AskServer { question: .Check, key: "typed" }])
+    let asks = d.send(.Told { question: .Check, key: "typed", answer: .Refused { error: "revoked" } })
+    assert asks.len() == 3 && asks[2] == .Leave { keeps_dock: false } && d.p.word(welcome.LOCKED) == "This key has been turned off."
+}
+
+test "a receipt that the server did not sign changes nothing" {
+    let d = Desk.old()
+    d.w.here.now = NOW + DAY
+    let _ = d.send(.Ready(welcome.Start {}))
+    same(d.send(.Told { question: .Check, key: "typed", answer: .Receipt { text: "a.b" } }), [])
+    assert d.s.license.unlocked() && d.s.license.checked_at == NOW
+}
+
+test "the seat on the key is given back only after a question" {
+    let d = Desk.old()
+    let _ = d.send(.Ready(welcome.Start {}))
+    let asks = d.send(.Deactivate)
+    assert asks.len() == 1
+    let .Question(q) = asks[0] else { assert false; return }
+    assert q.title == license.CONFIRM_TITLE && !q.calm && q.answers.len() == 2
+    assert q.answers[0].msg == Option.Some(welcome.Msg.DeactivateNow) && q.answers[1].msg.is_none()
+    same(d.send(.DeactivateNow), [.AskServer { question: .Deactivate, key: "typed" }])
+    // Once at a time.
+    same(d.send(.Deactivate), [])
+    same(d.send(.DeactivateNow), [])
+    same(d.send(.Told { question: .Deactivate, key: "typed", answer: .Unreachable }), [])
+    assert !d.s.busy && d.s.problem.contains("still holds its place") && d.s.license.unlocked()
+    let _ = d.send(.DeactivateNow)
+    assert d.s.problem == ""
+    same(d.send(.Told { question: .Deactivate, key: "typed", answer: .Done }), [.RemoveLicense, .OpenLocked, .Leave { keeps_dock: false }])
+    // Not in pictures.
+    let d = Desk.old()
+    d.w.demo = true
+    same(d.send(.Deactivate), [])
+    same(d.send(.DeactivateNow), [])
+}
+
+// Updates
+
+fn Desk.started() -> Desk {
+    let d = Desk.old()
+    let _ = d.send(.Ready(welcome.Start { at_login: true }))
+    d
+}
+
+test "the first look waits, then one comes a day" {
+    let d = Desk.old()
+    d.p.set_number(prefs.UPDATES_CHECKED_AT, 0.0)
+    let _ = d.send(.Ready(welcome.Start { at_login: true }))
+    same(d.send(.Hour), [])
+    same(d.send(.FirstLook), [.LookForUpdate { asked: false }])
+    same(d.send(.FirstLook), [])
+    same(d.send(.Hour), [])
+    // A failure is not an answer, so the next hour tries again.
+    same(d.send(.Latest { answer: .Failed { text: "No." }, asked: false }), [])
+    assert !d.s.updating && d.p.number(prefs.UPDATES_CHECKED_AT) == 0.0
+    same(d.send(.Hour), [.LookForUpdate { asked: false }])
+    same(d.send(.Latest { answer: .Nothing, asked: false }), [])
+    assert d.p.number(prefs.UPDATES_CHECKED_AT) == NOW
+    same(d.send(.Hour), [])
+}
+
+test "the switch of the daily check" {
+    let d = Desk.old()
+    d.p.set_flag(prefs.UPDATES_AUTOMATIC, false)
+    d.p.set_number(prefs.UPDATES_CHECKED_AT, 0.0)
+    let _ = d.send(.Ready(welcome.Start { at_login: true }))
+    same(d.send(.FirstLook), [])
+    same(d.send(.News(.Settings)), [])
+    d.p.set_flag(prefs.UPDATES_AUTOMATIC, true)
+    same(d.send(.News(.Settings)), [.LookForUpdate { asked: false }])
+}
+
+test "what nobody asked for stays behind the app in front, and a skipped version stays away" {
+    let d = Desk.started()
+    same(d.send(.Latest { answer: .Newest { release: release("1.3") }, asked: false }), [.Front { win: .Update, keys: false }])
+    same(d.send(.Skip), [])
+    assert !d.s.updating && d.p.word(prefs.UPDATES_SKIPPED) == "1.3"
+    same(d.send(.Latest { answer: .Newest { release: release("1.3") }, asked: false }), [])
+    assert !d.s.updating
+    same(d.send(.Latest { answer: .Newest { release: release("1.3") }, asked: true }), [.Front { win: .Update, keys: true }])
+    // An older one is none.
+    let _ = d.send(.Closed(.Update))
+    same(d.send(.Latest { answer: .Newest { release: release("1.1") }, asked: true }), [])
+    assert d.s.updater.phase == .UpToDate
+}
+
+test "the entry of the menu shows what is on offer, or asks" {
+    let d = Desk.started()
+    same(d.send(.Menu), [.Front { win: .Update, keys: true }, .LookForUpdate { asked: true }])
+    same(d.send(.Menu), [.Front { win: .Update, keys: true }])
+    same(d.send(.CheckNow), [])
+    let _ = d.send(.Latest { answer: .Newest { release: release("1.3") }, asked: true })
+    same(d.send(.Menu), [.Front { win: .Update, keys: true }])
+    let d = Desk.started()
+    same(d.send(.CheckNow), [.LookForUpdate { asked: true }])
+    assert !d.s.updating
+}
+
+fn Desk.offered() -> Desk {
+    let d = Desk.started()
+    let _ = d.send(.Latest { answer: .Newest { release: release("1.3") }, asked: true })
+    d
+}
+
+test "an install goes once, and its download stops with the window" {
+    let d = Desk.offered()
+    same(d.send(.Install), [.Install { release: release("1.3"), link: "https://example.com/Perch.zip" }])
+    same(d.send(.Install), [])
+    let _ = d.send(.Progress { release: release("1.3"), received: 5, total: 0 })
+    assert d.s.updater.phase == .Downloading { release: release("1.3"), received: 5, total: 10 }
+    same(d.send(.Cancel), [.StopDownload])
+    same(d.send(.Closed(.Update)), [.StopDownload])
+    let _ = d.send(.Downloaded { release: release("1.3"), end: .Cancelled })
+    assert d.s.updater.phase == .Available { release: release("1.3") }
+    // What checks or moves goes on without the window.
+    let _ = d.send(.Menu)
+    let _ = d.send(.Install)
+    let _ = d.send(.Downloaded { release: release("1.3"), end: .Saved })
+    same(d.send(.Cancel), [])
+    same(d.send(.Closed(.Update)), [])
+    assert d.s.updater.phase == .Installing { release: release("1.3") }
+}
+
+test "a copy that cannot replace itself says why, and a release without a file opens its page" {
+    let d = Desk.offered()
+    d.s.start.refusal = .Some("Move Perch first.")
+    same(d.send(.Install), [])
+    assert d.s.updater.phase == .Failed { text: "Move Perch first.", release: .Some(release("1.3")) }
+    let d = Desk.started()
+    let bare = updates.Release { download: .None, ..release("1.3") }
+    let _ = d.send(.Latest { answer: .Newest { release: move bare }, asked: true })
+    same(d.send(.Install), [.Shared(.OpenAddress("https://example.com/1.3"))])
+}
+
+fn Desk.in_place() -> Desk {
+    let d = Desk.offered()
+    let _ = d.send(.Install)
+    let _ = d.send(.Downloaded { release: release("1.3"), end: .Saved })
+    d
+}
+
+test "an install that failed leaves this copy running" {
+    let d = Desk.in_place()
+    same(d.send(.Installed { release: release("1.3"), problem: .Some("Not signed."), work: "" }), [])
+    assert !d.p.has(welcome.INSTALLED.key) && d.s.updater.phase == .Failed { text: "Not signed.", release: .Some(release("1.3")) }
+    // macOS has nothing to say about a copy that was not put in place.
+    same(d.send(.Opened { well: true }), [])
+}
+
+test "this copy goes once the new one has started" {
+    let d = Desk.in_place()
+    same(d.send(.Installed { release: release("1.3"), problem: .None, work: "/tmp/TemporaryItems/a" }), [.OpenNew])
+    assert d.p.word(welcome.INSTALLED) == "1.3" && d.p.word(welcome.LEFTOVER) == "/tmp/TemporaryItems/a"
+    same(d.send(.StillOpening), [.LookForNew])
+    same(d.send(.Opened { well: true }), [.Leave { keeps_dock: true }])
+    same(d.send(.Opened { well: false }), [])
+    same(d.send(.StillOpening), [])
+}
+
+test "a copy that did not start opens once this one is gone, with the system Dock back" {
+    let d = Desk.in_place()
+    let _ = d.send(.Installed { release: release("1.3"), problem: .None, work: "/tmp/TemporaryItems/a" })
+    same(d.send(.Opened { well: false }), [.OpenAfterQuit { version: "1.3" }])
+    same(d.send(.Reopening { version: "1.3", well: true }), [.Leave { keeps_dock: false }])
+    assert d.s.updater.phase == .Failed { text: "Perch 1.3 is installed and opens when Perch quits.", release: .None }
+    // Not even that: it stays, and says so.
+    same(d.send(.Reopening { version: "1.3", well: false }), [])
+    assert d.s.updater.phase == .Failed { text: "Perch 1.3 is installed. Quit Perch and open it again to use it.", release: .None }
+}
+
+// The license window
+
+const MAC: str = "0123456789abcdef0123456789abcdef"
+
+/// A receipt signed with a key made for this test.
+fn receipt() -> (str, str) needs { crypto.Crypto } {
+    let seed: [u8; 32] = [7; 32]
+    let public = crypto.Crypto.ed25519_public_key(seed) catch { _ => return ("", "") }
+    let facts = std.bytes.of_str("{\"v\":1,\"lic\":\"L\",\"name\":\"Zoë\",\"dev\":\"${MAC}\",\"iat\":1800000000,\"until\":1802592000,\"exp\":null}")
+    let signature = crypto.Crypto.ed25519_sign(seed, facts.view_of()) catch { _ => return ("", "") }
+    (std.enc.base64_str(public[0..32], .Standard), "${address_text(facts.view_of())}.${address_text(signature[0..64])}")
+}
+
+fn address_text(data: [u8]) -> str {
+    let text = std.text.replace(std.text.replace(std.enc.base64_str(data, .Standard), "+", "-"), "/", "_")
+    std.text.replace(text, "=", "")
+}
+
+test "the license window takes a key" {
+    let (signer, text) = provide { crypto.Unaudited } { receipt() }
+    let g = welcome.Gate.new(license.License { device: MAC, signer, key: "old", notice: .Some("Ended.") })
+    assert g.field == "old" && g.message == "Ended."
+    let out: Vec<welcome.GateAsk> = []
+    g.update(.Dressed, NOW, mut out)
+    g.update(.Paste, NOW, mut out)
+    g.update(.Pasted { text: "  PERCH-A \nmore" }, NOW, mut out)
+    assert g.field == "PERCH-A" && g.message == ""
+    g.update(.Activate, NOW, mut out)
+    assert out == [welcome.GateAsk.Focus, .ReadClipboard, .AskServer { key: "PERCH-A" }]
+    out = []
+    // While the server is asked nothing else counts.
+    g.update(.Activate, NOW, mut out)
+    g.update(.Paste, NOW, mut out)
+    g.update(.Type { text: "x" }, NOW, mut out)
+    assert out.is_empty() && g.field == "PERCH-A" && g.busy
+    g.update(.Told { key: "PERCH-A", answer: .Refused { error: "revoked" } }, NOW, mut out)
+    assert out == [welcome.GateAsk.Focus] && !g.busy && !g.over && g.message == "This key has been turned off."
+    out = []
+    g.update(.Activate, NOW, mut out)
+    g.update(.Told { key: "PERCH-A", answer: .Receipt { text } }, NOW, mut out)
+    assert g.over && g.license.unlocked() && out.len() == 3
+    assert out[1] == welcome.GateAsk.Do(.Unmark) && out[2] is .Do(.Save { .. })
+}
+
+test "the license window cannot be passed without a receipt" {
+    let g = welcome.Gate.new(license.License { device: MAC, signer: "" })
+    let out: Vec<welcome.GateAsk> = []
+    g.update(.Activate, NOW, mut out)
+    g.update(.Type { text: "   " }, NOW, mut out)
+    g.update(.Activate, NOW, mut out)
+    assert out.is_empty()
+    g.update(.Told { key: "A", answer: .Done }, NOW, mut out)
+    assert !g.over
+    g.update(.Again, NOW, mut out)
+    assert out == [welcome.GateAsk.Front]
+    g.update(.Quit, NOW, mut out)
+    assert g.over && !g.license.unlocked()
+    g.update(.Again, NOW, mut out)
+    assert out.len() == 1
+}
+
+// The layout that was saved before
+
+test "a dock with one tile of a kind that changed" {
+    let shape = "{\"id\":\"A\",\"kind\":\"KIND\",\"size\":\"wide\"}"
+    for (kind, want) in [("dotClock", true), ("teleporter", false)] {
+        let text = "[${std.text.replace(shape, "KIND", kind)}]"
+        let found = layout.read_tiles(layout.parse_tiles(text)?, { _ => false })
+        assert found.len() == (if want { 1 } else { 0 })
+    }
+}

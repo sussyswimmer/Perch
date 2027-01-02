@@ -1,0 +1,95 @@
+namespace toolbox
+
+priv const SHIFT_F2: launcher.Combo = launcher.Combo { code: 120, mods: launcher.SHIFT }
+
+/// A table that holds this text where the keys are kept.
+priv fn kept(text: str) -> prefs.Table {
+    let p = prefs.Table.new()
+    p.apply(prefs.json(SAVED, text.clone()))
+    p
+}
+
+/// The text the change would save.
+priv fn text_of(move change: prefs.Change) -> str {
+    let p = prefs.Table.new()
+    p.apply(move change)
+    p.json(SAVED) ?? ""
+}
+
+priv fn heard(p: prefs.Table, id: str, combo: Option<launcher.Combo>) -> prefs.Change {
+    let .Some(change) = recorded(p, id, combo) else { return prefs.json("nothing", "") }
+    change
+}
+
+test "a key nobody changed has its usual combination" {
+    let p = prefs.Table.new()
+    assert combo(p, "rename") == .Some(launcher.Combo { code: 120, mods: 0 })
+    // The camera has none until the person records one.
+    assert combo(p, "camera") is .None
+    assert combo(p, "translate") is .None
+    assert saved(p).text("color", launcher.Keyboard.us()) == "⌃⌥⌘C"
+    assert saved(p).text("camera", launcher.Keyboard.us()) == ""
+}
+
+test "the keys are read as the Mac saved them before" {
+    let p = kept("{\"keys\":{\"rename\":{\"code\":120,\"mods\":512},\"translate\":{\"code\":17,\"mods\":256}},\"cleared\":[\"mic\"]}")
+    assert combo(p, "rename") == .Some(SHIFT_F2)
+    assert combo(p, "mic") is .None
+    assert combo(p, "output") is .Some(_)
+    // A key that is not known here keeps what it had.
+    let after = kept(text_of(with_key(p, "color", .None)))
+    assert combo(after, "translate") == .Some(launcher.Combo { code: 17, mods: 256 })
+    assert combo(after, "rename") == .Some(SHIFT_F2)
+    assert combo(after, "mic") is .None && combo(after, "color") is .None
+}
+
+test "what cannot be read counts as none" {
+    for text in ["", "null", "[]", "{\"keys\":{}}", "{\"cleared\":[]}", "{\"keys\":{\"rename\":{\"code\":-1,\"mods\":512}},\"cleared\":[]}", "{\"keys\":[],\"cleared\":{}}"] {
+        assert combo(kept(text), "rename") == .Some(launcher.Combo { code: 120, mods: 0 })
+    }
+}
+
+test "a key is recorded and taken away" {
+    let p = prefs.Table.new()
+    assert text_of(heard(p, "tool.rename", .Some(SHIFT_F2))) == "{\"keys\":{\"rename\":{\"code\":120,\"mods\":512}},\"cleared\":[]}"
+    assert text_of(heard(p, "tool.rename", .None)) == "{\"keys\":{},\"cleared\":[\"rename\"]}"
+    p.apply(heard(p, "tool.rename", .None))
+    p.apply(heard(p, "tool.rename", .None))
+    assert p.json(SAVED) == .Some("{\"keys\":{},\"cleared\":[\"rename\"]}")
+    p.apply(heard(p, "tool.rename", .Some(SHIFT_F2)))
+    assert p.json(SAVED) == .Some("{\"keys\":{\"rename\":{\"code\":120,\"mods\":512}},\"cleared\":[]}")
+    // The keys of others are theirs.
+    for id in ["tool.nobody", "tool.", "", "shot.picker", "rename"] { assert recorded(p, id, .Some(SHIFT_F2)) is .None }
+}
+
+test "a key is wanted only while its switch is on" {
+    let p = prefs.Table.new()
+    for (flag, _, _, _, _) in KEYS { p.set_flag(flag, false) }
+    assert wanted(p, true) == []
+    p.set_flag(prefs.TOOLS_COLOR_KEY, true)
+    p.set_flag(prefs.TOOLS_CAMERA_KEY, true)
+    assert [one.id.clone() for one in wanted(p, true)] == ["tool.color"]
+    p.apply(with_key(p, "camera", .Some(SHIFT_F2)))
+    assert [one.title.clone() for one in wanted(p, true)] == ["Pick a Color", "Camera Mirror"]
+    p.apply(with_key(p, "color", .None))
+    assert [one.id.clone() for one in wanted(p, true)] == ["tool.camera"]
+}
+
+test "the key that renames belongs to the Finder, the calculator's to the calculator" {
+    let p = prefs.Table.new()
+    for (flag, id, _, _, _) in KEYS { p.set_flag(flag, id == "rename" || id == "tally") }
+    p.set_flag(prefs.TALLY_ENABLED, false)
+    assert wanted(p, false) == []
+    assert [one.order for one in wanted(p, true)] == [Order.Rename]
+    p.set_flag(prefs.TALLY_ENABLED, true)
+    assert [one.order for one in wanted(p, false)] == [Order.Calculator]
+}
+
+test "two keys with one combination are both told" {
+    let p = prefs.Table.new()
+    for (flag, id, _, _, _) in KEYS { p.set_flag(flag, id == "mic" || id == "output") }
+    p.apply(with_key(p, "mic", .Some(SHIFT_F2)))
+    p.apply(with_key(p, "output", .Some(SHIFT_F2)))
+    let both = wanted(p, false)
+    assert both.len() == 2 && both[0].combo == both[1].combo && both[0].id != both[1].id
+}

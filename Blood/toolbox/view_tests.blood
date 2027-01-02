@@ -1,0 +1,150 @@
+namespace toolbox
+
+/// A page drawn on paper: what its controls say is kept in `heard` and `turned`.
+struct Desk {
+    page: str
+    b: Beside = Beside.demo()
+    p: prefs.Table = prefs.Table.new()
+    bluetooth: bool = true
+    heard: Vec<Msg> = []
+    turned: Vec<(str, bool)> = []
+}
+
+enum Said { Ours(Msg), Turn(str, bool), Nothing }
+
+fn paint(d: Desk, mut v: ui.View<Said>) {
+    if d.page == "pane" {
+        pane(d.p, d.bluetooth, mut v, { move m => Said.Ours(move m) }, { id, on => Said.Turn(id.clone(), on) }, { id, title, mut v => film.plain_row(mut v, "key $id") { mut v => film.words(mut v, "title", title, 13.0, film.GROUND, 1.0, .Medium) } }
+            { one, mut v => film.plain_row(mut v, "$one") { mut v => film.words(mut v, "title", "$one", 13.0, film.GROUND, 1.0, .Medium) } })
+        return
+    }
+    // The outermost part fills its window, so a tab stands in one of its own.
+    v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v => tab(d.page, d.p, d.b, mut v, { move m => Said.Ours(move m) }, { id, on => Said.Turn(id.clone(), on) }) }
+}
+
+fn keep(mut d: Desk, move said: Said, move cmds: ui.Cmds<Said>) -> ui.Cmds<Said> {
+    match move said { .Ours(m) => d.heard.push(move m), .Turn(id, on) => d.turned.push((move id, on)), .Nothing => () }
+    move cmds
+}
+
+const ROOM: ui.Size = ui.Size { w: WIDE, h: 2000.0 }
+
+/// Presses these places one after the other, each on the page as it was.
+priv fn pressed(mut d: Desk, size: ui.Size, places: [(f32, f32)]) {
+    let w = ui.Scene.open<Said>(2048, size.w, size.h)
+    let sh = ui.FakeShell {}
+    for (x, y) in places {
+        w.step_with(d, mut sh, ui.OutlineText {}, paint)
+        w.input_with(mut d, .Move { x, y }, paint, keep)
+        w.input_with(mut d, .Down { x, y }, paint, keep)
+        w.input_with(mut d, .Up { x, y }, paint, keep)
+    }
+}
+
+/// What a page answers to presses all the way down one of its sides, each answer once.
+priv fn swept(mut d: Desk, size: ui.Size, x: f32) {
+    let places: Vec<(f32, f32)> = []
+    for i in 0..(size.h / 12.0).to_u64() { places.push((x, 6.0 + i.to_f32() * 12.0)) }
+    pressed(mut d, size, places)
+}
+
+/// The tips of a page, in the order of its parts.
+priv fn tips(d: Desk) -> Vec<str> {
+    let w = ui.Scene.open<Said>(2048, ROOM.w, ROOM.h)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, paint)
+    let out: Vec<str> = []
+    for mark in w.slab.v.decl.marks {
+        if mark.extra != ui.engine.MARK_CLICK_LABEL { continue }
+        let letters: Vec<u8> = []
+        letters.push_bytes(w.slab.v.decl.bytes.view_of()[mark.value_at.to_u64()..mark.value_at.to_u64() + mark.value_len.to_u64()])
+        out.push(std.text.from_utf8(letters) ?? "")
+    }
+    out
+}
+
+test "every row of the tools says which one it is" {
+    let d = Desk { page: "tools" }
+    swept(mut d, ROOM, 100.0)
+    let said: Vec<str> = []
+    for m in d.heard { if m is .Choose(id) { if !said.any({ one => one == id }) { said.push(id.clone()) } } }
+    // Keeping awake, the microphone and the output have tabs of their own.
+    assert said == [t.id.clone() for t in all() if t.id != "awake" && t.id != "mic" && t.id != "output"]
+    assert d.turned == []
+}
+
+test "the button of the tools leads to their settings" {
+    let d = Desk { page: "tools" }
+    pressed(mut d, ROOM, [(321.0, 9.0)])
+    assert d.heard == [Msg.Settings("tools")]
+    assert tips(d) == ["Tools in Settings"]
+}
+
+test "a switch of the controls asks for the other state" {
+    let d = Desk { page: "controls" }
+    // The way to the permissions, the title of a group, a switch that is on, one that is off, every switch.
+    pressed(mut d, ROOM, [(100.0, 22.0), (100.0, 69.0), (304.0, 114.0), (100.0, 170.0), (100.0, 398.0)])
+    assert d.heard == [Msg.Settings("permissions"), .Flip("tool.windows"), .Settings("features")]
+    assert d.turned == [("tool.greenZoom", false), ("tool.quitLast", true)]
+}
+
+test "a switch that waits for another one hears nothing, and what is missing is not shown" {
+    let d = Desk { page: "controls" }
+    d.p.set_word(prefs.PANEL_CLOSED_GROUPS, "")
+    swept(mut d, ROOM, 304.0)
+    let said: Vec<str> = []
+    for one in d.turned { if !said.any({ id => id == one.0 }) { said.push(one.0.clone()) } }
+    assert said == ["tool.greenZoom", "tool.quitLast", "tool.clearClipboard", "tool.calendarWeeks", "tool.colorKey"]
+}
+
+test "the page of the settings has its switches in order" {
+    let d = Desk { page: "pane" }
+    for flag in [prefs.FILES_PASTE_PLAIN, prefs.FILES_CLEAR_CLIPBOARD, prefs.FILES_DMG_INSTALL, prefs.TOOLS_COLOR_KEY, prefs.TOOLS_CAMERA_KEY] { d.p.set_flag(flag, true) }
+    d.p.set_flag(prefs.FILES_DMG_TRASH, true)
+    swept(mut d, ui.Size { w: 620.0, h: 1500.0 }, 559.0)
+    let said: Vec<str> = []
+    for one in d.turned { if !said.any({ id => id == one.0 }) { said.push(one.0.clone()) } }
+    assert said == ["tool.pastePlain", "tool.cleanURL", "tool.clearClipboard", "tool.dmgInstall", "tool.colorKey", "tool.cameraKey", "tool.awakeDisplay", "tool.bluetoothSleep"]
+    assert d.heard.any({ m => m == Msg.Set(prefs.turn(prefs.FILES_DMG_TRASH, false)) })
+}
+
+test "what depends on a switch of the page shows with it" {
+    let d = Desk { page: "pane" }
+    for flag in [prefs.FILES_PASTE_PLAIN, prefs.FILES_CLEAR_CLIPBOARD, prefs.FILES_DMG_INSTALL, prefs.TOOLS_COLOR_KEY, prefs.TOOLS_CAMERA_KEY] { d.p.set_flag(flag, false) }
+    let few = texts(d)
+    for one in ["Key that pastes plain text", "Empty it after", "Part.LockRow", "Move the image to the Trash after installing", "Not supported on this macOS"] { assert !few.contains(one) }
+    for one in ["Part.WindowRows", "Part.WindowCards", "Part.DevicesRow", "Part.FileCards", "Part.ScreenRows"] { assert few.contains(one) }
+    for flag in [prefs.FILES_PASTE_PLAIN, prefs.FILES_CLEAR_CLIPBOARD, prefs.FILES_DMG_INSTALL] { d.p.set_flag(flag, true) }
+    d.bluetooth = false
+    let all = texts(d)
+    for one in ["Key that pastes plain text", "Empty it after", "10 min", "Part.LockRow", "Move the image to the Trash after installing", "Not supported on this macOS"] { assert all.contains(one) }
+}
+
+/// All the texts of a page.
+priv fn texts(d: Desk) -> str {
+    let w = ui.Scene.open<Said>(2048, 620.0, 1500.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(d, mut sh, ui.OutlineText {}, paint)
+    let letters: Vec<u8> = []
+    letters.push_bytes(w.slab.v.decl.bytes.view_of())
+    std.text.from_utf8_lossy(letters)
+}
+
+test "the tabs are as tall as they say" {
+    let off: Vec<str> = []
+    for name in ["tools", "controls"] { for (full, open) in [(true, false), (true, true), (false, false)] {
+        let d = Desk { page: name.clone(), b: if full { Beside.demo() } else { Beside { keyboard: launcher.Keyboard.us() } } }
+        if open { d.p.set_word(prefs.PANEL_CLOSED_GROUPS, "") }
+        let w = ui.Scene.open<Said>(2048, WIDE, 2000.0)
+        let sh = ui.FakeShell {}
+        // As narrow as the system font, so that each text stays on its line.
+        let _ = w.step_with(d, mut sh, ui.OutlineText { advance: 6.5 }, paint)
+        let drawn = (w.rect_of(ui.key("root").child("toolbox")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)).h
+        let said = tall(name, d.p, d.b, 16.0 / 13.0)
+        if (drawn - said).abs() > 0.1 { off.push("${name}: drawn ${drawn}, said ${said}") }
+    } }
+    assert off == []
+    let p = prefs.Table.new()
+    assert tab_height("tools", p, Beside.demo()) > 900.0
+    assert tab_height("disks", p, Beside.demo()) == 0.0
+}

@@ -1,0 +1,95 @@
+/// The cleanup: its first screen, its summary, and the groups of what was found.
+namespace sweeper
+
+fn State.cleanup_section(s: State, w: world.World, pics: film.Pictures, wide: f32, mut v: ui.View<Msg>) {
+    let marks = marks_of(w)
+    match s.cleanup.screen(s.reviewing) {
+        .First => stage(mut v, .Cleanup, Stage { line: s.cleanup.line(marks), running: s.cleanup.is_busy(), stops: s.cleanup.scan.scanning }, pics, wide, w.still)
+        .Summary => summary(mut v, .Cleanup, s.cleanup.summary(marks), measured(s.cleanup.scan.scanned_at, w), s.cleanup.note, pics, wide, w.still) { mut v =>
+            lined(mut v, "review", "Review", Quiet { height: 40.0, still: w.still }, .Review)
+            solid(mut v, "move", s.cleanup.move_title(marks), 40.0, s.may_move(), .AskMove)
+        }
+        .Lists => s.cleanup_lists(w, pics, wide, mut v)
+    }
+}
+
+fn State.may_move(s: State) -> bool { !s.cleanup.is_busy() && !s.asking && !cleaner.picked(s.cleanup.scan.items).is_empty() }
+
+priv fn State.cleanup_lists(s: State, w: world.World, pics: film.Pictures, wide: f32, mut v: ui.View<Msg>) {
+    let marks = marks_of(w)
+    let scan = s.cleanup.scan.scanning
+    v.stack("header", ui.Box { w: .Fill, h: .Fixed { pt: 200.0 } }) { mut v =>
+        art(mut v, "art", pics, hero_name(.Cleanup), HERO, wide, 140.0, true)
+        v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 28.0, top: 0.0, right: 28.0, bottom: 14.0 } }) { mut v =>
+            v.row("line", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Center }) { mut v =>
+                back(mut v, w.still)
+                film.heading(mut v, "name", "Cleanup", 26.0)
+                let bytes = cleaner.found_bytes(s.cleanup.scan.items)
+                if bytes > 0 { film.words(mut v, "found", "${cleaner.size_text(bytes, marks)} found", 13.0, film.GROUND, film.SECONDARY) }
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                let status: Option<str> = if s.cleanup.moving { .Some("Moving to the Trash") } else if scan { .Some("Measuring ${s.cleanup.scan.finished.len()} of ${cleaner.RULES.len()}") } else { measured(s.cleanup.scan.scanned_at, w) }
+                if status is .Some(text) { film.label(mut v, "status", text, film.GROUND) }
+                lined(mut v, "again", if scan { "Stop" } else { "Scan Again" }, Quiet { still: w.still, enabled: !s.cleanup.moving }, if scan { .Stop } else { .Scan })
+            }
+        }
+    }
+    scan_line(mut v, "scanning", s.cleanup.is_busy(), wide, w.still)
+    let kinds = cleaner.groups(s.cleanup.scan.items)
+    if kinds.is_empty() { empty(mut v, "none", if scan { "Measuring\u{2026}" } else { "Nothing to clean" }) } else {
+        v.scroll("groups", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+            for i in 0..kinds.len() {
+                if i > 0 { v.row_at("between", i, ui.Box { w: .Fill, h: .Hug }) { mut v => hair(mut v, "line", 28.0) } }
+                s.group(w, pics, wide, kinds[i], mut v)
+            }
+        }
+    }
+    hair(mut v, "over")
+    s.list_foot(mut v, s.cleanup.note, s.cleanup.scan.items, s.may_move(), marks, .AskMove)
+}
+
+/// What is ticked, or what happened last, and the button that asks.
+fn State.list_foot(s: State, mut v: ui.View<Msg>, note: Option<str>, rows: [cleaner.Item], can: bool, marks: cleaner.Marks, move ask: Msg) {
+    let g = v.open_row("foot", ui.Box { w: .Fill, h: .Fixed { pt: 72.0 }, gap: 16.0, align: .Center, pad: ui.Insets.xy(28.0, 0.0) })
+    v.col("said", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        if note is .Some(text) { film.words(mut v, "note", text, 13.0, film.GROUND, film.SECONDARY) } else { caps(mut v, "ticked", ticked_line(rows, marks), film.SECONDARY) }
+    }
+    solid(mut v, "move", "Move to Trash\u{2026}", 40.0, can, move ask)
+    v.end(move g)
+}
+
+/// A kind of thing: the line with its box, its name and its size, and under it what was found.
+priv fn State.group(s: State, w: world.World, pics: film.Pictures, wide: f32, kind: cleaner.Category, mut v: ui.View<Msg>) {
+    let marks = marks_of(w)
+    let rows = s.rows_of(kind)
+    let boxes = [r.clone() for r in rows if r.selectable()]
+    let folded = s.is_folded(kind, rows.len())
+    v.col("group-${kind.name()}", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 14.0, align: .Center, pad: ui.Insets.xy(28.0, 0.0) }) { mut v =>
+            let mark = mark_of(boxes)
+            if boxes.is_empty() { v.spacer("box", .Fixed { pt: 15.0 }, .Fixed { pt: 15.0 }) } else {
+                group_box(mut v, "box", kind.title(), mark, !s.cleanup.moving, .TickRows { ids: [b.id() for b in boxes], on: mark != .Full })
+            }
+            v.row("name", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                caps(mut v, "title", kind.title(), film.SECONDARY)
+                film.label(mut v, "count", "${rows.len()}", film.GROUND)
+                symbol(mut v, "arrow", if folded { "chevron.right" } else { "chevron.down" }, 10.0, 9.0, film.LABEL, 2u8)
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                mono(mut v, "size", cleaner.size_or_dash(cleaner.total(rows), marks), 12.0, film.SECONDARY)
+            }
+            v.on_click(.Fold(Fold { category: kind, open: folded }))
+            v.describe_label("${kind.title()}${if folded { ", closed" } else { ", open" }}")
+            if cleaner.rule_of(kind) is .Some(rule) { film.tip(mut v, rule.explanation()) }
+        }
+        if folded { return }
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..rows.len() {
+                let one = rows[i].clone()
+                let r = Row { key: "row", title: one.title.clone(), skip: true, room: row_room(wide), still: w.still, works: s.cleanup.acting == .Some(kind), waits: s.cleanup.acting.is_some() }
+                item_row(mut v, i, one, r, pics, marks, .TickRows { ids: [one.id()], on: !one.chosen })
+            }
+        }
+    }
+}
+
+/// "2 ticked", of the rows that would go now.
+fn ticked_line(rows: [cleaner.Item], marks: cleaner.Marks) -> str { cleaner.ticked_text(cleaner.picked(rows), marks) }

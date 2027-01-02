@@ -1,0 +1,366 @@
+/// The keeper on a made-up Mac that can lose its power between any two steps.
+namespace tweaks
+
+priv struct FakeMac {
+    /// Place of a setting, its value.
+    settings: std.BTreeMap<str, Value>
+    list: Option<str> = Option.None
+    script: Option<str> = Option.None
+    helper: bool = false
+    log: Vec<str> = []
+    /// Steps left before the power goes. Nothing happens after that.
+    left: u64 = 100000
+    /// The disk takes nothing, or `defaults` fails.
+    is_full: bool = false
+    is_stuck: bool = false
+    /// Places that hold a shape Perch cannot write.
+    odd: Vec<str> = []
+}
+
+priv fn place_of(domain: str, key: str, this_mac: bool) -> str { if this_mac { "$domain $key here" } else { "$domain $key" } }
+
+/// Whether the next step still happens.
+priv fn FakeMac.goes(mut m: FakeMac) -> bool {
+    if m.left == 0 { return false }
+    m.left -= 1
+    true
+}
+
+priv fn new_mac(delay: Option<i64>) -> std.sync.Mutex<FakeMac> {
+    let settings = std.BTreeMap.new<str, Value>()
+    if delay is .Some(value) { let _ = settings.insert("NSGlobalDomain Delay", Value.Whole { value }) }
+    std.sync.Mutex.new(FakeMac { settings })
+}
+
+priv shareable service Peek {
+    fn value(w: Wish) -> Option<Value>
+    fn change(w: Wish, value: Option<Value>)
+    fn log() -> Vec<str>
+    fn list_now() -> Option<str>
+    fn script_now() -> Option<str>
+    fn power(left: u64)
+    fn full(on: bool)
+    fn stuck(on: bool)
+    fn make_odd(w: Wish)
+    /// What the helper does when Perch is gone.
+    fn help()
+}
+
+priv fn spot(w: Wish) -> str { place_of(w.domain, w.key, w.this_mac) }
+
+/// `delay` is what the person had set for `drag`.
+layer Ground.Fake(delay: Option<i64>): Ground, Peek {
+    let mac: std.sync.Mutex<FakeMac> = new_mac(delay)
+
+    fn now(w: Wish) -> Now {
+        mac.with { mut m =>
+            if m.odd.contains(spot(w)) { return Now.Other }
+            match m.settings.get_cloned(spot(w)) { .Some(value) => .Known { value }, .None => .Nothing }
+        }
+    }
+    fn write(w: Wish, value: Option<Value>) -> bool {
+        mac.with { mut m =>
+            if !m.goes() || m.is_stuck { return false }
+            m.log.push(if value is .Some(v) { "write ${w.key} ${std.text.join(value_words(v), " ")}" } else { "delete ${w.key}" })
+            if value is .Some(v) { let _ = m.settings.insert(spot(w), v.clone()) } else { let _ = m.settings.remove(spot(w)) }
+            true
+        }
+    }
+    fn restart(name: str) { mac.with { mut m => if m.goes() { m.log.push("restart $name") } } }
+    fn list() -> Option<str> { mac.with { mut m => m.list.clone() } }
+    fn keep_list(text: Option<str>) -> bool {
+        mac.with { mut m =>
+            if !m.goes() || m.is_full { return false }
+            m.log.push(if text is .None { "no list" } else { "list" })
+            m.list = text.clone()
+            true
+        }
+    }
+    fn keep_script(text: Option<str>) -> bool {
+        mac.with { mut m =>
+            if !m.goes() || m.is_full { return false }
+            m.script = text.clone()
+            true
+        }
+    }
+    fn start_helper() -> bool {
+        mac.with { mut m =>
+            if !m.goes() { return false }
+            m.helper = true
+            m.log.push("helper")
+            true
+        }
+    }
+
+    fn value(w: Wish) -> Option<Value> { mac.with { mut m => m.settings.get_cloned(spot(w)) } }
+    fn change(w: Wish, value: Option<Value>) {
+        mac.with { mut m => if value is .Some(v) { let _ = m.settings.insert(spot(w), v.clone()) } else { let _ = m.settings.remove(spot(w)) } }
+    }
+    fn log() -> Vec<str> { mac.with { mut m => std.mem.replace(mut m.log, []) } }
+    fn list_now() -> Option<str> { mac.with { mut m => m.list.clone() } }
+    fn script_now() -> Option<str> { mac.with { mut m => m.script.clone() } }
+    fn power(left: u64) { mac.with { mut m => m.left = left } }
+    fn full(on: bool) { mac.with { mut m => m.is_full = on } }
+    fn stuck(on: bool) { mac.with { mut m => m.is_stuck = on } }
+    fn make_odd(w: Wish) { mac.with { mut m => m.odd.push(spot(w)) } }
+    fn help() {
+        mac.with { mut m =>
+            if !m.helper { return () }
+            m.helper = false
+            let .Some(script) = m.script.clone() else { return () }
+            for line in script.split("\n") { run_line(mut m.settings, line) }
+            m.script = .None
+        }
+    }
+}
+
+/// One line of the script, done on the made-up Mac as the shell would do it.
+priv fn run_line(mut settings: std.BTreeMap<str, Value>, line: str) {
+    let here = line.starts_with("defaults -currentHost ")
+    let rest = std.text.replace(line, "defaults -currentHost ", "defaults ")
+    let words = [w.clone() for w in rest.split("'")]
+    if !rest.starts_with("defaults ") || words.len() < 4 { return }
+    let at = place_of(words[1], words[3], here)
+    if rest.starts_with("defaults delete ") {
+        let _ = settings.remove(at)
+        return
+    }
+    let text = words[7].clone()
+    let value: Value = match words[5] {
+        "-bool" => .Flag { on: text == "true" }
+        "-int" => .Whole { value: std.num.parse_i64(text) ?? 0 }
+        "-float" => .Number { value: std.num.parse_f64(text) ?? 0.0 }
+        _ => .Word { text }
+    }
+    let _ = settings.insert(at, value)
+}
+
+priv fn drag() -> Wish { Wish { id: "drag", domain: "NSGlobalDomain", key: "Delay", value: .Whole { value: -1 } } }
+priv fn board() -> Wish { Wish { id: "board", domain: "com.example.board", key: "Sharing", this_mac: true, value: .Flag { on: false }, restart: .Some("boardd") } }
+/// A second tweak on the setting of `drag`.
+priv fn slow() -> Wish { Wish { id: "slow", value: .Whole { value: 900 }, ..drag() } }
+priv fn whole(value: i64) -> Option<Value> { .Some(.Whole { value }) }
+
+test "what it was is on the disk before it changes, and goes back" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        k.hold(drag())
+        assert Peek.log() == ["list", "helper", "write Delay -int -1"]
+        assert Peek.value(drag()) == whole(-1)
+        assert Peek.script_now() == .Some("defaults write 'NSGlobalDomain' 'Delay' '-int' '5'\n")
+        k.release("drag")
+        assert Peek.log() == ["write Delay -int 5", "no list"]
+        assert Peek.value(drag()) == whole(5)
+        assert Peek.list_now() is .None && Peek.script_now() is .None && k.is_empty()
+    }
+}
+
+test "a setting that was not there is taken away again, and its program starts anew" {
+    provide { Ground.Fake(.None) } {
+        let k = Keeper.load([])
+        k.hold(board())
+        assert Peek.log() == ["list", "helper", "write Sharing -bool false", "restart boardd"]
+        assert Peek.script_now() == .Some("defaults -currentHost delete 'com.example.board' 'Sharing' 2>/dev/null\nkillall 'boardd' 2>/dev/null\n")
+        k.release("board")
+        assert Peek.log() == ["delete Sharing", "restart boardd", "no list"]
+        assert Peek.value(board()) is .None
+    }
+}
+
+test "holding twice changes nothing, and a new value keeps the first original" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        k.hold(drag())
+        let _ = Peek.log()
+        k.hold(drag())
+        assert Peek.log() == []
+        k.hold(Wish { value: .Whole { value: 7 }, ..drag() })
+        assert Peek.log() == ["list", "write Delay -int 7"]
+        k.release("drag")
+        assert Peek.value(drag()) == whole(5)
+    }
+}
+
+test "what the person set by hand meanwhile stays" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        k.hold(drag())
+        Peek.change(drag(), whole(300))
+        k.release("drag")
+        assert Peek.value(drag()) == whole(300) && k.is_empty()
+        // While the switch stays on, Perch's value comes again, and the person's one afterwards.
+        k.hold(drag())
+        Peek.change(drag(), whole(40))
+        k.hold(drag())
+        assert Peek.value(drag()) == whole(-1)
+        k.release("drag")
+        assert Peek.value(drag()) == whole(40)
+    }
+}
+
+test "a setting taken away meanwhile gets its old value" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        k.hold(drag())
+        Peek.change(drag(), .None)
+        k.release("drag")
+        assert Peek.value(drag()) == whole(5)
+    }
+}
+
+test "a switch saved as 0 is still Perch's value" {
+    provide { Ground.Fake(.None) } {
+        let k = Keeper.load([])
+        k.hold(board())
+        Peek.change(board(), whole(0))
+        k.release("board")
+        assert Peek.value(board()) is .None
+    }
+}
+
+test "two tweaks on one setting, put back in both orders" {
+    for first in ["drag", "slow"] {
+        provide { Ground.Fake(.Some(5)) } {
+            let k = Keeper.load([])
+            k.settle([drag(), slow()])
+            assert Peek.value(drag()) == whole(900)
+            // The same wishes again leave it alone: they do not write in turns.
+            let _ = Peek.log()
+            k.settle([drag(), slow()])
+            assert Peek.log() == []
+            k.release(first)
+            assert Peek.value(drag()) == whole(if first == "drag" { 900 } else { -1 })
+            k.release(if first == "drag" { "slow" } else { "drag" })
+            assert Peek.value(drag()) == whole(5) && k.is_empty()
+        }
+    }
+}
+
+test "two tweaks on one setting both know the person's value on the disk" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        k.settle([drag(), slow()])
+        assert k.all().all({ h => h.original == whole(5) })
+        Peek.help()
+        assert Peek.value(drag()) == whole(5)
+        let next = Keeper.load([])
+        next.settle([slow()])
+        assert Peek.value(drag()) == whole(900)
+        next.release_all()
+        assert Peek.value(drag()) == whole(5)
+    }
+}
+
+/// Everything after a crash at step `n`: with the helper, or without it when the whole Mac stopped.
+priv fn crash_at(n: u64, was: Option<Value>, helped: bool, on_next: bool) needs { Ground, Peek } {
+    let k = Keeper.load([])
+    Peek.power(n)
+    k.settle([drag(), board()])
+    k.release("board")
+    k.settle([drag(), board(), slow()])
+    k.release_all()
+    Peek.power(100000)
+    if helped { Peek.help()
+        // Between two runs the old value is back, whatever was going on, if the helper had started.
+        if Peek.list_now() is .Some(_) && Peek.log().contains("helper") { assert Peek.value(drag()) == was } }
+    let next = Keeper.load([])
+    let wishes: Vec<Wish> = if on_next { [drag(), board()] } else { [] }
+    next.settle(wishes)
+    if on_next { assert Peek.value(drag()) == whole(-1) && Peek.value(board()) == .Some(.Flag { on: false }) }
+    next.release_all()
+    assert Peek.value(drag()) == was && Peek.value(board()) is .None
+    assert next.is_empty() && Peek.list_now() is .None && Peek.script_now() is .None
+}
+
+test "a crash between any two steps loses nothing" {
+    for n: u64 in 0..60 {
+        for helped in [true, false] {
+            for on_next in [true, false] {
+                provide { Ground.Fake(.Some(5)) } { crash_at(n, whole(5), helped, on_next) }
+                provide { Ground.Fake(.None) } { crash_at(n, .None, helped, on_next) }
+            }
+        }
+    }
+}
+
+test "the person's value from after a crash is the one that comes back" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        k.hold(drag())
+        Peek.help()
+        Peek.change(drag(), whole(70))
+        let next = Keeper.load([])
+        next.hold(drag())
+        next.release_all()
+        assert Peek.value(drag()) == whole(70)
+    }
+}
+
+test "nothing changes that could not be written down" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        Peek.full(true)
+        k.hold(drag())
+        assert Peek.value(drag()) == whole(5) && !k.holds("drag")
+        Peek.full(false)
+        k.hold(drag())
+        assert Peek.value(drag()) == whole(-1) && k.holds("drag")
+    }
+}
+
+test "a value Perch cannot write back is left alone" {
+    provide { Ground.Fake(.None) } {
+        Peek.make_odd(drag())
+        let k = Keeper.load([])
+        k.hold(drag())
+        assert Peek.log() == [] && k.is_empty()
+    }
+}
+
+test "what could not go back stays written down for the helper" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        k.hold(drag())
+        Peek.stuck(true)
+        k.release_all()
+        assert k.holds("drag") && Peek.list_now() is .Some(_) && Peek.script_now() is .Some(_)
+        Peek.stuck(false)
+        Peek.help()
+        assert Peek.value(drag()) == whole(5)
+    }
+}
+
+test "the helper is started once in a run, also for what an earlier run left" {
+    provide { Ground.Fake(.None) } {
+        let k = Keeper.load([])
+        k.arm()
+        assert Peek.log() == []
+        k.hold(drag())
+        k.hold(board())
+        assert Peek.log().filter({ l => l == "helper" }).len() == 1
+        let next = Keeper.load([])
+        next.arm()
+        assert Peek.log() == ["helper"]
+        // Shell lines of an older version count as held.
+        let old = Keeper.load(["hidutil property --set '{}'"])
+        old.arm()
+        assert (Peek.script_now() ?? "") == "defaults delete 'NSGlobalDomain' 'Delay' 2>/dev/null\ndefaults -currentHost delete 'com.example.board' 'Sharing' 2>/dev/null\nhidutil property --set '{}'\nkillall 'boardd' 2>/dev/null\n"
+    }
+}
+
+test "the list is readable both ways" {
+    // As the Swift Perch wrote it, in its own order of names.
+    let swift = "[{\"currentHost\":true,\"domain\":\"com.apple.coreservices.useractivityd\",\"id\":\"tweak.universalClipboard\",\"key\":\"ClipboardSharingEnabled\",\"restart\":\"useractivityd\",\"value\":{\"bool\":{\"_0\":false}}},{\"id\":\"b\",\"domain\":\"d\\/e\",\"key\":\"k\",\"currentHost\":false,\"original\":{\"double\":{\"_0\":30}},\"value\":{\"strings\":{\"_0\":[\"a\",\"\\\"q\\\"\"]}}}]"
+    let held = held_in(swift)
+    assert held.len() == 2
+    assert held[0] == Held { original: .None, wish: Wish { id: "tweak.universalClipboard", domain: "com.apple.coreservices.useractivityd", key: "ClipboardSharingEnabled", this_mac: true, value: .Flag { on: false }, restart: .Some("useractivityd") } }
+    assert held[1].wish.domain == "d/e" && held[1].original == .Some(.Number { value: 30.0 }) && held[1].wish.value == .Words { texts: ["a", "\"q\""] }
+    assert held_in(held_text(held)) == held
+    assert held_text([Held { wish: drag(), original: .Some(.Word { text: "x" }) }]) == "[{\"id\":\"drag\",\"domain\":\"NSGlobalDomain\",\"key\":\"Delay\",\"currentHost\":false,\"value\":{\"int\":{\"_0\":-1}},\"original\":{\"string\":{\"_0\":\"x\"}}}]"
+    assert held_in("[{\"id\":1}]") == [] && held_in("") == [] && held_in("[{") == []
+}
+
+test "the script quotes what a shell would read" {
+    let odd = Held { wish: Wish { id: "x", domain: "it's", key: "a b", value: .Flag { on: true }, restart: .Some("A'B") }, original: .Some(.Words { texts: ["one", "$$HOME; rm"] }) }
+    assert undo_script([odd], []) == "defaults write 'it'\\''s' 'a b' '-array' 'one' '$$HOME; rm'\nkillall 'A'\\''B' 2>/dev/null\n"
+}

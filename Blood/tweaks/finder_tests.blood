@@ -1,0 +1,110 @@
+/// Names, scripts and requests for Finder.
+namespace tweaks
+
+/// A disk with these things on it.
+priv layer Places.Of(there: Vec<str>): Places {
+    fn exists(path: str) -> bool { there.contains(path) }
+}
+/// A disk where every name is taken.
+priv layer Places.Full: Places { fn exists(_path: str) -> bool { true } }
+
+test "text in a script cannot end its quotes or its line" {
+    assert script_quoted("plain") == "\"plain\""
+    assert script_quoted("say \"hi\"") == "\"say \\\"hi\\\"\""
+    assert script_quoted("back\\slash") == "\"back\\\\slash\""
+    assert script_quoted("a\\\"b") == "\"a\\\\\\\"b\""
+    assert script_quoted("two\nlines\r\n") == "\"two\\nlines\\r\\n\""
+    let bad = "/tmp/x\" as alias)\nend tell\ndo shell script \"rm\" --"
+    let script = select_script(bad)
+    // Still three lines, and the only bare quotes are the ones around the name.
+    assert script.split("\n").len() == 3
+    assert std.text.replace(std.text.replace(script, "\\\\", ""), "\\\"", "").split("\"").len() == 5
+    assert select_script("/a/b.txt") == "tell application \"Finder\"\nselect (POSIX file \"/a/b.txt\" as alias)\nend tell"
+    assert open_window_script("/a \"b\"").contains("(POSIX file \"/a \\\"b\\\"\" as alias)")
+}
+
+test "a name with its ending apart" {
+    assert split_name("photo.png") == ("photo", ".png") && split_name("a.tar.gz") == ("a.tar", ".gz")
+    assert split_name("notes") == ("notes", "") && split_name(".zshrc") == (".zshrc", "") && split_name("") == ("", "")
+    assert split_name("Mr. Smith") == ("Mr. Smith", "") && split_name("end.") == ("end.", "")
+}
+
+test "a free name never is one that is taken" {
+    provide { Places.Of(["/d/a.txt", "/d/a 2.txt", "/d/folder", "/a.txt"]) } {
+        assert free_path("/d", "b.txt", "XX") == "/d/b.txt"
+        assert free_path("/d", "a.txt", "XX") == "/d/a 3.txt" && free_path("/d/", "a.txt", "XX") == "/d/a 3.txt"
+        assert free_path("/d", "folder", "XX") == "/d/folder 2" && free_path("/", "a.txt", "XX") == "/a 2.txt"
+        assert untitled("/d", FileKind { id: "txt", ending: ".txt", content: "" }) == .Some("/d/Untitled.txt")
+    }
+    provide { Places.Of(["/Untitled.py", "/Untitled 2.py"]) } {
+        assert untitled("/", FileKind { id: "py", ending: ".py", content: "" }) == .Some("/Untitled 3.py")
+    }
+    provide { Places.Full } {
+        assert free_path("/d", "a.txt", "3F2A1B") == "/d/a 3F2A1B.txt"
+        assert untitled("/d", FileKind { id: "empty", ending: "", content: "" }) is .None
+    }
+}
+
+test "the texts of moving and copying" {
+    assert move_message(true, ["/x/one.txt"]) == "Copy one.txt" && move_message(false, ["/x/a", "/x/b"]) == "Move 2 items"
+    assert paths_in("/a/b\n/c d/\n\nmissing value\n") == ["/a/b", "/c d/"] && paths_in("") == []
+    assert name_of("/a/b c/") == "b c" && name_of("/") == "/"
+}
+
+test "text that looks like Markdown gets that ending" {
+    for text in ["# Title", "intro\n- one", "* a", "see [this](https://example.com)", "```\ncode", "\r\n## x"] { assert text_file_name(text) == "Pasted Text.md" }
+    for text in ["", "plain", "#hash", "-dash", "a - b"] { assert text_file_name(text) == "Pasted Text.txt" }
+    // Only the first forty lines count.
+    assert text_file_name("${std.text.repeat("x\n", 40)}# late") == "Pasted Text.txt"
+    assert text_file_name("${std.text.repeat("x\n", 39)}# early") == "Pasted Text.md"
+}
+
+test "a New File request is held to what the menu can ask" {
+    let made = new_file_of("py|/Users/me/Documents")
+    assert made is .Some(f) && f.folder == "/Users/me/Documents" && f.kind.ending == ".py" && f.kind.content == "#!/usr/bin/env python3\n\n"
+    assert new_file_of("swift|/a|b") is .Some(f) && f.folder == "/a|b" && f.kind.content == "import Foundation\n\n"
+    for bad in ["", "py", "sh|/Users/me", "PY|/Users/me", "|/Users/me", "py|", "py|Documents", "py|~/x", "py|/a\nb", "py|/a\u{202E}b", "py|/a\u{7F}", "txt.command|/a"] {
+        assert new_file_of(bad) is .None
+    }
+    assert new_file_of("txt|/${std.text.repeat("a", 4100)}") is .None
+    assert new_file_of("txt|/a/../b/./c//") is .Some(f) && f.folder == "/b/c"
+    assert plain_path("/../..") == "/"
+}
+
+test "only a few New File requests in a row" {
+    let r = Requests {}
+    for i in 0..5 { assert r.lets_in(100.0 + i.to_f64()) }
+    assert !r.lets_in(106.0) && !r.lets_in(109.9)
+    assert r.lets_in(110.5)
+    assert !r.lets_in(110.6)
+}
+
+test "what macOS says about the extension" {
+    assert extension_in("+    dev.perch.Perch.FinderSync(1.0)\n") == .On && extension_in("  +  dev.perch.Perch.FinderSync(1.0)") == .On
+    assert extension_in("-    dev.perch.Perch.FinderSync(1.0)") == .Off && extension_in("     dev.perch.Perch.FinderSync(1.0)") == .Off
+    assert extension_in("") == .Missing && extension_in("+ com.other") == .Missing
+}
+
+test "closed windows come back, the last one first" {
+    let c = Closed {}
+    c.sample("1\t/a\n2\t/b\n")
+    assert c.take() is .None
+    c.sample("2\t/b\n")
+    c.sample("")
+    assert c.take() == .Some("/b") && c.take() == .Some("/a") && c.take() is .None
+    // A folder is kept once, and its last closing counts.
+    for round in [("4\t/a", ""), ("5\t/b", ""), ("6\t/a", "")] {
+        c.sample(round.0)
+        c.sample(round.1)
+    }
+    assert c.take() == .Some("/a") && c.take() == .Some("/b") && c.take() is .None
+}
+
+test "at most twenty closed windows are kept" {
+    let c = Closed {}
+    c.sample(std.text.join(["$i\t/f$i" for i in 0..30], "\n"))
+    c.sample("")
+    let count: i64 = 0
+    while c.take() is .Some(_) { count += 1 }
+    assert count == 20
+}

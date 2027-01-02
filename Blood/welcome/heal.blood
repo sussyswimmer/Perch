@@ -1,0 +1,336 @@
+/// What has to be moved or put back once after an update, because a feature is gone or became part of
+/// another one. It runs before any feature starts, and works on the saved settings themselves. Each part
+/// can run again and changes nothing the second time.
+namespace welcome
+
+/// Raised when a part is added. Then every part runs again, so the ones that move what the person set up
+/// mark themselves done.
+pub const HEAL_VERSION: i64 = 3
+
+/// What the healing does to the Mac itself.
+pub service Outside {
+    fn exists(path: str) -> bool
+    /// The names in a folder. Nothing when it is not a folder or cannot be read.
+    fn names(folder: str) -> Option<Vec<str>>
+    /// Deletes a folder that is empty but for Finder's own file.
+    fn remove_empty(folder: str) -> bool
+    /// Takes the picture Perch gave an app or a folder off again.
+    fn take_icon(path: str) -> bool
+    /// Takes every favorite inside a folder out of Finder's sidebar, and says how many.
+    fn forget_favorites(folder: str) -> i64
+    /// Takes the key of the icon site out of the Keychain.
+    fn forget_site_key() -> bool
+    fn read(path: str) -> Option<str>
+    /// Writes a file only the person may read and change.
+    fn write_private(path: str, text: str) -> bool
+}
+
+pub struct Healed {
+    /// What was done, for the log.
+    pub notes: Vec<str> = []
+    /// The layout has to be saved.
+    pub moved_tiles: bool = false
+}
+
+/// Puts back and moves everything below, once. `dir` is the folder Perch keeps its files in.
+pub fn heal(mut p: prefs.Table, mut l: layout.Layout, dir: str) -> Healed needs { Outside, layout.Ids } {
+    let done = Healed {}
+    if p.whole(HEALED) >= HEAL_VERSION { return done }
+    heal_icons(mut p, mut done.notes)
+    heal_spacers(mut p, "${dir}/Spacers", mut done.notes)
+    if Outside.forget_site_key() { done.notes.push("the macOSicons.com key was taken out of the Keychain.") }
+    done.moved_tiles = move_drawer(mut p, mut l, mut done.notes)
+    heal_settings(mut p, "${dir}/shortcuts.json", mut done.notes)
+    p.set_whole(HEALED, HEAL_VERSION)
+    done
+}
+
+/// Own icons are for the dock only. Every icon Perch gave an app or a folder in Finder comes off again.
+/// One macOS will not let Perch take off stays on the list, and so does one on a disk that is not there.
+priv fn heal_icons(mut p: prefs.Table, mut notes: Vec<str>) needs { Outside } {
+    p.set_flag(ICONS_FINDER, false)
+    let written = p.words(ICONS_IN_FINDER)
+    if written.is_empty() { return }
+    let left: Vec<str> = []
+    let undone: i64 = 0
+    let away: i64 = 0
+    for path in written {
+        if !Outside.exists(path) { left.push(path.clone()); away += 1; continue }
+        // Taken off already, by the person or by an update of the app.
+        if !has_icon(path) { continue }
+        if Outside.take_icon(path) || !has_icon(path) { undone += 1 } else { left.push(path.clone()) }
+    }
+    p.put(ICONS_IN_FINDER, .Words { texts: left.clone() })
+    match p.saved(ICONS_VERSIONS) {
+        .Some(.Pairs { pairs }) => p.put(ICONS_VERSIONS, .Pairs { pairs: [(k.clone(), v.clone()) for (k, v) in pairs if left.contains(k)] })
+        .Some(.Counts { counts }) => p.put(ICONS_VERSIONS, .Counts { counts: [(k.clone(), v) for (k, v) in counts if left.contains(k)] })
+        .Some(.Amounts { amounts }) => p.put(ICONS_VERSIONS, .Amounts { amounts: [(k.clone(), v) for (k, v) in amounts if left.contains(k)] })
+        _ => ()
+    }
+    notes.push("${undone} Finder icons Perch wrote were taken off, ${left.len().to_i64() - away} could not be, ${away} are not there now.")
+}
+
+/// macOS keeps an own icon in a hidden file named Icon and a return.
+priv fn has_icon(path: str) -> bool needs { Outside } { Outside.exists("${path}/Icon\r") }
+
+/// The folders without a name that Perch put into Finder's sidebar leave it, and go when they are empty.
+/// A folder with anything in it but Finder's own file stays.
+priv fn heal_spacers(mut p: prefs.Table, folder: str, mut notes: Vec<str>) needs { Outside } {
+    if p.flag(SIDEBAR_SPACERS) { p.set_flag(SIDEBAR_SPACERS, false) }
+    if p.whole(SPACERS_ADDED) <= 0 && !Outside.exists(folder) { return }
+    let removed = Outside.forget_favorites(folder)
+    p.set_whole(SPACERS_ADDED, 0)
+    let deleted: i64 = 0
+    for name in Outside.names(folder) ?? [] {
+        if is_blank(name) && is_empty_folder("${folder}/${name}") && Outside.remove_empty("${folder}/${name}") { deleted += 1 }
+    }
+    if is_empty_folder(folder) { let _ = Outside.remove_empty(folder) }
+    notes.push("${removed} sidebar spacers left Finder's sidebar and ${deleted} of their empty folders were deleted.")
+}
+
+/// Only spaces that do not break.
+fn is_blank(name: str) -> bool { name.replace("\u{00A0}", "") == "" }
+
+/// True for a folder with nothing in it, or only the file Finder leaves there.
+fn is_empty_folder(path: str) -> bool needs { Outside } {
+    match Outside.names(path) { .Some(names) => names.all({ n => n == ".DS_Store" }), .None => false }
+}
+
+/// The drawer over the dock is gone. The apps the person put into it become App Group tiles named Drawer,
+/// nine to a group, after the apps of the current Space. Only a list the person changed moves.
+priv fn move_drawer(mut p: prefs.Table, mut l: layout.Layout, mut notes: Vec<str>) -> bool needs { Outside, layout.Ids } {
+    if p.flag(DRAWER_MOVED) { return false }
+    p.set_flag(DRAWER_MOVED, true)
+    if !p.flag(DRAWER_ENABLED) || !p.word(DRAWER_SECTIONS).split(",").any({ s => s == "apps" }) { return false }
+    let apps: Vec<str> = []
+    for path in p.words(DRAWER_APPS) {
+        if path.ends_with(".app") && Outside.exists(path) && !apps.contains(path) { apps.push(path.clone()) }
+    }
+    if apps.is_empty() { return false }
+    let groups: Vec<layout.Tile> = []
+    let start: u64 = 0
+    while start < apps.len() {
+        let paths = [apps[i].clone() for i in start..std.num.min(start + 9, apps.len())]
+        groups.push(layout.Tile { paths: .Some(paths), label: .Some("Drawer"), ..layout.Tile.new(.AppGroup) })
+        start += 9
+    }
+    let tiles = l.tiles()
+    let at = place_for_groups(tiles)
+    let all: Vec<layout.Tile> = [tiles[i].clone() for i in 0..at]
+    for g in groups { all.push(g.clone()) }
+    for i in at..tiles.len() { all.push(tiles[i].clone()) }
+    l.spaces[l.current].tiles = all
+    notes.push("${apps.len()} apps of the drawer moved to ${groups.len()} app groups named Drawer.")
+    true
+}
+
+/// After the last app or what stands among the apps, else before the first of the tools at the end.
+priv fn place_for_groups(tiles: [layout.Tile]) -> u64 {
+    let at: u64 = 0
+    for i in 0..tiles.len() { if tiles[i].kind is .Apps | .App | .Link | .Spacer | .AppGroup { at = i + 1 } }
+    if at > 0 { return at }
+    for i in 0..tiles.len() { if tiles[i].kind is .ActiveApps | .Downloads | .Shelf | .Shortcuts | .Trash { return i } }
+    tiles.len()
+}
+
+/// The parts that only move settings: the launcher's rows, the quick panel's tools, the scratchpad's key
+/// and the saved shortcuts.
+fn heal_settings(mut p: prefs.Table, shortcuts: str, mut notes: Vec<str>) needs { Outside } {
+    move_row(mut p, "act.color", "feature.tool.color", mut notes)
+    move_panel(mut p, mut notes)
+    for (from, to) in TOOL_MOVES { move_row(mut p, "feature.tool.${from}", "feature.tool.${to}", mut notes) }
+    fold_scratch_key(mut p, mut notes)
+    drop_retired_keys(mut p, shortcuts, mut notes)
+}
+
+/// Moves the launcher's favorite, other name and key of a row to the row that took its place. What the
+/// new row has of its own stays, and the old one's is then dropped.
+fn move_row(mut p: prefs.Table, old: str, new: str, mut notes: Vec<str>) {
+    let moved: Vec<str> = []
+    let dropped: Vec<str> = []
+    let favorites = p.words(FAVORITES)
+    if favorites.contains(old) {
+        let list: Vec<str> = []
+        let replaced = false
+        for id in favorites {
+            let now = if id == old && !replaced { replaced = true; new } else { id }
+            if !list.contains(now) { list.push(now.clone()) }
+        }
+        p.put(FAVORITES, .Words { texts: list })
+        moved.push("favorite")
+    }
+    let aliases = p.pairs(ALIASES)
+    if aliases.any({ one => one.0 == old }) {
+        let left = [(id.clone(), alias.clone()) for (id, alias) in aliases if id != old]
+        if aliases.any({ one => one.0 == new }) { dropped.push("alias") } else {
+            for (id, alias) in aliases { if id == old { left.push((new.clone(), alias.clone())) } }
+            moved.push("alias")
+        }
+        p.put(ALIASES, .Pairs { pairs: left })
+    }
+    if launcher_keys(p) is .Some(keys) && entry(keys, old) is .Some(combo) {
+        let left = without(keys, old)
+        if has_entry(keys, new) { dropped.push("hot key") } else { left.push((new.clone(), combo)); moved.push("hot key") }
+        p.set_json(HOTKEYS, table_of(left).encode())
+    }
+    if !moved.is_empty() { notes.push("the launcher's ${std.text.join(moved, ", ")} for ${old} moved to ${new}.") }
+    if !dropped.is_empty() { notes.push("the launcher's ${std.text.join(dropped, " and ")} for ${old} was dropped, as ${new} has its own.") }
+}
+
+/// The launcher's keys by row, as saved. Nothing when they cannot be read, so they are left alone.
+priv fn launcher_keys(p: prefs.Table) -> Option<Vec<(str, std.json.Value)>> {
+    match p.json(HOTKEYS) { .Some(text) => read_table(text), .None => .Some([]) }
+}
+
+/// Every tool the quick panel could show, in its order. With none picked it showed the first eight.
+const OLD_TOOLS: Vec<str> = [
+    "shot", "grab", "color", "colors", "record", "camera", "media", "scratch", "clipboard", "pastePlain", "cleanURL",
+    "layout", "launcher", "quick", "ring", "cleanup", "scanEverything", "spaceLens", "appUpdates", "startupItems",
+    "cleaner", "uninstaller", "brew", "images", "clean", "processes", "ports", "awake", "mic", "output",
+]
+
+/// The cleaner's tools that went, and the tool that took each one's place.
+const TOOL_MOVES: Vec<(str, str)> = [("cleaner", "cleanup"), ("scanEverything", "cleanup"), ("spaceLens", "cleanup"), ("brew", "appUpdates")]
+
+/// A tool of the quick panel as a row of the launcher. Nothing for one that is gone, and for the launcher.
+fn row_for(tool: str) -> Option<str> {
+    if tool is "quick" | "ring" | "clean" | "launcher" | "startupItems" { return .None }
+    for (from, to) in TOOL_MOVES { if from == tool { return .Some("feature.tool.${to}") } }
+    .Some("feature.tool.${tool}")
+}
+
+/// The quick panel and the tool ring showed the same favorite tools. For anyone who had one of their keys
+/// on, or picked the tools, those join the launcher's favorites, after the ones there. Then both are off,
+/// and their keys are given back.
+priv fn move_panel(mut p: prefs.Table, mut notes: Vec<str>) {
+    let moved = p.flag(PANEL_MOVED)
+    p.set_flag(PANEL_MOVED, true)
+    let key_on = p.flag(PANEL_KEY) || p.flag(RING_KEY)
+    if !moved && (key_on || p.has(PANEL_TOOLS.key)) {
+        let tools: Vec<str> = []
+        for part in p.word(PANEL_TOOLS).replace("\n", ",").split(",") {
+            let tool = part.trim()
+            if OLD_TOOLS.any({ one => one == tool }) { tools.push(tool.clone()) }
+        }
+        // Only someone with a key saw the first eight.
+        if tools.is_empty() && key_on { for i in 0..8 { tools.push(OLD_TOOLS[i].clone()) } }
+        let favorites = p.words(FAVORITES)
+        let before = favorites.len()
+        for tool in tools { if row_for(tool) is .Some(row) && !favorites.contains(row) { favorites.push(row) } }
+        let added = favorites.len() - before
+        if added > 0 {
+            p.put(FAVORITES, .Words { texts: favorites })
+            notes.push("${added} tools of the quick panel joined the launcher's favorites.")
+        }
+    }
+    if p.flag(PANEL_KEY) { p.set_flag(PANEL_KEY, false) }
+    if p.flag(RING_KEY) { p.set_flag(RING_KEY, false) }
+    let saved = ToolKeys.read(p)
+    for id in ["quickPanel", "radial"] { saved.forget(id) }
+    saved.save(mut p)
+}
+
+/// The scratchpad's key becomes the calculator's. Anyone who had it on, and the calculator's off, gets
+/// the calculator's on the keys the scratchpad had.
+priv fn fold_scratch_key(mut p: prefs.Table, mut notes: Vec<str>) {
+    let on = p.flag(SCRATCH_KEY)
+    let saved = ToolKeys.read(p)
+    let combo = entry(saved.keys, "scratch")
+    // Control, Option, Command and N, the keys it had when the person never changed them.
+    if combo is .None && !saved.cleared.contains("scratch") {
+        combo = .Some(table_of([("code", std.json.Value.from_i64(45)), ("mods", std.json.Value.from_i64(6400))]))
+    }
+    if on && !p.flag(TALLY_KEY) && combo is .Some(keys) {
+        saved.forget("tally")
+        saved.keys.push(("tally", keys))
+        p.set_flag(TALLY_KEY, true)
+        notes.push("the scratchpad's key now opens the calculator.")
+    }
+    saved.forget("scratch")
+    saved.save(mut p)
+    if on { p.set_flag(SCRATCH_KEY, false) }
+}
+
+/// The saved keys of the tools. Ones that cannot be read count as none, as they do for the tools.
+struct ToolKeys { keys: Vec<(str, std.json.Value)>, cleared: Vec<str>, before: str }
+
+priv fn ToolKeys.read(p: prefs.Table) -> ToolKeys {
+    let all: Vec<(str, std.json.Value)> = match p.json(TOOL_KEYS) { .Some(text) => read_table(text) ?? [], .None => [] }
+    let keys: Vec<(str, std.json.Value)> = match entry(all, "keys") { .Some(value) => entries_of(value) ?? [], .None => [] }
+    let cleared = match entry(all, "cleared") { .Some(value) => texts_of(value), .None => [] }
+    let k = ToolKeys { keys, cleared, before: "" }
+    k.before = k.written()
+    k
+}
+
+/// The texts of a list, or none when anything else is in it.
+priv fn texts_of(value: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if value is .List { items } {
+        for i in 0..items.len() { if items[i].as_str() is .Some(text) { out.push(text) } else { return [] } }
+    }
+    out
+}
+
+priv fn ToolKeys.forget(mut k: ToolKeys, id: str) {
+    k.keys = without(k.keys, id)
+    k.cleared = [one.clone() for one in k.cleared if one != id]
+}
+
+priv fn ToolKeys.written(k: ToolKeys) -> str {
+    table_of([("keys", table_of(k.keys)), ("cleared", list_of([text_of(one) for one in k.cleared]))]).encode()
+}
+
+/// Only when something changed.
+priv fn ToolKeys.save(k: ToolKeys, mut p: prefs.Table) {
+    let after = k.written()
+    if after != k.before { p.set_json(TOOL_KEYS, after) }
+}
+
+/// Rows of the launcher that are gone.
+const RETIRED_ROWS: Vec<str> = [
+    "act.color", "act.confetti", "feature.tweak.catMode", "cmd.tweak.catMode", "feature.tool.clean", "feature.tool.quick", "feature.tool.ring",
+    "page.snippets", "feature.glow", "feature.lyrics.toggle", "feature.lyrics.earlier", "feature.lyrics.later",
+    "feature.tool.startupItems",
+]
+
+/// The launcher's keys and the own shortcuts of features that are gone are taken away, so no key is held
+/// for something that is not there.
+priv fn drop_retired_keys(mut p: prefs.Table, file: str, mut notes: Vec<str>) needs { Outside } {
+    if launcher_keys(p) is .Some(keys) {
+        let gone = [id.clone() for (id, _) in keys if RETIRED_ROWS.any({ one => one == id })]
+        if !gone.is_empty() {
+            p.set_json(HOTKEYS, table_of([(id.clone(), combo.clone()) for (id, combo) in keys if !gone.contains(id)]).encode())
+            notes.push("the launcher's hot keys for ${std.text.join(gone, ", ")} were taken away.")
+        }
+    }
+    let Some(text) = Outside.read(file) else { return }
+    let Some((left, gone)) = without_retired(text) else { return }
+    if gone > 0 && Outside.write_private(file, left) { notes.push("${gone} shortcuts of features that are gone were taken away.") }
+}
+
+/// The saved shortcuts without those of features that are gone, and how many those were. Nothing when the
+/// file is not a list of tables: then it is left alone.
+fn without_retired(text: str) -> Option<(str, u64)> {
+    let value = std.json.Value.parse(text) catch { _ => return .None }
+    let .List { items } = value else { return .None }
+    let left: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        if !items[i].is_object() { return .None }
+        if !is_retired(items[i]) { left.push(items[i].clone()) }
+    }
+    .Some((std.json.encode_pretty(in_order(list_of(left))), items.len() - left.len()))
+}
+
+priv fn is_retired(shortcut: std.json.Value) -> bool {
+    let all = entries_of(shortcut) ?? []
+    let Some(action) = entry(all, "action") else { return false }
+    let parts = entries_of(action) ?? []
+    let kind = (entry(parts, "kind") ?? .Null).as_str() ?? ""
+    let what = (entry(parts, "value") ?? .Null).as_str() ?? ""
+    match kind {
+        "feature" => what is "tweak.catMode" | "glow" | "lyrics.toggle" | "lyrics.earlier" | "lyrics.later"
+        "command" => what == "tweak.catMode"
+        _ => false
+    }
+}
