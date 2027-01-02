@@ -27,13 +27,16 @@ if [ -n "$P" ]; then
   # Up along the icon: the pointer must not count as gone on its way to the row above the bar.
   read -r SX SY <<<"$P"; for d in 20 40 60; do puppet move "$X" $((Y-d)); sleep 0.1; done; puppet move "$SX" "$SY"; sleep 0.5; shot bar-strip-reached
   puppet click "$SX" "$SY"; becomes "a click on 2 shows the second Space" 'd["current"]' 1
-  P=$(where "Space 1"); [ -n "$P" ] && puppet click $P; becomes "a click on 1 goes back" 'd["current"]' 0
+  # The bar of the second Space is short, and the pointer is beside it now: the row of Spaces went with it.
+  puppet move 960 $((Y+2)); sleep 1; shot bar-two-strip; P=$(where "Space 1"); echo "Space 1 at ${P:-nowhere}"; [ -n "$P" ] && puppet click $P; becomes "a click on 1 goes back" 'd["current"]' 0
 else fail "the Spaces show over the bar"; tree 60; fi
 puppet move 400 300; sleep 1; where "Space 2" | grep -q . && fail "the Spaces go with the pointer" || pass "the Spaces go with the pointer"
 
 section "the bar: editing"
 puppet move $((X-6)) "$Y"; sleep 0.2; puppet rclick "$X" "$Y"; sleep 1.2; shot bar-menu; puppet type "Edit"; sleep 0.3; puppet key return; sleep 1.5; shot bar-editing; tree 60
 where Done --exact | grep -q . && pass "Edit Dock starts editing" || fail "Edit Dock starts editing"
+read -r _ _ AW _ <<<"$(puppet find "Add Widgets" --exact | head -1 | sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"
+[ "${AW:-0}" -ge 90 ] && pass "Add Widgets has room for its words: $AW wide" || fail "Add Widgets has room for its words: ${AW:-not there}"
 P=$(where "Remove Trash"); echo "minus at ${P:-nowhere}"
 if [ -n "$P" ]; then puppet click $P; becomes "the minus takes a tile away" '",".join(t["id"] for t in d["spaces"][0]["tiles"])' a,c
 else fail "a tile shows its minus"; fi

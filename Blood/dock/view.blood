@@ -29,7 +29,7 @@ pub fn bar_width(places: [Place]) -> f32 {
 pub fn State.window_size(s: State, p: prefs.Table) -> ui.Size {
     let h = s.icon_size(p)
     ui.Size {
-        w: (bar_width(s.places(p, h)) + 2.0 * MARGIN_X).min(s.screen.w)
+        w: (s.strip_width(p, bar_width(s.places(p, h))) + 2.0 * MARGIN_X).min(s.screen.w)
         h: headroom(p, h) + bar_height(h) + p.number(prefs.BOTTOM_GAP).to_f32()
     }
 }
@@ -57,12 +57,14 @@ priv fn at(x: f32, y: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, pad: ui.Inse
 
 /// Where the bar is in its window.
 @derive(Copy)
-struct Frame { h: f64, left: f32, top: f32, wide: f32, window: ui.Size }
+struct Frame { h: f64, left: f32, top: f32, wide: f32, strip: f32, window: ui.Size }
+
+fn Frame.strip_left(f: Frame) -> f32 { (f.window.w - f.strip) / 2.0 }
 
 priv fn State.frame(s: State, p: prefs.Table, places: [Place], h: f64) -> Frame {
     let wide = bar_width(places)
     let window = s.window_size(p)
-    Frame { h, left: (window.w - wide) / 2.0, top: headroom(p, h), wide, window }
+    Frame { h, left: (window.w - wide) / 2.0, top: headroom(p, h), wide, strip: s.strip_width(p, wide), window }
 }
 
 /// The parts of the window that take clicks: always, and only while the pointer comes from there.
@@ -71,10 +73,10 @@ pub fn State.solid(s: State, p: prefs.Table) -> (ui.Rect, ui.Rect) {
     let h = s.icon_size(p)
     let f = s.frame(p, s.places(p, h), h)
     let bar = ui.Rect { x: f.left, y: f.top, w: f.wide, h: bar_height(h) }
-    let strip = ui.Rect { x: f.left, y: f.top - STRIP_GAP - STRIP, w: f.wide, h: STRIP_GAP + STRIP }
-    if s.editing { return (ui.Rect { y: strip.y, h: strip.h + bar.h, ..bar }, strip) }
+    let strip = ui.Rect { x: f.strip_left(), y: f.top - STRIP_GAP - STRIP, w: f.strip, h: STRIP_GAP + STRIP }
+    if s.editing { return (ui.Rect { h: strip.h + bar.h, ..strip }, strip) }
     let up = (s.grown(p, h) - PAD_TOP).max(if p.flag(prefs.SHOW_SPACES) { strip.h } else { 0.0 })
-    (bar, ui.Rect { y: f.top - up, h: up, ..bar })
+    (bar, ui.Rect { y: f.top - up, h: up, ..strip })
 }
 
 /// A piece of the bar and its place in the window.

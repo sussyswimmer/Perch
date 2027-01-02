@@ -46,9 +46,12 @@ if opened; then
   in_text "first clip" && fail "nothing is typed without Accessibility" || pass "nothing is typed without Accessibility"
   [ -n "$(panel)" ] && puppet key esc esc; gone
 
-  sleep 1000 & victim=$!; disown; ask processes; puppet key return; sleep 2; puppet type "sleep"; sleep 1.5; shot launcher-processes; tree 70
-  puppet key return; sleep 2; shot launcher-stopped
-  puppet windows Perch | grep -v 'layer 20 '; kill -0 $victim 2>/dev/null && { fail "Return stops the chosen program"; kill $victim; } || pass "Return stops the chosen program"
+  sleep 1000 & victim=$!; disown; ask processes; puppet key return; sleep 2
+  puppet windows Perch | grep -q 'layer 101 ' && pass "Processes opens its page in the panel of the menu bar" || { fail "Processes opens its page in the panel of the menu bar"; puppet windows Perch; }
+  puppet clickon "Find a process by name or number"; sleep 0.5; puppet type "$victim"; sleep 1.5; shot launcher-processes
+  P=$(where "Stop sleep" --exact); echo "Stop sleep at ${P:-nowhere}"; if [ -n "$P" ]; then puppet click $P; sleep 1; shot launcher-stop-menu; puppet key down return; sleep 2; else tree 70; fi; shot launcher-stopped
+  kill -0 $victim 2>/dev/null && { fail "Quit in the menu of a process stops it"; kill $victim; } || pass "Quit in the menu of a process stops it"
+  puppet key esc; sleep 0.5
   [ -n "$(panel)" ] && puppet key esc esc; gone
   for word in "switch windows" "emoji" "ports" "disk images"; do ask "$word"; puppet key return; sleep 2; shot "launcher-${word/ /-}"; puppet key esc esc; gone || puppet key esc; done
   puppet key opt+space; opened; puppet key cmd+k; sleep 1; shot launcher-actions; puppet key esc; sleep 0.4

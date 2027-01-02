@@ -241,7 +241,7 @@ test "while the dock is edited a tile takes no click, and its button removes it"
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, shown)
     let top = headroom(prefs.Table.new(), 52.0) + PAD_TOP
-    let second = MARGIN_X + PAD_X + 60.0
+    let second = s.dock.pieces(prefs.Table.new()).0[1].rect.x
     w.input_with(mut s, .Down { x: second + 26.0, y: top + 26.0 }, shown, heard)
     w.input_with(mut s, .Up { x: second + 26.0, y: top + 26.0 }, shown, heard)
     assert s.asks.is_empty()
@@ -263,6 +263,37 @@ test "only the bar takes clicks, and above it what the pointer brought up" {
     assert s.solid(p).1.h == 0.0
     s.editing = true
     assert s.solid(p).0.y == headroom(p, s.icon_size(p)) - 28.0
+}
+
+test "over a short bar the strip is as wide as its keys and buttons" {
+    let p = prefs.Table.new()
+    let s = Seen { dock: with([tile("w", .DigitalClock, .Compact)]) }
+    let plain = s.dock.window_size(p).w
+    let (bar, kept) = s.dock.solid(p)
+    assert kept.x == bar.x && kept.w == bar.w && bar.x == MARGIN_X
+    s.dock.editing = true
+    let size = s.dock.window_size(p)
+    let (_, strip) = s.dock.solid(p)
+    let (_, now, _) = s.dock.pieces(p)
+    assert size.w > plain && strip.w == size.w - 2.0 * MARGIN_X && strip.x == MARGIN_X
+    assert (now.x + now.w / 2.0 - size.w / 2.0).abs() < 0.01 && now.w == bar.w
+    // Add Widgets and Done take their clicks beside the bar, where nothing of it is.
+    let w = ui.Scene.open<Msg>(256, size.w, size.h)
+    let sh = ui.FakeShell {}
+    let (x, y) = (strip.x + strip.w - 24.0, strip.y + 10.0)
+    assert x > now.x + now.w
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, shown)
+    w.input_with(mut s, .Down { x, y }, shown, heard)
+    w.input_with(mut s, .Up { x, y }, shown, heard)
+    assert !s.dock.editing && s.dock.window_size(p).w == plain
+}
+
+test "over a long bar the strip is as wide as the bar" {
+    let p = prefs.Table.new()
+    let s = with([tile("a", .DigitalClock, .Wide), tile("b", .DigitalClock, .Wide), tile("c", .DigitalClock, .Wide)])
+    let plain = s.window_size(p).w
+    s.editing = true
+    assert s.window_size(p).w == plain && s.solid(p).1.w == plain - 2.0 * MARGIN_X
 }
 
 priv fn clicking(s: Seen, mut v: ui.View<Msg>) {

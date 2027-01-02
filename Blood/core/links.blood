@@ -32,6 +32,8 @@ struct Told {
     /// The hot keys of the features, and the change of the settings they were looked up at.
     keys_at: Option<u64> = Option.None
     clip_keys: Vec<settings.Wanted> = []
+    /// What is held with the arrows to go through the Spaces.
+    space_keys: Option<u32> = Option.None
     tool_keys: Vec<settings.Wanted> = []
     beheld: Beheld = Beheld {}
 }
@@ -175,6 +177,7 @@ fn State.tell(mut s: State) -> bool needs { layout.Ids } {
         s.to_notch(.Hide(player))
     }
     s.tell_keys()
+    s.tell_space_keys()
     if s.tell_launcher() { news = true }
     news
 }

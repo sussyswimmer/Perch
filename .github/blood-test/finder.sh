@@ -14,13 +14,16 @@ one=$(pgrep -x PerchFinder | head -1); sleep 10; two=$(pgrep -x PerchFinder | he
 ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep PerchFinder && fail "the extension does not crash" || pass "the extension does not crash"
 # A right click on the empty part of the folder's window.
 read -r WX WY WW WH <<<"$(puppet windows Finder | grep 'layer 0 ' | head -1 | sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/')"
-new_file() { AXAPP=com.apple.finder puppet find "New File" --role AXMenuItem --exact 2>/dev/null | head -1; }
+# Finder does not list a menu of a right click among its parts, so the places around the click are asked.
+RX=$((${WX:-0}+${WW:-0}*2/3)); RY=$((${WY:-0}+${WH:-0}*2/3))
+new_file() { local y; for y in $(seq $((RY-330)) 11 $((RY+420))); do [ "$y" -gt 30 ] && puppet at $((RX+40)) "$y"; done 2>/dev/null | grep '"New File"' | head -1; }
 if [ -n "${WX:-}" ]; then
-  puppet rclick $((WX+WW*2/3)) $((WY+WH*2/3)); sleep 2; shot finder-menu; N=$(new_file); echo "line: ${N:-none}"
-  [ -n "$N" ] && pass "Finder's menu has New File" || { fail "Finder's menu has New File"; AXAPP=com.apple.finder puppet find "" --role AXMenuItem | head -20 | cut -c1-120; }
-  if [ -n "$N" ]; then read -r NX NY <<<"$(sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2/' <<<"$N")"; puppet move $((NX+30)) $((NY+10)); sleep 1.5; shot finder-kinds; fi
+  puppet rclick $RX $RY; sleep 2; shot finder-menu; N=$(new_file); echo "line: ${N:-none}"
+  [ -n "$N" ] && pass "Finder's menu has New File" || { fail "Finder's menu has New File"; for y in 6 30 60 120; do puppet at $((RX+40)) $((RY+y)); done | cut -c1-160; }
+  if [ -n "$N" ]; then read -r NX NY NW _ <<<"$(sed -E 's/.*\[(-?[0-9]+),(-?[0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/' <<<"$N")"; puppet move $((NX+30)) $((NY+10)); sleep 1.5; shot finder-kinds
+    K=$(for x in $((NX+NW+40)) $((NX-60)); do puppet at $x $((NY+10)); done | grep -m1 AXMenuItem); echo "first kind: ${K:-none}"; [ -n "$K" ] && pass "New File opens its kinds" || fail "New File opens its kinds"; fi
   puppet key esc esc; sleep 0.5; stop; sleep 1
-  puppet rclick $((WX+WW*2/3)) $((WY+WH*2/3)); sleep 2; shot finder-menu-without; [ -z "$(new_file)" ] && pass "no New File while Perch is closed" || fail "no New File while Perch is closed"; puppet key esc
+  puppet rclick $RX $RY; sleep 2; shot finder-menu-without; puppet at $((RX+40)) $((RY+10)) | cut -c1-160; [ -z "$(new_file)" ] && pass "no New File while Perch is closed" || fail "no New File while Perch is closed"; puppet key esc
 else fail "a window of Finder"; puppet windows Finder; fi
 pluginkit -e ignore -i $I; pluginkit -r "$X"; killall Finder; sleep 2
 pgrep -x Perch >/dev/null && { stop || fail "quits after the extension"; }

@@ -47,6 +47,8 @@ fn State.run(mut s: State, id: str) needs { layout.Ids } {
             s.wish(world.tell("awake", word.symbol, word.title, word.detail))
         }
         "notch.toggle" => s.to_notch(.Key)
+        "space.back" => s.turn_space(-1)
+        "space.on" => s.turn_space(1)
         "launcher" => s.run_launcher()
         "clipboard" => s.run_clipboard()
         "clips.grab" => s.to_clips(clips.grab_text())
