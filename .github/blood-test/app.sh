@@ -20,7 +20,7 @@ if [ -n "$S" ]; then
   read -r X Y <<<"$S"
   above="$((X-10)),$((Y-40)),20,12"; puppet move 400 300; sleep 0.5; screencapture -x -R "$above" out/still.png
   puppet move $((X-4)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1; screencapture -x -R "$above" out/grown.png; shot hover
-  cmp -s out/still.png out/grown.png && fail "the icon under the pointer grows" || pass "the icon under the pointer grows"
+  [ -s out/still.png ] && [ -s out/grown.png ] && ! cmp -s out/still.png out/grown.png && pass "the icon under the pointer grows" || fail "the icon under the pointer grows"
   # The window turns away from the mouse above the bar, and must still hear that the pointer left.
   for d in 30 60 120 300; do puppet move "$X" $((Y-d)); sleep 0.1; done; sleep 0.6; shot left
   puppet move "$X" "$Y"; sleep 0.5
@@ -41,7 +41,9 @@ if [ -n "$S" ]; then
   for d in 60 40 20 0; do puppet move "$X" $((Y-d)); sleep 0.05; done; sleep 0.8; shot back
   shut Safari
   cp "$L" out/before-drag.json; puppet drag "$X" "$Y" $((X+190)) "$Y" 1.2 0.6; sleep 1.5; shot dragged
-  cmp -s "$L" out/before-drag.json && fail "a drag changes the order" || pass "a drag changes the order"
+  order() { python3 -c 'import json,sys; print("\n".join(t["id"] for t in json.load(open(sys.argv[1]))["spaces"][0]["tiles"]))' "$1" 2>/dev/null; }
+  A=$(order out/before-drag.json); B=$(order "$L")
+  [ -n "$B" ] && [ "$A" != "$B" ] && [ "$(sort <<<"$A")" = "$(sort <<<"$B")" ] && pass "a drag changes the order" || { fail "a drag changes the order"; echo "before: $A, after: $B" | tr '\n' ' '; echo; }
   puppet key esc; sleep 0.4
   # From another app, while the dock's window is turned away.
   mkdir -p "$HOME/probe/Box"; open "$HOME/probe"; sleep 2; puppet windows Finder
@@ -50,8 +52,9 @@ if [ -n "$S" ]; then
   puppet click "$X" "$Y"; sleep 1; puppet move 400 300; sleep 0.5
   echo "after the drop: $(puppet front)"; puppet windows Perch
   grep -q 'probe' "$L" && pass "a folder from Finder drops on the dock" || { fail "a folder from Finder drops on the dock"; head -c 1500 "$L"; }
-fi
+else fail "an app is on the bar"; fi
 section "hiding itself"
+pgrep -x Perch >/dev/null || fail "runs until it is told to quit"
 defaults write dev.perch.Perch autohide -bool true
 osascript -e 'tell application id "dev.perch.Perch" to quit'; sleep 2
 pgrep -x Perch >/dev/null && fail "quits" || pass "quits"

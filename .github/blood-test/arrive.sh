@@ -12,8 +12,9 @@ reads() { [ "$(defaults read $D "$1" 2>/dev/null)" = "$2" ]; }
 # now WHAT SECONDS COMMAND...: a PASS as soon as it holds, and a FAIL with the windows of Perch when it does not
 now() { local what="$1"; shift; soon "$@" && pass "$what" || { fail "$what"; puppet windows Perch | head -12; return 1; }; }
 press() { puppet clickon "$1" --exact --role AXButton >/dev/null 2>&1 || fail "there is a button $1"; }
-# The last words of the license window name the server, and that name stays out of the log.
-told() { puppet ax $D 14 | grep -v 'Sends the key' | cut -c1-170 | grep -v '^ *$' | head -"${1:-60}"; }
+# The last words of the license window name the server, and that name stays out of the log. The menus are long and say
+# nothing about Perch.
+told() { puppet ax $D 14 | grep -v 'Sends the key\|AXMenu' | cut -c1-170 | grep -v '^ *$' | head -"${1:-60}"; }
 # reply LINE: what the program prints in a terminal for that word, beside a running Perch or without one
 reply() { within 30 "$APP/Contents/MacOS/Perch" "$1" 2>out/reply-err.txt; }
 # put_away WHEN: without that, nothing can be given back
@@ -32,7 +33,9 @@ MORE=$(puppet windows Perch | grep -v '"Perch License"\| alpha 0 '); [ -z "$MORE
 [ "$(dockkeys)" = "$BEFORE" ] && pass "the system Dock is not touched" || fail "the system Dock is not touched: $(dockkeys)"
 [ ! -e "$L" ] && ! defaults read $D didFirstRun >/dev/null 2>&1 && pass "the first start is still to come" || fail "the first start is still to come"
 V=$(reply --license-status); [ "$V" = locked ] && pass "--license-status says locked" || { fail "--license-status says locked: $V"; head -5 out/reply-err.txt; }
-[ "$(puppet find Activate --exact --role AXButton | grep -c DISABLED)" = 1 ] && pass "Activate waits for a key" || fail "Activate waits for a key"
+# waiting: Activate cannot be pressed. Then it is read out as a group, and its words stand in it once more
+waiting() { [ "$(puppet find Activate --exact | grep -v AXStaticText | grep -c DISABLED)" = 1 ]; }
+waiting && pass "Activate waits for a key" || { fail "Activate waits for a key"; puppet find Activate --exact; }
 # Nobody asks the real server with a key that is made up: for this one question its name leads back to this Mac, where
 # nobody answers. So the words are those for a Mac without a connection.
 HOST=$(sed -nE 's#^pub const ADDRESS: str = "https?://([^/":]+).*#\1#p' Blood/license/server.blood); cp /etc/hosts "$HOME/seat/hosts"
@@ -42,6 +45,7 @@ home() { [ -n "$HOST" ] && python3 -c 'import socket, sys; sys.exit(any(a[4][0] 
 if home; then
   WRONG=PERCH-WRONG-WRONG-WRONG-WRONG; puppet type "$WRONG"; sleep 1
   V=$(puppet value "License key" --exact 2>/dev/null); [ "$V" = "$WRONG" ] && pass "what is typed is in the field at once" || fail "what is typed is in the field at once: '$V'"
+  seen Activate --exact --role AXButton && ! waiting && pass "and now Activate can be pressed" || fail "and now Activate can be pressed"
   puppet key return; now "a key that is not confirmed is refused with words" 25 seen "could not reach the license server"; shot license-refused; told 30
   [ ! -e "$LICENSE" ] && ! defaults read $D license.locked >/dev/null 2>&1 && pass "and nothing of it is kept" || fail "and nothing of it is kept"
   listed '"Perch License" layer 0 ' && unlisted '" layer 20 ' && pass "the window stays, and no dock comes" || fail "the window stays, and no dock comes"
@@ -136,8 +140,9 @@ press "Quit Perch"; now "Quit Perch ends it" 6 ended || { pkill -9 -x Perch; sle
 paid
 
 section "what is new, and the update window"
-settled; start "runs as after an update"
-unlisted ' layer 0 ' && pass "no window of its own then" || { fail "no window of its own then"; puppet windows Perch; }
+# start closes settings that came by themselves, and says so: here that is a fault.
+settled; start "runs as after an update" > out/start.txt; cat out/start.txt
+[ "$(grep -c 'came by themselves' out/start.txt)" = 0 ] && unlisted ' layer 0 ' && pass "no window of its own then" || { fail "no window of its own then"; puppet windows Perch; }
 # entry LETTERS: the line of the menu of Perch's icon that begins so
 entry() {
   local p; p=$(puppet ax $D 4 | sed -nE 's/.*AXMenuExtra desc="Perch" \[([0-9]+),([0-9]+) ([0-9]+)x([0-9]+)\].*/\1 \2 \3 \4/p' | awk 'NR==1{print int($1+$3/2), int($2+$4/2)}')

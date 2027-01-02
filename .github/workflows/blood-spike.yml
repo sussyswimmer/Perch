@@ -10,7 +10,7 @@ jobs:
   mac:
     strategy:
       fail-fast: false
-      matrix: { os: [macos-15, macos-26], part: [tests, app, more] }
+      matrix: { os: [macos-15, macos-26], part: [tests, app, more, last] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:

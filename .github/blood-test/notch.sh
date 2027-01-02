@@ -38,7 +38,11 @@ grep -q '"serverInfo"' out/mcp.txt && grep -q '"tools"' out/mcp.txt && pass "--m
 
 section "the players"
 for one in player.float player clips.grab; do
-  stop || fail "quits before $one"; start "runs with $one" --run $one; sleep 1; shot "${one/./-}"; puppet windows Perch; puppet key esc; sleep 1
+  stop || fail "quits before $one"; start "runs with $one" --run $one; sleep 1; shot "${one/./-}"; puppet windows Perch
+  case $one in
+    player.float) listed '"Player" layer 3 ' && pass "the floating player opens" || fail "the floating player opens";;
+    player) listed '"Perch" layer 26 ' && pass "the large player opens" || fail "the large player opens";;
+  esac; puppet key esc; sleep 1
 done
 shot after-escape; check "still runs after the players" pgrep -x Perch
 stop || fail "quits at the end"

@@ -24,7 +24,7 @@ start() {
     fail "a start after an update shows the dock"; pkill -9 -x Perch; sleep 1; HANDED=""; launch "$@"; sleep 5
   fi; TRIED=yes
   check "$what" pgrep -x Perch
-  case " $* " in *settings*) ;; *) listed '"Perch Settings" layer 0 ' && { echo "the settings came by themselves, and are closed"; puppet key cmd+w; sleep 1; };; esac
+  case " $* " in *settings*) ;; *) listed '"Perch Settings" layer 0 ' && { echo "the settings came by themselves, and are closed"; puppet key cmd+w; sleep 1; };; esac; true
 }
 # stop: asks Perch to quit. False when it did not run, as it then ended before by itself, and when it does not go. Then it is
 # killed, so that the next section does not meet the old one: what it did last is in out/hung.txt
