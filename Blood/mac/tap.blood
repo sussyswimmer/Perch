@@ -11,6 +11,7 @@ pub shareable extern service Tap {
     fn source(alloc: Option<Obj>, port: Obj, order: i64) -> Option<Obj> = "CFMachPortCreateRunLoopSource"
     fn add_source(run_loop: Obj, source: Obj, mode: Obj) = "CFRunLoopAddSource"
     fn this_loop() -> Obj = "CFRunLoopGetCurrent"
+    fn main_loop() -> Obj = "CFRunLoopGetMain"
     fn run_loop() = "CFRunLoopRun"
     fn stop_loop(run_loop: Obj) = "CFRunLoopStop"
     @c_symbol("kCFRunLoopCommonModes") fn common_modes() -> std.ffi.Ptr<Obj>

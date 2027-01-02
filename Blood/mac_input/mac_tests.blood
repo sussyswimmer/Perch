@@ -82,7 +82,7 @@ test "the keyboard and the pointer tell how they are" {
 
 @target(os: "macos")
 test "a tap starts and stops, or is refused" {
-    provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads } {
+    provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads, std.Unsafe } {
         let inbox = mac.Inbox.open() catch { _ => { assert false; return } }
         let taps = Taps.open(inbox)
         // No stage is on, so no tap is needed.
@@ -103,6 +103,66 @@ test "a tap starts and stops, or is refused" {
         taps.close()
         taps.close()
         assert taps.desk({ mut d => d.writer }) is .None
+        inbox.close()
+    }
+}
+
+extern service MakeEvent {
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn other(c: objc.ObjcClass, kind: u64, move at: objc.CgPoint, flags: u64, time: f64, window: i64, context: Option<mac.Obj>, subtype: i16, data: i64, more: i64) -> Option<mac.Obj>
+    @objc("CGEvent") fn plain(e: mac.Obj) -> Option<mac.Obj>
+}
+
+priv fn special_event(subtype: i16, data: i64) -> Option<mac.Obj> needs { Reads, MakeEvent } {
+    MakeEvent.plain(MakeEvent.other(Reads.cls(), mac.SYSTEM_KEY.to_u64(), objc.CgPoint { x: 0.0, y: 0.0 }, 0, 0.0, 0, .None, subtype, data, -1)?)
+}
+
+@target(os: "macos")
+test "a special key reads back" {
+    provide { Seat, MakeEvent, mac.Tap, mac.Pool, Reads, Threads } {
+        mac.pooled({ =>
+            let play = 16i64 << 16 | 0xA00
+            let .Some(key) = special_event(SPECIAL_KEYS, play) else { assert false; return }
+            assert read_event(mac.SYSTEM_KEY, key, false).special == play
+            let .Some(other) = special_event(7, play) else { assert false; return }
+            assert read_event(mac.SYSTEM_KEY, other, false).special == 0
+            // Caps Lock. Anywhere else this ends the program.
+            if Seat.is_main() == 0 { return }
+            let caps = 4i64 << 16 | 0xA00
+            let .Some(lock) = special_event(SPECIAL_KEYS, caps) else { assert false; return }
+            assert read_event(mac.SYSTEM_KEY, lock, false).special == caps
+        })
+    }
+}
+
+@target(os: "macos")
+test "the special keys have a tap of their own, or are refused" {
+    provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads, std.Unsafe } {
+        let inbox = mac.Inbox.open() catch { _ => { assert false; return } }
+        let taps = Taps.open(inbox)
+        let _ = taps.desk({ mut d => d.media = true })
+        let up = taps.follow()
+        assert up == Reads.trusted()
+        assert up == taps.running()
+        assert up == (taps.special is .Some(_))
+        // No thread for them.
+        assert taps.line is .None
+        let first = taps.special
+        assert taps.follow() == up
+        assert taps.special == first
+        let _ = taps.desk({ mut d => d.typing = true })
+        assert taps.follow() == up
+        // The other stages get theirs beside it.
+        assert taps.special == first
+        assert up == (taps.line is .Some(_))
+        let _ = taps.desk({ mut d => d.media = false })
+        assert taps.follow() == up
+        assert taps.special is .None
+        assert up == (taps.line is .Some(_))
+        // Nobody else lets its box go.
+        if first is .Some(l) { assert line_inner(l.number) is .None; assert !l.running() }
+        taps.close()
+        assert !taps.running()
         inbox.close()
     }
 }

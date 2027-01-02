@@ -86,6 +86,14 @@ fn told(keys: [(i64, i64)]) -> str {
 }
 
 const CAPS: (i64, i64) = (30064771129, 30064771181)
+/// A key of another tool.
+const OTHER: (i64, i64) = (30064771076, 30064771077)
+
+/// What `hidutil` is told for these keys.
+fn keeps(keys: [(i64, i64)]) -> str {
+    let all = ["{\"HIDKeyboardModifierMappingDst\":${to},\"HIDKeyboardModifierMappingSrc\":${from}}" for (from, to) in keys]
+    "{\"UserKeyMapping\":[${std.text.join(all, ",")}]}"
+}
 
 /// Runs the line of the helper beside a `hidutil` that says `answer`. What it was told to set, or "".
 fn set_by_helper(answer: str) -> str needs { std.sys.Fs, std.sys.Process } {
@@ -109,7 +117,10 @@ test "after a crash only Perch's own map of the keys goes" {
         assert set_by_helper(told([CAPS])) == "{\"UserKeyMapping\":[]}"
         // The person made a map with another tool meanwhile.
         assert set_by_helper(told([(30064771129, 30064771113)])) == ""
-        assert set_by_helper(told([CAPS, (30064771076, 30064771077)])) == ""
+        // A tool that puts its keys beside those that are there: its own stay, and Caps Lock is itself again.
+        assert set_by_helper(told([CAPS, OTHER])) == keeps([OTHER])
+        assert set_by_helper(told([OTHER, CAPS])) == keeps([OTHER])
+        assert set_by_helper(told([OTHER, CAPS, (30064771129, 30064771113)])) == keeps([OTHER, (30064771129, 30064771113)])
         assert set_by_helper("(null)\n") == ""
     }
 }
@@ -120,9 +131,17 @@ test "a map of keys made by someone else is seen" {
     assert no_map("(null)\n")
     assert no_map("(\n)\n")
     assert !no_map("(\n        {\n        HIDKeyboardModifierMappingDst = 30064771181;\n        HIDKeyboardModifierMappingSrc = 30064771129;\n    }\n)")
-    assert is_caps_map(told([CAPS]))
-    assert !is_caps_map(told([(30064771129, 30064771113)])) && !is_caps_map(told([CAPS, (30064771076, 30064771077)]))
-    assert !is_caps_map("(null)\n") && !is_caps_map("")
+}
+
+test "Caps Lock goes out of a map of keys, and what another tool put beside it stays" {
+    assert without_caps(told([CAPS])) == .Some(NO_CHANGE)
+    assert without_caps(told([CAPS, OTHER])) == .Some(keeps([OTHER]))
+    assert without_caps(told([OTHER, CAPS])) == .Some(keeps([OTHER]))
+    // Nothing of Perch is in these, or nobody can read them.
+    assert without_caps(told([OTHER])) is .None
+    assert without_caps(told([(30064771129, 30064771113)])) is .None
+    assert without_caps("(null)\n") is .None && without_caps("") is .None
+    assert without_caps("(\n{\nHIDKeyboardModifierMappingSrc = 30064771129;\n}\n)\n") is .None
 }
 
 fn hand(ids: [i32], x: f64) -> Vec<Finger> { [Finger { id, x: x + id.to_f64() / 10.0, y: 0.5 } for id in ids] }

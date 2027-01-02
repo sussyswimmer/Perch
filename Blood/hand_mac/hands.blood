@@ -57,7 +57,7 @@ fn Hands.new(door: mac.Door, turn: mac.Turn) -> Hands { Hands { turn, taps: mac_
 
 /// Brings what macOS does in line with what Swoop says. It does nothing when nothing changed.
 /// `passage` is the one that follows the pointer for every window of the app.
-pub fn keep(mut h: Hands, s: hand.State, p: prefs.Table, w: world.World, _door: mac.Door, host: |hand.Win| -> u64, passage: Option<mac_menus.Passage>, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+pub fn keep(mut h: Hands, s: hand.State, p: prefs.Table, w: world.World, _door: mac.Door, host: |hand.Win| -> u64, passage: Option<mac_menus.Passage>, mut out: mac.Out<hand.Msg, Job>) needs { Loop, std.Unsafe } {
     h.keep_watch(s, hand_rules(s, p, w), talk_rules(p, w), w, mut out)
     h.keep_box(s, w, host(.Box), passage, mut out)
     h.keep_ring(s, host(.Ring), mut out)
@@ -81,7 +81,7 @@ fn talk_rules(p: prefs.Table, w: world.World) -> mac_input.TalkRules { if w.demo
 
 /// The tap runs only while something is to be heard and macOS lets it. macOS says nothing when the permission
 /// changes, so this asks now and then.
-priv fn Hands.keep_watch(mut h: Hands, s: hand.State, hand: mac_input.HandRules, talk: mac_input.TalkRules, w: world.World, mut out: mac.Out<hand.Msg, Job>) needs { Loop } {
+priv fn Hands.keep_watch(mut h: Hands, s: hand.State, hand: mac_input.HandRules, talk: mac_input.TalkRules, w: world.World, mut out: mac.Out<hand.Msg, Job>) needs { Loop, std.Unsafe } {
     let records = s.voice == .Listening
     if h.records != records {
         h.records = records
@@ -105,7 +105,7 @@ priv fn Hands.keep_watch(mut h: Hands, s: hand.State, hand: mac_input.HandRules,
 }
 
 /// Whether the watch runs, so that Esc is heard. No request begins without it.
-priv fn Hands.can_watch(mut h: Hands, s: hand.State, p: prefs.Table, w: world.World) -> bool needs { Loop } {
+priv fn Hands.can_watch(mut h: Hands, s: hand.State, p: prefs.Table, w: world.World) -> bool needs { Loop, std.Unsafe } {
     let rules = hand_rules(s, p, w)
     if !rules.on { return false }
     h.hand = rules

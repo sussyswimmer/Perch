@@ -8,6 +8,6 @@ pub layer Work = {
 }
 
 /// Everything a program provides on the loop to use this package. The calls by address (`Cloak.hide`,
-/// `Trackpads`), `typed_keys`, `command_keys` and `Taps.read_keys` need `std.Unsafe` beside it, and remap.blood
+/// `Trackpads`), `typed_keys`, `command_keys`, `Taps.read_keys` and `Taps.follow` need `std.Unsafe` beside it, and remap.blood
 /// needs `std.sys.SystemProcess`.
 pub layer All = { Work, Monitors, Layouts, HotKeyCalls, objc.BlockSys, objc.DarwinBlockRuntime }

@@ -34,10 +34,27 @@ pub fn no_map(answer: str) -> bool { answer.contains("(null)") || !answer.contai
 priv const CAPS_SAID: str = "30064771129"
 priv const F18_SAID: str = "30064771181"
 
-/// True when the map is the one Perch makes and holds nothing else. Another tool may have made its own
-/// since, with one call that replaces the whole map, and that one is not Perch's to take away.
-pub fn is_caps_map(answer: str) -> bool {
-    answer.split("HIDKeyboardModifierMappingSrc").len() == 2 && answer.contains(CAPS_SAID) && answer.contains(F18_SAID)
+/// The number that stands for `name` in one key of an answer. None when it is no plain number.
+priv fn number_of(one: str, name: str) -> Option<str> {
+    let parts = one.split("$name =")
+    if parts.len() != 2 { return .None }
+    let said = parts[1].split(";")[0].trim()
+    if said == "" || !std.bytes.of_str(said).all({ b => b >= 48 && b <= 57 }) { return .None }
+    .Some(said.clone())
+}
+
+/// The map without the key that Perch put there, as `hidutil` takes it. None when that key is not in it, and for an
+/// answer nobody can read. Another tool may have added keys of its own since: those stay, and Caps Lock must not go
+/// on sending a key that nobody listens for.
+pub fn without_caps(answer: str) -> Option<str> {
+    let rest: Vec<str> = []
+    let found = false
+    for one in answer.split("{")[1..] {
+        let (from, to) = (number_of(one, "HIDKeyboardModifierMappingSrc")?, number_of(one, "HIDKeyboardModifierMappingDst")?)
+        if from == CAPS_SAID && to == F18_SAID { found = true; continue }
+        rest.push("{\"HIDKeyboardModifierMappingDst\":$to,\"HIDKeyboardModifierMappingSrc\":$from}")
+    }
+    if found { .Some("{\"UserKeyMapping\":[${std.text.join(rest, ",")}]}") } else { .None }
 }
 
 /// Runs `hidutil`. Its text, or nothing when it failed.
@@ -68,14 +85,15 @@ pub fn caps_as_super(on: bool) -> Remap needs { mac.Defaults, mac.Value, mac.Tex
     if !on && !was { return .Done }
     let said = hidutil(["property", "--get", "UserKeyMapping"])
     if !on {
-        if said is .None || is_caps_map(said ?? "") { let _ = hidutil(["property", "--set", NO_CHANGE]) }
+        let back: Option<str> = if said is .Some(map) { without_caps(map) } else { .Some(NO_CHANGE) }
+        if back is .Some(map) { let _ = hidutil(["property", "--set", map]) }
         mark(CAPS_CHANGED, false)
         return .Done
     }
     // What nobody can read may hold the map of another tool.
     let .Some(map) = said else { return .Failed }
     // The note alone is not enough: the driver forgets the change when the Mac restarts.
-    if was && is_caps_map(map) { return .Done }
+    if was && without_caps(map) is .Some(_) { return .Done }
     if !no_map(map) {
         if was { mark(CAPS_CHANGED, false) }
         return .Taken
@@ -86,12 +104,15 @@ pub fn caps_as_super(on: bool) -> Remap needs { mac.Defaults, mac.Value, mac.Tex
     .Failed
 }
 
-/// Two lines for a shell that give Caps Lock back without Perch, unless the map is another tool's by now. The second takes the note about it out of the
-/// settings of `app`, or its next start would take the change for made.
+/// Two lines for a shell that do the same without Perch. The second takes the note about it out of the settings of
+/// `app`, or its next start would take the change for made.
 pub fn caps_undo(app: str) -> Vec<str> {
-    let ours = "*$CAPS_SAID*$F18_SAID*|*$F18_SAID*$CAPS_SAID*"
+    let pair = "HIDKeyboardModifierMapping"
+    let (from, to) = ("${pair}Src=$CAPS_SAID;", "${pair}Dst=$F18_SAID;")
+    let without = "sed -e 's/{$to$from}//' -e 's/{$from$to}//' -e 's/,,/,/' -e 's/(,/(/' -e 's/,)/)/'"
+    let as_json = "sed -e 's/\\($pair[A-Z][a-z]*\\)=\\([0-9]*\\);/\"\\1\":\\2,/g' -e 's/,}/}/g' -e 's/^(/{\"UserKeyMapping\":[/' -e 's/)$$/]}/'"
     [
-        "case \"$$($HIDUTIL property --get UserKeyMapping)\" in *Src*Src*) ;; $ours) $HIDUTIL property --set '$NO_CHANGE' ;; esac"
+        "m=$$($HIDUTIL property --get UserKeyMapping | tr -d ' \\n\\t'); r=$$(echo \"$$m\" | $without); [ \"$$m\" = \"$$r\" ] || $HIDUTIL property --set \"$$(echo \"$$r\" | $as_json)\""
         "defaults write '$app' $CAPS_CHANGED -bool false"
     ]
 }

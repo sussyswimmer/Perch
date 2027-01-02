@@ -2,7 +2,8 @@
 ///
 /// While a tap decides, the whole Mac waits for it, so it may not share the loop with the app's drawing.
 /// A `Line` is that tap and its thread together: started, stopped and put back on as one. The stages of
-/// this package run on one line. A package that has to look at other things during a click runs its own.
+/// this package run on one line, and the special keys on a second one, which the main loop serves. A package
+/// that has to look at other things during a click runs its own.
 namespace mac_input
 
 /// Room for what the system keeps in a `pthread_attr_t`.
@@ -90,6 +91,8 @@ struct Held {
     /// How often macOS switched the tap off since `offs_from`.
     offs: u32 = 0
     offs_from: f64 = 0.0
+    /// The main loop serves the tap, so there is no thread that ends with it.
+    on_main: bool = false
     /// The box of whoever decides.
     inner: u64
     name: str
@@ -135,6 +138,37 @@ pub fn Line.start(events: u64, name: str, body: std.ffi.CFn<fn(u64, u32, mac.Obj
     .None
 }
 
+/// Starts a tap that the main loop serves, for events that macOS lets only the main thread read. Each of them
+/// waits while the app draws, so this is for kinds that come seldom. The rest is as with `Line.start`. For the
+/// loop only.
+pub fn Line.start_on_main(events: u64, body: std.ffi.CFn<fn(u64, u32, mac.Obj, u64) -> Option<mac.Obj>>, inner: u64) -> Option<Line> needs { mac.Tap, mac.Pool, Threads, std.Unsafe } {
+    let .Ok(number) = std.hot.try_box_new_shared<Held>(Held { inner, name: "", on_main: true }) else { return .None }
+    let .Some(port) = mac.tap(events, body, number) else {
+        end_box(number)
+        return .None
+    }
+    let _ = surely<Held, ()>(number, { mut h => h.port = port.number() })
+    let .Some(source) = mac.Tap.source(.None, port, 0) else {
+        mac.Tap.invalidate(port)
+        mac.Pool.let_go(port)
+        end_box(number)
+        return .None
+    }
+    // In the common modes, or the keys would stand still while a menu is open. The loop keeps the source until
+    // the port is invalid.
+    mac.Tap.add_source(mac.Tap.main_loop(), source, mac.Tap.common_modes().read())
+    mac.Pool.let_go(source)
+    mac.Tap.enable(port, true)
+    .Some(Line { number })
+}
+
+/// Lets the box of a line go. Its owner may be asking at this moment whether the line runs.
+priv fn end_box(number: u64) needs { Threads } {
+    while !std.hot.try_box_drop<Held>(number) {
+        if surely<Held, ()>(number, { mut h => h.over = true }) is .None { return }
+    }
+}
+
 priv fn begin(number: u64) -> bool needs { Threads } {
     let plan = ThreadPlan {}
     if Threads.plan(mut plan) != 0 { return false }
@@ -151,12 +185,12 @@ pub fn Line.running(l: Line) -> bool needs { Threads } { surely<Held, bool>(l.nu
 
 /// Takes the tap away and ends its thread. Events pass at once. It may be called twice.
 pub fn Line.stop(l: Line) needs { mac.Tap, mac.Pool, Threads, Ticks } {
-    let parts = surely<Held, (i64, i64, i64)>(l.number, { mut h =>
-        if h.over { return (0, 0, 0) }
+    let parts = surely<Held, (i64, i64, i64, bool)>(l.number, { mut h =>
+        if h.over { return (0, 0, 0, false) }
         h.over = true
-        (h.port, h.run_loop, h.timer)
+        (h.port, h.run_loop, h.timer, h.on_main)
     })
-    let .Some((port, run_loop, timer)) = parts else { return }
+    let .Some((port, run_loop, timer, on_main)) = parts else { return }
     if mac.Obj.of(port) is .Some(p) {
         mac.Tap.enable(p, false)
         mac.Tap.invalidate(p)
@@ -171,6 +205,7 @@ pub fn Line.stop(l: Line) needs { mac.Tap, mac.Pool, Threads, Ticks } {
         mac.Tap.stop_loop(r)
         mac.Pool.let_go(r)
     }
+    if on_main { end_box(l.number) }
 }
 
 /// For the callback of a line: the number that was given to `Line.start` as `inner`.
@@ -221,10 +256,7 @@ priv fn run_line(line: u64) needs { mac.Tap, mac.Pool, Threads, Ticks, std.Unsaf
     }
     if source is .Some(s) { mac.Pool.let_go(s) }
     mac.Pool.let_go(port)
-    while !std.hot.try_box_drop<Held>(line) {
-        // The owner is asking whether the line runs.
-        if surely<Held, ()>(line, { mut h => h.over = true }) is .None { return }
-    }
+    end_box(line)
 }
 
 /// Gives the owner its own hold on the loop and the timer. False when the line was given up already.

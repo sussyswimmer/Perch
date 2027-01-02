@@ -64,7 +64,7 @@ pub fn start(_p: prefs.Table, w: world.World, door: mac.Door, mut _out: mac.Out<
 }
 
 /// Brings what macOS does in line with what dictation says. It does nothing when nothing changed.
-pub fn keep(mut h: Hands, s: dictate.State, p: prefs.Table, w: world.World, _door: mac.Door, host: |dictate.Win| -> u64, mut out: mac.Out<dictate.Msg, Job>) needs { Loop } {
+pub fn keep(mut h: Hands, s: dictate.State, p: prefs.Table, w: world.World, _door: mac.Door, host: |dictate.Win| -> u64, mut out: mac.Out<dictate.Msg, Job>) needs { Loop, std.Unsafe } {
     h.keep_key(s, rules_for(p, w), w, mut out)
     h.keep_answers(s.waits(), mut out)
     h.keep_pills(s, w, host, mut out)
@@ -76,7 +76,7 @@ fn rules_for(p: prefs.Table, w: world.World) -> mac_input.TalkRules { if w.demo 
 
 /// The tap runs only while dictation is on and macOS lets it. macOS says nothing when the permission
 /// changes, so this asks now and then.
-priv fn Hands.keep_key(mut h: Hands, s: dictate.State, rules: mac_input.TalkRules, w: world.World, mut out: mac.Out<dictate.Msg, Job>) needs { Loop } {
+priv fn Hands.keep_key(mut h: Hands, s: dictate.State, rules: mac_input.TalkRules, w: world.World, mut out: mac.Out<dictate.Msg, Job>) needs { Loop, std.Unsafe } {
     if h.records != s.listens() {
         h.records = s.listens()
         let on = h.records

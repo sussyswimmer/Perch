@@ -78,3 +78,16 @@ test "the tap fits the stages and the permission" {
     // The permission was taken back while the tap ran.
     assert next_step(5, 5, true, false) == .Stop
 }
+
+test "the special keys never reach the tap with a thread of its own" {
+    let special = mac.mask([mac.SYSTEM_KEY])
+    // macOS ends an app that reads Caps Lock as such an event away from the main thread.
+    let d = Desk { media: true, typing: true }
+    assert apart(d.events()) == (mac.mask([mac.KEY_DOWN]), special)
+    d.typing = false
+    assert apart(d.events()) == (0, special)
+    d.media = false
+    assert apart(d.events()) == (0, 0)
+    d.typing = true
+    assert apart(d.events()) == (mac.mask([mac.KEY_DOWN]), 0)
+}

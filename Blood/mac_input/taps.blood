@@ -1,4 +1,7 @@
-/// The one tap behind all stages: reading an event, asking the desk, and doing what it says.
+/// The taps behind all stages: reading an event, asking the desk, and doing what it says.
+///
+/// The special keys have a tap of their own, on the main loop. `NSEvent` alone can read one of them, and macOS
+/// ends an app that makes the event of Caps Lock on any other thread.
 namespace mac_input
 
 pub shareable extern service Reads {
@@ -14,6 +17,7 @@ pub shareable extern service Reads {
     @objc("subtype") fn subtype(e: mac.Obj) -> i16
     @objc("data1") fn data(e: mac.Obj) -> i64
     @c_symbol("perch_input_event") fn body() -> std.ffi.CFn<fn(u64, u32, mac.Obj, u64) -> Option<mac.Obj>>
+    @c_symbol("perch_input_special") fn special_body() -> std.ffi.CFn<fn(u64, u32, mac.Obj, u64) -> Option<mac.Obj>>
 }
 
 /// What the keyboard itself says, before any tap has changed it.
@@ -23,7 +27,7 @@ priv const AT_KEYBOARD: i32 = 1
 const SPECIAL_KEYS: i16 = 8
 
 /// Reads an event of a tap. What a key types is looked up only when `text` asks for it. For the callback of
-/// any line.
+/// any line; an event of kind `mac.SYSTEM_KEY` is read on the main thread only.
 pub fn read_event(kind: u32, event: mac.Obj, text: bool) -> Event needs { mac.Tap, mac.Pool, Reads, Threads } {
     let e = Event {
         kind
@@ -72,7 +76,7 @@ priv fn read_wheel(event: mac.Obj, mut e: Event) needs { mac.Tap } {
     e.points_x = mac.Tap.number(event, FIELD_POINTS_X).to_f64()
 }
 
-/// The number a special key carries, or 0 for another event of the system.
+/// The number a special key carries, or 0 for another event of the system. For the main thread only.
 priv fn special_of(event: mac.Obj) -> i64 needs { mac.Pool, Reads } {
     mac.pooled({ =>
         let .Some(e) = Reads.special(Reads.cls(), event) else { return 0 }
@@ -96,11 +100,27 @@ priv fn write_back(event: mac.Obj, before: Event, after: Event) needs { mac.Tap 
 
 priv fn whole(n: f64) -> i64 { if n.is_finite() { std.num.clamp(n, -1000000000.0, 1000000000.0).to_i64() } else { 0 } }
 
-/// Every event of the tap. Nothing as the answer keeps it from the app.
+/// Every event of the tap but the special keys. Nothing as the answer keeps it from the app.
 @c_fn("perch_input_event")
 pub fn on_event(_proxy: u64, kind: u32, event: mac.Obj, line: u64) -> Option<mac.Obj> {
     let keep = provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads } { meet(kind, event, line) }
     if keep { .None } else { .Some(event) }
+}
+
+/// Every event of the tap for the special keys, on the main thread.
+@c_fn("perch_input_special")
+pub fn on_special(_proxy: u64, kind: u32, event: mac.Obj, line: u64) -> Option<mac.Obj> {
+    let keep = provide { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads } { meet_special(kind, event, line) }
+    if keep { .None } else { .Some(event) }
+}
+
+priv fn meet_special(kind: u32, event: mac.Obj, line: u64) -> bool needs { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads } {
+    if kind != mac.TAP_TIMED_OUT && kind != mac.TAP_SWITCHED_OFF { return meet(kind, event, line) }
+    let desk = line_inner(line)
+    line_on_again(line)
+    // No stage remembers a special key, so none forgets what it holds.
+    if desk is .Some(n) && surely<Desk, i32>(n, { mut d => d.writer }) is .Some(writer) { act([.Tell { said: .Missed }], writer, line) }
+    false
 }
 
 priv fn meet(kind: u32, event: mac.Obj, line: u64) -> bool needs { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Posts, Reads } {
@@ -145,12 +165,15 @@ priv fn glide_on(timer: mac.Obj, line: u64) needs { mac.Tap, mac.Pool, Threads, 
     if step is .Some((down, across)) { scroll(down, across, flags) } else { line_untick(line, timer) }
 }
 
-/// The desk and its tap, as the app holds them. Change the rules with the functions below, then call
-/// `follow`, which starts, remakes or stops the tap as the rules need it.
+/// The desk and its taps, as the app holds them. Change the rules with the functions below, then call
+/// `follow`, which starts, remakes or stops the taps as the rules need them.
 pub struct Taps {
     priv desk: u64
     priv line: Option<Line> = .None
+    /// What `line` asks for. Never the special keys.
     priv events: u64 = 0
+    /// The tap for the special keys.
+    priv special: Option<Line> = .None
 }
 
 /// A desk with every stage off. Word for the loop goes into `inbox`.
@@ -173,21 +196,38 @@ fn next_step(wanted: u64, has: u64, runs: bool, allowed: bool) -> Step {
     if wanted == 0 || !allowed { .Stop } else if runs && has == wanted { .Keep } else { .Start }
 }
 
-/// Brings the tap in line with the rules. True when it runs or is not needed; false without the Accessibility
-/// permission, also when it was taken back while the tap ran. Then give Caps Lock its own key back, because
+/// What the stages ask for, apart: what the tap with the thread hears, and what the one on the main loop does.
+fn apart(events: u64) -> (u64, u64) {
+    let special = mac.mask([mac.SYSTEM_KEY])
+    (events & ~special, events & special)
+}
+
+/// Brings the taps in line with the rules. True when those run that are needed; false without the Accessibility
+/// permission, also when it was taken back while a tap ran. Then give Caps Lock its own key back, because
 /// nobody turns F18 into anything. Call it after every change of the rules, on `Said.Missed`, and every few
-/// seconds, because macOS says nothing when the permission changes.
-pub fn Taps.follow(mut t: Taps) -> bool needs { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Reads } {
-    let events = t.desk({ mut d => d.events() }) ?? 0
-    let step = next_step(events, t.events, t.running(), events != 0 && Reads.trusted())
-    if step == .Keep { return true }
+/// seconds, because macOS says nothing when the permission changes. For the loop only.
+pub fn Taps.follow(mut t: Taps) -> bool needs { mac.Tap, mac.Pool, mac.Pipe, Threads, Ticks, Reads, std.Unsafe } {
+    let (events, special) = apart(t.desk({ mut d => d.events() }) ?? 0)
+    let allowed = events | special != 0 && Reads.trusted()
+    let hears = t.follow_special(special, allowed)
+    let step = next_step(events, t.events, runs(t.line), allowed)
+    if step == .Keep { return hears }
     let had = t.line is .Some(_)
-    t.stop()
+    t.stop_line()
     if step == .Start { t.line = Line.start(events, "dev.perch.input", Reads.body(), t.desk) }
     let runs = t.line is .Some(_)
     if runs { t.events = events }
     if had && events != 0 { t.catch_up(runs) }
-    runs || events == 0
+    hears && (runs || events == 0)
+}
+
+/// The same for the special keys. Nothing is remembered about them, so a new tap has nothing to catch up on.
+priv fn Taps.follow_special(mut t: Taps, special: u64, allowed: bool) -> bool needs { mac.Tap, mac.Pool, Threads, Ticks, Reads, std.Unsafe } {
+    let step = next_step(special, special, runs(t.special), allowed)
+    if step == .Keep { return true }
+    if t.special is .Some(l) { l.stop() }
+    t.special = if step == .Start { Line.start_on_main(special, Reads.special_body(), t.desk) } else { .None }
+    t.special is .Some(_) || special == 0
 }
 
 /// The old tap is gone, and keys and clicks go by unseen until the new one runs, or from now on.
@@ -197,17 +237,28 @@ priv fn Taps.catch_up(t: Taps, runs: bool) needs { mac.Pipe, Threads, Reads } {
     for a in acts { if a is .Tell { said } { let _ = mac.Inbox { reader: -1, writer }.put(said.note()) } }
 }
 
-pub fn Taps.running(t: Taps) -> bool needs { Threads } { t.line is .Some(l) && l.running() }
+priv fn runs(line: Option<Line>) -> bool needs { Threads } { line is .Some(l) && l.running() }
 
-/// Takes the tap away. The rules stay, and `follow` brings it back.
+/// True while there is a tap and each that was started still hears.
+pub fn Taps.running(t: Taps) -> bool needs { Threads } {
+    (t.line is .Some(_) || t.special is .Some(_)) && (t.line is .None || runs(t.line)) && (t.special is .None || runs(t.special))
+}
+
+/// Takes the taps away. The rules stay, and `follow` brings them back.
 pub fn Taps.stop(mut t: Taps) needs { mac.Tap, mac.Pool, Threads, Ticks } {
+    if t.special is .Some(l) { l.stop() }
+    t.special = .None
+    t.stop_line()
+}
+
+priv fn Taps.stop_line(mut t: Taps) needs { mac.Tap, mac.Pool, Threads, Ticks } {
     if t.line is .Some(l) { l.stop() }
     t.line = .None
     t.events = 0
     let _ = t.desk({ mut d => d.wheel.glide.end() })
 }
 
-/// Takes the tap and the desk away for good. Perch is quitting.
+/// Takes the taps and the desk away for good. Perch is quitting.
 pub fn Taps.close(mut t: Taps) needs { mac.Tap, mac.Pool, Threads, Ticks } {
     t.stop()
     // The tap's thread may be at the desk for its last event.

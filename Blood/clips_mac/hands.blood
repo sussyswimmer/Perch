@@ -94,14 +94,14 @@ pub fn start(_p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<c
 }
 
 /// Brings what macOS does in line with what the clips say. It does nothing when nothing changed.
-pub fn keep(mut h: Hands, s: clips.State, p: prefs.Table, w: world.World, door: mac.Door, host: |clips.Win| -> u64, mut out: mac.Out<clips.Msg, Job>) needs { Loop } {
+pub fn keep(mut h: Hands, s: clips.State, p: prefs.Table, w: world.World, door: mac.Door, host: |clips.Win| -> u64, mut out: mac.Out<clips.Msg, Job>) needs { Loop, std.Unsafe } {
     h.keep_watch(s, p, w)
     h.keep_shots(clips.wants_shots(p, w), door, mut out)
     h.keep_sheet(s, host(.Grab), mut out)
 }
 
 /// The tap has the snippets of the moment. It runs only while there are some and macOS lets it.
-priv fn Hands.keep_watch(mut h: Hands, s: clips.State, p: prefs.Table, w: world.World) needs { Loop } {
+priv fn Hands.keep_watch(mut h: Hands, s: clips.State, p: prefs.Table, w: world.World) needs { Loop, std.Unsafe } {
     let list = s.watched(p, w)
     let changed = list != h.watched
     if changed {
@@ -122,7 +122,7 @@ fn h_load(mut d: mac_input.Desk, list: [launcher.Snippet]) -> i64 {
 }
 
 /// Starts or stops the tap. A tap whose permission was taken back has to go: it would hold up every key.
-priv fn Hands.follow(mut h: Hands, w: world.World) needs { Loop } {
+priv fn Hands.follow(mut h: Hands, w: world.World) needs { Loop, std.Unsafe } {
     h.look_at = w.now() + LOOK_AGAIN
     let _ = h.taps.follow()
 }
