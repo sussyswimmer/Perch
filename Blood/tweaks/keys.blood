@@ -212,15 +212,26 @@ pub fn KeyWire.look(k: KeyWire, e: Press) -> Look {
 /// Decides, with what `look` asked for.
 pub fn KeyWire.meet(mut k: KeyWire, e: Press, f: Facts) -> Verdict {
     match e {
-        .Down { code, flags, again } => k.press(code, flags, again, f)
+        .Down { code, flags, again } => {
+            if !again { k.forget(code) }
+            k.press(code, flags, again, f)
+        }
         .Up { code } => k.release(code)
         .WheelUp => Verdict { take: std.mem.replace(mut k.kept_wheel, false) }
         .WheelDown { x, y } => {
+            k.kept_wheel = false
             if !k.rules.middle_click || !f.on_sidebar { return Verdict {} }
             k.kept_wheel = true
             Verdict { take: true, deed: .Some(.NewTab { x, y }) }
         }
     }
+}
+
+/// A key that goes down anew was let go before, also when that was never seen. What was noted for that
+/// release would otherwise keep this one from an app that got the press.
+priv fn KeyWire.forget(mut k: KeyWire, code: u16) {
+    k.kept.retain({ c => c != code })
+    if code == k.rules.letters.x { k.release_as_copy = false }
 }
 
 priv fn KeyWire.release(mut k: KeyWire, code: u16) -> Verdict {

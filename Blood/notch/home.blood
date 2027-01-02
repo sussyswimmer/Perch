@@ -61,6 +61,8 @@ priv fn State.piece<M: std.Storable>(
             v.on_right_click(wrap(.TileMenu { id: id.clone() }))
             // Every tile, whatever draws it, gets the same hairline edge.
             let line = if !s.editing { on.white(film.HAIRLINE) } else if held { film.paint(film.INK) } else { on.white(film.STRONG) }
+            // Files held over a tile that keeps them: a brighter edge, nothing grows. An app only opens them.
+            if s.aim == one.id && one.kind != .App { line = on.white(0.6) }
             let edge = v.style(ui.Style { radius: t.radius(), squircle: true, border_w: 1.0, border: .Some(line) })
             if s.editing {
                 v.rect("cover", ui.Box { style: edge, ..fixed(wide, TILE) })

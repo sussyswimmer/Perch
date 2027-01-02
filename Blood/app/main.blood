@@ -25,7 +25,7 @@ pub layer Worker = {
     mac_windows.ForWorkers, mac_windows.SystemDock, mac_screen.Work, mac.Pipe, mac_views.Metals, mac.Class, mac.Value, mac.Text, mac.Pool, std.sys.Fs
     notes_mac.Work, folders_mac.Work, hover_mac.Work, library_mac.Work, settings_mac.Work, gauges_mac.Work, clocks_mac.Work, outside_mac.Work, music_mac.Work
     notch_mac.Work, trays_mac.Work, clips_mac.Work, players_mac.Work, assistant_mac.Work, palette_mac.Work
-    switcher_mac.Work, dictate_mac.Work, carrier_mac.Work, shots_mac.Work, paper_mac.Work, windowing_mac.Work, hand_mac.Work, std.sys.Clock, std.sys.Process
+    switcher_mac.Work, dictate_mac.Work, carrier_mac.Work, shots_mac.Work, paper_mac.Work, windowing_mac.Work, hand_mac.Work, tweaks_mac.Work, sweeper_mac.Work, welcome_mac.Work, std.sys.Clock, std.sys.Process
 }
 
 /// What the loop may use as well.
@@ -34,7 +34,8 @@ pub layer Loop = {
     std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.Unsafe, layout.Ids, ui.WindowHost
     notes_mac.Loop, folders_mac.Loop, hover_mac.Loop, library_mac.Loop, settings_mac.Loop, gauges_mac.Loop, clocks_mac.Loop, outside_mac.Loop, music_mac.Loop
     notch_mac.Loop, trays_mac.Loop, clips_mac.Loop, players_mac.Loop, assistant_mac.Loop, assistant_mac.Desk, palette_mac.Loop
-    switcher_mac.Loop, dictate_mac.Loop, carrier_mac.Loop, shots_mac.Loop, paper_mac.Loop, windowing_mac.Loop, hand_mac.Loop
+    switcher_mac.Loop, dictate_mac.Loop, carrier_mac.Loop, shots_mac.Loop, paper_mac.Loop, windowing_mac.Loop, hand_mac.Loop, tweaks_mac.Loop, sweeper_mac.Loop
+    welcome_mac.Loop, welcome_mac.Gating, welcome_mac.Arriving, welcome.Outside, berth_mac.Loop
 }
 
 /// The services of macOS, each once.
@@ -42,11 +43,12 @@ pub layer Mac = {
     mac_menus.All, mac_windows.All, mac_screen.Work, mac_screen.Panel, mac_screen.Desk, mac_screen.Layers, mac_screen.Printer, mac_views.All, mac_input.All, mac.Kinds
     mac_sound.All
     Talking, folders_mac.Button, library_mac.Sizes, clocks_mac.Calendars, clocks_mac.Order, outside_mac.Weeks, music_mac.Sqlite
-    trays_mac.Button, clips_mac.Pointer, players_mac.KeyCalls, assistant_mac.Ports, assistant_mac.Secrets, assistant_mac.Program, assistant_mac.Wire, assistant_mac.OverThePort
+    trays_mac.Button, clips_mac.Pointer, assistant_mac.Ports, assistant_mac.Secrets, assistant_mac.Program, assistant_mac.Wire, assistant_mac.OverThePort
     palette_mac.Bars, palette_mac.Dice, palette_mac.OnMac, palette_mac.OnSystem
     dictate_mac.Bundle, carrier_mac.Scenery, carrier_mac.Panels, carrier_mac.Kinds, carrier_mac.Chips, carrier_mac.Strokes, carrier_mac.Aside, carrier_mac.Pantry.Mac
     shots_mac.Pointer, shots_mac.Steps, shots_mac.Pins, paper_mac.Naming
-    windowing_mac.Body, shots_mac.Taking, hand_mac.Mine, hand_mac.Secrets
+    windowing_mac.Body, shots_mac.Taking, hand_mac.Mine, hand_mac.Secrets, tweaks_mac.Body, sweeper_mac.Bits, sweeper_mac.Dock
+    welcome_mac.Places, welcome_mac.OwnRule, welcome_mac.OnThisDisk, welcome.OnScreen, berth_mac.Loop
 }
 
 /// `mac_system` one by one: its own layers of everything hold the clock and the files of `std.sys.Host` too.
@@ -408,12 +410,34 @@ priv fn try_switcher() -> Option<u8> needs { Loop, std.sys.Stdio } {
     .Some(code)
 }
 
+/// True when this copy was started in a terminal to print something and end.
+fn is_asked_for_lines(args: [str]) -> bool { args.any({ a => a == "--switcher-list" || a == "--switcher-go" }) || updates.command(args) is .Some(.Check | .Verify { .. } | .Install { .. } | .Relaunch { .. }) }
+
 /// Whether the stills of the displays have all of their pixels, without showing or saving anything.
 priv fn try_freezing() -> u8 needs { Loop, std.sys.Stdio } {
     let (lines, code) = shots_mac.freeze_check(mac_windows.displays())
     for line in lines { std.sys.Stdio.write_out("$line\n") catch { _ => {} } }
     code
 }
+
+/// The looks of the cleaner, and the question which updates there are, without a window. They list, and say yes
+/// to nothing.
+priv fn try_cleaner() -> Option<u8> needs { Loop, std.sys.Stdio } {
+    let words: Vec<str> = []
+    while std.sys.Env.arg(words.len()) is .Some(word) { words.push(word) }
+    if sweeper.check_in(words) is .None { return .None }
+    let id = mac.own_bundle_id()
+    let w = world.World.new(seconds())
+    look_around(mut w, own_folder())
+    let table = mac.load_settings(if id == "" { BUNDLE_ID } else { id })
+    let told = mac.pooled({ => sweeper_mac.check(words, table, w) })?
+    std.sys.Stdio.write_out(told.text) catch { _ => {} }
+    for note in told.notes { std.sys.Stdio.eprintln(note) }
+    .Some(told.code)
+}
+
+/// Where Perch keeps what is its own.
+fn own_folder() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Perch" }
 
 /// The windows from the first to the last, with all that is heard and asked for meanwhile. The `lanes` are
 /// closed at the end, so the workers finish what is waiting and stop.
@@ -463,6 +487,10 @@ fn staffed(mut s: core.State, mut desk: Desk, unread: bool) needs { Loop } {
     let moves = std.sync.Channel.new<Job>(0)
     let swoops = std.sync.Channel.new<Job>(0)
     let requests = std.sync.Channel.new<Job>(0)
+    let sweep = std.sync.Channel.new<Job>(0)
+    let scans = std.sync.Channel.new<Job>(0)
+    let trash = std.sync.Channel.new<Job>(0)
+    let swaps = std.sync.Channel.new<Job>(0)
     let answers = std.sync.Channel.new<Answer>(0)
     // Swoop and the worker that types never have the keys at once.
     let keys = mac.Turn.new()
@@ -477,14 +505,17 @@ fn staffed(mut s: core.State, mut desk: Desk, unread: bool) needs { Loop } {
         let launching = fork { launcher_crew(launches, scripts, hunts, answers, box) }
         let lasting = fork { session_crew(talk, sessions, answers, box) }
         let reaching = fork { reach_crew(windows, moves, swoops, requests, answers, box) }
+        let sweeping = fork { sweep_crew(sweep, scans, answers, box) }
+        let mover = fork { moving_crew(trash, swaps, answers, box) }
         let lanes = Lanes {
             one: first.sink(), two: second.sink(), three: third.sink(), four: fourth.sink(), sound: fifth.sink(), long: slow.sink(), typing: texts.sink()
             launcher: launches.sink(), hunts: hunts.sink(), scripts: scripts.sink(), talk: talk.sink(), sessions: sessions.sink()
             windows: windows.sink(), moves: moves.sink(), hand: swoops.sink(), requests: requests.sink()
+            sweep: sweep.sink(), scans: scans.sink(), trash: trash.sink(), swaps: swaps.sink()
         }
         live(mut s, mut desk, move lanes, answers, keys, unread)
         let patience = Patience { looks: FILE_LOOKS }
-        while !(one.is_finished() && two.is_finished() && three.is_finished() && four.is_finished() && five.is_finished() && typist.is_finished()) && patience.holds() {}
+        while !(one.is_finished() && two.is_finished() && three.is_finished() && four.is_finished() && five.is_finished() && typist.is_finished() && mover.is_finished()) && patience.holds() {}
         let well = patience.looks != 0
         if !well {
             // The one for the sound saves nothing.
@@ -497,7 +528,7 @@ fn staffed(mut s: core.State, mut desk: Desk, unread: bool) needs { Loop } {
         // Nobody else sees to the system Dock now.
         if s.hides_system_dock() && !desk.relaunching { mac_windows.SystemDock.restore(false) }
         patience.looks = if well { LAST_LOOKS } else { 0 }
-        while !(long.is_finished() && launching.is_finished() && lasting.is_finished() && reaching.is_finished()) && patience.holds() {}
+        while !(long.is_finished() && launching.is_finished() && lasting.is_finished() && reaching.is_finished() && sweeping.is_finished()) && patience.holds() {}
         // What waits behind a question of macOS about the Keychain.
         if !reaching.is_finished() { save_rest(swoops, box) }
         // What still goes on does so by itself, or has to end with Perch.
@@ -512,6 +543,8 @@ fn staffed(mut s: core.State, mut desk: Desk, unread: bool) needs { Loop } {
         std.tasks.Task.join_ok(move launching)
         std.tasks.Task.join_ok(move lasting)
         std.tasks.Task.join_ok(move reaching)
+        std.tasks.Task.join_ok(move sweeping)
+        std.tasks.Task.join_ok(move mover)
     }
     std.sync.Channel.release(move first)
     std.sync.Channel.release(move second)
@@ -529,33 +562,82 @@ fn staffed(mut s: core.State, mut desk: Desk, unread: bool) needs { Loop } {
     std.sync.Channel.release(move moves)
     std.sync.Channel.release(move swoops)
     std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move sweep)
+    std.sync.Channel.release(move scans)
+    std.sync.Channel.release(move trash)
+    std.sync.Channel.release(move swaps)
     std.sync.Channel.release(move answers)
 }
 
-fn run() -> u8 needs { Loop, std.sys.Stdio } {
+/// What does without a window of ours and without a license: the talk of an assistant with the Perch that
+/// runs, and the looks for those who build it. None of them changes anything.
+priv fn answered() -> Option<u8> needs { Loop, std.sys.Stdio } {
     // An assistant started this copy to talk to the one that runs.
-    if argument("--mcp") is .Some(_) { return assistant_mac.serve_assistant() }
-    if try_switcher() is .Some(code) { return code }
-    if argument("--freeze-check") is .Some(_) { return try_freezing() }
+    if argument("--mcp") is .Some(_) { return .Some(assistant_mac.serve_assistant()) }
+    if argument("--freeze-check") is .Some(_) { return .Some(try_freezing()) }
+    try_cleaner()
+}
+
+/// The start, in an order that matters. Nothing of the settings or the layout is read while the copy before
+/// this one may still write them, and nothing of Perch is there before its license is.
+fn run() -> u8 needs { Loop, std.sys.Stdio } {
+    if answered() is .Some(code) { return code }
     let box = mac.Inbox.open() catch { _ => return 1 }
+    // macOS tells both only while the first window of the program opens, and that can be the one of the license.
+    let heard = welcome_mac.listen(door(core.WELCOME, box))
+    let links = mac_menus.take_links(MARK_LINK, box)
+    let code = admitted(box)
+    if links is .Some(door) { door.close() }
+    heard.stop()
+    code
+}
+
+/// The place of the one Perch, and its license.
+priv fn admitted(box: mac.Inbox) -> u8 needs { Loop, std.sys.Stdio } {
+    let args = welcome_mac.arguments()
+    // First the copy that an update replaced has to be gone, or this one would take it for the one that runs.
+    if !welcome_mac.take_over(args) || welcome_mac.is_probe(args) { return 0 }
     let id = mac.own_bundle_id()
     let table = mac.load_settings(if id == "" { BUNDLE_ID } else { id })
-    let dir = "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Perch"
+    let saved_in: Option<mac.Obj> = if id == "" { .None } else { mac.defaults() }
+    let seat = welcome_mac.Seat.find(own_folder())
+    if welcome_mac.license_lines(args, seat, mut table, saved_in) is .Some(code) { return code }
+    // The Perch that is there already shows its settings then. What a terminal asks for is answered beside it.
+    if !is_asked_for_lines(args) && berth_mac.is_second_copy() { return 0 }
+    // It is never seen, and without it no field of Perch knows ⌘C and ⌘V.
+    let _ = mac_menus.install_main_menu()
+    // While it is locked only the license window is there, and the system Dock. Nothing when the person quits.
+    let .Some(paid) = welcome_mac.license_to_start(seat, mut table, saved_in) else {
+        // The system Dock is back by now. What a run that was cut off had set elsewhere goes back here, unless
+        // another Perch holds it: what a terminal asks for comes this far beside one.
+        if !berth_mac.is_second_copy() { tweaks_mac.give_back_left(own_folder()) }
+        return 0
+    }
+    if try_switcher() is .Some(code) { return code }
+    if welcome_mac.update_lines(args) is .Some(code) { return code }
+    unlocked(box, move table, saved_in, move paid)
+}
+
+/// Perch itself.
+priv fn unlocked(box: mac.Inbox, move table: prefs.Table, saved_in: Option<mac.Obj>, move paid: license.License) -> u8 needs { Loop } {
+    let dir = own_folder()
     let found = open_layout(dir, table, seconds(), || first_layout(table))
     let keeper = layout.Keeper.at(dir)
     let unread = keeper.take(found, seconds())
+    // What older versions left behind, once. It waits for a start on which the layout can be read.
+    let healed = if found.stuck { welcome.Healed {} } else { welcome.heal(mut table, mut found.layout, dir) }
     let s = core.State.new(move table, move found.layout)
-    let desk = Desk { box, dir: dir.clone(), saved_in: if id == "" { .None } else { mac.defaults() }, keeper, passage: mac_menus.follow_pointer() }
+    s.welcome = welcome.State.new(move paid, mac.own_version())
+    let desk = Desk { box, dir: dir.clone(), saved_in, keeper, passage: mac_menus.follow_pointer() }
+    if healed.moved_tiles { desk.save_at = seconds() + SAVE_DELAY }
     s.world.here.now = seconds()
     look_around(mut s.world, dir)
     mac.watch_workspace(box)
     let _ = mac_menus.watch_mac(EVENTS, MARK_MAC, box)
-    let links = mac_menus.take_links(MARK_LINK, box)
     let signals = mac_menus.watch_signals(MARK_SIGNAL, box)
     mac.be_accessory()
 
     staffed(mut s, mut desk, unread)
-    if links is .Some(door) { door.close() }
     mac_menus.SignalWatch.stop(move signals)
     0
 }

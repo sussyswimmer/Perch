@@ -1,0 +1,47 @@
+/// The start: the first run, a newer version, what is new, the page with updates and license, and the dock of a
+/// further display. The pictures inside come from the Mac half, so their places are empty here.
+namespace pictures
+
+fn arrivals(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let s = demo()
+    let paid = license.Receipt { lic: "L", name: "Sam Taylor", dev: "mac", iat: NOW, until: NOW + 2_500_000.0 }
+    s.world.version = "2.3.0"
+    s.welcome = welcome.demo()
+    s.welcome.license = license.License { device: "mac", signer: "", receipt: .Some(paid), checked_at: NOW }
+    s.welcome.first = true
+    let good = true
+    for step in 0..3i64 {
+        s.welcome.step = step
+        good = draw(.Welcome(.FirstRun), "${dir}/first_run_${step + 1}.png", mut s) && good
+    }
+    s.welcome.first = false
+    for (name, phase) in updates.demo_phases() {
+        s.welcome.updater.phase = phase.clone()
+        s.welcome.updating = true
+        good = draw(.Welcome(.Update), "${dir}/${name.replace("-", "_")}.png", mut s) && good
+    }
+    s.welcome.updating = false
+    tell(mut s, .Welcome(.ShowNews))
+    good = draw(.Welcome(.News), "${dir}/whats_new.png", mut s) && good
+    s.welcome.page = .None
+    s.settings = settings.State.demo()
+    s.settings.router.go("general")
+    good = draw(.Settings(.Window), "${dir}/settings_updates.png", mut s) && good
+    further(dir) && good
+}
+
+/// The dock of a second display, with a Space of its own.
+fn further(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    // The clock, the gauge and the weather of this dock read what `filled` has made up for all.
+    let s = filled([.DigitalClock, .Battery])
+    for (name, id, path) in APPS {
+        s.dock.names.insert(path.clone(), name.clone())
+        s.dock.bundles.insert(path.clone(), id.clone())
+    }
+    let tiles: Vec<layout.Tile> = []
+    for (name, _, path) in APPS { if tiles.len() < 3 { tiles.push(layout.Tile { id: name.clone(), kind: .App, size: .Compact, path: .Some(path.clone()) }) } }
+    for kind in [layout.Kind.Spacer, .DigitalClock, .Cpu, .Weather, .Pomodoro, .Trash] { tiles.push(layout.Tile { id: "far ${kind}", ..layout.Tile.new(kind) }) }
+    s.dock.layout.spaces.push(layout.Space { id: "far", tiles: move tiles, pinned: [], look: layout.palette("Light") })
+    s.berth = berth.demo(mut s.dock, s.prefs, mut s.world)
+    draw(.Berth(.Dock(9002)), "${dir}/dock_second.png", mut s)
+}

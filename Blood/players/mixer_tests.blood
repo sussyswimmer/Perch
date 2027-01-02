@@ -362,5 +362,5 @@ test "nothing of this happens in the demo" {
     t.p.set_flag(prefs.SOUND_MUSIC_BLOCK, true)
     assert t.tell(.News(.Started)).is_empty()
     assert t.tell(.Look).is_empty() && t.tell(.Devices { list: true }).is_empty()
-    assert !t.s.looks(t.p, t.w) && !listens(t.p, t.w)
+    assert !t.s.looks(t.p, t.w)
 }

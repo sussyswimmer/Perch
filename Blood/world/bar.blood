@@ -42,7 +42,61 @@ pub fn Bar.spot(b: Bar, id: str) -> Option<Spot> { if id == "" { .None } else { 
 /// The piece under the pointer.
 pub fn Bar.under(b: Bar) -> Option<Spot> { b.spot(b.over) }
 
-/// What a popover hangs on: a piece of the bar, or a part of the screen.
+// Each other display can have a dock of its own, see `World.bars`. A tile is on one of them only. An app can
+// be on several, and then the one under the pointer is meant.
+
+/// The bar with this piece.
+pub fn World.bar_with(w: World, id: str) -> Option<Bar> {
+    if w.bars.is_empty() { return if w.bar.spot(id) is .Some(_) { .Some(w.bar.clone()) } else { .None } }
+    for b in w.bars { if id != "" && b.over == id && b.spot(id) is .Some(_) { return .Some(b.clone()) } }
+    if w.bar.spot(id) is .Some(_) { return .Some(w.bar.clone()) }
+    w.bars.find({ b => b.spot(id) is .Some(_) })
+}
+
+/// A piece of any bar.
+pub fn World.spot(w: World, id: str) -> Option<Spot> { if w.bar_with(id) is .Some(b) { b.spot(id) } else { .None } }
+
+/// The pieces of all bars.
+pub fn World.all_spots(w: World) -> Vec<Spot> {
+    let out = w.bar.spots.clone()
+    for b in w.bars { for one in b.spots { out.push(one.clone()) } }
+    out
+}
+
+/// The id of the piece under the pointer, on whichever bar that is, or empty.
+pub fn World.over(w: World) -> str {
+    if w.bar.over != "" { return w.bar.over.clone() }
+    for b in w.bars { if b.over != "" { return b.over.clone() } }
+    ""
+}
+
+/// The piece under the pointer, on whichever bar that is.
+pub fn World.under(w: World) -> Option<Spot> {
+    if w.bar.under() is .Some(s) { return .Some(s) }
+    for b in w.bars { if b.under() is .Some(s) { return .Some(s) } }
+    .None
+}
+
+/// Files are held over this tile.
+pub fn World.aims_at(w: World, id: str) -> bool { id != "" && (w.bar.aim == id || w.bars.any({ b => b.aim == id })) }
+
+/// No bar is up.
+pub fn World.all_away(w: World) -> bool { w.bar.away && w.bars.all({ b => b.away }) }
+
+/// The whole display a bar stands on.
+pub fn World.screen_of(w: World, b: Bar) -> place.Rect {
+    (place.display_at(w.displays, b.rect.x + b.rect.w / 2.0, b.rect.y + b.rect.h / 2.0) ?? w.first_display()).frame
+}
+
+/// The world with the bar that has this piece in the place of the first one: for what opens at a piece and
+/// takes its colors from the bar below it.
+pub fn World.seen_from(w: World, id: str) -> World {
+    let out = w.clone()
+    if w.bar_with(id) is .Some(b) { out.bar = b }
+    out
+}
+
+/// What a popover hangs on: a piece of a bar, or a part of the screen.
 @derive(Eq, Show)
 pub enum Anchor {
     Spot(str)
@@ -74,7 +128,9 @@ pub fn World.popover_place(w: World, by: Anchor, wide: f64, high: f64) -> Option
     let below = false
     match by {
         .Spot(id) => {
-            if w.bar.spot(id) is .Some(s) { on = place.Rect { y: w.bar.rect.y, h: w.bar.rect.h, ..s.rect } } else { return .None }
+            let .Some(b) = w.bar_with(id) else { return .None }
+            let .Some(s) = b.spot(id) else { return .None }
+            on = place.Rect { y: b.rect.y, h: b.rect.h, ..s.rect }
         }
         .At(r) => on = r
         .Under(r) => { on = r; below = true }

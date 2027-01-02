@@ -101,7 +101,7 @@ fn ask_app(app: cleaner.AppEntry, parts: [cleaner.Item], reset: bool, o: Order, 
 }
 
 /// The app goes first. When it can't, its data stays too.
-fn move_app(app: cleaner.AppEntry, rows: [cleaner.Item], reset: bool, o: Order, tell: |move Msg|) needs { std.sys.Fs, cleaner.Mac, Tools } {
+fn move_app(app: cleaner.AppEntry, rows: [cleaner.Item], reset: bool, o: Order, tell: |move Msg|) needs { std.sys.Fs, cleaner.Mac, cleaner.Stop, Tools } {
     if is_running(app) {
         tell(.AppOpened { app: app.clone() })
         return

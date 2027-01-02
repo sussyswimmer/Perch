@@ -1,0 +1,177 @@
+/// What the switches, the keys and the commands come to in the end, where a feature on its own cannot tell.
+namespace core
+
+priv const IN_FRONT: i32 = 31
+priv const BEHIND: i32 = 32
+
+/// Safari in front of Notes, and macOS lets Perch reach both.
+priv fn with_two_apps() -> State needs { layout.Ids } {
+    let s = with_tiles([])
+    s.near.trusted = true
+    s.world.apps = [world.App { pid: IN_FRONT, name: "Safari", bundle_id: "com.apple.Safari" }, world.App { pid: BEHIND, name: "Notes", bundle_id: "com.apple.Notes" }]
+    s.world.front = IN_FRONT
+    s.say(.News(.Apps))
+    s.asks = []
+    s
+}
+
+test "a key of one's own that quits every other app asks first, like the launcher does" {
+    provide { Counting } {
+        let s = with_two_apps()
+        s.say(.Run("quitothers"))
+        assert !s.asks.any({ a => a is .Tweaks(.Do(_)) })
+        let put = [q.clone() for a in s.asks if a is .Question(q)]
+        assert put.len() == 1 && put[0].answers[0].title == "Quit Others"
+        // The question brought Perch to the front. Safari was there before, so Safari stays.
+        s.world.front = s.near.me
+        s.asks = []
+        if put[0].answers[0].msg is .Some(yes) { s.say(yes.clone()) }
+        let left: Vec<i32> = []
+        for a in s.asks { if a is .Tweaks(.Do(.Leave(all))) { for one in all { left.push(one.pid) } } }
+        assert left == [BEHIND]
+    }
+}
+
+/// The panel as a window of its own, with this tile first in its row.
+priv fn with_panel_tile(move one: layout.Tile) -> State needs { layout.Ids } {
+    let s = with_tiles([])
+    s.say(.Notch(.Tiles([move one])))
+    s.say(.Notch(.Float(.Home)))
+    s.asks = []
+    s
+}
+
+priv fn loose(s: State, mut v: ui.View<Msg>) { draw(.Notch(.Loose), s, mut v) }
+
+priv fn heard(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    provide { Counting } { update(mut s, move m, mut c) }
+    c
+}
+
+/// A click in the middle of the first tile of the panel.
+priv fn State.click_panel(mut s: State) {
+    let scene = ui.Scene.open<Msg>(8192, notch.LOOSE.w, notch.LOOSE.h)
+    let _ = scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, loose)
+    let (x, y): (f32, f32) = (60.0, 110.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { scene.input_with(mut s, ev, loose, heard) }
+}
+
+/// The titles of the menu of a tile in the panel, and the message of one of them.
+priv fn State.panel_menu(mut s: State, id: str, title: str) -> (Vec<str>, Option<Msg>) needs { layout.Ids } {
+    s.say(.Notch(.TileMenu { id: id.clone() }))
+    let all: Vec<str> = []
+    let found: Option<Msg> = .None
+    for ask in s.takes() {
+        let .Menu(entries) = ask else { continue }
+        for e in entries { if e is .Item(i) { all.push(i.title.clone()); if i.title == title { found = .Some(i.msg.clone()) } } }
+    }
+    (all, found)
+}
+
+test "a link in the panel shows its site, opens it, and can be edited there" {
+    provide { Counting } {
+        let s = with_panel_tile(layout.Tile { id: "l", path: .Some("example.com/one"), ..layout.Tile.new(.Link) })
+        assert s.reads(.Notch(.Loose), notch.LOOSE.w, notch.LOOSE.h, "Link: example.com")
+        s.click_panel()
+        assert s.asks.any({ a => a is .Shared(.OpenAddress(to)) && to == "https://example.com/one" })
+        let (titles, edit) = s.panel_menu("l", "Edit Link…")
+        assert titles.len() > 3 && titles[..3].to_vec() == ["Open", "Edit Link…", "Copy Address"]
+        // One menu, with the moves of the panel and not those of the dock as well.
+        assert [one.clone() for one in titles if one == "Move Left"].len() == 1
+        if edit is .Some(m) { s.say(m.clone()) }
+        assert s.takes().any({ a => a is .Dock(.AskLink { id, address, .. }) && id == "l" && address == "example.com/one" })
+        // The site comes up where the panel was.
+        s.say(.Notch(.Open { tab: .Some(.Home) }))
+        assert !s.notch.open.is_empty()
+        s.say(.Dock(.Follow { id: "l" }))
+        assert s.notch.open.is_empty()
+        let count = s.dock.layout.tiles().len()
+        s.say(.Dock(.Link { id: "l", address: "example.org", name: "Mine" }))
+        assert s.dock.layout.tiles().len() == count && s.notch.tiles[0].path == .Some("example.org") && s.notch.tiles[0].label == .Some("Mine")
+    }
+}
+
+test "a link in the panel without an address asks for one" {
+    provide { Counting } {
+        let s = with_panel_tile(layout.Tile { id: "l", ..layout.Tile.new(.Link) })
+        s.click_panel()
+        assert s.asks.any({ a => a is .Dock(.AskLink { id, .. }) && id == "l" })
+    }
+}
+
+test "an app in the panel opens, and one without an app takes the first that is chosen" {
+    provide { Counting } {
+        let s = with_panel_tile(layout.Tile { id: "a", ..layout.Tile.new(.App) })
+        assert s.reads(.Notch(.Loose), notch.LOOSE.w, notch.LOOSE.h, "Choose app")
+        s.click_panel()
+        assert s.takes().any({ a => a is .Dock(.ChooseApp { id }) && id == "a" })
+        s.say(.Dock(.Chosen { id: "a", path: "/Applications/Maps.app" }))
+        // macOS lets several be chosen. Each comes as a message of its own.
+        s.say(.Dock(.Chosen { id: "a", path: "/Applications/Mail.app" }))
+        assert s.notch.tiles[0].path == .Some("/Applications/Maps.app")
+        s.click_panel()
+        // The rules for a click on an app that runs come first, as on the bar.
+        assert s.takes().any({ a => a is .Windowing(.DockFacts { click, .. }) && click.path == "/Applications/Maps.app" })
+        let (titles, _) = s.panel_menu("a", "")
+        assert titles.len() > 2 && titles[0] == "Open" && titles.contains("Show in Finder") && !titles.contains("Keep in Dock")
+    }
+}
+
+test "a gap in the panel can have a line" {
+    provide { Counting } {
+        let s = with_panel_tile(layout.Tile { id: "g", ..layout.Tile.new(.Spacer) })
+        assert !s.reads(.Notch(.Loose), notch.LOOSE.w, notch.LOOSE.h, "name Spacer")
+        let (titles, line) = s.panel_menu("g", "With a Line")
+        assert titles.len() > 0 && titles[0] == "With a Line"
+        if line is .Some(m) { s.say(m.clone()) }
+        assert s.notch.tiles[0].label == .Some("line")
+        assert s.panel_menu("g", "").0[0] == "Without a Line"
+    }
+}
+
+test "an app's tile on the bar takes the first of several that are chosen" {
+    provide { Counting } {
+        let s = with_tiles([layout.Tile { id: "a", ..layout.Tile.new(.App) }])
+        for path in ["/Applications/Maps.app", "/Applications/Mail.app"] { s.say(.Dock(.Chosen { id: "a", path: path.clone() })) }
+        assert s.dock.layout.tiles()[0].path == .Some("/Applications/Maps.app")
+    }
+}
+
+test "what a code on the clipboard says is seen although the panel was open" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Notch(.Open { tab: .Some(.Home) }))
+        assert !s.notch.open.is_empty()
+        s.say(.Tweaks(.Codes(.Some(["https://example.com"]))))
+        // A notice does not show while the panel is open.
+        assert s.told() == "Copied a link" && s.notch.open.is_empty()
+    }
+}
+
+test "a link in the panel gets the picture of its site, like one on the bar" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Notch(.Tiles([layout.Tile { id: "l", path: .Some("example.com/one"), ..layout.Tile.new(.Link) }])))
+        assert s.takes().any({ a => a is .Library(.Site(host)) && host == "example.com" })
+    }
+}
+
+test "files let go over a tile of the panel reach its feature" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Notch(.Tiles([
+            layout.Tile { id: "a", path: .Some("/Applications/Maps.app"), ..layout.Tile.new(.App) }, layout.Tile { id: "t", ..layout.Tile.new(.Trash) }
+            layout.Tile { id: "g", ..layout.Tile.new(.AppGroup) }, layout.Tile { id: "s", ..layout.Tile.new(.Shelf) }
+        ])))
+        let _ = s.takes()
+        s.say(.Notch(.Given { id: "a", files: ["/tmp/a.txt"] }))
+        s.say(.Notch(.Given { id: "t", files: ["/tmp/b.txt"] }))
+        let asks = s.takes()
+        assert asks.any({ a => a is .Shared(.OpenWith { files, app }) && app == "/Applications/Maps.app" && files == ["/tmp/a.txt"] })
+        assert asks.any({ a => a is .Folders(.Throw { files }) && files == ["/tmp/b.txt"] })
+        s.say(.Notch(.Given { id: "g", files: ["/Applications/Mail.app", "/tmp/a.txt"] }))
+        assert s.notch.tiles[2].paths == .Some(["/Applications/Mail.app"])
+        s.say(.Notch(.Given { id: "s", files: ["/tmp/c.txt"] }))
+        assert folders.shelf(s.prefs).contains("/tmp/c.txt")
+    }
+}

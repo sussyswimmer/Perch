@@ -5,20 +5,17 @@
 namespace players_mac
 
 /// `std.Unsafe` stands beside it, for the taps and for the space above the lock screen.
-pub layer Loop = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Desk, mac_windows.Mouse, std.sys.Fs, KeyCalls }
+pub layer Loop = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Desk, mac_windows.Mouse, std.sys.Fs }
 
 /// The marks of the notes.
 const FADED: u32 = 1
 const SESSION: u32 = 2
 const DEVICES: u32 = 3
-const KEY: u32 = 4
 
 /// The name the floating player's place is kept under, as in the Swift app.
 priv const FRAME: str = "PerchFloatingPlayer"
 /// Above the menu bar.
 priv const PLAYER_LEVEL: i64 = mac_menus.LEVEL_MAIN_MENU + 2
-/// The media keys are asked for again after so many seconds when macOS refused them.
-priv const TRY_AGAIN: f64 = 5.0
 
 /// The full screen player's window.
 @derive(Copy, Eq, Show)
@@ -40,8 +37,6 @@ pub struct Hands {
     space: Option<mac_menus.LockSpace> = Option.None
     sessions: Option<mac_menus.Watch> = Option.None
     devices: Vec<mac_sound.Watch> = []
-    keys: Option<mac_input.Line> = Option.None
-    keys_tried: f64 = -1000.0
     /// The box with what Perch holds of the sound, or 0.
     taken: u64 = 0
 }
@@ -71,7 +66,6 @@ pub fn keep(mut h: Hands, s: players.State, p: prefs.Table, w: world.World, door
     h.keep_small(s, w, if s.float is .Some(_) { host(.Float) } else { 0 }, mut out)
     h.keep_card(s, p, w, if s.shows_lock(p, w) { host(.Lock) } else { 0 }, door, mut out)
     h.keep_sessions(p.flag(prefs.LOCK_SCREEN_MUSIC) && !w.demo, door, mut out)
-    h.keep_keys(players.listens(p, w), w.now(), door)
 }
 
 /// `Shared`, `Watch`, `Act`, `LoadQueue` and `Menu` are for the app, which answers them itself.
@@ -128,7 +122,6 @@ pub fn note(mut _h: Hands, n: mac.Note, _s: players.State, _w: world.World, door
     match n.mark() {
         SESSION => if told(mac_menus.event_of(n)) is .Some(msg) { out.heard.push(move msg) }
         DEVICES => out.heard.push(.Devices { list: n.a == mac_sound.DEVICES.to_i64() })
-        KEY => out.heard.push(.MediaKey)
         _ => {}
     }
 }
@@ -146,8 +139,6 @@ fn told(e: Option<mac_menus.Event>) -> Option<players.Msg> {
 
 /// Puts everything back: the apps' sound, the microphone and the devices that Perch changed.
 pub fn end(mut h: Hands, s: players.State) needs { Loop, std.Unsafe } {
-    if h.keys is .Some(line) { line.stop() }
-    h.keys = .None
     if h.sessions is .Some(one) { one.stop() }
     h.sessions = .None
     mac_sound.unwatch_all(h.devices)
@@ -300,19 +291,6 @@ priv fn Hands.keep_sessions(mut h: Hands, on: bool, door: mac.Door, mut out: mac
         return
     }
     h.sessions = .Some(mac_menus.watch_mac([mac_menus.Event.SessionLeft, .SessionBack, .SaverStarted, .SaverStopped], door.tag(SESSION), door.box))
-}
-
-/// Listens for the media keys while Music is to stay shut. Without the Accessibility permission there is
-/// no tap; it is asked for again now and then, when something else wakes the loop.
-priv fn Hands.keep_keys(mut h: Hands, on: bool, now: f64, door: mac.Door) needs { Loop } {
-    if h.keys is .Some(line) {
-        if on && line.running() { return }
-        line.stop()
-        h.keys = .None
-    }
-    if !on || (now - h.keys_tried).abs() < TRY_AGAIN { return }
-    h.keys_tried = now
-    h.keys = mac_input.Line.start(mac.mask([mac.SYSTEM_KEY]), "Perch media keys", KeyCalls.body(), packed(door.box, door.tag(KEY)))
 }
 
 priv fn fade(host: u64, to: f64, seconds: f64, door: mac.Door) needs { Loop } {

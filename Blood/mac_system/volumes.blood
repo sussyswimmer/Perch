@@ -37,6 +37,11 @@ pub fn volumes() -> Vec<Volume> needs { Urls, Basic } {
     } })
 }
 
+/// Where disks are mounted: all of them, also those that Finder does not show.
+pub fn disk_places() -> Vec<str> needs { Urls, Basic } {
+    mac.pooled({ || { [mac.str_of(mac.Value.path_of(url)) for url in mac.items_of(Urls.volumes(Urls.files(Urls.files_cls()), mac.array_of([]), 0))] } })
+}
+
 priv fn volume_at(url: mac.Obj) -> Option<Volume> needs { Urls, Basic } {
     let facts = facts_of(url, [NAME, TOTAL, ROOM, PLAIN_ROOM, INTERNAL, EJECTABLE, REMOVABLE])
     let total = fact_number(facts, TOTAL) ?? 0

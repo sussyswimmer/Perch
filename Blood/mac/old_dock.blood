@@ -10,12 +10,17 @@ pub fn dock_apps() -> Vec<str> needs { Defaults, Value, Text, Apps } {
         let text = entry_text(entry(entry(.Some(one), "tile-data"), "file-data"), "_CFURLString")
         if text == "" || ns(text) is .None { continue }
         let .Some(t) = ns(text) else { continue }
-        let .Some(url) = Value.web_url(Value.url_cls(), t) else { continue }
-        let path = str_of(Value.path_of(url))
+        let path = place_in(text, if Value.web_url(Value.url_cls(), t) is .Some(url) { .Some(str_of(Value.path_of(url))) } else { .None })
         if path != "" && is_there(path) && !out.contains(path) { out.push(path) }
     }
     if out.len() == 1 {
         for path in ["/Applications/Safari.app", "/System/Applications/System Settings.app"] { if is_there(path) { out.push(path.clone()) } }
     }
     out
+}
+
+/// Where an entry of the system Dock points. Most are addresses. A bare path that macOS refuses to read as
+/// one, because of a space for example, is meant as it stands.
+fn place_in(text: str, address: Option<str>) -> str {
+    match address { .Some(path) => path.clone(), .None => if text.starts_with("/") { text.clone() } else { "" } }
 }

@@ -422,6 +422,17 @@ test "the extension follows the switch for New File wherever it is turned, and o
     assert t.works() == [.ReadExtension]
 }
 
+test "whether macOS lets Perch switch Bluetooth is looked at when the page with its switch shows" {
+    let t = stage()
+    t.out = []
+    t.say(.PaneShown { pane: "finder" })
+    assert !t.out.contains(.SeeBluetooth)
+    t.say(.PaneShown { pane: "tools" })
+    assert t.out.contains(.SeeBluetooth) && t.s.bluetooth
+    t.say(.Bluetooth(false))
+    assert !t.s.bluetooth
+}
+
 test "a menu of the settings has a mark at what is chosen, and sends what it says" {
     let t = stage()
     t.p.set_word(prefs.SOUND_MEDIA_APP, "spotify")

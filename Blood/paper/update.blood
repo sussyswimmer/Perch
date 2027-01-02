@@ -105,8 +105,10 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
         }
         .Quitting => if s.loaded && (s.save_at != 0.0 || s.track.is_open()) {
             // There is no later: what was typed goes to the disk now, whatever else is under way.
-            s.adopting = false
-            s.save(w, mut out)
+            if s.adopting {
+                s.track.sent()
+                out.push(.SaveBeside { sheets: [one.clone() for one in s.sheets], handed: s.handed.clone() })
+            } else { s.save(w, mut out) }
         }
         _ => {}
     }
@@ -130,6 +132,7 @@ priv fn State.adopt(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<A
     if !s.loaded || !s.safe || w.demo || s.adopting || s.adopted || !is_on(p) { return }
     s.adopting = true
     s.adopted = true
+    s.handed = [one.id.clone() for one in s.sheets]
     out.push(.Adopt { sheets: [one.clone() for one in s.sheets] })
 }
 

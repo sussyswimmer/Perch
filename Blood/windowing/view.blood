@@ -35,12 +35,13 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner
         sh.every("windowing ${s.alarm.number}", std.time.millis(wait), wrap(.Due))
     }
     // The message does nothing by itself. Every turn of the loop lets the Mac half look at the permission.
-    if s.watchful && !s.in_sight { sh.every("windowing watch", std.time.millis(WATCH_MS), wrap(.Look)) }
+    // Nobody presses a key while the screens sleep.
+    if s.watchful && !s.in_sight && !w.asleep { sh.every("windowing watch", std.time.millis(WATCH_MS), wrap(.Look)) }
 }
 
 /// The timer of the pages "windows" and "tools", for the app to call wherever they can be seen.
-pub fn pane_timer<W: std.Copy + std.Eq, M>(s: State, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
-    if s.in_sight { sh.every("windowing look", std.time.millis(LOOK_MS), wrap(.Look)) }
+pub fn pane_timer<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    if s.in_sight && !w.asleep { sh.every("windowing look", std.time.millis(LOOK_MS), wrap(.Look)) }
 }
 
 pub fn draw<M: std.Storable>(win: Win, s: State, p: prefs.Table, w: world.World, mut v: ui.View<M>) {

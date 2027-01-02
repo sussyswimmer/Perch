@@ -21,7 +21,8 @@ priv const POWER: u32 = 4
 priv const OUTPUT: u32 = 5
 priv const FOLDER: u32 = 6
 priv const APPS: u32 = 7
-/// From here on a mark is the number of a window that files are dragged over.
+/// From here on a mark is the number of a window that files are dragged over, and this one is the floating
+/// panel.
 priv const DROPS: u32 = 0x1000
 
 /// In front of the menu bar, and of the clock and the signs in it.
@@ -63,6 +64,7 @@ pub struct Hands {
     last: u32 = 0
     /// The window of the floating panel, or 0. Its shadow is drawn anew once it can be seen.
     loose: u64 = 0
+    loose_drops: Option<mac_menus.DropSpot> = Option.None
     shades: bool = false
     /// The panel of this display wants the keys as soon as it can be seen.
     wants_keys: Option<u32> = Option.None
@@ -70,6 +72,8 @@ pub struct Hands {
     ears: Vec<Ear> = []
     /// Files are held over a panel.
     files: bool = false
+    /// The tile they are held over, as it was told last.
+    aim: str = ""
     choosing: bool = false
     /// When to ask for the address of a link, or 0.
     link_at: f64 = 0.0
@@ -94,7 +98,7 @@ pub fn keep(
 ) needs { Loop } {
     h.keep_sources(notch.hears(p, w), w, door, mut out)
     h.keep_panels(s, p, w, door, { win => host(win) }, passage, mut out)
-    h.keep_loose(s, w, if s.detached { host(.Loose) } else { 0 }, mut out)
+    h.keep_loose(s, w, if s.detached { host(.Loose) } else { 0 }, door, mut out)
     h.keep_escape(s, door, mut out)
     h.give_keys(s, mut out)
     if h.link_at != 0.0 { if w.now() >= h.link_at { h.link_at = 0.0; ask_link(mut out) } else { out.again = true } }
@@ -118,11 +122,11 @@ pub fn take(mut h: Hands, ask: notch.Ask, _s: notch.State, _p: prefs.Table, w: w
         .LeaveKeys { display } => h.leave_keys(display)
         .Carry => { let _ = mac_menus.carry_window(h.loose) }
         // The app does these.
-        .Shared(_) | .Menu(_) | .TileMenu { .. } | .Question(_) | .LowPower | .HotKey { .. } => {}
+        .Shared(_) | .Menu(_) | .TileMenu { .. } | .Question(_) | .Given { .. } | .LowPower | .HotKey { .. } => {}
     }
 }
 
-pub fn note(mut h: Hands, n: mac.Note, s: notch.State, w: world.World, door: mac.Door, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+pub fn note(mut h: Hands, n: mac.Note, s: notch.State, p: prefs.Table, w: world.World, door: mac.Door, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
     if mac_input.heard(n) is .Some(.Watched { what, .. }) {
         if what.code != mac_input.KEY_ESCAPE || what.again { return }
         for one in h.panes {
@@ -142,7 +146,7 @@ pub fn note(mut h: Hands, n: mac.Note, s: notch.State, w: world.World, door: mac
         WATCHED => if !h.watched(n.a, n.b.to_u64()) { end_watch(n.b.to_u64()) }
         FOLDER => h.chose(.Folder, mac_menus.chosen(n), mut out)
         APPS => h.chose(.App, mac_menus.chosen(n), mut out)
-        mark => if mark >= DROPS { h.dragged(mark - DROPS, mac_menus.drag_of(n), s, mut out) }
+        mark => if mark >= DROPS { h.dragged_over(mark - DROPS, mac_menus.drag_of(n), s, p, w, mut out) }
     }
 }
 
@@ -151,6 +155,8 @@ pub fn note(mut h: Hands, n: mac.Note, s: notch.State, w: world.World, door: mac
 pub fn end(mut h: Hands, _s: notch.State) needs { Loop } {
     for one in h.panes { if one.drops is .Some(spot) { spot.remove() } }
     h.panes = []
+    if h.loose_drops is .Some(spot) { spot.remove() }
+    h.loose_drops = .None
     for one in h.ears { if one.monitor is .Some(m) { m.stop() } }
     h.ears = []
     h.stop_sources(notch.Hears {})
@@ -226,10 +232,13 @@ priv fn quiet(host: u64) needs { Loop } {
     let _ = mac_menus.set_hides_when_inactive(host, false)
 }
 
-priv fn Hands.keep_loose(mut h: Hands, s: notch.State, w: world.World, now: u64, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+priv fn Hands.keep_loose(mut h: Hands, s: notch.State, w: world.World, now: u64, door: mac.Door, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
     if now != h.loose {
         h.loose = now
         h.shades = now != 0
+        if h.loose_drops is .Some(spot) { spot.remove() }
+        h.loose_drops = if now == 0 { .None } else { mac_menus.take_drops(now, mac_menus.Takes {}, door.tag(DROPS), door.box) }
+        if h.loose_drops is .Some(spot) { spot.allow(false) }
         if now != 0 { dress_loose(now, w) }
     }
     if !s.detached { return }
@@ -308,6 +317,29 @@ priv fn Hands.leave_keys(mut h: Hands, display: u32) needs { Loop } {
 }
 
 // --- Files over the panel, and new tiles -----------------------------------------------------------
+
+/// Files over a panel. macOS shows that they are taken only over a tile that takes them.
+priv fn Hands.dragged_over(mut h: Hands, number: u32, drag: mac_menus.Drag, s: notch.State, p: prefs.Table, w: world.World, mut out: mac.Out<notch.Msg, Job>) needs { Loop } {
+    h.dragged(number, drag, s, mut out)
+    let (win, drops): (notch.Win, Option<mac_menus.DropSpot>) = if number == 0 { (.Loose, h.loose_drops) } else {
+        let .Some(one) = h.panes.find({ one => one.number == number }) else { return }
+        (.Panel(one.display), one.drops)
+    }
+    let takes = h.offered(win, drag, s, p, w, mut out)
+    if drops is .Some(spot) && drag.phase is .Entered | .Moved { spot.allow(takes) }
+}
+
+/// Tells which tile the files are over, and hands them to the one they are let go on.
+fn Hands.offered(mut h: Hands, win: notch.Win, drag: mac_menus.Drag, s: notch.State, p: prefs.Table, w: world.World, mut out: mac.Out<notch.Msg, Job>) -> bool {
+    let id = if s.taker(win, drag.x, drag.y, p, w) is .Some(t) { t.id.clone() } else { "" }
+    let aim = if drag.phase is .Entered | .Moved { id.clone() } else { "" }
+    if aim != h.aim { h.aim = aim.clone(); out.heard.push(.Aim { id: aim }) }
+    if drag.phase is .Dropped && id != "" {
+        let files = [one.file.clone() for one in drag.items if one.file != ""]
+        if !files.is_empty() { out.heard.push(.Given { id: id.clone(), files }) }
+    }
+    id != ""
+}
 
 fn Hands.dragged(mut h: Hands, number: u32, drag: mac_menus.Drag, s: notch.State, mut out: mac.Out<notch.Msg, Job>) {
     let .Some(one) = h.panes.find({ one => one.number == number }) else { return }

@@ -34,6 +34,26 @@ test "uninstalling moves the app first and then what the question listed" {
     }
 }
 
+test "an uninstall that has to end keeps the data as long as the app is there" {
+    let seen: Vec<u64> = []
+    for asks: u64 in 0..40 {
+        provide { std.sys.MemFs } {
+            fill()?
+            let parts = [r.clone() for r in parts_of(tool()) if r.chosen]
+            let done = provide { cleaner.Stop.After(asks) } { work_until(.MoveApp { app: tool(), rows: parts.clone(), reset: false }, "", made_mac()) }
+            let .AppMoved { outcome, .. } = done.heard[0] else { std.test.fail_msg("no end"); return }
+            // A row that stands for many goes file by file, and their folder stays.
+            let files: Vec<str> = []
+            for r in parts { if r.members.is_empty() { files.push(r.path.clone()) } else { files.append_cloned(r.members) } }
+            let left = files.filter({ path => cleaner.is_there(path) }).len()
+            assert done.lines == ["trash ${files[i]}" for i in 0..(files.len() - left)] && outcome.result.moved == done.lines.len().to_i64()
+            assert outcome.gone == !cleaner.is_there(TOOL) && (outcome.gone || left == files.len())
+            if !seen.contains(left) { seen.push(left) }
+            if asks == 39 { assert seen == [files.len() - i for i in 0..=files.len()] }
+        }
+    }
+}
+
 test "a reset leaves the app where it is" {
     provide { std.sys.MemFs } {
         fill()?
@@ -160,6 +180,7 @@ test "the skip list gets the path once" {
 /// Servers that answer with what a test wrote.
 layer Tools.Served(pages: Vec<(str, Reply)>, log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Tools {
     fn trash(path: str) -> bool { false }
+    fn disks() -> Vec<str> { [] }
     fn script(text: str) -> bool { false }
     fn quit(bundle_id: str) {}
     fn fetch(addresses: Vec<str>) -> Vec<Reply> {

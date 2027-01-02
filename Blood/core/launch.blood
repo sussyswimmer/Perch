@@ -25,35 +25,12 @@ priv const SHOT_FEATURES: [(str, str, str, str); 6] = [
 /// while the tool is off.
 const LATEST_SHOT: str = "tweak.latestShot"
 
-/// The tools it lists after them. Each runs under its id behind "tool.".
-priv const PANEL_TOOLS: [(str, str, str, str); 20] = [
-    ("shot", "Screenshot", "camera.viewfinder", "capture snap")
-    ("grab", "Copy Text from Screen", "text.viewfinder", "ocr text qr")
-    ("color", "Pick a Color", "eyedropper.halffull", "color hex eyedropper")
-    ("colors", "Colors", "paintpalette.fill", "color palette")
-    ("record", "Record the Screen", "record.circle", "record video")
-    ("camera", "Camera Mirror", "web.camera.fill", "camera mirror webcam")
-    ("media", "Compress Media", "arrow.down.right.and.arrow.up.left", "compress video image smaller")
-    ("scratch", "Scratchpad", "note.text", "note pad tally sheet calculator")
-    ("clipboard", "Clipboard History", "doc.on.clipboard.fill", "clipboard paste")
-    ("pastePlain", "Paste as Plain Text", "doc.plaintext.fill", "paste plain")
-    ("dictation", "Dictation", "mic.fill", "dictate dictation speech speak voice talk transcribe microphone parakeet")
-    ("cleanURL", "Clean the Copied Link", "link", "url link tracking utm")
-    ("layout", "Window Layout", "rectangle.split.2x1.fill", "tile window layout")
-    ("launcher", "Command Bar", "magnifyingglass", "launcher search command")
-    ("images", "Disk Images", "shippingbox.fill", "dmg install image")
-    ("processes", "Processes", "list.bullet.rectangle.fill", "kill process quit force")
-    ("ports", "Ports", "point.3.connected.trianglepath.dotted", "port listen server")
-    ("awake", "Keep Awake", "cup.and.saucer.fill", "awake caffeine sleep")
-    ("mic", "Mute the Microphone", "mic.slash.fill", "mic mute")
-    ("output", "Next Sound Output", "hifispeaker.2.fill", "output speaker headphones")
-]
-
-/// Commands that other features add to the quick commands: those that put windows away come first. The
-/// tweaks put theirs here.
+/// Commands that other features add to the quick commands: those that put windows away come first.
 fn more_commands() -> Vec<launcher.QuickCommand> {
     let tidy = [t.command() for t in windowing.Tidy.values()]
-    [launcher.QuickCommand { id: c.id.clone(), title: c.title.clone(), symbol: c.symbol.clone(), keywords: c.keywords.clone() } for c in tidy]
+    let all = [launcher.QuickCommand { id: c.id.clone(), title: c.title.clone(), symbol: c.symbol.clone(), keywords: c.keywords.clone() } for c in tidy]
+    all.append_move(tweaks.commands())
+    all
 }
 
 /// Every place a window can go to.
@@ -69,8 +46,8 @@ fn launcher_features(p: prefs.Table) -> Vec<launcher.Feature> {
     for (id, title, symbol, words) in FEATURES { if id != "clipboard" || shows_clipboard(p) { out.push(listed(id, title, symbol, words)) } }
     if p.flag(prefs.SHOTS_ENABLED) { for (id, title, symbol, words) in SHOT_FEATURES { out.push(listed(id, title, symbol, words)) } }
     out.push(listed(LATEST_SHOT, "Open Latest Screenshot", "photo.fill", "screenshot latest last open"))
-    // The tweaks and the cleaner come into these lists with their features.
-    for (id, title, symbol, words) in PANEL_TOOLS { out.push(listed("${TOOL}${id}", title, symbol, words)) }
+    for (id, title, symbol, words) in tweaks.features() { out.push(listed(id, title, symbol, words)) }
+    for f in toolbox.features() { out.push(f.clone()) }
     out
 }
 
@@ -91,16 +68,16 @@ pub fn State.beside(s: State) -> palette.Beside {
     palette.Beside {
         chat: palette.Chat { last: s.assistant.chat.last_answer(), ..s.chat_beside() }, history: s.prefs.flag(prefs.CLIPS_ENABLED), undo: s.assistant.can_undo()
         sheets: paper.is_on(s.prefs)
-        // The film of the mark comes here with its feature.
+        film: s.welcome.start.film
         swoop: hand.is_on(s.prefs), places: window_places()
-        features: launcher_features(s.prefs), more: more_commands(), keep: prefs.split_list(s.prefs.word(prefs.APPS_QUIT_EXCLUDE))
+        features: launcher_features(s.prefs), more: more_commands(), keep: tweaks.app_list(s.prefs.word(prefs.APPS_QUIT_EXCLUDE))
         me: s.near.me, menus: s.near.menus, trusted: s.near.trusted, keyboard: s.near.keyboard.clone(), held: s.near.held.clone()
         others: [palette.Taken { combo: k.combo, title: k.title.clone() } for k in s.settings.keys.perch if !is_launchers(k.id)]
     }
 }
 
 /// The keys the launcher asked for itself.
-priv fn is_launchers(id: str) -> bool { id.starts_with(palette.LAUNCHER_KEY) || id == palette.PLAIN_KEY || id == palette.RENAME_KEY }
+priv fn is_launchers(id: str) -> bool { id.starts_with(palette.LAUNCHER_KEY) }
 
 /// The lists the launcher searches.
 fn State.launcher_lists(s: State) -> palette.Lists {
@@ -203,11 +180,9 @@ fn State.to_palette(mut s: State, move m: palette.Msg) needs { layout.Ids } {
             .Keys { head, keys } => s.give_keys(head, [settings.Wanted { id: k.id.clone(), combo: k.combo, title: k.title.clone() } for k in keys])
             .Did { id, outcome } => if id >= FOR_HAND { s.to_hand(.Opened { number: id - FOR_HAND, ok: !outcome.failed, text: outcome.text.clone() }) }
                 else { s.to_assistant(.Did { id, outcome: move outcome, record: assistant.Record {} }) }
-            // None of these asks first, so the app in front is still the one it was.
-            .Command { id, .. } => if windowing.act("tweak.${id}") is .Some(m) { s.to_windowing(m.clone()) }
+            .Command { id, front } => s.run_command(id, move front)
             .Swoop(one) => s.to_hand(match move one { .Ask => .Open, .Query(text) => .AskFor(move text), .Stop => .Stop })
-            // `Beside` says that there is none, so the launcher does not offer it yet.
-            .Film => {}
+            .Film => s.to_welcome(.PlayFilm)
             other => s.asks.push(.Palette(move other))
         }
     }
@@ -239,6 +214,14 @@ fn State.run_launcher(mut s: State) needs { layout.Ids } {
     if s.prefs.flag(prefs.LAUNCHER_ENABLED) { s.to_palette(.Toggle) } else { s.tell_off("The launcher", "Launcher") }
 }
 
+/// A command that another feature gave to the launcher. A question before it brought Perch to the front, so
+/// the processes that were there before are told.
+fn State.run_command(mut s: State, id: str, move front: Vec<i32>) needs { layout.Ids } {
+    if windowing.act("tweak.${id}") is .Some(m) { s.to_windowing(m.clone()) }
+    else if tweaks.answers(id) { s.to_tweaks(.Act { id: id.clone(), front: move front }) }
+    else if outside.run_id(id) is .Some(m) { s.to_outside(m.clone()) }
+}
+
 /// The history in a window of its own, which stays while something is pasted.
 fn State.run_clipboard(mut s: State) needs { layout.Ids } {
     if !s.prefs.flag(prefs.CLIPS_ENABLED) { s.tell_off("The clipboard history", "Clipboard") }
@@ -252,30 +235,34 @@ fn State.run_shots(mut s: State, id: str) needs { layout.Ids } {
     else if shots.run_id(id) is .Some(m) { s.to_shots(m.clone()) }
 }
 
-/// Starts a tool by the name behind "tool.". One that is a page of the panel opens the panel there.
+/// Starts a tool, or what a key of the tools does, by the name behind "tool.". One that is a page of the panel
+/// opens the panel there.
 fn State.run_tool(mut s: State, name: str) needs { layout.Ids } {
-    if library.page_named(name) is .Some(page) && page is .Media | .Processes | .Ports | .Images | .Colors | .Layout {
-        let tab = if library.shown_tabs(s.prefs).any({ t => t == library.Tab.Tools }) { library.Tab.Tools } else { library.tab_of(s.prefs) }
-        s.asks.push(.ShowPage { tab, page })
-        return
-    }
-    match name {
-        "grab" => s.to_clips(clips.grab_text())
-        "record" => s.to_trays(.Record)
-        "clipboard" => s.run_clipboard()
-        "launcher" => s.run_launcher()
-        "dictation" => s.wish(.Settings { pane: "dictation" })
-        "cleanURL" => s.to_palette(.Tool(.CleanNow))
-        "awake" => s.to_gauges(.ToggleAwake)
-        "mic" => s.to_players(.Mic)
-        "output" => s.to_players(.NextOutput)
-        "shot" => s.run_shots("shot.picker")
-        "color" => s.to_shots(.PickColor)
-        "camera" => s.to_shots(.Camera)
+    let .Some(order) = toolbox.order_of(name) else { return }
+    match order {
+        .Page => if library.page_named(name) is .Some(page) {
+            let tab = if library.shown_tabs(s.prefs).any({ t => t == library.Tab.Tools }) { library.Tab.Tools } else { library.tab_of(s.prefs) }
+            s.asks.push(.ShowPage { tab, page })
+        }
+        .Screenshot => s.run_shots("shot.picker")
+        .GrabText => s.to_clips(clips.grab_text())
+        .PickColor => s.to_shots(.PickColor)
+        .Record => s.to_trays(.Record)
+        .Mirror => s.to_shots(.Camera)
         // The small window of the Calculator, which took the place of the Scratchpad and its pads.
-        "scratch" => if paper.is_on(s.prefs) { s.to_paper(.Toggle { compact: true }) } else { s.tell_off("The calculator", "Calculator") }
-        "tally" => if paper.is_on(s.prefs) { s.to_paper(.Toggle { compact: false }) }
-        // The key that pastes without the looks of the text, and the one that renames in the Finder.
-        _ => s.to_palette(.Hotkey("${TOOL}${name}"))
+        .Scratchpad => if paper.is_on(s.prefs) { s.to_paper(.Toggle { compact: true }) } else { s.tell_off("The calculator", "Calculator") }
+        .Calculator => if paper.is_on(s.prefs) { s.to_paper(.Toggle { compact: false }) }
+        .Clipboard => s.run_clipboard()
+        .Launcher => s.run_launcher()
+        .PastePlain | .Rename => s.to_palette(.Hotkey("$TOOL$name"))
+        .Settings => s.wish(.Settings { pane: name.clone() })
+        .CleanLink => s.to_palette(.Tool(.CleanNow))
+        .Cleanup => s.to_sweeper(.Show(.Some(.Cleanup)))
+        .Uninstall => s.to_sweeper(.ShowApps)
+        .Updates => s.to_sweeper(.ShowUpdates)
+        .Awake => s.to_gauges(.ToggleAwake)
+        .Microphone => s.to_players(.Mic)
+        .Output => s.to_players(.NextOutput)
+        .Tweak => s.to_tweaks(.Act { id: "key.$name", front: [] })
     }
 }

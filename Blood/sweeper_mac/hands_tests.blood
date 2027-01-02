@@ -36,7 +36,7 @@ test "every job of a scan has a flag of its own, and a stop raises them all" {
     assert !index.is_raised() && !one.is_raised() && !two.is_raised()
     one.raise()
     assert !index.is_raised() && !two.is_raised()
-    h.stop_scan()
+    stop(mut h.halts)
     assert index.is_raised() && one.is_raised() && two.is_raised() && h.halts.is_empty()
 }
 
@@ -45,15 +45,23 @@ test "a new scan ends the jobs of the one before" {
     let old = flag(mut h, rule())
     let new = flag(mut h, .Index { ticket: 2 })
     assert old.is_raised() && !new.is_raised()
-    h.stop_scan()
+    stop(mut h.halts)
 }
 
-test "what moves or asks has no flag, so a stop cannot break it off half way" {
+test "a stop of the scan leaves a move alone, and the end of Perch ends it" {
     let h = Hands {}
-    assert h.flag_for(.Move { rows: [] }) is .None
-    assert h.flag_for(.MoveOrphans { rows: [] }) is .None
-    assert h.flag_for(.ReadWeekly) is .None && h.flag_for(.Disk) is .None
-    assert h.halts.is_empty()
+    let scan = flag(mut h, rule())
+    let apps = flag(mut h, .Apps { ticket: 1 })
+    let all = [flag(mut h, .Move { rows: [] }), flag(mut h, .MoveOrphans { rows: [] })]
+    assert h.flag_for(.ReadWeekly) is .None && h.flag_for(.KeepWeekly) is .None && h.flag_for(.Disk) is .None
+    stop(mut h.halts)
+    assert scan.is_raised() && !apps.is_raised() && !all.any({ f => f.is_raised() })
+    // A new look at the apps ends the one before, and no move either.
+    let again = flag(mut h, .Apps { ticket: 2 })
+    assert apps.is_raised() && !again.is_raised() && !all.any({ f => f.is_raised() })
+    stop(mut h.reads)
+    stop(mut h.moves)
+    assert again.is_raised() && !all.any({ f => !f.is_raised() })
 }
 
 test "a picture is asked for once, and one that cannot be made is not asked for again" {
@@ -131,7 +139,7 @@ test "a window is dressed once, and waited for until it is there" {
 }
 
 @target(os: "macos")
-test "short errands go in order, long ones beside them, and only a scan can be stopped" {
+test "short errands go in order, long ones beside them, and a stop of the scan leaves a move alone" {
     provide { std.Unsafe, Everything } {
         let _ = NoWindows.body()
         let (p, w, s, o) = (prefs.Table.new(), world.World.new(1.0), sweeper.State.new(), out())
@@ -141,10 +149,14 @@ test "short errands go in order, long ones beside them, and only a scan can be s
             take(mut h, ask, s, p, w, door, { _ => 0 }, mut o)
         }
         assert o.jobs.len() == 2 && o.long.len() == 1
-        assert o.jobs[0] is .Errand { order: a, halt: .None } && a.errand is .Move { .. }
+        assert o.jobs[0] is .Errand { order: a, halt: .Some(move_flag) } && a.errand is .Move { .. } && !move_flag.is_raised()
         assert o.jobs[1] is .Errand { order: b, halt: .None } && b.errand is .ReadWeekly
         assert o.long[0] is .Errand { halt: .Some(flag), .. } && !flag.is_raised()
         take(mut h, .Halt, s, p, w, door, { _ => 0 }, mut o)
         assert o.long[0] is .Errand { halt: .Some(flag), .. } && flag.is_raised()
+        assert o.jobs[0] is .Errand { halt: .Some(move_flag), .. } && !move_flag.is_raised()
+        // At the end of Perch the move stops after the file under way.
+        end(mut h, s)
+        assert o.jobs[0] is .Errand { halt: .Some(move_flag), .. } && move_flag.is_raised()
     }
 }

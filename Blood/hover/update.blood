@@ -96,15 +96,16 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
 
 /// The pointer came to another piece of the bar, or left it.
 priv fn State.move_over(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
-    if w.bar.over == s.over { return }
+    if w.over() == s.over { return }
     let now = w.now()
-    s.over = w.bar.over.clone()
+    s.over = w.over()
     if s.on_tile != "" { s.on_tile = ""; s.waiting = false; s.show_at = 0.0; s.hide_later(w) }
     if s.on_icon != "" { s.on_icon = ""; s.peek_at = 0.0; s.unpeek_later(now) }
-    let Option.Some(spot) = w.bar.under() else { return }
+    let Option.Some(spot) = w.under() else { return }
     if Topic.of(spot.kind) is .Some(topic) { s.enter_tile(spot, topic, p, w, mut out) }
-    // An icon that is carried over the others must not open them.
-    if spot.kind == .App && !w.bar.busy { s.enter_icon(spot, p, w, mut out) }
+    // An icon that is carried over the others must not open them. The docks of the other displays only name
+    // their apps.
+    if spot.kind == .App && !w.bar.busy && w.bar.over == spot.id { s.enter_icon(spot, p, w, mut out) }
 }
 
 priv fn State.enter_tile(mut s: State, spot: world.Spot, topic: Topic, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
@@ -160,7 +161,7 @@ priv fn State.hide_later(mut s: State, w: world.World) { s.hide_at = if s.is_up(
 priv fn State.unpeek_later(mut s: State, now: f64) { s.unpeek_at = if s.preview is .Some(_) { now + UNPEEK_AFTER } else { 0.0 } }
 
 priv fn State.show(mut s: State, w: world.World, mut out: Vec<Ask>) {
-    let Option.Some(spot) = w.bar.spot(s.on_tile) else { return }
+    let Option.Some(spot) = w.spot(s.on_tile) else { return }
     let Option.Some(topic) = Topic.of(spot.kind) else { return }
     let now = w.now()
     s.close_preview(mut out)
@@ -230,9 +231,11 @@ priv fn State.load(mut s: State, move one: Preview, mut out: Vec<Ask>) {
 
 /// The bar changed: what hangs on it moves along, or goes.
 priv fn State.follow_bar(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
-    if w.bar.away || w.bar.busy { s.close_card(w, mut out); s.close_preview(mut out); return }
+    if w.all_away() || w.bar.busy { s.close_card(w, mut out); s.close_preview(mut out); return }
+    if w.bar.away { s.close_preview(mut out) }
     if s.card is .Some(c) {
-        if w.bar.spot(c.id) is .Some(spot) { s.card = .Some(Card { tile: spot.rect, ..c.clone() }) }
+        if w.bar_with(c.id) is .Some(b) && b.away { s.close_card(w, mut out) }
+        else if w.spot(c.id) is .Some(spot) { s.card = .Some(Card { tile: spot.rect, ..c.clone() }) }
         else { if s.on_tile == s.over { s.on_tile = "" }; s.close_card(w, mut out) }
     }
     if s.preview is .Some(one) {
@@ -263,7 +266,7 @@ priv fn State.look_at_card(mut s: State, now: f64, w: world.World, mut out: Vec<
     if here { s.show_at = 0.0; s.hide_at = 0.0 } else if s.inside && s.on_tile == "" { s.hide_later(w) }
     s.inside = here
     let (x, y) = (w.pointer.x, w.pointer.y)
-    let near = s.held(w) || g.around(c.topic).holds(x, y) || (s.on_tile == c.id && w.bar.rect.grown(8.0).holds(x, y))
+    let near = s.held(w) || g.around(c.topic).holds(x, y) || (s.on_tile == c.id && g.bar.grown(8.0).holds(x, y))
     if near { s.near_card = now } else if now - s.near_card > FAR_FOR { s.close_card(w, mut out) }
 }
 

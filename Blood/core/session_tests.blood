@@ -166,7 +166,7 @@ test "pictures from a phone are taken only while it is switched on, and never af
 }
 
 /// The window that is left when there is room for one of the two.
-priv fn State.stays(s: State, one: Win, other: Win) -> Win {
+fn State.stays(s: State, one: Win, other: Win) -> Win {
     let sh = runner.Shell.new<Win, Msg>()
     for w in [one, other] { sh.window_with(w, "Perch", runner.WindowSpec { kind: .OverlayHud { size: ui.Size { w: 10.0, h: 10.0 }, origin: .None } }) }
     s.make_room(mut sh, 1)

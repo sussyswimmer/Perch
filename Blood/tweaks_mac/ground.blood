@@ -6,6 +6,8 @@ priv const LIST: str = "defaults-restore.json"
 priv const SCRIPT: str = "tweaks-restore.sh"
 /// Shell lines of older versions that undo a change which is not a setting.
 priv const UNDO: str = "tweaks.undo"
+/// Where the settings of Perch stand.
+priv const PERCH: str = "dev.perch.Perch"
 priv const TOOLS: str = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 /// What the two halves of this need. Without `std.Unsafe`, which a service for several workers cannot have.
@@ -28,7 +30,9 @@ layer OnGround(folder: str): tweaks.Ground needs { Grounding } {
     fn restart(name: str) { mac_system.restart_program(name) }
     fn list() -> Option<str> { .Some(std.sys.Fs.read_text("$folder/$LIST") catch { _ => return .None }) }
     fn keep_list(text: Option<str>) -> bool { keep_file(folder, LIST, text) }
-    fn keep_script(text: Option<str>) -> bool { keep_file(folder, SCRIPT, text) }
+    fn keep_script(text: Option<str>) -> bool {
+        keep_file(folder, SCRIPT, match text { .Some(lines) => .Some(mac_system.script_of(mac_system.own_pid(), lines)), .None => .None })
+    }
     fn start_helper() -> bool { start_guard("$folder/$SCRIPT") }
 }
 
@@ -94,16 +98,56 @@ fn settle(kept: u64, wishes: [tweaks.Wish]) needs { Grounding, mac_input.Threads
     let _ = std.hot.try_box_put<Kept>(kept, move all)
 }
 
+/// Caps Lock as the super key, or not. How it goes back is on the disk before it changes, so that the helper
+/// can do it after a crash. False when another tool has the keys already.
+fn settle_caps(kept: u64, as_super: bool) -> bool needs { Grounding, mac_input.Threads } {
+    let .Some(it) = held<Kept>(kept) else { return true }
+    let all = it
+    let free = true
+    // Nothing changes once Perch gave everything back.
+    if !all.gone {
+        let (keeper, is_free) = caps_settled(all.folder, std.mem.replace(mut all.keeper, .None), as_super)
+        all.keeper = .Some(keeper)
+        free = is_free
+    }
+    let _ = std.hot.try_box_put<Kept>(kept, move all)
+    free
+}
+
+priv fn caps_settled(folder: str, move old: Option<tweaks.Keeper>, as_super: bool) -> (tweaks.Keeper, bool) needs { Grounding } {
+    let lines = mac.pooled() { undo_lines() }
+    let undo = mac_input.caps_undo(PERCH)
+    provide { OnGround(folder.clone()) } {
+        let first = old is .None
+        let keeper = old ?? tweaks.Keeper.load(lines)
+        if first { keeper.arm() }
+        if as_super && !keeper.vow(undo) { return (keeper, true) }
+        let how = mac.pooled() { mac_input.caps_as_super(as_super) }
+        if !as_super || how != .Done { keeper.forget(undo) }
+        (keeper, how != .Taken)
+    }
+}
+
 /// Everything back as it was, for when Perch quits. Waits for a job that is at it.
 fn give_back(kept: u64) needs { Grounding, mac_input.Threads } {
     let .Some(it) = held<Kept>(kept) else { return }
     let all = it
     if !all.gone {
         all.gone = true
+        // Before the lines for the helper go, which could still do it.
+        let _ = mac.pooled() { mac_input.caps_as_super(false) }
         freed(all.folder, std.mem.replace(mut all.keeper, .None))
         mac.pooled() { mac.save(mac.defaults(), UNDO, .None) }
     }
     let _ = std.hot.try_box_put<Kept>(kept, move all)
+}
+
+/// The same for a start that stays locked. After a power cut no helper was left to do it, and whoever does not
+/// pay would keep what an earlier run had set. For the only Perch there is, before any tweak runs.
+pub fn give_back_left(folder: str) needs { Grounding, mac_input.Threads } {
+    if !(std.sys.Fs.exists("$folder/$LIST") ?? true) && !(std.sys.Fs.exists("$folder/$SCRIPT") ?? true) { return }
+    let kept = boxed<Kept>(Kept { folder: folder.clone() })
+    if kept != 0 { give_back(kept) }
 }
 
 priv fn settled(folder: str, move old: Option<tweaks.Keeper>, wishes: [tweaks.Wish], first: bool) -> tweaks.Keeper needs { Grounding } {

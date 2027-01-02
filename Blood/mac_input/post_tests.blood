@@ -77,11 +77,52 @@ test "the pointer hides when it lies still" {
     assert pointer_turn(true, 0.3, 3.0) == .Nothing
 }
 
+/// What `hidutil` says of these keys: each is the one that is pressed and the one it sends.
+fn told(keys: [(i64, i64)]) -> str {
+    let all = [
+        "        {\n        HIDKeyboardModifierMappingDst = ${to};\n        HIDKeyboardModifierMappingSrc = ${from};\n    }" for (from, to) in keys
+    ]
+    "(\n${std.text.join(all, ",\n")}\n)\n"
+}
+
+const CAPS: (i64, i64) = (30064771129, 30064771181)
+
+/// Runs the line of the helper beside a `hidutil` that says `answer`. What it was told to set, or "".
+fn set_by_helper(answer: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let folder = "/tmp/perch-caps-test"
+    std.sys.Fs.make_dir_all(folder) catch { _ => return "no folder" }
+    let tool = "if [ \"$$2\" = --get ]; then cat $folder/answer; else printf %s \"$$3\" > $folder/set; fi\n"
+    std.sys.Fs.write("$folder/answer", std.bytes.of_str(answer)) catch { _ => return "no answer" }
+    std.sys.Fs.write("$folder/tool", std.bytes.of_str(tool)) catch { _ => return "no tool" }
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, std.text.replace(caps_undo("a.b")[0], "/usr/bin/hidutil", "/bin/sh $folder/tool"))
+    let _ = std.sys.run_bytes(cmd, 0) catch { _ => return "no shell" }
+    let got = std.sys.Fs.read_text("$folder/set") catch { _ => "" }
+    std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    got
+}
+
+@target(os: "linux")
+test "after a crash only Perch's own map of the keys goes" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        assert set_by_helper(told([CAPS])) == "{\"UserKeyMapping\":[]}"
+        // The person made a map with another tool meanwhile.
+        assert set_by_helper(told([(30064771129, 30064771113)])) == ""
+        assert set_by_helper(told([CAPS, (30064771076, 30064771077)])) == ""
+        assert set_by_helper("(null)\n") == ""
+    }
+}
+
 test "a map of keys made by someone else is seen" {
+    assert caps_undo("a.b")[1] == "defaults write 'a.b' keys.capsRemapped -bool false"
     assert no_map("")
     assert no_map("(null)\n")
     assert no_map("(\n)\n")
     assert !no_map("(\n        {\n        HIDKeyboardModifierMappingDst = 30064771181;\n        HIDKeyboardModifierMappingSrc = 30064771129;\n    }\n)")
+    assert is_caps_map(told([CAPS]))
+    assert !is_caps_map(told([(30064771129, 30064771113)])) && !is_caps_map(told([CAPS, (30064771076, 30064771077)]))
+    assert !is_caps_map("(null)\n") && !is_caps_map("")
 }
 
 fn hand(ids: [i32], x: f64) -> Vec<Finger> { [Finger { id, x: x + id.to_f64() / 10.0, y: 0.5 } for id in ids] }

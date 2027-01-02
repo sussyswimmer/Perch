@@ -5,8 +5,10 @@ Package {
     entry: "pictures.main"
     deps: [
         Dep { name: "assistant", caps: [.Fs] }
+        Dep { name: "berth", caps: [.Fs] }
         Dep { name: "carrier", caps: [.Fs] }
         Dep { name: "clips", caps: [.Fs] }
+        Dep { name: "cleaner", caps: [.Fs] }
         Dep { name: "clocks", caps: [.Fs] }
         Dep { name: "core", caps: [.Fs] }
         Dep { name: "dictate", caps: [.Fs] }
@@ -19,6 +21,7 @@ Package {
         Dep { name: "launcher", caps: [.Fs] }
         Dep { name: "layout" }
         Dep { name: "library", caps: [.Fs] }
+        Dep { name: "license" }
         Dep { name: "music", caps: [.Fs] }
         Dep { name: "notch", caps: [.Fs] }
         Dep { name: "notes", caps: [.Fs] }
@@ -31,9 +34,13 @@ Package {
         Dep { name: "runner", allow_ffi: true }
         Dep { name: "settings", caps: [.Fs] }
         Dep { name: "shots", caps: [.Fs] }
+        Dep { name: "sweeper", caps: [.Fs] }
         Dep { name: "switcher", caps: [.Fs] }
         Dep { name: "trays", caps: [.Fs] }
+        Dep { name: "tweaks", caps: [.Fs] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "updates" }
+        Dep { name: "welcome", caps: [.Fs] }
         Dep { name: "windowing", caps: [.Fs] }
         Dep { name: "world", caps: [.Fs] }
     ]

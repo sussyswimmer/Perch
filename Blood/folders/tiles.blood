@@ -67,7 +67,7 @@ priv fn inside<M: std.Storable>(s: State, one: layout.Tile, t: film.Tile, held: 
             "Shortcuts"
         }
         .Shelf => {
-            t.shell(mut v, "shell", 1.0) { mut v => mark(t, mut v, if held == 0 { "tray" } else { "tray.full.fill" }, w.bar.aim == one.id) }
+            t.shell(mut v, "shell", 1.0) { mut v => mark(t, mut v, if held == 0 { "tray" } else { "tray.full.fill" }, w.aims_at(one.id)) }
             "File Shelf"
         }
         _ => return .None

@@ -582,3 +582,48 @@ test "nothing stays open behind a locked or dark screen" {
         assert b.preview() == ""
     }
 }
+
+/// A second display to the right, whose dock has a weather tile and an open app.
+priv fn two_docks() -> Bench {
+    let b = bench()
+    b.w.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 } }, place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1440.0, h: 900.0 } }]
+    let spots: Vec<world.Spot> = [
+        world.Spot { id: "far", kind: .Weather, rect: place.Rect { x: 2100.0, y: 14.0, w: 56.0, h: 56.0 } }
+        world.Spot { id: "far app", kind: .App, path: "/A.app", rect: place.Rect { x: 2164.0, y: 14.0, w: 56.0, h: 56.0 } }
+    ]
+    b.w.bars = [world.Bar { rect: place.Rect { x: 1800.0, y: 6.0, w: 720.0, h: 72.0 }, radius: 24.0, side: 56.0, spots }]
+    b
+}
+
+priv fn Bench.over_far(mut b: Bench, id: str) {
+    b.at(if id == "" { 1500.0 } else { 2128.0 }, 40.0)
+    b.w.bars[0].over = id.clone()
+    b.tell(.News(.Hover))
+}
+
+test "a card opens over the dock of another display" {
+    let b = two_docks()
+    b.over_far("far")
+    b.pass(0.5)
+    assert b.card() == "far" && b.s.open
+    let g = b.s.stand(b.w) ?? Stand {}
+    assert g.bar.x == 1800.0 && g.screen.x == 1440.0 && g.tile.x == 2100.0
+    // The dock of the first display going away says nothing about it.
+    b.w.bar.away = true
+    b.tell(.News(.Bar))
+    assert b.s.open
+    b.w.bars[0].away = true
+    b.tell(.News(.Bar))
+    assert !b.s.open
+}
+
+test "the dock of another display shows no windows of an app" {
+    let b = two_docks()
+    b.over_far("far app")
+    b.pass(1.0)
+    assert b.preview() == ""
+    b.over_far("")
+    b.over("a")
+    b.pass(1.0)
+    assert b.preview() == "a"
+}

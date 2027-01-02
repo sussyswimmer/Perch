@@ -296,6 +296,3 @@ pub fn State.is_dressed(s: State, win: Win) -> bool { s.dressed.any({ one => one
 
 /// Whether the earlier desktop picture is known, so that it can be put back.
 pub fn has_wallpaper(p: prefs.Table) -> bool { p.word(WALLPAPER) != "" }
-
-/// Whether the Mac half has to listen for the media keys.
-pub fn listens(p: prefs.Table, w: world.World) -> bool { p.flag(prefs.SOUND_MUSIC_BLOCK) && !w.demo }

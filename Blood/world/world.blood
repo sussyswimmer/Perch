@@ -25,7 +25,9 @@ pub struct World {
     pub pointer: place.Point = place.Point {}
     pub pressed: bool = false
     pub clicks: u64 = 0
+    /// The dock of the first display, and those of the others, each with a Space of its own.
     pub bar: Bar = Bar {}
+    pub bars: Vec<Bar> = []
     /// The one open popover.
     pub popover: Option<Popover> = Option.None
     /// What the features told about themselves, see `Fact`.

@@ -2,7 +2,8 @@
 namespace sweeper_mac
 
 pub enum Job {
-    /// `halt` ends a scan early. Without one the errand goes on to its end.
+    /// `halt` ends it early, and an errand whose flag is up before it begins is not begun: what the person
+    /// said yes to does not start any more once Perch ends. Without one the errand goes on to its end.
     Errand { order: sweeper.Order, halt: Option<mac.Halt> }
     /// Every picture is told of by itself, with its number.
     Plates(Vec<Wanted>)
@@ -19,7 +20,7 @@ const PLATE: u32 = 1
 pub fn work(job: Job, door: mac.Door, tell: |move sweeper.Msg|) needs { Work } {
     match job {
         .Errand { order, halt } => match halt {
-            .Some(flag) => provide { OnThisMac(size_names()), WithThisMac, Flagged(flag) } { sweeper.run_errand(order.clone(), { move m => tell(move m) }) }
+            .Some(flag) => if !flag.is_raised() { provide { OnThisMac(size_names()), WithThisMac, Flagged(flag) } { sweeper.run_errand(order.clone(), { move m => tell(move m) }) } }
             .None => provide { OnThisMac(size_names()), WithThisMac, cleaner.Stop.Never } { sweeper.run_errand(order.clone(), { move m => tell(move m) }) }
         }
         .Plates(wanted) => for one in wanted {

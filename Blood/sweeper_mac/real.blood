@@ -137,6 +137,7 @@ const WEEKLY_CHECKED: str = "cleaner.weeklyChecked"
 /// What the cleaner does on the Mac. Things leave their place through the Trash and in no other way.
 layer WithThisMac: sweeper.Tools needs { Calls } {
     fn trash(path: str) -> bool { mac_system.move_to_trash(path).ok }
+    fn disks() -> Vec<str> { mac_system.disk_places() }
     fn script(text: str) -> bool { mac_system.run_script(text).ok }
     fn quit(bundle_id: str) { for app in mac_windows.apps_with_id(bundle_id) { let _ = mac_windows.quit_app(app.pid) } }
     fn fetch(addresses: Vec<str>) -> Vec<sweeper.Reply> { read_all(addresses) }

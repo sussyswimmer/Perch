@@ -110,14 +110,7 @@ priv fn codes_in(p: mac_screen.Picture) -> Vec<str> needs { Work } { mac.pooled(
 
 /// Caps Lock as the super key, and without its wait. Both stay with macOS until they are taken back.
 fn set_caps(kept: u64, as_super: bool, without_wait: bool, tell: |move tweaks.Msg|) needs { Work } {
-    // Whoever holds the box of the keeper is not overtaken by the end of Perch.
-    let .Some(it) = held<Kept>(kept) else { return }
-    if !it.gone { change_caps(as_super, without_wait, tell) }
-    let _ = std.hot.try_box_put<Kept>(kept, move it)
-}
-
-priv fn change_caps(as_super: bool, without_wait: bool, tell: |move tweaks.Msg|) needs { Work } {
-    let taken = mac.pooled() { mac_input.caps_as_super(as_super) } == .Taken
+    let free = settle_caps(kept, as_super)
     let _ = mac.pooled() { mac_input.caps_without_wait(without_wait) }
-    tell(.Caps(tweaks.Caps { problem: if taken { .Some(mac_input.CAPS_TAKEN) } else { .None }, needs_restart: mac.pooled() { mac_input.caps_wait_needs_restart() } }))
+    tell(.Caps(tweaks.Caps { problem: if free { .None } else { .Some(mac_input.CAPS_TAKEN) }, needs_restart: mac.pooled() { mac_input.caps_wait_needs_restart() } }))
 }

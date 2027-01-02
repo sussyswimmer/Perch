@@ -167,6 +167,24 @@ pub fn Keeper.release(mut k: Keeper, id: str) needs { Ground } {
     let _ = k.save()
 }
 
+/// Writes down for the helper how a change is undone that is not a setting. Only when this says true may the
+/// change be made: until then nobody could take it back after a crash.
+pub fn Keeper.vow(mut k: Keeper, lines: [str]) -> bool needs { Ground } {
+    let fresh = [line.clone() for line in lines if !k.undo.contains(line)]
+    if fresh.is_empty() { return true }
+    k.undo.append_cloned(fresh)
+    if k.write_script() { return true }
+    k.undo.retain({ line => !fresh.contains(line) })
+    false
+}
+
+/// The change is undone, so its lines go.
+pub fn Keeper.forget(mut k: Keeper, lines: [str]) needs { Ground } {
+    if !k.undo.any({ line => lines.any({ l => l == line }) }) { return }
+    k.undo.retain({ line => !lines.any({ l => l == line }) })
+    let _ = k.write_script()
+}
+
 /// Everything back as it was, for when Perch quits. The app then also forgets its `tweaks.undo`.
 pub fn Keeper.release_all(mut k: Keeper) needs { Ground } {
     // The last one in goes out first, so that of two on one setting the first one's end counts.
@@ -225,13 +243,22 @@ pub fn undo_script(held: [Held], undo: [str]) -> str {
     "${std.text.join(lines, "\n")}\n"
 }
 
+/// The helper comes when Perch is gone, and the person may have set another value since. So it looks first,
+/// as `release` does: only Perch's own value, or nothing at all, gives way to the old one.
 priv fn undo_line(h: Held) -> str {
     let place = "${shell_quoted(h.wish.domain)} ${shell_quoted(h.wish.key)}"
     let host = if h.wish.this_mac { "-currentHost " } else { "" }
-    match h.original {
+    let back = match h.original {
         .Some(was) => "defaults ${host}write $place ${std.text.join([shell_quoted(w) for w in value_words(was)], " ")}"
         .None => "defaults ${host}delete $place 2>/dev/null"
     }
+    let .Some(ours) = said_by_defaults(h.wish.value) else { return back }
+    "case \"$$(defaults ${host}read $place 2>/dev/null)\" in ''|${shell_quoted(ours)}) $back ;; esac"
+}
+
+/// What `defaults read` prints for a value. None for one that it can write in more ways than one.
+priv fn said_by_defaults(v: Value) -> Option<str> {
+    match v { .Flag(on) => .Some(if on { "1" } else { "0" }), .Whole(value) => .Some("$value"), _ => .None }
 }
 
 /// The list as text. The same shape as the Swift Perch wrote, so that an update in the middle of a held

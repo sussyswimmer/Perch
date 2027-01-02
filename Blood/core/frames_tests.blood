@@ -13,6 +13,13 @@ fn State.reads(s: State, win: Win, w: f32, h: f32, text: str) -> bool {
     (std.text.from_utf8(scene.slab.v.decl.bytes.view_of().to_vec()) ?? "").contains(text)
 }
 
+/// Whether a window has that box in what it draws.
+fn State.has_box(s: State, win: Win, w: f32, h: f32, box: ui.Id) -> bool {
+    let scene = ui.Scene.open<Msg>(8192, w, h)
+    let _ = scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, { s, mut v => draw(win, s, mut v) })
+    scene.rect_of(box) is .Some(place) && place.h > 100.0
+}
+
 priv fn playing() -> State needs { layout.Ids } {
     let s = with_tiles([piece("song", .Music)])
     s.world.apps = [world.App { bundle_id: "com.spotify.client" }]
@@ -172,11 +179,11 @@ test "a tile in the notch takes the label its feature gives it" {
 test "the keys for the sound are kept as the Swift app keeps them, and go to every app" {
     provide { Counting } {
         let s = with_tiles([])
-        assert tool_key(s.prefs, "output") is .Some(c) && c.code == 31
+        assert toolbox.combo(s.prefs, "output") is .Some(c) && c.code == 31
         s.new_keys("tool.output", .Some(launcher.Combo { code: 35, mods: 768 }))
-        assert tool_key(s.prefs, "output") == .Some(launcher.Combo { code: 35, mods: 768 })
+        assert toolbox.combo(s.prefs, "output") == .Some(launcher.Combo { code: 35, mods: 768 })
         s.new_keys("tool.output", .None)
-        assert tool_key(s.prefs, "output") is .None && tool_key(s.prefs, "mic") is .Some(_)
+        assert toolbox.combo(s.prefs, "output") is .None && toolbox.combo(s.prefs, "mic") is .Some(_)
     }
 }
 
@@ -187,8 +194,19 @@ test "the mixer and the page for smaller files are in the panel of the menu bar"
     }
 }
 
-priv fn State.reads_tab(s: State, name: str, text: str) -> bool {
+fn State.reads_tab(s: State, name: str, text: str) -> bool {
     let scene = ui.Scene.open<Msg>(4096, 360.0, 800.0)
     let _ = scene.step_with(s, mut ui.FakeShell {}, ui.OutlineText {}, { s, mut v => tab(s, name, film.Pictures {}, mut v) })
     (std.text.from_utf8(scene.slab.v.decl.bytes.view_of().to_vec()) ?? "").contains(text)
+}
+
+test "the list of the pages in the settings is the box that follows the steps through them" {
+    provide { Counting } {
+        let s = with_tiles([])
+        s.say(.Dock(.Settings { pane: "general" }))
+        assert s.has_box(.Settings(.Window), settings.SIZE.w, settings.SIZE.h, settings.side_id())
+        s.asks = []
+        s.say(.Settings(.Step { by: 1 }))
+        assert s.asks.any({ a => a is .Settings(.ScrollTo { h, .. }) && h > 0.0 })
+    }
 }

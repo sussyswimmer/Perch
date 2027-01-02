@@ -32,6 +32,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .PaneShown { pane } => {
             s.page = move pane
             if s.page == "finder" && s.runs(w) { out.push(.Do(.ReadExtension)) }
+            if s.page == "tools" && s.runs(w) { out.push(.SeeBluetooth) }
         }
         .Names(apps) => s.apps = move apps
         .Dressed(win) => if !s.dressed.contains(win) { s.dressed.push(win) }
@@ -67,6 +68,7 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         .LookFinder => s.look_at_finder(p, w, mut out)
         .FinderWindows(answer) => s.closed.sample(answer)
         .Extension(state) => s.extension = state
+        .Bluetooth(can) => s.bluetooth = can
         .TurnNewFile(on) => {
             set(mut out, prefs.turn(prefs.FINDER_NEW_FILE, on))
             s.new_file = .Some(on)

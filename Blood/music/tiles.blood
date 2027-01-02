@@ -67,12 +67,19 @@ pub fn tile_menu(one: layout.Tile, tall: bool, p: prefs.Table) -> Vec<film.Entry
 
 // --- Music ---
 
+/// How the tile of the dock is drawn: "plain", "tint" or "dark". As long as nobody chose one, the switch of
+/// an early version says whether it wears the color of the cover, and that one is on by itself.
+fn tile_style(p: prefs.Table) -> str {
+    let chosen = p.word(prefs.MUSIC_STYLE)
+    if chosen != "" { chosen } else if p.flag(prefs.MUSIC_TINT) { "tint" } else { "plain" }
+}
+
 /// What the words and buttons of the tile stand on, and in which ink: white on the dark well and on the
 /// colour of the cover, else the ink of the bar.
-priv fn State.paint_of(s: State, t: film.Tile, p: prefs.Table) -> (tracks.Look, bool) {
+fn State.paint_of(s: State, t: film.Tile, p: prefs.Table) -> (tracks.Look, bool) {
     let plain = tracks.Look { on: t.ground(), ink: t.ink() }
     if !s.media.loaded { return (plain, false) }
-    let style = p.word(prefs.MUSIC_STYLE)
+    let style = tile_style(p)
     if style == "dark" { return (tracks.Look { on: film.WELL, ink: film.WHITE }, true) }
     if style == "tint" && s.media.tint is .Some(c) {
         // Deep enough for white type; in a look of greys, a grey as light as the cover.

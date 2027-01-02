@@ -1,0 +1,73 @@
+/// Where the switches stand in the settings, once all the pages are filled by their features.
+namespace core
+
+priv struct Round { s: State, heard: Vec<Msg> = [] }
+
+priv fn page(x: Round, mut v: ui.View<Msg>) { draw(.Settings(.Window), x.s, mut v) }
+priv fn hears(mut x: Round, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { x.heard.push(move m); c }
+
+/// Everything of Perch on, as far as one switch does not turn another off.
+priv fn all_on() -> State needs { layout.Ids } {
+    let p = prefs.Table.new()
+    for g in settings.groups() {
+        for one in g.switches { if !one.is_on(p) { for c in one.turn(true, p) { p.apply(c.clone()) } } }
+    }
+    let s = State.new(move p, layout.first([]))
+    s.world.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { w: 1440.0, h: 875.0 } }]
+    s.say(.News(.Started))
+    s
+}
+
+/// What everything on a page of the settings sends, when the keyboard goes round and presses it once.
+priv fn State.pressed(move s: State, pane: str) -> Vec<Msg> needs { layout.Ids } {
+    s.say(.Dock(.Settings { pane: pane.clone() }))
+    let x = Round { s: move s }
+    let scene = ui.Scene.open<Msg>(16384, 900.0, 6000.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(x, mut sh, ui.OutlineText {}, page)
+    let seen: Vec<ui.Id> = []
+    for _ in 0..600 {
+        scene.input_with(mut x, .Key { key: .Tab }, page, hears)
+        if seen.contains(scene.eph.focus) { break }
+        seen.push(scene.eph.focus)
+        scene.input_with(mut x, .Key { key: .Space }, page, hears)
+    }
+    move x.heard
+}
+
+/// The switches that turn when this is sent in this moment.
+priv fn State.turned(mut s: State, all: [settings.Switch], move m: Msg) -> Vec<str> needs { layout.Ids } {
+    let was = [one.is_on(s.prefs) for one in all]
+    s.say(move m)
+    let out: Vec<str> = []
+    for i: u64 in 0..all.len() { if all[i].is_on(s.prefs) != was[i] { out.push(all[i].id.clone()) } }
+    out
+}
+
+/// Switches that no page has. The keys for the Spaces are chosen in a menu. The weekly look at the updates
+/// of other apps, the page after an update and the film stand only in the list of all features.
+priv const WITHOUT: [str; 4] = ["dock.spaceKeys", "cleaner.weeklyUpdates", "whatsNew", "film"]
+
+test "every switch stands on one page of the settings besides the list of all" {
+    provide { Counting } {
+        let all: Vec<settings.Switch> = []
+        for g in settings.groups() { all.append_cloned(g.switches) }
+        let found: std.BTreeMap<str, str> = std.BTreeMap.new()
+        for (pane, _, _, _) in settings.PANES {
+            if pane == "features" { continue }
+            for m in move all_on().pressed(pane) {
+                let ids: Vec<str> = match m {
+                    .Settings(.Turn { id, .. }) => [id.clone()]
+                    _ => { let s = all_on(); s.turned(all, m.clone()) }
+                }
+                for id in ids { let _ = found.insert(id.clone(), if found.get_cloned(id) is .Some(at) { "$at $pane" } else { pane.clone() }) }
+            }
+        }
+        let odd: Vec<str> = []
+        for one in all {
+            let at = found.get_cloned(one.id)
+            if at is .None { odd.push(one.id.clone()) } else if at is .Some(pages) && pages.contains(" ") { odd.push("${one.id}: $pages") }
+        }
+        assert std.text.join(odd, ", ") == std.text.join(WITHOUT.to_vec(), ", ")
+    }
+}

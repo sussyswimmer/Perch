@@ -30,6 +30,13 @@ pub enum Win {
     Windowing(windowing.Win)
     /// The box of Swoop, and the ring where it clicks.
     Hand(hand.Win)
+    Tweaks(tweaks.Win)
+    /// The window of Perch Cleaner.
+    Sweeper(sweeper.Win)
+    /// The dock of a display besides the first one.
+    Berth(berth.Win)
+    /// The first run, the update of Perch and the pages about what is new.
+    Welcome(welcome.Win)
 }
 
 /// The features' numbers. A note from macOS carries the number of the one it is for, and the jobs of
@@ -62,6 +69,12 @@ pub const PAPER: u32 = 20
 pub const WINDOWING: u32 = 21
 /// Has threads of its own: a request can take minutes, and the microphone has to open at once.
 pub const HAND: u32 = 22
+pub const TWEAKS: u32 = 23
+/// Has threads of its own: a scan takes minutes, and a move can wait for the password of the person.
+pub const SWEEPER: u32 = 24
+/// Has threads of its own: a download takes as long as the line needs, and the license waits for no download.
+pub const WELCOME: u32 = 25
+pub const BERTH: u32 = 26
 
 pub struct State {
     pub prefs: prefs.Table
@@ -90,6 +103,10 @@ pub struct State {
     pub paper: paper.State = paper.State {}
     pub windowing: windowing.State = windowing.State {}
     pub hand: hand.State = hand.State.new()
+    pub tweaks: tweaks.State = tweaks.State.new()
+    pub sweeper: sweeper.State = sweeper.State.new()
+    pub berth: berth.State = berth.State {}
+    pub welcome: welcome.State = welcome.State {}
     /// What the launcher has to know of the Mac with every message. The app keeps it up.
     pub near: Near = Near {}
     /// What the services still have to do, in order.
@@ -107,6 +124,8 @@ pub struct State {
     clicks: Option<u64> = Option.None
     /// When a menu opened out of the popover or the panel under the pointer, until its clicks are past; else 0.
     menu_at: f64 = 0.0
+    /// Perch ends. Nobody answers a question any more, and one that stands there would hold the end up.
+    ends: bool = false
     /// Counts the messages that changed something to see, so the app sees whether anything can have changed.
     pub turns: u64 = 0
     /// The minute the clocks and ages in the windows were drawn for last.
@@ -175,6 +194,11 @@ pub enum Msg {
     Paper(paper.Msg)
     Windowing(windowing.Msg)
     Hand(hand.Msg)
+    Tweaks(tweaks.Msg)
+    Toolbox(toolbox.Msg)
+    Sweeper(sweeper.Msg)
+    Berth(berth.Msg)
+    Welcome(welcome.Msg)
     /// Something in `State.world` is new. The app has put it there.
     News(world.News)
     /// A change of a setting, from a pane.
@@ -222,6 +246,10 @@ pub enum Ask {
     Paper(paper.Ask)
     Windowing(windowing.Ask)
     Hand(hand.Ask)
+    Tweaks(tweaks.Ask)
+    Sweeper(sweeper.Ask)
+    Berth(berth.Ask)
+    Welcome(welcome.Ask)
     /// The field of the launcher takes the keys.
     LauncherField
     /// The field for the words on a picture takes them, in the window of this editor.

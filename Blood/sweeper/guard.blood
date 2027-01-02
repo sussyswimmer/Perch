@@ -127,16 +127,30 @@ pub fn checked_plan(row: cleaner.Item, context: cleaner.Context, real: cleaner.C
     .Some(plan)
 }
 
+/// Whether a disk is mounted at this place or somewhere below it. It would go to the Trash along with the
+/// folder, and emptying the Trash would delete what is on it.
+fn holds_disk(path: str, disks: [str]) -> bool needs { std.sys.Fs } {
+    let forms = [cleaner.lowered(cleaner.standard(path)), cleaner.lowered(real_place(path))]
+    disks.any({ d => forms.any({ f => cleaner.is_in(d, f) }) })
+}
+
 /// Moves the rows to the Trash, one after another. Each file is looked at twice: when its row comes up,
-/// and again right before it goes, so a link that was put there in between finds the door shut.
-pub fn move_rows(rows: [cleaner.Item], context: cleaner.Context) -> cleaner.Moved needs { std.sys.Fs, cleaner.Mac, Tools } {
+/// and again right before it goes, so a link that was put there in between finds the door shut. When Perch
+/// ends meanwhile, the file under way is the last: each is either where it was or whole in the Trash.
+pub fn move_rows(rows: [cleaner.Item], context: cleaner.Context) -> cleaner.Moved needs { std.sys.Fs, cleaner.Mac, cleaner.Stop, Tools } {
     let out = cleaner.Moved {}
     let real = resolved(context)
     for row in rows {
+        if cleaner.Stop.asked() { break }
         let plan = checked_plan(row, context, real) ?? continue
+        let disks = [cleaner.lowered(cleaner.standard(d)) for d in Tools.disks()]
         let went: Vec<bool> = []
         for step in plan.steps {
-            if step.verdict != .Move {
+            if step.verdict != .Move || cleaner.Stop.asked() {
+                went.push(false)
+                continue
+            }
+            if holds_disk(step.path, disks) {
                 went.push(false)
                 continue
             }

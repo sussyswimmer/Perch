@@ -92,6 +92,26 @@ test "a Mac holds a setting, gives back what was there, and holds nothing after 
 }
 
 @target(os: "macos")
+test "a Mac gives back what a run left that was cut off, also when Perch stays locked" {
+    provide { std.Unsafe, Both } {
+        let _ = NoWindows.body()
+        let folder = empty_folder("left")
+        let w = wish("c", "left", .Flag { on: true })
+        let _ = mac_system.write_setting(w.domain, w.key, .Some(.Flag { on: false }), false)
+        settle(boxed<Kept>(Kept { folder: folder.clone() }), [w.clone()])
+        assert mac_system.stored_setting(w.domain, w.key, false) == .Known { value: .Flag { on: true } }
+        // That run is gone without a word. The next one knows its record only.
+        give_back_left(folder)
+        assert mac_system.stored_setting(w.domain, w.key, false) == .Known { value: .Flag { on: false } }
+        assert text_of("$folder/defaults-restore.json") == "-" && text_of("$folder/tweaks-restore.sh") == "-"
+        // Nothing left, nothing done.
+        give_back_left(folder)
+        let _ = mac_system.write_setting(w.domain, w.key, .None, false)
+        std.sys.Fs.remove_tree(folder) catch { _ => {} }
+    }
+}
+
+@target(os: "macos")
 test "a Mac: no new or moved file takes the place of another" {
     provide { std.Unsafe, Both } {
         let _ = NoWindows.body()

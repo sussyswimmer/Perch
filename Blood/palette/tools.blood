@@ -73,8 +73,6 @@ pub struct Tools {
     pub known: Option<Vec<str>> = .None
     pub installing: Option<str> = .None
     pub image_note: Option<str> = .None
-    /// The keys that are held now.
-    pub keys: Vec<HotKey> = []
 }
 
 @derive(Eq, Show)
@@ -98,9 +96,6 @@ pub enum ToolMsg {
 
 pub const PLAIN_KEY: str = "tool.pastePlain"
 pub const RENAME_KEY: str = "tool.rename"
-/// Option Shift Command V, and F2.
-priv const PLAIN: launcher.Combo = launcher.Combo { code: 9, mods: 2816 }
-priv const RENAME: launcher.Combo = launcher.Combo { code: 120, mods: 0 }
 /// Seconds between two looks at the clipboard.
 priv const LOOK_EVERY: f64 = 0.6
 priv const WHY_PASTE: str = "To paste for you, Perch has to press ⌘V, and macOS allows that only with Accessibility."
@@ -116,20 +111,9 @@ pub fn watches_images(p: prefs.Table) -> bool { p.flag(prefs.FILES_DMG_INSTALL) 
 @derive(Eq, Show, std.Json)
 struct SavedKey { code: u32, mods: u32 }
 
-@derive(Eq, Show, std.Json)
-priv struct SavedKeys { keys: std.BTreeMap<str, SavedKey>, cleared: Vec<str> }
-
-/// The key of a tool: the person's own, the usual one, or none when it was taken away.
-fn tool_key(p: prefs.Table, id: str, usual: launcher.Combo) -> Option<launcher.Combo> {
-    let Some(text) = p.json("tools.keys") else { return .Some(usual) }
-    let saved = std.json.decode<SavedKeys>(text) catch { _ => return .Some(usual) }
-    if saved.keys.get_cloned(id) is .Some(own) { return .Some(launcher.Combo.new(own.code, own.mods)) }
-    if saved.cleared.contains(id) { .None } else { .Some(usual) }
-}
-
 pub fn Tools.update(mut t: Tools, move msg: ToolMsg, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
     match move msg {
-        .Apply => t.apply(b, p, w, mut out)
+        .Apply => t.apply(p, w, mut out)
         .Board(board) => t.saw(board, p, w.now(), mut out)
         .CleanNow => act(mut out, .ReadCopied { why: .Clean })
         .PastePlain => {
@@ -174,16 +158,8 @@ pub fn landed_note(l: Landed) -> str {
     }
 }
 
-/// Takes the keys that are on now and begins or ends the watches.
-priv fn Tools.apply(mut t: Tools, b: Beside, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
-    let keys: Vec<HotKey> = []
-    if p.flag(prefs.FILES_PASTE_PLAIN) && tool_key(p, "pastePlain", PLAIN) is .Some(combo) { keys.push(HotKey { id: PLAIN_KEY, combo, title: "Paste as Plain Text" }) }
-    // The key is taken only while the Finder is in front, so it stays free in every other app.
-    if p.flag(prefs.FILES_RENAME_KEY) && b.trusted && in_finder(w) && tool_key(p, "rename", RENAME) is .Some(combo) { keys.push(HotKey { id: RENAME_KEY, combo, title: "Rename in Finder" }) }
-    if keys != t.keys {
-        for id in [PLAIN_KEY, RENAME_KEY] { out.push(.Keys { head: id.clone(), keys: [k.clone() for k in keys if k.id == id] }) }
-        t.keys = keys
-    }
+/// Begins or ends the watches that are switched on or off now.
+priv fn Tools.apply(mut t: Tools, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
     if !watches_clipboard(p) || w.demo {
         t.seen = .None
         t.look_at = 0.0

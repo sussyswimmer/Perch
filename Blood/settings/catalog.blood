@@ -259,7 +259,7 @@ priv fn tool_keys_switches() -> Vec<Switch> { [
     Switch { id: "tool.colorKey", title: "Key for the color picker", store: .Flag(prefs.TOOLS_COLOR_KEY) }
     Switch { id: "tool.tallyKey", title: "Key for the calculator", store: .Flag(prefs.TOOLS_TALLY_KEY), needs: "tally" }
     Switch { id: "tool.cameraKey", title: "Key for the camera mirror", store: .Flag(prefs.TOOLS_CAMERA_KEY) }
-    Switch { id: "tool.translateKey", title: "Key for Capture and Translate", store: .Flag(prefs.SCREEN_TRANSLATE_KEY) }
+    // No key for Capture and Translate: macOS offers its translations only to windows made with SwiftUI.
     Switch { id: "tool.qrKey", title: "Key for scanning a QR code", store: .Flag(prefs.SCREEN_QR_KEY) }
 ] }
 
@@ -283,7 +283,7 @@ priv fn tool_appleapps_switches() -> Vec<Switch> { [
 ] }
 
 /// The symbols of the tools, for lists that show one before the name.
-pub const TOOL_SYMBOLS: [(str, str); 86] = [
+pub const TOOL_SYMBOLS: [(str, str); 85] = [
     ("tool.panel", "menubar.arrow.down.rectangle")
     ("tool.readouts", "textformat.123")
     ("tool.alerts", "bell.badge.fill")
@@ -345,7 +345,6 @@ pub const TOOL_SYMBOLS: [(str, str); 86] = [
     ("tool.muteWhileTyping", "keyboard.badge.ellipsis")
     ("tool.volumeCapOnWake", "speaker.badge.exclamationmark.fill")
     ("tool.inputKey", "mic.fill")
-    ("tool.translateKey", "character.bubble.fill")
     ("tool.qrKey", "qrcode.viewfinder")
     ("tool.returnOpens", "return")
     ("tool.deleteTrash", "trash.fill")

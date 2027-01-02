@@ -839,3 +839,16 @@ test "the permission is looked at again and again only while something needs it"
     b.tell(.News(.Settings))
     assert !b.s.watchful
 }
+
+test "no look at the permission while the screens sleep, in sight of its page or not" {
+    let (w, s) = (world.World.new(0.0), State {})
+    s.watchful = true
+    for (seen, asleep, timers) in [(false, false, 1u64), (true, false, 1), (true, true, 0), (false, true, 0)] {
+        let sh = runner.Shell.new<u8, u8>()
+        s.in_sight = seen
+        w.asleep = asleep
+        windows(s, w, mut sh, { _ => 0u8 }, { move _m => 0u8 })
+        pane_timer(s, w, mut sh, { move _m => 0u8 })
+        assert sh.everies.len() == timers
+    }
+}

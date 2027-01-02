@@ -208,3 +208,13 @@ fn free_name(start: str) -> Option<str> needs { std.sys.Fs } {
 pub fn save(dir: str, json: str) -> Msg needs { std.sys.Fs } {
     .Saved { well: layout.write_file("$dir/$FILE", json, 0o600) is .None }
 }
+
+/// Writes the sheets, and keeps those the file has got since `handed` were all of them.
+pub fn save_beside(dir: str, sheets: [Sheet], handed: [str], now: f64) -> Msg needs { layout.Ids, std.sys.Fs } {
+    let all = [s.clone() for s in sheets]
+    let text = std.sys.Fs.read_text("$dir/$FILE") catch { _ => "" }
+    if read(text, now) is .Some(there) {
+        for one in there.sheets { if !handed.any({ id => id == one.id }) && !sheets.any({ s => s.id == one.id }) { all.push(one.clone()) } }
+    }
+    save(dir, write(all))
+}

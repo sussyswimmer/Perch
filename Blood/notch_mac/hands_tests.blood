@@ -110,3 +110,15 @@ test "the loose window gets its name before its place, its size and a display th
         assert window == right
     }
 }
+
+priv fn held_file(phase: mac_menus.Phase) -> mac_menus.Drag { mac_menus.Drag { phase, x: 20.0, y: 60.0, items: [mac_menus.Load { file: "/tmp/a.txt" }] } }
+
+test "files over a tile of the floating panel are told once, and let go they are handed to it" {
+    let (h, out, p, w) = (Hands {}, heard(), prefs.Table.new(), world.World.new(1.0))
+    let s = notch.State { detached: true, tiles: [layout.Tile { id: "bin", kind: .Trash, size: .Compact }] }
+    assert h.offered(.Loose, held_file(.Entered), s, p, w, mut out) && h.offered(.Loose, held_file(.Moved), s, p, w, mut out)
+    assert !h.offered(.Loose, mac_menus.Drag { phase: .Moved, x: 20.0, y: 10.0 }, s, p, w, mut out)
+    assert out.heard == [notch.Msg.Aim { id: "bin" }, .Aim { id: "" }]
+    let _ = h.offered(.Loose, held_file(.Dropped), s, p, w, mut out)
+    assert out.heard.len() == 3 && out.heard[2] == .Given { id: "bin", files: ["/tmp/a.txt"] }
+}

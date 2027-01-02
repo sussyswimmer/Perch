@@ -299,16 +299,16 @@ priv fn State.taken_off(mut s: State, path: str, gone: bool, there: bool, p: pre
 
 // --- Moving icons -------------------------------------------------------------------------------
 
-/// The app or folder the pointer comes to in the bar plays its icon.
+/// The app or folder the pointer comes to in a bar plays its icon.
 priv fn State.look_under(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
-    if w.bar.over != s.bar_over {
+    if w.over() != s.bar_over {
         let before = s.bar_over.clone()
         s.bar_over = ""
         s.leave(before, w)
     }
-    if w.bar.busy || w.bar.over == s.bar_over { return }
-    s.bar_over = w.bar.over.clone()
-    if w.bar.under() is .Some(spot) && !spot.path.is_empty() && spot.kind is .App | .Folder | .Downloads { s.start(spot.id, spot.path, p, w, mut out) }
+    if w.bar.busy || w.over() == s.bar_over { return }
+    s.bar_over = w.over()
+    if w.under() is .Some(spot) && !spot.path.is_empty() && spot.kind is .App | .Folder | .Downloads { s.start(spot.id, spot.path, p, w, mut out) }
 }
 
 /// Plays the icon that goes by this name once, unless it plays already.
@@ -395,7 +395,7 @@ priv fn State.resolve(mut s: State, p: prefs.Table, w: world.World, mut out: Vec
     let keys: Vec<str> = []
     for (path, _) in p.pairs(prefs.CUSTOM_ICONS) { if path.ends_with(".app") { keys.push(path.clone()) } }
     if keys.is_empty() { return }
-    for spot in w.bar.spots { if spot.path.ends_with(".app") { keys.push(spot.path.clone()) } }
+    for spot in w.all_spots() { if spot.path.ends_with(".app") { keys.push(spot.path.clone()) } }
     for app in s.apps { keys.push(app.path.clone()) }
     for path in s.placed { if path.ends_with(".app") { keys.push(path.clone()) } }
     let new: Vec<str> = []
@@ -407,7 +407,7 @@ priv fn State.resolve(mut s: State, p: prefs.Table, w: world.World, mut out: Vec
 }
 
 priv fn State.need_sites(mut s: State, w: world.World, mut out: Vec<Ask>) {
-    for spot in w.bar.spots { if spot.kind is .Link { s.need_site(spot.path, mut out) } }
+    for spot in w.all_spots() { if spot.kind is .Link { s.need_site(spot.path, mut out) } }
 }
 
 /// A site is asked once for its picture, as long as Perch runs.

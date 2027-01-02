@@ -143,7 +143,8 @@ pub fn State.is_up(s: State) -> bool { s.card is .Some(_) && s.gone_at == 0.0 }
 /// Where the card stands, as long as there is one.
 pub fn State.stand(s: State, w: world.World) -> Option<Stand> {
     let Option.Some(c) = s.card else { return .None }
-    .Some(Stand { bar: w.bar.rect, radius: w.bar.radius, tile: c.tile, screen: w.first_display().frame })
+    let b = w.bar_with(c.id) ?? w.bar.clone()
+    .Some(Stand { bar: b.rect, radius: b.radius, tile: c.tile, screen: w.screen_of(b) })
 }
 
 pub fn Preview.inside(p: Preview) -> Inside {

@@ -157,6 +157,22 @@ test "missed keys leave no key behind" {
     assert k.meet(.Up { code: KEY_RETURN }, Facts {}) == Verdict {} && k.meet(.Up { code: 7 }, Facts {}) == Verdict {}
 }
 
+test "a release that never came does not keep or change a later one" {
+    let k = wire(FINDER, all_rules())
+    // The releases go missing, as while a field for a password has the keys. Then another app is in front.
+    let _ = k.meet(down(KEY_RETURN, 0), PLAIN)
+    let _ = k.meet(down(7, COMMAND), PLAIN)
+    k.front = "com.apple.TextEdit"
+    for code in [KEY_RETURN, 7u16] {
+        assert k.meet(down(code, 0), Facts {}) == Verdict {}
+        assert k.meet(.Up { code }, Facts {}) == Verdict {}
+    }
+    // The wheel the same.
+    k.front = FINDER
+    let _ = k.meet(.WheelDown { x: 1.0, y: 2.0 }, Facts { on_sidebar: true })
+    assert k.meet(.WheelDown { x: 900.0, y: 2.0 }, Facts {}) == Verdict {} && k.meet(.WheelUp, Facts {}) == Verdict {}
+}
+
 test "the rules follow the settings and the permission" {
     let p = prefs.Table.new()
     assert !key_rules(p, true, Letters {}).any()

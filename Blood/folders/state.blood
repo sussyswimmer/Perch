@@ -336,9 +336,9 @@ pub fn State.is_open(s: State) -> bool { s.sheet is .Some(one) && one.gone_at ==
 /// The files on the shelf.
 pub fn shelf(p: prefs.Table) -> Vec<str> { p.words(SHELF) }
 
-/// Whether a tile can be seen, on the bar or in the open notch.
+/// Whether a tile can be seen, on a bar or in the open notch.
 pub fn State.is_seen(s: State, t: layout.Tile, w: world.World) -> bool {
-    w.bar.spot(t.id) is .Some(_) || s.places.any({ one => one.id == t.id }) && w.notch_tiles.contains(t.kind)
+    w.spot(t.id) is .Some(_) || s.places.any({ one => one.id == t.id }) && w.notch_tiles.contains(t.kind)
 }
 
 /// The folders to watch: those of the tiles that can be seen and were opened before, so that macOS

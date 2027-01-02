@@ -593,3 +593,24 @@ test "windows that went away have to be made ready again" {
         assert s.dressed.is_empty()
     }
 }
+
+priv fn taker_at(s: State, x: f64, y: f64) -> str { if s.taker(.Loose, x, y, prefs.Table.new(), mac()) is .Some(t) { t.id.clone() } else { "" } }
+
+test "files let go over the row of tiles find the tile under them, if it takes files" {
+    let s = State { detached: true, tiles: [
+        layout.Tile { id: "app", kind: .App, size: .Compact, path: .Some("/Applications/Maps.app") }
+        layout.Tile { id: "sky", kind: .Weather, size: .Medium }, layout.Tile { id: "bin", kind: .Trash, size: .Compact }
+    ] }
+    let second = 12.0 + s.tiles[0].width(TILE) + SPACING
+    let third = second + s.tiles[1].width(TILE) + SPACING
+    assert taker_at(s, 13.0, 50.0) == "app" && taker_at(s, second + 2.0, 50.0) == "" && taker_at(s, third + 2.0, 50.0) == "bin"
+    // Beside the tiles, over the buttons, and in the gap.
+    assert taker_at(s, 5.0, 50.0) == "" && taker_at(s, 13.0, 20.0) == "" && taker_at(s, second - 1.0, 50.0) == ""
+    s.tiles[0].path = .None
+    assert taker_at(s, 13.0, 50.0) == ""
+    s.tab = .Live
+    assert taker_at(s, third + 2.0, 50.0) == ""
+    s.tab = .Home
+    s.editing = true
+    assert taker_at(s, third + 2.0, 50.0) == ""
+}

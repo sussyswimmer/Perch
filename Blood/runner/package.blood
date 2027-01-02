@@ -1,6 +1,7 @@
 /// The window runner of Blood 0.0.30 (`ui.app`, MIT, see LICENSE), kept here with one change: with
 /// several windows open it sleeps until something happens. See `compute_wait_ms` in `runner.blood`.
-/// `tips.blood` is ours: it reads the tool tips of a window.
+/// `tips.blood` and `reach.blood` are ours: they read the tool tips of a window, and bring a part of a
+/// scrolling box into sight.
 Package {
     name: "runner"
     caps: []

@@ -64,10 +64,18 @@ test "the helper's script runs the lines once Perch is gone" {
         let folder = "/tmp/perch-keeper-test"
         std.sys.Fs.make_dir_all(folder)?
         let script = "$folder/$SCRIPT"
-        std.sys.Fs.write(script, std.bytes.of_str("echo done > '$folder/out'\n"))?
+        std.sys.Fs.write(script, std.bytes.of_str(script_of(4194999, "echo done > '$folder/out'\n")))?
         // No process has this number, so the wait is over at once.
         let _ = run("/bin/sh", ["-c", TWEAKS_GUARD, "watch", "4194999", script.clone()])
         assert std.sys.Fs.read_text("$folder/out")? == "done\n" && !std.sys.Fs.exists(script)?
+        // Perch was opened again at once after a crash: the lines of the new run are not the old helper's.
+        std.sys.Fs.write(script, std.bytes.of_str(script_of(41949, "echo new > '$folder/out'\n")))?
+        let _ = run("/bin/sh", ["-c", TWEAKS_GUARD, "watch", "4194999", script.clone()])
+        assert std.sys.Fs.read_text("$folder/out")? == "done\n" && std.sys.Fs.exists(script)?
+        // And those it writes while the old ones run stay for its own helper.
+        std.sys.Fs.write(script, std.bytes.of_str(script_of(4194999, "echo later > '$script'\n")))?
+        let _ = run("/bin/sh", ["-c", TWEAKS_GUARD, "watch", "4194999", script.clone()])
+        assert std.sys.Fs.read_text(script)? == "later\n"
         std.sys.Fs.remove_tree(folder)?
     }
 }

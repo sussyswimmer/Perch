@@ -86,7 +86,7 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
             let open = w.card is .Some(name) && name == "system"
             if open && !s.card {
                 s.picked = .None
-                s.first = first_gauge(w.bar.under())
+                s.first = first_gauge(w.under())
             }
             s.card = open
         }

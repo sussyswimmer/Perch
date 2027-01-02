@@ -1,7 +1,8 @@
-/// What a key of the person's own can start in Perch: id, title and symbol, in the order of the menu.
+/// What a key of the person's own can start in Perch: id, title and symbol, in the order of the menu. Capture
+/// and Translate is not among them: macOS offers its translations only to windows made with SwiftUI.
 namespace settings
 
-pub const FEATURES: [(str, str, str); 51] = [
+pub const FEATURES: [(str, str, str); 50] = [
     ("launcher", "Launcher", "magnifyingglass")
     ("clipboard", "Clipboard History", "doc.on.clipboard.fill")
     ("focus", "Start Focus Session", "moon.fill")
@@ -16,7 +17,6 @@ pub const FEATURES: [(str, str, str); 51] = [
     ("shot.pin", "Pin Last Screenshot", "pin.fill")
     ("tweak.finderVisor", "Show or Hide Finder", "folder.fill")
     ("tweak.terminalVisor", "Show or Hide Terminal", "terminal.fill")
-    ("tweak.translate", "Capture and Translate", "character.bubble.fill")
     ("tweak.qrScreen", "Scan QR Code on Screen", "qrcode.viewfinder")
     ("tweak.qrClipboard", "Scan QR Code in Clipboard", "qrcode")
     ("tweak.inspector", "Shortcut Inspector", "keyboard.badge.eye")

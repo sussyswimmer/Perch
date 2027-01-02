@@ -20,14 +20,15 @@ test "every switch turns on and off again and names a part that exists" {
             assert s.is_on(p) == was
         }
     }
-    assert n == 165 && c.at.len() == n
+    // The Swift app has one more: the key for Capture and Translate.
+    assert n == 164 && c.at.len() == n
 }
 
 test "a part that needs another is only counted while that one runs" {
     let c = Catalog.new()
     let p = prefs.Table.new()
     let (before, all) = c.count(p)
-    assert all == 165
+    assert all == 164
     let .Some(dock) = c.find("dock") else { assert false; return }
     let .Some(magnify) = c.find("dock.magnify") else { assert false; return }
     assert c.reachable(magnify, p)

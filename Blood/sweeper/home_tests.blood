@@ -81,10 +81,13 @@ fn made_order(errand: Errand, ignored: str) -> Order { Order { errand: errand.cl
 /// What came of a piece of work: its answers, and what the made-up tools were asked to do, in order.
 struct Done { heard: Vec<Msg>, lines: Vec<str> }
 
-fn work_with(errand: Errand, ignored: str, answers: cleaner.Answers) -> Done needs { std.sys.Fs } {
+fn work_with(errand: Errand, ignored: str, answers: cleaner.Answers) -> Done needs { std.sys.Fs } { provide { cleaner.Stop.Never } { work_until(errand, ignored, answers) } }
+
+/// The same, while something else says when it has to end.
+fn work_until(errand: Errand, ignored: str, answers: cleaner.Answers) -> Done needs { std.sys.Fs, cleaner.Stop } {
     let heard: Vec<Msg> = []
     let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
-    provide { cleaner.Mac.Test(answers.clone()), cleaner.Stop.Never, Tools.Made(MADE, HOME, TOP, log) } {
+    provide { cleaner.Mac.Test(answers.clone()), Tools.Made(MADE, HOME, TOP, log) } {
         run_errand(made_order(errand, ignored), { move m => heard.push(move m) })
     }
     let lines = log.with_mutex { mut l => l.clone() }

@@ -102,3 +102,14 @@ test "the pages say what is chosen, and send people where the Swift app did" {
     assert d.hear(.KeyboardSettings) == [Ask.Shared(.OpenAddress(launcher.KEYBOARD_SETTINGS[0]))]
     assert [key_id(k) for k in KEYS] == ["shot.full", "shot.area", "shot.picker"]
 }
+
+test "the page is not looked after while the screens sleep" {
+    let (w, s) = (world.World.new(0.0), State {})
+    s.pane = true
+    for (asleep, count) in [(false, 1u64), (true, 0)] {
+        let sh = runner.Shell.new<u8, u8>()
+        w.asleep = asleep
+        timers(s, w, mut sh, { move _m => 0u8 })
+        assert sh.everies.len() == count
+    }
+}

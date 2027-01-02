@@ -19,7 +19,7 @@ fn List.options(l: List) -> Vec<(str, str)> {
 }
 
 /// The line that is chosen: the saved word, or the first where the word is none of them.
-fn List.chosen(l: List, p: prefs.Table) -> u64 { let now = p.word(l.key()); l.options().find_index({ o => o.0 == now }) ?? 0 }
+fn List.chosen(l: List, p: prefs.Table) -> u64 { let now = if l == .Tile { tile_style(p) } else { p.word(l.key()) }; l.options().find_index({ o => o.0 == now }) ?? 0 }
 
 fn List.menu(l: List, p: prefs.Table) -> Vec<film.Entry<Msg>> {
     let chosen = l.chosen(p)

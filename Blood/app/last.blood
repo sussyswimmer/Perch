@@ -24,10 +24,20 @@ fn saves(job: Job) -> bool {
     match job {
         .Notes(.Save { .. }) | .Settings(.SaveOwn { .. }) | .Settings(.Export { .. }) | .Clocks(.WriteFile { .. }) => true
         .Outside(.WriteUsage { .. }) | .Music(.Write { .. }) | .Notch(.Save { .. }) => true
-        .Shots(.Save { .. }) | .Shots(.Keep { .. }) | .Paper(.Save { .. }) | .Paper(.Write { .. }) => true
+        .Shots(.Save { .. }) | .Shots(.Keep { .. }) | .Paper(.Save { .. }) | .Paper(.SaveBeside { .. }) | .Paper(.Write { .. }) => true
         .Clips(.Save { .. }) | .Clips(.SaveSnippets { .. }) | .Clips(.KeepPicture { .. }) | .Clips(.Remove { .. }) | .Clips(.WriteExport { .. }) => true
         // What the person said, and the key they took back.
         .Hand(.RemoveFile { .. }) | .Hand(.DropKey { .. }) => true
+        // What Perch changes of macOS, with the record of how it was.
+        .Tweaks(.Hold { .. }) => true
+        // The day of the last look at the updates. What the cleaner moves is not among them: what has not begun when
+        // Perch ends stays where it is.
+        .Sweeper(.Errand { order, .. }) => order.errand is .KeepWeekly
+        // The copy an update replaced, in a folder of macOS. It is asked for once.
+        .Welcome(.RemoveOld { .. }) => true
+        // Files of the person's own on their way.
+        .Tweaks(.Do(what)) => what is .Export { .. } | .Import { .. } | .Move { .. } | .PasteFile { .. }
+        .Tweaks(.DoIn { what, .. }) => what is .MakeFile(_) | .MoveIn { .. } | .Invite { .. } | .PutAway { .. }
         _ => false
     }
 }

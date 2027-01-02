@@ -61,7 +61,10 @@ pub fn Receipt.read(text: str, device: str, signer: str) -> Option<Receipt> need
 }
 
 /// False once the receipt has run out, or while the clock says it has not been written yet.
-pub fn Receipt.holds(r: Receipt, now: f64) -> bool { now < r.until && now > r.iat - SLACK }
+pub fn Receipt.holds(r: Receipt, now: f64) -> bool { now < r.until && !r.is_ahead_of(now) }
+
+/// True while the clock says it has not been written yet.
+pub fn Receipt.is_ahead_of(r: Receipt, now: f64) -> bool { now <= r.iat - SLACK }
 
 /// The last day of the key. The server stores the end of that day plus twelve hours, so the day is the
 /// same in every time zone.

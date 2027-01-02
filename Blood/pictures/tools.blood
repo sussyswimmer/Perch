@@ -1,0 +1,33 @@
+/// The windows of the tweaks, their pages in the settings, and the two tabs of the panel that list the tools
+/// and the switches.
+namespace pictures
+
+fn tooled(dir: str) -> bool needs { ui.WindowHost, layout.Ids } {
+    let good = true
+    let s = demo()
+    s.tweaks = tweaks.demo_sign(s.world.now() - 0.4)
+    good = draw(.Tweaks(.Sign), "${dir}/sign.png", mut s) && good
+    for (name, searching) in [("inspector", false), ("inspector_busy", true)] {
+        s.tweaks = tweaks.demo_inspector(searching)
+        good = draw(.Tweaks(.Inspector), "${dir}/${name}.png", mut s) && good
+    }
+
+    s.tweaks = tweaks.demo_settings()
+    for flag in [
+        prefs.FINDER_CUT, prefs.FINDER_NEW_FILE, prefs.FINDER_MOVE_COPY, prefs.MOUSE_SIDEWAYS, prefs.KEYS_SUPER, prefs.APPS_AUTO_QUIT
+        prefs.SOUND_VOLUME_CAP, prefs.SOUND_MEDIA_TARGET, prefs.TOOLS_COLOR_KEY, prefs.FILES_PASTE_PLAIN
+    ] { s.prefs.set_flag(flag, true) }
+    s.settings = settings.State.demo()
+    for id in ["finder", "input", "appsSystem", "tools", "sound"] {
+        s.settings.router.go(id)
+        good = draw(.Settings(.Window), "${dir}/settings_${id}.png", mut s) && good
+    }
+
+    s.settings = settings.State {}
+    s.library = library.State.demo()
+    for tab in ["tools", "controls"] {
+        s.prefs.apply(prefs.word(prefs.PANEL_TAB, tab))
+        good = draw(.Library(.Panel), "${dir}/panel_${tab}.png", mut s) && good
+    }
+    good
+}

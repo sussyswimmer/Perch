@@ -173,7 +173,9 @@ priv fn State.answer(mut s: State, move msg: Msg, p: prefs.Table, w: world.World
         }
         .Asked(sheet) => {
             s.asking = false
-            if s.open && s.may_ask(sheet.what) { s.sheet = .Some(sheet) }
+            if s.open && s.may_ask(sheet.what) {
+                if s.has_ticks(sheet) { s.sheet = .Some(sheet) } else { s.ask_again(sheet.what, p, w, mut out) }
+            }
         }
         .NotAsked { what, note, gone } => {
             s.asking = false
@@ -385,12 +387,29 @@ priv fn State.may_ask(s: State, what: What) -> bool {
     }
 }
 
+/// Whether every row of the question is still in the list and has its tick. The list can be changed while the
+/// question is got ready, and a row that lost its tick must not go.
+priv fn State.has_ticks(s: State, sheet: Sheet) -> bool {
+    let now = match sheet.what {
+        .Cleanup => s.cleanup.scan.items
+        .App { .. } => s.center.parts
+        .Orphans => s.center.orphans
+    }
+    let ticked = cleaner.picked(now)
+    !sheet.rows.any({ row => !ticked.any({ r => r.id() == row.id() && r.members == row.members }) })
+}
+
+/// The list changed under a question that was being got ready, so it is asked about as it is now.
+priv fn State.ask_again(mut s: State, what: What, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
+    update(mut s, match what { .Cleanup => .AskMove, .App { reset, .. } => .Uninstall { reset }, .Orphans => .AskOrphans }, p, w, mut out)
+}
+
 /// "Move to Trash" in the question: the only way to the errands that move files. What goes is what the
 /// question listed.
 priv fn State.yes(mut s: State, p: prefs.Table, w: world.World, mut out: Vec<Ask>) {
     let sheet = s.sheet.clone() ?? return
     s.sheet = .None
-    if !s.may_ask(sheet.what) { return }
+    if !s.may_ask(sheet.what) || !s.has_ticks(sheet) { return }
     match sheet.what.clone() {
         .Cleanup => {
             s.cleanup.begin_move()

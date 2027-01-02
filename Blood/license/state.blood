@@ -163,6 +163,12 @@ pub enum Look {
 /// Once when Perch has started, and every hour.
 pub fn License.look(mut l: License, now: f64) -> Look {
     let .Some(r) = l.receipt.clone() else { return .Fine }
+    // A clock that stands before the receipt was written is wrong. What is kept stays then, so Perch opens
+    // again once the clock is right, also without a connection.
+    if r.is_ahead_of(now) {
+        l.receipt = .None
+        return .Locked { acts: if l.restarts { [.StopLooks, .Restart] } else { [.StopLooks] } }
+    }
     if !r.holds(now) { return .Locked { acts: l.lock(lapsed(r, now)) } }
     if now - l.checked_at >= CHECK_EVERY { .Check } else { .Fine }
 }

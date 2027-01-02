@@ -62,6 +62,23 @@ test "every kind of row moves what was counted, and only into the Trash" {
     }
 }
 
+test "a move that has to end stops between two files, and begins nothing after that" {
+    provide { std.sys.MemFs } {
+        let seen: Vec<u64> = []
+        for asks: u64 in 0..12 {
+            for name in ["one", "two", "three"] { blob("$LIB/Logs/stop-$asks/$name.log", 5_000)? }
+            let rows = [row(.AppLogs, "$LIB/Logs/stop-$asks/$name.log") for name in ["one", "two", "three"]]
+            let done = provide { cleaner.Stop.After(asks) } { work_until(.Move { rows: rows.clone() }, "", made_mac()) }
+            // Each is where it was or in the Trash, and the first ones went first.
+            let left = [cleaner.is_there(r.path) for r in rows]
+            let gone = left.filter({ there => !there }).len()
+            assert done.lines == ["trash ${rows[i].path}" for i in 0..gone] && !left[0..gone].any({ there => there })
+            if !seen.contains(gone) { seen.push(gone) }
+        }
+        assert seen == [0, 1, 2, 3]
+    }
+}
+
 test "a path outside the folders of its kind is refused" {
     provide { std.sys.MemFs } {
         fill()?
@@ -228,5 +245,21 @@ test "a skip list that names a link keeps what the link leads to" {
         link("$HOME/keep", "$LIB/Caches/org.made.tool")?
         let went = moved_with([row(.AppCaches, "$LIB/Caches/org.made.tool")], "~/keep", made_mac())
         assert went.result.moved == 0 && went.lines.is_empty()
+    }
+}
+
+test "a folder with a disk mounted in it stays, and so does the disk" {
+    provide { std.sys.MemFs } {
+        fill()?
+        blob("$LIB/Application Support/org.made.tool/mnt/a disk/letters.txt", 5_000)?
+        blob("$LIB/Caches/org.made.tool/a disk/letters.txt", 5_000)?
+        for one in [row(.Uninstall, "$LIB/Application Support/org.made.tool"), row(.Uninstall, "$LIB/Caches/org.made.tool/a disk")] {
+            let went = moved_by([one.clone()])
+            std.test.assert_eq("${one.path}: ${went.result}", went.lines.is_empty() && went.result.failed == 1 && went.result.bytes == 0, true)
+        }
+        // What lies beside it goes all the same.
+        let went = moved_by([cleaner.Item { empties: true, ..row(.AppCaches, "$LIB/Caches/org.made.tool") }])
+        std.test.assert_eq("${went.result}", went.result.moved == 2 && went.result.failed == 1, true)
+        assert cleaner.is_there("$LIB/Caches/org.made.tool/a disk/letters.txt")
     }
 }

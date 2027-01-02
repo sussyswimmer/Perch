@@ -4,7 +4,7 @@ namespace tweaks_mac
 
 pub layer Loop = {
     mac_menus.All, mac_input.All, mac_windows.All, mac_sound.Worker, mac_screen.Work, mac.Queue, mac.Kinds
-    mac_system.Reading, mac_system.FileReading, mac_system.Moving, mac_system.BroadcastWork, mac_system.Watching, mac_system.Tasks, mac_system.Processes
+    mac_system.Reading, mac_system.FileReading, mac_system.Moving, mac_system.BroadcastWork, mac_system.Watching, mac_system.Tasks, mac_system.Processes, mac_system.Private
     std.sys.Process, std.sys.Fs, Body
 }
 
@@ -115,6 +115,7 @@ pub fn take(mut h: Hands, ask: tweaks.Ask, _s: tweaks.State, _p: prefs.Table, w:
         }
         .HidePointer => h.hide_pointer(true)
         .Choose(what) => h.choose(what, door)
+        .SeeBluetooth => out.heard.push(.Bluetooth(mac_system.bluetooth() is .Some(_)))
         .Do(what) => h.order(what, w, mut out)
     }
 }
@@ -330,6 +331,8 @@ priv fn Hands.see_to_desk(mut h: Hands, s: tweaks.State, p: prefs.Table, w: worl
         let _ = h.taps.desk({ mut d =>
             d.set_inputs(h.inputs.clone())
             d.media = plays
+            // A play key with no player open has macOS open Music. The players shut it again.
+            d.music = s.may && p.flag(prefs.SOUND_MUSIC_BLOCK)
             d.typing = types
         })
         h.taps.read_keys()
@@ -496,10 +499,8 @@ pub fn end(mut h: Hands, _s: tweaks.State) needs { Loop, std.Unsafe } {
     unmute_mic(h.wires.typing, .None, 0.0)
     // First, because no job changes anything once this is done. A demo held nothing, and what the record
     // names then is held by a Perch that still runs.
-    if h.wishes is .Some(_) { give_back(h.kept) }
-    if h.caps is .Some(_) {
-        let _ = mac.pooled() { mac_input.caps_as_super(false) }
-        let _ = mac.pooled() { mac_input.caps_without_wait(false) }
-    }
+    if h.wishes is .Some(_) || h.caps is .Some(_) { give_back(h.kept) }
+    // The wait of Caps Lock has no way back but a restart of the Mac, which the settings then say.
+    if h.caps is .Some(_) { let _ = mac.pooled() { mac_input.caps_without_wait(false) } }
     // The boxes stay: a worker may still look into them, and Perch ends anyway.
 }

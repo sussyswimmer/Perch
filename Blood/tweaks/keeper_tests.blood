@@ -114,8 +114,27 @@ layer Ground.Fake(delay: Option<i64>): Ground, Peek {
     }
 }
 
+/// A line that first looks whether the value there is Perch's, which is given as `defaults` prints it.
+priv fn looked(w: Wish, ours: str, line: str) -> str {
+    let host = if w.this_mac { "-currentHost " } else { "" }
+    "case \"$$(defaults ${host}read '${w.domain}' '${w.key}' 2>/dev/null)\" in ''|'$ours') $line ;; esac"
+}
+
 /// One line of the script, done on the made-up Mac as the shell would do it.
 priv fn run_line(mut settings: std.BTreeMap<str, Value>, line: str) {
+    if line.starts_with("case ") {
+        let parts = [w.clone() for w in line.split("'")]
+        let now = match settings.get_cloned(place_of(parts[1], parts[3], line.contains("-currentHost read"))) {
+            .Some(.Flag { on }) => if on { "1" } else { "0" }
+            .Some(.Whole { value }) => "$value"
+            .Some(_) => "another"
+            .None => ""
+        }
+        if now != "" && now != parts[7] { return }
+        let start = (line.find("') defaults") ?? 0) + 3
+        run_line(mut settings, line[start..line.len() - 8].clone())
+        return
+    }
     let here = line.starts_with("defaults -currentHost ")
     let rest = std.text.replace(line, "defaults -currentHost ", "defaults ")
     let words = [w.clone() for w in rest.split("'")]
@@ -147,7 +166,7 @@ test "what it was is on the disk before it changes, and goes back" {
         k.hold(drag())
         assert Peek.log() == ["list", "helper", "write Delay -int -1"]
         assert Peek.value(drag()) == whole(-1)
-        assert Peek.script_now() == .Some("defaults write 'NSGlobalDomain' 'Delay' '-int' '5'\n")
+        assert Peek.script_now() == .Some("${looked(drag(), "-1", "defaults write 'NSGlobalDomain' 'Delay' '-int' '5'")}\n")
         k.release("drag")
         assert Peek.log() == ["write Delay -int 5", "no list"]
         assert Peek.value(drag()) == whole(5)
@@ -160,7 +179,7 @@ test "a setting that was not there is taken away again, and its program starts a
         let k = Keeper.load([])
         k.hold(board())
         assert Peek.log() == ["list", "helper", "write Sharing -bool false", "restart boardd"]
-        assert Peek.script_now() == .Some("defaults -currentHost delete 'com.example.board' 'Sharing' 2>/dev/null\nkillall 'boardd' 2>/dev/null\n")
+        assert Peek.script_now() == .Some("${looked(board(), "0", "defaults -currentHost delete 'com.example.board' 'Sharing' 2>/dev/null")}\nkillall 'boardd' 2>/dev/null\n")
         k.release("board")
         assert Peek.log() == ["delete Sharing", "restart boardd", "no list"]
         assert Peek.value(board()) is .None
@@ -195,6 +214,22 @@ test "what the person set by hand meanwhile stays" {
         assert Peek.value(drag()) == whole(-1)
         k.release("drag")
         assert Peek.value(drag()) == whole(40)
+    }
+}
+
+test "after a crash the helper leaves what the person set by hand meanwhile" {
+    provide { Ground.Fake(.Some(5)) } {
+        let k = Keeper.load([])
+        k.hold(drag())
+        k.hold(board())
+        Peek.change(drag(), whole(42))
+        Peek.help()
+        assert Peek.value(drag()) == whole(42) && Peek.value(board()) is .None
+        // The next run takes that for the person's value.
+        let next = Keeper.load([])
+        next.settle([drag()])
+        next.release_all()
+        assert Peek.value(drag()) == whole(42)
     }
 }
 
@@ -308,6 +343,25 @@ test "nothing changes that could not be written down" {
     }
 }
 
+test "a change that is no setting is written down first, and its line goes with it" {
+    provide { Ground.Fake(.None) } {
+        let k = Keeper.load([])
+        Peek.full(true)
+        assert !k.vow(["back"]) && k.is_empty()
+        Peek.full(false)
+        assert k.vow(["back"]) && (Peek.script_now() ?? "").contains("back\n")
+        // Said again, nothing is written again, also when the disk is full by now.
+        Peek.full(true)
+        assert k.vow(["back"]) && !k.is_empty()
+        Peek.full(false)
+        k.hold(drag())
+        k.release("drag")
+        assert (Peek.script_now() ?? "") == "back\n"
+        k.forget(["back"])
+        assert Peek.script_now() is .None && k.is_empty()
+    }
+}
+
 test "a value Perch cannot write back is left alone" {
     provide { Ground.Fake(.None) } {
         Peek.make_odd(drag())
@@ -344,7 +398,7 @@ test "the helper is started once in a run, also for what an earlier run left" {
         // Shell lines of an older version count as held.
         let old = Keeper.load(["hidutil property --set '{}'"])
         old.arm()
-        assert (Peek.script_now() ?? "") == "defaults delete 'NSGlobalDomain' 'Delay' 2>/dev/null\ndefaults -currentHost delete 'com.example.board' 'Sharing' 2>/dev/null\nhidutil property --set '{}'\nkillall 'boardd' 2>/dev/null\n"
+        assert (Peek.script_now() ?? "") == "${looked(drag(), "-1", "defaults delete 'NSGlobalDomain' 'Delay' 2>/dev/null")}\n${looked(board(), "0", "defaults -currentHost delete 'com.example.board' 'Sharing' 2>/dev/null")}\nhidutil property --set '{}'\nkillall 'boardd' 2>/dev/null\n"
     }
 }
 
@@ -362,5 +416,27 @@ test "the list is readable both ways" {
 
 test "the script quotes what a shell would read" {
     let odd = Held { wish: Wish { id: "x", domain: "it's", key: "a b", value: .Flag { on: true }, restart: .Some("A'B") }, original: .Some(.Words { texts: ["one", "$$HOME; rm"] }) }
-    assert undo_script([odd], []) == "defaults write 'it'\\''s' 'a b' '-array' 'one' '$$HOME; rm'\nkillall 'A'\\''B' 2>/dev/null\n"
+    assert undo_script([odd], []) == "case \"$$(defaults read 'it'\\''s' 'a b' 2>/dev/null)\" in ''|'1') defaults write 'it'\\''s' 'a b' '-array' 'one' '$$HOME; rm' ;; esac\nkillall 'A'\\''B' 2>/dev/null\n"
+}
+
+/// Runs a script in a shell whose `defaults` says `now` to every question. What it was told to do.
+fn done_by_shell(script: str, now: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "defaults() { if [ \"$$1\" = read ]; then printf %s '$now'; else echo \"$$*\"; fi; }\n$script")
+    let got = std.sys.run_bytes(cmd, 0) catch { _ => return "no shell" }
+    std.text.from_utf8(got.stdout) catch { _ => "no text" }
+}
+
+@target(os: "linux")
+test "a shell reads the script as it is meant" {
+    provide { std.sys.SystemProcess } {
+        let odd = Held { wish: Wish { id: "x", domain: "it's", key: "a b", value: .Flag { on: true } }, original: .Some(.Words { texts: ["one", "$$HOME; ls"] }) }
+        let script = undo_script([odd], [])
+        assert done_by_shell(script, "1") == "write it's a b -array one $$HOME; ls\n"
+        assert done_by_shell(script, "") == "write it's a b -array one $$HOME; ls\n"
+        assert done_by_shell(script, "0") == "" && done_by_shell(script, "YES") == ""
+        let plain = undo_script([Held { wish: drag(), original: .None }], [])
+        assert done_by_shell(plain, "-1") == "delete NSGlobalDomain Delay\n" && done_by_shell(plain, "42") == ""
+    }
 }

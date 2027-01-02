@@ -51,14 +51,42 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World
 /// corner. For a feature that takes the files dropped on its own tab.
 pub fn State.tab_at(s: State, p: prefs.Table, w: world.World) -> Option<(Win, place.Rect)> {
     if !s.hidden && s.front(w) is .Some(id) && display_of(id, p, w) is .Some(d) {
-        let g = geometry(d, p)
-        let (r, at) = (g.shape(d.frame, .Open, activity(w)), g.window(d.frame))
-        let over = g.top() + g.bar() + BAR_GAP
-        return .Some((.Panel(id), place.Rect { x: r.x - at.x + INSET, y: at.far() - r.far() + over, w: r.w - INSET * 2.0, h: r.h - over - INSET }))
+        return .Some((.Panel(id), tab_on(d, p, w)))
     }
-    if !s.detached { return .None }
+    if s.detached { .Some((.Loose, tab_loose())) } else { .None }
+}
+
+fn tab_on(d: place.Display, p: prefs.Table, w: world.World) -> place.Rect {
+    let g = geometry(d, p)
+    let (r, at) = (g.shape(d.frame, .Open, activity(w)), g.window(d.frame))
+    let over = g.top() + g.bar() + BAR_GAP
+    place.Rect { x: r.x - at.x + INSET, y: at.far() - r.far() + over, w: r.w - INSET * 2.0, h: r.h - over - INSET }
+}
+
+fn tab_loose() -> place.Rect {
     let over = LOOSE_TOP.to_f64() + TOOLBAR + BAR_GAP
-    .Some((.Loose, place.Rect { x: INSET, y: over, w: LOOSE.w.to_f64() - INSET * 2.0, h: LOOSE.h.to_f64() - over - INSET }))
+    place.Rect { x: INSET, y: over, w: LOOSE.w.to_f64() - INSET * 2.0, h: LOOSE.h.to_f64() - over - INSET }
+}
+
+/// The tile that takes files let go at this place of a window, counted from its upper left corner.
+pub fn State.taker(s: State, win: Win, x: f64, y: f64, p: prefs.Table, w: world.World) -> Option<layout.Tile> {
+    if s.editing || s.tab.or_first(p) != .Home { return .None }
+    let r = match win {
+        .Panel(id) => if s.is_open(id) && display_of(id, p, w) is .Some(d) { tab_on(d, p, w) } else { return .None }
+        .Loose => tab_loose()
+    }
+    if x < r.x || x >= r.x + r.w || y < r.y || y >= r.y + TILE { return .None }
+    let left = x - r.x + s.slid.clamp(0.0, slack(s.tiles, r.w))
+    for one in s.tiles {
+        let wide = one.width(TILE)
+        if left < 0.0 { return .None }
+        if left < wide {
+            let takes = match one.kind { .Trash | .Shelf | .AppGroup => true, .App => one.path is .Some(_), _ => false }
+            return if takes { .Some(one.clone()) } else { .None }
+        }
+        left -= wide + SPACING
+    }
+    .None
 }
 
 /// The open panel a person works in: the one on the display with the pointer, or else the last opened.

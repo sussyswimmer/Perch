@@ -203,6 +203,8 @@ test "a question typed in the launcher goes to the assistant with the commands a
         s.say(.Palette(.Perform(row.clone())))
         assert s.assistant.chat.turns.len() == 1 && s.beside().chat.asked && s.palette.chatting
         assert s.asks.any({ a => a is .Assistant(.Send { request, .. }) && request.body.contains("why is the sky blue") })
+        // The end of the conversation is brought into sight, in the box the app looks for.
+        assert s.asks.contains(.Assistant(.ScrollToEnd)) && s.has_box(.Launcher(.Launcher), palette.WIDE, palette.HIGH, assistant.chat_id(palette.chat_room()))
         // Put away and opened again it starts anew.
         s.say(.Run("launcher"))
         s.say(.Run("launcher"))

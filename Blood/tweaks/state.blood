@@ -46,6 +46,8 @@ pub struct State {
     /// The windows that have their level and their Spaces.
     pub dressed: Vec<Win> = []
     pub extension: Extension = Extension.Unknown
+    /// Whether this macOS lets Perch switch Bluetooth. Looked at when the page with its switch shows.
+    pub bluetooth: bool = true
     pub caps: Caps = Caps {}
     /// The apps whose ids are in the lists of the settings.
     pub apps: Vec<Named> = []
@@ -86,6 +88,7 @@ pub enum Msg {
     /// The settings show another page. An empty name when they closed.
     PaneShown { pane: str }
     Names(Vec<Named>)
+    Bluetooth(bool)
     Dressed(Win)
 
     SignShown { text: str, seconds: f64 }
@@ -207,6 +210,7 @@ pub enum Work {
 @derive(Eq, Show)
 pub enum Choice { Sideways, Super, Fingers, Terminal, Player, Leaving { id: str } }
 
+@derive(Eq, Show)
 pub enum Ask {
     Shared(world.Ask)
     Menu(Vec<film.Entry<Msg>>)
@@ -218,6 +222,8 @@ pub enum Ask {
     /// A panel for an app, a file or a folder. The answer is `Chosen`.
     Choose(Choosing)
     HidePointer
+    /// Whether this macOS lets Perch switch Bluetooth. The answer is `Bluetooth`.
+    SeeBluetooth
     /// The hot keys of Perch with this combination. The answer is `Own`.
     WhoHas { serial: i64, combo: launcher.Combo }
 }
@@ -244,7 +250,7 @@ fn wants_access(p: prefs.Table) -> bool {
     for flag in [
         prefs.FINDER_CUT, prefs.FINDER_RETURN_OPENS, prefs.FINDER_DELETE_TRASH, prefs.FINDER_DELETE_BACK, prefs.FINDER_ESC_UP, prefs.FINDER_PASTE_AS_FILE
         prefs.FINDER_MIDDLE_CLICK, prefs.FINDER_QUIT_CLOSES, prefs.APPS_SAFARI_DELETE_NAV, prefs.APPS_DMG_LICENSE, prefs.NOTIFY_HIDE_SHORTCUTS_BANNERS
-        prefs.FILES_AIRDROP_TARGET, prefs.WINDOWS_FOCUS_FOLLOWS, prefs.SOUND_MEDIA_TARGET, prefs.SOUND_MUTE_TYPING, prefs.MOUSE_TRACKPAD_MIDDLE
+        prefs.FILES_AIRDROP_TARGET, prefs.WINDOWS_FOCUS_FOLLOWS, prefs.SOUND_MEDIA_TARGET, prefs.SOUND_MUSIC_BLOCK, prefs.SOUND_MUTE_TYPING, prefs.MOUSE_TRACKPAD_MIDDLE
     ] { if p.flag(flag) { return true } }
     input_is_on(p) || wants_windows(p)
 }

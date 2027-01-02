@@ -222,6 +222,14 @@ test "the pads of the old Scratchpad become sheets once" {
         let all = told(mut s, .Adopted(.Adopted { sheets: [Sheet.new("old pad", NOW - 9000.0)], kept: .None }), NOW + 1.5)
         assert saves(all) == 1 && saved_text(all).contains("old pad") && saved_text(all).contains("typed meanwhile")
         assert !told(mut s, .News(.Settings), NOW + 2.0).any({ one => one is .Adopt { .. } })
+        // Quitting before the answer is there: both are kept.
+        let s = State {}
+        let mine = Sheet.new("mine", NOW - 9000.0)
+        let _ = told(mut s, .Loaded { sheets: [mine.clone()], safe: true })
+        let _ = told(mut s, .Show)
+        let _ = typed(mut s, "typed meanwhile")
+        let all = told(mut s, .News(.Quitting), NOW + 0.1)
+        assert saves(all) == 0 && all.any({ one => one is .SaveBeside { sheets, handed } && handed == [mine.id.clone()] && sheets.any({ s => s.text().contains("typed meanwhile") }) })
         // Not while the Calculator is off.
         let s = State {}
         assert !told_with(mut s, .Loaded { sheets: [], safe: true }, off(), world_at(NOW)).any({ one => one is .Adopt { .. } })

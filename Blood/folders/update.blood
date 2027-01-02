@@ -118,10 +118,10 @@ priv fn State.ask_names(s: State, w: world.World, mut out: Vec<Ask>) {
     if !unknown.is_empty() { out.push(.Name(move unknown)) }
 }
 
-/// Where a tile is on the screen: on the bar, where the notch says, or else around the pointer that has
+/// Where a tile is on the screen: on its bar, where the notch says, or else around the pointer that has
 /// just clicked it.
 priv fn State.spot(s: State, t: layout.Tile, side: f64, w: world.World) -> place.Rect {
-    if w.bar.spot(t.id) is .Some(one) { return one.rect }
+    if w.spot(t.id) is .Some(one) { return one.rect }
     if s.places.find({ one => one.id == t.id }) is .Some(one) { return one.rect }
     place.Rect { x: w.pointer.x - side / 2.0, y: w.pointer.y - side / 2.0, w: side, h: side }
 }
@@ -133,7 +133,7 @@ priv fn State.tap(mut s: State, t: layout.Tile, side: f64, radius: f64, p: prefs
         .Shortcuts => out.push(.Menu(shortcuts_menu(p)))
         .Shelf => {
             let (wide, high) = shelf_size(shelf(p).len())
-            let by: world.Anchor = if w.bar.spot(t.id) is .Some(_) { .Spot(t.id.clone()) } else { .At(s.spot(t, side, w)) }
+            let by: world.Anchor = if w.spot(t.id) is .Some(_) { .Spot(t.id.clone()) } else { .At(s.spot(t, side, w)) }
             out.push(.Shared(.Popover { name: SHELF_POPOVER, by: move by, w: wide, h: high }))
         }
         .Folder | .Downloads => if p.flag(prefs.WINDOWS_DOCK_FOLDER_REVEAL) {
@@ -151,7 +151,7 @@ priv fn State.toggle(mut s: State, t: layout.Tile, side: f64, radius: f64, w: wo
     if same { s.close(w, mut out) } else {
         for f in mut s.fresh { if f.id == t.id { f.count = 0 } }
         s.rename(w, mut out)
-        s.grow(Sheet { id: t.id.clone(), source: move source, display: place.Rect {}, origin: s.spot(t, side, w), above: w.bar.spot(t.id) is .Some(_), radius }, w, mut out)
+        s.grow(Sheet { id: t.id.clone(), source: move source, display: place.Rect {}, origin: s.spot(t, side, w), above: w.spot(t.id) is .Some(_), radius }, w, mut out)
     }
     s.tapped = Click { path: t.id.clone(), at: w.now() }
 }

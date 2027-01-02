@@ -118,9 +118,9 @@ test "the keys for screenshots come with the tool, and a new one is kept" {
 test "the keys of the tools are those of the Swift app, and each waits for its switch" {
     provide { Counting } {
         let s = with_tiles([])
-        assert tool_key(s.prefs, "color") is .Some(c) && c.code == 8 && c.mods == CTRL_OPT_CMD
-        assert tool_key(s.prefs, "tally") is .Some(c) && c.code == 40 && c.mods == CTRL_OPT_CMD
-        assert tool_key(s.prefs, "camera") is .None
+        assert toolbox.combo(s.prefs, "color") is .Some(c) && c.code == 8 && c.mods == CTRL_OPT_CMD
+        assert toolbox.combo(s.prefs, "tally") is .Some(c) && c.code == 40 && c.mods == CTRL_OPT_CMD
+        assert toolbox.combo(s.prefs, "camera") is .None
         s.say(.Set(prefs.turn(prefs.TOOLS_COLOR_KEY, true)))
         s.say(.Set(prefs.turn(prefs.TOOLS_TALLY_KEY, true)))
         assert s.told.tool_keys.any({ k => k.id == "tool.color" && k.title == "Pick a Color" }) && s.told.tool_keys.any({ k => k.id == "tool.tally" && k.title == "Calculator" })

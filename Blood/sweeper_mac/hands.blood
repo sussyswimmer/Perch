@@ -32,6 +32,9 @@ pub struct Hands {
     drops: Option<mac_menus.DropSpot> = Option.None
     /// The flags of the scan under way, one for each of its jobs.
     halts: Vec<mac.Halt> = []
+    /// Those of the last look at the apps, and of the moves. Only the end of Perch raises them.
+    reads: Vec<mac.Halt> = []
+    moves: Vec<mac.Halt> = []
     /// The pictures that are being made, those that are there, and those that could not be made.
     asked: Vec<Wanted> = []
     boxes: Vec<Box> = []
@@ -61,7 +64,7 @@ pub fn take(mut h: Hands, ask: sweeper.Ask, _s: sweeper.State, _p: prefs.Table, 
         .Shared(_) | .Menu(_) | .Question(_) => {}
         .Do(order) => out.jobs.push(.Errand { order: order.clone(), halt: h.flag_for(order.errand) })
         .Long(order) => out.long.push(.Errand { order: order.clone(), halt: h.flag_for(order.errand) })
-        .Halt => h.stop_scan()
+        .Halt => stop(mut h.halts)
         .Front => { mac_menus.activate_perch(); h.waits = true }
         .Carry => { let _ = mac_menus.carry_window(h.host) }
     }
@@ -76,7 +79,9 @@ pub fn note(mut h: Hands, n: mac.Note, s: sweeper.State, _w: world.World, _door:
 }
 
 pub fn end(mut h: Hands, _s: sweeper.State) needs { Loop } {
-    h.stop_scan()
+    stop(mut h.halts)
+    stop(mut h.reads)
+    stop(mut h.moves)
     h.end_drops()
 }
 
@@ -138,23 +143,27 @@ priv fn Hands.hear_drag(mut h: Hands, d: mac_menus.Drag, s: sweeper.State, mut o
 
 // --- The scan -------------------------------------------------------------------------------------
 
-/// A flag for a job of the scan. A new scan begins with the list of the apps, and no job of an older one
-/// is waited for then.
+/// A flag for a job that can take long. A new scan begins with the list of the apps, and no job of an older
+/// one is waited for then. Those of the moves are too few to be given back before the end.
 fn Hands.flag_for(mut h: Hands, errand: sweeper.Errand) -> Option<mac.Halt> {
-    match errand {
-        .Index { .. } => h.stop_scan()
-        .Rule { .. } => {}
-        _ => return .None
-    }
     let flag = mac.Halt.new()
-    h.halts.push(flag)
+    // One that could not be made reads as raised, and the job would never begin.
+    if flag.is_raised() { return .None }
+    match errand {
+        .Index { .. } => { stop(mut h.halts); h.halts.push(flag) }
+        .Rule { .. } => h.halts.push(flag)
+        .Apps { .. } => { stop(mut h.reads); h.reads.push(flag) }
+        .Orphans { .. } | .Sizes { .. } => h.reads.push(flag)
+        .Move { .. } | .MoveApp { .. } | .MoveOrphans { .. } | .Act { .. } | .Zap { .. } | .Upgrade { .. } => h.moves.push(flag)
+        _ => { flag.raise(); return .None }
+    }
     .Some(flag)
 }
 
-/// Raises the flags of all jobs. Of those that are over it only frees them.
-fn Hands.stop_scan(mut h: Hands) {
-    for flag in h.halts { flag.raise() }
-    h.halts = []
+/// Raises the flags of these jobs. Of those that are over it only frees them.
+fn stop(mut flags: Vec<mac.Halt>) {
+    for flag in flags { flag.raise() }
+    flags = []
 }
 
 // --- Pictures ------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
     if !s.is_quiet(msg) { s.redraw = true }
     else if msg is .Dictate(.Beat) | .Dictate(.Loud(_)) { for d in s.world.displays { s.stirred.push(.Dictate(.Pill(d.id))) } }
     else if msg is .Hand(.Beat) | .Hand(.Loud(_)) { s.stirred.push(.Hand(.Box)) }
+    else if msg is .Tweaks(.Look) { s.stirred.push(.Tweaks(.Sign)) }
     else if msg is .Shots(.Rowed { .. }) { s.stirred.push(.Shots(.Bar)) }
     else if msg is .Carrier(.Tick) | .Carrier(.Frame { .. }) { s.stirred.push(.Settings(.Window)) }
     let mixer: Option<players.Mixer> = if msg is .Players(.Look) || msg is .Players(.Heard(_)) { .Some(s.players.mix.clone()) } else { .None }
@@ -34,7 +35,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
         .Paper(m) => s.to_paper(move m)
         .Windowing(m) => s.to_windowing(move m)
         .Hand(m) => s.to_hand(move m)
-        .News(news) => s.hear(news)
+        .Tweaks(m) => s.to_tweaks(move m)
+        .Toolbox(m) => s.to_toolbox(move m)
+        .Sweeper(m) => s.to_sweeper(move m)
+        .Berth(m) => s.to_berth(move m)
+        .Welcome(m) => s.to_welcome(move m)
+        .News(news) => { if news is .Quitting { s.ends = true }; s.hear(news) }
         .Set(change) => s.prefs.apply(move change)
         .Run(id) => s.run(id)
         .Link(address) => if music.is_spotify_link(address) { s.to_music(.Link { address: move address }) } else { s.to_clocks(.Link(move address)) }
@@ -57,8 +63,15 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
         if set || told || moved || s.stale { s.redraw = true }
         if s.stale { s.stale = false; s.hear(.Facts) } else if !set && !told && !moved { break }
     }
+    if s.ends { s.asks.retain({ ask => !ask.waits() }) }
     if mixer is .Some(was) && was != s.players.mix { s.redraw = true }
     if s.redraw { s.turns += 1 }
+}
+
+/// True for what stands on the screen until the person answers it, and holds up everything else meanwhile.
+fn Ask.waits(a: Ask) -> bool {
+    a is .Question(_) | .Menu(_) | .MenuIn { .. } | .Dock(.AskLink { .. }) | .Dock(.ChooseApp { .. }) | .Library(.AskLink { .. }) | .Assistant(.Confirm { .. })
+        | .Paper(.Question(_)) | .Clips(.NameFolder) | .Palette(.Act(.AskForAccess { .. }))
 }
 
 /// The looks that come again and again, also while every window is closed. They ask the Mac something and
@@ -66,7 +79,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { layou
 /// does change says so by itself.
 fn State.is_quiet(s: State, msg: Msg) -> bool {
     match msg {
-        .Pointer { .. } | .Woken | .LookAtApps | .Settings(.LookAtKeys) | .Players(.Look) | .Players(.Heard(_)) => true
+        .Pointer { .. } | .Woken | .LookAtApps | .Settings(.LookAtKeys) | .Players(.Look) | .Players(.Heard(_)) | .Players(.MediaKey) => true
         // The ages in its lists and its notices change with the time alone, and only while it shows.
         .Palette(.Tick) | .Palette(.Tool(.Board(_))) => !s.palette.shown
         .Clips(m) => s.clips.is_quiet(m, s.world)
@@ -91,6 +104,16 @@ fn State.is_quiet(s: State, msg: Msg) -> bool {
         .Hand(.LookDeaf) | .Hand(.Look) => true
         .Hand(.Stand(now)) => now == s.hand.stand
         .Hand(.Deaf(deaf)) => deaf == s.hand.deaf
+        // Word of Finder and of the folder for downloads, and the looks for apps nobody used. What comes of
+        // them is a job or a notice. The bar in the sign grows by itself.
+        .Tweaks(.Look) | .Tweaks(.LookUnused) | .Tweaks(.LookDownloads) | .Tweaks(.LookFinder) | .Tweaks(.InUse { .. }) => true
+        .Tweaks(.Listed(_)) | .Tweaks(.FinderNews) | .Tweaks(.FinderWindows(_)) => true
+        .Tweaks(.Extension(now)) => now == s.tweaks.extension
+        .Tweaks(.May(may)) => may == s.tweaks.may
+        // The weekly look for updates of the apps. What it finds is a notice.
+        .Sweeper(.WeeklyTick) | .Sweeper(.WeeklyRead { .. }) => s.sweeper.is_quiet()
+        // They ask the server and GitHub. What comes of it is a message of its own.
+        .Welcome(.Hour) | .Welcome(.FirstLook) | .Welcome(.StillOpening) => true
         _ => false
     }
 }
@@ -128,6 +151,10 @@ fn State.hear(mut s: State, news: world.News) needs { layout.Ids } {
     s.to_paper(.News(news))
     s.to_windowing(.News(news))
     s.to_hand(.News(news))
+    s.to_tweaks(.News(news))
+    s.to_sweeper(.News(news))
+    s.to_berth(.News(news))
+    s.to_welcome(.News(news))
 }
 
 priv fn State.hear_apps(mut s: State) needs { layout.Ids } {
@@ -142,6 +169,7 @@ priv fn State.hear_screens(mut s: State) needs { layout.Ids } {
 }
 
 fn State.to_dock(mut s: State, move m: dock.Msg) needs { layout.Ids } {
+    if s.panel_takes(m) { return }
     // What floats over the bar belongs to the Space that goes, or is in the way of the app that comes.
     if m is .Select(_) { s.to_hover(.CloseCard) } else if m is .Open { .. } { s.to_hover(.ClosePreview) }
     let menu_of = if m is .Menu { id } { id.clone() } else { "" }

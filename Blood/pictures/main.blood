@@ -196,7 +196,10 @@ fn run(dir: str) -> u8 needs { ui.WindowHost, layout.Ids } {
     let taken = captures(dir)
     let worked_out = sums(dir)
     let reached = reaches(dir)
-    if all && more && over && open && own && notch && rest && launcher && held && taken && worked_out && reached { 0 } else { 1 }
+    let tools = tooled(dir)
+    let clean = cleaned(dir)
+    let started = arrivals(dir)
+    if all && more && over && open && own && notch && rest && launcher && held && taken && worked_out && reached && tools && clean && started { 0 } else { 1 }
 }
 
 pub fn main() -> u8 { provide { ui.WindowHost, std.sys.Random = std.sys.Random.Live, layout.Ids = layout.Ids.Live } { run(".") } }

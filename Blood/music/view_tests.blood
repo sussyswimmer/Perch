@@ -85,11 +85,25 @@ priv fn titles(menu: Vec<film.Entry<Msg>>) -> Vec<str> {
 test "the lists of the settings mark what is saved" {
     let p = prefs.Table.new()
     for l in [List.Tile, List.Card, List.Floating, List.Player] { assert l.menu(p).len() == l.options().len() }
+    // Nobody chose yet: the tile wears the color of the cover, unless an early version was told not to.
+    assert List.Tile.chosen(p) == 1
+    p.apply(prefs.turn(prefs.MUSIC_TINT, false))
     assert List.Tile.chosen(p) == 0
     p.apply(prefs.word(prefs.MUSIC_STYLE, "dark"))
     assert List.Tile.chosen(p) == 2
     p.apply(prefs.word(prefs.MUSIC_STYLE, "no such style"))
     assert List.Tile.chosen(p) == 0
+}
+
+test "the tile wears the color of the cover until somebody chooses otherwise" {
+    let p = prefs.Table.new()
+    let s = State {}
+    s.media.loaded = true
+    s.media.tint = .Some(layout.Rgb { r: 0.8, g: 0.2, b: 0.2 })
+    let t = film.Tile.new(layout.palette("Dark"), 56.0)
+    assert s.paint_of(t, p).1
+    p.apply(prefs.word(prefs.MUSIC_STYLE, "plain"))
+    assert !s.paint_of(t, p).1
 }
 
 test "the popovers grow with the queue" {

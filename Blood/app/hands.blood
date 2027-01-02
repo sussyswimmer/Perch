@@ -24,6 +24,10 @@ struct Hands {
     paper: paper_mac.Hands
     windowing: windowing_mac.Hands
     hand: hand_mac.Hands
+    tweaks: tweaks_mac.Hands
+    sweeper: sweeper_mac.Hands
+    welcome: welcome_mac.Hands
+    berth: berth_mac.Hands
 }
 
 /// What passes between the features' halves and the app: messages, jobs, and whether someone waits
@@ -53,6 +57,11 @@ struct Round {
     paper: mac.Out<paper.Msg, paper_mac.Job> = mac.Out.new()
     windowing: mac.Out<windowing.Msg, windowing_mac.Job> = mac.Out.new()
     hand: mac.Out<hand.Msg, hand_mac.Job> = mac.Out.new()
+    tweaks: mac.Out<tweaks.Msg, tweaks_mac.Job> = mac.Out.new()
+    sweeper: mac.Out<sweeper.Msg, sweeper_mac.Job> = mac.Out.new()
+    welcome: mac.Out<welcome.Msg, welcome_mac.Job> = mac.Out.new()
+    /// It gives the workers nothing to do.
+    berth: mac.Out<berth.Msg, ()> = mac.Out.new()
 }
 
 fn door(area: u32, box: mac.Inbox) -> mac.Door { mac.Door { box, area } }
@@ -90,6 +99,10 @@ fn Hands.start(s: core.State, box: mac.Inbox, turn: mac.Turn, lanes: Lanes, mut 
         paper: paper_mac.start(s.prefs, s.world, door(core.PAPER, box), mut round.paper)
         windowing: windowing_mac.start(s.prefs, s.world, door(core.WINDOWING, box), mut round.windowing)
         hand: hand_mac.start(s.prefs, s.world, door(core.HAND, box), turn, mut round.hand)
+        tweaks: tweaks_mac.start(s.prefs, s.world, door(core.TWEAKS, box), mut round.tweaks)
+        sweeper: sweeper_mac.start(s.prefs, s.world, door(core.SWEEPER, box), mut round.sweeper)
+        welcome: welcome_mac.start(s.prefs, s.world, door(core.WELCOME, box), mut round.welcome)
+        berth: berth_mac.start(s.prefs, s.world, door(core.BERTH, box), mut round.berth)
     }
     round.pass_on(lanes)
     hands
@@ -120,6 +133,10 @@ fn Hands.keep(mut h: Hands, s: core.State, r: runner.Runner<core.Win, core.Msg>,
     paper_mac.keep(mut h.paper, s.paper, s.prefs, s.world, door(core.PAPER, box), { w => handle_of(r, .Paper(w)) }, mut round.paper)
     windowing_mac.keep(mut h.windowing, s.windowing, s.prefs, s.world, door(core.WINDOWING, box), { w => handle_of(r, .Windowing(w)) }, mut round.windowing)
     hand_mac.keep(mut h.hand, s.hand, s.prefs, s.world, door(core.HAND, box), { w => handle_of(r, .Hand(w)) }, passage, mut round.hand)
+    tweaks_mac.keep(mut h.tweaks, s.tweaks, s.prefs, s.world, door(core.TWEAKS, box), { w => handle_of(r, .Tweaks(w)) }, mut round.tweaks)
+    sweeper_mac.keep(mut h.sweeper, s.sweeper, s.prefs, s.world, door(core.SWEEPER, box), { w => handle_of(r, .Sweeper(w)) }, mut round.sweeper)
+    welcome_mac.keep(mut h.welcome, s.welcome, s.prefs, s.world, door(core.WELCOME, box), { w => handle_of(r, .Welcome(w)) }, mut round.welcome)
+    berth_mac.keep(mut h.berth, s.berth, s.dock, s.prefs, door(core.BERTH, box), { w => handle_of(r, .Berth(w)) }, passage, mut round.berth)
     round.pass_on(lanes)
 }
 
@@ -153,6 +170,15 @@ fn Hands.take(mut h: Hands, ask: core.Ask, s: core.State, r: runner.Runner<core.
         .Paper(one) => paper_mac.take(mut h.paper, one, s.paper, s.prefs, s.world, door(core.PAPER, box), { w => handle_of(r, .Paper(w)) }, mut round.paper)
         .Windowing(one) => windowing_mac.take(mut h.windowing, one, s.windowing, s.prefs, s.world, door(core.WINDOWING, box), { w => handle_of(r, .Windowing(w)) }, mut round.windowing)
         .Hand(one) => hand_mac.take(mut h.hand, one, s.hand, s.prefs, s.world, door(core.HAND, box), mut round.hand)
+        .Tweaks(one) => tweaks_mac.take(mut h.tweaks, one, s.tweaks, s.prefs, s.world, door(core.TWEAKS, box), { w => handle_of(r, .Tweaks(w)) }, mut round.tweaks)
+        .Sweeper(one) => sweeper_mac.take(mut h.sweeper, one, s.sweeper, s.prefs, s.world, door(core.SWEEPER, box), { w => handle_of(r, .Sweeper(w)) }, mut round.sweeper)
+        // The loop ends this copy. When the new one takes over at once, the helper must not put the Dock back meanwhile.
+        .Welcome(.Leave { keeps_dock }) => {
+            if keeps_dock { mac_windows.SystemDock.leave_hidden() }
+            return false
+        }
+        .Welcome(one) => welcome_mac.take(mut h.welcome, one, s.welcome, s.prefs, s.world, door(core.WELCOME, box), { w => handle_of(r, .Welcome(w)) }, mut round.welcome)
+        .Berth(one) => berth_mac.take(mut h.berth, one, s.berth, door(core.BERTH, box))
         // The panel opens under the icon, whose place only its own half knows.
         .ShowPage { tab, page } => {
             round.heard.push(.Library(library_mac.show_tab(h.library, tab, s.world)))
@@ -172,11 +198,18 @@ fn Hands.take(mut h: Hands, ask: core.Ask, s: core.State, r: runner.Runner<core.
 
 /// A note with a feature's number on it, or one that several of them wait for. False when it belongs to none.
 fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: Lanes, mut round: Round) -> bool needs { Loop } {
+    if mac_input.heard(n) is .Some(_) {
+        // These two sort by themselves what of the keys and the mouse is for them, also what was pressed in a
+        // field of the other, and a hot key.
+        windowing_mac.note(mut h.windowing, n, s.windowing, s.world, door(core.WINDOWING, box), mut round.windowing)
+        tweaks_mac.note(mut h.tweaks, n, s.tweaks, s.prefs, s.world, door(core.TWEAKS, box), mut round.tweaks)
+        // A press of a media key may open Music, which the players keep shut.
+        if mac_input.heard(n) is .Some(.MediaSeen { .. }) { round.heard.push(.Players(.MediaKey)) }
+    }
     if is_for_all(n) {
         switcher_mac.note(mut h.switcher, n, s.switcher, s.world, door(core.SWITCHER, box), mut round.switcher)
         dictate_mac.note(mut h.dictate, n, s.dictate, s.world, door(core.DICTATE, box), mut round.dictate)
         clips_mac.note(mut h.clips, n, s.clips, s.world, door(core.CLIPS, box), mut round.clips)
-        windowing_mac.note(mut h.windowing, n, s.windowing, s.world, door(core.WINDOWING, box), mut round.windowing)
         hand_mac.note(mut h.hand, n, s.hand, s.world, door(core.HAND, box), mut round.hand)
         round.pass_on(lanes)
         return true
@@ -191,7 +224,7 @@ fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: L
         core.CLOCKS => clocks_mac.note(mut h.clocks, n, s.clocks, s.prefs, s.world, door(core.CLOCKS, box), mut round.clocks)
         core.OUTSIDE => outside_mac.note(mut h.outside, n, s.outside, s.world, door(core.OUTSIDE, box), mut round.outside)
         core.MUSIC => music_mac.note(mut h.music, n, s.music, s.world, door(core.MUSIC, box), mut round.music)
-        core.NOTCH => notch_mac.note(mut h.notch, n, s.notch, s.world, door(core.NOTCH, box), mut round.notch)
+        core.NOTCH => notch_mac.note(mut h.notch, n, s.notch, s.prefs, s.world, door(core.NOTCH, box), mut round.notch)
         core.TRAYS => trays_mac.note(mut h.trays, n, s.trays, s.world, door(core.TRAYS, box), mut round.trays)
         core.CLIPS => clips_mac.note(mut h.clips, n, s.clips, s.world, door(core.CLIPS, box), mut round.clips)
         core.PLAYERS => players_mac.note(mut h.players, n, s.players, s.world, door(core.PLAYERS, box), mut round.players)
@@ -202,8 +235,12 @@ fn Hands.note(mut h: Hands, n: mac.Note, s: core.State, box: mac.Inbox, lanes: L
         core.CARRIER => carrier_mac.note(mut h.carrier, n, s.carrier, s.world, door(core.CARRIER, box), mut round.carrier)
         core.SHOTS => shots_mac.note(mut h.shots, n, s.shots, s.world, door(core.SHOTS, box), mut round.shots)
         core.PAPER => paper_mac.note(mut h.paper, n, s.paper, s.world, door(core.PAPER, box), mut round.paper)
-        core.WINDOWING => windowing_mac.note(mut h.windowing, n, s.windowing, s.world, door(core.WINDOWING, box), mut round.windowing)
+        core.WINDOWING => if mac_input.heard(n) is .None { windowing_mac.note(mut h.windowing, n, s.windowing, s.world, door(core.WINDOWING, box), mut round.windowing) }
         core.HAND => hand_mac.note(mut h.hand, n, s.hand, s.world, door(core.HAND, box), mut round.hand)
+        core.TWEAKS => if mac_input.heard(n) is .None { tweaks_mac.note(mut h.tweaks, n, s.tweaks, s.prefs, s.world, door(core.TWEAKS, box), mut round.tweaks) }
+        core.SWEEPER => sweeper_mac.note(mut h.sweeper, n, s.sweeper, s.world, door(core.SWEEPER, box), mut round.sweeper)
+        core.WELCOME => welcome_mac.note(mut h.welcome, n, s.welcome, s.world, door(core.WELCOME, box), mut round.welcome)
+        core.BERTH => berth_mac.note(mut h.berth, n, mut round.berth)
         _ => return false
     }
     round.pass_on(lanes)
@@ -215,6 +252,11 @@ fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
     switcher_mac.end(mut h.switcher, s.switcher)
     dictate_mac.end(mut h.dictate, s.dictate)
     windowing_mac.end(mut h.windowing, s.windowing)
+    // It gives back what it changed of macOS and of other apps.
+    tweaks_mac.end(mut h.tweaks, s.tweaks)
+    sweeper_mac.end(mut h.sweeper, s.sweeper)
+    // The film lies over everything too, and a download stops.
+    welcome_mac.end(mut h.welcome, s.welcome)
     // A request lets go of the mouse and the keys first, for which it gets up to two seconds.
     hand_mac.end(mut h.hand, s.hand)
     // The covers lie over everything and have the keys.
@@ -235,6 +277,7 @@ fn Hands.end(mut h: Hands, s: core.State) needs { Loop } {
     palette_mac.end(mut h.palette, s.palette)
     carrier_mac.end(mut h.carrier, s.carrier)
     paper_mac.end(mut h.paper, s.paper)
+    berth_mac.end(mut h.berth)
     // Last, because it takes up to a second when something is being recorded.
     trays_mac.end(mut h.trays, s.trays)
 }
@@ -265,7 +308,7 @@ fn area_of(n: mac.Note) -> u32 {
 }
 
 /// Sends what the features' halves want on its way.
-priv fn Round.pass_on(mut round: Round, lanes: Lanes) {
+fn Round.pass_on(mut round: Round, lanes: Lanes) {
     passed(mut round.notes, core.NOTES, lanes, mut round.heard, mut round.again, { move m => .Notes(move m) }, { move j => .Notes(move j) })
     passed(mut round.folders, core.FOLDERS, lanes, mut round.heard, mut round.again, { move m => .Folders(move m) }, { move j => .Folders(move j) })
     passed(mut round.hover, core.HOVER, lanes, mut round.heard, mut round.again, { move m => .Hover(move m) }, { move j => .Hover(move j) })
@@ -288,6 +331,12 @@ priv fn Round.pass_on(mut round: Round, lanes: Lanes) {
     passed(mut round.paper, core.PAPER, lanes, mut round.heard, mut round.again, { move m => .Paper(move m) }, { move j => .Paper(move j) })
     passed(mut round.windowing, core.WINDOWING, lanes, mut round.heard, mut round.again, { move m => .Windowing(move m) }, { move j => .Windowing(move j) })
     passed(mut round.hand, core.HAND, lanes, mut round.heard, mut round.again, { move m => .Hand(move m) }, { move j => .Hand(move j) })
+    passed(mut round.tweaks, core.TWEAKS, lanes, mut round.heard, mut round.again, { move m => .Tweaks(move m) }, { move j => .Tweaks(move j) })
+    passed(mut round.sweeper, core.SWEEPER, lanes, mut round.heard, mut round.again, { move m => .Sweeper(move m) }, { move j => .Sweeper(move j) })
+    passed(mut round.welcome, core.WELCOME, lanes, mut round.heard, mut round.again, { move m => .Welcome(move m) }, { move j => .Welcome(move j) })
+    let mac.Out { heard: docks, again, .. } = std.mem.replace(mut round.berth, mac.Out.new())
+    for m in move docks { round.heard.push(.Berth(move m)) }
+    round.again = round.again || again
 }
 
 priv fn passed<M: std.Storable, J: std.Storable>(mut out: mac.Out<M, J>, area: u32, lanes: Lanes, mut heard: Vec<core.Msg>, mut again: bool, msg: |move M| -> core.Msg, job: |move J| -> Job) {

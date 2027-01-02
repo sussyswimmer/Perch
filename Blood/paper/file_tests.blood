@@ -98,6 +98,22 @@ test "two sheets of one name stay two" {
 
 const PADS_TEXT: str = "[{\"id\":\"00000000-0000-0000-0000-0000000000B1\",\"text\":\"10 + 5\\r\\nsum\",\"edited\":50},{\"text\":\"  \\n \",\"edited\":60},7,{\"id\":\"bad\",\"text\":\"second\",\"edited\":50},{\"text\":9}]"
 
+test "quitting while the old pads are taken over keeps them and what was typed meanwhile" {
+    provide { Counting, std.sys.MemFs } {
+        put(PADS, PADS_TEXT)
+        let (mine, gone) = (Sheet.new("mine", FIRST_DAY + 1.0), Sheet.new("thrown away", FIRST_DAY + 2.0))
+        let handed = [mine.id.clone(), gone.id.clone()]
+        assert adopt(DIR, [mine.clone(), gone], FIRST_DAY + 99.0) is .Adopted { .. }
+        // The person wrote on, and threw a sheet away, before the answer was there.
+        mine.lines[0].text = "mine, and more"
+        assert save_beside(DIR, [mine], handed, FIRST_DAY + 99.0) == .Saved { well: true }
+        let .Some(now) = read(on_disk(FILE), 0.0) else { assert false; return }
+        assert [s.text() for s in now.sheets] == ["mine, and more", "10 + 5\nsum", "second"]
+        // A file that is not there yet takes nothing away.
+        assert save_beside("/elsewhere", now.sheets, [], FIRST_DAY + 99.0) == .Saved { well: true }
+    }
+}
+
 test "old pads become sheets once, and their file is kept" {
     provide { Counting, std.sys.MemFs } {
         assert adopt(DIR, [], FIRST_DAY + 99.0) == .Nothing

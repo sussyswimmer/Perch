@@ -52,6 +52,8 @@ pub fn update(mut s: State, move msg: Msg, p: prefs.Table, w: world.World, mut o
         }
         .Files(on) => { s.files = on; if on { s.look(false, p, w) } }
         .Hide(on) => { s.hidden = on; if on { s.near = .None; s.over_since = 0.0; s.hovering = false; s.dressed = [] } }
+        .Aim { id } => s.aim = move id
+        .Given { id, files } => { s.aim = ""; if s.tile(id) is .Some(t) && !files.is_empty() { out.push(.Given { tile: t, files: move files }) } }
         .Search => { s.shut_all(); out.push(.Shared(.Launcher { page: "", text: "" })) }
         .Settings => { s.shut_all(); out.push(.Shared(.Settings { pane: "notch" })) }
         .Detach => { s.shut_all(); s.detached = true }

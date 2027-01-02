@@ -15,7 +15,7 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner
     // is on. Nobody copies on a Mac that sleeps or is locked.
     if s.on && s.loaded && !w.asleep && !w.locked { sh.every("clips-look", std.time.millis(500), wrap(.Tick)) }
     // macOS tells nobody either when it gives Perch the keys.
-    if s.sight.snippets { sh.every("clips-trust", std.time.millis(2000), wrap(.Tick)) }
+    if s.sight.snippets && !w.asleep { sh.every("clips-trust", std.time.millis(2000), wrap(.Tick)) }
     if s.next_at() is .Some(at) { sh.every("clips-due ${at}", std.time.millis(std.num.max(((at - w.now()) * 1000.0).ceil().to_i64(), 1)), wrap(.Tick)) }
 }
 

@@ -1,0 +1,151 @@
+/// The start, the updates and the license among the other features: what opens, who leads there, what of it
+/// is asked for, and what the other features are told.
+namespace core
+
+priv const DAY: f64 = 86400.0
+
+/// A Perch somebody paid for, before its start was told anything.
+priv fn with_license() -> State needs { layout.Ids } {
+    let s = with_tiles([piece("clock", .DigitalClock)])
+    let now = s.world.now()
+    let receipt = license.Receipt { lic: "L", name: "Zoë", dev: "mac", iat: now - DAY, until: now + 29.0 * DAY }
+    s.welcome = welcome.State.new(license.License { device: "mac", signer: "", receipt: .Some(receipt), key: "typed", checked_at: now }, "1.2")
+    s.prefs.set_number(prefs.UPDATES_CHECKED_AT, now)
+    s
+}
+
+priv fn news_page(version: str) -> updates.Article { updates.Article { version: version.clone(), title: "New in ${version}", folder: "/pages/${version}" } }
+
+/// The same after its start, which is not the first.
+priv fn arrived(move start: welcome.Start) -> State needs { layout.Ids } {
+    let s = with_license()
+    s.prefs.set_flag(welcome.FIRST_RUN_DONE, true)
+    s.say(.News(.Started))
+    s.say(.Welcome(.Ready(move start)))
+    s
+}
+
+priv fn newer() -> updates.Answer {
+    .Newest { release: updates.Release { version: "1.3", notes: "- One", page: "https://example.com/1.3", download: .Some("https://example.com/Perch.zip"), size: 10 } }
+}
+
+priv fn State.library_menu(s: State) -> str { "${library.status_menu(s.library, s.prefs)}" }
+
+test "the first start shows the film and then the first run, which sets up the dock" {
+    provide { Counting } {
+        let s = with_license()
+        s.say(.News(.Started))
+        assert s.takes().contains(.Welcome(.Look))
+        s.say(.Welcome(.Ready(welcome.Start { film: true })))
+        assert s.takes().contains(.Welcome(.PlayFilm)) && !s.wins().any({ w => w is .Welcome(_) | .Settings(_) })
+        s.say(.Welcome(.FilmEnded))
+        assert s.wins().contains(.Welcome(.FirstRun)) && s.prefs.flag(welcome.FIRST_RUN_DONE)
+        let looked = s.dock.layout.space().look
+        s.say(.Welcome(.Choose { id: "Daybreak" }))
+        s.say(.Welcome(.Next))
+        assert s.asks.contains(.Dock(.SaveLayout)) && s.dock.layout.space().look != looked
+        s.say(.Welcome(.Hides { on: true }))
+        assert s.prefs.flag(prefs.AUTOHIDE)
+        s.say(.Welcome(.OpenSettings))
+        assert s.settings.open && !s.wins().any({ w => w is .Welcome(_) })
+    }
+}
+
+test "a start opens the settings, or the page of its version, or nothing at login" {
+    provide { Counting } {
+        assert arrived(welcome.Start {}).settings.open
+        let s = arrived(welcome.Start { at_login: true })
+        assert !s.settings.open && !s.wins().any({ w => w is .Welcome(_) })
+        let s = with_license()
+        s.prefs.set_flag(welcome.FIRST_RUN_DONE, true)
+        s.prefs.set_word(welcome.INSTALLED, "1.2")
+        s.say(.Welcome(.Ready(welcome.Start { pages: [news_page("1.2")] })))
+        assert s.wins().contains(.Welcome(.News)) && !s.settings.open
+    }
+}
+
+test "the menu of the bird leads to the update and to what is new" {
+    provide { Counting } {
+        let s = arrived(welcome.Start { at_login: true, pages: [news_page("1.2")] })
+        assert s.library_menu().contains("Check for Updates…") && s.library_menu().contains("What's New")
+        s.say(.Run("whatsnew"))
+        assert s.wins().contains(.Welcome(.News))
+        s.asks = []
+        s.say(.Run("updates.menu"))
+        assert s.wins().contains(.Welcome(.Update)) && s.takes().contains(.Welcome(.LookForUpdate { asked: true }))
+        s.say(.Welcome(.Latest { answer: newer(), asked: true }))
+        assert s.library_menu().contains("Install Perch 1.3…")
+        // Without pages there is no line for them.
+        let s = arrived(welcome.Start { at_login: true })
+        assert !s.library_menu().contains("What's New")
+    }
+}
+
+test "an update is fetched only when it is asked for, and never by a copy nobody signed" {
+    provide { Counting } {
+        let s = arrived(welcome.Start { at_login: true })
+        s.say(.Welcome(.Latest { answer: newer(), asked: true }))
+        assert !s.asks.any({ a => a is .Welcome(.Install { .. }) })
+        s.say(.Welcome(.Install))
+        assert s.asks.any({ a => a is .Welcome(.Install { .. }) })
+        // This is what the Swift app says too when it was not signed with a team.
+        let why = updates.cannot_install_here("/Applications/Perch.app", true, updates.Own { id: "", version: "1.2" }) ?? ""
+        let s = arrived(welcome.Start { at_login: true, refusal: .Some(why.clone()) })
+        s.say(.Welcome(.Latest { answer: newer(), asked: true }))
+        s.say(.Welcome(.Install))
+        assert !s.asks.any({ a => a is .Welcome(.Install { .. }) })
+        assert s.reads(.Welcome(.Update), 460.0, 420.0, "signed ad-hoc") && why.contains("signed ad-hoc")
+    }
+}
+
+test "the film is in the launcher only where there is one, and plays after the search is gone" {
+    provide { Counting } {
+        let s = with_search()
+        s.prefs.set_flag(welcome.FIRST_RUN_DONE, true)
+        s.looks_for("perch film")
+        assert !s.lists("Play Perch Film")
+        s.say(.Welcome(.Ready(welcome.Start { film: true, at_login: true })))
+        s.looks_for("perch film ")
+        assert s.lists("Play Perch Film")
+        s.asks = []
+        s.say(.Palette(.Key(palette.Key { code: 36, mods: 0 })))
+        s.world.here.now += 1.0
+        s.say(.Palette(.Tick))
+        assert s.takes().contains(.Welcome(.PlayFilm)) && !s.palette.shown
+    }
+}
+
+test "the general page has the update and the license, and its switch stops the daily look" {
+    provide { Counting } {
+        let s = arrived(welcome.Start {})
+        s.say(.Dock(.Settings { pane: "general" }))
+        assert s.reads(.Settings(.Window), 900.0, 2400.0, "Zoë") && s.reads(.Settings(.Window), 900.0, 2400.0, "1.2")
+        assert s.world.owner == Option.Some("Zoë")
+        let waits = s.timers()
+        assert waits.contains("welcome.hour") || waits.any({ one => one.contains("welcome") })
+        s.say(.Set(prefs.turn(prefs.UPDATES_AUTOMATIC, false)))
+        s.world.here.now += 2.0 * DAY
+        s.asks = []
+        s.say(.Welcome(.FirstLook))
+        s.say(.Welcome(.Hour))
+        assert !s.takes().any({ a => a is .Welcome(.LookForUpdate { .. }) })
+    }
+}
+
+test "what comes by itself makes no news for the other features" {
+    provide { Counting } {
+        let s = with_license()
+        for one in [welcome.Msg.Hour, welcome.Msg.FirstLook, welcome.Msg.StillOpening] { assert s.is_quiet(.Welcome(one.clone())) }
+    }
+}
+
+test "the docks of the first run show the icons of their apps, as the dock does" {
+    provide { Counting } {
+        let s = with_tiles([layout.Tile { path: .Some("/Applications/Mail.app"), ..piece("mail", .App) }])
+        s.say(.News(.Started))
+        s.say(.Welcome(.Ready(welcome.Start {})))
+        assert s.wins().contains(.Welcome(.FirstRun))
+        // The system draws the icon of the file. Without one the tile would only say "App".
+        assert s.reads(.Welcome(.FirstRun), 620.0, 540.0, "/Applications/Mail.app")
+    }
+}

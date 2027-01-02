@@ -135,28 +135,15 @@ test "plain text is pasted only with Accessibility" {
     assert acts(s.ask(.PastePlain)) == [Act.AskForAccess { why: "To paste for you, Perch has to press ⌘V, and macOS allows that only with Accessibility." }]
 }
 
-test "F2 is taken only in the Finder, so it stays free in every other app" {
+test "Return is pressed for a name only in the Finder, and only with the permission" {
     let s = shop()
     s.p.set_flag(prefs.FILES_RENAME_KEY, true)
     assert s.ask(.Apply).is_empty() && acts(s.ask(.Rename)).is_empty()
     s.w.front = 70
-    assert key_ids(s.ask(.Apply)) == ["tool.rename"]
     assert s.ask(.Apply).is_empty()
     assert acts(s.ask(.Rename)) == [Act.PressReturn]
     s.b.trusted = false
     assert acts(s.ask(.Rename)).is_empty()
-    assert key_ids(s.ask(.Apply)).is_empty() && s.t.keys.is_empty()
-}
-
-test "the keys of the tools are the person's own, the usual ones, or none" {
-    let p = prefs.Table.new()
-    let usual = launcher.Combo.new(9, 2816)
-    assert tool_key(p, "pastePlain", usual) == Option.Some(usual)
-    p.set_json("tools.keys", "{\"keys\":{\"pastePlain\":{\"code\":8,\"mods\":768}},\"cleared\":[\"rename\"]}")
-    assert tool_key(p, "pastePlain", usual) == Option.Some(launcher.Combo.new(8, 768))
-    assert tool_key(p, "rename", usual) is .None
-    p.set_json("tools.keys", "broken")
-    assert tool_key(p, "rename", usual) == Option.Some(usual)
 }
 
 test "a new disk image is told of once, and those that were there are not" {

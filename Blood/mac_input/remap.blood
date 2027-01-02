@@ -30,6 +30,16 @@ pub enum Remap {
 /// True when the answer of `hidutil` holds no map of keys.
 pub fn no_map(answer: str) -> bool { answer.contains("(null)") || !answer.contains("HIDKeyboardModifierMappingSrc") }
 
+/// Caps Lock and F18, as `hidutil` writes them in an answer.
+priv const CAPS_SAID: str = "30064771129"
+priv const F18_SAID: str = "30064771181"
+
+/// True when the map is the one Perch makes and holds nothing else. Another tool may have made its own
+/// since, with one call that replaces the whole map, and that one is not Perch's to take away.
+pub fn is_caps_map(answer: str) -> bool {
+    answer.split("HIDKeyboardModifierMappingSrc").len() == 2 && answer.contains(CAPS_SAID) && answer.contains(F18_SAID)
+}
+
 /// Runs `hidutil`. Its text, or nothing when it failed.
 priv fn hidutil(args: [str]) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command(HIDUTIL)
@@ -54,17 +64,36 @@ priv fn mark(key: str, on: bool) needs { mac.Defaults, mac.Value, mac.Text, mac.
 /// Makes Caps Lock send F18, or gives it back. Does nothing when it is so already. Call it with false when
 /// the switch goes off and when Perch quits. Waits, so it belongs on a worker.
 pub fn caps_as_super(on: bool) -> Remap needs { mac.Defaults, mac.Value, mac.Text, mac.Pool, std.sys.Process } {
-    if on == marked(CAPS_CHANGED) { return .Done }
+    let was = marked(CAPS_CHANGED)
+    if !on && !was { return .Done }
+    let said = hidutil(["property", "--get", "UserKeyMapping"])
     if !on {
-        let _ = hidutil(["property", "--set", NO_CHANGE])
+        if said is .None || is_caps_map(said ?? "") { let _ = hidutil(["property", "--set", NO_CHANGE]) }
         mark(CAPS_CHANGED, false)
         return .Done
     }
-    if !no_map(hidutil(["property", "--get", "UserKeyMapping"]) ?? "") { return .Taken }
+    // What nobody can read may hold the map of another tool.
+    let .Some(map) = said else { return .Failed }
+    // The note alone is not enough: the driver forgets the change when the Mac restarts.
+    if was && is_caps_map(map) { return .Done }
+    if !no_map(map) {
+        if was { mark(CAPS_CHANGED, false) }
+        return .Taken
+    }
     mark(CAPS_CHANGED, true)
     if hidutil(["property", "--set", CAPS_TO_F18]) is .Some(_) { return .Done }
     mark(CAPS_CHANGED, false)
     .Failed
+}
+
+/// Two lines for a shell that give Caps Lock back without Perch, unless the map is another tool's by now. The second takes the note about it out of the
+/// settings of `app`, or its next start would take the change for made.
+pub fn caps_undo(app: str) -> Vec<str> {
+    let ours = "*$CAPS_SAID*$F18_SAID*|*$F18_SAID*$CAPS_SAID*"
+    [
+        "case \"$$($HIDUTIL property --get UserKeyMapping)\" in *Src*Src*) ;; $ours) $HIDUTIL property --set '$NO_CHANGE' ;; esac"
+        "defaults write '$app' $CAPS_CHANGED -bool false"
+    ]
 }
 
 /// Takes the wait of Caps Lock away. Off changes nothing in the driver, which has no value of its own to go

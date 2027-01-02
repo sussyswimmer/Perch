@@ -90,6 +90,7 @@ pub fn take(mut h: Hands, ask: paper.Ask, _s: paper.State, _p: prefs.Table, w: w
     match ask {
         .Read => { h.read = false; out.again = true }
         .Save { json } => out.jobs.push(.Save { dir: w.dir.clone(), json: json.clone() })
+        .SaveBeside { sheets, handed } => out.jobs.push(.SaveBeside { dir: w.dir.clone(), sheets: [one.clone() for one in sheets], handed: handed.clone(), now: w.now() })
         .Adopt { sheets } => out.jobs.push(.Adopt { dir: w.dir.clone(), sheets: [one.clone() for one in sheets], now: w.now() })
         .Clocks(ids) => out.jobs.push(.Clocks([id.clone() for id in ids]))
         .Rates => out.long.push(.Rates)

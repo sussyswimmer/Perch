@@ -54,7 +54,7 @@ pub fn windows<W: std.Copy + std.Eq, M: std.Storable>(s: State, w: world.World, 
 priv fn timers<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
     if w.demo { return }
     if s.scroll is .Some(c) && !c.over { sh.every("shots scroll", std.time.millis(220), wrap(.ScrollTick)) }
-    if s.pane { sh.every("shots pane", std.time.seconds(2), wrap(.News(.Facts))) }
+    if s.pane && !w.asleep { sh.every("shots pane", std.time.seconds(2), wrap(.News(.Facts))) }
     if s.next_at() is .Some(at) {
         let left = ((at - w.now()) * 1000.0).ceil().clamp(1.0, 3600000.0)
         sh.every("shots due ${at}", std.time.millis(left.to_i64()), wrap(.Tick))

@@ -9,6 +9,8 @@ pub shareable service Tools {
     /// Moves a file or a folder to the Trash. The only way anything leaves its place here; nothing is
     /// deleted. False when it is still there.
     fn trash(path: str) -> bool
+    /// The places where disks are mounted, also those the Finder does not show: a vault, a server.
+    fn disks() -> Vec<str>
     /// Runs an AppleScript. False when it stopped with an error.
     fn script(text: str) -> bool
     /// Asks the running copies of an app to quit, as its own menu does.
@@ -30,7 +32,8 @@ pub shareable service Tools {
 
 /// What tests have instead: the Trash is a folder in the made-up home, and nothing else acts. It moves only
 /// what lies in `fence`, the folder of the test, and looks at that by itself: a test of the guard must not
-/// need the guard to leave the computer it runs on alone. What is refused is logged as such.
+/// need the guard to leave the computer it runs on alone. What is refused is logged as such. Every folder in
+/// it that has "a disk" for a name is one.
 pub layer Tools.Made(fence: str, home: str, top: str, log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Tools needs { std.sys.Fs } {
     fn trash(path: str) -> bool {
         let yard = std.sys.Fs.resolve(fence) catch { _ => return false }
@@ -51,6 +54,11 @@ pub layer Tools.Made(fence: str, home: str, top: str, log: std.sync.Shared<std.s
         std.sys.Fs.rename(path, place) catch { _ => return false }
         true
     }
+    fn disks() -> Vec<str> {
+        let out = ["/"]
+        disks_in(fence, mut out)
+        out
+    }
     fn script(text: str) -> bool { log.with_mutex { mut l => l.push("script $text") }; true }
     fn quit(bundle_id: str) { log.with_mutex { mut l => l.push("quit $bundle_id") } }
     fn fetch(addresses: Vec<str>) -> Vec<Reply> {
@@ -62,4 +70,14 @@ pub layer Tools.Made(fence: str, home: str, top: str, log: std.sync.Shared<std.s
     fn weekly() -> Option<f64> { .None }
     fn keep_weekly(at: f64) { log.with_mutex { mut l => l.push("weekly") } }
     fn made_up() -> Option<str> { .Some(top.clone()) }
+}
+
+priv fn disks_in(folder: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) catch { _ => return }
+    for one in all {
+        let place = cleaner.inside(folder, one.name)
+        if cleaner.is_link(place) || !cleaner.is_folder(place) { continue }
+        if one.name == "a disk" { out.push(place.clone()) }
+        disks_in(place, mut out)
+    }
 }

@@ -81,17 +81,19 @@ pub fn World.learn(mut w: World, fact: Fact) -> bool {
     true
 }
 
-/// True while a tile of one of these kinds is on the bar or in the open notch, also while the bar is
+/// True while a tile of one of these kinds is on a bar or in the open notch, also while the bar is
 /// hidden at the edge of the screen or leaves the tile out. For what has to go on meanwhile, such as a
 /// graph of the last minute, or the music that brings its tile back.
 pub fn World.holds_tile(w: World, kinds: [layout.Kind]) -> bool {
-    kinds.any({ k => w.notch_tiles.any({ t => t == k }) || w.bar.spots.any({ s => s.kind == k }) || w.bar.left_out.any({ o => o == k }) })
+    kinds.any({ k => w.notch_tiles.any({ t => t == k }) || w.bar.has(k) || w.bar.left_out.any({ o => o == k }) || w.bars.any({ b => b.has(k) }) })
 }
 
 /// True while this tab is open, in the notch or in the panel of the menu bar.
 pub fn World.shows_tab(w: World, name: str) -> bool { w.tab is .Some(tab) && tab == name || w.panel is .Some(page) && page == name }
 
-/// True while a tile of one of these kinds can be seen, on the bar or in the open notch.
+/// True while a tile of one of these kinds can be seen, on a bar or in the open notch.
 pub fn World.shows_tile(w: World, kinds: [layout.Kind]) -> bool {
-    kinds.any({ k => w.notch_tiles.any({ t => t == k }) || (!w.bar.away && w.bar.spots.any({ s => s.kind == k })) })
+    kinds.any({ k => w.notch_tiles.any({ t => t == k }) || (!w.bar.away && w.bar.has(k)) || w.bars.any({ b => !b.away && b.has(k) }) })
 }
+
+priv fn Bar.has(b: Bar, kind: layout.Kind) -> bool { b.spots.any({ s => s.kind == kind }) }

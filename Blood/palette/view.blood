@@ -24,6 +24,9 @@ pub fn field_id(s: State) -> ui.Id {
     top.child("bar").child("field")
 }
 
+/// What holds the conversation, whoever draws it.
+pub fn chat_room() -> ui.Id { ui.key("launcher").child("chat").child("room") }
+
 /// The pictures of this page. Those of a conversation and of a clip are asked for where they are kept.
 pub fn pictures(s: State, b: Beside, w: world.World) -> Vec<film.Want> {
     if !s.shown { return [] }

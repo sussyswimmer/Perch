@@ -7,7 +7,7 @@ pub fn no_window(_host: u64) -> Option<mac.Obj> { .None }
 
 extern service NoWindows { @c_symbol("blood_mac_nswindow") fn body() -> std.ffi.CFn<fn(u64) -> Option<mac.Obj>> }
 
-priv layer Both = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Work, mac_screen.Desk, mac_windows.Mouse, KeyCalls, NoWindows, std.sys.SystemFs }
+priv layer Both = { mac_menus.All, mac_input.All, mac_sound.All, mac_screen.Work, mac_screen.Desk, mac_windows.Mouse, NoWindows, std.sys.SystemFs }
 
 priv fn door() -> mac.Door { mac.Door { box: mac.Inbox { reader: -1, writer: -1 }, area: 20 } }
 
@@ -69,30 +69,17 @@ test "only notes of our own count" {
     let (here, other) = (door(), mac.Door { area: 21, ..door() })
     let out = mac.Out.new<players.Msg, Job>()
     for n in [
-        mac.Note { kind: .Job, tag: here.tag(KEY) }, mac.Note { kind: .Job, tag: other.tag(KEY) }, mac.Note { kind: .Picked, tag: here.tag(KEY) }
+        mac.Note { kind: .Job, tag: here.tag(SESSION) }, mac.Note { kind: .Job, tag: other.tag(DEVICES) }, mac.Note { kind: .Picked, tag: here.tag(DEVICES) }
         mac.Note { kind: .Job, tag: here.tag(FADED) }, mac.Note { kind: .Job, tag: here.tag(DEVICES), a: mac_sound.DEVICES.to_i64() }
         mac.Note { kind: .Job, tag: here.tag(DEVICES), a: mac_sound.DEFAULT_OUTPUT.to_i64() }
     ] { note(mut h, n, s, w, here, mut out) }
-    assert out.heard == [players.Msg.MediaKey, .Devices { list: true }, .Devices { list: false }]
+    assert out.heard == [players.Msg.Devices { list: true }, .Devices { list: false }]
 }
 
 test "the screen saver and the other user are told apart" {
     assert told(.Some(.SaverStarted)) == .Some(players.Msg.Saver(true)) && told(.Some(.SaverStopped)) == .Some(players.Msg.Saver(false))
     assert told(.Some(.SessionLeft)) == .Some(players.Msg.Session(false)) && told(.Some(.SessionBack)) == .Some(players.Msg.Session(true))
     assert told(.Some(.SpaceChanged)) is .None && told(.None) is .None
-}
-
-priv fn key(code: i64, down: bool, repeated: bool) -> bool { counts(mac_sound.SystemKey { code, down, repeated }) }
-
-test "a press of play, next or previous counts, its end and its repeats do not" {
-    for code in [mac_sound.PLAY_KEY, mac_sound.NEXT_KEY, mac_sound.PREVIOUS_KEY] { assert key(code, true, false) && !key(code, false, false) && !key(code, true, true) }
-    // The volume keys open nothing.
-    assert !key(0, true, false) && !key(1, true, false) && !key(7, true, false)
-}
-
-test "a callback finds the way to the loop in one number" {
-    let (box, tag) = unpacked(packed(mac.Inbox { reader: 3, writer: 41 }, mac.Door { box: mac.Inbox { reader: 3, writer: 41 }, area: 200 }.tag(KEY)))
-    assert box.writer == 41 && tag == (200u32 << 24) | KEY
 }
 
 test "what the sound system says becomes what the players read" {
@@ -199,7 +186,7 @@ test "the demo watches nothing and leaves the desktop alone" {
         keep(mut h, s, p, w, door(), nobody, mut out)
         for ask in [players.Ask.SetWallpaper { display: 1, file: "/a.png" }, .RestoreWallpaper { file: "/a.png" }, .Carry] { take(mut h, ask, s, p, w, door(), nobody, mut out) }
         assert out.jobs.is_empty() && out.long.is_empty() && out.heard.is_empty() && !out.again
-        assert h.devices.is_empty() && h.sessions is .None && h.keys is .None && h.taken == 0 && !h.small.carried
+        assert h.devices.is_empty() && h.sessions is .None && h.taken == 0 && !h.small.carried
         end(mut h, s)
     }
 }

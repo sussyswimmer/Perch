@@ -77,7 +77,8 @@ pub fn update(mut s: State, move msg: Msg, mut p: prefs.Table, now: f64, mut out
         }
         .Group { path, into } => { s.layout.group(path, into); s.changed(mut out) }
         .ChooseApp { id } => out.push(.ChooseApp { id })
-        .Chosen { id, path } => if s.layout.tile(id) is .Some(t) { s.replace(layout.Tile { path: .Some(path), ..t }, mut out) }
+        // Of several chosen at once each comes on its own, and the first stays.
+        .Chosen { id, path } => if s.layout.tile(id) is .Some(t) && t.path is .None { s.replace(layout.Tile { path: .Some(path), ..t }, mut out) }
 
         .AskLink { id } => {
             let held = s.layout.tile(id)

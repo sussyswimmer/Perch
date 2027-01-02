@@ -42,6 +42,8 @@ pub struct State {
     pub slid: f64 = 0.0
     /// The tile that is dragged.
     pub drag: Option<Drag> = Option.None
+    /// The tile that files are held over, or "".
+    aim: str = ""
     pub notice: Option<Notice> = Option.None
     notices: u64 = 0
     power: Power = Power {}
@@ -102,6 +104,10 @@ pub enum Msg {
     Files(bool)
     /// Something else has the whole screen.
     Hide(bool)
+    /// Files are held over the tile with this id, or "" for none.
+    Aim { id: str }
+    /// Files were let go over a tile.
+    Given { id: str, files: Vec<str> }
     Search
     Settings
     /// Lets the panel float as a window of its own, or closes that window.
@@ -174,6 +180,8 @@ pub enum Ask {
     /// The menu of a tile in the panel. The app puts the entries of its feature above these.
     TileMenu { id: str, rest: Vec<film.Entry<Msg>> }
     Question(film.Question<Msg>)
+    /// Files were let go over a tile. Its feature knows what becomes of them.
+    Given { tile: layout.Tile, files: Vec<str> }
     /// The answer is `Msg.Saved`.
     Save { text: str, before: str }
     /// Reads the file of the tiles again. The answer is `Msg.Loaded` or `Msg.Stuck`.

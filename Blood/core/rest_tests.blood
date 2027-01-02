@@ -1,0 +1,137 @@
+/// What goes on while nobody touches Perch. The timers run here as the app runs them, without its workers.
+namespace core
+
+priv struct Beat { name: str, every: u64, due: u64 }
+
+/// What came in so many seconds: how often each timer, and how often all windows were drawn again.
+priv struct Rest { beats: std.OrderedMap<str, u64> = std.OrderedMap.new(), drawn: u64 = 0, all: u64 = 0 }
+
+/// Lets the time pass. A timer that is declared with another wait than before starts again, like in the app.
+priv fn State.rests(mut s: State, seconds: u64) -> Rest needs { layout.Ids } {
+    let out = Rest {}
+    let live: Vec<Beat> = []
+    let (now, end): (u64, u64) = (0, seconds * 1_000_000_000)
+    let begun = s.world.now()
+    while true {
+        let sh = runner.Shell.new<Win, Msg>()
+        shell(s, mut sh)
+        let next: Vec<Beat> = []
+        let first: u64 = 0
+        let least = end + 1
+        for i in 0..sh.everies.len() {
+            let one = sh.everies[i]
+            let name = std.text.from_utf8(sh.name_bytes[one.name_off..one.name_off + one.name_len].to_vec()) ?? ""
+            let due = now + one.interval_ns
+            if live.find({ b => b.name == name && b.every == one.interval_ns }) is .Some(b) { due = b.due }
+            if due < least { least = due; first = i }
+            next.push(Beat { name, every: one.interval_ns, due })
+        }
+        live = move next
+        if least > end || out.all > 200_000 { break }
+        now = std.num.max(now, least)
+        live[first].due = now + live[first].every
+        s.world.here.now = begun + now.to_f64() / 1e9
+        s.redraw = false
+        s.say(sh.msgs[sh.everies[first].msg_idx].clone())
+        s.asks = []
+        out.all += 1
+        if s.redraw { out.drawn += 1 }
+        let name = live[first].name.clone()
+        let n = (out.beats.get_cloned(name) ?? 0) + 1
+        out.beats.insert(move name, n)
+    }
+    s.world.here.now = begun + seconds.to_f64()
+    out
+}
+
+priv fn Rest.words(r: Rest) -> str {
+    let out = "all ${r.all}, drawn ${r.drawn}:"
+    for (name, n) in r.beats.entries() { out = "${out} [${name} ${n}]" }
+    out
+}
+
+priv fn all_off(tiles: [layout.Tile]) -> State needs { layout.Ids } {
+    let p = prefs.Table.new()
+    for g in settings.groups() { for one in g.switches { if one.is_on(p) { for c in one.turn(false, p) { p.apply(c.clone()) } } } }
+    let s = State.new(move p, layout.first([]))
+    s.dock.layout.spaces[0].tiles = tiles.to_vec()
+    s.world.here.now = 1_800_000_000.0
+    s.world.displays = [place.Display { id: 1, frame: place.Rect { w: 1440.0, h: 900.0 }, visible: place.Rect { w: 1440.0, h: 875.0 } }]
+    s.say(.News(.Started))
+    s.asks = []
+    s
+}
+
+test "a dock that is switched off asks for nothing" {
+    provide { Counting } {
+        let tiles = [layout.Tile { id: "${k}", ..layout.Tile.new(k) } for k in [layout.Kind.NumeralClock, .DigitalClock, .Cpu, .TopCpu, .Toggles, .Weather, .Events, .Music]]
+        let s = all_off(tiles)
+        assert s.rests(600).words() == "all 200, drawn 11: [apps 200]"
+        // Hiding by itself is a wish about the bar, and there is none.
+        s.prefs.set_flag(prefs.AUTOHIDE, true)
+        assert !s.needs_pointer()
+    }
+}
+
+test "what hangs on a tile closes with the dock" {
+    provide { Counting } {
+        let s = with_clock()
+        s.put_popover("clocks", .Spot("clock"), 200.0, 100.0)
+        assert s.world.popover is .Some(_)
+        s.say(.Dock(.Press { id: "clock" }))
+        s.say(.Set(prefs.turn(prefs.DOCK_ENABLED, false)))
+        // Nobody can let go of a piece either, and no card would open while one is held.
+        assert s.world.popover is .None && s.dock.drag is .None
+    }
+}
+
+/// The displays go dark, and the Mac sleeps.
+priv fn State.lids(mut s: State) needs { layout.Ids } {
+    s.world.asleep = true
+    s.say(.News(.ScreensOff))
+    s.say(.News(.Sleep))
+    s.asks = []
+}
+
+test "with the displays dark nothing looks for a page of the settings" {
+    provide { Counting } {
+        let odd: Vec<str> = []
+        for (pane, _, _, _) in settings.PANES {
+            let s = all_on()
+            s.say(.Dock(.Settings { pane: pane.clone() }))
+            s.lids()
+            let words = s.rests(60).words()
+            if words != "all 20, drawn 1: [apps 20]" { odd.push("$pane $words") }
+        }
+        assert odd == []
+    }
+}
+
+test "what runs on its own wakes the app no more often than it has to" {
+    provide { Counting } {
+        // Everything on, with a dock nobody touches: the gauges and the looks at what macOS tells nobody.
+        let s = all_on()
+        assert s.rests(600).words() == "all 951, drawn 310: [gauges 300] [tweaks watch 300] [apps 200] [windowing watch 150] [sweeper first 1]"
+        s.lids()
+        assert s.rests(600).words() == "all 200, drawn 10: [apps 200]"
+        let s = all_on()
+        s.say(.Trays(.StartFor { seconds: 300.0, spoken: "5 Minute" }))
+        s.lids()
+        // It rings once in the dark, and then it is over.
+        assert s.rests(3600).beats.get_cloned("trays") == .Some(1)
+    }
+}
+
+test "once Perch ends nothing is asked any more that waits for an answer" {
+    provide { Counting } {
+        let s = with_notes()
+        let q = film.Question<Msg> { title: "Really?", detail: "", answers: [] }
+        s.asks = [.Question(q.clone()), .Menu([]), .Assistant(.Confirm { id: 1, question: assistant.Question { title: "Run this?", detail: "", button: "Run" } }), .Dock(.ChooseApp { id: "a" }), .Dock(.SaveLayout)]
+        s.say(.News(.Quitting))
+        assert !s.asks.any({ a => a.waits() }) && s.asks.contains(.Dock(.SaveLayout))
+        // What a worker says meanwhile is heard, and asks nothing either.
+        s.asks.push(.Question(q))
+        s.say(.Notes(.Loaded([])))
+        assert !s.asks.any({ a => a.waits() })
+    }
+}

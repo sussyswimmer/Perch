@@ -76,7 +76,7 @@ pub fn tab<M: std.Storable>(name: str, p: prefs.Table, b: Beside, mut v: ui.View
 }
 
 /// Keeping the Mac awake and the keys for sound have tabs of their own. Here they would be said twice.
-priv fn has_row(t: Tool) -> bool { t.order != .Awake && t.order != .Microphone && t.order != .Output }
+fn Tool.has_row(t: Tool) -> bool { t.order != .Awake && t.order != .Microphone && t.order != .Output }
 
 priv fn tools_tab<M: std.Storable>(p: prefs.Table, b: Beside, mut v: ui.View<M>, wrap: |move Msg| -> M) {
     let keys = saved(p)
@@ -84,7 +84,7 @@ priv fn tools_tab<M: std.Storable>(p: prefs.Table, b: Beside, mut v: ui.View<M>,
     for kind in kinds() {
         let help = if kind == .Capture { "Tools in Settings" } else { "" }
         section(mut v, kind.title(), kind.title(), help, wrap(.Settings("tools"))) { mut v =>
-            for t in tools { if t.kind == kind && has_row(t) { open_row(mut v, t.id, t.symbol, t.title, t.hint(keys, b.keyboard), t.is_page(), wrap(.Choose(t.id.clone()))) } }
+            for t in tools { if t.kind == kind && t.has_row() { open_row(mut v, t.id, t.symbol, t.title, t.hint(keys, b.keyboard), t.is_page(), wrap(.Choose(t.id.clone()))) } }
         }
     }
 }
@@ -149,7 +149,7 @@ fn tall(name: str, p: prefs.Table, b: Beside, line: f32) -> f32 {
         for kind in kinds() {
             parts += 1
             sum += if kind == .Capture { label.max(18.0) } else { label }
-            for t in tools { if t.kind == kind && has_row(t) { sum += GAP + row } }
+            for t in tools { if t.kind == kind && t.has_row() { sum += GAP + row } }
         }
     } else if name == "controls" {
         let shut = closed(p)

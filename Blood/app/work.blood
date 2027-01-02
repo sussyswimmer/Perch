@@ -33,6 +33,9 @@ pub enum Job {
     Paper(paper_mac.Job)
     Windowing(windowing_mac.Job)
     Hand(hand_mac.Job)
+    Tweaks(tweaks_mac.Job)
+    Sweeper(sweeper_mac.Job)
+    Welcome(welcome_mac.Job)
     /// Makes the pixels of a picture; answered with `Answer.Painted` under the same number.
     Paint { number: u64, want: film.Want }
 }
@@ -75,6 +78,15 @@ linear struct Lanes {
     /// For Swoop's requests. They have the mouse and the keys, so there is one worker, and a second request
     /// waits until the first has let go.
     requests: std.sync.Sink<Job>
+    /// For the cleaner: what is done in a moment, in its order, and its scans, which can take minutes.
+    sweep: std.sync.Sink<Job>
+    scans: std.sync.Sink<Job>
+    /// For what the cleaner moves to the Trash, and nothing else. It gets the time of the workers with the files
+    /// at the end, to finish the file it is at.
+    trash: std.sync.Sink<Job>
+    /// For a newer Perch that takes the place of this one, and nothing else: it is fetched for minutes, and may not
+    /// be stopped while it is put in its place.
+    swaps: std.sync.Sink<Job>
 }
 
 /// Puts a job of the feature with this number behind its others. 0 is the app itself.
@@ -85,6 +97,9 @@ fn Lanes.send(l: Lanes, area: u32, move job: Job) {
     if area == core.DICTATE { let _ = l.talk.send(move job); return }
     if area == core.WINDOWING { let _ = l.windows.send(move job); return }
     if area == core.HAND { let _ = l.hand.send(move job); return }
+    if moves_files(job) { let _ = l.trash.send(move job); return }
+    // The day of the last look at the updates is kept by those who keep files.
+    if area == core.SWEEPER && !saves(job) { let _ = l.sweep.send(move job); return }
     match area % 4 {
         0 => { let _ = l.one.send(move job) }
         1 => { let _ = l.two.send(move job) }
@@ -106,12 +121,15 @@ fn types(job: Job) -> bool {
         .Clips(.Copy { then, .. }) => then == .Paste
         .Palette(.Paste { .. }) | .Palette(.PastePlain { .. }) | .Palette(.LookAtClipboard { .. }) => true
         .Palette(.Do(act)) => act is .Copy { .. } | .ReadCopied { .. } | .ReplaceLink { .. } | .ClearClipboard { .. } | .PressReturn | .Lock
+        .Tweaks(.Press { .. }) | .Tweaks(.NewTab { .. }) | .Tweaks(.Rename) | .Tweaks(.MiddleClick { .. }) | .Tweaks(.Fit { .. }) | .Tweaks(.ClearClipboard { .. }) => true
+        // It copies the link out of Notes with the keys.
+        .Tweaks(.Do(.NotesLink)) => true
         _ => false
     }
 }
 
 /// Whether a job goes on for as long as something is switched on, or for the minutes of a download.
-fn lasts(job: Job) -> bool { job is .Dictate(.Listen { .. }) | .Dictate(.Fetch { .. }) | .Carrier(.Serve(_)) }
+fn lasts(job: Job) -> bool { job is .Dictate(.Listen { .. }) | .Dictate(.Fetch { .. }) | .Carrier(.Serve(_)) | .Tweaks(.Watch { .. }) }
 
 /// Whether a job is a script of the launcher, or a switch that is turned like one.
 fn is_script(job: Job) -> bool { job is .Palette(.Do(act)) && act is .Script { .. } | .WiFi | .Bluetooth }
@@ -122,6 +140,11 @@ fn moves(job: Job) -> bool {
     job is .Windowing(one) && one is .Follow { .. } | .Pull { .. } | .Move { .. } | .Release { .. } | .DockTile { .. } | .DockMiddle { .. }
 }
 
+/// Whether a job moves what the person said yes to into the Trash.
+fn moves_files(job: Job) -> bool {
+    job is .Sweeper(.Errand { order, .. }) && order.errand is .Move { .. } | .MoveApp { .. } | .MoveOrphans { .. }
+}
+
 /// False when nobody takes jobs any more.
 fn Lanes.send_long(l: Lanes, move job: Job) -> bool {
     if types(job) { return l.typing.send(move job) is .Ok(_) }
@@ -130,6 +153,9 @@ fn Lanes.send_long(l: Lanes, move job: Job) -> bool {
     if job is .Palette(_) { return l.hunts.send(move job) is .Ok(_) }
     if moves(job) { return l.moves.send(move job) is .Ok(_) }
     if job is .Hand(.Run { .. }) { return l.requests.send(move job) is .Ok(_) }
+    if moves_files(job) { return l.trash.send(move job) is .Ok(_) }
+    if job is .Welcome(.Install { .. }) { return l.swaps.send(move job) is .Ok(_) }
+    if job is .Sweeper(_) { return l.scans.send(move job) is .Ok(_) }
     l.long.send(move job) is .Ok(_)
 }
 
@@ -145,7 +171,7 @@ fn Lanes.close(move l: Lanes, hiding: bool) needs { mac_windows.SystemDock } {
 }
 
 fn Lanes.release(move l: Lanes) {
-    let Lanes { one, two, three, four, sound, long, typing, launcher, hunts, scripts, talk, sessions, windows, moves, hand, requests } = move l
+    let Lanes { one, two, three, four, sound, long, typing, launcher, hunts, scripts, talk, sessions, windows, moves, hand, requests, sweep, scans, trash, swaps } = move l
     std.sync.Sink.release(move one)
     std.sync.Sink.release(move two)
     std.sync.Sink.release(move three)
@@ -162,6 +188,10 @@ fn Lanes.release(move l: Lanes) {
     std.sync.Sink.release(move moves)
     std.sync.Sink.release(move hand)
     std.sync.Sink.release(move requests)
+    std.sync.Sink.release(move sweep)
+    std.sync.Sink.release(move scans)
+    std.sync.Sink.release(move trash)
+    std.sync.Sink.release(move swaps)
 }
 
 /// Six workers for one channel: each takes the next job when it is free. They have their own scope, as the
@@ -202,8 +232,9 @@ fn launcher_crew(jobs: std.sync.Channel<Job>, scripts: std.sync.Channel<Job>, hu
     }
 }
 
-/// One worker for dictation, and those for what lasts: its helper that is listened to, its download and the
-/// pages for the phone, with one to spare for a second helper that starts while the first still ends.
+/// One worker for dictation, and those for what lasts: its helper that is listened to, its download, the pages
+/// for the phone and the look at the microphone and the pointer for the tweaks, with one to spare for a second
+/// helper that starts while the first still ends.
 fn session_crew(talk: std.sync.Channel<Job>, sessions: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker, std.tasks.Tasks, std.Unsafe } {
     scope {
         let all = fork { work(talk, answers, box) }
@@ -211,11 +242,13 @@ fn session_crew(talk: std.sync.Channel<Job>, sessions: std.sync.Channel<Job>, an
         let two = fork { work(sessions, answers, box) }
         let three = fork { work(sessions, answers, box) }
         let four = fork { work(sessions, answers, box) }
+        let five = fork { work(sessions, answers, box) }
         std.tasks.Task.join_ok(move all)
         std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)
         std.tasks.Task.join_ok(move three)
         std.tasks.Task.join_ok(move four)
+        std.tasks.Task.join_ok(move five)
     }
 }
 
@@ -237,6 +270,34 @@ fn reach_crew(windows: std.sync.Channel<Job>, moves: std.sync.Channel<Job>, hand
         std.tasks.Task.join_ok(move four)
         std.tasks.Task.join_ok(move helper)
         std.tasks.Task.join_ok(move request)
+    }
+}
+
+/// One worker for what the cleaner does in a moment, and four for its scans, its questions to servers and what
+/// other programs do for it. An update that is being installed leaves three for the lists.
+fn sweep_crew(jobs: std.sync.Channel<Job>, scans: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker, std.tasks.Tasks, std.Unsafe } {
+    scope {
+        let all = fork { work(jobs, answers, box) }
+        let one = fork { work(scans, answers, box) }
+        let two = fork { work(scans, answers, box) }
+        let three = fork { work(scans, answers, box) }
+        let four = fork { work(scans, answers, box) }
+        std.tasks.Task.join_ok(move all)
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+        std.tasks.Task.join_ok(move four)
+    }
+}
+
+/// One worker for what goes to the Trash and one for a newer Perch. At the end both get the time of the workers
+/// with the files, to finish what they have begun.
+fn moving_crew(trash: std.sync.Channel<Job>, swaps: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, box: mac.Inbox) needs { Worker, std.tasks.Tasks, std.Unsafe } {
+    scope {
+        let mover = fork { work(trash, answers, box) }
+        let swapper = fork { work(swaps, answers, box) }
+        std.tasks.Task.join_ok(move mover)
+        std.tasks.Task.join_ok(move swapper)
     }
 }
 
@@ -308,11 +369,13 @@ fn perform(job: Job, box: mac.Inbox, tell: |move core.Msg|) needs { Worker, std.
         .Paper(j) => paper_mac.work(j, door(core.PAPER, box), { move m => tell(.Paper(move m)) })
         .Windowing(j) => windowing_mac.work(j, door(core.WINDOWING, box), { move m => tell(.Windowing(move m)) })
         .Hand(j) => hand_mac.work(j, door(core.HAND, box), { move m => tell(.Hand(move m)) })
+        .Tweaks(j) => tweaks_mac.work(j, door(core.TWEAKS, box), { move m => tell(.Tweaks(move m)) })
+        .Sweeper(j) => sweeper_mac.work(j, door(core.SWEEPER, box), { move m => tell(.Sweeper(move m)) })
+        .Welcome(j) => welcome_mac.work(j, door(core.WELCOME, box), { move m => tell(.Welcome(move m)) })
     }
 }
 
-/// What any feature may ask of macOS and a worker can do. What is left belongs to features that are not
-/// written yet.
+/// What any feature may ask of macOS and a worker can do.
 priv fn fulfil(ask: world.Ask, tell: |move core.Msg|) needs { Worker } {
     match ask {
         .OpenPath(path) => { let _ = mac_windows.open_path(path) }
@@ -321,6 +384,11 @@ priv fn fulfil(ask: world.Ask, tell: |move core.Msg|) needs { Worker } {
         .Reveal(paths) => { let _ = mac_windows.reveal(paths) }
         // The history of the clipboard is told which copies are Perch's own.
         .Copy(text) => if mac_screen.put_text(.Clipboard, text, mac_screen.Putting { marks: [] }) is .Some(count) { tell(.Settings(.Ask(.Publish(.OwnCopy(count))))) }
-        _ => {}
+        // The loop does these (`app/asks.blood`).
+        .OpenApp { .. } | .Sound(_) | .Say(_) | .Relaunch => {}
+        // These never leave the core: it answers them itself, or hands them to the feature they are for.
+        .Tell { .. } | .Retell { .. } | .Set(_) | .Run(_) | .Settings { .. } | .Launcher { .. } | .Notes { .. } | .Calculator { .. } | .Cleaner { .. } => {}
+        .Player | .Media(_) | .Library { .. } | .IconPicker { .. } | .Capture { .. } | .Shelve { .. } | .Popover { .. } | .SizePopover { .. } | .ClosePopover { .. } => {}
+        .Publish(_) | .Redraw | .Quit => {}
     }
 }

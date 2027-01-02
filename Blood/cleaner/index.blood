@@ -12,6 +12,7 @@ pub struct AppRecord {
 }
 
 /// Identifiers are kept in the form `key` gives.
+@derive(Eq, Show)
 pub struct AppIndex {
     /// The apps in the folders apps are installed in.
     pub apps: Vec<AppRecord> = []

@@ -44,7 +44,7 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World
     }
     if !s.runs(w) { return }
     // The same turn of the loop lets the Mac half see whether the extension was switched on in System Settings.
-    if !s.may && wants_access(p) || s.page == "finder" { sh.every("tweaks watch", std.time.millis(WATCH_MS), wrap(.Look)) }
+    if !w.asleep && (!s.may && wants_access(p) || s.page == "finder") { sh.every("tweaks watch", std.time.millis(WATCH_MS), wrap(.Look)) }
     if s.look_at is .Some(at) { sh.every("tweaks finder $at", std.time.millis(((at - w.now()) * 1000.0).ceil().max(1.0).to_i64()), wrap(.LookFinder)) }
     if p.flag(prefs.APPS_AUTO_QUIT) && !quit_rules(p).is_empty() { sh.every("tweaks unused", std.time.millis(UNUSED_MS), wrap(.LookUnused)) }
     if p.flag(prefs.FILES_DOWNLOADS_ARCHIVE) { sh.every("tweaks downloads", std.time.millis(DOWNLOADS_MS), wrap(.LookDownloads)) }

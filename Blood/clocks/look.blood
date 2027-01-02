@@ -31,8 +31,10 @@ pub fn State.next_look(s: State, p: prefs.Table, w: world.World) -> Option<f64> 
 fn shows_seconds(p: prefs.Table, w: world.World) -> bool {
     if p.flag(prefs.ANALOG_SECONDS) && w.shows_tile([.NumeralClock]) { return true }
     // The panel under the notch does not say how wide its tiles are.
-    w.notch_tiles.any({ k => k == .DotClock }) || (!w.bar.away && w.bar.spots.any({ s => s.kind == .DotClock && s.rect.w > WIDE_FROM * s.rect.h }))
+    w.notch_tiles.any({ k => k == .DotClock }) || has_wide_dots(w.bar) || w.bars.any({ b => has_wide_dots(b) })
 }
+
+fn has_wide_dots(b: world.Bar) -> bool { !b.away && b.spots.any({ s => s.kind == .DotClock && s.rect.w > WIDE_FROM * s.rect.h }) }
 
 fn shows_minutes(w: world.World) -> bool {
     w.card == .Some("clock") || w.shows_tile([.DotClock, .DigitalClock, .NumeralClock, .TimeConverter])

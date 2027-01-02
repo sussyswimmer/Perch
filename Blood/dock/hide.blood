@@ -7,7 +7,7 @@ priv const EDGE: f64 = 2.0
 priv const NEAR: f64 = 16.0
 
 /// True while the app has to say where the pointer is.
-pub fn State.needs_pointer(s: State, p: prefs.Table) -> bool { s.hidden || p.flag(prefs.AUTOHIDE) }
+pub fn State.needs_pointer(s: State, p: prefs.Table) -> bool { p.flag(prefs.DOCK_ENABLED) && (s.hidden || p.flag(prefs.AUTOHIDE)) }
 
 /// The room the bar keeps free at the bottom of the screen for other windows.
 pub fn State.kept_room(s: State, p: prefs.Table) -> f64 {

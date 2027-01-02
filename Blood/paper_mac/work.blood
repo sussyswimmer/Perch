@@ -6,6 +6,7 @@ pub layer Work = { mac_screen.Work, mac_system.Asking, mac_system.Writing, std.s
 pub enum Job {
     Read { dir: str, now: f64 }
     Save { dir: str, json: str }
+    SaveBeside { dir: str, sheets: Vec<paper.Sheet>, handed: Vec<str>, now: f64 }
     Adopt { dir: str, sheets: Vec<paper.Sheet>, now: f64 }
     Habits
     Clocks(Vec<str>)
@@ -18,6 +19,7 @@ pub fn work(job: Job, _door: mac.Door, tell: |move paper.Msg|) needs { Work } {
     match job {
         .Read { dir, now } => tell(paper.load(dir, now.to_i64()))
         .Save { dir, json } => tell(paper.save(dir, json))
+        .SaveBeside { dir, sheets, handed, now } => tell(paper.save_beside(dir, sheets, handed, now))
         .Adopt { dir, sheets, now } => tell(.Adopted(paper.adopt(dir, sheets, now)))
         .Habits => tell(.Habits { digits: digits(), places: mac_system.zone_names() })
         .Clocks(ids) => tell(.Clocks([clock(id) for id in ids]))

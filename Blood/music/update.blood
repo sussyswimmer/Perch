@@ -32,9 +32,9 @@ fn State.need(s: State, p: prefs.Table, w: world.World) -> Need {
     let sleeps = w.live.any({ l => l.source == SLEEP_TIMER })
     if notch || sleeps || !s.watchers.is_empty() || w.card == .Some("music") || w.shows_tile([.Music]) { return .Shown }
     if !w.holds_tile([.Music]) { return .Nobody }
-    // A bar that hides has its track again as soon as it is back, and the log goes on meanwhile. A tile
-    // that is left out while nothing plays waits for what is read here.
-    if w.bar.away { .Away } else { .Shown }
+    // A tile that is left out while nothing plays waits for what is read here. A bar that hides has its
+    // track again as soon as it is back, and the log goes on meanwhile.
+    if !w.bar.away && w.bar.left_out.any({ k => k == .Music }) { .Shown } else { .Away }
 }
 
 /// Nobody can see anything. While the Mac is locked only the card on the lock screen needs the player.
@@ -51,14 +51,14 @@ fn State.pace(s: State, p: prefs.Table, w: world.World) -> Option<f64> {
 fn State.hears_on(s: State, p: prefs.Table, w: world.World) -> bool { !w.demo && p.flag(prefs.MUSIC_LOG) && s.media.playing && s.rests(w) }
 
 /// The pointer is over a music card of the notch panel. Its tile is not a piece of the bar.
-fn State.over_card(s: State, w: world.World) -> bool { s.over != "" && w.bar.spot(s.over) is .None && w.notch_tiles.any({ k => k == .Music }) }
+fn State.over_card(s: State, w: world.World) -> bool { s.over != "" && w.spot(s.over) is .None && w.notch_tiles.any({ k => k == .Music }) }
 
 /// Whether something of it moves now, so that it has to be drawn a few times a second.
 fn State.moves(s: State, p: prefs.Table, w: world.World) -> bool {
     if w.demo || s.rests(w) { return false }
     if s.sounds.playing && !w.still && w.shows_tile([.Sounds]) { return true }
     if !s.media.loaded { return false }
-    if !w.still && (s.over_card(w) || w.bar.under() is .Some(t) && t.kind == .Music) { return true }
+    if !w.still && (s.over_card(w) || w.under() is .Some(t) && t.kind == .Music) { return true }
     if !s.media.playing { return false }
     let words = s.lyrics_at.any({ a => a != CARD || w.card == .Some("music") })
     words || (s.beside && !w.still)
@@ -149,7 +149,7 @@ priv fn State.news(mut s: State, n: world.News, p: prefs.Table, w: world.World, 
         }
         .Apps => if s.installed == "" { out.push(.Installed { players: [id.clone() for id in PLAYERS] }) }
         .Wake | .ScreensOn | .Unlocked => if s.attended { s.read(w, mut out) }
-        .Hover => s.move_over(w.bar.over, w)
+        .Hover => s.move_over(w.over(), w)
         .Popover => {
             let shown = w.shows(QUEUE)
             if shown && !s.queue_open { s.load_queue(p, w, mut out) }
@@ -184,7 +184,7 @@ priv fn State.forget_places(mut s: State, w: world.World) {
     let (card, notch) = (w.card == .Some("music"), w.notch_tiles.any({ k => k == .Music }))
     let windows = s.watchers.clone()
     s.lyrics_at.retain({ a => if a == CARD { card } else { notch || windows.any({ one => one == a }) } })
-    if !notch && w.bar.spot(s.over) is .None { s.over = "" }
+    if !notch && w.spot(s.over) is .None { s.over = "" }
 }
 
 /// Starts to watch the players, or stops.
@@ -344,7 +344,7 @@ priv const HALF: f64 = 9.0
 
 /// What a popover of the piece hangs on: the tile, else the button under the pointer.
 priv fn hook(at: str, w: world.World) -> world.Anchor {
-    if w.bar.spot(at) is .Some(_) { return .Spot(at.clone()) }
+    if w.spot(at) is .Some(_) { return .Spot(at.clone()) }
     .At(place.Rect { x: w.pointer.x, y: w.pointer.y, w: 0.0, h: 0.0 }.grown(HALF))
 }
 

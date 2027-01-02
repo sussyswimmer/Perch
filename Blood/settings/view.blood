@@ -33,7 +33,7 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner
     let kind = runner.WindowKind.Standard { initial_size: SIZE, min: .Some(LEAST), visible: s.dressed || w.demo }
     sh.window_with(win(.Window), "Perch Settings", runner.WindowSpec { kind, theme: .Dark })
     sh.on_close(wrap(.Close))
-    if looks_again(s.router.pane) { sh.every("settings look", std.time.seconds(2), wrap(.Look)) }
+    if looks_again(s.router.pane) && !w.asleep { sh.every("settings look", std.time.seconds(2), wrap(.Look)) }
 }
 
 /// The name the search field and the list of panes have in the window.

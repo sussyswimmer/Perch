@@ -46,6 +46,9 @@ test "a folder can be listed, measured and its files told apart" {
 test "the disks tell their room, and a place that is no disk cannot be ejected" {
     provide { Basic, Urls, Ejector } {
         assert !volumes().is_empty()
+        // All of them, and those that Finder shows are among them.
+        let places = disk_places()
+        assert places.contains("/") && !volumes().any({ v => !places.contains(v.path) })
         let here = space_at("/")
         assert here.name != "" && (here.total ?? 0) > 0 && (here.plain ?? 0) >= 0
         assert !to_eject().contains("/")

@@ -160,6 +160,23 @@ test "the sign stands over the dock of the display with the pointer" {
     assert sign_place(w) == place.Rect { x: 1750.0, y: 80.0, w: 380.0, h: 64.0 }
 }
 
+priv fn looks(p: prefs.Table, asleep: bool, may: bool) -> u64 {
+    let w = world.World.new(1000.0)
+    w.asleep = asleep
+    let sh = runner.Shell.new<u8, u8>()
+    windows(State { may, started: true }, p, w, mut sh, { _ => 0u8 }, { move _m => 0u8 })
+    sh.everies.len()
+}
+
+test "the permission is looked for while a tweak waits for it, and not while the screens sleep" {
+    for flag in [prefs.FINDER_CUT, prefs.SOUND_MUSIC_BLOCK, prefs.SOUND_MUTE_TYPING] {
+        let p = prefs.Table.new()
+        assert looks(p, false, false) == 0
+        p.apply(prefs.turn(flag, true))
+        assert (looks(p, false, false), looks(p, true, false), looks(p, false, true)) == (1, 0, 0)
+    }
+}
+
 test "a sign goes with its own timer only, or when the key is let go" {
     let t = stage()
     t.say(.SignShown { text: "a", seconds: 1.0 })

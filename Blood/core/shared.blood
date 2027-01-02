@@ -33,6 +33,7 @@ fn State.wish(mut s: State, move ask: world.Ask) needs { layout.Ids } {
         .Copy(text) => s.to_clips(.CopyText { text: move text, own: false })
         .Capture { what } => match what { "text" => s.to_clips(clips.grab_text()), "record" => s.to_trays(.Record), _ => s.run_shots("shot.$what") }
         .Calculator { text } => s.to_paper(.OpenText { text: move text })
+        .Cleaner { page } => s.to_sweeper(sweeper.page(page))
         other => s.asks.push(.Shared(move other))
     }
 }
@@ -61,10 +62,13 @@ fn State.run(mut s: State, id: str) needs { layout.Ids } {
         // The first is its hot key.
         "swoop" | "swoop.ask" => s.to_hand(.Open)
         "swoop.stop" => s.to_hand(.Stop)
-        // "updates.menu" and "whatsnew" come here with the updates.
+        "updates.menu" => s.to_welcome(.Menu)
+        "whatsnew" => s.to_welcome(.ShowNews)
         _ => if windowing.act(id) is .Some(m) { s.to_windowing(m.clone()) }
             else if id.starts_with(TOOL) { s.run_tool(id[TOOL.len()..id.len()]) }
             else if id.starts_with("shot") || id == LATEST_SHOT { s.run_shots(id) }
+            // The commands of the tweaks go by way of the launcher, which asks first where nothing can be undone.
+            else if id.starts_with(tweaks.FEATURE) && tweaks.answers(id) { s.to_tweaks(.Act { id: id.clone(), front: [] }) }
             else if id.starts_with(palette.ROW_KEY) { s.to_palette(.Hotkey(id.clone())) }
             else if clocks.run_id(id) is .Some(m) { s.to_clocks(m.clone()) } else if outside.run_id(id) is .Some(m) { s.to_outside(m.clone()) }
             else if clips.run_id(id) is .Some(m) { s.to_clips(m.clone()) } else if notch.tab_of(id) is .Some(tab) { s.to_notch(.Open { tab: .Some(tab) }) }
@@ -83,6 +87,8 @@ fn State.own_entries(s: State, id: str) -> Vec<film.Entry<Msg>> {
         .Music | .Listening | .Sounds => film.wrapped(music.tile_menu(one, in_notch, s.prefs), { move m => Msg.Music(move m) })
         .Folder | .Downloads | .AppGroup | .ActiveApps | .Trash | .Shortcuts | .Shelf => film.wrapped(s.folders.menu_head(one, s.prefs, s.world), { move m => Msg.Folders(move m) })
         .Tally => film.wrapped(s.paper.tile_menu(), { move m => Msg.Paper(move m) })
+        // On the bar the dock writes these itself.
+        .App | .Link | .Spacer if in_notch => film.wrapped(s.panel_entries(one), { move m => Msg.Dock(move m) })
         _ => none
     }
     if !all.is_empty() { all.push(.Line) }

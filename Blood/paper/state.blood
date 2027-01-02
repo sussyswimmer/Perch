@@ -32,6 +32,8 @@ pub struct State {
     /// The old pads are being looked for. Until that is done nothing else is written, as the same file
     /// gets the sheets they become.
     pub adopting: bool = false
+    /// The sheets that were there when the looking began.
+    pub handed: Vec<str> = []
     pub adopted: bool = false
     /// Counts the changes of any sheet.
     pub changes: u64 = 0
@@ -207,6 +209,9 @@ pub enum Ask {
     /// Reads the file again.
     Read
     Save { json: str }
+    /// The same on the way out, while the old pads are being looked for. What is in the file by then and was
+    /// not among `handed` came from the pads, and stays.
+    SaveBeside { sheets: Vec<Sheet>, handed: Vec<str> }
     /// Looks for the pads of the old Scratchpad and adds them to these sheets.
     Adopt { sheets: Vec<Sheet> }
     /// Opens the clocks of these places.

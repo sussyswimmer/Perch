@@ -150,7 +150,27 @@ test "closing the window drops its question" {
     }
 }
 
-test "a row that was unticked while the question was made is asked about again" {
+test "a row that loses its tick while the question is made is not in it" {
+    provide { std.sys.MemFs } {
+        let d = scanned()?
+        let first = cleaner.picked(d.s.cleanup.scan.items)[0].clone()
+        let id = first.id()
+        for m in [Msg.TickRows { ids: [id.clone()], on: false }, .Skip { path: first.path.clone() }] {
+            let work = d.hear(.AskMove)
+            let _ = d.hear(m.clone())
+            for o in work { for answer in work_with(o.errand, o.ignored, d.mac).heard { d.tell(answer.clone()) } }
+            assert !(d.s.sheet.clone().get()?).rows.any({ r => r.id() == id })
+            // The same when the list changes under the open question: then the yes moves nothing.
+            let other = cleaner.picked(d.s.cleanup.scan.items)[0].id()
+            d.tell(.TickRows { ids: [other.clone()], on: false })
+            d.tell(.Yes)
+            assert !d.moved() && d.s.sheet.is_none()
+            d.tell(.TickRows { ids: [id.clone(), other], on: true })
+        }
+    }
+}
+
+test "a row that was unticked before the question is not in it" {
     provide { std.sys.MemFs } {
         let d = scanned()?
         let id = cleaner.picked(d.s.cleanup.scan.items)[0].id()

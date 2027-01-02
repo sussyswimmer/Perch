@@ -1,5 +1,5 @@
 /// What the players and the sound of each app need of a Mac: the three windows, the desktop picture,
-/// the devices, the taps on the apps' sound and the media keys.
+/// the devices, and the taps on the apps' sound.
 Package {
     name: "players_mac"
     version: "0.1.0"

@@ -11,13 +11,18 @@ fn State.new_keys(mut s: State, id: str, combo: Option<launcher.Combo>) needs { 
     else if id == hand.HOTKEY { s.to_hand(.SetKeys(combo)) }
     else if id.starts_with(palette.ROW_KEY) { s.to_palette(.KeyRow { id: id[palette.ROW_KEY.len()..id.len()].clone(), combo }) }
     else if id.starts_with(SHOT) { if shots.Key.of(id[SHOT.len()..id.len()]) is .Some(key) { s.to_shots(.SetKeys { key, combo }) } }
-    else if id.starts_with(TOOL) { s.prefs.apply(prefs.json(TOOL_KEYS, with_tool_key(s.prefs.json(TOOL_KEYS) ?? "", tool_of(id), combo))) }
+    else if toolbox.recorded(s.prefs, id, combo) is .Some(change) { s.prefs.apply(change) }
+    // What a button of the mouse presses.
+    else if tweaks.recorded(s.prefs, id, combo) is .Some(change) { s.prefs.apply(change) }
 }
 
 /// Gives the keys of the features without one of their own, when one of them is another than before.
 fn State.tell_keys(mut s: State) needs { layout.Ids } {
-    if s.told.keys_at == .Some(s.prefs.version) { return }
+    // F2 stays free in every other app, and without the permission it could not rename.
+    let renames = s.near.trusted && s.world.front_app() is .Some(app) && app.bundle_id == tweaks.FINDER
+    if s.told.keys_at == .Some(s.prefs.version) && s.told.renames == renames { return }
     s.told.keys_at = .Some(s.prefs.version)
+    s.told.renames = renames
     let clips = [settings.Wanted { id: "clips.${id}", combo, title: "Copy Text from Screen" } for (id, combo) in clips.keys(s.prefs)]
     if clips != s.told.clip_keys { s.told.clip_keys = clips.clone(); s.give_keys("clips.", move clips) }
     let pictures = [settings.Wanted { id: k.id.clone(), combo, title: k.title.clone() } for k in shots.hot_keys(s.prefs) if k.combo is .Some(combo)]
@@ -27,14 +32,10 @@ fn State.tell_keys(mut s: State) needs { layout.Ids } {
         s.told.swoop_key = swoop
         s.give_keys(hand.HOTKEY, if swoop is .Some(combo) { [settings.Wanted { id: hand.HOTKEY.clone(), combo, title: hand.HOTKEY_TITLE.clone() }] } else { [] })
     }
-    // Each under its own name as the head: the launcher has keys that start with "tool." as well.
-    let tools: Vec<settings.Wanted> = []
-    for (flag, id, title, _) in TOOLS {
-        // The calculator has its key only while it is on itself.
-        if s.prefs.flag(flag) && (id != "tally" || paper.is_on(s.prefs)) && tool_key(s.prefs, id) is .Some(combo) { tools.push(settings.Wanted { id: "${TOOL}${id}", combo, title: title.clone() }) }
-    }
+    let tools = [settings.Wanted { id: k.id.clone(), combo: k.combo, title: k.title.clone() } for k in toolbox.wanted(s.prefs, renames)]
     if tools == s.told.tool_keys { return }
-    for (_, id, _, _) in TOOLS {
+    // Each under its own name as the head, so that one which comes and goes leaves the others where they are.
+    for (_, id, _, _, _) in toolbox.KEYS {
         let name = "${TOOL}${id}"
         let (had, has) = (s.told.tool_keys.find({ k => k.id == name }), tools.find({ k => k.id == name }))
         if had != has { s.give_keys(name, if has is .Some(key) { [key.clone()] } else { [] }) }
@@ -42,46 +43,6 @@ fn State.tell_keys(mut s: State) needs { layout.Ids } {
     s.told.tool_keys = move tools
 }
 
-const TOOL: str = "tool."
+const TOOL: str = toolbox.HEAD
 /// The keys that take a picture of the screen, in place of those of macOS.
 const SHOT: str = "shot."
-/// The saved keys of all tools: the ones the person set, and the names of those that were taken away.
-priv const TOOL_KEYS: str = "tools.keys"
-
-/// The tools with a key, each with the switch that turns the key on and the combination it has at first:
-/// Control, Option and Command with O, M, C and K. The camera has none until the person sets one.
-priv const TOOLS: [(prefs.Flag, str, str, Option<launcher.Combo>); 5] = [
-    (prefs.SOUND_OUTPUT_KEY, "output", "Next Sound Output", .Some(launcher.Combo { code: 31, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND }))
-    (prefs.SOUND_MIC_KEY, "mic", "Mute Microphone", .Some(launcher.Combo { code: 46, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND }))
-    (prefs.TOOLS_COLOR_KEY, "color", "Pick a Color", .Some(launcher.Combo { code: 8, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND }))
-    (prefs.TOOLS_CAMERA_KEY, "camera", "Camera Mirror", .None)
-    (prefs.TOOLS_TALLY_KEY, "tally", "Calculator", .Some(launcher.Combo { code: 40, mods: launcher.CONTROL | launcher.OPTION | launcher.COMMAND }))
-]
-
-@derive(Eq, Show, std.Json)
-struct ToolKeys { keys: std.BTreeMap<str, launcher.Combo>, cleared: Vec<str> }
-
-priv fn tool_of(id: str) -> str { id[TOOL.len()..id.len()].clone() }
-
-priv fn read_tool_keys(text: str) -> ToolKeys {
-    std.json.decode<ToolKeys>(text) catch { _ => ToolKeys { keys: std.BTreeMap.new(), cleared: [] } }
-}
-
-/// The combination of a tool, or none where there is none or the person took it away.
-fn tool_key(p: prefs.Table, id: str) -> Option<launcher.Combo> {
-    let saved = read_tool_keys(p.json(TOOL_KEYS) ?? "")
-    if saved.keys.get_cloned(id) is .Some(own) { return .Some(own) }
-    if saved.cleared.contains(id) { return .None }
-    for (_, name, _, usual) in TOOLS { if name == id { return usual } }
-    .None
-}
-
-/// The saved keys with another one for this tool. None takes it away. The other tools keep theirs, also
-/// those that are not known here.
-fn with_tool_key(text: str, id: str, combo: Option<launcher.Combo>) -> str {
-    let saved = read_tool_keys(text)
-    saved.cleared.retain({ one => one != id })
-    let _ = saved.keys.remove(id)
-    if combo is .Some(own) { saved.keys.insert(id.clone(), own) } else { saved.cleared.push(id.clone()) }
-    std.json.encode(saved)
-}

@@ -59,3 +59,51 @@ test "a track runs on while it plays" {
     assert m.now_at(15.0) == 95.0 && m.now_at(60.0) == 100.0
     assert Media { playing: false, ..m }.now_at(60.0) == 90.0
 }
+
+/// A second display to the right with a dock of its own.
+fn on_two() -> World {
+    let w = on_screen()
+    w.displays.push(place.Display { id: 2, frame: place.Rect { x: 1440.0, w: 1000.0, h: 700.0 } })
+    let spots: Vec<Spot> = [Spot { id: "b", kind: .Weather, rect: place.Rect { x: 1700.0, y: 14.0, w: 56.0, h: 56.0 } }, Spot { id: "both", name: "there" }]
+    w.bars = [Bar { rect: place.Rect { x: 1600.0, y: 6.0, w: 600.0, h: 70.0 }, side: 48.0, spots }]
+    w.bar.spots.push(Spot { id: "both", name: "here" })
+    w
+}
+
+test "a popover opens over the dock it was clicked in" {
+    let w = on_two()
+    let Option.Some(r) = w.popover_place(.Spot("b"), 100.0, 50.0) else { assert false; return }
+    assert r.x == 1678.0 && r.y == 84.0
+    let Option.Some(wide) = w.popover_place(.Spot("b"), 900.0, 50.0) else { assert false; return }
+    assert wide.x == 1448.0
+    assert w.popover_place(.Spot("gone"), 100.0, 50.0) is .None
+    assert w.screen_of(w.bars[0]).x == 1440.0 && w.screen_of(w.bar).x == 0.0
+}
+
+test "the piece under the pointer is looked for on every dock" {
+    let w = on_two()
+    assert w.over() == "" && w.under() is .None && w.spot("") is .None
+    w.bars[0].over = "b"
+    assert w.over() == "b" && w.under() is .Some(s) && s.kind == .Weather
+    assert w.spot("a") is .Some(_) && w.spot("b") is .Some(_)
+    assert w.seen_from("b").bar.side == 48.0 && w.seen_from("a").bar.side == 56.0 && w.seen_from("gone").bar.side == 56.0
+    w.bars[0].aim = "b"
+    assert w.aims_at("b") && !w.aims_at("a") && !w.aims_at("")
+}
+
+test "an app on two docks is the one under the pointer" {
+    let w = on_two()
+    assert w.spot("both") is .Some(s) && s.name == "here"
+    w.bars[0].over = "both"
+    assert w.spot("both") is .Some(t) && t.name == "there"
+}
+
+test "a tile is seen on any dock that is up" {
+    let w = on_two()
+    assert w.shows_tile([.Weather]) && w.holds_tile([.Weather]) && !w.all_away()
+    w.bar.away = true
+    assert w.shows_tile([.Weather]) && !w.all_away()
+    w.bars[0].away = true
+    assert !w.shows_tile([.Weather]) && w.holds_tile([.Weather]) && w.all_away()
+    assert w.all_spots().len() == 4
+}

@@ -131,6 +131,23 @@ test "the hourly look" {
     }
 }
 
+test "a clock that is wrong for a while costs nobody the receipt" {
+    provide { crypto.Unaudited } {
+        // An empty battery sets the clock back by years while Perch runs, and there is no connection.
+        let file = kept(receipt(NOW))
+        let l = open(file, .None, NOW)
+        let .Locked { acts } = l.look(1_000_000_000.0) else {
+            assert false
+            return
+        }
+        // Perch locks, but the file and the settings stay as they are,
+        assert !l.unlocked() && acts == [license.Act.StopLooks, license.Act.Restart]
+        assert !open(file, .None, 1_000_000_000.0).unlocked()
+        // so it opens once the clock is right again.
+        assert open(file, .None, NOW + DAY).unlocked()
+    }
+}
+
 test "the daily check" {
     provide { crypto.Unaudited } {
         let old = receipt(NOW)

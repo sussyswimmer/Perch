@@ -35,8 +35,8 @@ pub fn windows<W: std.Copy + std.Eq, M>(s: State, w: world.World, mut sh: runner
 }
 
 /// The timer for the line about the permissions, for the app to call where the switch can be seen.
-pub fn pane_timer<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
-    if s.in_sight && p.flag(prefs.SWITCHER) { sh.every("switcher permissions", std.time.millis(LOOK_MS), wrap(.Look)) }
+pub fn pane_timer<W: std.Copy + std.Eq, M>(s: State, p: prefs.Table, w: world.World, mut sh: runner.Shell<W, M>, wrap: |move Msg| -> M) {
+    if s.in_sight && !w.asleep && p.flag(prefs.SWITCHER) { sh.every("switcher permissions", std.time.millis(LOOK_MS), wrap(.Look)) }
 }
 
 /// The side of the icon where a card has no picture, and where it has one.

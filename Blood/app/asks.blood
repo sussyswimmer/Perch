@@ -11,6 +11,8 @@ fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut des
             let _ = r.send(mut s, .Settings(.Window), .Woken, { mut _s, move _m, mut c => c.focus(settings.search_id()) })
             continue
         }
+        if ask is .Settings(.ScrollTo { y, h }) { let _ = r.scroll_to(.Settings(.Window), settings.side_id(), y, y + h); continue }
+        if ask is .Assistant(.ScrollToEnd) { let _ = r.scroll_to(.Launcher(.Launcher), assistant.chat_id(palette.chat_room()), runner.END, runner.END); continue }
         // Its window may not be open yet, so the cursor goes there at the end of a turn.
         if ask is .LauncherField { desk.cursor = true; continue }
         if ask is .HandField { desk.line = true; continue }
@@ -39,6 +41,8 @@ fn hand_out(mut s: core.State, mut r: runner.Runner<core.Win, core.Msg>, mut des
                 desk.relaunching = mac_menus.reopen_soon()
                 if desk.relaunching { r.request_quit() }
             }
+            // The license ran out, or a newer Perch is in the place of this one. The new copy waits until this one is gone.
+            .Welcome(.Leave { keeps_dock }) => { desk.relaunching = keeps_dock; r.request_quit() }
             .Dock(.SaveLayout) => if desk.save_at == 0.0 { desk.save_at = s.world.now() + SAVE_DELAY }
             .Dock(.Open { path, bundle_id }) => {
                 desk.opened += 1

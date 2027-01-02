@@ -140,7 +140,7 @@ priv fn State.hear(mut s: State, news: world.News, p: prefs.Table, w: world.Worl
         }
         // macOS tells nobody when the way of scrolling is turned around, so it is asked before the
         // wheel can move a converter or the globe.
-        .Hover => if !w.demo && w.bar.under() is .Some(spot) && spot.kind == layout.Kind.TimeConverter { out.push(.LookAround) }
+        .Hover => if !w.demo && w.under() is .Some(spot) && spot.kind == layout.Kind.TimeConverter { out.push(.LookAround) }
         .Facts => {
             let open = w.card == .Some("clock")
             if open && !s.card_open && !w.demo { out.push(.LookAround) }

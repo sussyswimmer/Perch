@@ -69,3 +69,15 @@ test "the report says what is listed and no title" {
         "w1 Safari pid 2 at 0,0 1440x900 title 9 chars, on this Space", "a99 Finder, no window", "panel 584x276, 1 rows, pictures 176 pt high"
     ]
 }
+
+test "the look at the permissions rests while the page is out of sight and while the screens sleep" {
+    let (p, w, s) = (prefs.Table.new(), world.World.new(0.0), State {})
+    p.set_flag(prefs.SWITCHER, true)
+    for (seen, asleep, timers) in [(false, false, 0u64), (true, false, 1), (true, true, 0)] {
+        let sh = runner.Shell.new<u8, u8>()
+        s.in_sight = seen
+        w.asleep = asleep
+        pane_timer(s, p, w, mut sh, { move _m => 0u8 })
+        assert sh.everies.len() == timers
+    }
+}
