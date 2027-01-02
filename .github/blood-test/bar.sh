@@ -19,7 +19,7 @@ P
 start "runs with two Spaces"; open -a Finder; sleep 2; shot bar-one; tree 30
 becomes "starts on the first Space" 'd["current"]' 0
 puppet key ctrl+cmd+right; becomes "Control-Command-Right goes to the next Space" 'd["current"]' 1; sleep 1; shot bar-two; tree 30
-puppet key ctrl+cmd+left; becomes "Control-Command-Left goes back" 'd["current"]' 0; sleep 1
+[ "$(layout 'd["current"]')" = 1 ] && { puppet key ctrl+cmd+left; becomes "Control-Command-Left goes back" 'd["current"]' 0; } || fail "Control-Command-Left goes back: never was on the second"; sleep 1
 T=$(where Trash --exact); echo "Trash at ${T:-nowhere}"; read -r X Y <<<"${T:-960 1034}"
 puppet move $((X-6)) "$Y"; sleep 0.2; puppet move "$X" "$Y"; sleep 1.2; shot bar-strip
 P=$(where "Space 2"); echo "Space 2 at ${P:-nowhere}"
@@ -28,7 +28,8 @@ if [ -n "$P" ]; then
   read -r SX SY <<<"$P"; for d in 20 40 60; do puppet move "$X" $((Y-d)); sleep 0.1; done; puppet move "$SX" "$SY"; sleep 0.5; shot bar-strip-reached
   puppet click "$SX" "$SY"; becomes "a click on 2 shows the second Space" 'd["current"]' 1
   # The bar of the second Space is short, and the pointer is beside it now: the row of Spaces went with it.
-  puppet move 960 $((Y+2)); sleep 1; shot bar-two-strip; P=$(where "Space 1"); echo "Space 1 at ${P:-nowhere}"; [ -n "$P" ] && puppet click $P; becomes "a click on 1 goes back" 'd["current"]' 0
+  # Over the edge of the bar, not over the calendar: its card would open and lie over the row.
+  puppet move $((960-66)) $((Y+2)); sleep 1; shot bar-two-strip; P=$(where "Space 1"); echo "Space 1 at ${P:-nowhere}"; [ -n "$P" ] && puppet click $P; becomes "a click on 1 goes back" 'd["current"]' 0
 else fail "the Spaces show over the bar"; tree 60; fi
 puppet move 400 300; sleep 1; where "Space 2" | grep -q . && fail "the Spaces go with the pointer" || pass "the Spaces go with the pointer"
 

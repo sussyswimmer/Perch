@@ -26,6 +26,8 @@ at() { puppet center "$1" --role AXButton; }
 
 section tools
 git fetch -q --depth 1 origin claude/kind-brahmagupta-osi2jq && git show FETCH_HEAD:.github/app-test/puppet.swift > out/puppet.swift
+# An arrow key of a keyboard carries two flags of its own, and macOS gives a hot key with an arrow only then.
+sed -i '' 's/e?.flags = f; e?.post/e?.flags = (123...126).contains(code) ? f.union([.maskSecondaryFn, .maskNumericPad]) : f; e?.post/' out/puppet.swift; grep -q maskNumericPad out/puppet.swift || echo 'FAIL the arrow keys have their flags'
 swiftc -O out/puppet.swift -o bin/puppet 2>&1 | grep -A4 error:; rm -f out/puppet.swift
 puppet mode 1920 1080 || puppet mode 1440 900; sleep 1; puppet screens
 
